@@ -271,6 +271,7 @@ def transcribe(
     takeover_max_seconds=None,
     until=None,
     poll_seconds=2.0,
+    on_admission_refused=None,
     client_factory=httpx.Client,
     clock=time.monotonic,
     sleep=time.sleep,
@@ -315,6 +316,9 @@ def transcribe(
                         submitted = True
                     return response.json()
                 except AdmissionRefused:
+                    # Other chunks must see the stop before the potentially slow file DELETE.
+                    if on_admission_refused is not None:
+                        on_admission_refused()
                     raise SonioxBatchError('admission_refused', submitted=False) from None
                 except Exception as error:
                     if not retry_rate_limits and isinstance(error, SonioxBatchError) and error.kind == 'rate_limited':

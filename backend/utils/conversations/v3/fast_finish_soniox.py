@@ -65,7 +65,15 @@ def _wav(pcm: bytes, sample_rate: int) -> bytes:
     return buffer.getvalue()
 
 
-def words(pcm: bytes, language: str | None, route, deadline: float, failed: threading.Event, sample_rate: int):
+def words(
+    pcm: bytes,
+    language: str | None,
+    route,
+    deadline: float,
+    failed: threading.Event,
+    deferred: threading.Event,
+    sample_rate: int,
+):
     """One chunk through Soniox's file API, or None when this chunk must use the default provider.
 
     A route refusal answers None. A spend refusal raises AdmissionDeferred. Any other failure marks the pass (``failed``)
@@ -90,6 +98,7 @@ def words(pcm: bytes, language: str | None, route, deadline: float, failed: thre
             retry_rate_limits=False,
             until=deadline,
             poll_seconds=POLL_SECONDS,
+            on_admission_refused=deferred.set,
         )
     except soniox_batch.SonioxBatchError as error:
         if error.kind == 'admission_refused':
@@ -120,7 +129,7 @@ def first_then(default, route, deadline: float, sample_rate: int):
             raise AdmissionDeferred()
         if not failed.is_set():
             try:
-                result = words(pcm, language, route, deadline, failed, sample_rate)
+                result = words(pcm, language, route, deadline, failed, deferred, sample_rate)
             except AdmissionDeferred:
                 deferred.set()
                 raise

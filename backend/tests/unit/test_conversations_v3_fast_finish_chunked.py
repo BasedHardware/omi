@@ -2330,3 +2330,56 @@ def test_soniox_spend_stop_defers_pass_without_burn_retry_or_fallback(monkeypatc
         with pytest.raises(fast_finish_soniox.AdmissionDeferred):
             call(b'00', 'en')
     assert len(calls) == 2 and not default
+
+
+def test_soniox_refusal_stops_concurrent_429_retry_during_upload_cleanup(monkeypatch):
+    import httpx
+    from utils.stt import soniox_batch
+
+    uploading, deleting, release = threading.Event(), threading.Event(), threading.Event()
+    transcribe = soniox_batch.transcribe
+    file_id = '11111111-1111-4111-8111-111111111111'
+
+    def handler(request):
+        if request.method == 'DELETE':
+            deleting.set()
+            assert release.wait(5)
+            return httpx.Response(204)
+        assert request.url.path == '/v1/files'
+        return httpx.Response(201, json={'id': file_id})
+
+    def refuse(*args):
+        raise soniox_batch.AdmissionRefused('funds')
+
+    def soniox(audio, duration, **kwargs):
+        if not uploading.is_set():
+            uploading.set()
+            assert deleting.wait(5)
+            raise soniox_batch.SonioxBatchError('rate_limited', status_code=429)
+        return transcribe(
+            audio,
+            duration,
+            client_factory=lambda **kw: httpx.Client(transport=httpx.MockTransport(handler), **kw),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(soniox_batch, 'authorization', lambda *a, **kw: {})
+    monkeypatch.setattr(soniox_batch, 'before_post', refuse)
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    default = []
+    call = fast_finish_soniox.first_then(lambda *args: default.append(1), MODULATE_ROUTE, time.monotonic() + 30, 16000)
+    with ThreadPoolExecutor(2) as pool:
+        limited = pool.submit(call, b'00', 'en')
+        assert uploading.wait(5)
+        refused = pool.submit(call, b'00', 'en')
+        try:
+            with pytest.raises(soniox_batch.SonioxBatchError) as error:
+                limited.result(timeout=5)
+            assert error.value.status_code == 429
+            with pytest.raises(fast_finish_soniox.AdmissionDeferred):
+                call(b'00', 'en')
+            assert not default
+        finally:
+            release.set()
+        with pytest.raises(fast_finish_soniox.AdmissionDeferred):
+            refused.result(timeout=5)
