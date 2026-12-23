@@ -252,14 +252,21 @@ def test_merge_waits_for_a_reserved_pack_whose_writer_may_still_upload_it(world)
     assert late.path in {pack['path'] for pack in _strict(world)}
 
 
-def test_merge_ignores_an_old_reservation_that_never_stored_audio(world):
+def test_a_reservation_that_never_stores_audio_stops_a_merge_only_until_its_writer_must_be_gone(world):
     from utils.other import live_audio_hold
     from utils.other.raw_live_source import publish_pending_packs
 
-    assert raw_live_recovery.WRITER_MAY_RETURN.total_seconds() >= 10 * live_audio_hold.HOLD_SECONDS
+    # A writer lives at most the hold after its session ends, plus the listen pod's 360 s shutdown grace.
+    longest = timedelta(seconds=live_audio_hold.HOLD_SECONDS + 360)
+    assert raw_live_recovery.WRITER_MAY_RETURN >= 5 * longest
+
     _die(world, 'before_media')
+    for ago in (timedelta(0), longest):
+        world.reserved.ago = ago
+        with pytest.raises(RuntimeError, match='may still be uploading'):
+            publish_pending_packs(world.private, UID, CID)
     world.reserved.ago = raw_live_recovery.WRITER_MAY_RETURN + timedelta(minutes=1)
-    publish_pending_packs(world.private, UID, CID)
+    publish_pending_packs(world.private, UID, CID)  # The same merge now goes through; nothing had to be cleaned up.
 
 
 def test_reservation_without_media_is_not_a_lost_pack(world):
