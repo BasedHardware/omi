@@ -59,14 +59,14 @@ func TestUploadGrants(t *testing.T) {
 		t.Fatalf("admitted %d, receipts %d, reservations %d: %v", admitted, receipts, reservations, err)
 	}
 
-	// A closed ramp hands the owner back. Pending chunks keep the epoch from draining.
-	f.ramp(t, 0)
+	// A paused intake refuses admission and seals nothing.
+	f.open(t, false)
 	if out := f.post(t, items[0], ""); out.Code != 503 {
-		t.Fatalf("handback: %d %s", out.Code, out.Body)
+		t.Fatalf("paused: %d %s", out.Code, out.Body)
 	}
-	var sealed int64
-	if err := admin.QueryRow(ctx, "SELECT sealed_through FROM session_engine_seals WHERE uid=$1", uploadOwner).Scan(&sealed); err != nil || sealed != 2 {
-		t.Fatalf("seal %d: %v", sealed, err)
+	var sealed bool
+	if err := admin.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM session_engine_seals WHERE uid=$1)", uploadOwner).Scan(&sealed); err != nil || sealed {
+		t.Fatalf("seal %v: %v", sealed, err)
 	}
 
 	// SealEpoch can inspect the recording fence, never its history or payload.
@@ -87,6 +87,8 @@ func TestUploadGrants(t *testing.T) {
 		"DELETE FROM session_external_receipts",
 		"DELETE FROM session_privacy_purges",
 		"UPDATE sessions SET deleted_at=now()",
+		"UPDATE sessions SET closed_at=now()",
+		"UPDATE sessions SET conversation_id=NULL",
 		"UPDATE session_chunks SET result=NULL",
 		"UPDATE queue_tenants SET check_after=now()",
 		"UPDATE session_external_receipts SET cancelled=true",
@@ -106,9 +108,8 @@ func TestUploadGrants(t *testing.T) {
 	}
 }
 
-// TestUploadGrantsDrainedHandback hands back an owner with no pending work, so the login
-// also pages the sealed receipts.
-func TestUploadGrantsDrainedHandback(t *testing.T) {
+// TestUploadGrantsPausedIntakePreservesReceipts shows a paused intake never copies receipts.
+func TestUploadGrantsPausedIntakePreservesReceipts(t *testing.T) {
 	f, _ := uploadLogin(t)
 	for _, seed := range []string{"INSERT INTO queue_tenants(uid) VALUES ($1)",
 		`INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed)
@@ -118,11 +119,13 @@ func TestUploadGrantsDrainedHandback(t *testing.T) {
 		}
 	}
 	f.ramp(t, 0)
+	f.open(t, false)
 	if out := f.post(t, recordedUploads(t)[0], ""); out.Code != 503 {
-		t.Fatalf("handback: %d %s", out.Code, out.Body)
+		t.Fatalf("paused: %d %s", out.Code, out.Body)
 	}
-	if p := f.owner(t); p["batch_engine"] != "to_python" || p["go_batch_handback_cursor"] != strings.Repeat("a", 64) {
-		t.Fatalf("handback did not page the sealed receipts: %v", p)
+	if p := f.owner(t); p["batch_engine"] != "go" || p["go_batch_handback_cursor"] != nil ||
+		f.db.Exists(t, "users/"+uploadOwner+"/sync_content_ledger/"+strings.Repeat("a", 64)) {
+		t.Fatalf("paused intake moved the owner or copied receipts: %v", p)
 	}
 }
 

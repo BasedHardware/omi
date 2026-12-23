@@ -120,7 +120,7 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	intake := &syncintake.Store{OrdinaryOnly: b.mode == ModeRoutes,
 		Waits:        syncintake.NewWaitPolicy(b.redis, os.LookupEnv),
 		ProtectedUID: protected, Enabled: b.uploadReady && batchEnabled && owners.AccountWriterEnabled,
-		CheckRamp: sessionstore.CheckExternalRamp, Handback: owners.Handback,
+		CheckRamp: sessionstore.CheckExternalRamp, IntakeOpen: sessionstore.ExternalIntakeOpen, Handback: owners.Handback,
 		Enroll: func(ctx context.Context, a docstore.Live, upload synchttp.Batch) (int64, error) {
 			return owners.Enroll(ctx, a, sessionstore.ExternalUpload{ContentID: upload.ContentID,
 				OrdinaryWAL: upload.OrdinaryWAL(), BatchEnabled: batchEnabled, SessionReady: b.uploadReady})

@@ -49,6 +49,43 @@ func TestVendorResultUsesAcousticSpeechSeconds(t *testing.T) {
 	}
 }
 
+func TestVendorResultForAWholeChunkOfSpeechCanBePublished(t *testing.T) {
+	// Epoch clocks lose precision, so measured speech can pass the audio's end.
+	c := session.Chunk{CaptureStart: 1_790_000_000.1, CaptureEnd: 1_790_000_030.1}
+	duration := c.CaptureEnd - c.CaptureStart
+	spans := []session.SpeechSpan{{End: duration + .00005}}
+	seconds, err := session.SpeechLength(spans, duration)
+	if err != nil || seconds <= duration {
+		t.Fatalf("speech = %v of %v: %v", seconds, duration, err)
+	}
+	result, err := vendorResult(speech.Transcript{Utterances: []speech.Utterance{
+		{Text: "word", Start: 0, End: 30, Speaker: "SPEAKER_00"},
+	}}, duration, seconds, spans, "soniox")
+	if err != nil || result.SpeechSeconds != duration {
+		t.Fatalf("speech total: %+v %v", result, err)
+	}
+	if err = publishable(c, result); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSettlementRefusesWhatPublicationCannotRead(t *testing.T) {
+	c := session.Chunk{CaptureStart: 100, CaptureEnd: 102}
+	for _, words := range []string{
+		`{"word":"late","timestamp":[1,3]}`,
+		`{"word":" ","timestamp":[0,1]}`,
+		`{"word":"b","timestamp":[1,2]},{"word":"a","timestamp":[0,1]}`,
+	} {
+		result := session.Result{SpeechSeconds: 1, Payload: []byte(`{"audio_seconds":2,"speech_seconds":1,"words":[` + words + `]}`)}
+		if err := publishable(c, result); !errors.Is(err, session.ErrInvalid) {
+			t.Errorf("accepted %s: %v", words, err)
+		}
+	}
+	if err := publishable(c, session.Result{}); err != nil {
+		t.Fatalf("silence: %v", err)
+	}
+}
+
 func TestVendorSettlementRacesExpiry(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -188,13 +225,13 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 					t.Fatalf("replay sent %d vendor calls: %v", vendor.calls, replayErr)
 				}
 				var removed int
-				worked, purgeErr := privacy.Purge(ctx, func(_ context.Context, uid, key string) error {
+				worked, purgeErr := privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold, Remove: func(_ context.Context, uid, key string) error {
 					if uid != c.UID || key != string(c.Key) {
 						t.Fatalf("wrong staging scope: %q %q", uid, key)
 					}
 					removed++
 					return nil
-				}, nil)
+				}})
 				if purgeErr != nil || !worked || removed != 1 {
 					t.Fatalf("staging purge: worked=%t removed=%d err=%v", worked, removed, purgeErr)
 				}
