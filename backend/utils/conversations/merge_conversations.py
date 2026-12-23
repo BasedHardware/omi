@@ -316,17 +316,10 @@ def perform_merge_async(
         # strict: step 9 deletes every source's audio, so a failure to build the
         # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
-        # A v3 source only references its recordings' audio, except audio an earlier merge copied
-        # under the source itself: step 9 erases that folder, so it is copied forward too.
-        copy_sources = [
-            c
-            for c in sorted_convs
-            if not c.get('v3_derived') or any(_owns_audio_file(c, af) for af in c.get('audio_files') or [])
-        ]
-        merged_audio_files = (
-            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, strict=True, skip_existing=True)
-            if copy_sources
-            else []
+        # Every source's own folder is listed and copied, because step 9 erases all of them. A v3 source
+        # mostly references its recordings' audio, but it can hold audio of its own, with or without a record.
+        merged_audio_files = _copy_audio_chunks_for_merge(
+            uid, sorted_convs, new_conversation_id, strict=True, skip_existing=True
         )
         # Pieces of a source's own audio are rebuilt below from the copied files.
         v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or [] if p['recording_id'] != c['id']]

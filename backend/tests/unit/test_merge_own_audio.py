@@ -213,6 +213,19 @@ def test_second_merge_keeps_the_audio_the_first_one_copied(world, third):
     assert not any(source.startswith(f'chunks/{UID}/rec') for source, _target in world.client.copies)
 
 
+def test_a_v3_sources_stored_chunk_without_a_record_is_kept(world):
+    """A save can stop after its upload and before the record: the folder decides, not ``audio_files``."""
+    world.v3('a', 'rec', 0, 10, 1)
+    world.chunk('a', 100, 10, 4)
+    world.v3('b', 'rec2', 200, 10, 2)
+
+    world.merge('m1', 'a', 'b')
+
+    assert world.failures == [] and world.stored('a') == []
+    world.assert_every_file_readable('m1')
+    assert world.heard('m1') == [(0, 10, 1), (100, 10, 4), (200, 10, 2)]
+
+
 def test_several_own_files_and_recording_audio_keep_their_playback_offsets(world):
     # 300 s apart: the ordinary source holds two separate files around the recording's audio.
     world.ordinary('a', (0, 10, 1), (300, 20, 4))
