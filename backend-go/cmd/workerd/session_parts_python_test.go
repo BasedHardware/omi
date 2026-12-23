@@ -55,9 +55,16 @@ func pythonWire(t *testing.T, raw json.RawMessage) any {
 	return walk(value)
 }
 
-// A conversation Python already stores in parts takes the session's words: Go reads Python's
-// parts in the publishing transaction, writes its own, and queues Python's for retirement.
+// A conversation Python already stores in parts takes the session's words, with the switch
+// on or off: Go reads Python's parts in the publishing transaction and keeps the unchanged ones.
 func TestSessionWritesIntoAPythonMultipartConversation(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "on", false: "off"}[enabled], func(t *testing.T) { writeIntoPythonParts(t, enabled) })
+	}
+}
+
+func writeIntoPythonParts(t *testing.T, enabled bool) {
+	t.Helper()
 	data, err := os.ReadFile("../../internal/adapters/conversationviews/readmodel/storedcodec/testdata/multipart_vectors.json")
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +86,7 @@ func TestSessionWritesIntoAPythonMultipartConversation(t *testing.T) {
 	manifest := as[map[string]any](t, pythonWire(t, tc.Manifest))
 	parts := as[[]any](t, pythonWire(t, tc.Parts))
 	python := as[[]any](t, pythonWire(t, tc.Python))
-	b := openPartsBench(t, true)
+	b := openPartsBench(t, enabled)
 	b.writer.Codec = crypt.New(vectors.Secret)
 	ctx := t.Context()
 	owner, cid := tc.Owner, as[string](t, manifest["conversation_id"])

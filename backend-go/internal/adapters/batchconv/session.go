@@ -27,9 +27,9 @@ type SessionWriter struct {
 	// WakeV3 asks for a builder pass after words reach a v3 source. The pending mark is
 	// already stored, so a lost wake waits for Python's sweep.
 	WakeV3 V3Waker
-	// PartsEnabled admits an owner to multipart transcript writes. Nil admits nobody. A
-	// multipart transcript is always read; while its owner is not admitted, a write that
-	// would change it is refused and retried, and the stored parts stay as they are.
+	// PartsEnabled admits an owner to promoting a transcript into parts. Nil admits nobody.
+	// A multipart transcript is always read and, admitted or not, keeps taking new words in
+	// parts unless Python's exclusions (lock, backfill lineage, voice links) refuse it.
 	PartsEnabled func(owner string) bool
 }
 

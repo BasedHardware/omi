@@ -409,15 +409,6 @@ func TestAbortedPartsWriteLeavesNoOrphans(t *testing.T) {
 	}
 	sameSegments(t, b.read(t, row), before)
 
-	// With the switch off, a conversation already in parts is never rewritten inline.
-	b.writer.Count, b.writer.PartsEnabled = count, nil
-	if err := b.flush(t, &row, sequence(0, longSession+40)); !errors.Is(err, batchconv.ErrPartsUnavailable) {
-		t.Fatalf("switched off: %v", err)
-	}
-	if len(b.children(t, row)) != len(stored) || !transcriptparts.Is(b.doc(t, row)["transcript_segments"]) {
-		t.Fatal("switching off changed the stored parts")
-	}
-	sameSegments(t, b.read(t, row), before)
 }
 
 // as asserts a stored value's type.

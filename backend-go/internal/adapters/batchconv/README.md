@@ -33,10 +33,10 @@ fenced transaction: the parent holds the manifest, `transcript_parts_present`
 and the lineage fingerprint, the new parts are written beside it, and a part
 the manifest stops naming is queued on the retirement marker for Python's
 sweep. Unchanged parts keep their IDs. Below the budget nothing changes. Only an
-owner `PartsEnabled` admits is written this way (workerd:
+owner `PartsEnabled` admits is promoted into parts (workerd:
 `CONVERSATIONS_V3_MULTIPART_WRITES` with its cohort). A conversation already in
-parts is always read; while its owner is not admitted, a write is refused and
-the stored parts stay. Locked rows, backfill lineage and recurring-voice links
+parts is always read and keeps taking words in parts with the switch off, Go-
+or Python-written. Locked rows, backfill lineage and recurring-voice links
 stay inline, as in Python. An empty placeholder with parts is never deleted by
 the empty cleanup. Tests: `TestLongSessionSavesInPartsAndTakesLateWords`,
 `TestSmallSessionStoredBytesAreUnchanged`, `TestAbortedPartsWriteLeavesNoOrphans`

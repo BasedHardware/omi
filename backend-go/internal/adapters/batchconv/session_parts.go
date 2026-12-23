@@ -89,8 +89,10 @@ func (s SessionWriter) partition(owner, cid string, stored map[string]any, prior
 	}
 	segments, err := reveal(s.Codec, owner, inline, true)
 	list, isList := segments.([]any)
-	allowed := s.PartsEnabled != nil && s.PartsEnabled(owner) && err == nil && isList && partsEligible(stored, fields, list)
-	if !allowed {
+	// Only promoting an inline transcript needs the switch. A conversation already in parts
+	// keeps taking words when it goes off: an inline rewrite would not fit its document.
+	admitted := prior != nil || s.PartsEnabled != nil && s.PartsEnabled(owner)
+	if !admitted || err != nil || !isList || !partsEligible(stored, fields, list) {
 		if prior == nil {
 			return none, nil // As before: Firestore refuses the oversized write and it is retried.
 		}
