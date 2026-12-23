@@ -370,6 +370,13 @@ void main() {
   for (final b in [Brightness.dark, Brightness.light]) {
     for (final (state, phase, wals, title, body) in [
       (
+        'phone-kept-ready',
+        OnDeviceModelPhase.installed,
+        [_kept(on, 95 * 60)],
+        '1h 35m on your phone',
+        'Omi kept this on your phone. Your phone transcribes it for free while it charges.'
+      ),
+      (
         'linked-only',
         OnDeviceModelPhase.installed,
         [_linked(on, 80 * 60)],
@@ -413,7 +420,8 @@ void main() {
           expect(find.descendant(of: card, matching: find.text(title)), findsOneWidget);
           expect(find.descendant(of: card, matching: find.text(body)), findsOneWidget);
           expect(find.descendant(of: card, matching: find.text('Upgrade to Omi Pro')), findsOneWidget);
-          expect(find.text('Transcribe on This Phone'), state == 'linked-mixed' ? findsOneWidget : findsNothing);
+          expect(find.text('Transcribe on This Phone'),
+              state == 'linked-mixed' || state == 'phone-kept-ready' ? findsOneWidget : findsNothing);
           expect(find.text("Use This Month's Minutes"), findsNothing);
           expect(find.text('Transcribed on this phone'),
               phase == OnDeviceModelPhase.unsupported ? findsNothing : findsOneWidget);
@@ -437,6 +445,51 @@ void main() {
         });
       });
     }
+
+    // Days 1 to 7 of a new Omi: the cloud transcribes, whatever the phone can do, and the page says so.
+    testWidgets('Plan & Usage: pairing-window-active (${b.name})', (tester) async {
+      await withClock(Clock.fixed(DateTime(2026, 12, 24, 9)), () async {
+        final controller = _controller();
+        addTearDown(controller.dispose);
+        final original = OnDeviceTranscriptionController.instance;
+        OnDeviceTranscriptionController.instance = controller;
+        addTearDown(() => OnDeviceTranscriptionController.instance = original);
+        UserSubscriptionResponse sub(DateTime endsAt) => UserSubscriptionResponse(
+              subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+              transcriptionSecondsUsed: 0,
+              transcriptionSecondsLimit: 18000,
+              wordsTranscribedUsed: 0,
+              insightsGainedUsed: 0,
+              transcriptionAllowance: TranscriptionAllowanceSnapshot.fromJson(
+                  const {'mode': 'managed', 'reason': 'pairing_window', 'monthly_cloud_minutes': false}),
+              pairingCloudWindowEndsAt: endsAt,
+            );
+        final usage = _usage(sub(DateTime(2026, 12, 30, 11)))
+          ..debugSetUsage(
+              'today',
+              UsageStats(
+                  transcriptionSeconds: 2 * 3600 + 14 * 60,
+                  speechSeconds: 0,
+                  wordsTranscribed: 18420,
+                  insightsGained: 23,
+                  memoriesCreated: 9),
+              const []);
+        addTearDown(usage.dispose);
+        await _show(tester, const UsagePage(debugSkipFetch: true), usage, b, height: 1040, sync: _FakeSync(const []));
+        expect(find.text('Cloud transcription through Dec 30'), findsOneWidget);
+        expect(find.text('Transcribed on this phone'), findsNothing);
+        await _snap(tester, '9-plan-usage-pairing-window-active-${b.name}');
+
+        // Settings > Transcription's Omi cloud row reads the same line.
+        await _show(tester, const _CloudRow(), usage, b, height: 330);
+        expect(find.text('Cloud transcription through Dec 30'), findsOneWidget);
+
+        // Over: back to this phone.
+        usage.debugSetSubscription(sub(DateTime(2026, 12, 24, 8)));
+        await _show(tester, const UsagePage(debugSkipFetch: true), usage, b, height: 1040, sync: _FakeSync(const []));
+        expect(find.text('Transcribed on this phone'), findsOneWidget);
+      });
+    });
   }
 
   testWidgets('a paid plan is never told its linked audio needs one', (tester) async {

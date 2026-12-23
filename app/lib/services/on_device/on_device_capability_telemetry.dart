@@ -1,6 +1,9 @@
 // Once a day per free account: can this phone transcribe by itself, and if not, why. It measures the
 // share of free phones the phone-first plan works on before the plan reaches more people. Closed
 // values only; it never asks for a permission and never affects transcription.
+//
+// Stored at 100%, not the 2% default, by a temporary waiver (David Zhang, 2026-12-23) until the free
+// plan's 10% rollout finishes: then take it off the keep list in contracts/analytics/posthog.json.
 
 import 'dart:io';
 

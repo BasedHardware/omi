@@ -30999,23 +30999,35 @@ abstract class AppLocalizations {
   /// **'Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.'**
   String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount);
 
-  /// Title of a Home card shown once, in the last 24 hours of the 7 days of cloud transcription that come with a new Omi.
-  ///
-  /// In en, this message translates to:
-  /// **'Unlimited cloud transcription ends soon'**
-  String get cloudWindowEndingTitle;
-
-  /// Body of the Home card 'Unlimited cloud transcription ends soon': what the free plan keeps doing on this phone afterwards.
-  ///
-  /// In en, this message translates to:
-  /// **'Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).'**
-  String get cloudWindowEndingBody;
-
-  /// Button on the Home card 'Unlimited cloud transcription ends soon': keep the free plan, with transcription on this phone. It closes the card.
+  /// Second button on the full-screen page 'Cloud transcription ends Dec 30': keep the free plan, with transcription on this phone. It closes the page.
   ///
   /// In en, this message translates to:
   /// **'Continue on This Phone'**
   String get continueOnThisPhone;
+
+  /// Home row, and the headline of the full-screen page it opens, on the last day of the 7 days of cloud transcription that come with a new Omi. {date} is a short date like 'Dec 30'.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud transcription ends {date}'**
+  String cloudTranscriptionEndsOn(String date);
+
+  /// Quiet status line under the plan name (Plan & Usage) and under 'Omi cloud' (Settings, Transcription) while the 7 days of cloud transcription that come with a new Omi are running. It works up to and including {date}, a short date like 'Dec 30'.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud transcription through {date}'**
+  String cloudTranscriptionThrough(String date);
+
+  /// Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that can transcribe by itself: what the paid plan keeps, and what the free plan does afterwards.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).'**
+  String get cloudWindowPaywallBody;
+
+  /// Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that cannot transcribe by itself. {date} is the same short date.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}.'**
+  String cloudWindowPaywallUnsupportedBody(String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

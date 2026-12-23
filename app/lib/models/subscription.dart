@@ -1,3 +1,5 @@
+import 'package:clock/clock.dart';
+
 import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as wire;
 import 'package:omi/models/transcription_allowance.dart';
 
@@ -834,6 +836,15 @@ class UserSubscriptionResponse {
   /// When the cloud transcription that comes with a first Omi ends (7 days, no card). Null when the
   /// server sent none: an older server, or an account without that window.
   final DateTime? pairingCloudWindowEndsAt;
+
+  /// [pairingCloudWindowEndsAt] while it lies ahead and is what this account transcribes with: null on
+  /// a paid plan or trial.
+  DateTime? get openPairingCloudWindowEndsAt {
+    final plan = subscription.plan;
+    final endsAt = pairingCloudWindowEndsAt;
+    if (plan.isPaid || plan.isUnknown || endsAt == null) return null;
+    return endsAt.isAfter(clock.now()) ? endsAt : null;
+  }
 
   UserSubscriptionResponse({
     required this.subscription,

@@ -796,8 +796,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cloudStorageDisabled',
     'cloudStorageEnabled',
     'cloudTranscription',
-    'cloudWindowEndingBody',
-    'cloudWindowEndingTitle',
+    'cloudWindowPaywallBody',
     'cmdRequired',
     'collapseAction',
     'collectingData',
@@ -4625,6 +4624,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cloudHeldAudioTitle': ['duration'],
     'cloudMinutesAvailable': ['minutes'],
     'cloudMinutesLeft': ['left', 'limit', 'date'],
+    'cloudTranscriptionEndsOn': ['date'],
+    'cloudTranscriptionThrough': ['date'],
+    'cloudWindowPaywallUnsupportedBody': ['date'],
     'confidenceIsConfirmed': ['name'],
     'confidenceMeterLabel': ['level'],
     'confidenceNextVoice': ['name'],
@@ -8378,12 +8380,22 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('cloudTranscription', localeName) ?? super.cloudTranscription;
 
   @override
-  String get cloudWindowEndingBody =>
-      RemoteCopy.active?.text('cloudWindowEndingBody', localeName) ?? super.cloudWindowEndingBody;
+  String cloudTranscriptionEndsOn(String date) =>
+      RemoteCopy.active?.format('cloudTranscriptionEndsOn', localeName, [date]) ?? super.cloudTranscriptionEndsOn(date);
 
   @override
-  String get cloudWindowEndingTitle =>
-      RemoteCopy.active?.text('cloudWindowEndingTitle', localeName) ?? super.cloudWindowEndingTitle;
+  String cloudTranscriptionThrough(String date) =>
+      RemoteCopy.active?.format('cloudTranscriptionThrough', localeName, [date]) ??
+      super.cloudTranscriptionThrough(date);
+
+  @override
+  String get cloudWindowPaywallBody =>
+      RemoteCopy.active?.text('cloudWindowPaywallBody', localeName) ?? super.cloudWindowPaywallBody;
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) =>
+      RemoteCopy.active?.format('cloudWindowPaywallUnsupportedBody', localeName, [date]) ??
+      super.cloudWindowPaywallUnsupportedBody(date);
 
   @override
   String get cmdRequired => RemoteCopy.active?.text('cmdRequired', localeName) ?? super.cmdRequired;

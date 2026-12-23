@@ -1,7 +1,6 @@
 // Home shows one prompt. After payment (a declined charge, then the confirmation of an automatic
 // move to monthly) and recordings at risk on this phone come the end of a new Omi's cloud week, the
-// plan choice of a free account out
-// of cloud minutes, voice setup, the device guide, the new-owner offer, free minutes, a locked row in
+// plan choice of a free account out of cloud minutes, voice setup, the device guide, the new-owner offer, free minutes, a locked row in
 // Today and Review. Connect an Agent and the quiet-payer row fill an empty slot, after the
 // switch-to-yearly row on its days.
 
@@ -25,7 +24,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
-import 'package:omi/pages/home/widgets/cloud_window_ending_card.dart';
+import 'package:omi/pages/home/widgets/cloud_window_ending_row.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/home_discovery_prompts.dart';
 import 'package:omi/pages/home/widgets/monthly_move_row.dart';
@@ -97,7 +96,7 @@ HomePrompt? homePrompt({
   // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
   // full phone pausing recording): it can be lost, so it goes before every other prompt.
   if (phoneOnlyAlert) return HomePrompt.phoneOnly;
-  // The new Omi's week of cloud transcription ends within a day: dated, and said once.
+  // The new Omi's week of cloud transcription ends within a day: dated, and gone when it ends.
   if (cloudWindowEnding) return HomePrompt.cloudWindowEnding;
   // Out of cloud minutes with nothing chosen: it decides whether recordings become conversations.
   if (planChoice) return HomePrompt.planChoice;
@@ -155,6 +154,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   bool _wasBackgrounded = false;
   Timer? _monthEnd;
   DateTime? _monthEndAt;
+  Timer? _windowEnd;
+  DateTime? _windowEndAt;
 
   @override
   void initState() {
@@ -219,9 +220,21 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     });
   }
 
+  /// Retires the cloud-window row the moment its window ends.
+  void _watchWindowEnd(DateTime? endsAt) {
+    if (endsAt == _windowEndAt) return;
+    _windowEnd?.cancel();
+    _windowEndAt = endsAt;
+    if (endsAt == null) return;
+    _windowEnd = Timer(endsAt.difference(clock.now()), () {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
     _monthEnd?.cancel();
+    _windowEnd?.cancel();
     PaywallPacing.shown.removeListener(_onPaywallShown);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -263,6 +276,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final choice = context.select<UsageProvider?, PlanChoice?>(PlanChoice.of);
     final cloudWindow = context.select<UsageProvider?, CloudWindowEnding?>(CloudWindowEnding.of);
     _watchMonthEnd(minutes?.expiresAt);
+    _watchWindowEnd(cloudWindow?.endsAt);
     // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
     // phone choice) is read again.
     final onTop = ModalRoute.of(context)?.isCurrent ?? true;
@@ -298,7 +312,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       HomePrompt.payment => const PaymentIssueRow(),
       HomePrompt.monthlyMove => MonthlyMoveRow(move: moved!, onAnswered: () => setState(() {})),
       HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
-      HomePrompt.cloudWindowEnding => CloudWindowEndingCard(window: cloudWindow!, onAnswered: () => setState(() {})),
+      HomePrompt.cloudWindowEnding => CloudWindowEndingRow(window: cloudWindow!),
       HomePrompt.planChoice => PlanChoiceRow(choice: choice!, onAnswered: () => setState(() {})),
       HomePrompt.voiceProfile => HomePromptCardRow(
           key: const ValueKey('home-voice-setup'),

@@ -281,6 +281,7 @@
     "Notification Frequency Changed",
     "Notification Sent",
     "Omi Double Tap",
+    "On Device Capability Observed",
     "Onboarding AI Tools Answered",
     "Onboarding Completed",
     "Onboarding First Capture Choice Selected",
@@ -5419,8 +5420,12 @@
    "reader": [
     "contracts/analytics/consumers/on-device-capability.sql"
    ],
-   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from about 8,659 free accounts active in 30 days; replace with a 7-day count once a release carries it.",
-   "sampled": "2% default (not on the keep list); a share of accounts, so readers need no reweighting."
+   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from about 8,659 free accounts active in 30 days; replace with a 7-day count once a release carries it. Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-23",
+    "reason": "SCA-6157 (R-20261223-01): waive to 100% sampling for free users until the 10% rollout finishes. Temporary."
+   }
   }
  }
 }

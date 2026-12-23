@@ -17782,12 +17782,24 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get cloudWindowEndingTitle => 'Unlimited cloud transcription ends soon';
-
-  @override
-  String get cloudWindowEndingBody =>
-      'Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).';
-
-  @override
   String get continueOnThisPhone => 'Continue on This Phone';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Cloud transcription ends $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Cloud transcription through $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after $date.';
+  }
 }

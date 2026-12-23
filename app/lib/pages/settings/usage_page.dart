@@ -490,6 +490,13 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     // The backend's name for the plan ("Plus", "Operator", …); "Free Plan" for the free tier.
     final planLabel = currentPlanDisplayName(context, provider.subscription);
 
+    // Where a free account's audio is transcribed now: the cloud while a new Omi's week is open, then
+    // this phone. Nothing to claim on a phone that has no speech engine.
+    final where = cloudWindowThroughLine(context, provider.subscription) ??
+        (phoneKeptEngineState(OnDeviceTranscriptionController.instance) == PhoneKeptEngineState.unsupported
+            ? null
+            : context.l10n.onDeviceTranscribedOnPhone);
+
     final badge = isPaid
         ? Container(
             padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
@@ -545,11 +552,9 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               ],
             ),
           if (!isPaid) ...[
-            // Not a claim to make on a phone that has no speech engine.
-            if (phoneKeptEngineState(OnDeviceTranscriptionController.instance) != PhoneKeptEngineState.unsupported) ...[
+            if (where != null) ...[
               const SizedBox(height: OmiSpacing.xxs),
-              Text(context.l10n.onDeviceTranscribedOnPhone,
-                  style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+              Text(where, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
             ],
             const SizedBox(height: OmiSpacing.md),
             OmiButton(
