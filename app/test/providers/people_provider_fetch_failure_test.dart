@@ -60,6 +60,19 @@ void main() {
     expect(provider.cleanUpCandidates, isEmpty);
   });
 
+  test('a late people response cannot refill the list or disk cache after an account change', () async {
+    final result = Completer<PeopleListResponse?>();
+    final provider = PeopleProvider(loadPeople: () => result.future);
+    addTearDown(provider.dispose);
+    final read = provider.refresh();
+    provider.clearUserData();
+    SharedPreferencesUtil().cachedPeople = [];
+    result.complete(PeopleListResponse(people: [alice]));
+    await read;
+    expect(provider.people, isEmpty);
+    expect(SharedPreferencesUtil().cachedPeople, isEmpty);
+  });
+
   test('legacy cached people stay Unknown on a failed refresh', () async {
     final provider = PeopleProvider(loadPeople: () async => null);
     addTearDown(provider.dispose);

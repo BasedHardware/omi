@@ -354,7 +354,8 @@ func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, row.UID, row.ID)
+		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL
+		AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`, row.UID, row.ID)
 	if err != nil {
 		return nil, nil, err
 	}
