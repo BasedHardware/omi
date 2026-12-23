@@ -246,9 +246,10 @@ def test_merge_waits_for_a_reserved_pack_whose_writer_may_still_upload_it(world)
     _commit(sequence=5)  # Audio that is already published does not hide the one still missing.
     _die(world, 'before_media', sequence=6)
     with pytest.raises(RuntimeError, match='may still be uploading'):
-        publish_pending_packs(world.private, UID, CID)
+        publish_pending_packs(world.private, UID, CID, require_uploaded=True)
+    publish_pending_packs(world.private, UID, CID)  # An automatic merge keeps the original, so it does not wait.
     late = _commit(sequence=6)  # Storage accepts the held pack on a later retry.
-    publish_pending_packs(world.private, UID, CID)
+    publish_pending_packs(world.private, UID, CID, require_uploaded=True)
     assert late.path in {pack['path'] for pack in _strict(world)}
 
 
@@ -256,17 +257,31 @@ def test_a_reservation_that_never_stores_audio_stops_a_merge_only_until_its_writ
     from utils.other import live_audio_hold
     from utils.other.raw_live_source import publish_pending_packs
 
-    # A writer lives at most the hold after its session ends, plus the listen pod's 360 s shutdown grace.
-    longest = timedelta(seconds=live_audio_hold.HOLD_SECONDS + 360)
+    longest = timedelta(seconds=live_audio_hold.HOLD_SECONDS + 60)  # Pod shutdown only cuts a hold short.
     assert raw_live_recovery.WRITER_MAY_RETURN >= 5 * longest
 
     _die(world, 'before_media')
     for ago in (timedelta(0), longest):
         world.reserved.ago = ago
         with pytest.raises(RuntimeError, match='may still be uploading'):
-            publish_pending_packs(world.private, UID, CID)
+            publish_pending_packs(world.private, UID, CID, require_uploaded=True)
     world.reserved.ago = raw_live_recovery.WRITER_MAY_RETURN + timedelta(minutes=1)
-    publish_pending_packs(world.private, UID, CID)  # The same merge now goes through; nothing had to be cleaned up.
+    publish_pending_packs(
+        world.private, UID, CID, require_uploaded=True
+    )  # The same merge now goes through; nothing had to be cleaned up.
+
+
+def test_pack_paths_show_audio_that_arrived_after_a_copy(world):
+    from utils.other.raw_live_source import regional_pack_paths
+
+    first = _commit(sequence=5)
+    before = regional_pack_paths(UID, CID)
+    assert before == {first.path}
+    _die(world, 'before_media', sequence=6)  # Reserved is enough: its audio may land at any time.
+    assert len(regional_pack_paths(UID, CID) - before) == 1
+    world.monkeypatch.setenv(FLAG, 'false')
+    world.monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', None)
+    assert regional_pack_paths(UID, CID) == set()
 
 
 def test_reservation_without_media_is_not_a_lost_pack(world):

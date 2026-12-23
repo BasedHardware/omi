@@ -222,6 +222,38 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
     return commit(client.transaction())
 
 
+def wait_for_audio(job_id: str, epoch: int, *, delay: timedelta, limit: timedelta, firestore_client: Any = None):
+    """Queue the same merge again after ``delay``, for at most ``limit`` in total. None once that is used up.
+
+    Nothing is held while it waits. The new generation fences the old delivery, and recovery stays due
+    one lease after the next run, so a lost wake rolls back like any other queued merge.
+    """
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> dict | None:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        now = _now()
+        started = row.get('audio_wait_started_at') or now
+        if not owned(row, epoch, now) or now + delay > started + limit:
+            return None
+        patch = dict(
+            status='queued',
+            phase='preparing',
+            dispatch_generation=int(row.get('dispatch_generation') or 1) + 1,
+            # A wait is not a failed attempt; cleanup has its own bounded budget.
+            attempt_count=max(0, int(row.get('attempt_count') or 0) - 1),
+            audio_wait_started_at=started,
+            updated_at=now,
+            reconcile_after_at=now + delay + LEASE,
+        )
+        transaction.update(ref, patch)
+        return row | patch | {'job_id': job_id, 'run_at': now + delay}
+
+    return commit(client.transaction())
+
+
 def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)

@@ -52,7 +52,8 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
 from utils.other.raw_audio_read import invalidate_pack_index
-from utils.other.raw_live_source import publish_pending_packs
+from utils.other.raw_live_recovery import UploadPending
+from utils.other.raw_live_source import publish_pending_packs, regional_pack_paths
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -319,8 +320,11 @@ def perform_merge_async(
         # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
         copy_sources = [c for c in sorted_convs if not c.get('v3_derived')]
+        packs_before_copy = {c['id']: regional_pack_paths(uid, c['id']) for c in copy_sources}
         merged_audio_files = (
-            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, strict=True, skip_existing=True)
+            _copy_audio_chunks_for_merge(
+                uid, copy_sources, new_conversation_id, strict=True, skip_existing=True, require_uploaded=True
+            )
             if copy_sources
             else []
         )
@@ -479,6 +483,9 @@ def perform_merge_async(
 
         from database.review_overlay_merge import transfer
 
+        # Processing takes a while. A pack that arrived since the copy is only in its source.
+        if any(regional_pack_paths(uid, cid) - packs for cid, packs in packs_before_copy.items()):
+            raise RuntimeError('source audio arrived after the merge copied it')
         checkpoint('source_retraction')
         if transfer(
             uid,
@@ -545,6 +552,8 @@ def perform_merge_async(
         return None
     except Exception as e:
         if merge_job_id is not None:
+            if isinstance(e, UploadPending):
+                raise  # No source is deleted yet; the job waits and runs again from the start.
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
             logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
@@ -734,6 +743,7 @@ def _copy_audio_chunks_for_merge(
     *,
     strict: bool = False,
     skip_existing: bool = False,
+    require_uploaded: bool = False,
 ) -> List[AudioFile]:
     """
     Copy audio chunks from all source conversations to new conversation.
@@ -757,6 +767,8 @@ def _copy_audio_chunks_for_merge(
         skip_existing: Sync bridges re-run for every late append to a donor. Skip a
             destination that already holds the same bytes, and create/replace only under a
             generation precondition so concurrent bridges never mutate one object twice.
+        require_uploaded: The caller deletes the originals next, so raise ``UploadPending``, before
+            copying anything, while audio reserved for a source may still be uploading.
 
     Returns:
         List of AudioFile objects
@@ -781,6 +793,10 @@ def _copy_audio_chunks_for_merge(
     if skip_existing:
         existing_in(private_cloud_sync_bucket)
 
+    if require_uploaded:
+        for conv in conversations:
+            publish_pending_packs(bucket, uid, conv["id"], require_uploaded=True)
+
     for conv in conversations:
         conv_id = conv["id"]
 
@@ -791,7 +807,7 @@ def _copy_audio_chunks_for_merge(
         # into _handle_merge_failure, which runs before any source is deleted. For the same reason a
         # failed raw-archive listing raises rather than returning only the legacy chunks.
         identity = {'source_identity': True} if skip_existing else {}
-        publish_pending_packs(bucket, uid, conv_id)
+        publish_pending_packs(bucket, uid, conv_id, require_uploaded=require_uploaded)
         invalidate_pack_index(bucket, uid, conv_id)
         chunks = list_audio_chunks(uid, conv_id, require_archive=True, **identity)
         for chunk in chunks:

@@ -33,6 +33,10 @@ MAX_RECOVERY_SECONDS = 60
 WRITER_MAY_RETURN = timedelta(hours=1)
 
 
+class UploadPending(RuntimeError):
+    """A recent reservation has nothing stored yet, and its writer may still be retrying."""
+
+
 class _Unrecovered(Exception):
     def __init__(self, reason: Reason):
         super().__init__(reason)
@@ -43,7 +47,7 @@ def receipts_after_recovery(bucket, uid, cid, *, deadline, timeout, limit, requi
     """Committed receipts, including those this call publishes. No pending route means no storage call.
 
     ``require`` is for a caller that deletes the source next. It raises when a stored pack stays
-    unpublished, or when a recent reservation has nothing stored because its writer may still be retrying.
+    unpublished, or ``UploadPending`` when a recent reservation has nothing stored.
     """
     routes = raw_live_routes.committed_and_pending_routes(
         uid, cid, limit=limit + 1, timeout=io_timeout(deadline, timeout)
@@ -59,7 +63,7 @@ def receipts_after_recovery(bucket, uid, cid, *, deadline, timeout, limit, requi
         if require and failures:
             raise RuntimeError('stored regional audio could not be published')
         if require and any(pending[path] > datetime.now(timezone.utc) - WRITER_MAY_RETURN for path in unstored):
-            raise RuntimeError('reserved regional audio may still be uploading')
+            raise UploadPending('reserved regional audio may still be uploading')
         receipts.extend(recovered)
     return receipts
 

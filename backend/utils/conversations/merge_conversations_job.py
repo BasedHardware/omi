@@ -1,12 +1,24 @@
 """Lifecycle-owned durable merge coordinator; reconciliation survives mode-off."""
 
 import asyncio
+from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any
 
 from database import conversation_merge_jobs as store
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
+from utils.other import live_audio_hold
+from utils.other.raw_live_recovery import UploadPending
+
+logger = logging.getLogger(__name__)
+
+# Live audio that storage refused retries for HOLD_SECONDS after its session ends. Its last write can
+# start just before that and makes a few storage calls of at most 10 seconds each.
+LAST_WRITE_SECONDS = 60
+AUDIO_WAIT = timedelta(seconds=live_audio_hold.HOLD_SECONDS + LAST_WRITE_SECONDS)
+AUDIO_WAIT_STEP = timedelta(seconds=30)
 
 
 class MergeLeaseLost(RuntimeError):
@@ -20,6 +32,32 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
 def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:
     if not store.renew(job_id, epoch, phase=phase):
         raise MergeLeaseLost('merge lease is no longer current')
+
+
+def _report_wait(job: dict, outcome: str) -> None:
+    """One line for each merge that waited for audio, when it ends."""
+    if started := job.get('audio_wait_started_at'):
+        seconds = (datetime.now(timezone.utc) - started).total_seconds()
+        logger.warning('event=conversation_merge_audio_wait outcome=%s seconds=%.0f', outcome, seconds)
+
+
+def _wait_for_audio(job: dict) -> str:
+    """Run this merge again shortly, or stop it. Its sources and their audio are kept either way."""
+    from utils.cloud_tasks import enqueue_listen_finalization_job
+
+    waiting = store.wait_for_audio(job['job_id'], job['lease_epoch'], delay=AUDIO_WAIT_STEP, limit=AUDIO_WAIT)
+    if waiting is None:
+        _report_wait(job, 'stopped')
+        return 'recovery_pending'
+    try:
+        enqueue_listen_finalization_job(
+            job['job_id'], waiting['dispatch_generation'], schedule_at=int(waiting['run_at'].timestamp())
+        )
+    except Exception as error:
+        logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(error).__name__)
+        _report_wait(waiting, 'not_queued')
+        return 'recovery_pending'
+    return 'waiting_for_audio'
 
 
 async def run(job_id: str, generation: int | None = None) -> str:
@@ -57,9 +95,12 @@ async def run(job_id: str, generation: int | None = None) -> str:
                 merge_lease_epoch=epoch,
                 merge_target_id=job['merge_target_id'],
             )
+        _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:
             return 'completed' if await run_blocking(db_executor, store.finish, job_id, epoch) else 'fenced'
         return 'recovery_pending'
+    except UploadPending:
+        return await run_blocking(db_executor, _wait_for_audio, job)
     finally:
         stop.set()
         await heartbeat
