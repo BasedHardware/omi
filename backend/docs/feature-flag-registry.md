@@ -948,6 +948,7 @@ and an explicit empty literal renders as `''`.
 | `task_presence_identity_key` | Default off; true restores Home's task-badge re-read on every list read (object identities and loading flags as the invalidation key) instead of only when a row's badge inputs change or the 5-minute revalidation is due | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Margin |
 | `wal_sqlite_store_off` | True keeps the iOS and Android recording index in wals.json and the pendant custody checkpoints in their JSON files; false or absent keeps them in wal_index.sqlite; unreadable uses the last resolved value | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
 | `wal_worker_mutations_off` | True restores previous recording cleanup, census, history and playback reads. False or absent enables worker cleanup, streaming totals and census, and paged playback. | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Mobile |
+| `web-recorder-reconnect-disabled` | True restores the web recorder's three quick retries then stop. False, absent or unreadable holds up to 120 seconds of audio and retries a dropped connection for five minutes. | web-app | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Churn |
 
 ### config_switch
 
