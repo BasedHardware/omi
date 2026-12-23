@@ -56,16 +56,23 @@ func (s *Store) Subscription(ctx context.Context, c apix.Call, _ userstail.Clien
 		v.Plan = map[string]any{"plan": plan.Plan, "limits": map[string]any{}}
 		v.Allowance = &userstail.Allowance{Mode: "managed"}
 		if !plan.paid() {
-			remaining, err := available(ctx, s.pool, a.Tenant(), plan, false)
+			remaining, known, err := ownerLeft(ctx, s.pool, a.Tenant(), plan)
+			if plan.NewFree {
+				remaining, known, err = ownerLeftIntro(ctx, s.pool, a.Tenant(), plan)
+			}
 			if err != nil {
 				return err
 			}
-			v.SecondsUsed = userstail.FreeSeconds - int64(remaining)
-			v.Allowance.Limit = new(int64(userstail.FreeSeconds))
-			v.Allowance.Remaining = new(int64(remaining))
-			if remaining < 1 {
-				v.Allowance.Mode = "on_device"
-				v.Allowance.Reason = "plan_allowance_exhausted"
+			// Without a current decision from the edge the figure would be Go's own
+			// reservations alone, which ignore minutes used in Python: say nothing.
+			if known && remaining < fundedSeconds/10 {
+				v.SecondsUsed = userstail.FreeSeconds - int64(min(remaining, userstail.FreeSeconds))
+				v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+				v.Allowance.Remaining = new(int64(remaining))
+				if remaining < 1 {
+					v.Allowance.Mode = "on_device"
+					v.Allowance.Reason = "plan_allowance_exhausted"
+				}
 			}
 		}
 		if held.Count > 0 {

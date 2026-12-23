@@ -1548,8 +1548,13 @@ def _monthly_allowance(uid, limit, usage, support_credit):
         return _closed('usage_invalid', limit_seconds=limit)
     remaining = max(0, limit - used)
     if remaining > 0:
+        published = usage.get('go_published_seconds', 0)
         return TranscriptionAllowance(
-            TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=limit
+            TRANSCRIPTION_MODE_MANAGED,
+            remaining,
+            'plan_within_allowance',
+            limit_seconds=limit,
+            go_published_seconds=published if type(published) is int and published > 0 else 0,
         )
     exhausted = TranscriptionAllowance(TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=limit)
     return credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted

@@ -29,6 +29,7 @@ const (
 	sessionStatusPath    = "/internal/batch/session-status/"
 	sessionCaptureHeader = "X-Omi-Session-Capture"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
+	sessionUsagePath     = "/internal/batch/session-usage"
 	sessionUploadLimit   = 160 << 20
 )
 
@@ -61,6 +62,10 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
+	// allowance is the edge's signed allowance decision for this upload. It
+	// rides a header of its own, so an older workerd ignores it and an older
+	// edge sends none; either way the plan is read here, as before.
+	allowance *session.AllowanceClaim
 }
 
 func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
@@ -97,6 +102,9 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
+	if admission && funding == "platform" {
+		proved.allowance = s.allowanceClaim(r, encoded)
+	}
 	return proved
 }
 
@@ -108,6 +116,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -190,6 +199,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	details.AcceptBy = proof.expires
+	details.Allowance = proof.allowance
 	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)

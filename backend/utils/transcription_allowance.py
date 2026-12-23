@@ -21,6 +21,9 @@ class TranscriptionAllowance:
     reason: str
     # Total managed budget, distinct from remaining after usage. None is unlimited.
     limit_seconds: Optional[int] = 0
+    # Seconds Go sessions transcribed this month that the usage ledger already counts, so
+    # remaining plus this is what the owner had before any Go work (0 when unknown).
+    go_published_seconds: int = 0
 
     @property
     def managed(self) -> bool:

@@ -22,6 +22,9 @@ from database.monthly_usage_observation import observe_monthly_usage
 from utils.observability.fallback import record_fallback
 
 SCHEMA_VERSION = 1
+# Go session seconds already counted in the totals: written with them, read by the edge so Go's own
+# spend is not taken off twice. Absent means none.
+GO_PUBLISHED_FIELD = 'go_published_seconds'
 
 
 class UsagePublicationRootMissing(DestructiveOperationInProgress):
@@ -266,6 +269,9 @@ def read_monthly_totals(
                             for key in FIELDS:
                                 stats[key] += values.get(key, 0)
             _observe_total(uid, date, start_date, stats, firestore_client, read_time, epoch, shadow_metadata)
+            published = data.get(GO_PUBLISHED_FIELD, 0)
+            if type(published) in (int, float) and math.isfinite(published) and published > 0:
+                return {**stats, GO_PUBLISHED_FIELD: int(published)}
             return stats
     except Exception:
         # Do not retain a stale total on transaction/read failure.

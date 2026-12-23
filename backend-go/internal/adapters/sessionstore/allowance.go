@@ -26,7 +26,7 @@ const parkDeadline = `LEAST(statement_timestamp()+interval '6 days',
  CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
- (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false)) AND t.entitlement_check_at IS NOT NULL))`
+ (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false) OR COALESCE(c.metadata ? 'vendor_resend',false)) AND t.entitlement_check_at IS NOT NULL))`
 
 const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
  SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
@@ -72,6 +72,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
+	// Claim is the edge's allowance decision for this upload. See bindClaim.
+	Claim *session.AllowanceClaim
 }
 
 func (p AudioPlan) period() string { return p.Now.UTC().Format("2006-01") }
@@ -88,8 +90,137 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 	}
 	var reserved float64
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
- WHERE uid=$1 AND ($2 OR period=$3)`, uid, automatic, plan.period()).Scan(&reserved)
+ WHERE uid=$1 AND ($2 OR period=$3) AND request_key !~ $4`, uid, automatic, plan.period(), receiptKeys).Scan(&reserved)
 	return max(0, userstail.FreeSeconds-reserved), err
+}
+
+// The monthly claim keeps one receipt in the reservation table, so no schema
+// changes: the audio it admitted this month.
+const grantKey = "monthly:"
+
+// speechKey receipts hold the platform speech seconds this engine settled for
+// ordinary sync uploads in a month (not the audio Python already debits: journals,
+// cap holds and Records). They are what the usage publisher reads, and no
+// reservation sum counts them.
+const (
+	speechKey  = "speech:"
+	freshKey   = "fresh:"
+	meteredKey = "metered:"
+	// receiptKeys matches the receipt rows, which no reservation sum counts.
+	receiptKeys = "^(speech|fresh|metered|claim|claimat):"
+	// usageKeys are the receipts that hold speech seconds. The stored decision
+	// (claim, claimat) holds an allowance and a clock time and is never speech.
+	usageKeys = "^(speech|fresh|metered):"
+	// claimKey and claimAtKey keep the owner's latest signed decision for a month:
+	// the seconds it allowed and when it was signed. Not a reservation.
+	claimKey   = "claim:"
+	claimAtKey = "claimat:"
+	// claimTTL is how long the latest decision stands in for the edge. Python's own
+	// use since it is unknown, so past this nothing is released on its word.
+	claimTTL = 15 * time.Minute
+	// fundedSeconds stands for "no limit" in a stored claim.
+	fundedSeconds = 1e12
+)
+
+// settleReservedSQL gives back what a settled chunk reserved above what it used:
+// a complete chunk keeps its speech seconds, a failed one nothing. It runs once
+// per chunk under the tenant lock, whichever path settled it.
+const settleReservedSQL = `WITH done AS (
+ SELECT chunk_key, (metadata->>'free_reserved')::float8 AS reserved,
+  CASE WHEN state='complete' THEN LEAST((metadata->>'free_reserved')::float8, speech_seconds) ELSE 0 END AS kept
+ FROM session_chunks WHERE uid=$1 AND metadata->>'free_period'=$2 AND state IN ('complete','failed')
+ AND NOT COALESCE(metadata ? 'free_settled',false) FOR UPDATE
+ ), marked AS (
+ UPDATE session_chunks c SET metadata=c.metadata||'{"free_settled":true}'::jsonb
+ FROM done d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key RETURNING d.reserved-d.kept AS refund)
+ UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-(SELECT COALESCE(sum(refund),0) FROM marked))
+ WHERE uid=$1 AND request_key=$3 AND EXISTS (SELECT FROM marked)`
+
+// bindClaim attaches the edge's decision. "Funded" holds in any month: it has
+// no amount to charge. A seconds claim is for the month the edge read, which is
+// this month or, for a proof that crossed midnight UTC at month end, the last.
+// Its seconds, zero included, are charged to that month's receipt. A claim of
+// any other month leaves the plan as observed.
+func bindClaim(plan *AudioPlan, c *session.AllowanceClaim) {
+	if plan == nil || c == nil || (!c.Funded && (c.Seconds < 0 || (c.Period != plan.period() && c.Period != plan.previousPeriod()))) {
+		return
+	}
+	plan.Claim = c
+}
+
+// previousPeriod is the month before the observation's.
+func (p AudioPlan) previousPeriod() string {
+	now := p.Now.UTC()
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0).Format("2006-01")
+}
+
+// claimPeriod is the month a metered claim is charged to.
+func (p AudioPlan) claimPeriod() string {
+	if p.metered() {
+		return p.Claim.Period
+	}
+	return p.period()
+}
+
+// funded is true when the edge allowed the owner without limit.
+func (p AudioPlan) funded() bool { return p.Claim != nil && p.Claim.Funded }
+
+// metered is true when the edge allowed only some seconds.
+func (p AudioPlan) metered() bool { return p.Claim != nil && !p.Claim.Funded }
+
+// claimLeft is what a metered claim still admits, under the tenant lock. The
+// edge's remainder counts only usage Firestore holds, which has the seconds this
+// engine settled and published under the claim and nothing else of Go's, so
+// the edge adds those back and every second reserved this month is taken off
+// here: admitted under the claim, released by the Process choice, or granted
+// by the introductory allowance. Concurrent uploads each carry the same
+// remainder and are charged one after another against it.
+func claimLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (float64, error) {
+	var spent float64
+	period := plan.claimPeriod()
+	if _, err := tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period); err != nil {
+		return 0, err
+	}
+	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
+ WHERE uid=$1 AND period=$2 AND request_key !~ $3`, uid, period, receiptKeys).Scan(&spent)
+	return max(0, float64(plan.Claim.Seconds)-spent), err
+}
+
+// recordClaim keeps the decision an admission was made under, under the tenant lock.
+func recordClaim(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) error {
+	period, seconds := plan.claimPeriod(), fundedSeconds
+	if plan.metered() {
+		seconds = float64(plan.Claim.Seconds)
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ($1,$2,$4,'none',$5),($1,$3,$4,'none',$6)
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds`,
+		uid, claimKey+period, claimAtKey+period, period, seconds, float64(plan.Now.Unix()))
+	return err
+}
+
+// ownerLeft is what the owner may still have processed this month, for every
+// caller that has no upload in hand (the Process choice and the subscription
+// view): the latest signed decision, minus everything Go has reserved this month
+// since Python resolved it. Seconds Go settled and published are in the signed
+// number and in the reservations alike, so they come off once. Unknown when no
+// decision is current: Python's own use since then cannot be seen, so the caller
+// must not release or report from Go's reservations alone.
+func ownerLeft(ctx context.Context, tx database, uid string, plan AudioPlan) (left float64, known bool, err error) {
+	var allowed, at, spent float64
+	err = tx.QueryRow(ctx, `SELECT
+ COALESCE(max(seconds) FILTER (WHERE request_key=$2),-1),
+ COALESCE(max(seconds) FILTER (WHERE request_key=$3),0),
+ COALESCE(sum(seconds) FILTER (WHERE request_key !~ $4),0)
+ FROM session_audio_reservations WHERE uid=$1 AND period=$5`,
+		uid, claimKey+plan.period(), claimAtKey+plan.period(), receiptKeys, plan.period()).Scan(&allowed, &at, &spent)
+	if err != nil || allowed < 0 || at < float64(plan.Now.Add(-claimTTL).Unix()) {
+		return 0, false, err
+	}
+	return max(0, allowed-spent), true, nil
 }
 
 // The tenant lock protects the balance check and receipt in the same transaction.
@@ -114,6 +245,8 @@ const parkSQL = `WITH inputs AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
+ WHEN $6::text<>'' AND NOT d.held THEN COALESCE(c.metadata,'{}'::jsonb)||
+ jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s)
  ELSE c.metadata END
  FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key
  RETURNING CASE WHEN NOT d.held THEN c.capture_end_s-c.capture_start_s ELSE 0 END AS duration)
@@ -126,23 +259,46 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 	}
 	var remaining float64
 	var paidUntil int64
+	capped := plan != nil && !plan.funded()
 	if plan != nil {
 		var err error
-		remaining, err = available(ctx, tx, uid, *plan, true)
+		switch {
+		case plan.funded():
+			err = recordClaim(ctx, tx, uid, *plan)
+		case plan.metered():
+			remaining, err = claimLeft(ctx, tx, uid, *plan)
+			if err == nil {
+				err = recordClaim(ctx, tx, uid, *plan)
+			}
+			// Python admits a whole upload when anything is left and charges what it
+			// transcribes, so a clip that crosses the limit is admitted with the
+			// rest of its upload, and nothing is admitted once nothing is left.
+			capped = remaining <= 0
+		default:
+			remaining, err = available(ctx, tx, uid, *plan, true)
+		}
 		if err != nil {
 			return err
 		}
-		if plan.paid() {
+		if plan.paid() && !plan.metered() {
 			paidUntil = plan.PaidUntil
 		}
 	}
 	var seconds float64
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil, paidUntil, remaining).Scan(&seconds)
+	reservedPeriod := ""
+	if plan != nil && plan.metered() {
+		reservedPeriod = plan.claimPeriod()
+	}
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, capped, paidUntil, remaining, reservedPeriod).Scan(&seconds)
 	if err != nil {
 		return err
 	}
-	if plan != nil && !plan.paid() && seconds > 0 {
-		return reserve(ctx, tx, uid, "intro:"+plan.period(), plan.period(), "processing", seconds)
+	if plan != nil && seconds > 0 && !plan.funded() && (plan.metered() || !plan.paid()) {
+		key := "intro:"
+		if plan.metered() {
+			key = grantKey
+		}
+		return reserve(ctx, tx, uid, key+plan.claimPeriod(), plan.claimPeriod(), "processing", seconds)
 	}
 	return nil
 }
@@ -209,7 +365,19 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		if !errors.Is(prior, pgx.ErrNoRows) {
 			return prior
 		}
-		remaining, err := available(ctx, tx, uid, plan, false)
+		var remaining float64
+		var err error
+		if plan.NewFree {
+			remaining, err = available(ctx, tx, uid, plan, false)
+		} else if !plan.paid() {
+			var known bool
+			if remaining, known, err = ownerLeft(ctx, tx, uid, plan); err == nil && !known {
+				// No current decision: keep the audio held, record nothing, so a retry
+				// with the same key is judged afresh once the edge has spoken.
+				out.State = "waiting_choice"
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -244,4 +412,11 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 	}
 	out.Exhausted = out.State == "capped"
 	return out, done, err
+}
+
+// ownerLeftIntro is the introductory allowance's own balance, for an owner the
+// account grants it explicitly (`NewFree`). It is Go's number by design.
+func ownerLeftIntro(ctx context.Context, tx database, uid string, plan AudioPlan) (float64, bool, error) {
+	left, err := available(ctx, tx, uid, plan, false)
+	return left, true, err
 }
