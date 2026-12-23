@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -20,12 +22,14 @@ func TestLateWordsReturnToTheConversationClosedAsEmpty(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		change  map[string]any
+		owner   map[string]any
 		unsaved bool
 		want    error
 	}{
 		{name: "link cleared"},
 		{name: "linked to another session", change: map[string]any{sessionBinding: "other"}, want: session.ErrInitializeAbsent},
 		{name: "deleted", change: map[string]any{"deleted": true}, want: session.ErrInitializeAbsent},
+		{name: "cloud sync turned off", owner: map[string]any{"private_cloud_sync_enabled": false}, want: ErrPrivacy},
 		{name: "may belong to a deleted recording", unsaved: true, want: session.ErrInitializeRefused},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -57,6 +61,11 @@ func TestLateWordsReturnToTheConversationClosedAsEmpty(t *testing.T) {
 				fields := doc.Data()
 				maps.Copy(fields, c.change)
 				if _, err = ref.Set(ctx, fields); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.owner != nil {
+				if _, err = user.Set(ctx, c.owner, firestore.MergeAll); err != nil {
 					t.Fatal(err)
 				}
 			}
