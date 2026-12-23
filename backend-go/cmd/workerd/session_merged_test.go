@@ -124,7 +124,8 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: f.uid, Revision: time.Now(), Refused: true, Deleting: true}); err != nil {
 			t.Fatal(err)
 		}
-		f.passes(2)
+		// One row a pass, and the waiting row takes its turn.
+		f.passes(6)
 		f.checkErased("")
 	})
 	t.Run("through two merges", func(t *testing.T) {

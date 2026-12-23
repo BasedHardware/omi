@@ -34,13 +34,16 @@ func (f *recordFixture) publishTwice() {
 	}
 }
 
+// words counts the published chunks whose text a reader of the conversation gets.
 func (f *recordFixture) words(id string) int {
 	f.t.Helper()
-	segments, ok := f.conversation(id)["transcript_segments"].([]any)
-	if !ok {
-		f.t.Fatalf("%s has no readable transcript", id)
+	texts := f.texts(f.conversation(id))
+	for _, text := range texts {
+		if text != "Batch words." {
+			f.t.Fatalf("unexpected text %q", text)
+		}
 	}
-	return len(segments)
+	return len(texts)
 }
 
 // checkSuccessor publishes the successor and checks how many chunks each session holds.
@@ -61,7 +64,7 @@ func (f *recordFixture) checkSuccessor(first string, kept, moved int) string {
 	f.sid = next
 	f.publishTwice()
 	if f.state().dirty || f.words(next) != moved {
-		t.Fatalf("successor not published: %+v", f.state())
+		t.Fatalf("successor not published: %+v, %d of %d texts", f.state(), f.words(next), moved)
 	}
 	if visibility := f.conversation(next)["visibility"]; visibility != nil {
 		t.Fatalf("new conversation is not private: %v", visibility)
@@ -179,7 +182,7 @@ func TestSharedRecordingStillGetsItsOwnBatchWords(t *testing.T) {
 		t.Fatal("chunks did not share a session")
 	}
 	f.publishTwice()
-	if f.conversation("recording")["sync_batch_session_revision"] == nil {
+	if f.words("recording") != 1 {
 		t.Fatal("recording lost its batch words")
 	}
 	if got := f.conversation("recording")["finished_at"].(time.Time); got.After(time.Unix(recordCapture+30, 0)) {
