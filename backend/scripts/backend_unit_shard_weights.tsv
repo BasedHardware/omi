@@ -1832,7 +1832,6 @@ tests/unit/test_neg_coverage_exporter.py	2.0
 tests/unit/test_neo_desktop_grandfather.py	4.0
 tests/unit/test_new_owner_offer.py	5.0
 tests/unit/test_new_usage_tracking_gaps.py	2.0
-tests/unit/test_nllb_service_metrics.py	4.0
 tests/unit/test_no_speech_operator.py	8.0
 tests/unit/test_no_speech_terminal.py	3.0
 tests/unit/test_non_active_route_admin_endpoint.py	2.0
@@ -2715,7 +2714,6 @@ tests/unit/test_sync_playback_service.py	3.0
 tests/unit/test_sync_poll_limit.py	15.0
 tests/unit/test_sync_processing_hold.py	12.0
 tests/unit/test_sync_receipt_clock_anchor.py	3.0
-tests/unit/test_sync_receipts_wait_account_deletion.py	15.0
 tests/unit/test_sync_record_coverage_wait_memo.py	3.0
 tests/unit/test_sync_record_usage.py	2.0
 tests/unit/test_sync_record_wait_metrics.py	4.0
@@ -2798,7 +2796,6 @@ tests/unit/test_transcript_strict_decode.py	3.0
 tests/unit/test_transcription_allowance.py	4.0
 tests/unit/test_transcription_outcomes.py	2.0
 tests/unit/test_transcription_pending_retry.py	15.0
-tests/unit/test_transcription_shadow.py	12.0
 tests/unit/test_transcription_vocabulary_limit.py	11.0
 tests/unit/test_transcription_wait_repair.py	3.0
 tests/unit/test_translation_byok_deadline.py	5.0

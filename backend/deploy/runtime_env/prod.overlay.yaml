@@ -483,21 +483,6 @@ overlay:
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
           value: 'false'
           category: rollout
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'true'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '1200'
-          category: rollout
         TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
           value: '150'
           category: rollout
@@ -820,7 +805,7 @@ overlay:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
           GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
           # SCA-9435 / #29267 (David authorized live recovery 2026-12-20): enable verified external Record replay & sync WAL route (#29009).
-          # Rollback: set GO_BATCH_RECORD_WAL_ROUTE='off' first and drain Go-owned WALs before setting this 'false'; recompose runtime_env.yaml and re-render feature-flag-registry.md.
+          # Rollback: drain Go-owned WALs before setting this 'false'. Leave GO_BATCH_RECORD_WAL_ROUTE as is: the coalescing and drain pin checks no longer depend on it (SCA-10339). Recompose runtime_env.yaml and re-render feature-flag-registry.md.
           GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: &go_batch_external_record_settlement_enabled {value: 'true', category: rollout}
           GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
@@ -929,7 +914,7 @@ overlay:
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
           # Activated by David 2026-11-22 on every role (SCA-3544); rollback is 'false'.
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
-          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
+          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
@@ -1059,18 +1044,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -1236,13 +1209,18 @@ overlay:
           # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
           # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
-          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
-          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # SCA-9589 Shopify free-month grants: pilot from 2026-12-22 (David's 80/20 Commerce & Trial cut
+          # ruling: GO to exit shadow). Pilot grants 30 days of cardless Omi Pro for the three
+          # omi-q4-free-month SKUs only, by verified-email auto-claim on GET /v1/users/me/subscription or the
+          # 1-tap claim link/code. Shadow (2026-12-18..22) verified the HMAC webhooks and recorded 0 grants
+          # because no free-month order arrived; the internal test order was not placed. 'on' covers every
+          # mapped SKU; keep pilot until the win gate (>=25 delivered pilot orders + 7d: >=50% claimed, 0
+          # unintended charges and 0 double grants).
           # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
           # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
           # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
-          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
-          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
+          # the lookup. Rollback: 'shadow' (records grants only) or 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: pilot, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout
@@ -1677,18 +1655,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -2245,18 +2211,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -2975,11 +2929,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 + #28809 (#28410) Stage 3 (50 -> 200/hr) after clean 24h Stage 2 soak (#28915: 1,135 unparked, 99.4% settled, 0 re-parks, $0.28 Modulate STT, 58.4k reads, 0 push/dupe spike): bounded all-owners scan on backend-integration only (300-min monthly cap and OWNERS='*' untouched); rollback: set MAX_PER_HOUR='50' or '0' / ENABLED='false'.
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
+          # Stage 3 safety reduction. See backend/docs/listen_pusher_pipeline/changes/2026-12-23-parked-empty-asr-stage3.md
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '150', category: rollout}
           # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
           # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
           BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}

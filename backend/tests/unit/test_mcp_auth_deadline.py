@@ -6,13 +6,15 @@ from unittest.mock import Mock
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, PermissionDenied, RetryError, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1 import _helpers, types
+from google.cloud.firestore_v1.services.firestore.transports.grpc import FirestoreGrpcTransport
+import grpc
 import pytest
 
-from database import _client, fsr_read_cache, mcp_api_key, mcp_auth_read, mcp_oauth, redis_db, rpc_deadline
+from database import _client, fsr_read_cache, mcp_auth_read, mcp_oauth, redis_db, rpc_deadline
 from routers import mcp_sse
 from utils import db_preflight
 from utils.executors import MonitoredThreadPoolExecutor
@@ -91,14 +93,8 @@ class AuthRPCs:
 
 
 @pytest.fixture
-def rpcs(monkeypatch):
-    api = AuthRPCs()
-    client = firestore.Client(project='test', credentials=AnonymousCredentials())
-    client._firestore_api_internal = api
-    monkeypatch.setattr(rpc_deadline, 'now', lambda: api.now)
-    monkeypatch.setattr(mcp_auth_read, 'time', Mock(monotonic=lambda: api.now))
-    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
-    monkeypatch.setattr(mcp_api_key, '_db', lambda: client)
+def hosted(monkeypatch):
+    monkeypatch.setattr(_client, '_mcp_auth_clients', {})
     # Use the real cache clients and signing code against an empty Redis store.
     redis = Mock()
     redis.get.return_value = redis.eval.return_value = None
@@ -109,7 +105,29 @@ def rpcs(monkeypatch):
     monkeypatch.setenv('ACCOUNT_CUTOVER_ENFORCEMENT', 'on')
     monkeypatch.setattr(transport, 'log_mcp_request', Mock())
     monkeypatch.setattr(transport, 'schedule_mcp_active', Mock())
+    monkeypatch.setattr(transport, '_charge_admission', Mock())
     monkeypatch.delenv('MCP_AUTH_EXECUTOR', raising=False)
+    app = FastAPI()
+    app.include_router(mcp_sse.router)
+    return app
+
+
+@pytest.fixture
+def rpcs(hosted, monkeypatch):
+    api = AuthRPCs()
+    shared = firestore.Client(project='test', credentials=AnonymousCredentials())
+    shared._firestore_api_internal = api
+    monkeypatch.setattr(_client, '_firestore_client', shared)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', shared)
+
+    def build(source):
+        client = firestore.Client(project=source.project, credentials=source._credentials)
+        client._firestore_api_internal = api
+        return client
+
+    monkeypatch.setattr(_client, '_build_mcp_auth_firestore_client', build)
+    monkeypatch.setattr(rpc_deadline, 'now', lambda: api.now)
+    monkeypatch.setattr(mcp_auth_read, 'time', Mock(monotonic=lambda: api.now))
     return api
 
 
@@ -129,12 +147,12 @@ def rpcs(monkeypatch):
         )
     ],
 )
-def test_stalled_rpc_uses_only_remaining_auth_budget(rpcs, authorization, stall):
+def test_stalled_rpc_uses_only_remaining_auth_budget(hosted, rpcs, authorization, stall):
     rpcs.stall = stall
-    app = FastAPI()
-    app.include_router(mcp_sse.router)
+    shared = _client.get_firestore_client()
+    failed = _client.get_mcp_auth_firestore_client()
     path = '/v1/mcp' if authorization == LEGACY else '/v1/mcp/sse'
-    with TestClient(app) as client:
+    with TestClient(hosted) as client:
         response = client.post(path, headers={'Authorization': authorization}, json={})
     assert rpcs.calls[-1] == stall
     assert rpcs.now == 5
@@ -143,10 +161,12 @@ def test_stalled_rpc_uses_only_remaining_auth_budget(rpcs, authorization, stall)
     assert response.headers['retry-after'] == '30'
     assert transport.mcp_auth_executor.active_count == 0
     assert transport.log_mcp_request.call_args.kwargs['auth_queue_ms'] >= 0
+    assert (_client.get_mcp_auth_firestore_client() is failed) == (stall == 'account_cutover')
+    assert _client.get_firestore_client() is shared
 
 
 @pytest.mark.parametrize('queued_seconds', [4, 5])
-def test_queued_auth_cannot_restart_the_firestore_budget(rpcs, monkeypatch, queued_seconds):
+def test_queued_auth_cannot_restart_the_firestore_budget(hosted, rpcs, monkeypatch, queued_seconds):
     rpcs.stall = 'token'
     submit = transport.mcp_auth_executor.submit
 
@@ -156,9 +176,7 @@ def test_queued_auth_cannot_restart_the_firestore_budget(rpcs, monkeypatch, queu
         return submit(fn, *args, **kwargs)
 
     monkeypatch.setattr(transport.mcp_auth_executor, 'submit', delayed_submit)
-    app = FastAPI()
-    app.include_router(mcp_sse.router)
-    with TestClient(app) as client:
+    with TestClient(hosted) as client:
         response = client.post('/v1/mcp', headers={'Authorization': OAUTH}, json={})
     assert rpcs.now == 5
     assert rpcs.calls == (['token'] if queued_seconds < 5 else [])
@@ -196,7 +214,7 @@ def test_deletion_denial_is_still_forbidden(rpcs):
     assert exc.value.detail['code'] == 'account_pending_deletion'
 
 
-def test_busy_marker_reads_release_all_four_workers_and_log_their_stacks(monkeypatch, caplog):
+def test_busy_marker_reads_release_all_four_workers_and_log_their_stacks(hosted, monkeypatch, caplog):
     # A cache hit still crosses the real deletion fence. Park each read until its
     # supplied RPC timeout, with a queued request ready to use the first free slot.
     entered = threading.Barrier(5, timeout=3)
@@ -204,7 +222,8 @@ def test_busy_marker_reads_release_all_four_workers_and_log_their_stacks(monkeyp
     marker = Mock()
     client = Mock()
     client.collection.return_value.document.return_value = marker
-    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', Mock())
+    monkeypatch.setattr(_client, 'get_mcp_auth_firestore_client', lambda **_: client)
     monkeypatch.setattr(fsr_read_cache, 'lever_enabled', lambda *_: False)
     monkeypatch.setattr(mcp_oauth, 'validate_access_token', lambda *_: {'uid': 'u'})
     monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 0.5)
@@ -239,3 +258,173 @@ def test_busy_marker_reads_release_all_four_workers_and_log_their_stacks(monkeyp
     for index in range(4):
         assert f'mcp_auth_{index}' in caplog.text
     assert 'test-token' not in caplog.text
+
+
+@pytest.mark.parametrize('authorization', [LEGACY, OAUTH])
+def test_pinned_auth_preserves_each_project(rpcs, monkeypatch, authorization):
+    default = _client.get_firestore_client()
+    pinned = firestore.Client(project='customer', credentials=AnonymousCredentials())
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', pinned)
+    monkeypatch.setenv('ACCOUNT_CUTOVER_ENFORCEMENT', 'off')
+    # Only the dedicated clients have the API capable of answering these reads.
+    default._firestore_api_internal = pinned._firestore_api_internal = object()
+    planes = []
+
+    def build(source):
+        client = firestore.Client(project=source.project, credentials=source._credentials)
+        api = Mock(wraps=rpcs)
+        client._firestore_api_internal = api
+        planes.append((source, api.batch_get_documents))
+        return client
+
+    monkeypatch.setattr(_client, '_build_mcp_auth_firestore_client', build)
+    assert not planes
+    assert auth.authenticate_mcp_request(authorization).uid == 'u'
+    assert [source for source, _ in planes] == ([default, pinned] if authorization == LEGACY else [pinned])
+    reads = [
+        [call.kwargs['request']['documents'][0].split('/')[-2] for call in batch_get.call_args_list]
+        for _, batch_get in planes
+    ]
+    if authorization == LEGACY:
+        assert reads == [['memory_control'], ['account_deletions']]
+    else:
+        assert reads == [['mcp_oauth_access_tokens', 'mcp_oauth_grants', 'memory_control', 'account_deletions']]
+
+
+@pytest.mark.parametrize('stall', [False, True])
+def test_recycle_opens_new_tcp_connection_and_keeps_shared_channel(hosted, monkeypatch, stall):
+    # Exercise the production channel options against a local Firestore RPC.
+    # Keeping the failed client alive exposes gRPC's default subchannel reuse.
+    peers = []
+
+    def batch_get(request, context):
+        peers.append(context.peer())
+        if len(peers) == 2:
+            if stall:
+                cancelled = threading.Event()
+                context.add_callback(cancelled.set)
+                cancelled.wait(timeout=8)
+            context.abort(grpc.StatusCode.UNAVAILABLE, 'transport unavailable')
+        yield types.BatchGetDocumentsResponse(missing=request.documents[0])
+
+    handler = grpc.unary_stream_rpc_method_handler(
+        batch_get,
+        request_deserializer=types.BatchGetDocumentsRequest.deserialize,
+        response_serializer=types.BatchGetDocumentsResponse.serialize,
+    )
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.setenv('ACCOUNT_CUTOVER_ENFORCEMENT', 'off')
+    monkeypatch.setattr(mcp_oauth, 'validate_access_token', lambda *_: {'uid': 'u'})
+    with MonitoredThreadPoolExecutor('test_grpc', max_workers=2, max_queue_size=2, thread_name_prefix='grpc') as pool:
+        server = grpc.server(pool)
+        server.add_generic_rpc_handlers(
+            (grpc.method_handlers_generic_handler('google.firestore.v1.Firestore', {'BatchGetDocuments': handler}),)
+        )
+        endpoint = f"127.0.0.1:{server.add_insecure_port('127.0.0.1:0')}"
+        server.start()
+
+        def loopback(target, *, credentials, options):
+            assert target == endpoint and credentials is shared._credentials
+            return grpc.insecure_channel(target, options=options)
+
+        monkeypatch.setattr(FirestoreGrpcTransport, 'create_channel', staticmethod(loopback))
+        shared = firestore.Client(
+            project='test',
+            database='named',
+            credentials=AnonymousCredentials(),
+            client_options={'api_endpoint': endpoint},
+        )
+        monkeypatch.setattr(_client, '_firestore_client', shared)
+        monkeypatch.setattr(_client, '_data_plane_firestore_client', shared)
+        try:
+            shared.document('other/doc').get(timeout=2, retry=None)
+            old = _client.get_mcp_auth_firestore_client()
+            assert old._database_string == shared._database_string
+            with TestClient(hosted) as client:
+
+                def ping():
+                    return client.post(
+                        '/v1/mcp', headers={'Authorization': OAUTH}, json={'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}
+                    )
+
+                failure = ping()
+                assert failure.status_code == 503 and failure.json() == {'detail': DETAIL}
+                assert failure.headers['retry-after'] == '30'
+                if stall:
+                    # Allow for scheduler overhead when the five-second timer fires.
+                    assert 4900 <= transport.log_mcp_request.call_args.kwargs['auth_ms'] < 5500
+                recovered = ping()
+                assert recovered.status_code == 200 and recovered.json() == {'jsonrpc': '2.0', 'result': {}, 'id': 1}
+                _client.recycle_mcp_auth_firestore_client(old)
+                assert ping().json() == recovered.json()
+            _client.get_firestore_client().document('other/doc').get(timeout=2, retry=None)
+            assert len(set(peers[:3])) == 3
+            assert peers[3:] == [peers[2], peers[0]]
+        finally:
+            server.stop(0).wait(timeout=2)
+
+
+def test_preflight_recycles_before_blocked_worker_exits(hosted, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    shared = Mock()
+    stalled, healthy = Mock(), Mock()
+    build = Mock(side_effect=[stalled, healthy])
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', shared)
+    monkeypatch.setattr(_client, '_build_mcp_auth_firestore_client', build)
+    monkeypatch.setattr(mcp_oauth, 'validate_access_token', lambda *_: {'uid': 'u'})
+    monkeypatch.setenv('ACCOUNT_CUTOVER_ENFORCEMENT', 'off')
+    monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 1.0)
+
+    def stall(**kwargs):
+        entered.set()
+        release.wait(timeout=3)
+        raise DeadlineExceeded('late worker')
+
+    stalled.collection.return_value.document.return_value.get.side_effect = stall
+    healthy.collection.return_value.document.return_value.get.return_value.exists = False
+    with MonitoredThreadPoolExecutor(
+        'test_auth', max_workers=2, max_queue_size=2, thread_name_prefix='mcp_auth'
+    ) as pool:
+        monkeypatch.setattr(transport, 'mcp_auth_executor', pool)
+        try:
+            with TestClient(hosted) as client:
+                response = client.post('/v1/mcp/sse', headers={'Authorization': OAUTH}, json={})
+                assert entered.is_set() and pool.active_count == 1
+                assert response.status_code == 503 and response.json() == {'detail': DETAIL}
+                assert response.headers['retry-after'] == '30'
+                assert build.call_count == 1
+                assert auth.authenticate_mcp_request(OAUTH).uid == 'u'
+                assert build.call_count == 2
+        finally:
+            release.set()
+    assert _client.get_mcp_auth_firestore_client() is healthy
+    shared.collection.assert_not_called()
+
+
+def test_cache_hits_and_non_hosted_validation_do_not_open_an_auth_channel(rpcs, monkeypatch):
+    monkeypatch.setattr(mcp_oauth.mcp_token_cache, 'read_access_token', lambda *_: {'uid': 'u'})
+    monkeypatch.setattr(fsr_read_cache, 'cached_read', lambda *_args, **_kwargs: None)
+    monkeypatch.setenv('ACCOUNT_CUTOVER_ENFORCEMENT', 'off')
+    assert auth.authenticate_mcp_request(OAUTH).uid == 'u'
+    assert not rpcs.calls
+    assert mcp_oauth.get_active_grant('g')['id'] == 'g'
+    assert not _client._mcp_auth_clients
+
+
+@pytest.mark.parametrize(
+    'error,rotate',
+    [
+        (RetryError('expired', ServiceUnavailable('down')), True),
+        (grpc.RpcError(), True),
+        (PermissionDenied('denied'), False),
+    ],
+)
+def test_token_read_failure_only_recycles_transport_errors(rpcs, monkeypatch, error, rotate):
+    first = _client.get_mcp_auth_firestore_client()
+    monkeypatch.setattr(rpcs, 'batch_get_documents', Mock(side_effect=error))
+    with pytest.raises(HTTPException) as exc:
+        auth.authenticate_mcp_request(OAUTH)
+    assert exc.value.status_code == 503 and exc.value.detail == DETAIL
+    assert exc.value.headers['Retry-After'] == '30'
+    assert (_client.get_mcp_auth_firestore_client() is not first) == rotate

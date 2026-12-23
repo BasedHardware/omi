@@ -52,12 +52,39 @@ def mode(uid: str, now: float, *, positioned=False) -> tuple[str, int | None]:
 
 
 # These persisted fields remain authoritative when admission is disabled.
+ORIGINAL_FIELD = 'record_wal_original_v1'
+ORIGINAL_IDS_FIELD = 'record_wal_original_ids_v1'
+PROJECTED_ORIGINAL_IDS_FIELD = 'record_wal_projected_original_ids_v1'
+# Keep the conversation document bounded. Never evict a previously accepted original.
+MAX_ORIGINALS = 128
 SETTLED_FIELD = 'wal_duplicate_settled_v1'
 MERGE_PLAN_FIELD = 'wal_duplicate_merge_plan_v1'
 MERGE_TARGET_FIELD = 'wal_duplicate_merge_target_v1'
 RETAINED_DONORS_FIELD = 'wal_duplicate_retained_donors_v1'
 
 
+# Record-WAL custody a user erasure invalidates. The merge plan is
+# job-scoped today; clearing it here keeps a stray row copy from outliving erasure.
+AUDIO_PURGE_CUSTODY_FIELDS = (
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
+    SETTLED_FIELD,
+    RETAINED_DONORS_FIELD,
+    MERGE_TARGET_FIELD,
+    MERGE_PLAN_FIELD,
+)
+
+
+def has_separate_original(row) -> bool:
+    # Both the recording and the visible playback card are bound to the receipt.
+    return bool(row and (row.get(ORIGINAL_FIELD) or row.get(PROJECTED_ORIGINAL_IDS_FIELD)))
+
+
 def has_retained_custody(row) -> bool:
     """Unsupported lineage writers must defer even when settlement is disabled."""
+    return has_separate_original(row) or has_duplicate_custody(row)
+
+
+def has_duplicate_custody(row) -> bool:
     return bool(row and (row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD) or row.get(MERGE_TARGET_FIELD)))

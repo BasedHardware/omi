@@ -12,8 +12,8 @@ import (
 )
 
 // A chunk the GPU cannot transcribe moves to the vendor routes on the same row.
-// gpu_handover holds its speech spans and marks it for life, so it is handed over at most once and each
-// vendor's one-shot grant bounds it to one Modulate and one Soniox send.
+// gpu_handover holds its speech spans and marks it for life, so it is handed over at most once and
+// gets at most one Modulate and one Soniox send.
 const handedOver = "COALESCE(c.metadata ? 'gpu_handover',false)"
 
 // HandoverGPU acts on a terminal GPU failure under its live reservation: a
@@ -72,26 +72,19 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 }
 
 // HandoverSoniox gives a handed-over chunk its one Soniox send after Modulate
-// answered with no words, which is a paid call, or refused it without charge.
-func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, paid bool) (bool, error) {
+// answered with no words. FailVendor covers a failed send.
+func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	var moved int
-	err := s.pool.QueryRow(ctx, `WITH moved AS (
-		UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()
 		FROM sessions s
-		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING c.uid,`+byokChunk+` AS byok
-	), metered AS (
-		INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM moved WHERE $4 AND NOT byok
-		ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls
-	) SELECT count(*) FROM moved`, a.Tenant(), key, token, paid).Scan(&moved)
-	if moved == 1 {
+		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession, a.Tenant(), key, token)
+	if tag.RowsAffected() == 1 {
 		s.observeHandoverTo("soniox")
 	}
-	return moved == 1, err
+	return tag.RowsAffected() == 1, err
 }
 
 // reopenable is a chunk whose GPU failure left nothing transcribed. Only
