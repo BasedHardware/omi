@@ -13,8 +13,8 @@ EPISODE_OUTPUT_LANGUAGE_PIN_ENV = 'EPISODE_OUTPUT_LANGUAGE_PIN'
 def episode_output_language_pinned() -> bool:
     """Whether the shared output-language prompt pin is enabled.
 
-    The kill switch also covers provisional conversation topics, daily recaps, and
-    proactive notification prompts so one setting rolls the prompt changes back.
+    The kill switch also covers provisional conversation topics, daily recaps, voice
+    answers, and proactive notification prompts so one setting rolls the prompt changes back.
     Unknown values stay on. Off restores each surface's legacy prompt wording and
     the former cohort-gated episode language behavior.
     """

@@ -11,7 +11,7 @@ from __future__ import annotations
 from utils.messaging.projection import chat_write_runtime, SurfaceRuntime
 from utils.messaging.contracts import Principal
 from dataclasses import replace
-from utils.retrieval.chat_mount import chat_mount, load_legacy_prompt_for_surface, EDIT_GUARDRAIL
+from utils.retrieval.chat_mount import chat_mount, load_legacy_prompt_for_surface, voice_answer_language, EDIT_GUARDRAIL
 from utils.retrieval.chat_mount import chat_request_messages, chat_scope_system_blocks, chat_turn_configurable
 from utils.messaging.projection import project_runtime_tools, surface_runtime
 from utils.messaging.undo import prepare_channel_write, APP_RECEIPT_SCOPE
@@ -1549,6 +1549,7 @@ async def execute_agentic_chat_stream(
             logger.debug('Chat agent live runner=openai gateway_lane=%s', gateway_feature_mode)
             tz = tz or await run_blocking(db_executor, get_user_timezone, uid)
             city = await get_mobile_city(uid, platform) if current_datetime_block is None else None
+            answer_language = await run_blocking(db_executor, voice_answer_language, uid) if voice_message_id else ''
             system_prompt = await load_legacy_prompt_for_surface(
                 _get_agentic_qa_prompt,
                 uid,
@@ -1747,6 +1748,7 @@ user chose not to send; acknowledge that rather than retrying.
         projection=projection,
         voice_message_id=voice_message_id,
         typed_message_id=typed_message_id,
+        answer_language=answer_language,
         device_tool_gate=device_tool_gate,
     )
 

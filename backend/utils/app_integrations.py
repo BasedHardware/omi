@@ -1,6 +1,7 @@
 from utils.generated_compute import generated_compute_allowed, generated_compute_scope
 from config import historical_tier
 from config.llm_spend import pinecone_enabled
+from config.output_language import episode_output_language_pinned
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -65,6 +66,7 @@ from utils.notification_dispatch import (
     dispatch_notification_async,
 )
 from utils.llm.clients import generate_embedding, get_llm
+from utils.llm.output_language import language_preference
 from utils.llm.proactive_notification import MAX_DAILY_NOTIFICATIONS
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llms.memory import get_prompt_memories
@@ -720,6 +722,12 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
                 "{{user_chat}}", Message.get_messages_as_string(chat_messages) if chat_messages else ""
             )
     prompt = prompt.replace('    ', '').strip()
+    language = language_preference(uid) if prompt and episode_output_language_pinned() else ''
+    if language:
+        prompt += (
+            f'\n\nWrite the notification in {language}, whatever language the context above is in, unless the '
+            'instructions above ask for another language. Keep names and quoted words verbatim.'
+        )
 
     if ownership is not None:
         ownership.check_sync()

@@ -1,6 +1,8 @@
 """Stable chat mount shared by app and channel invocations."""
 
 from config.lexical_recall import lexical_recall_enabled
+from config.output_language import episode_output_language_pinned
+from utils.llm.output_language import language_preference
 from utils.llm.shaped_agent import Mount, Budget
 from utils.chat_followup import FOLLOWUP_PROMPT_SECTION
 from utils.executors import db_executor, run_blocking
@@ -50,6 +52,13 @@ missing. If it is still missing, say so in one sentence without guessing. When o
 supported, answer the part you can and name what is missing.
 """
 
+# Voice clips are transcribed with language auto-detection, so the transcript is not evidence of the
+# language the user reads. Typed messages are, and never get this rule.
+_VOICE_ANSWER_LANGUAGE = """The current request was transcribed from speech. A short or noisy clip can come back
+in a language the user did not speak. The user's language is {language}: write the answer and
+any follow-up question in {language}, whatever language the transcript or earlier messages are in, unless the user
+asks for another language. Keep names and quoted words verbatim."""
+
 
 def chat_mount(tool_schemas: list, *, deadline_seconds: float = 150.0) -> Mount:
     return Mount(
@@ -81,18 +90,29 @@ def _scope_context(configurable: dict) -> str:
     return render_chat_scope(configurable.get('chat_scope'), recaps_tool='get_daily_recaps_tool' in offered)
 
 
+def voice_answer_language(uid: str) -> str:
+    """The language to answer a spoken question in; '' leaves the choice to the model."""
+    return language_preference(uid) if episode_output_language_pinned() else ''
+
+
+def _turn_context(configurable: dict) -> str:
+    language = configurable.get('answer_language')
+    language_context = _VOICE_ANSWER_LANGUAGE.format(language=language) if language else ''
+    return '\n\n'.join(part for part in (_scope_context(configurable), language_context) if part)
+
+
 def chat_request_messages(messages: list, configurable: dict) -> list:
     """Put trusted routing after cached history, before the assembled current request."""
-    scope_context = _scope_context(configurable)
-    if not scope_context:
+    turn_context = _turn_context(configurable)
+    if not turn_context:
         return messages
-    return [*messages[:-1], {'role': 'system', 'content': scope_context}, *messages[-1:]]
+    return [*messages[:-1], {'role': 'system', 'content': turn_context}, *messages[-1:]]
 
 
 def chat_scope_system_blocks(configurable: dict) -> list:
     """Keep Anthropic attachment routing outside the cacheable system block."""
-    scope_context = _scope_context(configurable)
-    return [{'type': 'text', 'text': scope_context}] if scope_context else []
+    turn_context = _turn_context(configurable)
+    return [{'type': 'text', 'text': turn_context}] if turn_context else []
 
 
 def chat_turn_configurable(
@@ -112,6 +132,7 @@ def chat_turn_configurable(
     projection=None,
     voice_message_id=None,
     typed_message_id=None,
+    answer_language='',
     device_tool_gate=None
 ) -> dict:
     """Bind the shared turn's routing, evidence collectors and fresh owned-ref registry."""
@@ -134,6 +155,8 @@ def chat_turn_configurable(
         configurable['voice_message_id'] = voice_message_id
     elif typed_message_id:
         configurable['typed_message_id'] = typed_message_id
+    if answer_language:
+        configurable['answer_language'] = answer_language
     if device_tool_gate is not None:
         configurable['device_tool_gate'] = device_tool_gate
     if projection is not None:
