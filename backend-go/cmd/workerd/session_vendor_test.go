@@ -280,7 +280,7 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 	if err := s.replayVendor(ctx, route); err != nil {
 		return err
 	}
-	claimed, err := s.startVendor(ctx, route, vendor, make(chan struct{}, 1), &group)
+	claimed, err := s.startVendor(ctx, route, vendor, make(chan struct{}, 1), &group, func() {})
 	if claimed {
 		return errors.New("unexpected vendor claim")
 	}

@@ -34,7 +34,7 @@ func (s sessionGPU) runVendor(ctx context.Context, route session.Route, vendor s
 	for ctx.Err() == nil {
 		// A bad receipt still allows one claim before the error backoff.
 		replayErr := s.replayVendor(ctx, route)
-		claimed, err := s.startVendor(ctx, route, vendor, slots, &group)
+		claimed, err := s.enterVendor(ctx, route, vendor, slots, &group)
 		if (replayErr != nil || err != nil) && ctx.Err() == nil {
 			s.logger.Warn("session log pass failed", "operation", "vendor")
 		}
@@ -64,14 +64,25 @@ func (s sessionGPU) claimVendor(ctx context.Context, route session.Route) ([]ses
 	return s.store.Claim(ctx, route, 1, 7200, vendorLease)
 }
 
-func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor sessionVendor, slots chan struct{}, group *sync.WaitGroup) (bool, error) {
+// enterVendor claims nothing while the vendor is paused or holds its share of slots.
+func (s sessionGPU) enterVendor(ctx context.Context, route session.Route, vendor sessionVendor, slots chan struct{}, group *sync.WaitGroup) (bool, error) {
+	gate := s.gates[route]
+	if !gate.enter(time.Now()) {
+		return false, nil
+	}
+	return s.startVendor(ctx, route, vendor, slots, group, gate.leave)
+}
+
+func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor sessionVendor, slots chan struct{}, group *sync.WaitGroup, leave func()) (bool, error) {
 	select {
 	case <-ctx.Done():
+		leave()
 		return false, ctx.Err()
 	case slots <- struct{}{}:
 	}
 	// A slot can free up at the moment shutdown starts. Claim nothing then.
 	if ctx.Err() != nil {
+		leave()
 		<-slots
 		return false, ctx.Err()
 	}
@@ -92,6 +103,7 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 	}
 	unbind := context.AfterFunc(ctx, func() { time.AfterFunc(budget, stop) })
 	release := func() {
+		leave()
 		unbind()
 		stop()
 		cancel()
@@ -134,6 +146,9 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err = s.store.JournalOpen(call, a, m.JournalGeneration); err != nil {
 			return err
 		}
+		if ok, capErr := s.store.ReserveFailover(call, a, held, s.failoverUSD); !ok || capErr != nil {
+			return capErr
+		}
 		audio, err := s.objects.Open(call, a, c.Key, c.Object)
 		if err != nil {
 			return err
@@ -154,8 +169,12 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint,
 			Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
+		down := classifyVendorDown(err)
+		if err == nil || serving.Err() == nil { // a call shutdown cut off says nothing about the vendor
+			s.gates[c.Route].record(time.Now(), down)
+		}
 		if err != nil {
-			return s.failSend(ctx, a, held, err)
+			return s.failSend(ctx, a, held, err, down)
 		}
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
@@ -174,13 +193,20 @@ func vendorSpeech(m session.Metadata, duration float64) ([]session.SpeechSpan, f
 	return spans, seconds, nil
 }
 
-func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, sendErr error) error {
+func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, sendErr error, down vendorDown) error {
 	cause := sessionstore.VendorRefused
 	switch {
 	case errors.Is(sendErr, speech.ErrJobPending):
 		cause = sessionstore.VendorJobPending
 	case speech.ReservedSendMayBePaid(sendErr):
 		cause = sessionstore.VendorUnresolved
+	}
+	// A second send to a vendor that is down waits for it instead of ending the chunk.
+	if s.gates != nil && down != vendorServing && cause != sessionstore.VendorJobPending {
+		waiting, err := s.store.WaitForVendor(ctx, a, held, cause, vendorPauseMax)
+		if waiting || err != nil {
+			return errors.Join(sendErr, err)
+		}
 	}
 	// The send may have used up the call's own deadline, not the pass's.
 	_, err := s.store.FailVendor(ctx, a, held, cause)
@@ -192,7 +218,9 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
-		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
+		// One vendor's silence closes nothing if the other vendor failed: only two
+		// empty replies prove there are no words.
+		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil && m.VendorResend == "" {
 			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
 		}
 	}
@@ -232,8 +260,8 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 }
 
 // emptyHandover settles an empty reply for audio the GPU failed as Python
-// does: Modulate's gets one Soniox try, and Soniox's closes the chunk complete
-// with no words.
+// does: Modulate's gets one Soniox try, and a second empty reply, Soniox's,
+// closes the chunk complete with no words.
 func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64) error {
 	c, token := held.Chunk, held.Reservation()
 	if transcript.Release != nil {

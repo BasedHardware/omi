@@ -1364,6 +1364,7 @@ EXTERNAL_ALERT_METRICS = {
     "omi_pipeline_ledger_gate_receipt_generated_at_seconds": "workspace census gate textfile",
     "omi_pipeline_ledger_gate_verdict": "workspace census gate textfile",
     "omi:batch_gpu_auto_floor_peak": "batch-cost/auto-floor-recording-rules.yaml",
+    "omi_go_batch_second_transcriber_usd_total": "backend-go/internal/adapters/sessionstore/routes.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted": "batch-projection/log-metrics.json",

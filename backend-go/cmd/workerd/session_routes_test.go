@@ -60,7 +60,7 @@ func TestRouteMetrics(t *testing.T) {
 	vendor := blockingVendor{make(chan struct{}, 1), make(chan struct{})}
 	release := sync.OnceFunc(func() { close(vendor.release); group.Wait() })
 	defer release()
-	if claimed, err := gpu.startVendor(ctx, session.Soniox, vendor, slots, &group); err != nil || !claimed {
+	if claimed, err := gpu.startVendor(ctx, session.Soniox, vendor, slots, &group, func() {}); err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
 	}
 	select {
@@ -74,7 +74,7 @@ func TestRouteMetrics(t *testing.T) {
 	}
 	release()
 	count429[session.Modulate]()
-	if claimed, err := gpu.startVendor(ctx, session.Modulate, &refusedVendor{}, slots, &group); err != nil || !claimed {
+	if claimed, err := gpu.startVendor(ctx, session.Modulate, &refusedVendor{}, slots, &group, func() {}); err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
 	}
 	group.Wait()

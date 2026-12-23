@@ -20,7 +20,9 @@ type sessionConfig struct {
 	disableAmbientIdleOnly            bool
 	routeMetrics                      bool
 	secondTranscriber                 bool
+	chunkRecovery, vendorPause        bool
 	vendorConcurrency                 int
+	failoverUSD                       float64
 	summary                           batchfollow.Dispatch
 	// The deployment has no native batch profile binding yet.
 	profile batchProfile
@@ -52,6 +54,13 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 			return errors.New("GO_BATCH_VENDOR_CONCURRENCY must be an integer between 1 and 32")
 		}
 	}
+	s.failoverUSD = 20
+	if raw, _ := lookup("GO_BATCH_FAILOVER_DAILY_USD"); raw != "" {
+		s.failoverUSD, err = strconv.ParseFloat(raw, 64)
+		if err != nil || !(s.failoverUSD >= 0 && s.failoverUSD <= 1000) {
+			return errors.New("GO_BATCH_FAILOVER_DAILY_USD must be a number between 0 and 1000")
+		}
+	}
 	if err = s.receipts.read(lookup); err != nil {
 		return err
 	}
@@ -71,6 +80,17 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
+	s.vendorPause, err = sessionSwitch(lookup, "GO_BATCH_VENDOR_PAUSE")
+	if err != nil {
+		return err
+	}
+	// Off until workerd keeps the audio of chunks it completes: a recovered chunk
+	// would otherwise get its words and lose its audio.
+	recovery, _ := lookup("GO_BATCH_CHUNK_RECOVERY")
+	if recovery != "" && recovery != "off" && recovery != "on" {
+		return errors.New("invalid GO_BATCH_CHUNK_RECOVERY; want on or off")
+	}
+	s.chunkRecovery = recovery == "on"
 	s.modulateKey, _ = lookup("MODULATE_API_KEY")
 	s.sonioxKey, _ = lookup("SONIOX_API_KEY")
 	if strings.TrimSpace(s.modulateKey) == "" || strings.TrimSpace(s.sonioxKey) == "" {

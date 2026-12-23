@@ -212,12 +212,16 @@ type Metadata struct {
 	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
 	// that a worker built before handovers finds no spans and sends nothing.
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
+	// VendorResend is why a vendor chunk is on its second send. Only the store sets it.
+	VendorResend string `json:"vendor_resend,omitempty"`
 	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
 	VendorJob string `json:"vendor_job,omitempty"`
 }
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
-func (m Metadata) StoreOnly() bool { return m.GPUHandover != nil || m.VendorJob != "" }
+func (m Metadata) StoreOnly() bool {
+	return m.GPUHandover != nil || m.VendorResend != "" || m.VendorJob != ""
+}
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.
 type SpeechSpan struct {

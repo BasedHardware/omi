@@ -114,7 +114,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
         lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk
+		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,COALESCE(c.metadata ? 'metered',false)`
 
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route) (bool, error) {
 	state := session.Complete
@@ -122,8 +122,8 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		state = session.Failed
 	}
 	var sid string
-	var byok bool
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok)
+	var byok, metered bool
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &metered)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks
@@ -139,7 +139,10 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	// A BYOK chunk keeps its own speech_seconds and paid mark as cost evidence,
 	// but owner_usage meters platform funding only. A chunk is metered once, when
 	// it completes: the owner never pays for a failed or repeated send.
+	// An older worker counted a recovered chunk's failed send, so its call is not
+	// counted again.
 	if !byok && !result.Failed {
+		result.Paid = result.Paid && !metered
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}
