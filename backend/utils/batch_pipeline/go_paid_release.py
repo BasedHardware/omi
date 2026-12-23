@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import time
+from typing import Any
 
 from config.go_batch import session_log_configured
 from config.policy.kill_switches import kill_switch
@@ -156,7 +157,7 @@ def review(now: float) -> None:
 
     workerd lists the owners once per review, oldest audio first. Redis keeps the ones still to do.
     """
-    state = json.loads(redis_db.r.get(REVIEW_STATE) or '{}')
+    state: dict[str, Any] = json.loads(redis_db.r.get(REVIEW_STATE) or '{}')
     if now < state.get('next_at', 0):
         return
     if 'owners' not in state:
@@ -164,7 +165,7 @@ def review(now: float) -> None:
         if len(state['owners']) == REVIEW_OWNERS:
             logger.error('event=go_cover_review outcome=truncated owners=%d', REVIEW_OWNERS)
     enabled = kill_switch(SWITCH, log=False)
-    totals = Counter(state['totals'])
+    totals: Counter[str] = Counter(state['totals'])
     page = 0
     while state['owners'] and page < REVIEW_PAGE and (not enabled or _day_open(now)):
         page += 1
@@ -172,7 +173,9 @@ def review(now: float) -> None:
         totals['owners'] += 1
         try:
             claim = cover(uid)
-            reply = claim and _release(uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
+            reply = None
+            if claim is not None:
+                reply = _release(uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; the next review retries
             logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
             totals['failed'] += 1
