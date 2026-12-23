@@ -194,6 +194,7 @@ export class TranscriptionSocket {
     const socket = this.ws;
     this.ws = null;
     this.state = 'disconnected';
+    this.isAuthenticated = false;
     this.clearConnectionTimeout();
     this.clearRetry();
     socket?.close();
@@ -234,6 +235,11 @@ export class TranscriptionSocket {
 
   /** Send everything held, in order, then stream directly. */
   private goLive(): void {
+    // The account can change between sign-in and `ready`.
+    if (this.holdsAudio && auth.currentUser?.uid !== this.ownerUid) {
+      this.giveUp('refused', 'Recording stopped. You are signed out.');
+      return;
+    }
     this.clearConnectionTimeout();
     this.reconnectAttempts = 0;
     this.isRefreshing = false;

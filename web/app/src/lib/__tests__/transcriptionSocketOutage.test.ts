@@ -208,6 +208,24 @@ describe('recording through a dropped connection', () => {
     expect(onError.mock.calls[0][0]).toContain('You are signed out.');
   });
 
+  it.each([['ready'], ['stop']])(
+    'keeps held audio back when the account changes before %s',
+    async (end) => {
+      onError.mockImplementation(() => client.disconnect()); // as the recorder does
+      await start();
+      FakeWebSocket.last.drop(1006);
+      await capture(1500);
+      expect(FakeWebSocket.all).toHaveLength(2);
+      (auth as { currentUser: unknown }).currentUser = { uid: 'someone-else' };
+      if (end === 'ready') FakeWebSocket.last.ready();
+      else client.disconnect();
+      expect(FakeWebSocket.delivered).toEqual([]);
+      expect(onOutageEnd).toHaveBeenCalledOnce();
+      expect(onError).toHaveBeenCalledOnce();
+      onError.mockReset();
+    },
+  );
+
   it('holds audio when the connection drops during a token refresh', async () => {
     await start();
     await vi.advanceTimersByTimeAsync(50 * 60 * 1000 - 1);

@@ -14,6 +14,6 @@ attempt ended it at once. No server contract changes.
 - A longer outage than the server's conversation timeout can continue in a new conversation; the client follows the
   id in `conversation_session`, as before.
 
-Kill switch: `web-recorder-reconnect-disabled` (Omi flag store; true restores the old behavior from the next
-recording). Readback: PostHog event `Recording Outage Ended`, by `outcome`, with `delivered_seconds` and
+Kill switch: `web-recorder-reconnect-disabled` (Omi flag store; true restores the old behavior once the page is
+reloaded). Readback: PostHog event `Recording Outage Ended`, by `outcome`, with `delivered_seconds` and
 `unsaved_seconds`.
