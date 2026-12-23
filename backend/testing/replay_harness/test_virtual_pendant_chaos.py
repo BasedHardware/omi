@@ -58,7 +58,12 @@ def test_corrected_rule_saves_the_audio(finding):
 
 @pytest.mark.parametrize('finding', BY_ID)
 def test_cited_code_still_exists(finding):
-    missing = [citation for citation in finding.citations if locate(*citation) is None]
+    checked = [
+        citation for citation in finding.citations if not citation[0].startswith(FIRMWARE) or (ROOT / FIRMWARE).is_dir()
+    ]
+    if not checked:
+        pytest.skip(f'{FIRMWARE} is not present in this sparse checkout')
+    missing = [citation for citation in checked if locate(*citation) is None]
     assert not missing, f'{finding.id} describes code that changed; recheck the model and the finding: {missing}'
 
 
