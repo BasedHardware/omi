@@ -1143,12 +1143,11 @@ no scan or redrive; applying any private plan requires separate authorization.
 (at most the four-byte length prefix) as a 200 empty result before clock or age
 admission. In a mixed request, nonempty members continue through normal intake.
 A short encoded recording is never discarded because of its byte size; decoded
-silence still goes through VAD. Empty admission creates no job, transcript or
-conversation. These no-audio clips need no raw-audio archive.
+silence still goes through VAD. Empty admission creates no job, transcript,
+conversation or raw-audio archive.
 
-An updated manifest-capable client opts in with `X-Omi-Wal-Retry: 1` on the
-multipart POST. An eligible 503 can return an opaque two-minute handle in
-that header. On an exact retry the ordinary capture-manifest POST accepts
+A manifest-capable client opts in with `X-Omi-Wal-Retry: 1` on the
+multipart POST. An eligible 503 can return a 2-minute handle in it. On an exact retry the ordinary capture-manifest POST accepts
 the handle and can return `X-Omi-Wal-Retry: check` alongside its manifest.
 Only then may the client PUT the same manifest claims and handle to
 `/v2/sync-local-files`. A typed 503 with recording-scoped pacing keeps the
@@ -1157,8 +1156,10 @@ admission. Only the multipart route issues audio acknowledgments.
 
 Other 400 refusals expose closed codes for malformed multipart, part count,
 part size, invalid filenames and invalid capture time. Filename/time refusals
-log UID-scoped metadata only; parser failures happen before authentication and
-are classified by the client's registered `WAL Upload Refused` event. The mobile
+log UID-scoped metadata only; parser failures precede authentication and
+are classified by the client's `WAL Upload Refused` event. An undecodable
+WAL answers 400 `audio_decode_failed` (`SYNC_DECODE_FAILURE_TERMINAL_REFUSAL=false`: 503), so it cannot block later uploads; a
+decodable prefix is refused too, as a 202 would release the tail. The mobile
 ledger retains audio and retries on a persisted daily schedule for seven days,
 then retains it as reported without requesting per-row user action.
 
