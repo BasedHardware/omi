@@ -15,6 +15,7 @@ module.
 """
 
 from config.batch_census import JOB_STATES
+from database.firestore_retry import FIRESTORE_NO_RETRY
 
 # The user-facing target is p90 five minutes (project bar: p50 two minutes).
 TARGET_SECONDS = 300
@@ -61,7 +62,7 @@ def delivered_share_page(client, namespace: str, now: float, limit: int = PAGE_L
         .select(FIELDS)
         .limit(limit)
     )
-    rows = [doc.to_dict() for doc in query.stream(timeout=10, retry=None)]
+    rows = [doc.to_dict() for doc in query.stream(timeout=10, retry=FIRESTORE_NO_RETRY)]
     return rows, len(rows) == limit
 
 

@@ -99,7 +99,7 @@ class Transaction(Protocol):
     def first_pending(self, owner_key: str) -> dict | None: ...
     def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]: ...
     def first_ready_pending(self, owner_key: str) -> dict | None: ...
-    def fresh_first_pending(self, owner_key: str) -> dict | None: ...
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None: ...
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None: ...
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None: ...
     def protected_ready(self, owner_key: str, priority: int, now: float, *, after=None) -> list[dict]: ...
@@ -270,8 +270,10 @@ class FirestoreTransaction:
     def first_ready_pending(self, owner_key: str) -> dict | None:
         return first_ready_pending(self.client, self.namespace, owner_key, transaction=self.transaction)
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return fresh_first_pending(self.client, self.namespace, owner_key, ready=False, transaction=self.transaction)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return fresh_first_pending(
+            self.client, self.namespace, owner_key, ready=False, transaction=self.transaction, after=after
+        )
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return fresh_first_pending(self.client, self.namespace, owner_key, ready=True, transaction=self.transaction)
@@ -976,7 +978,9 @@ def held_merge_owners(
     return owners
 
 
-def fresh_first_pending(client: Any, namespace: str, owner_key: str, *, ready: bool, transaction: Any) -> dict | None:
+def fresh_first_pending(
+    client: Any, namespace: str, owner_key: str, *, ready: bool, transaction: Any, after=None
+) -> dict | None:
     query = (
         client.collection(f'{namespace}_jobs')
         .where('owner_key', '==', owner_key)
@@ -985,13 +989,10 @@ def fresh_first_pending(client: Any, namespace: str, owner_key: str, *, ready: b
     )
     if ready:
         query = query.where('state', '==', 'result_ready')
-    return next(
-        (
-            doc.to_dict()
-            for doc in query.order_by('capture_at').order_by('segment_id').limit(1).stream(transaction=transaction)
-        ),
-        None,
-    )
+    query = query.order_by('capture_at').order_by('segment_id')
+    if after is not None:
+        query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
+    return next((doc.to_dict() for doc in query.limit(1).stream(transaction=transaction)), None)
 
 
 def fresh_pending(client: Any, namespace: str, owner_key: str, limit: int) -> list[dict]:

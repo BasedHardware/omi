@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import time
 import urllib.parse
@@ -78,9 +79,14 @@ def samples(name, query, start, end, token):
         return window_counts(json.load(response), start, end, DAY)
 
 
+def gmp_token():
+    return subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True,
+                                   timeout=30, stderr=subprocess.DEVNULL).strip()
+
+
 def observe(comparator, deployed):
     now = int(time.time())
-    token = read("gcloud", "auth", "print-access-token").strip()
+    token = gmp_token()
     values, limits = {}, {}
     for name, query in (SOCKET | CURRENT | (EDGE if deployed else {})).items():
         # Redis publishes settled ends later. query_for offsets the scrape
@@ -142,11 +148,69 @@ def expired(*_):
     raise TimeoutError("observation deadline")
 
 
-def live():
-    status = json.loads(read("helm", "status", RELEASE, "-n", NS, "-o", "json"))
-    values = json.loads(read("helm", "get", "values", RELEASE, "-n", NS, "--revision",
-                             str(status["version"]), "--all", "-o", "json"))
-    return status["version"], status["info"]["status"], values["image"], values["edgePercent"]
+# Gatekeeper supplies a no-argument projection, never Helm or its credentials.
+READER = "/usr/local/libexec/omi-listend-readback"
+
+
+def live(release=RELEASE):
+    require(release == RELEASE, "unsupported release")
+    raw = subprocess.check_output([READER], text=True, timeout=15, stderr=subprocess.DEVNULL,
+                                  env={"PATH": "/usr/bin:/bin"})
+    result = json.loads(raw)
+    key = f"{NS}/{RELEASE}"
+    require(isinstance(result, dict) and set(result) == {key}, "unexpected release")
+    state = result[key]
+    require(isinstance(state, dict) and set(state) == {"revision", "status", "image", "edgePercent"},
+            "invalid release projection")
+    revision, status, image, percent = (state[k] for k in ("revision", "status", "image", "edgePercent"))
+    require(type(revision) is int and revision > 0 and status in ("deployed", "pending-upgrade")
+            and isinstance(image, str) and re.fullmatch(PINNED, image)
+            and type(percent) is int and percent in (0, 1), "invalid release state")
+    return revision, status, image, percent
+
+
+def check_stop(path):
+    require(path.is_absolute() and path.parent.resolve(strict=True) == path.parent, "unsafe stop path")
+    directory = path.parent.stat()
+    require(directory.st_uid == os.getuid() and stat.S_IMODE(directory.st_mode) == 0o700,
+            "private stop directory required")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError("guard disabled, operator owns rollback")
+
+
+def preflight(args, comparator):
+    check_stop(args.kill_file)
+    ready = True
+    try:
+        state = live()
+        require(state == (args.revision, "deployed", args.image, 0), "expected pinned edge-zero")
+        print("listend pinned edge-zero OK", flush=True)
+    except Exception as error:
+        print("listend unavailable or drifted", type(error).__name__, flush=True)
+        ready = False
+    for name in ("receiver_up", "relay_up"):
+        source = "Grafana" if name == "receiver_up" else "GMP"
+        try:
+            now = int(time.time())
+            if name == "receiver_up":
+                require(os.environ.get("OMI_PROMETHEUS_TOKEN"), "missing Grafana binding")
+                token = None
+            else:
+                token = gmp_token()
+            require(samples(name, CURRENT[name], now, now, token).get(now) == 1, "scrape unavailable")
+            print(source, "scrape OK", flush=True)
+        except Exception as error:
+            print(source, "unavailable", type(error).__name__, flush=True)
+            ready = False
+    if ready:
+        try:
+            return int(bool(timed_observation(comparator, None)))
+        except Exception as error:
+            print("baseline unavailable", type(error).__name__, flush=True)
+    return 1
 
 
 def inverse(args):
@@ -171,26 +235,28 @@ def inverse(args):
                "-f", "ref=main", "-F", "return_run_details=true"]
     for key, value in fields.items():
         command.extend(["-f", f"inputs[{key}]={value}"])
-    require(not args.kill_file.exists(), "guard disabled before dispatch")
+    check_stop(args.kill_file)
     run_id = json.loads(read(*command))["workflow_run_id"]
     require(type(run_id) is int and run_id > 0, "unknown inverse run, do not retry blindly")
     print(f"INVERSE dispatched https://github.com/BasedHardware/omi/actions/runs/{run_id}", flush=True)
 
 
 def watch(args, comparator):
-    require(not args.kill_file.exists(), "guard disabled")
+    check_stop(args.kill_file)
     require(live() == (args.revision, "deployed", args.image, 0), "expected pinned edge-zero")
     require(not timed_observation(comparator, None), "unhealthy direct baseline")
+    check_stop(args.kill_file)
     print(f"ARMED revision={args.revision} image={args.image} control={args.control}", flush=True)
     until = time.monotonic() + ARM_SECONDS
     while time.monotonic() < until:
-        require(not args.kill_file.exists(), "guard disabled")
+        check_stop(args.kill_file)
         try:
             state = live()
         except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
             print("Waiting for Helm readback", flush=True)
             time.sleep(10)
             continue
+        require(time.monotonic() < until, "late readback, check pending dispatch")
         if state == (args.revision + 1, "deployed", args.image, 1):
             break
         require(state in ((args.revision, "deployed", args.image, 0),
@@ -206,7 +272,7 @@ def watch(args, comparator):
     # sample or the third failure terminates that extension.
     while time.monotonic() < until or failures:
         time.sleep(POLL)
-        require(not args.kill_file.exists(), "guard disabled, operator owns rollback")
+        check_stop(args.kill_file)
         try:
             unhealthy = bool(timed_observation(comparator, deployed))
         except Exception as error:
@@ -225,6 +291,9 @@ if __name__ == "__main__":
     import canary_comparator
 
     parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preflight", action="store_true")
+    mode.add_argument("--watch", action="store_true")
     parser.add_argument("--image", required=True)
     parser.add_argument("--source", required=True)
     parser.add_argument("--control", required=True)
@@ -234,4 +303,4 @@ if __name__ == "__main__":
     require(re.fullmatch(PINNED, args.image) and 0 < args.revision < 999999999 and
             all(re.fullmatch("[a-f0-9]{40}", sha) for sha in (args.source, args.control)), "invalid pins")
     signal.signal(signal.SIGALRM, expired)
-    raise SystemExit(watch(args, canary_comparator))
+    raise SystemExit((preflight if args.preflight else watch)(args, canary_comparator))

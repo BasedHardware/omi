@@ -8,6 +8,8 @@ import pytest
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter
 
+from config.policy import BatchUnitPolicy
+from database.batch_pipeline_privacy import privacy_owner_key
 from routers import sync as router
 from tests.unit.test_record_wal_handoff import CID, UID, world  # noqa: F401
 from tests.unit.test_record_wal_packet_diff import _make_opus_pack_bytes
@@ -74,11 +76,99 @@ def archived(rollover):
     return rollover
 
 
+S1_OWNER_KEY = 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY'
+
+
+@pytest.fixture
+def selected_s1(archived, monkeypatch):
+    # Let the unsigned control discover its owner without a manifest snapshot.
+    monkeypatch.setattr(router, 'ramp_admission_policy', lambda *a, **kw: BatchUnitPolicy(live_admission_enabled=True))
+    # The synthetic owner is outside this nonzero cohort.
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '1')
+    monkeypatch.setenv(S1_OWNER_KEY, privacy_owner_key(UID))
+    assert live.packet_diff_mode(UID) == 'off'
+    return archived
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+def test_selected_s1_replays_only_the_signed_upload(selected_s1, route, monkeypatch):
+    case = selected_s1
+    before = deepcopy(case.rows)
+    headers = evidence(claim(case.name))
+    conflict(observed_post(case, 'skip_not_selected', route))
+    unsigned = {'X-Omi-Sync-Capture-Manifest': ''}
+    conflict(observed_post(case, 'skip_not_selected', route, headers=unsigned))
+    conflict(observed_post(case, 'skip_capture_evidence', route, headers=headers | unsigned))
+    case.load.assert_not_called()
+    result = observed_post(case, 's1_replayed', route, headers=headers)
+    assert result.json()['job_id'] == JOB and result.json()['status'] == 'completed'
+    assert live.packet_diff_mode(UID) == 'off'
+    monkeypatch.delenv(S1_OWNER_KEY)
+    conflict(observed_post(case, 's1_skip_not_selected', route, headers=headers))
+    case.load.assert_called_once()
+    assert case.rows == before
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        '',
+        '*',
+        privacy_owner_key(UID)[:63],
+        privacy_owner_key(UID).upper(),
+        privacy_owner_key(UID) + '\n',
+        privacy_owner_key(UID) + ',' + privacy_owner_key(UID),
+        privacy_owner_key('other'),
+    ],
+)
+def test_s1_requires_one_exact_owner_key(selected_s1, value, monkeypatch):
+    monkeypatch.setenv(S1_OWNER_KEY, value)
+    conflict(observed_post(selected_s1, 's1_skip_not_selected', headers=evidence(claim(selected_s1.name))))
+    selected_s1.load.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'name,value',
+    [
+        ('K_SERVICE', 'backend'),
+        ('RECORD_WAL_PACKET_DIFF_PERCENT', '0'),
+        ('RECORD_WAL_PACKET_DIFF_PERCENT', '101'),
+        ('RECORD_WAL_PACKET_DIFF_PERCENT', 'bad'),
+        ('RECORD_WAL_PACKET_DIFF_MODE', 'off'),
+        ('RECORD_WAL_PACKET_DIFF_MODE', 'shadow'),
+        ('RECORD_WAL_PACKET_DIFF_MODE', 'bad'),
+    ],
+)
+def test_s1_owner_cannot_start_enforcement(selected_s1, name, value, monkeypatch):
+    monkeypatch.setenv(name, value)
+    conflict(selected_s1.post(headers=evidence(claim(selected_s1.name))))
+    selected_s1.load.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['consent', 'session', 'coordinate', 'bytes'])
+def test_s1_owner_still_requires_authority_and_exact_frames(selected_s1, failure):
+    case = selected_s1
+    if failure == 'consent':
+        case.rows[FIRST]['private_cloud_sync_enabled'] = False
+    elif failure == 'session':
+        case.rows[session(ORIGIN)]['mapping_conflict'] = True
+    first = 0 if failure == 'coordinate' else 1
+    data = _make_opus_pack_bytes(case.payloads[1:-2] + [b'\xf8\xfe']) if failure == 'bytes' else None
+    before = deepcopy(case.rows)
+    conflict(case.post(data=data, headers=evidence(claim(case.name, source_frame_start=first))))
+    if failure in ('consent', 'session'):
+        case.load.assert_not_called()
+    else:
+        case.load.assert_called_once()
+    assert case.rows == before
+
+
 @pytest.mark.parametrize('route', ['sync', 'receipt'])
 def test_same_completed_job_with_exact_legacy_coordinates(archived, client, monkeypatch, route):
     case = archived
     before = deepcopy(case.rows)
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '10')
+    monkeypatch.setenv(S1_OWNER_KEY, privacy_owner_key('other'))
     raw = _make_opus_pack_bytes(case.payloads[1:-1])
     file = dict(name=case.name, sha256=hashlib.sha256(raw).hexdigest())
     headers = {
@@ -370,21 +460,48 @@ def test_rollover_outcomes_are_bounded_and_count_only_the_original_answer(monkey
     counter = Counter('omi_record_wal_handoff_rollover_total', 'test', ('route', 'outcome'), registry=None)
     monkeypatch.setattr(attribution, 'ROLLOVER', counter)
     for route in ('/v2/sync-local-files', '/v2/capture-receipts/upload'):
-        for s1 in (False, True):
+        for s1, unsigned in ((False, False), (True, False), (True, True)):
             for refusal in (*attribution._ROLLOVER_REFUSALS, 's1_replayed', 'user-supplied', 'replayed'):
                 response = JSONResponse({}, status_code=409)
-                attribution.mark_rollover(response, refusal, s1=s1)
+                attribution.mark_rollover(response, refusal, s1=s1, unsigned=unsigned)
                 attribution._observe_rollover(route, response, '409', 'session_mismatch')
             answer = JSONResponse({'status': 'completed'}, status_code=202)
-            attribution.mark_rollover(answer, 'replayed', s1=s1)
+            attribution.mark_rollover(answer, 'replayed', s1=s1, unsigned=unsigned)
             for status in (202, 503):
                 replacement = JSONResponse({'status': 'completed'}, status_code=status)
                 attribution._observe_rollover(route, replacement, str(status), '-')
             attribution._observe_rollover(route, answer, '202', '-')
     values = outcomes()
-    assert len(values) == 108
+    assert len(values) == 162
     for route in ('sync', 'receipt'):
-        for prefix in ('', 's1_'):
+        for prefix in ('', 's1_', 'unsigned_'):
             assert values[route, prefix + 'replayed'] == 1
             assert values[route, prefix + 'unknown'] == 3
             assert all(values[route, prefix + reason] == 1 for reason in attribution._ROLLOVER_REFUSALS)
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+@pytest.mark.parametrize('veto', ['none', 'false', 'null', 'missing_user', 'missing_record_flag', 'wrong_packet'])
+def test_signed_account_default_preserves_other_checks(selected_s1, route, veto):
+    case = selected_s1
+    user = case.rows[('users', UID)]
+    user.pop('private_cloud_sync_enabled')
+    if veto == 'false':
+        user['private_cloud_sync_enabled'] = False
+    elif veto == 'null':
+        user['private_cloud_sync_enabled'] = None
+    elif veto == 'missing_user':
+        del case.rows[('users', UID)]
+    elif veto == 'missing_record_flag':
+        del case.rows[FIRST]['private_cloud_sync_enabled']
+    data = _make_opus_pack_bytes(case.payloads[1:-2] + [b'\xf8\xfe']) if veto == 'wrong_packet' else None
+    before = deepcopy(case.rows)
+    reply = case.post(route=route, headers=evidence(claim(case.name)), data=data)
+    assert case.rows == before
+    if veto == 'none':
+        assert reply.status_code == 202
+        assert reply.json()['status'] == 'completed' and reply.json()['job_id'] == JOB
+    else:
+        assert reply.status_code == 409
+        if veto != 'wrong_packet':
+            case.load.assert_not_called()

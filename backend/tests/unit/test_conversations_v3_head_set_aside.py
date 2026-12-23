@@ -669,12 +669,14 @@ async def test_a_pending_account_deletion_keeps_blocking_all_work(frozen, switch
     rows = frozen.rows
     # Both the initial guard and the fresh conflict check must see the same pending wipe.
     rows['/account_deletions/u'] = {'wipe_status': 'pending_deletion'}
-    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: frozen.client)
-    monkeypatch.setattr(account_deletion_marker, 'get_user_deletion_wipe_status', service.get_user_deletion_wipe_status)
-    monkeypatch.setattr(
-        store, 'account_deletion_blocks_user_work', account_deletion_marker.account_deletion_blocks_user_work
-    )
-    assert await frozen.run(PASSES + 2) == ['blocked'] * (PASSES + 2)
+    # Restore the harness stub before pytest_runtest_call restores the real marker reader.
+    with monkeypatch.context() as patch:
+        patch.setattr(_client, 'get_data_plane_firestore_client', lambda: frozen.client)
+        patch.setattr(account_deletion_marker, 'get_user_deletion_wipe_status', service.get_user_deletion_wipe_status)
+        patch.setattr(
+            store, 'account_deletion_blocks_user_work', account_deletion_marker.account_deletion_blocks_user_work
+        )
+        assert await frozen.run(PASSES + 2) == ['blocked'] * (PASSES + 2)
     assert rows[LEASE]['v3_blocked_reason'] == 'account_deletion'
     assert not rows[LEASE].get(LIST) and not rows[LEASE].get(RUN)
     assert rows[C + 'c']['v3_pending'] is True and frozen.passes == []

@@ -12,12 +12,10 @@ from database.announcements import (
     dismiss_announcement,
     get_all_announcements,
     get_announcement_by_id,
-    get_app_changelogs,
     get_app_features,
     get_firmware_features,
     get_general_announcements,
     get_pending_announcements,
-    get_recent_changelogs,
     is_announcement_dismissed,
     update_announcement,
 )
@@ -32,40 +30,6 @@ router = APIRouter()
 class AnnouncementDeleteResponse(BaseModel):
     success: bool
     message: str
-
-
-@router.get("/v1/announcements/changelogs", response_model=List[Announcement])
-def get_changelogs(
-    from_version: Optional[str] = Query(None, description="Previous app version (before upgrade)"),
-    to_version: Optional[str] = Query(None, description="Current app version (after upgrade)"),
-    max_version: Optional[str] = Query(None, description="Maximum version to include (filters out future versions)"),
-    limit: int = Query(5, description="Maximum number of changelogs to return"),
-):
-    """
-    Get app changelog announcements.
-
-    If from_version and to_version are provided:
-        Returns changelogs where from_version < app_version <= to_version.
-
-    If max_version is provided (without from/to):
-        Returns the most recent `limit` changelogs where app_version <= max_version.
-
-    If none provided:
-        Returns the most recent `limit` changelogs.
-
-    Sorted by version descending (newest first).
-    User sees the latest version's changelog first, can swipe to see older versions.
-    """
-    # Validate in the handler, not with Query(ge=...): adding a `minimum` bound to the
-    # published schema is a breaking change for the released app-client contract, while a
-    # non-positive limit only needs to stop reaching the negative-slice path below.
-    if limit < 1:
-        raise HTTPException(status_code=422, detail="limit must be at least 1")
-    if from_version and to_version:
-        changelogs = get_app_changelogs(from_version, to_version)
-    else:
-        changelogs = get_recent_changelogs(limit=limit, max_version=max_version)
-    return changelogs
 
 
 @router.get("/v1/announcements/features", response_model=List[Announcement])
