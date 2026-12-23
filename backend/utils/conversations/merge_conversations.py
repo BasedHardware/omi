@@ -816,8 +816,6 @@ def _copy_audio_chunks_for_merge(
         identity = {'source_identity': True} if skip_existing else {}
         return list_audio_chunks(uid, conv_id, require_archive=True, **identity, **collect)
 
-    from utils.other.storage import chunk_source_bucket
-
     checked: List[Tuple[List[Dict], List[Dict]]] = []
     if deletion_attempt is not None:
         for conv in conversations:
@@ -826,7 +824,9 @@ def _copy_audio_chunks_for_merge(
         require_skipped_audio_covered(
             checked,
             attempt=deletion_attempt,
-            read_chunk=lambda chunk: stored_chunk_pcm(chunk_source_bucket(chunk.get('bucket')), uid, chunk),
+            read_chunk=lambda chunk: stored_chunk_pcm(
+                _get_storage_client().bucket(chunk.get('bucket') or private_cloud_sync_bucket), uid, chunk
+            ),
         )
 
     for index, conv in enumerate(conversations):

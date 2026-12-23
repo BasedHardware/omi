@@ -342,19 +342,14 @@ def test_an_unreadable_projection_does_not_cover(world, caplog):
     world.delete_source.assert_not_called()
 
 
-def test_a_projection_read_that_times_out_is_retryable_and_not_missing_audio(world, monkeypatch, caplog):
+def test_a_projection_read_that_times_out_is_retryable_and_not_missing_audio(world, caplog):
     store_old_pusher_windows(world, [tone(1)], [tone(1)])
-    read = type(world.blob('any')).download_as_bytes
-
-    def timing_out(blob, **kwargs):
-        if blob.name.startswith('chunks/'):
-            raise TimeoutError('read timed out')
-        return read(blob, **kwargs)
-
-    monkeypatch.setattr(type(world.blob('any')), 'download_as_bytes', timing_out)
+    (chunk,) = world.list_blobs(f'chunks/{UID}/a/')
+    chunk.download_as_bytes = MagicMock(side_effect=TimeoutError('read timed out'))
     assert run_merge(world, caplog) == (False, [])
     world.delete_source.assert_not_called()
     world.release.assert_not_called()
+    chunk.download_as_bytes.assert_called_once()
 
 
 def test_a_failed_release_leaves_the_job_to_the_sweeper(world, caplog):
