@@ -140,7 +140,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       if (result.status == FirmwareUpdateCheck.releaseUnavailable) return _failCheck();
       // This pendant already took this release and kept its firmware: it is on the newest it supports.
       final held = result.status == FirmwareUpdateCheck.updateAvailable &&
-          (await FirmwareUpdateHold.load()).isHeld(deviceId: device.id, version: result.version);
+          await FirmwareUpdateHold.heldFor(device, result.version);
       if (mounted) {
         setState(() {
           isHeldRelease = held;

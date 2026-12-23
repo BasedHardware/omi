@@ -128,8 +128,14 @@ class RecordingWaitDeferrals {
     return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
   }
 
-  bool blocksRecovery(String? key) =>
-      key != null && (isParked(key) || _daily.contains(_storageKey(key))) && isWaiting(key);
+  bool blocksRecovery(String? key) => (isParked(key) || isDailyProbe(key)) && isWaiting(key);
+
+  /// The server refused this file and only a daily probe asks again, due or not.
+  bool isDailyProbe(String? key) {
+    if (key == null) return false;
+    _loadOwner();
+    return _daily.isNotEmpty && _daily.contains(_storageKey(key));
+  }
 
   bool isWaiting(String? key) {
     if (key == null) return false;
