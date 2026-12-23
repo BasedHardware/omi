@@ -304,7 +304,9 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 }
 
 // releaseHeldSQL paces released rows oldest first when $5>0: each becomes
-// claimable once the audio parked before it has had $5 seconds per second.
+// claimable once the audio parked before it has had $5 seconds per second. $6 is
+// the month a finite release is charged to: its rows are tagged as an admission
+// under the claim is, so settling corrects them and the edge adds them back once.
 const releaseHeldSQL = `WITH held AS (
  SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
@@ -314,7 +316,8 @@ const releaseHeldSQL = `WITH held AS (
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
- metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint) ELSE c.metadata END
+ metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
+ ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
  AND ($2 OR h.seconds<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
  SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`
@@ -384,7 +387,7 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		var waiting bool
 		var seconds float64
 		err = tx.QueryRow(ctx, releaseHeldSQL,
-			uid, plan.paid(), remaining, plan.PaidUntil, mode.Rate).Scan(&waiting, &seconds, &done.Chunks)
+			uid, plan.paid(), remaining, plan.PaidUntil, mode.Rate, plan.period()).Scan(&waiting, &seconds, &done.Chunks)
 		if err != nil {
 			return err
 		}
@@ -397,10 +400,14 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		default:
 			out.State = "none"
 		}
-		if plan.paid() {
-			seconds = 0
+		// The request row only answers a replay; the seconds go to the month's
+		// receipt, where settling can give back what they did not use.
+		if !plan.paid() && seconds > 0 {
+			if err := reserve(ctx, tx, uid, grantKey+plan.period(), plan.period(), "processing", seconds); err != nil {
+				return err
+			}
 		}
-		if err := reserve(ctx, tx, uid, digest, plan.period(), out.State, seconds); err != nil || !mode.DryRun {
+		if err := reserve(ctx, tx, uid, digest, plan.period(), out.State, 0); err != nil || !mode.DryRun {
 			return err
 		}
 		return errDryRun
