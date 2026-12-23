@@ -371,6 +371,7 @@ def _checkout(env, region=None, platform='android', currency=None, trial_days=7,
         patch.object(payment.subscription_utils, 'new_buyer_single_plan_violation', return_value=None),
         patch.object(payment, '_try_reactivate_subscription', return_value=None),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=customer),
+        patch.object(payment.users_db, 'get_onboarding_paywall_test_arms', return_value={}),
         patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
     ):

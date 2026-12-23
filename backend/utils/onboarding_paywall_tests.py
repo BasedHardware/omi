@@ -350,7 +350,7 @@ def pairing_trial_arm_for(uid: str) -> str:
     )
 
 
-def pairing_trial_arm(stored: dict) -> Optional[str]:
+def pairing_trial_arm(stored: object) -> Optional[str]:
     value = stored.get(PAIRING_TRIAL_FIELD) if isinstance(stored, dict) else None
     arm = value.get('arm') if isinstance(value, dict) else None
     return arm if arm in PAIRING_TRIAL_ARMS else None
