@@ -619,7 +619,11 @@ owner claim to ordered multipart assignment. Persisted receipts then drive
 bounded tracked async bridge/playback/enrichment follow-ups, including a
 post-playback redirect check for late bridge audio. Each coordinator has a
 120-second deadline and at most two seconds for advisory-claim cleanup; timeout
-frees the slot and retries the durable receipt on a later sweep. All siblings still need
+frees the slot and retries the durable receipt on a later sweep. When a step
+refuses because the output conversation was deleted (`SyncAssignmentSuperseded`
+or a `conversation_deleted` privacy refusal), the follow-up settles the receipt
+through `settle_deleted_output`, as the synchronous projector does; without a
+deletion marker the refusal and retry are unchanged. All siblings still need
 ready receipts before atomic usage/content/client completion. Both controls
 are independent of new admission; rollback reuses the same queues and receipts.
 See [projection tail controls](../batch-pipeline-serving.md#dark-projection-tail-controls)
