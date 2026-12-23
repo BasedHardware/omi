@@ -128,8 +128,9 @@ const (
 // userAgentHeader is how Sparkle states the installed app's version.
 const userAgentHeader = "User-Agent"
 
-// appcast serves the Sparkle feed of one app identity. An app older than the configured
-// key-rotation bridge is offered that release first; when it cannot be, the latest is served.
+// appcast serves the Sparkle feed of one app identity. Once the channel's latest is past the
+// configured key-rotation bridge, an app older than the bridge is offered that release first;
+// when it cannot be, the latest is served.
 func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (page, error) {
 	l, err := u.liveReleases(ctx, call, req.platform)
 	if err != nil {
@@ -138,7 +139,13 @@ func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (
 	if len(l.entries) == 0 {
 		return page{}, l.nothing(ReasonNoLiveRelease, "No desktop releases found for platform: "+string(req.platform))
 	}
-	if u.ports.Bridge.Offers(req.platform, req.userAgent) {
+	if req.identity == rules.Beta {
+		if err := u.betaAssets(ctx, call, l, rules.BetaSparkleAsset); err != nil {
+			return page{}, err
+		}
+	}
+	latest := rules.AppcastItems(l.entries, req.identity, l.raw)
+	if u.ports.Bridge.Offers(req.platform, req.userAgent, latest) {
 		if err := u.loadRaw(ctx, call, l); err != nil {
 			return page{}, err
 		}
@@ -153,12 +160,7 @@ func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (
 		}
 		u.ports.BridgeMissed(u.ports.Bridge.Tag())
 	}
-	if req.identity == rules.Beta {
-		if err := u.betaAssets(ctx, call, l, rules.BetaSparkleAsset); err != nil {
-			return page{}, err
-		}
-	}
-	return appcastPage(rules.AppcastItems(l.entries, req.identity, l.raw), req.platform), nil
+	return appcastPage(latest, req.platform), nil
 }
 
 func appcastPage(items []rules.AppcastItem, platform rules.Platform) page {

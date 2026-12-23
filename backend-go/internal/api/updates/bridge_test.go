@@ -76,6 +76,34 @@ func TestOnlyAMacAppOlderThanTheBridgeIsOfferedIt(t *testing.T) {
 	}
 }
 
+func TestAChannelNotYetPastTheBridgeServesItsOwnLatest(t *testing.T) {
+	bridge := bridgeRelease(bridgeTag, "2027-01-01T00:00:00Z", "beta", "bridge")
+	for _, c := range []struct{ latest, identity, want string }{
+		{"v0.12.590+12590-macos", "stable", "latest-sig"},
+		{"v0.12.590+12590-macos", "beta", "bridge-beta-sig"},
+		{"v0.12.601+12601-macos", "stable", "bridge-sig"},
+	} {
+		w := bridgeWorld(t)
+		w.lists[updates.FeedDesktop] = []rules.Release{
+			bridgeRelease(c.latest, "2026-12-30T00:00:00Z", "stable", "latest"),
+			bridgeRelease("v0.12.621+12621-macos", "2027-01-04T00:00:00Z", "beta", "latest"),
+			bridge,
+		}
+		text := appcastFor(t, w, "Omi/0.12.585 Sparkle/2.9.4", "identity", c.identity)
+		if !strings.Contains(text, `"`+c.want+`"`) || len(w.bridgeMisses) != 0 {
+			t.Errorf("stable at %s, %s: misses %v, %s", c.latest, c.identity, w.bridgeMisses, text)
+		}
+	}
+
+	// Equal to the bridge: the channel's own entry is served, without looking the bridge up.
+	w := bridgeWorld(t)
+	w.lists[updates.FeedDesktop] = []rules.Release{bridgeRelease(bridgeTag, "2027-01-01T00:00:00Z", "stable", "latest")}
+	latest := rules.AppcastItems(rules.LegacyEntries(w.lists[updates.FeedDesktop], rules.MacOS), rules.Stable, nil)
+	if len(latest) != 1 || w.bridge.Offers(rules.MacOS, "Omi/0.12.585 Sparkle/2.9.4", latest) {
+		t.Errorf("a channel on the bridge itself offered it: %v", latest)
+	}
+}
+
 func TestWithoutABridgeOrOffMacOSTheUserAgentChangesNothing(t *testing.T) {
 	const old = "Omi/0.12.585 Sparkle/2.9.4"
 	off := bridgeWorld(t)

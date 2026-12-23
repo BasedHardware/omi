@@ -893,8 +893,13 @@ def _sparkle_bridge() -> Optional[Tuple[int, str]]:
     return int(build), tag
 
 
-async def _sparkle_bridge_items(platform: str, identity: str, user_agent: Optional[str]) -> List[Dict]:
-    """The bridge release for a macOS client older than it; empty means serve the latest.
+async def _sparkle_bridge_items(
+    platform: str, identity: str, user_agent: Optional[str], latest: List[Dict]
+) -> List[Dict]:
+    """The bridge release for a macOS client older than it; empty means serve `latest`.
+
+    Only a channel whose latest is past the bridge offers it: until then that latest is signed
+    with the previous key, and a bridge still on Beta must not reach Stable.
 
     The bridge is the last release signed with the previous Sparkle key and the first to embed
     the current one, so an app that trusts only the previous key can always install it.
@@ -905,6 +910,8 @@ async def _sparkle_bridge_items(platform: str, identity: str, user_agent: Option
     bridge_build, tag = bridge
     client_build = _sparkle_client_build(user_agent)
     if client_build is None or client_build >= bridge_build:
+        return []
+    if not latest or int(latest[0]['shortVersion']) <= bridge_build:
         return []
 
     items: List[Dict] = []
@@ -954,8 +961,9 @@ async def get_desktop_appcast_xml(
     still request Sparkle channel=beta therefore freeze until macos-stable
     surpasses their build.
 
-    While OMI_DESKTOP_SPARKLE_BRIDGE_BUILD and _TAG are set, a macOS Sparkle client older than
-    the bridge release is offered that release first (see _sparkle_bridge_items).
+    While OMI_DESKTOP_SPARKLE_BRIDGE_BUILD and _TAG are set and the channel's latest is past
+    the bridge release, a macOS Sparkle client older than the bridge is offered it first (see
+    _sparkle_bridge_items).
     """
     try:
         desktop_releases = await _get_live_desktop_releases(platform)
@@ -963,9 +971,8 @@ async def get_desktop_appcast_xml(
         if not desktop_releases:
             raise HTTPException(status_code=404, detail=f"No desktop releases found for platform: {platform}")
 
-        items = await _sparkle_bridge_items(platform, identity, user_agent) or await _appcast_items(
-            desktop_releases, platform, identity
-        )
+        latest = await _appcast_items(desktop_releases, platform, identity)
+        items = await _sparkle_bridge_items(platform, identity, user_agent, latest) or latest
 
         xml_content = _generate_appcast_xml(items, platform)
 

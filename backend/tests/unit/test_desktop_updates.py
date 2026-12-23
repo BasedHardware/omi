@@ -988,14 +988,17 @@ class TestSparkleBridge:
         return {**release, **overrides}
 
     @staticmethod
-    async def _get(user_agent=None, releases=(), **params):
+    async def _get(user_agent=None, releases=(), latest_tag="v0.12.620+12620-macos", **params):
         latest = [
-            _beta_live_entry(
-                channel=channel,
-                assets=[_zip_asset("https://l.com/Omi.zip"), _beta_zip_asset("https://l.com/Omi.Beta.zip")],
-                metadata={"edSignature": "latest-sig", "betaEdSignature": "latest-beta-sig"},
-                tag="v0.12.620+12620-macos",
-            )
+            {
+                **_beta_live_entry(
+                    channel=channel,
+                    assets=[_zip_asset("https://l.com/Omi.zip"), _beta_zip_asset("https://l.com/Omi.Beta.zip")],
+                    metadata={"edSignature": "latest-sig", "betaEdSignature": "latest-beta-sig"},
+                    tag=latest_tag,
+                ),
+                "version_info": updates_module._parse_desktop_version(latest_tag),
+            }
             for channel in ("stable", "beta")
         ]
         headers = {"User-Agent": user_agent} if user_agent is not None else {}
@@ -1052,6 +1055,13 @@ class TestSparkleBridge:
     async def test_rotated_and_non_sparkle_clients_get_the_latest(self, user_agent):
         text = await self._get(user_agent, [self._bridge_release()])
         assert 'edSignature="latest-sig"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("latest_tag", ["v0.12.590+12590-macos", TAG])
+    @pytest.mark.parametrize("identity, signature", [("stable", "latest-sig"), ("beta", "latest-beta-sig")])
+    async def test_channel_not_past_the_bridge_serves_its_own_latest(self, latest_tag, identity, signature):
+        text = await self._get(self.OLD_STABLE, [self._bridge_release()], latest_tag=latest_tag, identity=identity)
+        assert f'edSignature="{signature}"' in text
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("platform", ["windows", "linux"])

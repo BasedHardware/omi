@@ -62,9 +62,14 @@ func sparkleClientBuild(userAgent string) (build int, ok bool) {
 	return build, true
 }
 
-// Offers reports whether a caller must be offered the bridge: a macOS Sparkle app older than it.
-func (b SparkleBridge) Offers(platform Platform, userAgent string) bool {
-	if b.build == 0 || platform != MacOS {
+// Offers reports whether a caller must be offered the bridge instead of latest, its channel's
+// own feed: a macOS Sparkle app older than the bridge, on a channel already past it. Until then
+// latest is signed with the previous key, and a bridge still on Beta must not reach Stable.
+func (b SparkleBridge) Offers(platform Platform, userAgent string, latest []AppcastItem) bool {
+	if b.build == 0 || platform != MacOS || len(latest) == 0 {
+		return false
+	}
+	if live, err := strconv.Atoi(latest[0].ShortVersion); err != nil || live <= b.build {
 		return false
 	}
 	build, ok := sparkleClientBuild(userAgent)
