@@ -5,6 +5,7 @@ PCM concatenation, never elapsed wall time. A media upload alone is not proof.
 """
 
 import hashlib
+from functools import partial
 from importlib import import_module
 import json
 import math
@@ -22,7 +23,13 @@ from prometheus_client import Counter
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from config.refactor_modes import default_off, default_on, inventory_manifest_body_cache_enabled
 from utils.other.audio_raw_read_metrics import CoverageMismatch
-from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, admission_reuse_enabled, avoided, discovery_fields
+from utils.other.gcs_read_reuse import (
+    REPLACEMENT_CALLS,
+    WAVE1_EVENTS,
+    admission_reuse_enabled,
+    avoided,
+    discovery_fields,
+)
 from utils.pusher_audio_window import AUDIO_TIMELINE_CONTINUITY_TOLERANCE
 
 FRAME_SCHEMA = 'audio_frames_v1'
@@ -236,6 +243,7 @@ def _manifest(
     expected_media=None,
     expected_gap_count=None,
     expected_version=None,
+    known=None,
 ) -> dict:
     if not path.startswith(f'audio-outbox/{uid}/'):
         raise ValueError('frame manifest owner mismatch')
@@ -259,7 +267,10 @@ def _manifest(
     if observed is None:
         if require_listed:
             raise PreconditionFailed('known manifest no longer matches the listing')
-        blob.reload(timeout=io_timeout(deadline), retry=None)
+        if known is None:
+            blob.reload(timeout=io_timeout(deadline), retry=None)
+        else:
+            blob = known  # The caller matched this listed object to a receipt's exact version and digest.
         if expected_version is not None and (blob.generation, blob.metageneration) != expected_version:
             raise PreconditionFailed('custody manifest changed after admission inventory')
         pinned = int(generation or blob.generation)
@@ -271,6 +282,8 @@ def _manifest(
         metageneration = getattr(blob, 'metageneration', None)
         checksum = digest or manifest_metadata.get('sha256')
         download_kwargs = {'if_generation_match': pinned, 'timeout': io_timeout(deadline), 'retry': None}
+        if known is not None:
+            download_kwargs['if_metageneration_match'] = metageneration
         encoded = None
         if (
             listed is None
@@ -587,24 +600,34 @@ def gapped_frames(
 
 
 def receipt_frames(
-    bucket, uid: str, receipt: dict, *, deadline=None, memo=None, unframed=False
+    bucket, uid: str, receipt: dict, *, deadline=None, memo=None, unframed=False, manifests=None
 ) -> tuple[list[dict], int]:
     from utils.other.raw_live_source import receipt_bucket
 
     bucket = receipt_bucket(bucket, receipt['bucket'])
     if not receipt['path'].startswith(f'raw-live/{uid}/'):
         raise ValueError('frame receipt owner mismatch')
-    manifest = _manifest(
+    address = (receipt['manifest_path'], receipt['manifest_generation'], receipt['manifest_sha256'])
+    read = partial(
+        _manifest,
         bucket,
         uid,
-        receipt['manifest_path'],
-        receipt['manifest_generation'],
-        receipt['manifest_sha256'],
+        *address,
         deadline=deadline,
         memo=memo,
         require_frame_schema=not unframed,
         expected_media={key: receipt[key] for key in ('bucket', 'path', 'generation', 'sha256')},
     )
+    known = manifests.match(*address) if manifests is not None else None
+    if known is None:
+        manifest = read()
+    else:
+        try:
+            manifest = read(known=known)
+        except (NotFound, PreconditionFailed):
+            # The object changed after the listing. Its live metadata decides, as without a listing.
+            WAVE1_EVENTS.labels('regional_manifest_list', 'stale').inc()
+            manifest = read()
     rate = int(receipt['sample_rate'])
     if validate_frames(manifest['frames'], rate, allow_empty=unframed) != receipt['samples']:
         raise ValueError('frame receipt sample mismatch')

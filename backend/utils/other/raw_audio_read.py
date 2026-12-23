@@ -140,7 +140,9 @@ def list_packs(
         )
     )
     routed = regional_objects(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count)
-    for index, (source_bucket, blob, receipt) in enumerate(chain(((bucket, blob, None) for blob in legacy), routed)):
+    for index, (source_bucket, blob, receipt, listed_manifests) in enumerate(
+        chain(((bucket, blob, None, None) for blob in legacy), routed)
+    ):
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture index budget exhausted')
         metadata = blob.metadata or {}
@@ -193,7 +195,13 @@ def list_packs(
             if receipt is not None:
                 source['bucket'] = source_bucket.name
                 frames, rate = receipt_frames(
-                    source_bucket, uid, receipt, deadline=deadline, memo=memo, unframed=not framed
+                    source_bucket,
+                    uid,
+                    receipt,
+                    deadline=deadline,
+                    memo=memo,
+                    unframed=not framed,
+                    manifests=listed_manifests,
                 )
                 packs.extend(entries(frames, rate, source, allow_empty=not framed))
                 if len(packs) > max_count:
