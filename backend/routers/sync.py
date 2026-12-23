@@ -1866,7 +1866,7 @@ def check_sync_resume(body: ResumeCheck, uid: str = Depends(auth.get_current_use
         raise HTTPException(status_code=429, detail='Sync job polling too frequent; retry later')
     try:
         store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
-        return {'allowed': store.run_read_only(lambda view: may_resume(view, uid, body))}
+        return store.run_read_only(lambda view: may_resume(view, uid, body))
     except BatchPrivacyBlocked:
         return {'allowed': False}
     except Exception:

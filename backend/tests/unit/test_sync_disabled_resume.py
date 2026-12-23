@@ -75,7 +75,7 @@ def test_opt_in_needs_positive_authority_again(rollover, check, sid):
         assert response.status_code == 200
         assert response.json() == {'allowed': flag is True}
     del rollover.rows[ACCOUNT][FIELD]
-    assert check(sid).json() == {'allowed': False}
+    assert check(sid).json() == {'allowed': False, 'unset': True}
 
 
 def counted(action):
@@ -101,12 +101,13 @@ def test_other_custody_still_refuses(rollover, check, custody):
 
 def test_an_unset_account_setting_stays_refused_and_is_counted_apart(rollover, check):
     assert counted(check) == {'allowed': 1}
-    for flag, result in [(None, 'unset'), (False, 'refused'), (0, 'refused')]:
+    for flag in (None, False, 0):
         rollover.rows[ACCOUNT][FIELD] = flag
-        assert counted(check) == {result: 1}
+        assert counted(check) == {'refused': 1}
+        assert check().json() == {'allowed': False}
     del rollover.rows[ACCOUNT][FIELD]
     assert counted(check) == {'unset': 1}
-    assert check().json() == {'allowed': False}
+    assert check().json() == {'allowed': False, 'unset': True}
 
 
 @pytest.mark.parametrize(

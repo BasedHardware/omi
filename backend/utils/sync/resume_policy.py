@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
 from database.batch_engine_pin import requires_python_byok
-from database.batch_pipeline_privacy import read_batch_owner_snapshot
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 
 if TYPE_CHECKING:
     from database.batch_pipeline_store import FirestoreTransaction
@@ -90,11 +90,16 @@ def _eligible(row: dict, uid: str, cid: str) -> bool:
     )
 
 
-def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> bool:
+def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> dict[str, bool]:
     """Advisory permission to retry. The upload still runs all normal checks."""
-    result = _decide(view, uid, body)
+    try:
+        result = _decide(view, uid, body)
+    except BatchPrivacyBlocked:
+        resume_checks.labels('refused').inc()
+        raise
     resume_checks.labels(result).inc()
-    return result == 'allowed'
+    # The app must not record this as the recording's own final answer.
+    return {'allowed': False, 'unset': True} if result == 'unset' else {'allowed': result == 'allowed'}
 
 
 def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
@@ -113,7 +118,7 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
         read_budget=view.read_budget,
     )
     user = authority['user']
-    if user.get('private_cloud_sync_enabled') is None:
+    if 'private_cloud_sync_enabled' not in user:
         return 'unset'
     # Require a deliberate re-enable, even on accounts that default to on.
     if (
