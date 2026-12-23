@@ -81,11 +81,9 @@ class McpProvider with ChangeNotifier {
     }
   }
 
-  void clearUserData() {
+  @override
+  void dispose() {
     _sessionGeneration++;
-    _keys = [];
-    _isLoading = false;
-    _error = null;
-    notifyListeners();
+    super.dispose();
   }
 }

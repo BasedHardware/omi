@@ -11,6 +11,8 @@
     "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py",
     "backend/tests/unit/test_app_client_openapi_compatibility.py",
     ".github/scripts/test_desktop_swift_ci_contract.py",
+    ".github/scripts/ci_preflight_fast.py",
+    ".github/scripts/test_ci_preflight_fast.py",
     "scripts/ci/test_nightly_main_workflow.py",
     ".github/workflows/pr-metadata.yml",
     ".github/scripts/test_pr_preflight.py"

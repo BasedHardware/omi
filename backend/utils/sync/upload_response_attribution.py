@@ -204,7 +204,10 @@ def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> str 
             outcome = UNKNOWN
     elif (
         status != '202'
-        or (outcome != 'replayed' and not (outcome == 'stored' and s1 and not unsigned))
+        or (
+            outcome != 'replayed'
+            and not (outcome == 'stored' and s1 and (not unsigned or route == '/v2/sync-local-files'))
+        )
         or json.loads(answer.body).get('status') != 'completed'
     ):
         return None
