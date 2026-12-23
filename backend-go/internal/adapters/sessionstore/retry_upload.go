@@ -32,7 +32,7 @@ const retrySQL = `SELECT c.chunk_key,COALESCE(c.session_id,''),COALESCE(s.conver
  AND NOT EXISTS (SELECT FROM session_engine_seals WHERE uid=r.uid AND sealed_through>=r.epoch)
  AND NOT EXISTS (SELECT FROM session_owner_privacy WHERE uid=r.uid AND (refused OR deleting OR purge_staging))
  AND (s.session_id IS NOT NULL AND s.journal_generation IS NULL
- AND s.kind='external_upload' AND NOT s.live AND COALESCE(s.target_conversation_id,'')=''
+ AND s.kind='external_upload' AND s.closed_at IS NULL AND NOT s.live AND COALESCE(s.target_conversation_id,'')=''
  AND s.revision=s.flushed AND NOT EXISTS (
  SELECT FROM session_chunks d WHERE d.uid=c.uid AND d.session_id=s.session_id AND
  (COALESCE(d.metadata->>'device_target','')<>'' OR d.metadata ? 'device_unsaved_since'
@@ -70,7 +70,7 @@ func (s *Store) RetryMissing(ctx context.Context, a queue.Admitting, content, ha
 		}
 		if expected != nil {
 			if !slices.Equal(parts, expected) {
-				return session.ErrDeleted
+				return session.ErrStagedKey
 			}
 			return commitRetry(ctx, tx, uid, parts, refs)
 		}
@@ -127,7 +127,7 @@ func commitRetry(ctx context.Context, tx pgx.Tx, uid string, parts []retryPart, 
 			return err
 		}
 		if !ok {
-			return session.ErrDeleted
+			return session.ErrStagedKey
 		}
 		if _, err = tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"phone_retry":true}'::jsonb WHERE uid=$1 AND chunk_key=$2`, uid, p.Key); err != nil {
 			return err
@@ -149,7 +149,9 @@ func (s *Store) retryManifest(ctx context.Context, tx pgx.Tx, uid, content, hand
 		return nil, err
 	}
 	if len(parts) != len(keys) {
-		return nil, session.ErrDeleted
+		// A manifest may be ineligible for ordinary reasons such as a
+		// refunded reservation. Do not report a privacy decision here.
+		return nil, session.ErrStagedKey
 	}
 	if err := checkRetrySpans(ctx, tx, uid, parts, keys); err != nil {
 		return nil, err

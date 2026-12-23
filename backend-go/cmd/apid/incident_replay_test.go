@@ -50,10 +50,10 @@ func missingUpload(t *testing.T, name string) (uploads, uploadFixture, string) {
 }
 
 func TestIncidentReplay(t *testing.T) {
-	for _, name := range []string{"pcm", "split", "published"} {
+	for _, name := range []string{"pcm", "split", "published", "late_share"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := name
-			if name == "published" {
+			if name == "published" || name == "late_share" {
 				fixture = "split"
 			}
 			f, item, handle := missingUpload(t, fixture)
@@ -61,7 +61,7 @@ func TestIncidentReplay(t *testing.T) {
 			ctx := t.Context()
 			q := f.b.audioPool
 			revision := int64(1)
-			if name == "published" {
+			if name == "published" || name == "late_share" {
 				var sid string
 				if e := q.QueryRow(ctx, "UPDATE sessions SET conversation_id=session_id,revision=1,flushed=1 RETURNING session_id").Scan(&sid); e != nil {
 					t.Fatal(e)
@@ -114,6 +114,9 @@ func TestIncidentReplay(t *testing.T) {
 				if e != nil || state.Status == "completed" {
 					return fmt.Errorf("premature terminal: %s %w", state.Status, e)
 				}
+				if name == "late_share" {
+					f.put(t, "users/"+uploadOwner+"/conversations/"+l.Chunk.SessionID, map[string]any{"sync_batch_session_id": l.Chunk.SessionID, "sync_batch_session_revision": int64(1), "visibility": "public", "id": l.Chunk.SessionID, "data_protection_level": "enhanced"})
+				}
 				for range 3 {
 					if e = s.Publish(ctx, a, l.Chunk.SessionID, time.Now().Add(time.Hour), w); e != nil {
 						return e
@@ -124,7 +127,22 @@ func TestIncidentReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := post(); got != "completed" || f.objects.attempts != 1 {
+			if name == "late_share" {
+				var sessions int
+				if err = q.QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&sessions); err != nil || sessions != 1 {
+					t.Fatal("created another session")
+				}
+				if err = f.b.jobs.Tenant(ctx, uploadOwner, func(sc *queue.Scope) error {
+					got, readErr := s.Status(ctx, sc.Admitting(), handle)
+					if readErr != nil || got.Status != "partial_failure" {
+						return fmt.Errorf("late share %v %w", got.Status, readErr)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				revision = 1
+			} else if got := post(); got != "completed" || f.objects.attempts != 1 {
 				t.Fatalf("terminal=%v stages=%d", got, f.objects.attempts)
 			}
 			cards, e := f.db.Raw.Collection("users").Doc(uploadOwner).Collection("conversations").Documents(ctx).GetAll()
@@ -140,7 +158,7 @@ func TestIncidentReplay(t *testing.T) {
 	}
 }
 func TestMissingRetryFences(t *testing.T) {
-	for _, name := range []string{"disabled", "mid_stop", "live", "prior_device", "new_device", "empty_target", "switch_off", "refunded", "refund_during_write", "wrong_keys", "cancelled", "purge", "deleted", "revocation", "corrupt", "allowance", "privacy", "epoch", "tombstone", "other_generation"} {
+	for _, name := range []string{"disabled", "mid_stop", "bound_during_write", "live", "prior_device", "new_device", "empty_target", "switch_off", "refunded", "refund_during_write", "wrong_keys", "cancelled", "purge", "deleted", "revocation", "corrupt", "allowance", "privacy", "epoch", "tombstone", "other_generation"} {
 		t.Run(name, func(t *testing.T) {
 			f, item, _ := missingUpload(t, "pcm")
 			exec := func(sql string) {
@@ -160,6 +178,8 @@ func TestMissingRetryFences(t *testing.T) {
 				exec(`UPDATE session_chunks SET metadata=metadata||'{"device_target":"older"}'::jsonb`)
 			case "disabled":
 				f.put(t, "rollout_cohorts/phone-upload-retry", map[string]any{"open": false})
+			case "bound_during_write":
+				f.objects.beforeChunk = func() { exec("UPDATE sessions SET conversation_id=session_id") }
 			case "mid_stop":
 				f.objects.beforeChunk = func() { f.put(t, "rollout_cohorts/phone-upload-retry", map[string]any{"open": false}) }
 			case "switch_off":
@@ -198,6 +218,9 @@ func TestMissingRetryFences(t *testing.T) {
 				exec("UPDATE session_chunks SET metadata=metadata || '{\"privacy_generation\":2}'::jsonb")
 			}
 			r := f.post(t, item, "")
+			if name == "bound_during_write" && r.Code != 503 {
+				t.Fatalf("binding race status %d", r.Code)
+			}
 			var v map[string]any
 			if r.Code == 202 && (json.Unmarshal(r.Body.Bytes(), &v) != nil || v["status"] != "failed") {
 				t.Fatalf("unexpected reply %s", r.Body)
@@ -240,13 +263,13 @@ func TestMissingRetryForeignOwner(t *testing.T) {
 	err := f.b.jobs.Tenant(t.Context(), "different-owner", func(sc *queue.Scope) error {
 		return s.RetryMissing(t.Context(), sc.Admitting(), item.Content, handle, "", 2, 1, []session.IdempotencyKey{session.IdempotencyKey(key)}, func(queue.Admitting, session.Session) error { return fmt.Errorf("foreign owner passed") }, nil)
 	})
-	if !errors.Is(err, session.ErrDeleted) {
+	if !errors.Is(err, session.ErrStagedKey) {
 		t.Fatalf("foreign owner: %v", err)
 	}
 }
 
 func TestMissingRetryPriorCard(t *testing.T) {
-	for _, tc := range []string{"bound", "missing", "wrong", "ahead", "empty", "quarantine", "silent", "disjoint"} {
+	for _, tc := range []string{"bound", "missing", "wrong", "ahead", "empty", "quarantine", "silent", "disjoint", "shared", "starred", "closed"} {
 		t.Run(tc, func(t *testing.T) {
 			f, item, h := missingUpload(t, "split")
 			ctx := t.Context()
@@ -256,6 +279,14 @@ func TestMissingRetryPriorCard(t *testing.T) {
 			}
 			row := map[string]any{"sync_batch_session_id": sid, "sync_batch_session_revision": int64(1)}
 			switch tc {
+			case "shared":
+				row["visibility"] = "public"
+			case "starred":
+				row["starred"] = true
+			case "closed":
+				if _, e := f.b.audioPool.Exec(ctx, "UPDATE sessions SET closed_at=now()"); e != nil {
+					t.Fatal(e)
+				}
 			case "silent":
 				if _, e := f.b.audioPool.Exec(ctx, "UPDATE session_chunks SET state='silent',session_id=NULL WHERE state='complete'"); e != nil {
 					t.Fatal(e)
@@ -277,7 +308,7 @@ func TestMissingRetryPriorCard(t *testing.T) {
 			}
 			r := f.post(t, item, "")
 			if tc != "bound" && tc != "empty" {
-				if r.Code == 202 || f.objects.attempts != 0 {
+				if r.Code != 503 || f.objects.attempts != 0 {
 					t.Fatalf("accepted invalid binding: %d", r.Code)
 				}
 				return

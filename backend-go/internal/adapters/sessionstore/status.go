@@ -42,7 +42,7 @@ type UploadResult struct {
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,result,metadata,result_revision,
 			upload_details,ready_at,allowance_deadline,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
-		 AND (c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
+		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
 		 THEN 'failed' ELSE c.state END,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),

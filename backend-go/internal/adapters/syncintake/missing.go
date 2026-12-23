@@ -62,7 +62,7 @@ func (s *Store) retryMissing(ctx context.Context, a queue.Admitting, b api.Batch
 
 func (s *Store) checkRetryTarget(ctx context.Context, a queue.Admitting, r session.Session) error {
 	if r.ConversationID != "" && r.ConversationID != r.ID || r.ConversationID == "" && r.Flushed != 0 {
-		return api.ErrPrivacyBlocked
+		return api.ErrUnavailable
 	}
 	uid := a.Tenant()
 	return s.Docs.FencedRead(ctx, a, uid, func(tx *docstore.Tx) error { return checkRetryCard(tx, uid, r.ID, r) })
@@ -95,6 +95,12 @@ func retryCardMatches(r session.Session, card row) bool {
 	if r.ConversationID == "" {
 		return card == nil
 	}
+	if v := card["visibility"]; v != nil && v != "" && v != "private" {
+		return false
+	}
+	if r.Flushed > 0 && (card["user_title"] != nil && card["user_title"] != "" || denied(card, "starred", "folder_user_set", "has_transcript_corrections")) {
+		return false
+	}
 	return card["sync_batch_session_id"] == r.ID && card["sync_batch_session_revision"] == r.Flushed &&
 		card["home_hidden_reason"] != "pre_account_untrusted_capture" &&
 		!denied(card, "pre_pairing_quarantined", "deleted", "discarded", "is_deleted", "v3_audio_purge_pending", "record_audio_removal_pending", "uses_custom_stt") &&
@@ -114,7 +120,7 @@ func checkRetryCard(tx *docstore.Tx, uid, id string, r session.Session) error {
 		return e
 	}
 	if !retryCardMatches(r, card) {
-		return api.ErrPrivacyBlocked
+		return api.ErrUnavailable
 	}
 	return nil
 }

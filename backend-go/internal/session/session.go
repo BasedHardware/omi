@@ -191,9 +191,10 @@ func (InitializationDeletionError) Unwrap() error { return ErrDeleted }
 // ClosedError means a conversation takes no more speech: it was merged into another one, or its
 // owner shared or edited it. Nothing was written.
 type ClosedError struct {
-	Keys      []IdempotencyKey // Chunks the conversation refused.
-	Rest      bool             // Other chunks may still be published.
-	Untouched bool             // The conversation has never shown any speech.
+	BlockedRetries []IdempotencyKey // These must stay with the original session.
+	Keys           []IdempotencyKey // Chunks the conversation refused.
+	Rest           bool             // Other chunks may still be published.
+	Untouched      bool             // The conversation has never shown any speech.
 }
 
 func (ClosedError) Error() string { return "session: conversation takes no more speech" }
