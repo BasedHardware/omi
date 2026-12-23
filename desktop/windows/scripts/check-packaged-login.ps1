@@ -1,5 +1,7 @@
 # Run only on the disposable Windows build runner. Exercise the shipped main,
 # preload and renderer together, without clicking an identity provider.
+param([switch]$Installed)
+
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Use the Windows Actions runner for the packaged login check.'
@@ -33,10 +35,31 @@ function Test-LoginWindow([int]$ProcessId) {
     return $false
 }
 
-$exe = (Resolve-Path "$PSScriptRoot/../dist/win-unpacked/omi-windows.exe").Path
+$dist = (Resolve-Path "$PSScriptRoot/../dist").Path
+$appDir = Join-Path $dist 'win-unpacked'
+if ($Installed) {
+    if ($env:OMI_RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'Only install on a disposable GitHub-hosted Windows runner.'
+    }
+    $version = (Get-Content -Raw "$PSScriptRoot/../package.json" | ConvertFrom-Json).version
+    $setup = (Resolve-Path "$dist/Omi-for-Windows-Setup-$version.exe").Path
+    $target = Join-Path $env:RUNNER_TEMP ("Omi install " + [guid]::NewGuid())
+    if (Test-Path -LiteralPath $target) { throw 'Expected a fresh install path.' }
+    # NSIS consumes the entire unquoted remainder of the command line after /D=.
+    $installer = Start-Process -FilePath $setup -ArgumentList "/S /currentuser /D=$target" -Wait -PassThru
+    if ($installer.ExitCode -ne 0) { throw "NSIS failed (code $($installer.ExitCode))." }
+    foreach ($file in 'omi-windows.exe', 'resources/app.asar') {
+        $expected = Get-FileHash -LiteralPath (Join-Path $appDir $file)
+        $actual = Get-FileHash -LiteralPath (Join-Path $target $file)
+        if ($actual.Hash -ne $expected.Hash) { throw "Installed $file differs from the build." }
+    }
+    $appDir = $target
+}
+$exe = (Resolve-Path "$appDir/omi-windows.exe").Path
 $profileDir = Join-Path $env:RUNNER_TEMP ("omi-login-" + [guid]::NewGuid())
 $start = [System.Diagnostics.ProcessStartInfo]::new($exe)
 $start.UseShellExecute = $false
+$start.WorkingDirectory = $appDir
 $start.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')
 $start.Arguments = "--user-data-dir=`"$profileDir`" --force-renderer-accessibility"
 $app = [System.Diagnostics.Process]::Start($start)
