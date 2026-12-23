@@ -100,9 +100,9 @@ import XCTest
 
       service.handleWebSocketOpen()
 
-      let keptChunks = TranscriptionService.maxPendingAudioBytes / 3200
+      let keptChunks = TranscriptionService.shortPendingAudioBytes / 3200
       XCTAssertEqual(keptChunks, 1200)
-      XCTAssertEqual(log.bytes.count, TranscriptionService.maxPendingAudioBytes)
+      XCTAssertEqual(log.bytes.count, TranscriptionService.shortPendingAudioBytes)
       XCTAssertEqual(
         log.bytes, chunks((chunkCount - keptChunks)..<chunkCount),
         "only the oldest chunks are dropped; the rest stay in order")
@@ -308,6 +308,139 @@ import XCTest
       service.handleWebSocketOpen()
 
       XCTAssertTrue(log.frames.isEmpty)
+    }
+
+    // MARK: - SCA-10544: long outages in conversation mode
+
+    /// A conversation service whose replay pacing and reconnects the test drives itself.
+    private func makeConversationService(_ log: FrameLog) throws -> TranscriptionService {
+      let service = try TranscriptionService(language: "en", mode: .conversation)
+      service.longReconnectBuffer = true
+      service.replayPacerIsManualForTesting = true
+      service.reconnectDelayOverrideForTesting = 3600
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.shouldReconnect = true
+      services.append(service)
+      return service
+    }
+
+    /// `seconds` of capture, with the pacer ticking every 0.5 s as it does live.
+    /// Returns the next chunk index.
+    private func capture(_ service: TranscriptionService, from start: Int, seconds: Int) -> Int {
+      let end = start + seconds * 10
+      for i in start..<end {
+        service.sendAudio(chunk(i))
+        service.sendCompletionQueueForTesting.sync {}
+        if i % 5 == 4 { _ = service.sendNextPacedReplay() }
+      }
+      return end
+    }
+
+    func testBufferCoversTheWholeReconnectSchedule() throws {
+      let service = try makeConversationService(FrameLog())
+      let backoff = (1...service.maxReconnectAttempts).reduce(0.0) { $0 + min(pow(2.0, Double($1)), 32.0) }
+      let connectTimeouts = Double(service.maxReconnectAttempts) * 10
+      XCTAssertEqual(backoff, 222)
+      XCTAssertGreaterThanOrEqual(
+        Double(TranscriptionService.maxPendingAudioBytes) / 32_000, backoff + connectTimeouts)
+    }
+
+    func testLongOutageReplaysOnceInOrderAheadOfLiveAudio() throws {
+      for outage in [30, 180] {
+        let log = FrameLog()
+        let service = try makeConversationService(log)
+        service.handleWebSocketOpen()
+        var next = capture(service, from: 0, seconds: 1)
+        service.handleDisconnection()
+        next = capture(service, from: next, seconds: outage)
+        service.handleWebSocketOpen()
+        next = capture(service, from: next, seconds: outage + 5)
+        XCTAssertEqual(log.bytes, chunks(0..<next), "outage \(outage)s")
+
+        let sent = log.frames.count
+        service.sendAudio(chunk(next))
+        XCTAssertEqual(log.frames.count, sent + 1, "caught up: live audio is sent directly again")
+      }
+    }
+
+    func testReplayIsPacedAtTwiceRealTime() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      _ = capture(service, from: 0, seconds: 180)
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes.count, TranscriptionService.replayBurstBytes)
+      for tick in 1...20 {
+        XCTAssertTrue(service.sendNextPacedReplay())
+        service.sendCompletionQueueForTesting.sync {}
+        XCTAssertEqual(log.bytes.count, TranscriptionService.replayBurstBytes + tick * 32_000)
+      }
+    }
+
+    func testLongBufferLimitDropsOnlyTheOldestAudio() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      let next = capture(service, from: 0, seconds: 372)
+      service.handleWebSocketOpen()
+      service.stop()  // connected: sends the rest at once
+      XCTAssertEqual(log.bytes, chunks(120..<next), "12 s past the 360 s limit is dropped")
+    }
+
+    func testStopDuringAnOutageReturnsTheHeldAudioAndStopsReplaying() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      let next = capture(service, from: 0, seconds: 60)
+      service.handleWebSocketOpen()
+      service.handleDisconnection()
+      let unsent = service.stop()
+      XCTAssertEqual(log.bytes + unsent, chunks(0..<next))
+      XCTAssertFalse(service.sendNextPacedReplay())
+    }
+
+    func testRepeatedAcceptThenCloseGivesUpAndKeepsAudioInOrder() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      var next = capture(service, from: 0, seconds: 60)
+      for attempt in 1...service.maxReconnectAttempts {
+        service.handleWebSocketOpen()
+        service.sendCompletionQueueForTesting.sync {}
+        service.handleDisconnection()
+        XCTAssertEqual(service.reconnectAttempts, attempt)
+        next = capture(service, from: next, seconds: 1)
+      }
+      service.handleWebSocketOpen()
+      service.handleDisconnection()
+      XCTAssertEqual(service.reconnectAttempts, service.maxReconnectAttempts, "no attempt left: it does not loop")
+      XCTAssertEqual(log.bytes + service.stop(), chunks(0..<next))
+    }
+
+    func testStableConnectionOrDeliveredTextRestoresTheReconnectBudget() throws {
+      let service = try makeConversationService(FrameLog())
+      service.reconnectAttempts = 7
+      service.handleWebSocketOpen()
+      XCTAssertEqual(service.reconnectAttempts, 7)
+      service.connectedAt = Date(timeIntervalSinceNow: -TranscriptionService.stableConnectionSeconds)
+      service.handleDisconnection()
+      XCTAssertEqual(service.reconnectAttempts, 1)
+
+      service.reconnectAttempts = 7
+      service.parseBackendResponse(#"[{"text":"hi","is_user":true,"start":0,"end":1}]"#)
+      XCTAssertEqual(service.reconnectAttempts, 0)
+    }
+
+    func testKillSwitchRestoresShortUnpacedBufferAndResetOnOpen() throws {
+      let flag = { OmiFlag(key: LongReconnectBuffer.killSwitchFlag, enabled: $0) }
+      XCTAssertTrue(LongReconnectBuffer.isEnabled(flag: nil))
+      XCTAssertTrue(LongReconnectBuffer.isEnabled(flag: flag(false)))
+      XCTAssertFalse(LongReconnectBuffer.isEnabled(flag: flag(true)))
+
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      service.longReconnectBuffer = false
+      let next = capture(service, from: 0, seconds: 130)
+      service.reconnectAttempts = 7
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(100..<next), "120 s kept, sent at once")
+      XCTAssertEqual(service.reconnectAttempts, 0)
     }
   }
 #endif

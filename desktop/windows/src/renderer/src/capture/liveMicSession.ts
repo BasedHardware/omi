@@ -19,6 +19,7 @@ import {
   segmentsToTranscript,
   createSegmentRetainer
 } from './liveRescue'
+import { longReconnectBufferEnabled } from '../lib/longReconnectBuffer'
 import type { LocalConversation } from '../../../shared/types'
 
 // After this much silence (no new finalized speech) the current conversation is
@@ -223,6 +224,12 @@ export function startLiveMicSession(): LiveMicController {
   // stores it), then restart. No-op if nothing was said since the last finalize.
   const finalize = (): void => {
     if (cancelled || !hasSpeech) return
+    // The socket is down, so the quiet is the outage, not the room. Ending the session
+    // now would discard the audio held for replay; wait until that has been transcribed.
+    if (connectedAt === null && longReconnectBufferEnabled()) {
+      armSilence()
+      return
+    }
     // Don't make a conversation out of a trivial blip (< 5 words) — keep
     // listening so it merges into the next real one.
     if (liveWordCount() < MIN_WORDS) {
@@ -265,6 +272,8 @@ export function startLiveMicSession(): LiveMicController {
           // Opening is not proof of health; don't reset the backoff here. A drop
           // resets it only after a stable connection (or a delivered line).
           connectedAt = Date.now()
+          // Give replayed audio a full window to produce text before calling it silence.
+          if (hasSpeech && longReconnectBufferEnabled()) armSilence()
           setControllerHealth(controllerId, 'ready')
           captureLiveStore.setStatus('live')
         },
