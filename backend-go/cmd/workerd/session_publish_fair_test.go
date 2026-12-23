@@ -424,7 +424,9 @@ func TestUnpublishedSessionsGauge(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry := prometheus.NewRegistry()
-	custody := newCustodyCollector(b.store, clock.System{})
+	l := &leader{dsn: b.pool.Config().ConnString()}
+	t.Cleanup(func() { l.Close(t.Context()) })
+	custody := newCustodyCollector(b.store, clock.System{}, l)
 	registry.MustRegister(custody)
 	if err := custody.refresh(t.Context()); err != nil {
 		t.Fatal(err)

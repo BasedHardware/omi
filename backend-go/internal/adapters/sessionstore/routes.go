@@ -56,11 +56,16 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	}
 }
 
-func (s *Store) observeAdmissions(routes []session.Route, err error) {
-	if err != nil || s.observeRoute == nil {
+func (s *Store) observeAdmissions(out admittedUpload, err error) {
+	if err != nil {
 		return
 	}
-	for _, route := range routes {
+	s.observeAudio(AudioEvent{Kind: "admitted", Seconds: out.admittedSeconds})
+	s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: out.silentSeconds})
+	if s.observeRoute == nil {
+		return
+	}
+	for _, route := range out.routes {
 		s.observeRoute(route, "admitted")
 	}
 }
