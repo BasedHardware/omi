@@ -633,8 +633,9 @@ def _session_staging_member_name(namespace: str, segment_id: str, *, ext: str) -
 def _require_audio_clearance(client: Any, uid: str, sections: dict[str, Any]) -> None:
     # The raw storage walk includes unlinked and multi-conversation objects. A filtered
     # JSON transcript cannot certify that those attachments exclude an erased range.
-    intents = client.collection(f"users/{uid}/deleted_conversations").select([]).limit(1)
-    if "recording_redactions" in sections or list(intents.stream()):
+    if "recording_redactions" in sections or list(
+        client.collection(f"users/{uid}/deleted_conversations").select([]).limit(1).stream()
+    ):
         raise DsarExportError("Cannot certify raw audio after a deletion. Export with --no-audio.")
 
 

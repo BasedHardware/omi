@@ -347,7 +347,7 @@ def _get_valid_conversation_by_id(
     # Finalization can return a source on a retry, including after losing the admission race.
     # A reduced transcript is output-only and cannot authorize a new projection.
     if (conversation.get('recording') and not allow_recording) or (
-        allow_recording and disclose(uid, conversation).row is not conversation
+        allow_recording and disclose(uid, conversation, capture=True).row is not conversation
     ):
         raise HTTPException(status_code=404, detail="Conversation not found")
     _heal_locked_conversations_if_eligible(uid, [conversation])

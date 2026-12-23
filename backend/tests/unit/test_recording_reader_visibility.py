@@ -13,7 +13,7 @@ from fastapi import HTTPException, Response
 
 from database import _client, conversations_v3, redis_db, vector_db
 from models.conversation import SearchRequest
-from routers import conversations as routes, integration, screen_frames
+from routers import conversations as routes, integration, screen_frames, sync
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
 from utils.conversations import shared_chat
 from utils.mcp_server.handlers import conversations as mcp
@@ -238,3 +238,26 @@ def test_finalize_retry_respects_claim_deletion_before_span_is_written(store):
     with pytest.raises(HTTPException) as error:
         routes.finalize_conversation('partial', uid=UID)
     assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize('status', ['in_progress', 'completed'])
+def test_healthy_pending(store, status):
+    store._rows['intact'] = _row('intact', recording=True, v3_pending=True)
+    store._rows['intact']['status'] = status
+    if status == 'in_progress':
+        assert routes._get_valid_conversation_by_id(UID, 'intact', allow_recording=True)['status'] == 'in_progress'
+    else:
+        assert routes.finalize_conversation('intact', uid=UID).conversation.id == 'intact'
+
+
+@pytest.mark.parametrize('endpoint', ['urls', 'download', 'precache'])
+def test_block_raw_source(store, endpoint):
+    store._rows['partial']['audio_files'] = [dict(id='raw', chunk_timestamps=[12])]
+    with pytest.raises(HTTPException) as e:
+        if endpoint == 'urls':
+            sync.get_audio_signed_urls_endpoint('partial', uid=UID)
+        if endpoint == 'download':
+            sync.download_audio_file_endpoint('partial', 'raw', request=None, uid=UID)
+        if endpoint == 'precache':
+            sync.precache_conversation_audio_endpoint('partial', uid=UID)
+    assert e.value.status_code == 404

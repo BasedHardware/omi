@@ -41,12 +41,14 @@ def _interval(segment) -> tuple[float, float]:
     return start, end
 
 
-def disclose(uid: str, row: dict[str, Any] | None) -> Disclosure:
+def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> Disclosure:
     """Only for output. Never feed a reduced recording back into a writer or projection."""
     if not row or row.get('deleted') or row.get('v3_audio_erased') or is_pre_pairing_quarantined(row):
         return Disclosure(None)
     spans = row.get('deleted_spans', [])
-    pending = bool(row.get('v3_pending'))
+    # Pending alone is normal at End. A capture still checks deletion intent,
+    # purge state and deleted intervals before admitting a late projection.
+    pending = bool(row.get('v3_pending')) and not capture
     claims = []
     if row.get('recording') or pending:
         if row.get('v3_audio_purge_pending'):

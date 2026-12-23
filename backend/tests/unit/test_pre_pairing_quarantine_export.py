@@ -240,3 +240,22 @@ def test_export_restricts_source_intervals(export_env, monkeypatch, path, case):
     assert ('surviving sentence' in body) == (case in ('partial', 'pending'))
     assert result['recording_redactions']['applied']
     assert len(row['transcript_segments']) == 3
+
+
+@pytest.mark.parametrize('include_staging', [False, True])
+def test_partial_recording_stops_raw_audio_before_any_file_is_read(export_env, tmp_path, monkeypatch, include_staging):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('source', started_at=start, quarantined=False, recording=True)
+    row.update(capture_time_trust='trusted', deleted_spans=[dict(start=start, end=start + timedelta(seconds=15))])
+    row['transcript_segments'].append(dict(start=61, end=63, text='retained speech'))
+    export_env(start - timedelta(days=1), {}, [row])
+    monkeypatch.setattr(dsar_export, '_account_metadata', lambda db, uid: {})
+    with pytest.raises(dsar_export.DsarExportError, match='no-audio'):
+        dsar_export._build_zip(
+            'owner-synth',
+            str(tmp_path / 'synthetic.zip'),
+            include_audio=True,
+            include_staging_audio=include_staging,
+            client=object(),
+            firestore_client=object(),
+        )
