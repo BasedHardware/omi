@@ -199,7 +199,7 @@ func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds fl
 // Erasing the owner removes it, so it can fall.
 func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metered map[string]float64, err error) {
 	rows, err := s.pool.Query(ctx, `SELECT request_key,period,seconds FROM session_audio_reservations
- WHERE uid=$1 AND request_key ~ $2`, uid, receiptKeys)
+ WHERE uid=$1 AND request_key ~ $2`, uid, usageKeys)
 	if err != nil {
 		return nil, nil, nil, err
 	}

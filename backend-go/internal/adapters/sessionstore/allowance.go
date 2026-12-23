@@ -108,6 +108,9 @@ const (
 	meteredKey = "metered:"
 	// receiptKeys matches the receipt rows, which no reservation sum counts.
 	receiptKeys = "^(speech|fresh|metered|claim|claimat):"
+	// usageKeys are the receipts that hold speech seconds. The stored decision
+	// (claim, claimat) holds an allowance and a clock time and is never speech.
+	usageKeys = "^(speech|fresh|metered):"
 	// claimKey and claimAtKey keep the owner's latest signed decision for a month:
 	// the seconds it allowed and when it was signed. Not a reservation.
 	claimKey   = "claim:"

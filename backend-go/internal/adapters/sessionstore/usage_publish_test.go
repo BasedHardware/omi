@@ -144,3 +144,22 @@ func TestOnlyClaimedSpeechIsTaggedAndItKeepsItsAdmissionMonth(t *testing.T) {
 		t.Fatalf("promo: all %v tagged %v: %v", all, tagged, err)
 	}
 }
+
+// The stored decision sits in the same table as the receipts. Its allowance and
+// its clock time must never be published as speech.
+func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}})
+	s.Plans.Clock = clock.System{}
+	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
+	admitWithMetadata(t, s, "o", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
+	settleNext(t, s, "o", speech)
+	var stored int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM session_audio_reservations
+ WHERE uid='o' AND request_key ~ '^claim(at)?:'`).Scan(&stored); err != nil || stored != 2 {
+		t.Fatalf("stored decision rows = %d, %v", stored, err)
+	}
+	all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "o")
+	if err != nil || all[thisMonth()] != 30 || tagged[thisMonth()] != 30 || len(all) != 1 || len(fresh) != 0 || len(tagged) != 1 {
+		t.Fatalf("published all %v fresh %v tagged %v: %v", all, fresh, tagged, err)
+	}
+}
