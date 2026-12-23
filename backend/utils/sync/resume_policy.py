@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING, TypeGuard
 
 from prometheus_client import Counter
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
 
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 
 resume_checks = Counter(
     'omi_record_wal_handoff_resume_check_total',
-    'Permission checks for a parked phone file: allowed, refused, or unset (cloud sync was never chosen, so refused)',
+    'Permission checks for a parked phone recording. allowed_unset: allowed though the account never chose a cloud '
+    'sync setting, because the park had no stored reason. unset: refused for that missing choice',
     ['result'],
 )
 
@@ -35,6 +36,8 @@ class ResumeCheck(BaseModel):
     model_config = ConfigDict(extra='forbid')
     conversation_id: str
     recording_session_id: str
+    # The app parked this file under a build that kept no reason. Never sent for a known privacy refusal.
+    no_stored_reason: StrictBool = False
 
     @field_validator('conversation_id', 'recording_session_id')
     @classmethod
@@ -90,7 +93,7 @@ def _eligible(row: dict, uid: str, cid: str) -> bool:
     )
 
 
-def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> dict[str, bool]:
+def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> bool:
     """Advisory permission to retry. The upload still runs all normal checks."""
     try:
         result = _decide(view, uid, body)
@@ -98,8 +101,7 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> dic
         resume_checks.labels('refused').inc()
         raise
     resume_checks.labels(result).inc()
-    # The app must not record this as the recording's own final answer.
-    return {'allowed': False, 'unset': True} if result == 'unset' else {'allowed': result == 'allowed'}
+    return result.startswith('allowed')
 
 
 def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
@@ -118,11 +120,15 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
         read_budget=view.read_budget,
     )
     user = authority['user']
-    if 'private_cloud_sync_enabled' not in user:
+    # Require a deliberate re-enable, even on accounts that default to on. The exception is a park with no stored
+    # reason: ordinary uploads treat a missing choice as on. Only a missing field qualifies. No writer removes the
+    # field, so an account that turned sync off always holds an explicit false.
+    unset = 'private_cloud_sync_enabled' not in user
+    if unset and not body.no_stored_reason:
         return 'unset'
-    # Require a deliberate re-enable, even on accounts that default to on.
+    allowed = 'allowed_unset' if unset else 'allowed'
     if (
-        user.get('private_cloud_sync_enabled') is not True
+        not (unset or user['private_cloud_sync_enabled'] is True)
         or user.get('uses_custom_stt')
         or user.get('stt_byok_enabled')
         or requires_python_byok(user)
@@ -137,7 +143,7 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     if not isinstance(initial, dict) or not isinstance(current, dict) or initial.get('recording_session_id') != sid:
         return 'refused'
     if first == cid:
-        return 'allowed'
+        return allowed
     same_recording = (
         initial.get('recording_origin_id') == current.get('recording_origin_id') == sid
         and origin.get('source')
@@ -146,4 +152,4 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
         and origin.get('client_device_id') == target.get('client_device_id')
         and _binding(view, uid, current.get('recording_session_id')) == cid
     )
-    return 'allowed' if same_recording else 'refused'
+    return allowed if same_recording else 'refused'
