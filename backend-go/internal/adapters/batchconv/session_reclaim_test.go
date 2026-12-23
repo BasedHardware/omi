@@ -2,6 +2,7 @@ package batchconv
 
 import (
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -54,9 +55,7 @@ func TestLateWordsReturnToTheConversationClosedAsEmpty(t *testing.T) {
 					t.Fatal(getErr)
 				}
 				fields := doc.Data()
-				for key, changed := range c.change {
-					fields[key] = changed
-				}
+				maps.Copy(fields, c.change)
 				if _, err = ref.Set(ctx, fields); err != nil {
 					t.Fatal(err)
 				}
