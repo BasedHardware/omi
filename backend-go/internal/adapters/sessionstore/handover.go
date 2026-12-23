@@ -87,12 +87,15 @@ func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key sessi
 	return tag.RowsAffected() == 1, err
 }
 
-// reopenable is a chunk whose GPU failure left nothing transcribed. Only
+// gpuFailed is a chunk whose GPU failure left nothing transcribed. Only
 // FailGPU leaves a failed GPU row unsettled: cancellation, erasure, deletion,
 // privacy refusal, engine seals and allowance or lease expiry all stamp
 // settled_at.
-const reopenable = `c.state='failed' AND c.route='gpu' AND c.kind='external_upload' AND c.settled_at IS NULL
-	AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
+const gpuFailed = `(c.state='failed' AND c.route='gpu' AND c.settled_at IS NULL)`
+
+const reopenScope = `c.kind='external_upload' AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
+
+const reopenable = `(` + gpuFailed + ` OR ` + expiredHold + `) AND ` + reopenScope
 
 // Reopenable reports whether a new upload of this chunk's audio may reopen it,
 // so intake knows to stage that audio again.
@@ -123,7 +126,8 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 	if err := a.Err(); err != nil || !s.SecondTranscriber {
 		return false, err
 	}
-	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at,
+			allowance_deadline,authorized_at,result,object_uri,staging_purge_at,staging_purge_if_refused_at,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.chunk_key FROM c,sessions s WHERE c.uid=$1 AND `+reopenable, a.Tenant(), handle)
 	if err != nil {
 		return false, err
@@ -174,7 +178,7 @@ func reopen(ctx context.Context, tx pgx.Tx, c session.Chunk) (bool, error) {
 			attempts=0,authorized_at=NULL,ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
 			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
 				jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
-		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable+`
+		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+gpuFailed+` AND `+reopenScope+`
 		RETURNING c.uid,c.session_id
 	)
 	UPDATE sessions s SET last_chunk_at=clock_timestamp(),empty_at=NULL,
