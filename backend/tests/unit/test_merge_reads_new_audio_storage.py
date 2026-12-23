@@ -44,8 +44,9 @@ def stored(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(raw_live_routes, 'committed_receipts', receipts)
     monkeypatch.setattr(raw_audio_read, 'receipt_for_path', receipt_for_path)
 
-    def copy_blob(source, bucket, name, *, if_generation_match, retry):
+    def copy_blob(source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None):
         assert if_generation_match == 0 and retry is None
+        assert if_source_generation_match in (None, source.generation)
         copy = bucket.blob(name)
         copy.metadata = dict(source.stored_metadata)
         copy.upload_from_string(source.data, if_generation_match=0)
