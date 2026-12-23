@@ -61,7 +61,7 @@ def entries():
             neutrals={'now': (2000000000.0, 'single-field cleanup deadline only')},
         ),
         DriverEntry(
-            'database.record_wal_handoff.pending_sample',
+            'database.record_wal_capacity.pending_sample',
             domains={'namespace': namespaces},
         ),
         DriverEntry(
