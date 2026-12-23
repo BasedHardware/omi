@@ -17732,4 +17732,19 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'পুনরুদ্ধার সম্পূর্ণ হয়নি';
+
+  @override
+  String get summaryReadingTranscript => 'প্রতিলিপি পড়া হচ্ছে…';
+
+  @override
+  String get summaryGeneratingTitle => 'শিরোনাম তৈরি হচ্ছে…';
+
+  @override
+  String get summarySafeToLeave => 'পটভূমিতে চলছে · নিরাপদে চলে যেতে পারেন';
+
+  @override
+  String get summaryStageTranscriptReady => 'প্রতিলিপি প্রস্তুত';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'শিরোনাম ও করণীয় কাজ';
 }

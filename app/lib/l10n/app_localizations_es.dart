@@ -17811,4 +17811,19 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'La restauración no se completó';
+
+  @override
+  String get summaryReadingTranscript => 'Leyendo transcripción…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generando título…';
+
+  @override
+  String get summarySafeToLeave => 'Se ejecuta en segundo plano · es seguro salir';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcripción lista';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Título y tareas pendientes';
 }

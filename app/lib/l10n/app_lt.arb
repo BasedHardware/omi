@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Nepavyko panaudoti Omi Pro. Bandykite dar kartą.",
     "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}.",
     "playRestoreOtherSignInTitle": "Radome jūsų Omi Pro",
-    "playRestoreUnavailableTitle": "Atkūrimas nebuvo baigtas"
+    "playRestoreUnavailableTitle": "Atkūrimas nebuvo baigtas",
+    "summaryReadingTranscript": "Skaitoma transkripciją…",
+    "summaryGeneratingTitle": "Generuojamas pavadinimas…",
+    "summarySafeToLeave": "Veikia fone · galima saugiai išeiti",
+    "summaryStageTranscriptReady": "Transkripcija paruošta",
+    "summaryStageTitleAndActionItems": "Pavadinimas ir užduotys"
 }

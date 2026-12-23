@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Nepodařilo se uplatnit Omi Pro. Zkuste to prosím znovu.",
     "shopifyClaimSuccess": "Omi Pro je aktivní do {date}.",
     "playRestoreOtherSignInTitle": "Našli jsme vaše Omi Pro",
-    "playRestoreUnavailableTitle": "Obnovení nebylo dokončeno"
+    "playRestoreUnavailableTitle": "Obnovení nebylo dokončeno",
+    "summaryReadingTranscript": "Čtení přepisu…",
+    "summaryGeneratingTitle": "Generování názvu…",
+    "summarySafeToLeave": "Běží na pozadí · můžete klidně odejít",
+    "summaryStageTranscriptReady": "Přepis je připraven",
+    "summaryStageTitleAndActionItems": "Název a úkoly"
 }

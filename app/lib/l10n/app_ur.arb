@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "Omi Pro حاصل نہیں ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔",
     "shopifyClaimSuccess": "Omi Pro {date} تک فعال ہے۔",
     "playRestoreOtherSignInTitle": "ہمیں آپ کا Omi Pro مل گیا",
-    "playRestoreUnavailableTitle": "بحالی مکمل نہیں ہو سکی"
+    "playRestoreUnavailableTitle": "بحالی مکمل نہیں ہو سکی",
+    "summaryReadingTranscript": "ٹرانسکرپٹ پڑھا جا رہا ہے…",
+    "summaryGeneratingTitle": "عنوان تیار کیا جا رہا ہے…",
+    "summarySafeToLeave": "پس منظر میں چل رہا ہے · چھوڑ جانا محفوظ ہے",
+    "summaryStageTranscriptReady": "ٹرانسکرپٹ تیار ہے",
+    "summaryStageTitleAndActionItems": "عنوان & ایکشن آئٹمز"
 }

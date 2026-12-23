@@ -17814,4 +17814,19 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
+
+  @override
+  String get summaryReadingTranscript => 'Átirat olvasása…';
+
+  @override
+  String get summaryGeneratingTitle => 'Cím generálása…';
+
+  @override
+  String get summarySafeToLeave => 'A háttérben fut · nyugodtan elhagyhatod';
+
+  @override
+  String get summaryStageTranscriptReady => 'Átirat kész';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Cím és teendők';
 }

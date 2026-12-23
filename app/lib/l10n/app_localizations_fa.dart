@@ -17740,4 +17740,19 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'بازیابی کامل نشد';
+
+  @override
+  String get summaryReadingTranscript => 'درحال خواندن رونویسی…';
+
+  @override
+  String get summaryGeneratingTitle => 'درحال تولید عنوان…';
+
+  @override
+  String get summarySafeToLeave => 'در پس‌زمینه اجرا می‌شود · می‌توانید با خیال راحت خارج شوید';
+
+  @override
+  String get summaryStageTranscriptReady => 'رونویسی آماده است';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'عنوان و وظایف';
 }

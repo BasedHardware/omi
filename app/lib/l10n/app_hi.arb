@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Omi Pro को क्लेम नहीं किया जा सका। कृपया पुनः प्रयास करें।",
     "shopifyClaimSuccess": "Omi Pro {date} तक सक्रिय है।",
     "playRestoreOtherSignInTitle": "हमें आपका Omi Pro मिल गया है",
-    "playRestoreUnavailableTitle": "रीस्टोर पूरा नहीं हुआ"
+    "playRestoreUnavailableTitle": "रीस्टोर पूरा नहीं हुआ",
+    "summaryReadingTranscript": "ट्रांसक्रिप्ट पढ़ी जा रही है…",
+    "summaryGeneratingTitle": "शीर्षक बनाया जा रहा है…",
+    "summarySafeToLeave": "बैकग्राउंड में चल रहा है · जाना सुरक्षित है",
+    "summaryStageTranscriptReady": "ट्रांसक्रिप्ट तैयार है",
+    "summaryStageTitleAndActionItems": "शीर्षक और कार्य"
 }

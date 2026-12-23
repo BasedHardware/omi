@@ -17826,4 +17826,19 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Враќањето не заврши';
+
+  @override
+  String get summaryReadingTranscript => 'Читање на транскрипт…';
+
+  @override
+  String get summaryGeneratingTitle => 'Генерирање на наслов…';
+
+  @override
+  String get summarySafeToLeave => 'Работи во позадина · можете безбедно да излезете';
+
+  @override
+  String get summaryStageTranscriptReady => 'Транскриптот е подготвен';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Наслов и задачи';
 }

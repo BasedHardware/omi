@@ -17608,4 +17608,19 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
+
+  @override
+  String get summaryReadingTranscript => 'קורא את התמלול…';
+
+  @override
+  String get summaryGeneratingTitle => 'יוצר כותרת…';
+
+  @override
+  String get summarySafeToLeave => 'פועל ברקע · אפשר לצאת בבטחה';
+
+  @override
+  String get summaryStageTranscriptReady => 'התמלול מוכן';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'כותרת ומשימות';
 }

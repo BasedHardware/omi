@@ -17742,4 +17742,19 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
+
+  @override
+  String get summaryReadingTranscript => 'Čtení přepisu…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generování názvu…';
+
+  @override
+  String get summarySafeToLeave => 'Běží na pozadí · můžete klidně odejít';
+
+  @override
+  String get summaryStageTranscriptReady => 'Přepis je připraven';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Název a úkoly';
 }

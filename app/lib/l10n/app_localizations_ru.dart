@@ -17800,4 +17800,19 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Восстановление не завершено';
+
+  @override
+  String get summaryReadingTranscript => 'Чтение расшифровки…';
+
+  @override
+  String get summaryGeneratingTitle => 'Генерация названия…';
+
+  @override
+  String get summarySafeToLeave => 'Выполняется в фоновом режиме · можно уходить';
+
+  @override
+  String get summaryStageTranscriptReady => 'Расшифровка готова';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Название и задачи';
 }

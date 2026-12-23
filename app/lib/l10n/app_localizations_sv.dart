@@ -17765,4 +17765,19 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Återställningen slutfördes inte';
+
+  @override
+  String get summaryReadingTranscript => 'Läser transkription…';
+
+  @override
+  String get summaryGeneratingTitle => 'Genererar titel…';
+
+  @override
+  String get summarySafeToLeave => 'Körs i bakgrunden · tryggt att lämna';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkription klar';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titel och åtgärder';
 }

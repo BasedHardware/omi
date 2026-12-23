@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.",
     "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}.",
     "playRestoreOtherSignInTitle": "Мы знайшлі ваш Omi Pro",
-    "playRestoreUnavailableTitle": "Аднаўленне не завяршылася"
+    "playRestoreUnavailableTitle": "Аднаўленне не завяршылася",
+    "summaryReadingTranscript": "Чытаем транскрыпцыю…",
+    "summaryGeneratingTitle": "Генерацыя назвы…",
+    "summarySafeToLeave": "Працуе ў фонавым рэжыме · можна бяспечна выйсці",
+    "summaryStageTranscriptReady": "Транскрыпцыя гатова",
+    "summaryStageTitleAndActionItems": "Назва і задачы"
 }

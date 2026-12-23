@@ -17745,4 +17745,19 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Taastamine ei lõppenud';
+
+  @override
+  String get summaryReadingTranscript => 'Transkriptsiooni lugemine…';
+
+  @override
+  String get summaryGeneratingTitle => 'Pealkirja genereerimine…';
+
+  @override
+  String get summarySafeToLeave => 'Töötab taustal · võite rahulikult lahkuda';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkriptsioon on valmis';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Pealkiri ja ülesanded';
 }

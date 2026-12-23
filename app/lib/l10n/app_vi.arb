@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Không thể nhận Omi Pro. Vui lòng thử lại.",
     "shopifyClaimSuccess": "Omi Pro có hiệu lực đến {date}.",
     "playRestoreOtherSignInTitle": "Chúng tôi đã tìm thấy Omi Pro của bạn",
-    "playRestoreUnavailableTitle": "Khôi phục chưa hoàn tất"
+    "playRestoreUnavailableTitle": "Khôi phục chưa hoàn tất",
+    "summaryReadingTranscript": "Đang đọc bản chép lời…",
+    "summaryGeneratingTitle": "Đang tạo tiêu đề…",
+    "summarySafeToLeave": "Chạy trong nền · có thể rời trang an toàn",
+    "summaryStageTranscriptReady": "Bản chép lời đã sẵn sàng",
+    "summaryStageTitleAndActionItems": "Tiêu đề & việc cần làm"
 }

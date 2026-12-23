@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.",
     "shopifyClaimSuccess": "Omi Pro تا {date} فعال است.",
     "playRestoreOtherSignInTitle": "Omi Pro شما را پیدا کردیم",
-    "playRestoreUnavailableTitle": "بازیابی کامل نشد"
+    "playRestoreUnavailableTitle": "بازیابی کامل نشد",
+    "summaryReadingTranscript": "درحال خواندن رونویسی…",
+    "summaryGeneratingTitle": "درحال تولید عنوان…",
+    "summarySafeToLeave": "در پس‌زمینه اجرا می‌شود · می‌توانید با خیال راحت خارج شوید",
+    "summaryStageTranscriptReady": "رونویسی آماده است",
+    "summaryStageTitleAndActionItems": "عنوان و وظایف"
 }

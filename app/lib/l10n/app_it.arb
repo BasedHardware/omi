@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Impossibile riscattare Omi Pro. Riprova.",
     "shopifyClaimSuccess": "Omi Pro è attivo fino al {date}.",
     "playRestoreOtherSignInTitle": "Abbiamo trovato il tuo Omi Pro",
-    "playRestoreUnavailableTitle": "Il ripristino non è stato completato"
+    "playRestoreUnavailableTitle": "Il ripristino non è stato completato",
+    "summaryReadingTranscript": "Lettura della trascrizione…",
+    "summaryGeneratingTitle": "Generazione del titolo…",
+    "summarySafeToLeave": "In esecuzione in background · puoi lasciare la pagina senza problemi",
+    "summaryStageTranscriptReady": "Trascrizione pronta",
+    "summaryStageTitleAndActionItems": "Titolo e attività"
 }

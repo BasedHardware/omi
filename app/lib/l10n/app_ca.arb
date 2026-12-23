@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "No s'ha pogut obtenir Omi Pro. Torneu-ho a provar.",
     "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}.",
     "playRestoreOtherSignInTitle": "Hem trobat el vostre Omi Pro",
-    "playRestoreUnavailableTitle": "La restauració no s'ha completat"
+    "playRestoreUnavailableTitle": "La restauració no s'ha completat",
+    "summaryReadingTranscript": "Llegint la transcripció…",
+    "summaryGeneratingTitle": "Generant el títol…",
+    "summarySafeToLeave": "S'executa en segon pla · es pot marxar amb seguretat",
+    "summaryStageTranscriptReady": "Transcripció llesta",
+    "summaryStageTitleAndActionItems": "Títol i tasques"
 }

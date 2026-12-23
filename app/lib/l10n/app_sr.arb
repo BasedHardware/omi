@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.",
     "shopifyClaimSuccess": "Omi Pro је активан до {date}.",
     "playRestoreOtherSignInTitle": "Пронашли смо ваш Omi Pro",
-    "playRestoreUnavailableTitle": "Обнављање није завршено"
+    "playRestoreUnavailableTitle": "Обнављање није завршено",
+    "summaryReadingTranscript": "Читање преписа…",
+    "summaryGeneratingTitle": "Прављење наслова…",
+    "summarySafeToLeave": "Ради у позадини · можете слободно изаћи",
+    "summaryStageTranscriptReady": "Препис је спреман",
+    "summaryStageTitleAndActionItems": "Наслов и задаци"
 }

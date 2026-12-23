@@ -17804,4 +17804,19 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'ಮರುಸ್ಥಾಪನೆ ಪೂರ್ಣಗೊಂಡಿಲ್ಲ';
+
+  @override
+  String get summaryReadingTranscript => 'ಪ್ರತಿಲಿಪಿ ಓದಲಾಗುತ್ತಿದೆ…';
+
+  @override
+  String get summaryGeneratingTitle => 'ಶೀರ್ಷಿಕೆ ರಚಿಸಲಾಗುತ್ತಿದೆ…';
+
+  @override
+  String get summarySafeToLeave => 'ಹಿನ್ನೆಲೆಯಲ್ಲಿ ಚಾಲನೆಯಲ್ಲಿದೆ · ನಿರ್ಗಮಿಸಲು ಸುರಕ್ಷಿತ';
+
+  @override
+  String get summaryStageTranscriptReady => 'ಪ್ರತಿಲಿಪಿ ಸಿದ್ಧವಾಗಿದೆ';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'ಶೀರ್ಷಿಕೆ ಮತ್ತು ಕ್ರಿಯಾ ಐಟಮ್‌ಗಳು';
 }

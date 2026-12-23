@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "Omi Pro ಪಡೆಯಲು ವಿಫಲವಾಗಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     "shopifyClaimSuccess": "Omi Pro {date} ವರೆಗೆ ಸಕ್ರಿಯವಾಗಿದೆ.",
     "playRestoreOtherSignInTitle": "ನಿಮ್ಮ Omi Pro ಕಂಡುಬಂದಿದೆ",
-    "playRestoreUnavailableTitle": "ಮರುಸ್ಥಾಪನೆ ಪೂರ್ಣಗೊಂಡಿಲ್ಲ"
+    "playRestoreUnavailableTitle": "ಮರುಸ್ಥಾಪನೆ ಪೂರ್ಣಗೊಂಡಿಲ್ಲ",
+    "summaryReadingTranscript": "ಪ್ರತಿಲಿಪಿ ಓದಲಾಗುತ್ತಿದೆ…",
+    "summaryGeneratingTitle": "ಶೀರ್ಷಿಕೆ ರಚಿಸಲಾಗುತ್ತಿದೆ…",
+    "summarySafeToLeave": "ಹಿನ್ನೆಲೆಯಲ್ಲಿ ಚಾಲನೆಯಲ್ಲಿದೆ · ನಿರ್ಗಮಿಸಲು ಸುರಕ್ಷಿತ",
+    "summaryStageTranscriptReady": "ಪ್ರತಿಲಿಪಿ ಸಿದ್ಧವಾಗಿದೆ",
+    "summaryStageTitleAndActionItems": "ಶೀರ್ಷಿಕೆ ಮತ್ತು ಕ್ರಿಯಾ ಐಟಮ್‌ಗಳು"
 }

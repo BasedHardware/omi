@@ -17795,4 +17795,19 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Vraćanje nije dovršeno';
+
+  @override
+  String get summaryReadingTranscript => 'Čitanje transkripcije…';
+
+  @override
+  String get summaryGeneratingTitle => 'Stvaranje naslova…';
+
+  @override
+  String get summarySafeToLeave => 'Radi u pozadini · možeš sigurno izaći';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkripcija spremna';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Naslov i zadaci';
 }

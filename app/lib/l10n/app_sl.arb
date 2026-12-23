@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "Omi Pro ni bilo mogoče uveljaviti. Prosimo, poskusite ponovno.",
     "shopifyClaimSuccess": "Omi Pro je aktiven do {date}.",
     "playRestoreOtherSignInTitle": "Našli smo vaš Omi Pro",
-    "playRestoreUnavailableTitle": "Obnovitev ni bila dokončana"
+    "playRestoreUnavailableTitle": "Obnovitev ni bila dokončana",
+    "summaryReadingTranscript": "Branje prepisa…",
+    "summaryGeneratingTitle": "Ustvarjanje naslova…",
+    "summarySafeToLeave": "Deluje v ozadju · mirno lahko odidete",
+    "summaryStageTranscriptReady": "Prepis je pripravljen",
+    "summaryStageTitleAndActionItems": "Naslov in naloge"
 }

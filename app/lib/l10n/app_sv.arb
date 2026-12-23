@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Det gick inte att aktivera Omi Pro. Försök igen.",
     "shopifyClaimSuccess": "Omi Pro är aktivt till {date}.",
     "playRestoreOtherSignInTitle": "Vi hittade ditt Omi Pro",
-    "playRestoreUnavailableTitle": "Återställningen slutfördes inte"
+    "playRestoreUnavailableTitle": "Återställningen slutfördes inte",
+    "summaryReadingTranscript": "Läser transkription…",
+    "summaryGeneratingTitle": "Genererar titel…",
+    "summarySafeToLeave": "Körs i bakgrunden · tryggt att lämna",
+    "summaryStageTranscriptReady": "Transkription klar",
+    "summaryStageTitleAndActionItems": "Titel och åtgärder"
 }

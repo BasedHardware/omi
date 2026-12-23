@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.",
     "shopifyClaimSuccess": "Omi Pro kehtib kuni {date}.",
     "playRestoreOtherSignInTitle": "Leidsime teie Omi Pro",
-    "playRestoreUnavailableTitle": "Taastamine ei lõppenud"
+    "playRestoreUnavailableTitle": "Taastamine ei lõppenud",
+    "summaryReadingTranscript": "Transkriptsiooni lugemine…",
+    "summaryGeneratingTitle": "Pealkirja genereerimine…",
+    "summarySafeToLeave": "Töötab taustal · võite rahulikult lahkuda",
+    "summaryStageTranscriptReady": "Transkriptsioon on valmis",
+    "summaryStageTitleAndActionItems": "Pealkiri ja ülesanded"
 }

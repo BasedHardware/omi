@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.",
     "shopifyClaimSuccess": "Το Omi Pro είναι ενεργό έως {date}.",
     "playRestoreOtherSignInTitle": "Βρήκαμε το Omi Pro σας",
-    "playRestoreUnavailableTitle": "Η επαναφορά δεν ολοκληρώθηκε"
+    "playRestoreUnavailableTitle": "Η επαναφορά δεν ολοκληρώθηκε",
+    "summaryReadingTranscript": "Ανάγνωση απομαγνητοφώνησης…",
+    "summaryGeneratingTitle": "Δημιουργία τίτλου…",
+    "summarySafeToLeave": "Εκτελείται στο παρασκήνιο · μπορείτε να φύγετε με ασφάλεια",
+    "summaryStageTranscriptReady": "Απομαγνητοφώνηση έτοιμη",
+    "summaryStageTitleAndActionItems": "Τίτλος και εργασίες"
 }

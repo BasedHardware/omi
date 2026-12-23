@@ -17469,4 +17469,19 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '復元が完了しませんでした';
+
+  @override
+  String get summaryReadingTranscript => '文字起こしを読み込み中…';
+
+  @override
+  String get summaryGeneratingTitle => 'タイトルを生成中…';
+
+  @override
+  String get summarySafeToLeave => 'バックグラウンドで実行中・離れても安全です';
+
+  @override
+  String get summaryStageTranscriptReady => '文字起こしの準備ができました';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'タイトルとアクションアイテム';
 }

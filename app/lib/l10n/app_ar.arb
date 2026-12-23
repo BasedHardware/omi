@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
     "shopifyClaimSuccess": "Omi Pro نشط حتى {date}.",
     "playRestoreOtherSignInTitle": "لقد وجدنا Omi Pro الخاص بك",
-    "playRestoreUnavailableTitle": "لم تكتمل عملية الاستعادة"
+    "playRestoreUnavailableTitle": "لم تكتمل عملية الاستعادة",
+    "summaryReadingTranscript": "جاري قراءة النص المكتوب…",
+    "summaryGeneratingTitle": "إنشاء العنوان…",
+    "summarySafeToLeave": "يعمل في الخلفية · من الآمن المغادرة",
+    "summaryStageTranscriptReady": "النص المكتوب جاهز",
+    "summaryStageTitleAndActionItems": "العنوان ونقاط العمل"
 }

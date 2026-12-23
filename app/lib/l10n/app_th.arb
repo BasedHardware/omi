@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "ไม่สามารถใช้สิทธิ์ Omi Pro ได้ กรุณาลองใหม่อีกครั้ง",
     "shopifyClaimSuccess": "Omi Pro ใช้งานได้ถึง {date}",
     "playRestoreOtherSignInTitle": "เราพบ Omi Pro ของคุณแล้ว",
-    "playRestoreUnavailableTitle": "คืนค่าไม่สำเร็จ"
+    "playRestoreUnavailableTitle": "คืนค่าไม่สำเร็จ",
+    "summaryReadingTranscript": "กำลังอ่านบทถอดความ…",
+    "summaryGeneratingTitle": "กำลังสร้างชื่อ…",
+    "summarySafeToLeave": "ทำงานในเบื้องหลัง · ปิดหน้าได้อย่างปลอดภัย",
+    "summaryStageTranscriptReady": "บทถอดความพร้อมแล้ว",
+    "summaryStageTitleAndActionItems": "ชื่อ & สิ่งที่ต้องทำ"
 }

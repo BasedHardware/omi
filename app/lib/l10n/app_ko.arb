@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Omi Pro 수령에 실패했습니다. 다시 시도해 주세요.",
     "shopifyClaimSuccess": "Omi Pro는 {date}까지 활성 상태입니다.",
     "playRestoreOtherSignInTitle": "Omi Pro를 찾았습니다",
-    "playRestoreUnavailableTitle": "복원이 완료되지 않았습니다"
+    "playRestoreUnavailableTitle": "복원이 완료되지 않았습니다",
+    "summaryReadingTranscript": "녹취록 읽는 중…",
+    "summaryGeneratingTitle": "제목 생성 중…",
+    "summarySafeToLeave": "백그라운드에서 실행 중 · 나가도 안전합니다",
+    "summaryStageTranscriptReady": "녹취록 준비 완료",
+    "summaryStageTitleAndActionItems": "제목 및 액션 아이템"
 }

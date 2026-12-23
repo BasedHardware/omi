@@ -5332,5 +5332,10 @@
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
     "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
     "playRestoreOtherSignInTitle": "Omi Pro’nuzu bulduk",
-    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı"
+    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı",
+    "summaryReadingTranscript": "Transkript okunuyor…",
+    "summaryGeneratingTitle": "Başlık oluşturuluyor…",
+    "summarySafeToLeave": "Arka planda çalışıyor · güvenle ayrılabilirsiniz",
+    "summaryStageTranscriptReady": "Transkript hazır",
+    "summaryStageTitleAndActionItems": "Başlık & yapılacaklar"
 }

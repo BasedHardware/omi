@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Gagal menuntut Omi Pro. Sila cuba lagi.",
     "shopifyClaimSuccess": "Omi Pro aktif sehingga {date}.",
     "playRestoreOtherSignInTitle": "Kami jumpa Omi Pro anda",
-    "playRestoreUnavailableTitle": "Pemulihan tidak selesai"
+    "playRestoreUnavailableTitle": "Pemulihan tidak selesai",
+    "summaryReadingTranscript": "Membaca transkrip…",
+    "summaryGeneratingTitle": "Menjana tajuk…",
+    "summarySafeToLeave": "Berjalan di latar belakang · selamat untuk ditinggal",
+    "summaryStageTranscriptReady": "Transkrip sedia",
+    "summaryStageTitleAndActionItems": "Tajuk dan item tindakan"
 }

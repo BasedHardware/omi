@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "无法领取 Omi Pro。请重试。",
     "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。",
     "playRestoreOtherSignInTitle": "我们找到了您的 Omi Pro",
-    "playRestoreUnavailableTitle": "恢复未完成"
+    "playRestoreUnavailableTitle": "恢复未完成",
+    "summaryReadingTranscript": "正在读取文字记录…",
+    "summaryGeneratingTitle": "正在生成标题…",
+    "summarySafeToLeave": "后台运行中 · 可放心离开",
+    "summaryStageTranscriptReady": "文字记录已就绪",
+    "summaryStageTitleAndActionItems": "标题与待办事项"
 }

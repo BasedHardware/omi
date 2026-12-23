@@ -17824,4 +17824,19 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Restaurarea nu s-a finalizat';
+
+  @override
+  String get summaryReadingTranscript => 'Se citește transcrierea…';
+
+  @override
+  String get summaryGeneratingTitle => 'Se generează titlul…';
+
+  @override
+  String get summarySafeToLeave => 'Rulează în fundal · poți pleca fără probleme';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcriere gata';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titlu și sarcini';
 }

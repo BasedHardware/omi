@@ -17785,4 +17785,19 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Аднаўленне не завяршылася';
+
+  @override
+  String get summaryReadingTranscript => 'Чытаем транскрыпцыю…';
+
+  @override
+  String get summaryGeneratingTitle => 'Генерацыя назвы…';
+
+  @override
+  String get summarySafeToLeave => 'Працуе ў фонавым рэжыме · можна бяспечна выйсці';
+
+  @override
+  String get summaryStageTranscriptReady => 'Транскрыпцыя гатова';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Назва і задачы';
 }

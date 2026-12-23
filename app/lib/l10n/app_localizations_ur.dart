@@ -17762,4 +17762,19 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'بحالی مکمل نہیں ہو سکی';
+
+  @override
+  String get summaryReadingTranscript => 'ٹرانسکرپٹ پڑھا جا رہا ہے…';
+
+  @override
+  String get summaryGeneratingTitle => 'عنوان تیار کیا جا رہا ہے…';
+
+  @override
+  String get summarySafeToLeave => 'پس منظر میں چل رہا ہے · چھوڑ جانا محفوظ ہے';
+
+  @override
+  String get summaryStageTranscriptReady => 'ٹرانسکرپٹ تیار ہے';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'عنوان & ایکشن آئٹمز';
 }

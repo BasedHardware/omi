@@ -17742,4 +17742,19 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
+
+  @override
+  String get summaryReadingTranscript => 'Læser udskrift…';
+
+  @override
+  String get summaryGeneratingTitle => 'Genererer titel…';
+
+  @override
+  String get summarySafeToLeave => 'Kører i baggrunden · du kan trygt forlade siden';
+
+  @override
+  String get summaryStageTranscriptReady => 'Udskrift klar';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titel og opgaver';
 }

@@ -17802,4 +17802,19 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Przywracanie nie zostało ukończone';
+
+  @override
+  String get summaryReadingTranscript => 'Czytanie transkrypcji…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generowanie tytułu…';
+
+  @override
+  String get summarySafeToLeave => 'Działa w tle · możesz spokojnie wyjść';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkrypcja gotowa';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Tytuł i zadania';
 }

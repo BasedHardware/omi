@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "Omi Proను క్లెయిమ్ చేయడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి.",
     "shopifyClaimSuccess": "Omi Pro {date} వరకు యాక్టివ్‌గా ఉంటుంది.",
     "playRestoreOtherSignInTitle": "మీ Omi Pro లభించింది",
-    "playRestoreUnavailableTitle": "పునరుద్ధరణ పూర్తి కాలేదు"
+    "playRestoreUnavailableTitle": "పునరుద్ధరణ పూర్తి కాలేదు",
+    "summaryReadingTranscript": "ట్రాన్‌స్క్రిప్ట్ చదువుతోంది…",
+    "summaryGeneratingTitle": "శీర్షికను ఉత్పత్తి చేస్తోంది…",
+    "summarySafeToLeave": "నేపథ్యంలో నడుస్తోంది · వదిలివెళ్లడానికి సురక్షితం",
+    "summaryStageTranscriptReady": "ట్రాన్‌స్క్రిప్ట్ సిద్ధం",
+    "summaryStageTitleAndActionItems": "శీర్షిక & చర్యా అంశాలు"
 }

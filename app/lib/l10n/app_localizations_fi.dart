@@ -17763,4 +17763,19 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
+
+  @override
+  String get summaryReadingTranscript => 'Luetaan litterointia…';
+
+  @override
+  String get summaryGeneratingTitle => 'Luodaan otsikkoa…';
+
+  @override
+  String get summarySafeToLeave => 'Toimii taustalla · voit poistua rauhassa';
+
+  @override
+  String get summaryStageTranscriptReady => 'Litterointi valmis';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Otsikko ja tehtävät';
 }

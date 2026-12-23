@@ -17661,4 +17661,19 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'คืนค่าไม่สำเร็จ';
+
+  @override
+  String get summaryReadingTranscript => 'กำลังอ่านบทถอดความ…';
+
+  @override
+  String get summaryGeneratingTitle => 'กำลังสร้างชื่อ…';
+
+  @override
+  String get summarySafeToLeave => 'ทำงานในเบื้องหลัง · ปิดหน้าได้อย่างปลอดภัย';
+
+  @override
+  String get summaryStageTranscriptReady => 'บทถอดความพร้อมแล้ว';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'ชื่อ & สิ่งที่ต้องทำ';
 }

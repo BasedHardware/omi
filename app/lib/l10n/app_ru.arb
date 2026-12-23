@@ -5332,5 +5332,10 @@
     "shopifyClaimFailed": "Не удалось активировать Omi Pro. Пожалуйста, попробуйте снова.",
     "shopifyClaimSuccess": "Omi Pro активен до {date}.",
     "playRestoreOtherSignInTitle": "Мы нашли ваш Omi Pro",
-    "playRestoreUnavailableTitle": "Восстановление не завершено"
+    "playRestoreUnavailableTitle": "Восстановление не завершено",
+    "summaryReadingTranscript": "Чтение расшифровки…",
+    "summaryGeneratingTitle": "Генерация названия…",
+    "summarySafeToLeave": "Выполняется в фоновом режиме · можно уходить",
+    "summaryStageTranscriptReady": "Расшифровка готова",
+    "summaryStageTitleAndActionItems": "Название и задачи"
 }

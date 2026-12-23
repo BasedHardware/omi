@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "No se pudo canjear Omi Pro. Inténtalo de nuevo.",
     "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}.",
     "playRestoreOtherSignInTitle": "Encontramos tu Omi Pro",
-    "playRestoreUnavailableTitle": "La restauración no se completó"
+    "playRestoreUnavailableTitle": "La restauración no se completó",
+    "summaryReadingTranscript": "Leyendo transcripción…",
+    "summaryGeneratingTitle": "Generando título…",
+    "summarySafeToLeave": "Se ejecuta en segundo plano · es seguro salir",
+    "summaryStageTranscriptReady": "Transcripción lista",
+    "summaryStageTitleAndActionItems": "Título y tareas pendientes"
 }

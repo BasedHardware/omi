@@ -5339,5 +5339,10 @@
     "shopifyClaimFailed": "Kunne ikke indløse Omi Pro. Prøv venligst igen.",
     "shopifyClaimSuccess": "Omi Pro er aktivt indtil {date}.",
     "playRestoreOtherSignInTitle": "Vi fandt dit Omi Pro",
-    "playRestoreUnavailableTitle": "Gendannelsen blev ikke fuldført"
+    "playRestoreUnavailableTitle": "Gendannelsen blev ikke fuldført",
+    "summaryReadingTranscript": "Læser udskrift…",
+    "summaryGeneratingTitle": "Genererer titel…",
+    "summarySafeToLeave": "Kører i baggrunden · du kan trygt forlade siden",
+    "summaryStageTranscriptReady": "Udskrift klar",
+    "summaryStageTitleAndActionItems": "Titel og opgaver"
 }

@@ -12771,5 +12771,10 @@
     "shopifyClaimFailed": "Hindi ma-claim ang Omi Pro. Subukan ulit.",
     "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}.",
     "playRestoreOtherSignInTitle": "Nahanap namin ang iyong Omi Pro",
-    "playRestoreUnavailableTitle": "Hindi natapos ang pag-restore"
+    "playRestoreUnavailableTitle": "Hindi natapos ang pag-restore",
+    "summaryReadingTranscript": "Binabasa ang transcript…",
+    "summaryGeneratingTitle": "Bumubuo ng pamagat…",
+    "summarySafeToLeave": "Tumatakbo sa background · ligtas nang umalis",
+    "summaryStageTranscriptReady": "Handa na ang transcript",
+    "summaryStageTitleAndActionItems": "Pamagat & mga action item"
 }

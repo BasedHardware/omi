@@ -5332,5 +5332,10 @@
     "shopifyClaimFailed": "Impossible d'activer Omi Pro. Veuillez réessayer.",
     "shopifyClaimSuccess": "Omi Pro est actif jusqu'au {date}.",
     "playRestoreOtherSignInTitle": "Nous avons trouvé votre Omi Pro",
-    "playRestoreUnavailableTitle": "La restauration n'a pas abouti"
+    "playRestoreUnavailableTitle": "La restauration n'a pas abouti",
+    "summaryReadingTranscript": "Lecture de la transcription…",
+    "summaryGeneratingTitle": "Génération du titre…",
+    "summarySafeToLeave": "S'exécute en arrière-plan · vous pouvez partir sans risque",
+    "summaryStageTranscriptReady": "Transcription prête",
+    "summaryStageTitleAndActionItems": "Titre et actions à réaliser"
 }

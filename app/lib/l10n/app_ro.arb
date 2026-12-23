@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.",
     "shopifyClaimSuccess": "Omi Pro este activ până pe {date}.",
     "playRestoreOtherSignInTitle": "Am găsit Omi Pro-ul tău",
-    "playRestoreUnavailableTitle": "Restaurarea nu s-a finalizat"
+    "playRestoreUnavailableTitle": "Restaurarea nu s-a finalizat",
+    "summaryReadingTranscript": "Se citește transcrierea…",
+    "summaryGeneratingTitle": "Se generează titlul…",
+    "summarySafeToLeave": "Rulează în fundal · poți pleca fără probleme",
+    "summaryStageTranscriptReady": "Transcriere gata",
+    "summaryStageTitleAndActionItems": "Titlu și sarcini"
 }

@@ -17445,4 +17445,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '恢复未完成';
+
+  @override
+  String get summaryReadingTranscript => '正在读取文字记录…';
+
+  @override
+  String get summaryGeneratingTitle => '正在生成标题…';
+
+  @override
+  String get summarySafeToLeave => '后台运行中 · 可放心离开';
+
+  @override
+  String get summaryStageTranscriptReady => '文字记录已就绪';
+
+  @override
+  String get summaryStageTitleAndActionItems => '标题与待办事项';
 }

@@ -17787,4 +17787,19 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Відновлення не завершилося';
+
+  @override
+  String get summaryReadingTranscript => 'Читання транскрипції…';
+
+  @override
+  String get summaryGeneratingTitle => 'Створення назви…';
+
+  @override
+  String get summarySafeToLeave => 'Працює у фоновому режимі · сторінку можна залишити';
+
+  @override
+  String get summaryStageTranscriptReady => 'Транскрипція готова';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Назва & завдання';
 }

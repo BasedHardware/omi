@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
     "shopifyClaimSuccess": "Omi Pro is actief tot {date}.",
     "playRestoreOtherSignInTitle": "We hebben je Omi Pro gevonden",
-    "playRestoreUnavailableTitle": "Herstellen is niet voltooid"
+    "playRestoreUnavailableTitle": "Herstellen is niet voltooid",
+    "summaryReadingTranscript": "Transcript lezen…",
+    "summaryGeneratingTitle": "Titel genereren…",
+    "summarySafeToLeave": "Draait op de achtergrond · je kunt veilig weggaan",
+    "summaryStageTranscriptReady": "Transcript klaar",
+    "summaryStageTitleAndActionItems": "Titel en actiepunten"
 }

@@ -5390,5 +5390,10 @@
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
     "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
     "playRestoreOtherSignInTitle": "Megtaláltuk az Omi Pro-odat",
-    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be"
+    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be",
+    "summaryReadingTranscript": "Átirat olvasása…",
+    "summaryGeneratingTitle": "Cím generálása…",
+    "summarySafeToLeave": "A háttérben fut · nyugodtan elhagyhatod",
+    "summaryStageTranscriptReady": "Átirat kész",
+    "summaryStageTitleAndActionItems": "Cím és teendők"
 }

@@ -5297,5 +5297,10 @@
     "shopifyClaimFailed": "Omi Pro:n lunastus epäonnistui. Yritä uudelleen.",
     "shopifyClaimSuccess": "Omi Pro on voimassa {date} asti.",
     "playRestoreOtherSignInTitle": "Löysimme Omi Pro -ostoksesi",
-    "playRestoreUnavailableTitle": "Palautus ei valmistunut"
+    "playRestoreUnavailableTitle": "Palautus ei valmistunut",
+    "summaryReadingTranscript": "Luetaan litterointia…",
+    "summaryGeneratingTitle": "Luodaan otsikkoa…",
+    "summarySafeToLeave": "Toimii taustalla · voit poistua rauhassa",
+    "summaryStageTranscriptReady": "Litterointi valmis",
+    "summaryStageTitleAndActionItems": "Otsikko ja tehtävät"
 }

@@ -17490,4 +17490,19 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
+
+  @override
+  String get summaryReadingTranscript => '녹취록 읽는 중…';
+
+  @override
+  String get summaryGeneratingTitle => '제목 생성 중…';
+
+  @override
+  String get summarySafeToLeave => '백그라운드에서 실행 중 · 나가도 안전합니다';
+
+  @override
+  String get summaryStageTranscriptReady => '녹취록 준비 완료';
+
+  @override
+  String get summaryStageTitleAndActionItems => '제목 및 액션 아이템';
 }
