@@ -72,6 +72,12 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> 
             return Disclosure(None, True)
     if spans == [] and not pending:
         return Disclosure(row)
+    return project_intervals(row, spans, claims=claims if pending else None)
+
+
+def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:
+    """Filter a decoded transcript after the reader has verified deletion intent on every claim."""
+    pending = claims is not None
     if not isinstance(spans, list) or not isinstance(row.get('transcript_segments'), list):
         return Disclosure(None, True)
     try:
@@ -80,7 +86,7 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> 
         def bounds(interval):
             return tuple((_instant(interval[key]) - origin).total_seconds() for key in ('start', 'end'))
 
-        active = [bounds(c) for c in claims] if pending else []
+        active = [bounds(c) for c in claims] if claims is not None else []
         removed = [bounds(s) for s in spans]
     except (TypeError, KeyError, ValueError, OverflowError):
         return Disclosure(None, True)

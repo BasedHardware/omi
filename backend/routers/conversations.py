@@ -117,6 +117,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from utils.conversations import media_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -337,12 +338,16 @@ def _get_valid_conversation_by_id(
         conversation = conversations_db.get_sync_redirected_conversation(
             uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
         )
-        if (
-            not conversation
-            or conversations_db.is_soft_deleted(conversation)
-            or is_pre_pairing_quarantined(conversation)
-        ):
+        if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
+
+    visible = (
+        media_disclosure.is_visible(uid, conversation.get('id'), conversation)
+        if follow_sync_bridge
+        else media_disclosure.pairing_allows(uid, conversation)
+    )
+    if not visible:
+        raise HTTPException(status_code=404, detail="Conversation not found")
 
     # Finalization can return a source on a retry, including after losing the admission race.
     # A reduced transcript is output-only and cannot authorize a new projection.
@@ -354,6 +359,13 @@ def _get_valid_conversation_by_id(
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
+    if follow_sync_bridge:
+        card = media_disclosure.project_card(uid, conversation['id'], conversation, owner=True)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if card is not conversation:
+            _assert_detail_visible(conversation, None)
+            return card
     return conversation
 
 
@@ -1967,6 +1979,8 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
+    if isinstance(conversation, media_disclosure.IntervalView):
+        return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
@@ -3268,25 +3282,21 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     if not uid:
         raise HTTPException(status_code=404, detail="Conversation is private")
 
+    # A deletion marker revokes the link even while the card still exists.
     try:
-        if account_deletion_blocks_user_work(uid):
-            raise HTTPException(status_code=404, detail="Conversation is private")
+        revoked = account_deletion_blocks_user_work(uid) or conversation_tombstones.is_deleted(uid, conversation_id)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-
-    # A delete that failed after its tombstone leaves the row: the tombstone still revokes the link.
-    # Checked before the full read, so a revoked link answers like a private one.
-    try:
-        tombstoned = conversation_tombstones.is_deleted(uid, conversation_id)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    if tombstoned:
+    if revoked:
         raise HTTPException(status_code=404, detail="Conversation is private")
 
     try:
         conversation = _get_valid_conversation_by_id(uid, conversation_id)
+        conversation = media_disclosure.project_card(uid, conversation_id, conversation)
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
         if exc.status_code == 404:
             raise HTTPException(status_code=404, detail="Conversation is private") from exc
