@@ -128,6 +128,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
 	}
 	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
+	if v3SourcePurge {
+		store.AwaitDeviceSource = purger.awaitDeviceSource
+	}
 	registerSessionPrivacy(mux, privacyAuth, purger)
 	registerRecordRetention(mux, privacyAuth, store)
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)

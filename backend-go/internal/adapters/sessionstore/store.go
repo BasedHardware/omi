@@ -27,10 +27,13 @@ func MigrationFiles() embed.FS { return migrations }
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	NativeDocs *docstore.Store
-	pool       *pgxpool.Pool
-	queue      *queue.Store
-	Plans      *PlanReader
+	// AwaitDeviceSource defers an alias when a source notice predates
+	// the ordinary SQL purge. Nil while source cleanup is disabled.
+	AwaitDeviceSource func(context.Context, docstore.Live, string, time.Time) (bool, error)
+	NativeDocs        *docstore.Store
+	pool              *pgxpool.Pool
+	queue             *queue.Store
+	Plans             *PlanReader
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and

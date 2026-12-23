@@ -66,6 +66,12 @@ func TestV3SourceLateInitializationNoticeIsDeferred(t *testing.T) {
 // A lost initialize can leave the source ID only in Firestore. Recovery
 // must defer the mixed receipt without purging the SQL alias.
 func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
+	t.Run("scoped notice", func(t *testing.T) { checkMixedDevice(t, false) })
+	t.Run("ordinary notice before source dispatch", func(t *testing.T) { checkMixedDevice(t, true) })
+}
+
+func checkMixedDevice(t *testing.T, ordinary bool) {
+	t.Helper()
 	f, _ := lostDeviceBinding(t)
 	ctx := t.Context()
 	if _, err := f.pool.Exec(ctx, "INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ($1,'n','neighbour',1,2)", f.uid); err != nil {
@@ -86,10 +92,15 @@ func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 	if _, err := user.Collection("conversations").Doc("recording").Set(ctx, data); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording", time.Now().Add(-time.Minute)); err != nil {
+	if ordinary {
+		if err := f.privacy.EnqueueConversation(ctx, f.uid, "recording"); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	p := sessionPurger{queue: f.queue, docs: f.db.Store}
+	f.store.AwaitDeviceSource = p.awaitDeviceSource
 	shared := string(session.OriginalKey(strings.Repeat("a", 64), 3))
 	lost := false
 	erase := sessionprivacy.Eraser{Begin: noHold, AwaitSource: p.awaitSource, Verify: p.verify, Remove: func(_ context.Context, _ string, key string) error {
@@ -105,6 +116,16 @@ func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 		if err := f.publishExternal(f.runtime.writer); err == nil {
 			t.Fatal("mixed device source acknowledged")
 		}
+	}
+	// Also exercise the pre-initialize check with a previously saved device target.
+	if _, err := f.pool.Exec(ctx, "UPDATE sessions SET initialize_started_at=NULL WHERE session_id=$1", f.sid); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.publishExternal(f.runtime.writer); err == nil {
+		t.Fatal("saved device target published an alias")
+	}
+	if f.count("SELECT count(*) FROM session_privacy_purges WHERE conversation_id <> 'recording'") != 0 {
+		t.Fatal("created an unscoped alias purge")
 	}
 	for range 2 {
 		if _, err := f.privacy.Purge(ctx, erase); err != nil {
@@ -222,5 +243,37 @@ func TestV3SourceDoesNotReplaceOldDevicePurge(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, `SELECT (v3_source IS NULL AND retry_at>now() AND fenced_at IS NULL)
 	FROM session_privacy_purges WHERE uid=$1 AND conversation_id=$2`, f.uid, f.sid).Scan(&unchanged); err != nil || !unchanged {
 		t.Fatalf("old alias modified: %v", err)
+	}
+}
+
+// Ordinary SQL notices remain sufficient for normal device recovery.
+func TestV3SourceLegacyDeviceNoticeStillErases(t *testing.T) {
+	for _, tombstone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tombstone_%t", tombstone), func(t *testing.T) {
+			f, _ := lostDeviceBinding(t)
+			ctx := t.Context()
+			p := sessionPurger{queue: f.queue, docs: f.db.Store}
+			f.store.AwaitDeviceSource = p.awaitDeviceSource
+			if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Delete(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tombstone {
+				f.writeTombstone("recording")
+			}
+			if err := f.privacy.EnqueueConversation(ctx, f.uid, "recording"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.publishExternal(f.runtime.writer); err != nil {
+				t.Fatal(err)
+			}
+			for range 4 {
+				if _, err := f.privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold, AwaitSource: p.awaitSource, Verify: p.verify, Remove: func(context.Context, string, string) error { return nil }}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f.count("SELECT count(*) FROM session_chunks") != 0 {
+				t.Fatal("ordinary deletion did not finish")
+			}
+		})
 	}
 }

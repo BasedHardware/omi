@@ -150,23 +150,34 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 // Initialization can independently enqueue a non-inferred deletion when it
 // encounters a fresh tombstone. Wait for its source notice on either path.
 func (p sessionPurger) awaitSource(ctx context.Context, uid, id string, enqueued time.Time) (bool, error) {
-	var created time.Time
-	var marker struct {
-		Source bool `firestore:"v3_source_notice"`
-	}
+	var waiting bool
 	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
-		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
-			ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
-			if err != nil {
-				return err
-			}
-			created, _, err = tx.GetTimestamps(ref, &marker)
-			return err
-		})
+		var checkErr error
+		waiting, checkErr = p.awaitDeviceSource(ctx, scope.Admitting(), id, enqueued)
+		return checkErr
 	})
 	if errors.Is(err, queue.ErrErased) {
 		return false, nil
 	}
+	return waiting, err
+}
+
+// Publication already owns an admitting scope. Read the same marker there
+// without opening another queue tenant transaction.
+func (p sessionPurger) awaitDeviceSource(ctx context.Context, a docstore.Live, id string, enqueued time.Time) (bool, error) {
+	uid := a.Tenant()
+	var created time.Time
+	var marker struct {
+		Source bool `firestore:"v3_source_notice"`
+	}
+	err := p.docs.Fenced(ctx, a, uid, func(tx *docstore.Tx) error {
+		ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
+		if err != nil {
+			return err
+		}
+		created, _, err = tx.GetTimestamps(ref, &marker)
+		return err
+	})
 	// A tie proves neither order. Do not run an ordinary erase on a
 	// possibly shared source or let the new path adopt the prior job.
 	if err == nil && marker.Source && created.Equal(enqueued) {
