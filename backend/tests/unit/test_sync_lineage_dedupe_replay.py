@@ -729,6 +729,7 @@ def test_sync_scoped_retry_after_a_failed_finish_completes_the_existing_debt(pip
     committed = deepcopy(store.rows)
 
     finish = MagicMock()
+    caplog.clear()  # The first attempt may have logged its append before finish failed.
     with caplog.at_level(logging.INFO):
         ok, response, finish = _drive_process_segment(
             pipeline, monkeypatch, store, texts, response=None, finish_impl=finish

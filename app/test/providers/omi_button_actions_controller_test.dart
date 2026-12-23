@@ -136,9 +136,8 @@ void main() {
     SharedPreferences.setMockInitialValues({'deviceIdHash': 'test-device-hash'});
     await SharedPreferencesUtil.init();
     // buildHeaders reads PlatformManager.deviceIdHash, a late field set only
-    // by initializeServices() (needs real device plugins). The short-circuit
-    // in _getDeviceIdHash() lets us initialize that field from the stored
-    // value instead.
+    // by initializeServices(). A test host has no device identifier, so it
+    // takes the stored value.
     await PlatformManager.initializeServices();
   });
 
