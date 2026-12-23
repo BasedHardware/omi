@@ -59,7 +59,11 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
 
     BleBridge.instance.peripheralDiscoveredCallback = (BlePeripheral peripheral) {
       heard.add(peripheral.uuid);
-      if (peripheral.name.isNotEmpty) {
+      // A reset Bee advertises its service (128-bit or the 16-bit d5c4 form) with
+      // no local name, so a name-only gate drops it before _isSupportedPeripheral
+      // runs. The original Myna app surfaces the Bee by service, not name, so admit
+      // a supported-service match even when the advertisement is nameless.
+      if (peripheral.name.isNotEmpty || _isSupportedPeripheral(peripheral)) {
         // Deduplicate by UUID
         results.removeWhere((p) => p.uuid == peripheral.uuid);
         results.add(peripheral);
@@ -126,7 +130,8 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   }
 
   static bool _isBee(BlePeripheral p) {
-    return p.name.toLowerCase().contains('bee');
+    // A Bee may advertise its service in the 128-bit or the 16-bit (D5C4) form.
+    return p.name.toLowerCase().contains('bee') || _hasService(p, beeServiceUuid) || _hasService(p, 'd5c4');
   }
 
   static bool _isPlaud(BlePeripheral p) {
@@ -177,8 +182,13 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       type = DeviceType.omi;
     }
 
+    // A reset Bee advertises its service with no local name, so it is admitted
+    // by service above but would otherwise show a blank row. Give it a plain
+    // fallback name; every other device keeps whatever it advertised.
+    final name = p.name.isEmpty && type == DeviceType.bee ? 'Bee' : p.name;
+
     return BtDevice(
-      name: p.name,
+      name: name,
       id: p.uuid,
       type: type,
       rssi: p.rssi,

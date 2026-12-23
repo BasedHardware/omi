@@ -20,15 +20,27 @@ const (
 	publicationBatch   = 32
 	publicationWorkers = 4
 	publicationRetry   = 30 * time.Second
+	// A conversation that never landed is looked for at most this far apart.
+	publicationRetryMax = 15 * time.Minute
 )
+
+// publicationDelay spaces attempts on a missing conversation by how long the
+// session has waited, so the wait roughly doubles. Other failures retry steadily.
+func publicationDelay(err error, waited time.Duration) time.Duration {
+	if errors.Is(err, session.ErrMissingBinding) {
+		return min(max(waited, publicationRetry), publicationRetryMax)
+	}
+	return publicationRetry
+}
 
 // One publish loop owns the cursors and cooldowns. Losing them can repeat a
 // fenced attempt, never acknowledge a revision or change its eligibility.
 type publicationSchedule struct {
-	cursor  sessionprivacy.PublicationCursor
-	after   [2]string
-	wait    *prometheus.HistogramVec
-	retries prometheus.Counter
+	cursor   sessionprivacy.PublicationCursor
+	after    [2]string
+	wait     *prometheus.HistogramVec
+	retries  prometheus.Counter
+	failures *prometheus.CounterVec
 }
 
 func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
@@ -38,12 +50,16 @@ func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
 			Help:    "Age since first dirty result or intake at selection, including retries.",
 			Buckets: []float64{1, 10, 30, 60, 120, 300, 900, 3600, 86400},
 		}, []string{"cohort"}),
+		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_go_batch_publication_failures_total",
+			Help: "Failed publication attempts deferred for retry by cause.",
+		}, []string{"cause"}),
 		retries: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "omi_go_batch_publication_retry_deferred_total",
 			Help: "Failed publication attempts deferred until a later pass.",
 		}),
 	}
-	registry.MustRegister(p.wait, p.retries)
+	registry.MustRegister(p.wait, p.retries, p.failures)
 	return p
 }
 
@@ -176,9 +192,11 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 		default:
 			s.observeStep("publish", result)
 			if result != nil {
-				s.records.deferUntil(target, time.Now().Add(publicationRetry))
+				failed := time.Now()
+				s.records.deferUntil(target, failed.Add(publicationDelay(result, failed.Sub(targets[i].Since))))
 				if s.records.retries != nil {
 					s.records.retries.Inc()
+					s.records.failures.WithLabelValues(sessionFailureCause(result)).Inc()
 				}
 				passErr = errors.Join(passErr, result)
 			}
@@ -188,7 +206,9 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 }
 
 func (s *sessionRuntime) publishOne(ctx context.Context, target sessionprivacy.PublicationTarget, now time.Time) error {
-	work, cancel := context.WithTimeout(ctx, 4*time.Second)
+	// A shutdown stops new attempts but lets this one finish. Its four seconds
+	// fit in the pod's grace period, and serve waits for it before closing the stores.
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer cancel()
 	return s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 		return scope.Subject(work, "session.publish", target.ID, func() error {

@@ -62,6 +62,7 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import TranscriptSegment, legacy_conversation_segment_id
@@ -262,12 +263,32 @@ def _decrypt_conversation_data(
     return data
 
 
-def _protect_json_value(value: Any, uid: str, level: str) -> Any:
-    payload = json.dumps(value)
+def _protect_json_value(value: Any, uid: str, level: str, *, compact: bool = False) -> Any:
+    payload = json.dumps(value, ensure_ascii=False, separators=(',', ':')) if compact else json.dumps(value)
     compressed = zlib.compress(payload.encode('utf-8'))
     if level == 'enhanced':
         return encryption.encrypt(compressed.hex(), uid)
     return compressed
+
+
+def compact_inline_transcript(uid: str, blob: Any, level: str) -> bytes | str | None:
+    """Keep the inline codec and protected speaker evidence, changing only JSON escaping and whitespace."""
+    if level not in ('standard', 'enhanced') or not isinstance(blob, str if level == 'enhanced' else bytes):
+        return None
+    try:
+        segments = decode_transcript_segments_blob(uid, blob, True, require_decryption=True)
+        if transcript_multipart.has_recurring_links({'transcript_segments': segments}):
+            return None
+        packed = _protect_json_value(segments, uid, level, compact=True)
+        if type(packed) is not type(blob) or len(packed) >= len(blob):
+            return None
+        decoded = decode_transcript_segments_blob(uid, packed, True, require_decryption=True)
+        if json.dumps(decoded) == json.dumps(segments):
+            return packed
+    except Exception:
+        # Keep the ordinary writer and its size refusal on any codec or verification fault.
+        return None
+    return None
 
 
 def _reveal_json_value(raw: Any, uid: str, compressed: bool) -> Any:
@@ -574,6 +595,23 @@ def _prepare_conversation_for_write(
         else:
             data[OPEN_LOOP_EXTRACTIONS_FIELD] = None
             data[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = None
+    # Editing a published card can expand a compact inline transcript back past the document limit.
+    # Use only the snapshot the edit already owns. No reformatting of pointers or multipart parents.
+    if conversation_state and isinstance(segments, list) and conversation_state.get('v3_derived'):
+        stored = conversation_state.get('transcript_segments')
+        blob = data['transcript_segments']
+        if (
+            isinstance(stored, (str, bytes))
+            and type(blob) is type(stored)
+            and len(blob) > len(stored)
+            and not conversation_state.get('transcript_parts_present')
+            and conversation_state.get('visibility') not in ('public', 'shared')
+            and data.get('visibility') not in ('public', 'shared')
+            and conversation_headroom.needs_space({**conversation_state, **data}, None)
+        ):
+            smaller = compact_inline_transcript(uid, blob, level)
+            if smaller is not None:
+                data['transcript_segments'] = smaller
     guard_match_score_size(data)
     return data
 
@@ -2770,10 +2808,11 @@ def get_public_shared_conversation_bounded(
             [conversation_ref, marker_ref],
             field_paths=[
                 'visibility',
+                'recording',
                 'deleted',
                 'is_locked',
-                'pre_pairing_quarantined',
-                'home_hidden_reason',
+                *PAIRING_FIELDS,
+                'v3_recording_ids',
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -2799,18 +2838,14 @@ def get_public_shared_conversation_bounded(
     if not isinstance(raw, dict):
         return None
 
-    if is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
+    if raw.get('recording') or is_soft_deleted(raw) or not pairing_allows(uid, raw, firestore_client=client):
         return None
 
     visibility = raw.get('visibility')
     is_locked = raw.get('is_locked', False)
-    public_conversation: Dict[str, Any] = {
-        'visibility': visibility,
-        'is_locked': is_locked,
-    }
+    public_conversation: Dict[str, Any] = {'visibility': visibility, 'is_locked': is_locked}
     if not isinstance(visibility, str) or visibility not in {'shared', 'public'} or is_locked:
         return public_conversation
-
     try:
         public_conversation['transcript_segments'] = _decode_public_transcript_segments_bounded(
             uid,
@@ -2827,7 +2862,10 @@ def get_public_shared_conversation_bounded(
     )
     try:
         projected = project(uid, public_conversation, firestore_client=client)
-        segments = projected['transcript_segments']
+        card = project_card(uid, conversation_id, {**raw, **projected}, firestore_client=client)
+        if not card:
+            return None
+        segments = projected['transcript_segments'] = card['transcript_segments']
         if (
             any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments)
             or len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES
@@ -4095,8 +4133,10 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
 
 
-def delete_conversation(uid, conversation_id):
+def delete_conversation(uid, conversation_id, *, merged_into=None):
     """Delete a conversation and every subcollection underneath it.
+
+    ``merged_into`` names the row a merge moved the words to; see ``delete_document``.
 
     Firestore does not cascade, and a conversation owns more than ``photos``: the per-provider
     post-processing transcripts (verbatim segment text), the Hume emotion predictions, and the
@@ -4117,7 +4157,7 @@ def delete_conversation(uid, conversation_id):
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        delete_document(db, conversation_ref, uid, conversation_id)
+        delete_document(db, conversation_ref, uid, conversation_id, merged_into)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

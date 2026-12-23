@@ -6,13 +6,28 @@ are committed with the bundle, and survive admission rollback and phone loss.
 
 import hashlib
 import json
+import re
 import time
+from datetime import datetime
 from uuid import uuid4
 
+from utils.conversations.fragment_visibility import is_completed_rule_discard
+from utils.request_validation import parse_sync_filename_timestamp
+from utils.sync.recording_session_target import TRAILING_AUDIO_SECONDS
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from prometheus_client import Counter
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.account_cloud_sync import account_cloud_sync_setting
+from config.record_wal_duplicate import (
+    MAX_ORIGINALS,
+    MERGE_TARGET_FIELD,
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
+    RETAINED_DONORS_FIELD,
+    SETTLED_FIELD,
+)
 
 from config.firestore_read_levers import lever_enabled
 from config.record_audio import record_identity
@@ -26,7 +41,6 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
     read_batch_owner_snapshot,
 )
-from database.firestore_read_origin import read_origin
 from database.batch_pipeline_store import FirestoreTransaction
 from database import record_wal_capacity as capacity
 
@@ -37,6 +51,7 @@ BUNDLE_KIND = 'record_wal_bundle'
 FILE_KIND = 'record_wal_file'
 PENDING_REASON = 'source_alignment_pending'
 SETTLED_REASON = 'source_alignment_settled'
+ORIGINAL_ONLY = 'signed_rollover_original_v1'
 FENCE_SECONDS = 600
 FIRST_ACCEPTS = Counter(
     'omi_record_wal_handoff_first_accepts_total',
@@ -46,6 +61,10 @@ FIRST_ACCEPTS = Counter(
 
 class HandoffConflict(RuntimeError):
     """Unresolved ownership or lost exact-request fence; keep the phone copy."""
+
+
+class OriginalUnavailable(HandoffConflict):
+    """No eligible conversation can expose this copy for playback."""
 
 
 def identity(value):
@@ -151,7 +170,7 @@ def check_owner_authority(
         and (row.get('source') != source or row.get('client_device_id') != device)
         or row.get('uses_custom_stt')
         or not row.get('private_cloud_sync_enabled')
-        or not user.get('private_cloud_sync_enabled', True)
+        or not account_cloud_sync_setting(user)
     ):
         raise HandoffConflict('native owner context changed')
     return generation, user.get('data_protection_level', 'enhanced'), row
@@ -179,6 +198,13 @@ def python_owns_recording(view, uid, content, content_id=None):
     return all(view.get('content', f'{uid}/{key}').get('engine') != 'go' for key in keys)
 
 
+def _require_unsettled(row):
+    if row.get(SETTLED_FIELD) is True:
+        raise HandoffConflict('duplicate settlement owns the record')
+    if row.get(ORIGINAL_FIELD):
+        raise HandoffConflict('separate original owns the record')
+
+
 def begin(client, namespace, uid, cid, files, source, device):
     """A scoped fence independent of RECORD_TOKEN_LEASE_MODE (including off)."""
     job_id = bundle_id(uid, cid, files)
@@ -195,8 +221,7 @@ def begin(client, namespace, uid, cid, files, source, device):
             raise BatchPrivacyBlocked('privacy_generation_changed')
         if previous.get('state') == 'accepted':
             return previous
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         file_rows = []
         new_files = []
         for entry in files:
@@ -274,8 +299,7 @@ def commit(client, namespace, fence, receipts, content_id=None):
             return current, False
         if not python_owns_recording(FirestoreTransaction(client, namespace, tx), uid, content, content_id):
             raise HandoffConflict('sync owner changed before WAL commit')
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():
             raise HandoffConflict('exact request fence lost')
         if len(receipts) != len(fence['files']) or not receipts:
@@ -375,8 +399,7 @@ def check_fence(client, namespace, fence):
         )
         if protection != fence['data_protection_level']:
             raise BatchPrivacyBlocked('data_protection_changed')
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         current = _ref(client, namespace, fence['job_id']).get(transaction=tx).to_dict() or {}
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():
             raise HandoffConflict('exact request fence lost')
@@ -415,8 +438,7 @@ def settle(client, namespace, uid, job_id, method):
         )
         if protection != bundle['data_protection_level']:
             raise BatchPrivacyBlocked('data_protection_changed')
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         rows = []
         for entry in bundle['files']:
             file_ref = _file_ref(client, namespace, entry['file_id'])
@@ -514,7 +536,7 @@ def status(receipt):
             'result': settled_result(),
             'poll_after_ms': 0,
             'lane': 'backfill',
-            'reason_code': SETTLED_REASON,
+            'reason_code': 'original_stored' if receipt.get('settlement') == ORIGINAL_ONLY else SETTLED_REASON,
         }
     # Not yet settled: phase 2 settles at upload time when the record covers
     # every file; otherwise the originals stay held with a pending obligation.
@@ -567,15 +589,197 @@ def accepted_bundle(view, uid, cid, files, generation, revision, source, device)
     return status(bundle)
 
 
+def original_in_target(first, target, entry):
+    """Erasing the first recording does not sweep the later recording's archive."""
+    bounds = [row.get(field) for row in (first, target) for field in ('started_at', 'finished_at')]
+    if not all(isinstance(t, datetime) and t.utcoffset() is not None for t in bounds) or not isinstance(entry, dict):
+        return False
+    first_start, first_end, start, end = (t.timestamp() for t in bounds)
+    capture = entry.get('capture_start')
+    samples = entry.get('sample_count')
+    # Receipt names repeat the capture time after the unique file ID.
+    # The decoder reads the first clock and staging reads the last one.
+    name = entry.get('name')
+    if not isinstance(name, str) or (type(capture) is not int and type(capture) is not float):
+        return False
+    try:
+        if parse_sync_filename_timestamp(name, enforce_window=False) != capture:
+            return False
+    except (ValueError, ArithmeticError):
+        return False
+    return (
+        type(samples) is int
+        and samples > 0
+        and entry.get('sample_rate') == 16000
+        and 0 < first_start <= first_end <= start <= capture
+        and first_end + TRAILING_AUDIO_SECONDS < capture
+        and capture < capture + samples / 16000 <= end
+    )
+
+
+def original_blocked(row):
+    # Deleted intervals may remain on a recording whose other claims still need audio.
+    return (
+        is_pre_pairing_quarantined(row)
+        or is_completed_rule_discard(row)
+        or row.get('status') in ('failed', 'merging')
+        or bool(row.get('merge_job_id'))
+        or any(
+            row.get(k)
+            for k in (
+                'deleted',
+                'deleted_spans',
+                'v3_backfill_deleted_copies',
+                'is_locked',
+                'discarded',
+                'v3_audio_purge_pending',
+                'record_audio_removal_pending',
+                'v3_claims_transferred_to',
+                'sync_merged_into',
+                'dream_duplicate_of',
+            )
+        )
+    )
+
+
+def original_card(client, tx, uid, cid, row, generation):
+    """Return the unique reciprocal, visible V3 claimant, or None for an ordinary row."""
+    if original_blocked(row):
+        raise OriginalUnavailable('original unavailable')
+    if not row.get('recording'):
+        if row.get('home_hidden') or row.get('v3_derived') or row.get('claims'):
+            raise OriginalUnavailable('unsupported original target')
+        return None
+    claims = row.get('claims')
+    if not isinstance(claims, list) or not claims or not all(isinstance(c, dict) for c in claims):
+        raise OriginalUnavailable('no visible claim')
+    card_id = claims[0].get('conversation_id')
+    if (
+        not isinstance(card_id, str)
+        or not card_id
+        or card_id == cid
+        or '/' in card_id
+        or any(c.get('conversation_id') != card_id for c in claims)
+    ):
+        raise OriginalUnavailable('ambiguous original claim')
+    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+
+    snapshots = {}
+    read_batch_owner_snapshot(
+        client,
+        tx,
+        uid,
+        conversation_ids=(card_id,),
+        expected_generation=generation,
+        snapshots=snapshots,
+        read_budget=ArtifactReadBudget(time.monotonic() + 3, 0, 0),
+    )
+    card = snapshots['conversations'].get(card_id) or {}
+    if (
+        original_blocked(card)
+        or card.get('id') != card_id
+        or card.get('recording')
+        or card.get('home_hidden')
+        or card.get('v3_derived') is not True
+        or card.get('status') != 'completed'
+        or cid not in (card.get('v3_recording_ids') or [])
+        or not any(piece.get('recording_id') == cid for piece in card.get('recording_pieces') or [])
+    ):
+        raise OriginalUnavailable('visible original binding unavailable')
+    return card
+
+
+def published_ids(row):
+    if original_blocked(row) or row.get('recording') or row.get('home_hidden'):
+        return []
+    if row.get('v3_derived'):
+        return original_ids(
+            {ORIGINAL_FIELD: MAX_ORIGINALS, ORIGINAL_IDS_FIELD: row.get(PROJECTED_ORIGINAL_IDS_FIELD, [])}
+        )
+    return original_ids(row)
+
+
+def original_ids(row):
+    """Only list accepted handles. The count also covers in-flight reservations."""
+    ids = row.get(ORIGINAL_IDS_FIELD, [])
+    count = row.get(ORIGINAL_FIELD, 0)
+    if (
+        type(count) is not int
+        or not isinstance(ids, list)
+        or not 0 <= len(ids) <= count <= MAX_ORIGINALS
+        or not all(isinstance(key, str) and re.fullmatch(rf'{JOB_PREFIX}[0-9a-f]{{64}}', key) for key in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise HandoffConflict('invalid original index')
+    return ids
+
+
 def read_status(client, namespace, uid, job_id, *, poll: bool = False):
+    result = _read_verified(client, namespace, uid, job_id, poll=poll, playback_cid=None)
+    return result if isinstance(result, dict) else None
+
+
+def read_original_audio(client, namespace, uid, cid, job_id) -> bytes | None:
+    """Only an owner's separate accepted original may supply playback bytes."""
+    if not cid:
+        return None
+    result = _read_verified(client, namespace, uid, job_id, poll=False, playback_cid=cid)
+    return result if isinstance(result, bytes) else None
+
+
+def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
     @firestore.transactional
     def read(tx):
         receipt = _ref(client, namespace, job_id).get(transaction=tx).to_dict() or {}
         if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
             return None
-        if receipt.get('schema') != SCHEMA or receipt.get('version') != VERSION:
+        if playback_cid is not None and (
+            receipt.get('original_card_id') != playback_cid or receipt.get('schema') != ORIGINAL_ONLY
+        ):
+            return None
+        if receipt.get('version') != VERSION:
+            raise HandoffConflict('unsupported custody receipt version')
+        if ORIGINAL_ONLY in (receipt.get('schema'), receipt.get('purpose'), receipt.get('settlement')):
+            entries = receipt.get('files')
+            if (
+                not all(receipt.get(k) == ORIGINAL_ONLY for k in ('schema', 'purpose', 'settlement'))
+                or receipt.get('kind') != FILE_KIND
+                or receipt.get('job_id') != job_id
+                or not receipt.get('settled_at')
+                or not receipt.get('receipt')
+                or not isinstance(entries, list)
+                or len(entries) != 1
+            ):
+                raise HandoffConflict('incomplete retained original')
+            key = identity([ORIGINAL_ONLY, uid, receipt['conversation_id'], receipt['privacy_generation'], entries[0]])
+            if receipt.get('file_id') != key or job_id != JOB_PREFIX + key:
+                raise HandoffConflict('retained original identity changed')
+            recordings = []
+            for cid in (receipt['first_conversation_id'], receipt['conversation_id']):
+                _, protection, row = check_owner_authority(
+                    client, tx, uid, cid, receipt['source'], receipt['client_device_id'], receipt['privacy_generation']
+                )
+                if protection != receipt['data_protection_level'] or original_blocked(row):
+                    raise HandoffConflict('original no longer available')
+                recordings.append(row)
+            first, row = recordings
+            if playback_cid is None and not original_in_target(first, row, entries[0]):
+                raise HandoffConflict('original recording interval ambiguous')
+            card = original_card(client, tx, uid, receipt['conversation_id'], row, receipt['privacy_generation'])
+            if receipt.get('original_card_id') != (card or row).get('id') or job_id not in published_ids(card or row):
+                raise HandoffConflict('original no longer discoverable')
+            binding = row.get('external_data') or {}
+            if (
+                job_id not in original_ids(row)
+                or binding.get('recording_session_id') != receipt.get('recording_session_id')
+                or binding.get('recording_origin_id') != receipt.get('recording_origin_id')
+                or row.get('record_upload_revision') != receipt.get('upload_revision')
+            ):
+                raise HandoffConflict('original custody removed')
+            return receipt
+        elif receipt.get('schema') != SCHEMA:
             raise HandoffConflict('unsupported custody receipt schema')
-        if poll and lever_enabled('bpp_status_skip', uid):
+        elif poll and lever_enabled('bpp_status_skip', uid):
             STATUS_SKIP.labels('wal_receipt').inc()
         else:
             assert_batch_write_allowed(
@@ -587,14 +791,15 @@ def read_status(client, namespace, uid, job_id, *, poll: bool = False):
             )
         return status(receipt)
 
-    return run_transactional(client, read)
+    result = run_transactional(client, read)
+    if not result or result.get('schema') != ORIGINAL_ONLY:
+        return result
+    from utils.other.record_wal_readback import retained_pcm
 
-
-@read_origin('job:record_wal_handoff:pending_sample')
-def pending_sample(client, namespace):
-    """Indexed work discovery, independent of phones, producer switch and TTL."""
-    query = intake_collection(client, namespace)
-    # Single-field indexes only. pending_since exists exactly while unsettled.
-    oldest = list(query.order_by('wal_pending_since').limit(1).stream(timeout=10, retry=None))
-    count = query.where('wal_pending_since', '>=', 0).count().get(timeout=10, retry=None)[0][0].value
-    return int(count), (oldest[0].to_dict()['wal_pending_since'] if oldest else None)
+    try:
+        pcm = retained_pcm(result)
+    except Exception as error:
+        raise HandoffConflict('retained original verification failed') from error
+    if run_transactional(client, read) != result:
+        raise HandoffConflict('retained original authority changed during verification')
+    return pcm if playback_cid is not None else status(result)

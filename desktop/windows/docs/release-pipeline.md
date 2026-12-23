@@ -102,20 +102,19 @@ tag with no `latest.yml`. Before every check, the app asks
 `/v2/desktop/update-feed/windows` for the selected Windows channel and points the
 generic provider at that immutable release directory.
 
-**Deploy before ship.** That backend route must be live on `api.omi.me` before
-any Windows build that contains the client change is published. The client fails
-closed when the route is missing (intentional — it must not fall back to the
-broken repository-wide provider). `desktop_windows_release.yml` runs
-`.github/scripts/probe_windows_update_feed.py` against production **before**
-tagging so a missing deploy cannot mint another broken cohort. The probe covers
-both channels that real clients can request (`beta` and `stable`), because the
-backend deliberately does not fall stable through to beta. If the probe
-fails with "missing /v2/desktop/update-feed/windows", deploy backend `main` via
-`gcp_backend.yml` (`environment=prod`, `deploy_targets=cloud-run-only`, and a
-release-eligible main SHA) and re-run the release.
+**Deploy before ship.** The stable profile resolves updates on `api.omi.me`.
+The Beta build uses `api.omiapi.com` even when the user leaves beta updates
+off. Before tagging and again from the release tag before publication,
+`desktop_windows_release.yml` runs
+`.github/scripts/probe_windows_update_feed.py --release-profiles`. It checks
+both tracked profiles against the approved origins and probes both channels
+on each. A missing route blocks the release because the client fails closed.
+Repair the affected backend before retrying. For a missing production route,
+deploy a release-eligible main SHA via `gcp_backend.yml` with
+`environment=prod` and `deploy_targets=cloud-run-only`.
 
 **Break-glass.** If the probe itself is broken or the GitHub runner cannot reach
-`api.omi.me`, supply a `bypass_update_feed_probe_reason` that contains a
+one of the two origins, supply a `bypass_update_feed_probe_reason` with a
 tracking-issue URL or short rationale **and** the literal phrase
 `I ACKNOWLEDGE THE ROUTE IS REQUIRED` when dispatching the workflow. The
 sentinel must be present or the probe runs regardless. That skips the probe for

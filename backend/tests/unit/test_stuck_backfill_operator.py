@@ -1,6 +1,7 @@
 """Operator pacing, receipt/restart and first-canary-error boundaries."""
 
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -21,7 +22,8 @@ def operator():
 def runtime(operator, monkeypatch, tmp_path):
     monkeypatch.setattr(operator, 'check_enabled', lambda *_: None)
     monkeypatch.setattr(operator.db, 'revision', lambda _: 'closed')
-    monkeypatch.setattr(operator.time, 'sleep', lambda _: None)
+    # Replace the script's `time` only: patching time.sleep also records other tests' background threads.
+    monkeypatch.setattr(operator, 'time', SimpleNamespace(monotonic=time.monotonic, sleep=lambda _: None))
     reserve = Mock(return_value=0.0)
     monkeypatch.setattr(operator.db, 'reserve_admission', reserve)
     ref = Mock()

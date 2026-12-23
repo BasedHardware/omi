@@ -113,6 +113,8 @@ _BATCH_PIPELINE_LISTEN_ONLY = frozenset(
         # Held expiry/requeue is owned by main.py maintenance/RPC and GPU workers;
         # pusher does not run the held maintenance loop or worker failure writer.
         'BATCH_HELD_DEAD_LETTER_ENABLED',
+        # Go usage is published by the enrichment route, which only main.py mounts.
+        'BATCH_GO_USAGE_PUBLISH_ENABLED',
         # The hourly census runs on the same main.py held maintenance lane.
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
         # main.py owns the record intake drain; pusher.main never starts it.
@@ -242,7 +244,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "GEMINI_API_KEY",
             "GROQ_API_KEY",
             "HOSTED_PUSHER_API_URL",
-            "HOSTED_TRANSLATION_API_URL",
             "HOSTED_VAD_API_URL",
             "LISTEN_FINALIZATION_BYOK_ABANDONMENT_ENABLED",
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",
@@ -442,7 +443,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _FINALIZATION_REPLAY_LISTEN_ONLY,
 }
 
-# Pusher owns the process-local shadow worker; sync/backfill also runs the
+# Pusher and sync/backfill run the
 # authoritative final pass from stage B. Backend-listen must stay excluded. Validate
 # exact literals below as well as names, rather than exempting arbitrary values.
 PROD_FINAL_PASS_SHADOW_VALUES = {
@@ -489,12 +490,6 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT",
             "REDIS_DB_HOST",
             "TYPESENSE_HOST",
-            # Process-local final-pass shadow is admitted only on the prod pusher.
-            "TRANSCRIPTION_SHADOW_ENABLED",
-            "TRANSCRIPTION_SHADOW_KILL_SWITCH",
-            "TRANSCRIPTION_SHADOW_UID_ALLOWLIST",
-            "TRANSCRIPTION_SHADOW_PERCENT",
-            "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS",
             # Listen reads its STT cap enforcement and fallback cohort from privateSecretEnv (Secret
             # Manager references, not env literals); pusher keeps its public observe-only values.
             "STT_CAP_DISPATCH_ENFORCEMENT",
@@ -515,16 +510,11 @@ LISTEN_ONLY_ZERO_OR_ABSENT = frozenset({"FSR_QUEUE_AGE_PUBLISHER"})
 # belong in the only-allowed sets above, not here.
 SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     # Live TDT is a listen-only experiment; pusher retains its existing STT route.
-    # Final-pass shadow runs on the dev pusher finalizer only. Backend-listen
-    # dispatches finalization but cannot own this process-local shadow worker.
     "dev": frozenset(
         {
             "DD_SERVICE",
             "STRIPE_ARCHITECT_MONTHLY_PRICE_ID",
             "STT_SERVICE_MODELS",
-            "TRANSCRIPTION_SHADOW_ENABLED",
-            "TRANSCRIPTION_SHADOW_UID_ALLOWLIST",
-            "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS",
             # Backend-listen publishes queue age; pusher stays explicitly disabled.
             "FSR_QUEUE_AGE_PUBLISHER",
         }
@@ -533,22 +523,6 @@ SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     # and prerecorded policy while allocated listen sessions may lead with TDT.
     # Backend-listen also owns the queue-age publisher; pusher remains disabled.
     "prod": frozenset({"BUCKET_SPEECH_PROFILES", "DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
-}
-
-DEV_SHADOW_VALUES = {
-    "TRANSCRIPTION_SHADOW_ENABLED": ("true", "false"),
-    "TRANSCRIPTION_SHADOW_KILL_SWITCH": ("false", "false"),
-    "TRANSCRIPTION_SHADOW_UID_ALLOWLIST": ("omi-release-probe", ""),
-    "TRANSCRIPTION_SHADOW_PERCENT": ("0", "0"),
-    "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS": ("1", "0"),
-}
-
-PROD_SHADOW_VALUES = {
-    "TRANSCRIPTION_SHADOW_ENABLED": ("true", None),
-    "TRANSCRIPTION_SHADOW_KILL_SWITCH": ("false", None),
-    "TRANSCRIPTION_SHADOW_UID_ALLOWLIST": ("vi7SA9ckQCe4ccobWNxlbdcNdC23", None),
-    "TRANSCRIPTION_SHADOW_PERCENT": ("0", None),
-    "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS": ("1", None),
 }
 
 
@@ -724,7 +698,7 @@ def validate_preflight(root: Path = ROOT) -> list[str]:
         allowed_value_diff = SHARED_VALUE_DIFF_ALLOWED[env]
         shared = set(pusher_env) & set(listen_env)
         # Accept only a complete reviewed stage, never independently widened flags.
-        prod_scope = {**PROD_SHADOW_VALUES, **PROD_FINAL_PASS_SHADOW_VALUES}
+        prod_scope = dict(PROD_FINAL_PASS_SHADOW_VALUES)
         if env == "prod":
             stages = json.loads((root / "config/diarization-cohort-stages.json").read_text())
             selected = next(
@@ -739,7 +713,7 @@ def validate_preflight(root: Path = ROOT) -> list[str]:
                 errors.append("[prod] shadow scope must match a complete reviewed stage")
             else:
                 prod_scope = {name: (value, prod_scope[name][1]) for name, value in selected.items()}
-        for name, (expected_pusher, expected_listen) in (DEV_SHADOW_VALUES if env == "dev" else prod_scope).items():
+        for name, (expected_pusher, expected_listen) in ({} if env == "dev" else prod_scope).items():
             actual_pusher = pusher_env[name].value if name in pusher_env else None
             actual_listen = listen_env[name].value if name in listen_env else None
             if (actual_pusher, actual_listen) != (expected_pusher, expected_listen):

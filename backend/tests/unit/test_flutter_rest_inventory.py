@@ -34,8 +34,8 @@ FLUTTER_HTTP_ROOT = ROOT_DIR / 'app' / 'lib' / 'backend' / 'http'
 # prefix here only with a live extracted route it excludes; a prefix excluding
 # nothing is a blind spot waiting for a call site.
 OUT_OF_SCOPE_PREFIXES: tuple = (
-    # These flagged long-poll routes deliberately use include_in_schema=False; their typed
-    # request/response contracts are covered by their route suites, not the app-client spec.
+    # These flagged long-poll routes are deliberately outside the app-client spec (include_in_schema=False
+    # in Python; receipts/wait is served by apid alone); their route suites cover the contracts.
     '/v1/conversations/{param}/summary/wait',
     '/v2/sync-local-files/receipts/wait',
     # backend/routers/play_billing.py (#29422) hides both methods with include_in_schema=False.

@@ -1,0 +1,99 @@
+"""The one mapping from account-gate and transaction-contention errors to HTTP (SCA-6490).
+
+Registered once on the app, so a new route cannot answer 500 for them. Nothing was
+written when they are raised before a commit; the client retries.
+"""
+
+import logging
+from typing import Iterator
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import http_exception_handler
+from google.api_core.exceptions import Aborted, InvalidArgument
+from starlette.exceptions import HTTPException
+
+from database.firestore_transaction_retry import FirestoreContentionExhausted
+from database.legal_holds import (
+    DestructiveGateTakeover,
+    DestructiveOperationInProgress,
+    LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
+)
+from utils.multipart import settle_upload_refusal
+from utils.other.account_gate_http import account_gate_busy_http_exception
+from utils.other.firestore_contention import is_contention
+
+logger = logging.getLogger(__name__)
+
+_GATE_ERRORS = (
+    DestructiveGateTakeover,
+    DestructiveOperationInProgress,
+    LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
+)
+
+# Shipped clients retry these on 409 ``account_gate_busy``. Every other route answers 503,
+# which clients treat like the 500 it replaces; several of them read 409 as "stale, give up".
+ROUTES_ANSWERING_409 = frozenset(
+    {
+        ('DELETE', '/v1/conversations/{conversation_id}'),
+        ('DELETE', '/v1/import/limitless/conversations'),
+        ('DELETE', '/v1/users/people/{person_id}'),
+        ('DELETE', '/v3/memories'),
+        ('DELETE', '/v3/memories/batch'),
+        ('DELETE', '/v3/memories/{memory_id}'),
+        ('POST', '/v3/memories/review-queue/{review_id}/resolve'),
+    }
+)
+
+
+def _chain(error: BaseException) -> Iterator[BaseException]:
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def account_busy_response(method: str, path: str, error: BaseException) -> HTTPException:
+    """The answer ``method path`` gives when ``error`` is a held gate or a contended write."""
+
+    if (method, path) in ROUTES_ANSWERING_409:
+        return account_gate_busy_http_exception()
+    if isinstance(error, _GATE_ERRORS):
+        return account_gate_busy_http_exception(status_code=503)
+    return HTTPException(503, detail='Service temporarily unavailable', headers={'Retry-After': '2'})
+
+
+async def _busy(request: Request, error: BaseException) -> Response:
+    path = getattr(request.scope.get('route'), 'path', '')
+    logger.warning('account write busy: %s %s %s', request.method, path, type(error).__name__)
+    response = await http_exception_handler(request, account_busy_response(request.method, path, error))
+    # The upload route wrapper has already exited, so it cannot see this answer.
+    return settle_upload_refusal(request, path, response)
+
+
+async def _contention_or_reraise(request: Request, error: Exception) -> Response:
+    if not is_contention(error):
+        raise error
+    return await _busy(request, error)
+
+
+async def _http_error(request: Request, error: Exception) -> Response:
+    assert isinstance(error, HTTPException)
+    # A route's catch-all turns these into its own 500; the cause still says "retry".
+    if error.status_code == 500:
+        for cause in _chain(error):
+            if isinstance(cause, _GATE_ERRORS) or is_contention(cause):
+                return await _busy(request, cause)
+    return await http_exception_handler(request, error)
+
+
+def register_account_gate_handlers(app: FastAPI) -> None:
+    for error_type in (*_GATE_ERRORS, FirestoreContentionExhausted, Aborted):
+        app.add_exception_handler(error_type, _busy)
+    # The raw SDK reports an exhausted or expired transaction as these.
+    app.add_exception_handler(ValueError, _contention_or_reraise)
+    app.add_exception_handler(InvalidArgument, _contention_or_reraise)
+    app.add_exception_handler(HTTPException, _http_error)
