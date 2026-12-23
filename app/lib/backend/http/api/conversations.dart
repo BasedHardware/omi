@@ -1449,12 +1449,8 @@ SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response
 /// keep the recording itself (`X-Omi-Phone-First`).
 bool isCloudAdmissionRefusedResponse(http.Response response) {
   if (response.statusCode != 429) return false;
-  try {
-    final body = jsonDecode(response.body);
-    return body is Map && body['code'] == 'cloud_admission_refused';
-  } catch (_) {
-    return false;
-  }
+  final refusal = decodeSyncUploadRefusal(response);
+  return refusal is ApiSuccess<SyncUploadRefusalBody> && refusal.data.code == 'cloud_admission_refused';
 }
 
 /// The application reason header classifies a sync 429; a plan refusal names itself in the body.
