@@ -639,6 +639,11 @@ jobs:
             echo "Forward run has no deployment receipt and no authenticated canary deployment receipt." >&2
             exit 1
           fi
+          ARTIFACT_ARGS=(--rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
+            --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json")
+          if [[ -n "$RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-receipt "$RECEIPT"); fi
+          if [[ -n "$CANARY_RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-canary-receipt "$CANARY_RECEIPT"); fi
+          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-forward-artifact "${ARTIFACT_ARGS[@]}"
           if [[ -n "$RECEIPT" ]]; then
             REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
             DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"

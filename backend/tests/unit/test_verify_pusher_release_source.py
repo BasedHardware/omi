@@ -719,6 +719,7 @@ def test_51209122376_missing_final_receipt_requires_matching_canary_and_saved_ge
         == []
     )
     bad_canaries = [
+        {**canary, "environment": "development"},
         {**canary, "run_id": 999},
         {**canary, "source_sha": "f" * 40},
         {**canary, "image": {**canary["image"], "repository": "gcr.io/other/pusher"}},
@@ -764,3 +765,45 @@ def test_stale_restore_generation_at_or_below_forward_is_refused(tmp_path):
         f.packet, equal_prior, {"spec": {}}, forward_cm, forward_generation=12, forward_config_sha256=forward_sha
     )
     assert any("strictly greater" in e for e in errors)
+
+
+def test_forward_artifact_precheck_refuses_run_jobs_and_artifact_mismatches(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet)
+    assert f.verifier.verify_forward_artifact(f.packet, run, jobs, receipt, None) == []
+    assert f.verifier.verify_forward_artifact(f.packet, run, jobs, None, canary) == []
+    bad_canary_dev = {**canary, "environment": "development"}
+    assert any(
+        "development-only" in e for e in f.verifier.verify_forward_artifact(f.packet, run, jobs, None, bad_canary_dev)
+    )
+    assert any(
+        "workflow run id" in e
+        for e in f.verifier.verify_forward_artifact(f.packet, {**run, "id": 1}, jobs, receipt, None)
+    )
+    bad_jobs = {
+        "jobs": [
+            {
+                "name": "deploy",
+                "steps": [
+                    {
+                        "name": s["name"],
+                        "conclusion": (
+                            "failure" if s["name"] == "Deploy Pusher to GKE cluster using Helm" else s["conclusion"]
+                        ),
+                    }
+                    for s in jobs["jobs"][0]["steps"]
+                ],
+            }
+        ]
+    }
+    assert any("Deploy Pusher" in e for e in f.verifier.verify_forward_artifact(f.packet, run, bad_jobs, receipt, None))
+    assert any(
+        "source does not match" in e
+        for e in f.verifier.verify_forward_artifact(f.packet, run, jobs, {**receipt, "source_sha": "f" * 40}, None)
+    )
+    assert any(
+        "digest does not match" in e
+        for e in f.verifier.verify_forward_artifact(
+            f.packet, run, jobs, {**receipt, "image": {**receipt["image"], "digest": "sha256:" + "9" * 64}}, None
+        )
+    )

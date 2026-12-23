@@ -1035,26 +1035,9 @@ def _steps_by_name(jobs_json: Any) -> dict[str, str]:
     }
 
 
-def verify_forward_receipt(
-    packet: Any,
-    run_json: Any,
-    jobs_json: Any,
-    receipt: Any,
-    live_receipt: Any,
-    deployment: Any,
-    service: Any,
-    *,
-    expected_config_sha256: str | None = None,
-    forward_config_sha256: str | None = None,
-    forward_template_sha256: str | None = None,
-    forward_generation: int | None = None,
-    canary_receipt: Any = None,
-    after_config_changes: bool = False,
-) -> list[str]:
-    """Bind rollback to independently verified forward transition evidence and the re-recorded live state."""
+def verify_forward_artifact(packet: Any, run_json: Any, jobs_json: Any, receipt: Any, canary_receipt: Any) -> list[str]:
+    """Match forward workflow run/jobs and the selected production artifact to the packet before any execution."""
     errors: list[str] = []
-    if after_config_changes and not expected_config_sha256:
-        errors.append("after-config check requires the exact expected config sha256")
     try:
         for key, expected in (
             ("path", PUSHER_WORKFLOW_PATH),
@@ -1078,9 +1061,6 @@ def verify_forward_receipt(
         if receipt is None:
             if steps.get("Upload protected production Pusher canary evidence") != "success":
                 errors.append("forward run has neither deployment receipt nor canary evidence upload")
-        elif steps.get("Upload exact live production Pusher deployment receipt") != "success":
-            errors.append("forward deployment receipt upload did not succeed")
-        if receipt is None:
             canary_image = (
                 canary_receipt.get("image")
                 if isinstance(canary_receipt, dict) and isinstance(canary_receipt.get("image"), dict)
@@ -1089,15 +1069,65 @@ def verify_forward_receipt(
             if not (
                 isinstance(canary_receipt, dict)
                 and canary_receipt.get("schema_version") == 1
-                and canary_receipt.get("environment") in {"prod", "development"}
+                and canary_receipt.get("environment") == "prod"
                 and canary_receipt.get("run_id") == packet["forward_run_id"]
                 and canary_receipt.get("source_sha") == packet["forward_source_sha"]
                 and canary_image.get("repository") == packet["forward_repository"]
                 and canary_image.get("digest") == packet["forward_digest"]
             ):
                 errors.append(
-                    "forward canary deployment receipt is missing or does not match run, source, repository and digest"
+                    "forward canary deployment receipt is missing, development-only, or does not match run, source, repository and digest"
                 )
+        else:
+            if steps.get("Upload exact live production Pusher deployment receipt") != "success":
+                errors.append("forward deployment receipt upload did not succeed")
+            if receipt.get("schema_version") != 1 or receipt.get("environment") != "prod":
+                errors.append("forward deployment receipt has an unexpected schema or environment")
+            if receipt.get("run_id") != packet["forward_run_id"]:
+                errors.append("forward deployment receipt run_id does not match the rollback packet")
+            if receipt.get("source_sha") != packet["forward_source_sha"]:
+                errors.append("forward deployment receipt source does not match the rollback packet")
+            image = receipt.get("image") if isinstance(receipt.get("image"), dict) else {}
+            if image.get("repository") != packet["forward_repository"]:
+                errors.append("forward deployment receipt repository does not match the rollback packet")
+            if image.get("digest") != packet["forward_digest"]:
+                errors.append("forward deployment receipt digest does not match the rollback packet")
+            live_identity = receipt.get("live_identity") if isinstance(receipt.get("live_identity"), dict) else {}
+            if live_identity.get("deployment_uid") != packet["forward_deployment_uid"]:
+                errors.append("forward deployment receipt UID does not match the rollback packet")
+            if receipt.get("live_pod_template_sha256") != receipt.get("expected_pod_template_sha256"):
+                errors.append("forward deployment receipt template mismatch")
+            if not DIGEST_RE.fullmatch(str(receipt.get("live_pod_template_sha256") or "")):
+                errors.append("forward deployment receipt lacks a template sha256")
+            if not DIGEST_RE.fullmatch(str(receipt.get("config_sha256") or "")):
+                errors.append("forward deployment receipt lacks a ConfigMap sha256")
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        errors.append(f"could not verify forward artifact evidence: {exc}")
+    return errors
+
+
+def verify_forward_receipt(
+    packet: Any,
+    run_json: Any,
+    jobs_json: Any,
+    receipt: Any,
+    live_receipt: Any,
+    deployment: Any,
+    service: Any,
+    *,
+    expected_config_sha256: str | None = None,
+    forward_config_sha256: str | None = None,
+    forward_template_sha256: str | None = None,
+    forward_generation: int | None = None,
+    canary_receipt: Any = None,
+    after_config_changes: bool = False,
+) -> list[str]:
+    """Bind rollback to independently verified forward transition evidence and the re-recorded live state."""
+    errors: list[str] = []
+    if after_config_changes and not expected_config_sha256:
+        errors.append("after-config check requires the exact expected config sha256")
+    errors.extend(verify_forward_artifact(packet, run_json, jobs_json, receipt, canary_receipt))
+    try:
         reference = receipt if isinstance(receipt, dict) else live_receipt
         forward_config = (
             receipt.get("config_sha256")
@@ -1252,6 +1282,32 @@ def _verify_rollback_restored_main(arguments: list[str]) -> int:
     return 0
 
 
+def _verify_forward_artifact_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rollback-packet", type=Path, required=True)
+    parser.add_argument("--forward-run-json", type=Path, required=True)
+    parser.add_argument("--forward-jobs-json", type=Path, required=True)
+    parser.add_argument("--forward-receipt", type=Path)
+    parser.add_argument("--forward-canary-receipt", type=Path)
+    args = parser.parse_args(arguments)
+    try:
+        errors = verify_forward_artifact(
+            load_json(args.rollback_packet),
+            load_json(args.forward_run_json),
+            load_json(args.forward_jobs_json),
+            load_json(args.forward_receipt) if args.forward_receipt else None,
+            load_json(args.forward_canary_receipt) if args.forward_canary_receipt else None,
+        )
+    except (OSError, EvidenceError) as exc:
+        errors = [str(exc)]
+    if errors:
+        for failure in errors:
+            print(f"FAIL: {failure}")
+        return 1
+    print("OK: forward workflow run, jobs and production artifact match the rollback packet before execution.")
+    return 0
+
+
 def _verify_rollback_evidence_main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rollback-packet", type=Path, required=True)
@@ -1383,6 +1439,8 @@ def main() -> int:
         return _verify_rollback_live_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-rollback-evidence"]:
         return _verify_rollback_evidence_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--verify-forward-artifact"]:
+        return _verify_forward_artifact_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-rollback-restored"]:
         return _verify_rollback_restored_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)

@@ -731,6 +731,10 @@ def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_config
     restored = MANUAL.index("Verify restored Pusher template, explicit env policy and unchanged shared ConfigMap")
     assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[apply_config - 300 : apply_config + 300]
     assert MANUAL.index("Remove isolated production Pusher canary") < helm_check < helm < restored
+    artifact_check = MANUAL.index("--verify-forward-artifact")
+    worktree = MANUAL.index('git worktree add --detach "$RUNNER_TEMP/forward-src"')
+    record_live = MANUAL.index('forward-src/backend/scripts/pusher_release_receipt.py')
+    assert artifact_check < worktree < record_live
     for token in (
         "forward-config-sha",
         "forward-template-sha",
@@ -740,6 +744,7 @@ def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_config
         "pusher-prod-canary-evidence",
         "--forward-canary-receipt",
         "--forward-generation",
+        "--verify-forward-artifact",
         "Forward deployment receipt upload succeeded but artifact download failed",
         "Forward receipt upload was skipped and pusher-prod-canary-evidence is missing",
         "service.trafficDistribution=",
