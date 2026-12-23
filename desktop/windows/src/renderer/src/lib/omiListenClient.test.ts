@@ -216,6 +216,8 @@ describe('startOmiListen reconnect buffer', () => {
     h.longBuffer = enabled
     const handle = await startOmiListen('mic', callbacks())
     expect(bridge.listenStart.mock.calls[0][0].longReconnectBuffer).toBe(enabled)
+    h.longBuffer = !enabled // a later refresh does not change an open session
+    expect(handle.longReconnectBuffer).toBe(enabled)
     handle.stop()
   })
 

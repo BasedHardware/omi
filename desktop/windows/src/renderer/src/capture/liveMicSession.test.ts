@@ -30,16 +30,13 @@ vi.mock('../lib/transcriptionClient', async (importOriginal) => {
         clientConversationId?: string
       ) => {
         calls.push({ source, cb, mode, clientConversationId })
-        return { stop, finalize: finalizeHandle, reconnect }
+        return { stop, finalize: finalizeHandle, reconnect, longReconnectBuffer: flag.longBuffer }
       }
     )
   }
 })
 
 const flag = vi.hoisted(() => ({ longBuffer: true }))
-vi.mock('../lib/longReconnectBuffer', () => ({
-  longReconnectBufferEnabled: () => flag.longBuffer
-}))
 
 vi.mock('../lib/liveConversation', () => ({
   isConversationBoundary: () => false,
@@ -333,6 +330,38 @@ describe('startLiveMicSession in-place reconnect', () => {
     expect(stop).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1000)
     expect(stop).toHaveBeenCalledOnce()
+    ctrl.stop()
+  })
+
+  it('a switch change during an outage does not end a session that is holding audio', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    speak()
+    latest().cb.onError(closed())
+    flag.longBuffer = false // the account setting refreshed; this session opened with it on
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(stop).not.toHaveBeenCalled()
+    ctrl.stop()
+  })
+
+  it('starts a fresh conversation on the next silence after reconnects are exhausted', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    speak()
+    latest().cb.onError(closed())
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS; i++) {
+      await vi.advanceTimersByTimeAsync(32_000)
+      latest().cb.onError(closed())
+    }
+    expect(getLiveMicSessionHealth()).toBe('failed')
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(calls).toHaveLength(2)
+    expect(calls[1].clientConversationId).not.toBe(calls[0].clientConversationId)
+    latest().cb.onBackend('omi')
+    expect(getLiveMicSessionHealth()).toBe('ready')
     ctrl.stop()
   })
 

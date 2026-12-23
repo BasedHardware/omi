@@ -36,6 +36,8 @@ export type OmiListenHandle = {
    * process and flushed on open. A later 'connected' calls `onConnected` again. A
    * failed reopen arrives as `onError(_, true)`. */
   reconnect: () => Promise<void>
+  /** The long-reconnect-buffer setting this session opened with; it never changes. */
+  longReconnectBuffer: boolean
 }
 
 /** `Error.name` of a backend socket failure (a transport error, or a reconnect that
@@ -189,6 +191,7 @@ export async function startOmiListen(
   window.omi.captureCommand({ type: 'audio-start', sessionId, source })
 
   return {
+    longReconnectBuffer,
     stop: (): void => {
       stopped = true
       unsubMsg()
