@@ -1100,6 +1100,9 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
+    # The edge's one allowance decision, set below once the upload is admitted; Go admission obeys it.
+    claim_allowance = None
+    claim_period = datetime.now(timezone.utc).strftime('%Y-%m')  # before any allowance read
     if cloud_admission_enabled():
         should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
@@ -1121,6 +1124,7 @@ async def sync_local_files_v2(
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
                 },
             )
+        claim_allowance = allowance
     else:
         # A lookup failure must not durably lock: unlike gating the live listen socket, nothing
         # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
@@ -1144,6 +1148,7 @@ async def sync_local_files_v2(
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
             )
+        claim_allowance = allowance
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
     # historical upload is refused retryably before any audio is consumed, so the
@@ -1382,8 +1387,11 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
+        owner = record_snapshot.get('record_lane_owner')
+        # A repair replays its original Python job through ordinary intake, so it waits for the handback.
+        record_owner = owner if repair_identity is None else None
         try:
-            routing_pin = await go_session_intake.admission_pin(uid)
+            routing_pin = await go_session_intake.admission_pin(uid, record_owner=record_owner)
         except go_session_intake.GoAdmissionUnavailable as error:
             return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
@@ -1517,14 +1525,26 @@ async def sync_local_files_v2(
                 else None
             ),
         )
-        owner = record_snapshot.get('record_lane_owner')
+        if owner and routing_pin.engine == 'python':
+            # A Record upload skips the Python owner fence: route a Go-custody owner by the same decision.
+            try:
+                recorded = await go_session_intake.record_upload_pin(uid, record_owner=record_owner)
+            except go_session_intake.GoAdmissionUnavailable as error:
+                return go_session_intake.pin_unavailable_response(error)
+            if recorded.engine != 'python':
+                routing_pin, session_pin = recorded, recorded if recorded.admits_go else None
         # Repair was bound to an original Python job before archive. Recheck it in intake.
-        wal_route = bool(session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy))
+        wal_route = bool(
+            session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy, established=True)
+        )
         if (
             session_pin
             and owner
             and not wal_route
-            and (repair_identity is not None or not go_session_intake.external_record_enabled(uid, batch_policy))
+            and (
+                repair_identity is not None
+                or not go_session_intake.external_record_enabled(uid, batch_policy, established=True)
+            )
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if repair_identity is not None or (session_pin and not owner) or (wal_route and owner == 'batch_sync_v1'):
@@ -1591,7 +1611,7 @@ async def sync_local_files_v2(
                 rollover_s1=rollover_s1,
                 rollover_unsigned=unsigned if rollover_s1 else None,
                 evidence=intake_evidence,
-                **({'replay_pin': session_pin} if session_pin else {}),
+                **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
             )
             if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
                 upload_response_attribution.mark_capture_skip(
@@ -1601,7 +1621,7 @@ async def sync_local_files_v2(
                     bound=has_server_capture_proof,
                     parsed=bool(capture_claims),
                 )
-            if session_pin and not isinstance(record_response, JSONResponse):
+            if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
                 return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
@@ -1692,6 +1712,7 @@ async def sync_local_files_v2(
                 client_device_id=client_device_context.client_device_id,
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
+                allowance_claim=partial(go_session_intake.allowance_claim, claim_allowance, claim_period),
                 intake_context={
                     **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),

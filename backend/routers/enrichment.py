@@ -2,7 +2,8 @@
 
 A Cloud Tasks wake for one ``sync_reprocess_outbox`` row. The row is the state: the task carries only
 ``{"kind", "key", "task_token"}``, the same payload the legacy ``/v2/sync-jobs/run`` binding delivers, so
-rows bound to either handler drain (contract (b) invariant 7). Responses follow contract (d) only:
+rows bound to either handler drain (contract (b) invariant 7). ``v3_wake`` is the exception: it names a v3
+recording Go Batch published to, whose stored ``v3_pending`` is the state. Responses follow contract (d) only:
 200 for consumed deliveries, 409 ``retry`` for expected retries, 400 for a malformed task, and 500 only for
 an unexpected exception.
 """
@@ -145,6 +146,8 @@ async def _run_enrichment(request, observation):
         payload = await request.json()
     except ValueError:
         payload = None
+    if isinstance(payload, dict) and payload.get('kind') == 'v3_wake':
+        return await _wake_v3(payload)
     task = _task(payload)
     if payload is None or task is None:
         return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
@@ -161,6 +164,30 @@ async def _run_enrichment(request, observation):
         if reason is None:
             raise
         return retry_response(reason)
+
+
+async def _wake_v3(payload: dict) -> JSONResponse:
+    """Go Batch published to a v3 recording: wake its builder, as Python's projection does after a commit.
+
+    The recording is already stored ``v3_pending``, so a wake that fails here waits for the v3 sweep.
+    """
+    from utils.batch_pipeline import go_usage
+    from utils.conversations.v3 import triggers
+
+    uid, conversation_id = payload.get('uid'), payload.get('conversation_id')
+    if (
+        not isinstance(uid, str)
+        or not isinstance(conversation_id, str)
+        or not all(re.fullmatch('[^/]{1,128}', value) for value in (uid, conversation_id))
+    ):
+        return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
+    if not reprocess.owns_runtime():
+        return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})
+    recording = {'id': conversation_id, 'recording': True}
+    await run_blocking(db_executor, triggers.committed_sync_assignment, uid, recording)
+    # A v3 upload gets no summary delivery, where every other Go upload settles its owner's usage.
+    await run_blocking(postprocess_executor, go_usage.publish_quietly, uid)
+    return JSONResponse(status_code=200, content={'status': 'woken'})
 
 
 async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budget: float) -> JSONResponse:

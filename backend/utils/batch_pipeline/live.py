@@ -57,6 +57,7 @@ from config.record_drain import (
     deterministic_record_admission_refusal,
     failure_backs_off,
     failure_retry_delay,
+    inventory_limit_retry_delay,
     record_drain_barrier_backoff_enabled,
     record_drain_failure_backoff_enabled,
     record_tail_refusal_reuse_enabled,
@@ -835,7 +836,7 @@ async def _manual_finish_admitted(
             pass
 
 
-async def _native_record_cohort_contains(uid: str) -> bool:
+async def _native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> bool:
     # A cold or expired synchronous check on the event loop schedules the read
     # and immediately denies. Join that bounded refresh, then check the grant.
     if (
@@ -844,7 +845,7 @@ async def _native_record_cohort_contains(uid: str) -> bool:
         and external_native_record_candidate(uid)
     ):
         await warm_ramp()
-    return go_native_record.native_record_cohort_contains(uid)
+    return go_native_record.native_record_cohort_contains(uid, go_owns=go_owns)
 
 
 async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, python_admission=True):
@@ -900,7 +901,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     if not python_admission:
         if current.get('record_audio_partial'):
             raise ValueError(PYTHON_SERVING_OFF)
-        if not await _native_record_cohort_contains(uid):
+        if not await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
             go_native_record.observe_caller_skip()
             raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
@@ -1004,7 +1005,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     except ValueError as error:
         _tail_tagged(error, tail_fingerprint)
         raise
-    if handback is None and await _native_record_cohort_contains(uid):
+    if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -1264,7 +1265,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = not_ready = False
+        failed = barrier_open = not_ready = inventory_limit = False
         barrier_error = None
         lookup = pending.get(go_native_record.MARKER) == {'lookup': True}
         if lookup:
@@ -1301,12 +1302,13 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             # Both strict inventories use a count limit and no wall-clock
             # deadline. Repeating an oversized scan every minute re-lists
             # both chunk buckets and can fetch thousands of manifests.
-            not_ready = failure_backs_off(error) or (
+            inventory_limit = (
                 _admission_stage.get() in ('discovery', 'partial')
                 and type(error) is TimeoutError
                 and _attempt_reason(error) == 'inventory_limit'
                 and default_on('RECORD_DRAIN_INVENTORY_BACKOFF')
             )
+            not_ready = failure_backs_off(error) or inventory_limit
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
@@ -1393,10 +1395,14 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # A not-ready or deterministic refusal re-lists the conversation and
                 # re-downloads each pack's custody manifest on every attempt: at a
                 # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
-                # SCA-6215). Young rows keep the fast retry, the delay is capped at
-                # 15 min, transient failures stay at 60 s, and a seal wake still
-                # pulls a row forward.
-                delay = failure_retry_delay(age)
+                # SCA-6215). Young rows keep the fast retry and the delay is capped
+                # at 15 min, except an inventory-limit refusal, which retries daily
+                # after the first hour (a fixed object count cannot clear). Transient
+                # failures stay at 60 s, and a seal wake still pulls a row forward.
+                # A row already deferred stays up to 24 h out after a kill switch or
+                # rollback unless its available_at is reset. See
+                # docs/listen_pusher_pipeline/changes/2026-12-22-inventory-limit-daily-retry.md.
+                delay = inventory_limit_retry_delay(age) if inventory_limit else failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
             current = latest.get('available_at', 0)

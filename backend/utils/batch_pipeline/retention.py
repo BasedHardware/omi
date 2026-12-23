@@ -1428,18 +1428,35 @@ def batch_artifact_register(
         return ProtectionContext(protection['user'].get('data_protection_level', 'enhanced'), item.privacy_generation)
 
 
-def purge_batch_storage_owner(uid: str, namespace: str, *, wal_originals: bool = False) -> None:
-    """Sweep deterministic owner prefixes; privacy callers include WAL orphans."""
+def purge_batch_storage_owner(
+    uid: str, namespace: str, *, wal_originals: bool = False, go_staging: bool = False
+) -> None:
+    """Sweep deterministic owner prefixes; privacy callers include WAL orphans.
+
+    ``go_staging`` adds workerd's audio staging. Only an account wipe passes it: erasing the owner's Go
+    queue drops the rows that name those objects.
+    """
     if wal_originals:
         purge_record_wal_owner(uid)
+    _sweep_owner_prefix(uid, namespace, 'owners')
+    if go_staging:
+        purge_go_staging_owner(uid, namespace)
+
+
+def purge_go_staging_owner(uid: str, namespace: str, *, storage_client: Any = None) -> None:
+    """Sweep only workerd's audio staging; artifacts under ``owners/`` stay with their receipts."""
+    _sweep_owner_prefix(uid, namespace, 'session-staging/owners', storage_client)
+
+
+def _sweep_owner_prefix(uid: str, namespace: str, root: str, storage_client: Any = None) -> None:
     bucket_name = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     if not bucket_name:
         return  # No artifact store can be constructed without an explicit bucket.
     from utils.other.local_storage import create_storage_client
 
-    client: Any = create_storage_client()
+    client: Any = storage_client if storage_client is not None else create_storage_client()
     bucket = client.bucket(bucket_name)
-    prefix = f'batch-pipeline/{namespace}/owners/{privacy_owner_key(uid)}/'
+    prefix = f'batch-pipeline/{namespace}/{root}/{privacy_owner_key(uid)}/'
     for blob in bucket.list_blobs(prefix=prefix, versions=True):
         try:
             blob.delete(if_generation_match=int(blob.generation))

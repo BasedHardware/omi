@@ -19,6 +19,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
@@ -148,7 +149,7 @@ func (f *handoverFixture) vendor(route session.Route, vendor *countingVendor) bo
 	if len(leases) == 0 {
 		return false
 	}
-	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
+	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
 		f.t.Fatal(err)
 	}
 	return true
@@ -341,7 +342,7 @@ func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
 	}
 }
 
-// A free Modulate refusal goes on to Soniox; one that may have been billed never does.
+// A failed Modulate send goes on to Soniox once. The owner is metered once, for the completed chunk.
 func TestHandoverModulateRefusal(t *testing.T) {
 	for name, paid := range map[string]bool{"unbilled": false, "maybe billed": true} {
 		t.Run(name, func(t *testing.T) {
@@ -357,19 +358,15 @@ func TestHandoverModulateRefusal(t *testing.T) {
 				// A real client with an unusable input refuses before any send.
 				refusal = &speech.Modulate{}
 			}
-			if err := f.gpu.executeVendor(t.Context(), t.Context(), leases[0], refusal); err == nil {
+			if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), leases[0], refusal); err == nil {
 				t.Fatal("refusal hidden")
-			}
-			if paid {
-				f.want(session.Failed, session.Modulate)
-				return
 			}
 			f.want(session.Pending, session.Soniox)
 			f.vendor(session.Soniox, &countingVendor{words: heardWords()})
 			f.want(session.Complete, session.Soniox)
-			var calls int
-			if err := f.pool.QueryRow(t.Context(), "SELECT paid_calls FROM owner_usage").Scan(&calls); err != nil || calls != 1 {
-				t.Fatalf("paid calls = %d, %v", calls, err)
+			calls, want := 0, 1
+			if err := f.pool.QueryRow(t.Context(), "SELECT paid_calls FROM owner_usage").Scan(&calls); err != nil || calls != want {
+				t.Fatalf("paid calls = %d, want %d: %v", calls, want, err)
 			}
 		})
 	}
@@ -393,7 +390,7 @@ func TestHandoverSendsOncePerVendorAcrossRestartsAndExpiry(t *testing.T) {
 	f.exec("UPDATE session_chunks SET lease_until=now()")
 	f.vendor(session.Modulate, vendor)
 	f.want(session.Pending, session.Soniox)
-	// A worker that dies after its grant may have sent: never send again.
+	// Soniox is the second send. A worker lost after its grant may have sent: never send again.
 	leases, err := f.gpu.claimVendor(t.Context(), session.Soniox)
 	if err != nil || len(leases) != 1 {
 		t.Fatalf("claim: %v %v", leases, err)
@@ -406,7 +403,7 @@ func TestHandoverSendsOncePerVendorAcrossRestartsAndExpiry(t *testing.T) {
 		return err
 	})
 	f.exec("UPDATE session_chunks SET lease_until=now()")
-	if err := f.gpu.store.ExpireAuthorized(t.Context()); err != nil {
+	if err := f.gpu.store.ExpireAuthorized(t.Context(), sessionstore.DefaultMaxAttempts); err != nil {
 		t.Fatal(err)
 	}
 	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
