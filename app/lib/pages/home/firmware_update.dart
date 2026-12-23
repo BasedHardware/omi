@@ -138,7 +138,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       final result = await checkFirmwareUpdate(currentFirmware: widget.device!.firmwareRevision);
       // An answer with no usable release (empty, draft, unparsable) is as inconclusive as no answer.
       if (result.status == FirmwareUpdateCheck.releaseUnavailable) return _failCheck();
-      // This pendant already took this release and kept its firmware: it is on the newest it supports.
+      // Show the newest-supported state for a device lock or a held release.
       final held = result.status == FirmwareUpdateCheck.updateAvailable &&
           await FirmwareUpdateHold.heldFor(device, result.version);
       if (mounted) {

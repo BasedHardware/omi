@@ -17,7 +17,39 @@ void main() {
     expect(holds.isHeld(deviceId: 'pendant-b', version: '3.0.25'), isFalse, reason: 'another pendant is not held');
   });
 
-  test('a 3.0.21 pendant with a hold is still offered later releases', () async {
+  test('one clean rejection locks only that pendant across releases and reloads', () async {
+    final holds = await FirmwareUpdateHold.load();
+    final pendant = BtDevice(id: 'pendant-a', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21');
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.26'), isFalse);
+    await holds.recordRejection(
+      deviceId: pendant.id,
+      version: '3.0.26',
+      fromVersion: '3.0.21',
+      observedVersion: '3.0.21',
+    );
+
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.26'), isTrue);
+    await holds.clear(pendant.id);
+    for (var i = 0; i <= FirmwareUpdateHold.maxEntries; i++) {
+      await holds.hold(deviceId: 'other-$i', version: '3.0.26');
+    }
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.27'), isTrue);
+    expect(holds.isHeld(deviceId: 'pendant-b', version: '3.0.27'), isFalse);
+  });
+
+  test('an unknown starting revision cannot establish a device lock', () async {
+    final holds = await FirmwareUpdateHold.load();
+    await holds.recordRejection(
+      deviceId: 'pendant-a',
+      version: '3.0.26',
+      fromVersion: 'unknown',
+      observedVersion: '3.0.21',
+    );
+    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.26'), isTrue);
+    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.27'), isFalse);
+  });
+
+  test('a legacy release hold on 3.0.21 does not establish a device lock', () async {
     final holds = await FirmwareUpdateHold.load();
     await holds.hold(deviceId: 'pendant-a', version: '3.0.26');
     final pendant = BtDevice(id: 'pendant-a', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21');
