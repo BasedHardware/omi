@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 LEGAL_HOLDS_COLLECTION = "legal_holds"
 LEGAL_HOLD_DELETION_GATES_COLLECTION = "legal_hold_deletion_gates"
+# Go workers hold this gate for a few seconds while they erase session data. Only hold placement
+# reads it, so it never blocks a user's writes (backend-go docstore/erase_gate.go).
+GO_SESSION_ERASE_GATES_COLLECTION = "go_session_erase_gates"
+_ERASE_GATE_MAX_SECONDS = 60
 LEGAL_HOLD_SCHEMA_VERSION = "legal_hold.v1"
 LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION = "legal_hold_deletion_gate.v1"
 _AUTHORIZED_ISSUERS = frozenset({"admin", "legal_hold_service"})
@@ -186,6 +190,18 @@ def _gate_blocks(gate: dict[str, Any] | None, now: datetime, *, kind: str | None
     return age_seconds < GATE_STALE_AFTER_SECONDS
 
 
+def _erase_gate_live(snapshot: Any, now: datetime) -> bool:
+    """A live gate only. An expired, malformed or far-future one must never block a hold for good."""
+
+    if not snapshot.exists:
+        return False
+    gate = snapshot.to_dict() or {}
+    expires_at = gate.get("expires_at")
+    if gate.get("state") != "running" or not isinstance(expires_at, datetime) or expires_at.utcoffset() is None:
+        return False
+    return 0 < (expires_at - now).total_seconds() <= _ERASE_GATE_MAX_SECONDS
+
+
 def _gate_owned_by_this_context(gate: dict[str, Any] | None, uid: str) -> bool:
     """The running gate is the one this request acquired: its own cleanup is not a rival writer."""
 
@@ -258,6 +274,10 @@ def _place_legal_hold_transaction(
     account = _snapshot_payload(account_ref.get(transaction=transaction), label="account deletion authority")
     if active and (_gate_blocks(gate, now) or (account is not None and account.get("wipe_status") == "running")):
         raise DestructiveOperationInProgress("legal hold cannot overtake deletion already in progress")
+    if active:
+        erase_ref = _document(client, f"{GO_SESSION_ERASE_GATES_COLLECTION}/{uid}")
+        if _erase_gate_live(erase_ref.get(transaction=transaction), now):
+            raise DestructiveOperationInProgress("session cleanup is running for this account; try again in a minute")
     payload: dict[str, Any] = {
         "schema_version": LEGAL_HOLD_SCHEMA_VERSION,
         "issuer": issuer,

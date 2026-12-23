@@ -8,7 +8,6 @@ from typing import Literal
 from config.go_batch import (
     byok_sync_route_contains,
     external_batch_rollback_active,
-    record_wal_route_enabled,
     session_cohort_contains,
     session_log_configured,
     step0_session_cohort_contains,
@@ -170,13 +169,13 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
                 return pin
         if pin.engine != 'python' or pin.epoch >= 2**63 - 1:
             raise GoCohortRefused('owner cannot start Go handoff from this pin', cause=RefusalCause.PIN_STATE)
-        if record_wal_route_enabled():
-            # A sealed group still needs its original Python intake and fanout. Serialize
-            # with enqueue's quota write and owner read before advancing the epoch.
-            quota = client.collection(f'{store.namespace}_coalesce_quota').document('global')
-            held = quota.get(transaction=tx).to_dict() or {}
-            if held.get('owners', {}).get(privacy_owner_key(uid)):
-                raise GoCohortRefused('coalescing receipts still draining', cause=RefusalCause.COALESCING_RECEIPT)
+        # Unconditional, independent of the Record WAL route flag:
+        # A sealed group still needs its original Python intake and fanout. Serialize
+        # with enqueue's quota write and owner read before advancing the epoch.
+        quota = client.collection(f'{store.namespace}_coalesce_quota').document('global')
+        held = quota.get(transaction=tx).to_dict() or {}
+        if held.get('owners', {}).get(privacy_owner_key(uid)):
+            raise GoCohortRefused('coalescing receipts still draining', cause=RefusalCause.COALESCING_RECEIPT)
         snapshots: dict = {}
         assert_batch_write_allowed(client, tx, uid, snapshots=snapshots)
         user = snapshots.get('user')
@@ -210,7 +209,8 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
 
 def park_external_go_owner(store, uid: str, *, operator_check=None) -> EnginePin:
     """Fence Python admission before workerd seals the former Go epoch."""
-    if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
+    # Only an operator check (a signed, locked request) may park, at any percent; serving never does.
+    if step0_session_cohort_contains(uid) or (operator_check is None and not external_batch_rollback_active()):
         raise GoCohortRefused('external Go Batch rollback was not observed')
     return _transition_handback(store, uid, sealed_epoch=None, operator_check=operator_check)
 

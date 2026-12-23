@@ -39,7 +39,7 @@ func TestEveryPurgeErasesACompletedChunksAudio(t *testing.T) {
 				return nil
 			}
 			for range 4 {
-				if _, err := s.Purge(ctx, remove, nil); err != nil {
+				if _, err := s.Purge(ctx, noHold(remove)); err != nil {
 					t.Fatal(err)
 				}
 			}

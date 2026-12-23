@@ -402,8 +402,11 @@ read-only status login alone is insufficient.
 `GO_BATCH_SESSION_UID_ALLOWLIST` with exactly one protected owner, and both
 `BATCH_PIPELINE_ENABLED` and `BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED` set to
 `true` to admit external uploads. A missing ramp, a closed account or an
-unsupported upload never transfers custody. One retry at explicit zero can
-start handback. Further retries drain one sealed page each.
+unsupported upload never transfers custody. The percentage decides only a first
+move; an owner already in Go custody stays on Go, and no ramp change starts a
+handback. `rollout_cohorts/go-batch-intake` (`open: true`, exact production
+document) must be present; absent or malformed means 503 and the device keeps
+its audio. A parked `to_python` owner still drains one sealed page per retry.
 
 Add `POST /v1/sync-local-files` for the retired 410 and
 `PUT /v2/sync-local-files` for the metadata-only probe. A 204 asks the
