@@ -131,6 +131,7 @@ from database.conversations_v3_source_fence import (
 )
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
+from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
@@ -606,10 +607,11 @@ def record_blocked(
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    revisions = {} if reason == 'v3_derived_budget' else None
+    extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
+    revisions = {} if reason == 'v3_derived_budget' or extend else None
     if due:
         verdict, pended, peers = _head_check(
-            client, uid, head, strict=reason == 'document_too_large', revisions=revisions
+            client, uid, head, strict=reason == 'document_too_large', revisions=revisions, extend=extend
         )
     else:
         verdict, pended, peers = None, None, ()
@@ -803,27 +805,11 @@ def _budget_group_current(client, uid, tx, revisions):
     } == revisions
 
 
-def _stable_budget_member(row, revision, cutoff):
-    """A new or changing source has not waited out the backoff ladder."""
-    return (
-        policy.builder_eligible(row)
-        and row.get('v3_pending') is True
-        and row.get('status') == 'completed'
-        and isinstance(row.get('finished_at'), datetime)
-        and row['finished_at'] >= row['started_at']
-        and isinstance(row.get('v3_pending_since'), datetime)
-        and isinstance(revision, datetime)
-        and row['v3_pending_since'] <= revision <= cutoff
-        and not policy.awaiting_batch_transcript(row)
-        and (not row.get(policy.SETTLE_UNTIL_FIELD) or row[policy.SETTLE_UNTIL_FIELD] <= cutoff)
-    )
-
-
-def _head_check(client, uid, head, *, strict=False, revisions=None):
+def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
-    Deleted targets take completed overlaps. For a derived budget fill revisions only for a complete,
-    stable group contained in the head's time. The loader still fences every held id.
+    Deleted targets take completed overlaps. Budget groups require a complete, stable set of pending
+    peers. By default each fits inside the head. The loader still fences every held id.
     """
     pended = None
     try:
@@ -836,17 +822,23 @@ def _head_check(client, uid, head, *, strict=False, revisions=None):
         span = _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
-        window = _pending_started_between(
-            coll, span[0] - HEAD_PEERS_REACH, span[1] + SET_ASIDE_SLACK, HEAD_PEERS_LIMIT + 2
-        )
+        right = span[1] + SET_ASIDE_SLACK + (HEAD_PEERS_REACH if extend else timedelta())
+        window = _pending_started_between(coll, span[0] - HEAD_PEERS_REACH, right, HEAD_PEERS_LIMIT + 2)
         peers = list(window.stream())
         overlaps = []
-        truncated = len(peers) > HEAD_PEERS_LIMIT + 1
+        truncated = not extend and len(peers) > HEAD_PEERS_LIMIT + 1
         cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
-        complete = revisions is not None and _stable_budget_member(
+        complete = revisions is not None and stable_budget_member(
             source, getattr(snapshot, 'update_time', None), cutoff
         )
-        for doc in peers:
+        for index, doc in enumerate(peers):
+            if extend:
+                # Ascending starts let us close the union at the first gap. Even a full page
+                # proves that gap if its final (overflow) document starts beyond it.
+                if (doc.to_dict() or {})['started_at'] > span[1] + SET_ASIDE_SLACK:
+                    break
+                if index > HEAD_PEERS_LIMIT:
+                    return 'unproven', pended, ()
             if doc.id == head:
                 if revisions is not None and complete and doc.update_time == snapshot.update_time:
                     revisions[head] = doc.update_time
@@ -862,22 +854,28 @@ def _head_check(client, uid, head, *, strict=False, revisions=None):
                 if truncated or other[1] == FOREVER:
                     return 'overlap', pended, ()
                 overlaps.append(doc.id)
-                # Extending the span could require peers outside this read. A claimed peer has
-                # a closure of its own. Neither is evidence for setting the whole group aside.
+                # Never extend left into an already scanned interval or beyond the bounded read.
+                # A claimed peer has its own closure and cannot join this group.
+                if extend and other[1] > span[1]:
+                    if other[1] + SET_ASIDE_SLACK > right:
+                        return 'unproven', pended, ()
+                    span = span[0], other[1]
                 if (
                     revisions is not None
                     and complete
                     and peer is not None
                     and span[0] <= other[0] <= other[1] <= span[1]
                     and not peer.get('claims')
-                    and _stable_budget_member(peer, doc.update_time, cutoff)
+                    and stable_budget_member(peer, doc.update_time, cutoff)
                 ):
                     revisions[doc.id] = doc.update_time
         if overlaps:
             if revisions is not None and not (complete and set(revisions) == {head, *overlaps}):
                 return 'overlap', pended, ()
             return 'overlap', pended, tuple(overlaps)
-        return ('unproven' if truncated else 'alone'), pended, ()
+        if truncated or (extend and not (complete and revisions and head in revisions)):
+            return 'unproven', pended, ()
+        return 'alone', pended, ()
     except Exception as error:
         logger.warning('event=v3_head_set_aside_peers outcome=error exception_type=%s', type(error).__name__)
         return 'unproven', pended, ()
