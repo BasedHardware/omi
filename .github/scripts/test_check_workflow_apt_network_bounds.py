@@ -72,6 +72,57 @@ class AptNetworkBoundsTests(unittest.TestCase):
             problems.extend(guard.check_workflow(path))
         self.assertEqual(problems, [], "\n".join(problems))
 
+    def test_repository_apt_installs_use_a_job_controlled_source_list(self) -> None:
+        """Hosted ubuntu-26.04 runners can boot with an empty ubuntu.sources.
+
+        Every workflow that installs distro packages through apt-get must
+        generate its own signed Ubuntu archive source list and point apt at it,
+        so the runner's own sources are not an input (actions/runner-images#15501).
+        """
+        repo_root = Path(__file__).resolve().parents[2]
+        workflow_root = repo_root / ".github" / "workflows"
+        converted = {
+            "android_internal_build.yml",
+            "backend-edge.yml",
+            "backend-slow-timing-tests.yml",
+            "desktop-windows-ci.yml",
+        }
+        seen: set[str] = set()
+        for path in sorted(workflow_root.glob("*.yml")):
+            text = path.read_text(encoding="utf-8")
+            if "apt-get" not in text:
+                continue
+            seen.add(path.name)
+            self.assertIn("ubuntu-archive-keyring.gpg", text, path.name)
+            self.assertIn("Dir::Etc::sourceparts", text, path.name)
+            if path.name in converted:
+                self.assertIn("URIs: https://archive.ubuntu.com/ubuntu", text, path.name)
+                self.assertIn("URIs: https://security.ubuntu.com/ubuntu", text, path.name)
+                self.assertIn('Dir::Etc::sourcelist "$RUNNER_TEMP/', text, path.name)
+                self.assertIn('Dir::Etc::sourceparts "-"', text, path.name)
+                apt_lines = [
+                    line.strip()
+                    for line in text.splitlines()
+                    if not line.strip().startswith("#")
+                    and "apt-get" in line
+                    and (" update" in line or " install" in line)
+                ]
+                self.assertTrue(apt_lines, path.name)
+                for line in apt_lines:
+                    self.assertIn('-c "$RUNNER_TEMP/', line, f"{path.name}: {line}")
+        self.assertTrue(converted.issubset(seen), f"missing converted workflows: {converted - seen}")
+
+        action = repo_root / ".github" / "actions" / "install-redis-server" / "action.yml"
+        self.assertTrue(action.is_file(), "the shared redis install action must exist")
+        text = action.read_text(encoding="utf-8")
+        self.assertIn("ubuntu-archive-keyring.gpg", text)
+        self.assertIn('Dir::Etc::sourceparts "-"', text)
+        self.assertIn("until sudo timeout", text)
+        self.assertEqual(guard.check_action(action), [])
+        document = guard.yaml.safe_load(text)
+        for step in document["runs"]["steps"]:
+            self.assertNotIn("timeout-minutes", step)
+
 
 class CompositeActionBoundsTests(unittest.TestCase):
     """A bounded apt call may live in a composite action; the guard must follow it there."""

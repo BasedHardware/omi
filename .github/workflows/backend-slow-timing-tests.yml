@@ -51,10 +51,49 @@ jobs:
           uv venv .venv
           uv pip sync pylock.toml --python .venv/bin/python
       - name: Install native audio dependencies
+        # Do not install through the runner's own apt sources: hosted
+        # ubuntu-26.04 runners can boot with an empty
+        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
+        # which fails distro installs with "no installation candidate". Use a
+        # generated signed Ubuntu archive source list, and retry a refresh that
+        # hits a mirror mid-sync instead of letting one sync window fail the job.
         timeout-minutes: 5
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg libopus0
+          . /etc/os-release
+          cat > "$RUNNER_TEMP/audio-ubuntu.sources" <<EOF
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME}-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          cat > "$RUNNER_TEMP/audio-apt.conf" <<EOF
+          Dir::Etc::sourcelist "$RUNNER_TEMP/audio-ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          APT::Install-Recommends "false";
+          EOF
+          refresh_deadline=$(( SECONDS + 180 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/audio-apt.conf" -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+          do
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
+            sleep 5
+          done
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/audio-apt.conf" -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg libopus0
+          ffmpeg -version >/dev/null
+          ldconfig -p | grep -Fq 'libopus.so.0'
       - name: Run slow timing coverage
         working-directory: backend
         env:
