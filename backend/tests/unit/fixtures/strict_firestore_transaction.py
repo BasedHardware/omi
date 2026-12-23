@@ -166,6 +166,7 @@ class StrictFirestoreDocument:
                     'record_audio_partial',
                 ],
                 ['processing_tier'],
+                ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],

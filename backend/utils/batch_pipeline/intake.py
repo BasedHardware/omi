@@ -586,8 +586,7 @@ async def _probe_upload_allowance(
 ) -> allowance_hold.IntakeRefusal | None:
     """Recognize the funded gate's monthly refusal using a verified usage total."""
     if not (
-        not cloud_admission_enabled()
-        and policy.stt_route == 'parakeet'
+        policy.stt_route == 'parakeet'
         and policy.provider_reason != 'byok'
         and lane in {'fresh', 'backfill'}
         and any(item.requires_compute_admission and item.segment_id not in source_aliases for item in items)
@@ -599,7 +598,7 @@ async def _probe_upload_allowance(
     deadline = time.monotonic() + INTAKE_PROBE_SECONDS
 
     def probe():
-        if time.monotonic() >= deadline or not allowance_hold.intake_enabled():
+        if time.monotonic() >= deadline or not allowance_hold.intake_enabled() or cloud_admission_enabled(uid):
             return None
         from utils import funded_processing
         from utils.stt_cap_dispatch import funded_allowance
