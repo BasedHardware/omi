@@ -638,15 +638,18 @@ async def test_retries_never_run_a_fifth_write(world, quick, stalled):
 
 
 @pytest.mark.asyncio
-async def test_a_healthy_session_is_not_refused_when_other_sessions_fill_the_process(world, quick):
-    quick(PROCESS_HELD_BYTES=1)
+async def test_a_full_process_stops_a_session_at_the_frame_that_closes_its_first_pack(world, quick):
+    """Many sessions closing their first pack together must not each skip the process limit."""
+    account, before = Account(), hold._held_bytes
+    quick(PROCESS_HELD_BYTES=before)
     archive = LiveAudioArchive(host())
-    for index in range(130):
-        await speak(archive, index, 1)
-        if archive.inflight:
-            await asyncio.wait(tuple(archive.inflight))
+    await speak(archive, 0, 59)  # An open pack alone is never refused.
+    with pytest.raises(AudioBackpressure):
+        await speak(archive, 59, 1)
     await archive.leave()
-    assert stored(world) == [float(index) for index in range(130)]
+    await settled(archive)
+    assert stored(world) == [float(index) for index in range(60)]
+    assert account.delta() == {'received': 60, 'committed': 60} and hold._held_bytes == before
 
 
 @pytest.mark.asyncio

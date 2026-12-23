@@ -175,7 +175,6 @@ class LiveAudioArchive:
             self.shared_receipts = await self._negotiate_shared_receipts()
         if self.durable and not self.hold and (self.failed or any(key not in self.running for key in self.uncommitted)):
             await self._retry_pending()
-        unsettled = bool(self.uncommitted)
         pack = self.packs.get(channel)
         if pack is not None and (
             pack.boundary(conversation_id, timestamp, len(raw))
@@ -247,9 +246,9 @@ class LiveAudioArchive:
             await self.flush(channel)
         # A write that hangs raises nothing, so running commits count like refused and queued ones.
         if self.hold and self.uncommitted:
-            self._check_hold(unsettled)
+            self._check_hold()
 
-    def _check_hold(self, unsettled: bool) -> None:
+    def _check_hold(self) -> None:
         """Stop intake when waiting cannot help or memory is full.
 
         Every frame accepted so far, including the current one, is already in a pack.
@@ -260,8 +259,7 @@ class LiveAudioArchive:
             self._ensure_settler()
         if self._refusal is not None:
             raise self._refusal
-        # The backlog of other sessions does not refuse one whose earlier packs are all stored.
-        if sum(self._charged.values()) > hold.SESSION_HELD_BYTES or (unsettled and hold.process_full()):
+        if sum(self._charged.values()) > hold.SESSION_HELD_BYTES or hold.process_full():
             hold.HOLD_EVENTS.labels('limit').inc()
             raise AudioBackpressure('raw_held')
 

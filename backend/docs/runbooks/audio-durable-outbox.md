@@ -211,8 +211,8 @@ storage or database error, as "wait":
   `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
 - Memory: 32 MiB for a session and 256 MiB for the process, counting open, waiting and running packs, their encoded
   copy and 512 bytes per frame. Every frame checks both while its session has a closed pack that is not stored yet, so
-  a session can pass a limit by the pack it is closing, and no more. At a limit the frame in hand is kept and the
-  socket closes with 1011. The client keeps unsent and unacknowledged frames.
+  a session can pass a limit by the pack it is closing, and no more. That adds up across sessions, so 256 MiB is
+  where intake stops, not a hard ceiling. At a limit the frame in hand is kept and the socket closes with 1011. The client keeps unsent and unacknowledged frames.
 - A socket that ends while the process is over its limit gets 15 s instead of 300 s.
 - A session runs at most four writes at once. When its time is up, a write that is still running is given up too: a
   late finish sends no receipt and changes no count. Its thread keeps its own copy until the storage client returns.
