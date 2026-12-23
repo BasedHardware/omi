@@ -953,12 +953,12 @@ class TranscriptionService: @unchecked Sendable {
       guard let self = self else { return }
       do {
         let authService = await MainActor.run { AuthService.shared }
-        let refresh = self.reconnectAttempts > 0
         let authHeader =
           if let owner = self.tailOwnerId {
-            try await authService.getAuthHeader(forceRefresh: refresh, expectedUserId: owner)
+            try await authService.getAuthHeader(
+              forceRefresh: self.reconnectAttempts > 0, expectedUserId: owner)
           } else {
-            try await authService.getAuthHeader(forceRefresh: refresh)
+            try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
           }
         self.connectToBackend(authHeader: authHeader)
       } catch {
