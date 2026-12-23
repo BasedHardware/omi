@@ -50,8 +50,11 @@ func (r *encoder) protect(fields, current map[string]any) ([]string, error) {
 			return nil, err
 		}
 	}
+	quarantined := truthy(effectiveField(fields, current, quarantineField)) ||
+		effectiveField(fields, current, "home_hidden_reason") == quarantineReason
 	fields["home_list_visible"] = !truthy(effectiveField(fields, current, "recording")) &&
-		!truthy(effectiveField(fields, current, "home_hidden"))
+		!truthy(effectiveField(fields, current, "home_hidden")) &&
+		!quarantined
 	if err := carryRetainedLoops(r.codec, r.owner, level, fields, current); err != nil {
 		return nil, err
 	}
@@ -216,6 +219,27 @@ func reveal(codec crypt.Codec, owner string, raw any, compressed bool) (any, err
 		}
 	}
 	return nil, crypt.ErrUnreadable
+}
+
+// NoUserCorrections recognizes empty logical lists and their canonical
+// compressed representation. Unknown or unreadable storage is not empty.
+func NoUserCorrections(row map[string]any) bool {
+	if row["has_transcript_corrections"] != nil && row["has_transcript_corrections"] != false {
+		return false
+	}
+	value := row[correctionsField]
+	if value == nil {
+		return !truthy(row[correctionsField+"_compressed"])
+	}
+	if blob, ok := value.([]byte); ok && row[correctionsField+"_compressed"] == true {
+		decoded, err := inflateJSON(blob)
+		if err != nil {
+			return false
+		}
+		value = decoded
+	}
+	list, ok := value.([]any)
+	return ok && len(list) == 0
 }
 
 func inflateJSON(data []byte) (any, error) {

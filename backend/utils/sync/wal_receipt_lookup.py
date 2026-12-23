@@ -5,7 +5,7 @@ import time
 from fastapi import HTTPException, Response
 from fastapi.responses import JSONResponse
 
-from config.batch_pipeline_coverage_wait import coverage_recovery_enabled
+from config.batch_pipeline_coverage_wait import coverage_recovery_due_at, coverage_recovery_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import first_recovery_wait
@@ -82,7 +82,7 @@ async def prepare_coverage_recovery(
             first_wait = await run_blocking(db_executor, first_recovery_wait, device_id, target, content_id)
             now = time.time()
             if first_wait is not None and 0 < first_wait <= now:
-                due = min(first_wait + 86400, capture_at + 28 * 86400)
+                due = coverage_recovery_due_at(first_wait, capture_at)
                 if not is_early_capture_time(capture_at) and now >= due:
                     grant = issue_coverage_recovery_handle(uid, device_id, target, claim)
                     return Response(status_code=204, headers={RECOVERY_HEADER: grant})

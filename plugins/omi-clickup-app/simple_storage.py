@@ -74,7 +74,8 @@ class SimpleUserStorage:
         available_workspaces: Optional[list] = None,
         available_lists: Optional[list] = None,
         available_members: Optional[list] = None,
-        timezone: Optional[str] = None
+        timezone: Optional[str] = None,
+        clickup_user_id: Optional[str] = None,
     ):
         """Save or update user data"""
         if uid not in users:
@@ -102,6 +103,8 @@ class SimpleUserStorage:
             users[uid]["available_members"] = available_members
         if timezone:
             users[uid]["timezone"] = timezone
+        if clickup_user_id:
+            users[uid]["clickup_user_id"] = clickup_user_id
 
         save_users()  # Persist to file
         print(f"💾 Saved data for user {uid[:10]}...", flush=True)

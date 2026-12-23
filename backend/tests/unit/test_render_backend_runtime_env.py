@@ -1053,10 +1053,14 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             superwall_key,
         }
         | batch_step0,
-        **{
-            ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
-            for name in ('backend-sync', 'backend-sync-backfill')
-        },
+        ('services', 'backend-sync'): {
+            settle_older,
+            locked_owners,
+            recovery_dsn,
+            ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+        }
+        | batch_step0,
+        ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,
         ('services', 'backend-integration'): {
             settle_older,
             locked_owners,
@@ -1588,7 +1592,7 @@ def test_firestore_cut_switches_preserve_operator_next_roll_policy(environment):
         assert not retired.intersection(service.get('secrets', {}))
         assert retired.intersection(service.get('forbidden_env', [])) == (retired if environment == 'prod' else set())
         if environment == 'prod' and name in ('backend-sync', 'backend-integration'):
-            assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'true', 'category': 'ops_kill'}
+            assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'false', 'category': 'ops_kill'}
         else:
             assert 'BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED' not in env
 
@@ -1951,3 +1955,28 @@ def test_retired_job_status_poll_settings_are_absent(monkeypatch, environment):
     for service in config['cloud_run']['services'].values():
         rendered = _MODULE['_render_env_vars'](service['env'])
         assert retired.isdisjoint(dict(_MODULE['_parse_deploy_cloud_run_env_vars'](rendered)))
+
+
+@pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
+def test_prod_record_routing_and_settlement_settings(service):
+    env = _MANIFEST['environments']['prod']['cloud_run']['services'][service]['env']
+    assert env['GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'] == {'value': 'false', 'category': 'rollout'}
+    assert env['GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED'] == {'value': 'true', 'category': 'rollout'}
+
+
+def test_prod_import_jobs_tasks_queue_binds_on_backend_and_integration(monkeypatch):
+    prod = _MANIFEST['environments']['prod']
+    _set_workflow_bound_env(monkeypatch, prod)
+    expected = {
+        'IMPORT_JOBS_TASKS_QUEUE': 'import-jobs',
+        'IMPORT_JOBS_HANDLER_URL': 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run',
+    }
+    for name, service in prod['cloud_run']['services'].items():
+        rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](service['env'])))
+        actual = {key: rendered[key] for key in expected if key in rendered}
+        if name in {'backend', 'backend-integration'}:
+            assert actual == expected, name
+            for key, value in expected.items():
+                assert service['env'][key] == {'value': value, 'category': 'reliability'}, (name, key)
+        else:
+            assert actual == {}, name

@@ -198,7 +198,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     PlatformManager.instance.crashReporter.reportCrash(
       Exception('Failed to create conversation'),
       StackTrace.current,
-      userAttributes: {'response': response.body},
+      userAttributes: {'response_status_code': response.statusCode.toString()},
     );
   }
   return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
@@ -284,14 +284,8 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
       body: '');
   if (response == null) return (items: <ServerConversation>[], ok: false, truncated: false);
   if (response.statusCode == 200) {
-    final bodyBytes = response.bodyBytes;
-    // Unlocked rows carry full transcripts, so a page can be megabytes; parse
-    // it off the UI isolate (this runs on resume, right as the user scrolls).
-    final memories = await offUiIsolate(
-        () => parseConversationListBody(jsonDecode(utf8.decode(bodyBytes)) as List<dynamic>),
-        size: bodyBytes.length,
-        threshold: conversationListBackgroundParseBytes,
-        debugName: 'conversation_list_parse');
+    final memories = await decodeConversationListPage(response.bodyBytes);
+    if (memories == null) return (items: <ServerConversation>[], ok: false, truncated: false);
     onStorageCount?.call(int.tryParse(response.headers['x-omi-conversation-page-size'] ?? '') ?? memories.length);
     onPageHeaders?.call(ConversationPageHeaders.parse(response.headers));
     // Preserve an exact local fallback for each server omission. If a later
@@ -303,6 +297,22 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
   }
   Logger.debug('getConversations error ${response.statusCode}');
   return (items: <ServerConversation>[], ok: false, truncated: false);
+}
+
+/// Decodes a 200 list page, or returns null when the body is malformed so the
+/// caller reports a failed fetch instead of throwing.
+@visibleForTesting
+Future<List<ServerConversation>?> decodeConversationListPage(Uint8List bodyBytes) async {
+  try {
+    // Unlocked rows carry full transcripts, so a page can be megabytes; parse
+    // it off the UI isolate (this runs on resume, right as the user scrolls).
+    return await offUiIsolate(() => parseConversationListBody(jsonDecode(utf8.decode(bodyBytes)) as List<dynamic>),
+        size: bodyBytes.length, threshold: conversationListBackgroundParseBytes, debugName: 'conversation_list_parse');
+  } catch (e) {
+    // Type only: the body holds the user's conversations.
+    Logger.debug('getConversations malformed 200 body: ${e.runtimeType}');
+    return null;
+  }
 }
 
 /// Response bodies at or above this size are parsed on a background isolate.
@@ -1239,13 +1249,14 @@ Future<String?> _probeWalCoverage(
       503,
       'Recording custody is pending',
       reasonCode: recordCapturePending,
+      localWait: true,
       recordingWaitSeconds: max(1, (retryAt - nowMs) ~/ 1000),
     );
   }
   final recovering = recoveryAt <= nowMs;
   if (recovering && (claims.length != 1 || !await _walCoverageWaits.reserveRecovery(owner, claims.single))) {
     throw const SyncUploadHttpException(503, 'Recording recovery is pending',
-        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+        reasonCode: recordCapturePending, localWait: true, recordingWaitSeconds: 30);
   }
   final ticket = _walCoverageWaits.ticketFor(owner, bundleKey);
   if (!recovering && ticket == null) return null;
@@ -1292,6 +1303,7 @@ Future<String?> _probeWalCoverage(
     'Recording custody is pending',
     reasonCode: recordCapturePending,
     recordingWaitSeconds: delay,
+    retryAfterSeconds: syncRetryAfterSeconds(probe),
   );
 }
 
@@ -1339,6 +1351,7 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
         'Recording custody is pending',
         reasonCode: recordCapturePending,
         recordingWaitSeconds: syncUploadServerWaitSeconds(probe!),
+        retryAfterSeconds: syncRetryAfterSeconds(probe),
       );
     }
   }
@@ -1515,6 +1528,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   bool claimLiveCapture = false,
   Geolocation? geolocation,
   Future<void>? abortTrigger,
+  bool Function()? canResume,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1584,6 +1598,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
             }
+            if (canResume?.call() == false) {
+              throw const SyncUploadHttpException(503, 'Recording is held locally',
+                  reasonCode: recordCapturePending, localWait: true);
+            }
             final holdEnabled = MobileBatchUploadHoldGate.enabled();
             return {
               ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
@@ -1599,11 +1617,18 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (sparse.wireBytes.isNotEmpty &&
         (response.statusCode == 404 ||
             response.statusCode == 405 ||
-            (response.statusCode == 409 && response.headers['x-omi-shared-receipt'] == 'miss'))) {
+            (response.statusCode == 409 &&
+                response.headers['x-omi-shared-receipt'] == 'miss' &&
+                SyncUploadHttpException.refused(response).reasonCode != 'retain_local_audio'))) {
       response = await send(null);
     }
 
     if (SharedPreferencesUtil().uid != owner) {
+      // A late refusal still belongs to the owner who dispatched the files.
+      if (response.statusCode == 409) {
+        final refusal = SyncUploadHttpException.refused(response);
+        if (refusal.reasonCode == 'retain_local_audio' && !refusal.allowDailyRetry) throw refusal;
+      }
       throw const SyncUploadHttpException(401, 'Upload account changed');
     }
     if (_definitelyNotAdmitted(response)) await attempt?.forget();
@@ -1705,11 +1730,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException(
-      response.statusCode,
-      'Upload failed unexpectedly',
-      serverCode: syncUploadRefusalServerCode(response),
-    );
+    throw SyncUploadHttpException.refused(response);
   } finally {
     lagWork.end(work);
   }
@@ -2034,11 +2055,16 @@ class MergeConversationsResponse {
   }
 }
 
+/// A merge admission answer. [response] is set when the server admitted the merge. [rejected] means
+/// the server answered with a 4xx, so nothing was admitted; otherwise (no answer, or a 5xx) the
+/// merge may have been admitted even though no response arrived.
+typedef MergeAdmission = ({MergeConversationsResponse? response, bool rejected});
+
 /// Initiate merging of multiple conversations
-Future<MergeConversationsResponse?> mergeConversations(List<String> conversationIds, {bool reprocess = true}) async {
+Future<MergeAdmission> mergeConversations(List<String> conversationIds, {bool reprocess = true}) async {
   if (conversationIds.length < 2) {
     Logger.debug('mergeConversations: At least 2 conversations required');
-    return null;
+    return (response: null, rejected: true);
   }
 
   var response = await makeApiCall(
@@ -2048,16 +2074,19 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
     body: jsonEncode({'conversation_ids': conversationIds, 'reprocess': reprocess}),
   );
 
-  if (response == null) return null;
+  if (response == null) return (response: null, rejected: false);
 
   Logger.debug('mergeConversations: ${response.body}');
 
   if (response.statusCode == 200) {
-    return MergeConversationsResponse.fromGenerated(
-      wire.GeneratedMergeConversationsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+    return (
+      response: MergeConversationsResponse.fromGenerated(
+        wire.GeneratedMergeConversationsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      ),
+      rejected: false,
     );
   } else {
     Logger.debug('mergeConversations error: ${response.statusCode} - ${response.body}');
-    return null;
+    return (response: null, rejected: response.statusCode >= 400 && response.statusCode < 500);
   }
 }

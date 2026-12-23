@@ -1,0 +1,4 @@
+{
+  "change": "Remove From Omi no longer hangs when the device does not respond.",
+  "platforms": ["ios"]
+}

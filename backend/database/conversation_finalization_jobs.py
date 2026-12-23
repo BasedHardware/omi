@@ -18,6 +18,7 @@ from typing import Any, Callable, Literal, Mapping, NotRequired, TypedDict
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from config.capture_retention import RETAINED_AT
 from config import listen_reconnect, server_batch
 from config.home import home_transcription_deadline_seconds
 from config.firestore_read_levers import lever_enabled
@@ -28,7 +29,7 @@ from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
 from database.conversation_revisions import firestore_revision_datetime
@@ -79,7 +80,7 @@ from utils.conversations.processing_trigger import (
     is_recovery_trigger,
     trigger_for_finalization_job,
 )
-from utils.conversations.lifecycle_clocks import speech_clock
+from utils.conversations.lifecycle_clocks import recovery_clock
 from utils.conversations.recovery import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     native_preview_capture_authorized,
@@ -147,6 +148,7 @@ class FinalizationIntent(TypedDict):
     fanout_key: str | None
     created: bool
     replay_dispatch_exhausted: NotRequired[bool]
+    selfheal_pilot_id: NotRequired[str | None]
 
 
 class FinalizationAdmission(TypedDict):
@@ -189,6 +191,7 @@ class FinalizationClaim(TypedDict):
     attempt_count: int
     created_at: datetime | None
     notes_gateway_protocol: NotRequired[int]
+    fanout_completed: NotRequired[bool]
 
 
 def _candidate_queries_enabled() -> bool:
@@ -373,7 +376,7 @@ derive_job_id = _job_id
 
 
 def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False) -> FinalizationIntent:
-    return {
+    intent: FinalizationIntent = {
         'job_id': job_id,
         'status': str(data.get('status') or 'queued'),
         'dispatch_generation': int(data.get('dispatch_generation') or 1),
@@ -381,6 +384,9 @@ def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False
         'fanout_key': data.get('fanout_key') if isinstance(data.get('fanout_key'), str) else None,
         'created': created,
     }
+    if data.get('selfheal_pilot_id'):
+        intent['selfheal_pilot_id'] = data['selfheal_pilot_id']
+    return intent
 
 
 def _no_finalization_intent(status: str) -> FinalizationIntent:
@@ -411,10 +417,10 @@ CLOSED_BATCH_EMPTY = 'closed_batch_empty'
 
 
 def closed_batch_recovery(row: Mapping[str, Any]) -> bool:
-    # The native archive seal is durable even when the listen process died
-    # before publishing its separate close marker.
+    # The native seal survives a listen crash before the separate close marker.
     return (
-        server_batch.owned(row)
+        RETAINED_AT not in row
+        and server_batch.owned(row)
         and row.get('record_audio_closed') is True
         and row.get('recording') is True
         and row.get('private_cloud_sync_enabled') is True
@@ -437,20 +443,18 @@ def recovery_admission_refusal(
     uid: str,
     conversation: Mapping[str, Any],
     recovery_cutoff: datetime | None,
+    *,
+    allow_pilot_clock_fallback: bool = False,
 ) -> str | None:
-    """Bounded refusal reason for one SERVER_RECOVERY admission, or ``None``.
+    """Return the bounded SERVER_RECOVERY refusal for sweep logs and the authoritative outbox transaction.
 
-    Checked against the outbox transaction's authoritative snapshot before writes,
-    and by the sweep for bounded, content-free action logs.
-
-    The one-attempt policy is structural: a row carrying any
-    ``finalization_job_id`` (including a dead-lettered one) is refused rather
-    than minting a second finalization revision, because the deterministic
-    ``(uid, conversation_id, revision)`` identity cannot safely re-admit a
-    terminal generation. Those rows page for manual review instead.
+    Any finalization_job_id, even dead-lettered, requires manual review. A deterministic
+    (uid, conversation_id, revision) cannot safely re-admit a terminal generation.
     """
     if not python_owns_finalization(conversation):
         return FINALIZATION_OWNER_REFUSAL
+    if RETAINED_AT in conversation:
+        return 'retained_without_transcription'
     if recovery_cutoff is None:
         return 'no_cutoff'
     status = getattr(conversation.get('status'), 'value', conversation.get('status'))
@@ -480,7 +484,7 @@ def recovery_admission_refusal(
         return 'protected_content'
     if conversation.get('finalization_job_id'):
         return 'has_job'
-    finished_at = speech_clock(uid, conversation)
+    finished_at = recovery_clock(uid, conversation, allow_pilot_fallback=allow_pilot_clock_fallback)
     if not isinstance(finished_at, datetime):
         return 'no_finished_at'
     cut = recovery_cutoff if recovery_cutoff.tzinfo else recovery_cutoff.replace(tzinfo=timezone.utc)
@@ -667,6 +671,8 @@ def _create_or_get_finalization_intent_txn(
     expected_session_revision: str | None = None,
     account_deletion_ref: Any | None = None,
     require_expired_recording_lease: bool = False,
+    allow_pilot_clock_fallback: bool = False,
+    selfheal_pilot_id: str | None = None,
 ) -> FinalizationIntent:
     """Persist finalization ownership before any pusher or task handoff.
 
@@ -696,6 +702,9 @@ def _create_or_get_finalization_intent_txn(
             if account_deletion_blocks_access(deletion_status):
                 intent = _no_finalization_intent('refused_account_deleting')
                 return intent
+        # Leave conversation unset so even the finally projection cannot write.
+        if is_recovery_trigger(trigger) and RETAINED_AT in loaded:
+            return _no_finalization_intent('refused_retained_without_transcription')
         conversation = loaded
         if trigger is ProcessingTrigger.SILENT_BACKFILL:
             if extra_updates:
@@ -728,7 +737,23 @@ def _create_or_get_finalization_intent_txn(
             if (privacy.get('byok') or {}).get('active'):
                 return _no_finalization_intent('refused_byok')
         if is_recovery_trigger(trigger):
-            refusal = recovery_admission_refusal(uid, loaded, recovery_cutoff)
+            # A committed pilot job makes its own conversation ineligible on replay.
+            bound_job = loaded.get('finalization_job_id')
+            if selfheal_pilot_id and isinstance(bound_job, str) and bound_job:
+                prior = jobs_collection.document(bound_job).get(transaction=transaction).to_dict() or {}
+                if (
+                    prior.get('selfheal_pilot_id') == selfheal_pilot_id
+                    and prior.get('uid') == uid
+                    and prior.get('conversation_id') == conversation_id
+                    and python_owns_finalization(prior)
+                ):
+                    return _intent_from_job(bound_job, prior)
+            refusal = recovery_admission_refusal(
+                uid,
+                loaded,
+                recovery_cutoff,
+                allow_pilot_clock_fallback=allow_pilot_clock_fallback,
+            )
             if refusal is not None:
                 intent = _no_finalization_intent(f'refused_{refusal}')
                 return intent
@@ -738,7 +763,7 @@ def _create_or_get_finalization_intent_txn(
                     timeout = 120
                 timeout = max(1, min(timeout, 14400))
                 # Use the candidate-selection clock, including speech-only v2 rows.
-                finished_at = speech_clock(uid, loaded)
+                finished_at = recovery_clock(uid, loaded, allow_pilot_fallback=allow_pilot_clock_fallback)
                 assert finished_at is not None  # recovery_admission_refusal checked it above
                 if (
                     listen_reconnect.deadline(
@@ -854,6 +879,7 @@ def _create_or_get_finalization_intent_txn(
             'created_at': now,
             'updated_at': now,
             'dispatch_requested_at': now,
+            **({'selfheal_pilot_id': selfheal_pilot_id} if selfheal_pilot_id else {}),
         }
         if trigger is ProcessingTrigger.SILENT_BACKFILL:
             job['delivery_policy'] = 'silent_backfill_v1'
@@ -937,6 +963,8 @@ def create_or_get_finalization_intent(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    allow_pilot_clock_fallback: bool = False,
+    selfheal_pilot_id: str | None = None,
 ) -> FinalizationIntent:
     client = _client(firestore_client)
     conversation_ref = _conversation_ref(client, uid, conversation_id)
@@ -969,6 +997,8 @@ def create_or_get_finalization_intent(
             expected_session_revision=expected_session_revision,
             account_deletion_ref=client.collection('account_deletions').document(uid),
             require_expired_recording_lease=require_expired_recording_lease,
+            allow_pilot_clock_fallback=allow_pilot_clock_fallback,
+            selfheal_pilot_id=selfheal_pilot_id,
         )
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.FINALIZATION_ADMISSION):
@@ -1132,6 +1162,8 @@ def _claim_finalization_job_txn(
         attempt_count,
         created_at if isinstance(created_at, datetime) else None,
     )
+    if job.get('fanout_status') == 'completed':
+        claim['fanout_completed'] = True
     if 'notes_gateway_protocol' in job:
         claim['notes_gateway_protocol'] = job['notes_gateway_protocol']
     return claim
@@ -1509,7 +1541,8 @@ def _mark_finalization_fenced_txn(
     now: datetime,
     projection_collection: Any | None = None,
     *,
-    privacy_blocked: bool = False,
+    privacy_reason: BatchPrivacyReason | None = None,
+    conversation_ref_for_job: Callable[[str, str], Any] | None = None,
 ) -> bool:
     """Terminally complete a current lease fenced by lifecycle or privacy.
 
@@ -1523,19 +1556,47 @@ def _mark_finalization_fenced_txn(
         return False
     job = snapshot.to_dict() or {}
     if job.get('status') == 'completed':
-        return job.get('finalization_outcome') == 'fenced' and int(job.get('lease_epoch') or 0) == lease_epoch
+        return int(job.get('lease_epoch') or 0) == lease_epoch and (
+            job.get('finalization_outcome') == 'fenced'
+            or (privacy_reason is not None and job.get('privacy_outcome') == BATCH_PRIVACY_BLOCKED)
+        )
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
         return False
     fanout_status = job.get('fanout_status')
-    if not privacy_blocked and fanout_status not in (None, 'pending'):
+    if privacy_reason is None and fanout_status not in (None, 'pending'):
         return False
     update = _fenced_finalization_update(now)
-    if privacy_blocked:
-        update['last_failure_code'] = BATCH_PRIVACY_BLOCKED
-        # A replay can discover a privacy refusal after an earlier delivery
-        # committed fanout. Preserve that receipt while closing the job.
+    if privacy_reason is not None:
         if fanout_status == 'completed':
+            # Delivery is irrevocable. Keep the refusal separate from the receipt.
             del update['fanout_status'], update['fanout_fenced_at']
+            update.update(
+                finalization_outcome='success', terminal_outcome='success', privacy_outcome=BATCH_PRIVACY_BLOCKED
+            )
+            transaction.update(job_ref, update)
+            _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, success=1)
+            return True
+        update['last_failure_code'] = BATCH_PRIVACY_BLOCKED
+        # The deletion worker owns user data once registration observes its marker.
+        if (
+            privacy_reason != BatchPrivacyReason.ACCOUNT_DELETED
+            and conversation_ref_for_job is not None
+            and job.get('uid')
+            and job.get('conversation_id')
+        ):
+            ref = conversation_ref_for_job(job['uid'], job['conversation_id'])
+            row = ref.get(transaction=transaction).to_dict() or {}
+            if (
+                row.get('status') == 'processing'
+                and python_owns_finalization(row)
+                and not row.get('discarded')
+                and not row.get('deleted')
+                and row.get('finalization_job_id') == job_ref.id
+                and job.get('finalization_revision') is not None
+                and row.get('finalization_revision') == job['finalization_revision']
+            ):
+                # No result, title, retry offer or derived work on a privacy denial.
+                transaction.update(ref, {'status': 'failed', 'finalization_failure_code': BATCH_PRIVACY_BLOCKED})
     transaction.update(job_ref, update)
     _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
     return True
@@ -1546,7 +1607,7 @@ def mark_finalization_fenced(
     dispatch_generation: int,
     lease_epoch: int,
     *,
-    privacy_blocked: bool = False,
+    privacy_reason: BatchPrivacyReason | None = None,
     firestore_client: Any = None,
 ) -> bool:
     client = _client(firestore_client)
@@ -1559,7 +1620,8 @@ def mark_finalization_fenced(
         lease_epoch,
         _now(),
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
-        privacy_blocked=privacy_blocked,
+        privacy_reason=privacy_reason,
+        conversation_ref_for_job=lambda uid, cid: _conversation_ref(client, uid, cid),
     )
 
 

@@ -277,6 +277,9 @@ _KNOWN_NAME_BOUNDARY = r'(?<![A-Za-z0-9_-]){}(?![A-Za-z0-9_-])'
 # env.BACKEND_LISTEN_SOURCE_SHA != '' and rollback gains no new failure mode.
 LISTEN_WORKFLOW = 'gcp_backend_listen_helm.yml'
 _LISTEN_SOURCE_ATOM = ('env.BACKEND_LISTEN_SOURCE_SHA', '!=', '')
+# Only the manual route stop may succeed without a healthy index. It ships no image.
+PUSHD_ROUTE_STOP_GUARD = "inputs.mode != 'pushd-python'"
+_PUSHD_FORWARD_ATOM = ('inputs.mode', '!=', 'pushd-python')
 _NOTIFICATIONS_FORWARD_ATOM = ('inputs.mode', '!=', 'image-only-rollback')
 _PUSHER_IMAGE_ONLY_FORWARD_ATOM = ('inputs.pusher_image_only', '!=', 'rollback')
 _SUPPORTED_GATE_ATOMS = frozenset(
@@ -453,6 +456,8 @@ def _gate_scope(step: dict):
     condition = step.get('if')
     if condition is None:
         return frozenset()
+    if condition == PUSHD_ROUTE_STOP_GUARD:
+        return frozenset({_PUSHD_FORWARD_ATOM})
     if re.search(r'\b(?:always|failure|cancelled)\(\)', str(condition)):
         return None
     atoms, supported = _condition_atoms(condition)
@@ -801,6 +806,11 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     gate_key = _gate_scope(step)
     if gate_key is None:
         errors.append('readiness gate condition must be unconditional or a supported lane predicate')
+    elif _PUSHD_FORWARD_ATOM in gate_key and (pathlib.Path(name).name, job_id) != (
+        'gcp_backend.yml',
+        'firestore_readiness',
+    ):
+        errors.append('pushd-python index exclusion is only valid in the manual backend readiness job')
     elif _LISTEN_SOURCE_ATOM in gate_key and not is_listen:
         errors.append('env.BACKEND_LISTEN_SOURCE_SHA gating is only valid in gcp_backend_listen_helm.yml')
     is_notifications_image_only = pathlib.Path(name).name == 'gcp_notifications_job.yml' and job_id == 'image-only'
@@ -984,6 +994,14 @@ def _unwrap_outer(expression: str) -> str:
     return text
 
 
+def _requires_shipment_mode(job: dict) -> bool:
+    condition = _unwrap_outer(str(job.get('if', '')))
+    return len(_split_top_level(condition, '|')) == 1 and any(
+        _unwrap_outer(part) in {"github.event.inputs.mode == 'deploy'", "github.event.inputs.mode == 'build-only'"}
+        for part in _split_top_level(condition, '&')
+    )
+
+
 def _dependency_allows(job: dict, dep_condition_atoms, dep_id: str) -> bool:
     raw = re.sub(r'\$\{\{|\}\}', '', str(job.get('if', '') or '')).strip()
     if not raw:
@@ -1060,6 +1078,7 @@ def workflow_gate_violations(
             )
 
     gate_jobs: set[str] = set()
+    route_stop_gates: set[str] = set()
     listen_mutation_jobs: set[str] = set()
     uncovered: dict[str, list[frozenset[str]]] = {}
     job_if_atoms: dict[str, frozenset | None] = {}
@@ -1113,6 +1132,8 @@ def workflow_gate_violations(
                 scope = _gate_scope(step) or frozenset()
                 valid_gates.append((index, step, scope))
                 # This job can succeed in rollback mode without running readiness.
+                if _PUSHD_FORWARD_ATOM in scope:
+                    route_stop_gates.add(job_id)
                 if _NOTIFICATIONS_FORWARD_ATOM not in scope or is_pusher_image_only:
                     gate_jobs.add(job_id)
 
@@ -1164,6 +1185,10 @@ def workflow_gate_violations(
             if job_id in protected or not isinstance(job, dict):
                 continue
             for dep in _job_needs(job) & protected:
+                # A successful route stop is not an index receipt. Only a job pinned to a
+                # shipment mode can inherit the conditional gate, never an unguarded consumer.
+                if dep in route_stop_gates and not _requires_shipment_mode(job):
+                    continue
                 if _dependency_allows(job, job_if_atoms.get(dep) or frozenset(), dep):
                     protected.add(job_id)
                     changed = True

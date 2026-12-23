@@ -15,26 +15,47 @@ import (
 
 const privacyCollection = "batch_pipeline_privacy"
 
+// refreshSlices spreads owners whose only remaining interest is retained audio.
+// Each pass reads one slice, so a lost notice is found within four hours.
+const refreshSlices = 24
+
+// The bucket's age rule removes staged audio after at most 14 days, whatever
+// object_uri still says. A scheduled purge needs no further notice. LATERAL
+// keeps the owner's own key range as the only way into session_chunks.
 const refreshOwnersSQL = `
 		SELECT uid FROM session_chunks WHERE state IN ('pending','reserved')
 		UNION
 		SELECT uid FROM session_chunks WHERE staging_purge_if_refused_at IS NOT NULL
 		UNION
 		SELECT uid FROM sessions WHERE deleted_at IS NULL AND
-		  (dirty_since IS NOT NULL OR conversation_id IS NULL)`
+		  (dirty_since IS NOT NULL OR conversation_id IS NULL)
+		UNION
+		SELECT q.uid COLLATE "C" FROM queue_tenants q CROSS JOIN LATERAL (
+			SELECT FROM session_chunks c WHERE c.uid=q.uid COLLATE "C" AND c.object_uri IS NOT NULL
+			  AND c.staging_purge_at IS NULL AND c.received_at>clock_timestamp()-interval '15 days' LIMIT 1) retained
+		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
-// Refresh reads one projection per owner with active work or deferred staging cleanup.
+// Refresh reads one projection per owner with active work or deferred staging cleanup,
+// and per owner of retained audio in this interval's slice.
 // The database gives one replica each interval even when several workerd pods are running.
+// Intervals start on a fixed ten-minute grid, so a late pass cannot step over a slice.
 func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
-	var claimed bool
-	err := s.pool.QueryRow(ctx, `WITH claim AS (
-		UPDATE session_privacy_refresh SET due_at=clock_timestamp()+interval '10 minutes'
-		WHERE singleton AND due_at<=clock_timestamp() RETURNING 1
-	) SELECT EXISTS (SELECT FROM claim)`).Scan(&claimed)
-	if err != nil || !claimed {
+	var interval int64
+	err := s.pool.QueryRow(ctx, `UPDATE session_privacy_refresh
+		SET due_at=to_timestamp((floor(extract(epoch FROM statement_timestamp())/600)+1)*600)
+		WHERE singleton AND due_at<=statement_timestamp()
+		RETURNING floor(extract(epoch FROM statement_timestamp())/600)::bigint`).Scan(&interval)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	rows, err := s.pool.Query(ctx, refreshOwnersSQL)
+	return s.refreshSlice(ctx, docs, interval%refreshSlices)
+}
+
+func (s Store) refreshSlice(ctx context.Context, docs *docstore.Store, slice int64) error {
+	rows, err := s.pool.Query(ctx, refreshOwnersSQL, slice)
 	if err != nil {
 		return err
 	}

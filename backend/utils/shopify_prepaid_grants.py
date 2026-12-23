@@ -147,12 +147,23 @@ def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
 
 
 def _email_grant(grant_id: str, email: str, raw_token: str) -> bool:
+    """Send the claim email; True only when it went out and the grant still stores its token.
+
+    A concurrent redelivery can rotate the token while this send is in flight. Then this email's token is dead,
+    so it must not mark the grant 'sent' (which would block every later rotation); the webhook answers 502 and a
+    redelivery mails a live token.
+    """
     sent = send_claim_email(grant_id, email, raw_token)
     try:
-        grants_db.set_email_status(grant_id, 'sent' if sent else 'failed')
+        current = grants_db.set_email_status_if_token(
+            grant_id, 'sent' if sent else 'failed', grant_config.token_hash(raw_token)
+        )
     except Exception as error:
         logger.warning('shopify grant email status write failed grant=%s: %s', grant_id, type(error).__name__)
-    return sent
+        return sent
+    if sent and not current:
+        logger.warning('shopify grant email token superseded grant=%s', grant_id)
+    return sent and current
 
 
 def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:

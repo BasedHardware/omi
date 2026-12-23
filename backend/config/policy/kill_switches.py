@@ -19,6 +19,10 @@ KILL_SWITCHES = {
     'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED': True,
     'BATCH_IDLE_BACKLOG_OPEN_EXEMPT': True,
     'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED': True,
+    # SCA-7612: a free owner's Go-held sync audio is bounded by the edge's monthly allowance, not parked.
+    'BATCH_FREE_MONTHLY_GRANT_ENABLED': True,
+    # SCA-7612: debit Go's ordinary sync speech to the usage ledger so every reader sees it.
+    'BATCH_GO_USAGE_PUBLISH_ENABLED': True,
     'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED': True,
     'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED': True,
     'BATCH_ALLOWANCE_HELD_SUMMARY_ENABLED': True,
@@ -26,6 +30,7 @@ KILL_SWITCHES = {
     'BATCH_PIPELINE_DELIVERED_SHARE_ENABLED': True,
     'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED': False,
     'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED': False,
+    'BATCH_WAL_PAIR_SAMPLE_ENABLED': False,
     'CONVERSATION_TERMINAL_FAMILY_MODE': True,
     'BATCH_HELD_DEAD_LETTER_ENABLED': True,
     'BATCH_PARKED_JOB_SWEEPER_ENABLED': True,
@@ -98,6 +103,7 @@ DISABLE_ONLY_SWITCHES = frozenset(
 # serve-mode parser, which treats an unset default-off switch as on.
 TRUE_ONLY_SWITCHES = frozenset(
     {
+        'BATCH_GO_USAGE_PUBLISH_ENABLED',
         'CLOUD_ADMISSION_GATE_ENABLED',
         'CAPTURE_RETRY_CAP_ENFORCED',
         'BATCH_HELD_REDRIVE_COUNTER_ENABLED',
@@ -137,6 +143,12 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
     if name not in KILL_SWITCHES:
         raise ValueError('unregistered live batch switch')
     env = os.environ if flags is None else flags
+    if name == 'BATCH_WAL_PAIR_SAMPLE_ENABLED':
+        # One-shot measurement requires literal opt-in even in capture-coverage serve mode.
+        enabled = env.get(name) == 'true'
+        if log:
+            _log_switch(env, policy_id, name, enabled)
+        return enabled
     if name == 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED':
         # This replay-only control must stay opt-in even in capture-coverage serve mode.
         enabled = env.get(name, '').lower() in ('true', '1', 'on')

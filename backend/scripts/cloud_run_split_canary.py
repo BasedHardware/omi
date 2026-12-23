@@ -41,7 +41,7 @@ else:
 REVISION = re.compile(r'[a-z][a-z0-9-]{0,62}')
 STAGE_SETTLE_SECONDS = 210  # The public load balancer reports samples up to 210s late.
 SETTLE_SECONDS = 600  # Existing route-log metric settlement allowance.
-SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+SERVICES = ('backend', 'backend-sync', 'backend-integration')
 # Evidence ramp (R-20261211-10): the candidate takes RAMP_SHARE points of the donor,
 # then moves to its full share on evidence alone. The guard first looks after
 # RAMP_MIN_BAKE_SECONDS at the canary share and again every minute after that. A

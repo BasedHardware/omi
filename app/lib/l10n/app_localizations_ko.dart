@@ -15373,6 +15373,18 @@ class AppLocalizationsKo extends AppLocalizations {
   String get playPurchasePending => '결제가 대기 중입니다. Google Play에서 확인되면 Omi Pro가 시작됩니다.';
 
   @override
+  String get playRestoreOtherSignIn => 'Omi Pro가 다른 계정에 연결되어 있습니다. 구매한 계정으로 로그인하거나 고객 지원팀에 문의하세요.';
+
+  @override
+  String get playRestoreUnavailable => '구매를 확인할 수 없습니다. 다시 시도하거나 고객 지원팀에 문의하세요.';
+
+  @override
+  String get playRestoreSwitch => '계정 전환';
+
+  @override
+  String get playRestoreSupport => '지원팀에 문의';
+
+  @override
   String get playPurchaseOtherAccount => '이 Google Play 구매는 다른 Omi 계정에 속해 있습니다.';
 
   @override
@@ -17307,4 +17319,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro는 $date까지 활성 상태입니다.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Omi Pro를 찾았습니다';
+
+  @override
+  String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
 }

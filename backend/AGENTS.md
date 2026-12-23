@@ -92,7 +92,7 @@ bash test-preflight.sh             # Verify env
 npm run test:listen-lifecycle:emulator  # Real Firestore transaction contention for listen cleanup/content
 ```
 
-**Tests are selector-driven.** `scripts/run-unit-ci.sh` is the full CI contract; every test file keeps its own pytest process (`sys.modules` contamination). Tests that need live services go in `tests/integration/` (not auto-selected); note in the PR how you ran them. Shard layout, runtime image contracts, workflow contract mappings, the OpenAPI runner and app-client compatibility: [testing contracts](docs/testing-contracts.md).
+**Tests are selector-driven.** `scripts/run-unit-ci.sh` is the full CI contract; `test.sh` isolates `sys.modules` offenders and batches clean files in groups of up to 20 (see `tests/README.md`). Tests that need live services go in `tests/integration/` (not auto-selected); note in the PR how you ran them. Shard layout, runtime image contracts, workflow contract mappings, the OpenAPI runner and app-client compatibility: [testing contracts](docs/testing-contracts.md).
 
 - **Firestore transaction fakes** must enforce ordering: use `tests.unit.fixtures.strict_firestore_transaction.StrictFirestore` (rejects reads after the first write).
 - Use `patch.object(target_module, "func")`, not string `patch("module.func")`, which silently patches the wrong reference after import.

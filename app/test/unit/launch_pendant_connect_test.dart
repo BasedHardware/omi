@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -25,7 +26,7 @@ void main() {
     return connectSavedPendantAtLaunch(
       signedIn: signedIn,
       owner: owner ?? () => 'owner',
-      deletion: () async => deletion,
+      deletion: ({bool refresh = false}) async => deletion,
       cutover: gate,
       cutoverAllows: () => gate.value,
       opensHome: () => opensHome,
@@ -84,12 +85,54 @@ void main() {
       isFalse,
     );
     expect(
-      await launch(deletion: const ApiFailure(ApiProblem(ApiProblemKind.transport)), connects: connects),
+      await launch(deletion: const ApiFailure(ApiProblem(ApiProblemKind.authTerminal)), connects: connects),
       isFalse,
     );
     expect(await launch(opensHome: false, connects: connects), isFalse);
     expect(await launch(active: () => false, connects: connects), isFalse);
     expect(connects, isEmpty);
+  });
+
+  // A one-shot check left the pendant unmanaged for the life of a background process.
+  test('a failed deletion read is asked again until it answers or the shell goes away', () {
+    for (final disposes in [false, true]) {
+      fakeAsync((async) {
+        final connects = <String>[];
+        final asks = <bool>[];
+        final disposed = Completer<void>();
+        final gate = ValueNotifier(true);
+        bool? result;
+        connectSavedPendantAtLaunch(
+          signedIn: true,
+          owner: () => 'owner',
+          deletion: ({bool refresh = false}) async {
+            asks.add(refresh);
+            return asks.length < 9 ? const ApiFailure(ApiProblem(ApiProblemKind.server, statusCode: 503)) : allowed;
+          },
+          cutover: gate,
+          cutoverAllows: () => gate.value,
+          opensHome: () => true,
+          active: () => !disposed.isCompleted,
+          disposed: disposed.future,
+          connect: () async => connects.add('connect'),
+        ).then((value) => result = value);
+        async.elapse(const Duration(seconds: 1));
+        expect(asks, [false]);
+        async.elapse(const Duration(seconds: 1));
+        expect(asks, [false, true], reason: 'a retry must bypass the cached failure');
+        if (disposes) {
+          disposed.complete();
+          async.elapse(const Duration(minutes: 10));
+          expect((result, asks.length, connects.length), (false, 2, 0));
+        } else {
+          // 4 + 8 + 16 + 32 + 60 + 60 + 60 more seconds.
+          async.elapse(const Duration(seconds: 239));
+          expect(connects, isEmpty);
+          async.elapse(const Duration(seconds: 1));
+          expect((result, asks.length, connects.length), (true, 9, 1));
+        }
+      });
+    }
   });
 
   test('an account change during the launch checks cancels the connection', () async {
@@ -100,7 +143,7 @@ void main() {
     final done = connectSavedPendantAtLaunch(
       signedIn: true,
       owner: () => owner,
-      deletion: () => deletion.future,
+      deletion: ({bool refresh = false}) => deletion.future,
       cutover: gate,
       cutoverAllows: () => gate.value,
       opensHome: () => true,

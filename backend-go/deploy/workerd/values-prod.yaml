@@ -12,3 +12,10 @@ resources:
   limits: {memory: 2Gi}
 podMonitoring:
   enabled: true
+# SCA-9678: workerd admits native Record before the Python route (#29079/#29087) sends any; rollback "off".
+intake:
+  nativeRecord: "on"
+  routeMetrics: "true"
+  # SCA-10220: vendor calls per pod, shared by Modulate and Soniox. The default 2 (4 fleet-wide) left Modulate chunks
+  # waiting up to 85 minutes at 100% Go. 6 is 12 fleet-wide and 18 during a roll, under Python's Soniox bound of 20.
+  vendorConcurrency: "6"

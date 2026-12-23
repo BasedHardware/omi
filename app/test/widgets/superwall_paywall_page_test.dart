@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -87,6 +88,7 @@ Future<_Harness> _pump(
   UsageProvider? usage,
   bool injectOffer = true,
   Future<bool> Function(BuildContext context, String source)? decline,
+  ValueListenable<bool>? hold,
 }) async {
   final harness = _Harness();
   usage ??= UsageProvider();
@@ -105,6 +107,7 @@ Future<_Harness> _pump(
                   source: 'onboarding',
                   placement: placement,
                   offer: injectOffer ? _offer : null,
+                  hold: hold,
                   checkout: checkout.call,
                   loadTimeout: loadTimeout,
                   onPresented: () => harness.presented++,
@@ -311,6 +314,68 @@ void main() {
     harness.callbacks.onFinished(SuperwallPaywallFinish.declined);
     await tester.pumpAndSettle();
     expect(harness.popped, isFalse);
+  });
+
+  group('a hard paywall (onboarding)', () {
+    final releasedClose = find.byKey(const Key('superwall_paywall_released_close'));
+
+    test('is registered with omi_hard; any other paywall is registered without it', () {
+      Map<String, Object> params({required bool hard}) => SuperwallPaywallPage.placementParams(
+          source: 'onboarding', placement: SuperwallService.onboardingPlacement, hard: hard, offer: _offer);
+      expect(params(hard: true)['omi_hard'], isTrue);
+      expect(params(hard: false).containsKey('omi_hard'), isFalse);
+      expect(params(hard: true)['source'], 'onboarding');
+      expect(params(hard: true)['omi_yearly_price'], params(hard: false)['omi_yearly_price']);
+    });
+
+    testWidgets('system back does nothing while it holds, and the page adds no close of its own', (tester) async {
+      final hold = ValueNotifier<bool>(true);
+      final harness = await _pump(tester, _Checkout(), hold: hold);
+      expect(releasedClose, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(harness.popped, 'not popped');
+      expect(find.text('superwall paywall'), findsOneWidget);
+    });
+
+    testWidgets('a purchase and a restore still close it as bought', (tester) async {
+      final harness = await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true));
+      harness.callbacks.onFinished(SuperwallPaywallFinish.purchased);
+      await tester.pumpAndSettle();
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('released while open: the page draws a close control, which closes as not bought', (tester) async {
+      final hold = ValueNotifier<bool>(true);
+      final harness = await _pump(tester, _Checkout(), hold: hold);
+      hold.value = false;
+      await tester.pump();
+      expect(releasedClose, findsOneWidget);
+      // Held again before the reader used it: gone.
+      hold.value = true;
+      await tester.pump();
+      expect(releasedClose, findsNothing);
+      hold.value = false;
+      await tester.pump();
+      await tester.tap(releasedClose);
+      await tester.pumpAndSettle();
+      expect(harness.popped, isFalse);
+    });
+
+    testWidgets('opened soft, it is today\'s paywall: back closes it and the page adds no close', (tester) async {
+      final harness = await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(false));
+      expect(releasedClose, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(harness.popped, isNot('not popped'));
+    });
+
+    testWidgets('while it is still loading there is nothing to hold the reader on', (tester) async {
+      final harness = await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), present: false);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(harness.popped, isNot('not popped'));
+    });
   });
 
   for (final failure in ['skip', 'error']) {

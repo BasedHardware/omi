@@ -57,6 +57,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   Timer? _rssiExpiry;
   bool _isLoading = true;
   bool _isSending = false;
+  static const _nativeReadTimeout = Duration(seconds: 10);
 
   bool get _isConnected =>
       _device.isConnected && (_device.connectedDevice == null || _device.connectedDevice!.id == widget.deviceId);
@@ -187,10 +188,12 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final phoneModel = Platform.isIOS
         ? (await DeviceInfoPlugin().iosInfo).utsname.machine
         : (await DeviceInfoPlugin().androidInfo).model;
-    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId);
+    // Native reads have no deadline of their own; a silent BLE stack must end in the failure path.
+    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId).timeout(_nativeReadTimeout);
     Map<String, dynamic> extended = {};
     try {
-      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId)) as Map<String, dynamic>;
+      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId).timeout(_nativeReadTimeout))
+          as Map<String, dynamic>;
     } catch (_) {}
     final disconnects = (extended['disconnect_history_v2'] as List? ?? []).whereType<Map>().toList();
     final since = extended['counters_since'] as num?;
@@ -198,7 +201,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final nowMs = clock.now().millisecondsSinceEpoch;
     final windowStart =
         max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
-    final freshFirmware = await deviceProvider.readFirmwareForDiagnostics(deviceId);
+    final freshFirmware =
+        await deviceProvider.readFirmwareForDiagnostics(deviceId).timeout(_nativeReadTimeout, onTimeout: () => null);
     final cachedFirmware = device != null && DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi
         ? normalizeOmiFirmwareRevision(connectedMatch?.firmwareRevision) ??
             normalizeOmiFirmwareRevision(pairedMatch?.firmwareRevision)
@@ -318,8 +322,22 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     );
   }
 
+  /// Busy from the tap: building the bundle reads the device and can take seconds, so the button is
+  /// disabled (no second build) until the whole send, review dialog included, has finished.
   Future<void> _sendToSupport() async {
     if (_isSending) return;
+    setState(() => _isSending = true);
+    try {
+      await _buildReviewAndSend();
+    } catch (e) {
+      Logger.debug('Failed to send diagnostics to support: ${e.runtimeType}');
+      if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _buildReviewAndSend() async {
     Map<String, dynamic> bundle;
     String json;
     try {
@@ -338,16 +356,18 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       context: context,
       builder: (context) => OmiAlertDialog(
         title: context.l10n.sendToSupport,
-        content: SizedBox(
-          width: 520,
-          height: 400,
-          child: Column(
-            children: [
-              Text(context.l10n.deviceDiagnosticsUploadDescription),
-              const SizedBox(height: 12),
-              Expanded(child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json)))),
-            ],
-          ),
+        // No fixed size: the iOS alert is 270 pt wide and scrolls its own content. Only the bundle
+        // preview is height-bounded, so the wrapped description never squeezes it into an overflow.
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(context.l10n.deviceDiagnosticsUploadDescription),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json))),
+            ),
+          ],
         ),
         actions: [
           OmiDialogAction(label: context.l10n.cancel, onPressed: () => Navigator.pop(context, false)),
@@ -360,7 +380,6 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       return;
     }
     if (!mounted) return;
-    setState(() => _isSending = true);
     String ticket;
     try {
       final response = await makeApiCall(
@@ -391,8 +410,6 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       _trackSendFailed(DiagnosticsSendFailedFailureStage.upload, json, bundle);
       if (mounted) OmiFeedback.error(context, context.l10n.deviceDiagnosticsUploadFailed);
       return;
-    } finally {
-      if (mounted) setState(() => _isSending = false);
     }
     _trackSent(json, bundle);
     if (!mounted) return;

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -134,4 +135,25 @@ func (b *batch) activityHook(mode SelectionMode, readOnly bool) apix.ActivityHoo
 		return func(context.Context, apix.Activity) { counter.Inc() }
 	}
 	return nil
+}
+
+// writeEffects lists what each listed route writes, primary effect first. First-party routes
+// record activity, which may create users/{uid} and so rotate its batch privacy token.
+func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
+	own := map[string][]writeacct.Effect{
+		"POST /v1/users/desktop-usage/daily": {writeacct.UsageRow, writeacct.TZSeed, writeacct.TZHint},
+		"PATCH /v1/users/geolocation":        {writeacct.Geolocation},
+		"PATCH /v1/users/onboarding":         {writeacct.Onboarding},
+	}
+	effects := make(map[string][]writeacct.Effect, len(routes))
+	for key := range routes {
+		route := key.Method + " " + key.Pattern
+		if route == "GET /v1/dev/user/conversations" {
+			effects[route] = []writeacct.Effect{writeacct.DeveloperCredential}
+			continue
+		}
+		effects[route] = append(slices.Clone(own[route]),
+			writeacct.ActivityUser, writeacct.ActivityDevice, writeacct.PrivacyToken, writeacct.PrivacyWindow)
+	}
+	return effects
 }

@@ -169,7 +169,7 @@ The committed `llm_gateway/config/cost_rate_cards.yaml` card
 `openai.gpt-6-luna.2026-09-22` assumes **$0.10/M uncached input** and
 **$0.60/M output** tokens (operator-directed planning rates, pending official
 published prices). This is a code-based estimate, not verified vendor usage.
-`utils/memory/maintenance_cost.py` supplies existing planning scenarios of
+The planning scenarios below are
 2,500 input + 400 output tokens and 8,000 + 1,200 for a larger batch. Include
 system/schema tokens in input and billed reasoning in output. They are planning
 assumptions, not measurements of this new prompt. At standard inline rates:

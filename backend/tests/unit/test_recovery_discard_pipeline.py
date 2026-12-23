@@ -81,7 +81,6 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(worker, 'release_job_run_lock', lambda *args: None)
     monkeypatch.setattr(worker, 'should_skip_background_account_mutation', lambda *args, **kwargs: False)
     monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda uid: None)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *args: None)
     monkeypatch.setattr(pc, 'is_release_probe_uid', lambda uid: False)
     monkeypatch.setattr(pc, '_enrich_meeting_context', lambda *args: None)
     monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *args, **kwargs: False)

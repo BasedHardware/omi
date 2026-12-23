@@ -28,6 +28,8 @@ from typing import (
 )
 from uuid import UUID
 
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined
+
 from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter, transactional
 from pydantic import ValidationError
@@ -905,6 +907,8 @@ class HistoricalMemoryAdapter:
         memory_id = raw.get("id")
         if not isinstance(memory_id, str) or not memory_id.strip():
             return None
+        if is_pre_pairing_quarantined(raw) or raw.get("hidden") is True or raw.get("suppressed") is True:
+            return None
         try:
             memory = cls._historical_memory(raw, include_locked_content=include_locked_content, uid=uid)
         except ValidationError as exc:
@@ -956,6 +960,8 @@ class HistoricalMemoryAdapter:
     def _stub_from_index(self, uid: str, raw: Dict[str, Any]) -> Optional[HistoricalMemoryRecord]:
         memory_id = raw.get("id")
         if not isinstance(memory_id, str) or not memory_id.strip():
+            return None
+        if is_pre_pairing_quarantined(raw) or raw.get("hidden") is True or raw.get("suppressed") is True:
             return None
 
         def _as_datetime(value: Any) -> Optional[datetime]:
@@ -4160,6 +4166,27 @@ class MemoryService:
         # states represented honestly on the released wire shape.
         return item.status == MemoryItemStatus.hidden or row.invalid_at is not None or row.superseded_by is not None
 
+    @staticmethod
+    def _is_quarantined_or_suppressed_item(item: MemoryItem) -> bool:
+        promotion = getattr(item, 'promotion', None) or {}
+        return (
+            promotion.get(QUARANTINE_FIELD) is True
+            or promotion.get('home_hidden_reason') == QUARANTINE_REASON
+            or promotion.get('suppressed') is True
+            or promotion.get('hidden') is True
+        )
+
+    @staticmethod
+    def _is_quarantined_or_suppressed_memory(row: Any) -> bool:
+        if is_pre_pairing_quarantined(row):
+            return True
+        if getattr(row, 'suppressed', None) is True or getattr(row, 'hidden', None) is True:
+            return True
+        extra = getattr(row, 'model_extra', None)
+        if isinstance(extra, dict):
+            return is_pre_pairing_quarantined(extra) or extra.get('suppressed') is True or extra.get('hidden') is True
+        return False
+
     def _iter_export_memories(
         self,
         uid: str,
@@ -4191,9 +4218,13 @@ class MemoryService:
                 canonical_ids.add(item.memory_id)
                 if item.source_state in {SourceState.tombstoned, SourceState.purged}:
                     continue
+                if self._is_quarantined_or_suppressed_item(item):
+                    continue
                 if item.tier == MemoryTier.archive and not archive_explicit:
                     continue
                 row = memory_item_to_memorydb(item)
+                if self._is_quarantined_or_suppressed_memory(row):
+                    continue
                 if item.status == MemoryItemStatus.active:
                     if not include_ledger_history and ledger_row_is_rejected(item):
                         continue
@@ -4234,6 +4265,8 @@ class MemoryService:
             # canonical item itself has already been physically cleaned up.
             if historical_statuses.get(record.memory.id) is not None:
                 MEMORY_HISTORICAL_SUPPRESSION_TOTAL.labels(reason="canonical_state").inc()
+                continue
+            if self._is_quarantined_or_suppressed_memory(record.memory):
                 continue
             yield record.memory
 

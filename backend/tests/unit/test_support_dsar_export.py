@@ -35,11 +35,12 @@ def _export_text():
 
 
 class FakeBlob:
-    def __init__(self, bucket, name, data=b""):
+    def __init__(self, bucket, name, data=b"", time_created=None):
         self.bucket = bucket
         self.name = name
         self.data = data
         self.size = len(data)
+        self.time_created = time_created
         self.metadata = None
         self.uploads = []
         self.signed = []
@@ -51,11 +52,18 @@ class FakeBlob:
         for i in range(0, len(self.data), 3):
             writer.write(self.data[i : i + 3])
 
-    def upload_from_filename(self, path, content_type=None, if_generation_match=None):
+    def upload_from_filename(self, path, content_type=None, if_generation_match=None, timeout=None):
         with open(path, "rb") as handle:
             self.data = handle.read()
         self.size = len(self.data)
-        self.uploads.append({"content_type": content_type, "if_generation_match": if_generation_match})
+        self.uploads.append(
+            {
+                "content_type": content_type,
+                "if_generation_match": if_generation_match,
+                "timeout": timeout,
+                "chunk_size": getattr(self, "chunk_size", None),
+            }
+        )
 
     def generate_signed_url(self, **kwargs):
         self.signed.append(kwargs)
@@ -74,8 +82,10 @@ class FakeBucket:
 
 
 class FakeClient:
-    def __init__(self, objects):
+    def __init__(self, objects, bucket_objects=None, time_created=None):
         self.objects = objects
+        self.bucket_objects = bucket_objects or {}
+        self.time_created = time_created
         self.created = []
         self.listed = []
 
@@ -84,7 +94,12 @@ class FakeClient:
 
     def list_blobs(self, bucket, prefix):
         self.listed.append((bucket.name, prefix))
-        return [FakeBlob(bucket, name, data) for name, data in self.objects.items() if name.startswith(prefix)]
+        source = self.bucket_objects.get(bucket.name, self.objects)
+        return [
+            FakeBlob(bucket, name, data, time_created=self.time_created)
+            for name, data in source.items()
+            if name.startswith(prefix)
+        ]
 
 
 class FakeCredentials:
@@ -207,7 +222,14 @@ def test_apply_uploads_with_generation_precondition_and_signs(seams):
     blob = _uploaded(seams)
     assert blob.bucket.name == "based-hardware-privacy-exports"
     assert blob.name == f"215123/{UID[:6]}-20261120T123000Z.zip"
-    assert blob.uploads == [{"content_type": "application/zip", "if_generation_match": 0}]
+    assert blob.uploads == [
+        {
+            "content_type": "application/zip",
+            "if_generation_match": 0,
+            "timeout": dsar_export.UPLOAD_TIMEOUT_SECONDS,
+            "chunk_size": dsar_export.UPLOAD_CHUNK_BYTES,
+        }
+    ]
     assert blob.signed == [
         {
             "version": "v4",
@@ -239,6 +261,7 @@ def test_manifest_matches_every_file_and_audio_is_decrypted(seams):
         "export.json",
         "README.txt",
         "MANIFEST.sha256",
+        "audio/audio_manifest.json",
         "audio/chunks/conv1/1700000000.000.opus",
         "audio/chunks/conv1/1700000001.000.bin",
         "audio/chunks/conv1/1700000002.000.batch.bin",
@@ -252,14 +275,87 @@ def test_manifest_matches_every_file_and_audio_is_decrypted(seams):
     for name, sha in manifest.items():
         assert hashlib.sha256(archive.read(name)).hexdigest() == sha
 
+    audio_manifest = json.loads(archive.read("audio/audio_manifest.json"))
+    assert audio_manifest["schema_version"] == "dsar_audio_manifest.v1"
+    assert audio_manifest["generated_at_utc"] == "2026-11-20T12:30:00Z"
+    assert audio_manifest["total_files"] == 4
+    by_path = {entry["archive_path"]: entry for entry in audio_manifest["entries"]}
+    assert by_path["audio/chunks/conv1/1700000000.000.opus"]["captured_at_utc"] == "2023-11-14T22:13:20Z"
+    assert by_path["audio/chunks/conv1/1700000000.000.opus"]["timestamp_source"] == "chunk_filename_epoch"
+    assert by_path["audio/chunks/conv1/1700000000.000.opus"]["decrypted"] is True
+    assert by_path["audio/chunks/conv1/1700000000.000.opus"]["conversation_id"] == "conv1"
+    assert by_path["audio/playback/conv1/conversation.mp3"]["category"] == "playback"
+
     assert json.loads(archive.read("export.json")) == EXPORT
     assert archive.read("audio/chunks/conv1/1700000000.000.opus") == b"PLAIN:opus-bytes"
     assert archive.read("audio/chunks/conv1/1700000001.000.bin") == b"raw-pcm-bytes"
     readme = archive.read("README.txt").decode()
     assert "Generated at (UTC): 2026-11-20T12:30:00Z" in readme
+    assert "audio/audio_manifest.json" in readme
     assert "Decrypted objects: 2" in readme
     assert "Not included:" in readme
-    assert "raw-live" in readme and "derived audio" in readme
+    assert "derived audio" in readme
+    # Nothing live-capture was skipped, so the README claims no raw-live copy was left out.
+    assert "raw-live" not in readme
+    assert "legal preservation" not in readme
+
+
+RAW_LIVE_UNLINKED = f"raw-live/{UID}/unlinked/1/0/sess/0/digest1.bin"
+
+
+def _zip(seams, action_id):
+    dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id=action_id))
+    return zipfile.ZipFile(io.BytesIO(_uploaded(seams).data))
+
+
+def test_sole_raw_live_audio_is_exported(seams):
+    seams.objects.clear()
+    seams.objects[RAW_LIVE_UNLINKED] = b"pcm-only-copy"
+
+    archive = _zip(seams, "a-raw-1")
+
+    assert archive.read("audio/raw-live/unlinked/1/0/sess/0/digest1.bin") == b"pcm-only-copy"
+    readme = archive.read("README.txt").decode()
+    assert "audio/raw-live/" in readme
+    entries = json.loads(archive.read("audio/audio_manifest.json"))["entries"]
+    assert [entry["category"] for entry in entries] == ["raw-live"]
+
+
+def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
+    seams.objects.clear()
+    # Production custody names are <digest>.bin.enc.
+    seams.objects[f"raw-live/{UID}/conv7/1/0/sess/0/digest2.bin.enc"] = b"ENC:live"
+    seams.objects[f"audio-outbox/{UID}/conv7/receipt.bin.enc"] = b"ENC:outbox"
+
+    archive = _zip(seams, "a-raw-2")
+
+    assert archive.read("audio/raw-live/conv7/1/0/sess/0/digest2.bin") == b"PLAIN:live"
+    assert archive.read("audio/audio-outbox/conv7/receipt.bin") == b"PLAIN:outbox"
+    by_path = {e["archive_path"]: e for e in json.loads(archive.read("audio/audio_manifest.json"))["entries"]}
+    assert by_path["audio/audio-outbox/conv7/receipt.bin"]["category"] == "audio-outbox"
+    assert by_path["audio/raw-live/conv7/1/0/sess/0/digest2.bin"]["conversation_id"] == "conv7"
+
+
+def test_raw_live_is_exported_even_when_chunks_exist_for_its_conversation(seams):
+    # A chunk can cover only part of a pack's samples, so the pack is never skipped.
+    seams.objects[f"raw-live/{UID}/conv1/1/0/sess/0/digest3.bin"] = b"longer-than-the-chunks"
+
+    archive = _zip(seams, "a-raw-3")
+
+    assert archive.read("audio/raw-live/conv1/1/0/sess/0/digest3.bin") == b"longer-than-the-chunks"
+    assert archive.read("audio/chunks/conv1/1700000001.000.bin") == b"raw-pcm-bytes"
+
+
+def test_regional_raw_live_is_exported_when_the_private_bucket_has_none(seams, monkeypatch):
+    seams.objects.clear()
+    monkeypatch.setenv("BUCKET_AUDIO_CANONICAL_REGIONAL", "omi-audio-regional")
+    seams.bucket_objects["omi-private-cloud-sync"] = {}
+    seams.bucket_objects["omi-audio-regional"] = {RAW_LIVE_UNLINKED: b"regional-pcm"}
+
+    archive = _zip(seams, "a-raw-4")
+
+    assert archive.read("audio/raw-live/unlinked/1/0/sess/0/digest1.bin") == b"regional-pcm"
+    assert ("omi-audio-regional", f"raw-live/{UID}/") in seams.listed
 
 
 def test_signing_failure_uploads_nothing(seams, monkeypatch):
@@ -359,11 +455,19 @@ def test_module_imports_need_no_encryption_secret():
     # account commands load this module through the CLI and must not need the secret.
     import ast
     import pathlib
+    from utils.support import dsar_export_audio
 
-    tree = ast.parse(pathlib.Path(dsar_export.__file__).read_text())
-    top = {node.module for node in tree.body if isinstance(node, ast.ImportFrom)}
-    top |= {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
-    assert not top & {"utils", "utils.encryption", "services.users.data_export", "database.chat"}
+    for mod in (dsar_export, dsar_export_audio):
+        tree = ast.parse(pathlib.Path(mod.__file__).read_text())
+        top = {node.module for node in tree.body if isinstance(node, ast.ImportFrom)}
+        top |= {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
+        assert not top & {
+            "utils",
+            "utils.encryption",
+            "services.users.data_export",
+            "database.chat",
+            "database.batch_pipeline_staging",
+        }
 
 
 @pytest.mark.parametrize(
@@ -433,3 +537,765 @@ def test_export_reports_the_verified_data_plane(seams):
         "customer": "based-hardware/omi-uc1",
         "data_plane": "based-hardware/omi-uc1",
     }
+
+
+def _seal_omibp1(
+    key: bytes,
+    body: bytes,
+    *,
+    uid: str,
+    namespace: str,
+    segment_id: str,
+    capture_at,
+    duration_seconds,
+    unit_kind: str = "conversation",
+    conversation_id=None,
+    protection: str = "enhanced",
+    privacy_generation: int = 1,
+    shadow: bool = False,
+) -> bytes:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    identity = {
+        "version": 1,
+        "namespace": namespace,
+        "owner_id": uid,
+        "segment_id": segment_id,
+        "capture_at": capture_at,
+        "duration_seconds": duration_seconds,
+        "unit_kind": unit_kind,
+        "conversation_id": conversation_id,
+        "kind": "audio",
+        "protection": protection,
+        "privacy_generation": privacy_generation,
+        "audio_uri": "",
+    }
+    if shadow:
+        identity["shadow"] = True
+    aad = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    nonce = b"\x01" * 12
+    return b"OMIBP1" + nonce + AESGCM(key).encrypt(nonce, body, aad)
+
+
+def _seal_session_staging(key: bytes, body: bytes, *, segment_id: str) -> bytes:
+    import base64
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = b"\x02" * 12
+    plain = f"audio:{segment_id}:".encode() + body
+    return base64.b64encode(nonce + AESGCM(key).encrypt(nonce, plain, None))
+
+
+class _FakeSnap:
+    def __init__(self, doc_id, data):
+        self.id = doc_id
+        self._data = data
+        self.exists = data is not None
+
+    def to_dict(self):
+        return dict(self._data) if self._data is not None else None
+
+
+class _FakeDocRef:
+    def __init__(self, store, path):
+        self._store = store
+        self._path = path
+        self.id = path.rsplit("/", 1)[-1]
+
+    def get(self, field_paths=None):
+        return _FakeSnap(self.id, self._store.get(self._path))
+
+
+class _FakeQuery:
+    def __init__(self, docs):
+        self._docs = docs
+
+    def order_by(self, field):
+        return self
+
+    def limit(self, n):
+        return _FakeQuery(self._docs[:n])
+
+    def start_after(self, doc):
+        return _FakeQuery([])
+
+    def stream(self):
+        return iter(self._docs)
+
+
+class _FakeColRef:
+    def __init__(self, store, path):
+        self._store = store
+        self._path = path
+
+    def document(self, doc_id):
+        return _FakeDocRef(self._store, f"{self._path}/{doc_id}")
+
+    def order_by(self, field):
+        prefix = f"{self._path}/"
+        docs = [
+            _FakeSnap(k[len(prefix) :], v)
+            for k, v in sorted(self._store.items())
+            if k.startswith(prefix) and "/" not in k[len(prefix) :]
+        ]
+        return _FakeQuery(docs)
+
+
+class _FakeFirestore:
+    def __init__(self, docs):
+        self.project = "based-hardware"
+        self._database = "omi-uc1"
+        self._docs = docs
+
+    def document(self, path):
+        return _FakeDocRef(self._docs, path)
+
+    def collection(self, path):
+        return _FakeColRef(self._docs, path)
+
+    def get_all(self, refs, field_paths=None):
+        return [ref.get(field_paths=field_paths) for ref in refs]
+
+
+def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monkeypatch):
+    import base64
+    import struct
+
+    from utils.support import dsar_export_audio
+
+    monkeypatch.setenv("REDIS_DB_HOST", dsar_export.PROD_REDIS_DB_HOST)
+    monkeypatch.setenv("REDIS_DB_PORT", dsar_export.PROD_REDIS_DB_PORT)
+    monkeypatch.setenv("REDIS_DB_PASSWORD", "synthetic-test-password")
+
+    owner_key = hashlib.sha256(UID.encode()).hexdigest()
+    aes_key = b"\x42" * 32
+    wav_ready = b"RIFF\x24\x00\x00\x00WAVEfmt-ready"
+    wav_unmatched = b"RIFF\x24\x00\x00\x00WAVEfmt-unmatched"
+    wav_adjacent = b"RIFF\x24\x00\x00\x00WAVEfmt-adjacent"
+    wav_gap = b"RIFF\x24\x00\x00\x00WAVEfmt-gap"
+    wav_pending_proj = b"RIFF\x24\x00\x00\x00WAVEfmt-pending-proj"
+    wav_partial_slice = b"RIFF\x24\x00\x00\x00WAVEfmt-partial-slice"
+    wav_promoted = b"RIFF\x24\x00\x00\x00WAVEfmt-promoted"
+    wav_art = b"RIFF\x24\x00\x00\x00WAVEfmt-art"
+    wav_coalesced = b"RIFF\x24\x00\x00\x00WAVEfmt-coalesced"
+    wav_session = b"RIFF\x24\x00\x00\x00WAVEfmt-session"
+    wav_speech = b"RIFF\x24\x00\x00\x00WAVEfmt-speech"
+
+    ns = "batch_pipeline_prod"
+    staging_bucket = "based-hardware-batch-pipeline-staging"
+    p_ready = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_ready/aaaa1111aaaa1111aaaa1111aaaa1111.enc"
+    p_dup = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_dup/bbbb2222bbbb2222bbbb2222bbbb2222.enc"
+    p_unmatched = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_unmatched/cccc3333cccc3333cccc3333cccc3333.enc"
+    p_adjacent = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_adjacent/dddd4444dddd4444dddd4444dddd4444.enc"
+    p_gap = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_gap/dddd5555dddd5555dddd5555dddd5555.enc"
+    p_pending_proj = (
+        f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_pending_proj/dddd6666dddd6666dddd6666dddd6666.enc"
+    )
+    p_partial = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_partial/dddd7777dddd7777dddd7777dddd7777.enc"
+    p_promoted = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_promoted/dddd8888dddd8888dddd8888dddd8888.enc"
+    p_art = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_art/eeee5555eeee5555eeee5555eeee5555.enc"
+    p_manifest = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_manifest/ffff6666ffff6666ffff6666ffff6666.enc"
+    p_plan = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_plan/ffff7777ffff7777ffff7777ffff7777.enc"
+    p_coalesced = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_coalesced/ffff8888ffff8888ffff8888ffff8888.enc"
+    p_corrupt = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg_corrupt/00007777000077770000777700007777.enc"
+    ss_seg = "a" * 64
+    p_session = f"batch-pipeline/{ns}/session-staging/owners/{owner_key}/{ss_seg}/audio"
+
+    art_uri = f"gs://{staging_bucket}/{p_art}"
+    art_doc_id = hashlib.sha256(f"seg_art\0{art_uri}".encode()).hexdigest()
+    plan_uri = f"gs://{staging_bucket}/{p_plan}"
+    plan_doc_id = hashlib.sha256(f"seg_plan\0{plan_uri}".encode()).hexdigest()
+    coal_uri = f"gs://{staging_bucket}/{p_coalesced}"
+    coal_doc_id = hashlib.sha256(f"seg_coalesced\0{coal_uri}".encode()).hexdigest()
+    prom_uri = f"gs://{staging_bucket}/{p_promoted}"
+    prom_doc_id = hashlib.sha256(f"seg_promoted\0{prom_uri}".encode()).hexdigest()
+
+    fs = _FakeFirestore(
+        {
+            f"users/{UID}": {"time_zone": "America/Los_Angeles", "data_protection_level": "enhanced"},
+            f"users/{UID}/conversations/conv1": {"started_at": datetime(2023, 11, 14, 22, 13, 20, tzinfo=timezone.utc)},
+            f"{ns}_jobs/seg_ready": {
+                "state": "result_ready",
+                "merge_pending": True,
+                "capture_at": 1700001000.5,
+                "duration_seconds": 30.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv_pending",
+                "privacy_generation": 2,
+            },
+            # Committed + projection completed + fully covered by 1700000000.000-1700000060.000.batch.enc -> DEDUPED!
+            f"{ns}_jobs/seg_dup": {
+                "state": "committed",
+                "capture_at": 1700000001.0,
+                "duration_seconds": 30.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv1",
+                "privacy_generation": 2,
+            },
+            f"{ns}_results/seg_dup": {"projection_state": "completed"},
+            # Committed but conversation has NO chunks -> INCLUDED!
+            f"{ns}_jobs/seg_unmatched": {
+                "state": "committed",
+                "capture_at": 1700002000.0,
+                "duration_seconds": 25.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv_missing_chunks",
+                "privacy_generation": 2,
+            },
+            f"{ns}_results/seg_unmatched": {"projection_state": "completed"},
+            # P0 counterexample 1: adjacent disjoint 60s unit [1700000060, 1700000120) -> INCLUDED!
+            f"{ns}_jobs/seg_adjacent": {
+                "state": "committed",
+                "capture_at": 1700000060.0,
+                "duration_seconds": 60.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv1",
+                "privacy_generation": 2,
+            },
+            f"{ns}_results/seg_adjacent": {"projection_state": "completed"},
+            # P0 counterexample 2: 1-hour unit with interior gap -> INCLUDED!
+            f"{ns}_jobs/seg_gap": {
+                "state": "committed",
+                "capture_at": 1700000000.0,
+                "duration_seconds": 3600.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv1",
+                "privacy_generation": 2,
+            },
+            f"{ns}_results/seg_gap": {"projection_state": "completed"},
+            # P0 counterexample 3: committed but projection_state='pending' -> INCLUDED!
+            f"{ns}_jobs/seg_pending_proj": {
+                "state": "committed",
+                "capture_at": 1700000001.0,
+                "duration_seconds": 30.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv1",
+                "privacy_generation": 2,
+            },
+            f"{ns}_results/seg_pending_proj": {"projection_state": "pending"},
+            # P0 counterexample 4: committed+completed but chunk in conv_partial is only a 2s survivor slice -> INCLUDED!
+            f"{ns}_jobs/seg_partial": {
+                "state": "committed",
+                "capture_at": 1700008000.0,
+                "duration_seconds": 60.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv_partial",
+                "privacy_generation": 2,
+            },
+            f"{ns}_results/seg_partial": {"projection_state": "completed"},
+            # P1-3: promoted invalid-clock job (original capture_at in invalid_capture_at, artifact has privacy_gen=1).
+            f"{ns}_jobs/seg_promoted": {
+                "state": "result_ready",
+                "capture_at": 1700009999.0,
+                "invalid_capture_at": 1600000000.0,
+                "duration_seconds": 20.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv_prom",
+                "privacy_generation": 3,
+            },
+            f"{ns}_artifacts/{prom_doc_id}": {
+                "capture_at": 1600000000.0,
+                "duration_seconds": 20.0,
+                "conversation_ids": ["conv_prom"],
+                "privacy_generation": 1,
+            },
+            # Artifact-only segment (no job doc).
+            f"{ns}_artifacts/{art_doc_id}": {
+                "capture_at": 1700003000,
+                "duration_seconds": 15,
+                "conversation_ids": ["conv_art"],
+                "privacy_generation": 2,
+            },
+            # OMIRECORD1 manifest -> skipped.
+            f"{ns}_jobs/seg_manifest": {
+                "state": "result_ready",
+                "capture_at": 1700004000.0,
+                "duration_seconds": 10.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv_m",
+                "privacy_generation": 2,
+            },
+            # P1-2: stage_record_plan continuation JSON (capture_at=0, duration_seconds=1) -> decrypted & skipped!
+            f"{ns}_artifacts/{plan_doc_id}": {
+                "capture_at": None,
+                "duration_seconds": 1,
+                "conversation_ids": ["conv_plan"],
+                "privacy_generation": 2,
+            },
+            # P1-2: upload_coalescing bundle -> unpacked to audio only, stripping internal `arguments`!
+            f"{ns}_artifacts/{coal_doc_id}": {
+                "capture_at": 1700006000.0,
+                "duration_seconds": 12.0,
+                "conversation_ids": ["conv_coal"],
+                "privacy_generation": 2,
+            },
+            f"{ns}_jobs/seg_corrupt": {
+                "state": "quarantined",
+                "capture_at": 1700005000.0,
+                "duration_seconds": 12.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv_q",
+                "privacy_generation": 2,
+            },
+        }
+    )
+
+    # 2-second Omi-framed Opus header (packet_count=100, pcm_bytes=64000 = 2s).
+    two_sec_opus = struct.pack("<II", 100, 64000) + b"opus-frame"
+    primary_objects = {
+        f"chunks/{UID}/conv1/1700000000.567-1700000060.000.batch.enc": b"ENC:batch-range",
+        f"chunks/{UID}/conv1/1700003595-1700003600.batch.enc": b"ENC:int-range",
+        f"chunks/{UID}/conv_partial/1700008000.000.opus.enc": b"ENC:" + two_sec_opus,
+        f"chunks/{UID}/cap-held/cap123.opus.enc": b"ENC:cap-held-audio",
+        f"chunks/{UID}/cap-held/cap123.deadbeef.metadata.enc": b"not-audio-metadata",
+        f"playback/{UID}/conv1/conversation.mp3": b"ID3mp3",
+    }
+
+    coalesced_json = json.dumps(
+        {
+            "files": [{"name": "chunk.wav", "body": base64.b64encode(wav_coalesced).decode("ascii")}],
+            "arguments": {"lane": "backfill", "secret_internal_kwarg": "MUST_NOT_LEAK"},
+        }
+    ).encode("utf-8")
+
+    bucket_objects = {
+        "omi-private-cloud-sync": primary_objects,
+        "memories-recordings": {},
+        staging_bucket: {
+            p_ready: _seal_omibp1(
+                aes_key,
+                wav_ready,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_ready",
+                capture_at=1700001000.5,
+                duration_seconds=30.0,
+                conversation_id="conv_pending",
+                privacy_generation=2,
+            ),
+            p_dup: _seal_omibp1(
+                aes_key,
+                b"RIFF\x24\x00\x00\x00WAVEfmt-dup",
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_dup",
+                capture_at=1700000001.0,
+                duration_seconds=30.0,
+                conversation_id="conv1",
+                privacy_generation=2,
+            ),
+            p_unmatched: _seal_omibp1(
+                aes_key,
+                wav_unmatched,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_unmatched",
+                capture_at=1700002000.0,
+                duration_seconds=25.0,
+                conversation_id="conv_missing_chunks",
+                privacy_generation=2,
+            ),
+            p_adjacent: _seal_omibp1(
+                aes_key,
+                wav_adjacent,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_adjacent",
+                capture_at=1700000060.0,
+                duration_seconds=60.0,
+                conversation_id="conv1",
+                privacy_generation=2,
+            ),
+            p_gap: _seal_omibp1(
+                aes_key,
+                wav_gap,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_gap",
+                capture_at=1700000000.0,
+                duration_seconds=3600.0,
+                conversation_id="conv1",
+                privacy_generation=2,
+            ),
+            p_pending_proj: _seal_omibp1(
+                aes_key,
+                wav_pending_proj,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_pending_proj",
+                capture_at=1700000001.0,
+                duration_seconds=30.0,
+                conversation_id="conv1",
+                privacy_generation=2,
+            ),
+            p_partial: _seal_omibp1(
+                aes_key,
+                wav_partial_slice,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_partial",
+                capture_at=1700008000.0,
+                duration_seconds=60.0,
+                conversation_id="conv_partial",
+                privacy_generation=2,
+            ),
+            p_promoted: _seal_omibp1(
+                aes_key,
+                wav_promoted,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_promoted",
+                capture_at=1600000000.0,
+                duration_seconds=20.0,
+                conversation_id="conv_prom",
+                privacy_generation=1,
+            ),
+            p_art: _seal_omibp1(
+                aes_key,
+                wav_art,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_art",
+                capture_at=1700003000,
+                duration_seconds=15,
+                unit_kind="capture_span",
+                conversation_id="conv_art",
+                privacy_generation=2,
+            ),
+            p_manifest: _seal_omibp1(
+                aes_key,
+                b'OMIRECORD1\n{"references": []}',
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_manifest",
+                capture_at=1700004000.0,
+                duration_seconds=10.0,
+                conversation_id="conv_m",
+                privacy_generation=2,
+            ),
+            p_plan: _seal_omibp1(
+                aes_key,
+                b'{"version":1,"fingerprint":"fp1","units":[[10,20,[{"bucket":"omi-private-cloud-sync"}]]]}',
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_plan",
+                capture_at=0,
+                duration_seconds=1,
+                conversation_id="conv_plan",
+                privacy_generation=2,
+            ),
+            p_coalesced: _seal_omibp1(
+                aes_key,
+                coalesced_json,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg_coalesced",
+                capture_at=1700006000.0,
+                duration_seconds=12.0,
+                conversation_id="conv_coal",
+                privacy_generation=2,
+            ),
+            p_corrupt: b"OMIBP1" + b"\x00" * 40,
+            p_session: _seal_session_staging(aes_key, wav_session, segment_id=ss_seg),
+        },
+        "speech-profiles": {
+            f"{UID}/speech_profile.wav": wav_speech,
+        },
+    }
+    client = FakeClient(primary_objects, bucket_objects=bucket_objects, time_created=NOW)
+    clients = {"default": fs, "customer": fs, "data_plane": fs}
+
+    def _decrypt_preserving(data, uid):
+        assert uid == UID
+        if not data.startswith(b"ENC:"):
+            raise ValueError("bad tag")
+        return data[4:]
+
+    with patch.object(dsar_export, "_storage_client", return_value=client), patch.object(
+        dsar_export, "_credentials", return_value=FakeCredentials()
+    ), patch.object(dsar_export, "_export_chunks", side_effect=lambda uid: iter(_export_text())), patch.object(
+        dsar_export, "_decrypt_audio", side_effect=_decrypt_preserving
+    ), patch.object(
+        dsar_export, "_now", return_value=NOW
+    ), patch.object(
+        dsar_export, "private_archive_bucket", return_value="omi-private-cloud-sync"
+    ), patch.object(
+        dsar_export, "_export_firestore_clients", return_value=clients
+    ), patch.object(
+        dsar_export_audio, "_derive_owner_key", return_value=aes_key
+    ):
+        dry = dsar_export.export(
+            _args(include_staging_audio=True, include_speech_profile=True), _ctx(apply=False), ActionRecord("d1")
+        )
+        assert dry["staging_audio_deduped"] == 1
+        assert dry["staging_audio_objects"] == 12  # all non-dup blobs pre-decrypt
+        assert dry["session_staging_objects"] == 1
+        assert dry["speech_profile_objects"] == 1
+        assert dry["account_time_zone"] == "America/Los_Angeles"
+        assert dry["held_deferred_deletes_count"] == 0
+
+        rec = ActionRecord("a1")
+        applied = dsar_export.export(
+            _args(include_staging_audio=True, include_speech_profile=True), _ctx(apply=True), rec
+        )
+
+    assert applied["staging_audio_deduped"] == 1
+    assert applied["staging_manifests_skipped"] == 2  # OMIRECORD1 + stage_record_plan
+    assert applied["staging_audio_objects"] == 10  # 9 decrypted audio + 1 corrupt
+    assert applied["session_staging_objects"] == 1
+    assert applied["speech_profile_objects"] == 1
+    assert applied["audio_undecryptable"] == 1  # only p_corrupt; p_plan was cleanly decrypted & skipped
+    assert support_actions._content_free_summary(rec.summary) == rec.summary
+
+    archive = zipfile.ZipFile(io.BytesIO(_uploaded(client).data))
+    names = set(archive.namelist())
+    # All sole-copy & counterexample segments included; only seg_dup, seg_manifest, seg_plan excluded.
+    assert "audio/staging/seg_ready/aaaa1111aaaa1111aaaa1111aaaa1111.wav" in names
+    assert "audio/staging/seg_unmatched/cccc3333cccc3333cccc3333cccc3333.wav" in names
+    assert "audio/staging/seg_adjacent/dddd4444dddd4444dddd4444dddd4444.wav" in names
+    assert "audio/staging/seg_gap/dddd5555dddd5555dddd5555dddd5555.wav" in names
+    assert "audio/staging/seg_pending_proj/dddd6666dddd6666dddd6666dddd6666.wav" in names
+    assert "audio/staging/seg_partial/dddd7777dddd7777dddd7777dddd7777.wav" in names
+    assert "audio/staging/seg_promoted/dddd8888dddd8888dddd8888dddd8888.wav" in names
+    assert "audio/staging/seg_art/eeee5555eeee5555eeee5555eeee5555.wav" in names
+    assert "audio/staging/seg_coalesced/ffff8888ffff8888ffff8888ffff8888.wav" in names
+    assert "audio/staging/seg_corrupt/00007777000077770000777700007777.enc" in names
+    assert not any("seg_dup" in n for n in names)
+    assert not any("seg_manifest" in n for n in names)
+    assert not any("seg_plan" in n for n in names)
+    assert not any("metadata.enc" in n for n in names)
+    assert f"audio/session_staging/{ss_seg}.wav" in names
+    assert "audio/speech_profile.wav" in names
+
+    # Coalesced audio bytes extracted cleanly; internal arguments never leaked.
+    assert archive.read("audio/staging/seg_coalesced/ffff8888ffff8888ffff8888ffff8888.wav") == wav_coalesced
+    for member_name in names:
+        assert b"MUST_NOT_LEAK" not in archive.read(member_name)
+    assert archive.read("audio/staging/seg_promoted/dddd8888dddd8888dddd8888dddd8888.wav") == wav_promoted
+    assert archive.read("audio/staging/seg_adjacent/dddd4444dddd4444dddd4444dddd4444.wav") == wav_adjacent
+    assert archive.read("audio/staging/seg_gap/dddd5555dddd5555dddd5555dddd5555.wav") == wav_gap
+    assert archive.read("audio/staging/seg_partial/dddd7777dddd7777dddd7777dddd7777.wav") == wav_partial_slice
+    assert archive.read("audio/staging/seg_art/eeee5555eeee5555eeee5555eeee5555.wav") == wav_art
+    assert archive.read(f"audio/session_staging/{ss_seg}.wav") == wav_session
+    assert archive.read("audio/speech_profile.wav") == wav_speech
+
+    audio_manifest = json.loads(archive.read("audio/audio_manifest.json"))
+    assert audio_manifest["account_time_zone"] == "America/Los_Angeles"
+    by_path = {entry["archive_path"]: entry for entry in audio_manifest["entries"]}
+    # P1-5: batch range filenames preserve exact milliseconds and handle integer ranges.
+    assert (
+        by_path["audio/chunks/conv1/1700000000.567-1700000060.000.batch.bin"]["captured_at_utc"]
+        == "2023-11-14T22:13:20.567000Z"
+    )
+    assert by_path["audio/chunks/conv1/1700003595-1700003600.batch.bin"]["timestamp_source"] == "chunk_filename_epoch"
+    # P1-4: cap-held chunks have conversation_id=None (never "cap-held").
+    assert by_path["audio/chunks/cap-held/cap123.opus"]["conversation_id"] is None
+    assert by_path["audio/playback/conv1/conversation.mp3"]["timestamp_source"] == "conversation_started_at"
+    assert (
+        by_path["audio/staging/seg_ready/aaaa1111aaaa1111aaaa1111aaaa1111.wav"]["timestamp_source"]
+        == "batch_job_capture_at"
+    )
+    assert (
+        by_path["audio/staging/seg_art/eeee5555eeee5555eeee5555eeee5555.wav"]["timestamp_source"]
+        == "batch_artifact_capture_at"
+    )
+    assert by_path[f"audio/session_staging/{ss_seg}.wav"]["timestamp_source"] == "gcs_object_created_at"
+    assert by_path["audio/speech_profile.wav"]["category"] == "speech_profile"
+
+    sha_map = {}
+    for line in archive.read("MANIFEST.sha256").decode().splitlines():
+        sha, name = line.split("  ", 1)
+        sha_map[name] = sha
+    assert set(sha_map) == names - {"MANIFEST.sha256"}
+    for name, sha in sha_map.items():
+        assert hashlib.sha256(archive.read(name)).hexdigest() == sha
+
+
+def test_undecryptable_chunk_does_not_suppress_intact_staging_audio(monkeypatch):
+    from utils.support import dsar_export_audio
+
+    monkeypatch.setenv("REDIS_DB_HOST", dsar_export.PROD_REDIS_DB_HOST)
+    monkeypatch.setenv("REDIS_DB_PORT", dsar_export.PROD_REDIS_DB_PORT)
+    monkeypatch.setenv("REDIS_DB_PASSWORD", "synthetic-test-password")
+
+    owner_key = hashlib.sha256(UID.encode()).hexdigest()
+    aes_key = b"\x55" * 32
+    ns = "batch_pipeline_prod"
+    staging_bucket = "based-hardware-batch-pipeline-staging"
+    p_seg = f"batch-pipeline/{ns}/owners/{owner_key}/audio/seg1/11111111111111111111111111111111.enc"
+    wav_intact = b"RIFF\x24\x00\x00\x00WAVEfmt-intact"
+    fs = _FakeFirestore(
+        {
+            f"{ns}_jobs/seg1": {
+                "state": "committed",
+                "capture_at": 1700000000.0,
+                "duration_seconds": 60.0,
+                "unit_kind": "conversation",
+                "conversation_id": "conv1",
+                "privacy_generation": 1,
+            },
+            f"{ns}_results/seg1": {"projection_state": "completed"},
+        }
+    )
+    bucket_objects = {
+        "omi-private-cloud-sync": {
+            # Chunk fails decryption -> must NOT feed coverage index!
+            f"chunks/{UID}/conv1/1700000000.000-1700000060.000.batch.enc": b"CORRUPTED_CIPHERTEXT",
+        },
+        "memories-recordings": {},
+        staging_bucket: {
+            p_seg: _seal_omibp1(
+                aes_key,
+                wav_intact,
+                uid=UID,
+                namespace=ns,
+                segment_id="seg1",
+                capture_at=1700000000.0,
+                duration_seconds=60.0,
+                conversation_id="conv1",
+                privacy_generation=1,
+            )
+        },
+    }
+    client = FakeClient({}, bucket_objects=bucket_objects, time_created=NOW)
+    clients = {"default": fs, "customer": fs, "data_plane": fs}
+    with patch.object(dsar_export, "_storage_client", return_value=client), patch.object(
+        dsar_export, "_credentials", return_value=FakeCredentials()
+    ), patch.object(dsar_export, "_export_chunks", side_effect=lambda uid: iter(_export_text())), patch.object(
+        dsar_export, "_decrypt_audio", side_effect=_decrypt
+    ), patch.object(
+        dsar_export, "_now", return_value=NOW
+    ), patch.object(
+        dsar_export, "private_archive_bucket", return_value="omi-private-cloud-sync"
+    ), patch.object(
+        dsar_export, "_export_firestore_clients", return_value=clients
+    ), patch.object(
+        dsar_export_audio, "_derive_owner_key", return_value=aes_key
+    ):
+        applied = dsar_export.export(_args(include_staging_audio=True), _ctx(apply=True), ActionRecord("u1"))
+    assert applied["staging_audio_deduped"] == 0
+    assert applied["staging_audio_objects"] == 1
+    archive = zipfile.ZipFile(io.BytesIO(_uploaded(client).data))
+    assert archive.read("audio/staging/seg1/11111111111111111111111111111111.wav") == wav_intact
+
+
+def test_fetch_account_metadata_skips_deleted_conversations_when_no_legal_hold_doc():
+    from utils.support import dsar_export_audio, holds
+
+    fs = _FakeFirestore({f"users/{UID}": {"time_zone": "UTC"}})
+    with patch.object(holds, "held_deferred_deletes") as scan:
+        meta = dsar_export_audio.fetch_account_metadata(fs, UID)
+    scan.assert_not_called()
+    assert meta == {"time_zone": "UTC", "data_protection_level": "enhanced", "held_deferred_deletes_count": 0}
+
+    fs_held = _FakeFirestore(
+        {
+            f"users/{UID}": {"time_zone": "UTC"},
+            f"legal_holds/{UID}": {"active": True},
+            f"users/{UID}/deleted_conversations/c1": {"legal_hold_deferred": True, "erasure_armed": False},
+        }
+    )
+    meta_held = dsar_export_audio.fetch_account_metadata(fs_held, UID)
+    assert meta_held["held_deferred_deletes_count"] == 1
+
+
+def test_readme_gates_legal_preservation_note_and_supports_readme_note(seams):
+    from utils.support import dsar_export_audio
+
+    note = "Operator scope clarification for this export."
+    rec_none = ActionRecord("r0")
+    with patch.object(
+        dsar_export,
+        "_account_metadata",
+        return_value={"time_zone": "UTC", "data_protection_level": "enhanced", "held_deferred_deletes_count": 0},
+    ):
+        dsar_export.export(_args(readme_note=note), _ctx(apply=True), rec_none)
+    readme_none = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
+    assert "legal preservation" not in readme_none
+    assert "Notes:\n" + note in readme_none
+    assert "Account time zone on file: UTC." in readme_none
+    assert rec_none.summary["readme_note_provided"] is True
+    assert note not in json.dumps(rec_none.summary)
+
+    seams.created.clear()
+    with patch.object(
+        dsar_export,
+        "_account_metadata",
+        return_value={"time_zone": None, "data_protection_level": "enhanced", "held_deferred_deletes_count": 2},
+    ):
+        dsar_export.export(_args(), _ctx(apply=True), ActionRecord("r2"))
+    readme_held = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
+    assert "Conversations you deleted that we are keeping under a legal preservation" in readme_held
+    assert "is in audio/" in readme_held
+
+    # P2-8: when audio=False and held_deferred_deletes > 0, do not claim audio is in audio/.
+    seams.created.clear()
+    with patch.object(
+        dsar_export,
+        "_account_metadata",
+        return_value={"time_zone": None, "data_protection_level": "enhanced", "held_deferred_deletes_count": 2},
+    ):
+        dsar_export.export(_args(audio=False), _ctx(apply=True), ActionRecord("r3"))
+    readme_no_audio = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
+    assert "Conversations you deleted that we are keeping under a legal preservation" in readme_no_audio
+    assert "is in audio/" not in readme_no_audio
+
+    # P2-8: naive generated_at treated as UTC in serialize_audio_manifest.
+    naive_manifest = json.loads(
+        dsar_export_audio.serialize_audio_manifest(
+            generated_at=datetime(2026, 11, 20, 12, 30, 0),
+            account_time_zone=None,
+            entries=[],
+        )
+    )
+    assert naive_manifest["generated_at_utc"] == "2026-11-20T12:30:00Z"
+
+
+def test_workdir_and_option_validation(seams, tmp_path):
+    target_dir = tmp_path / "spool"
+    target_dir.mkdir()
+    result = dsar_export.export(_args(workdir=str(target_dir)), _ctx(apply=True), ActionRecord("w1"))
+    assert result["zip_bytes"] > 0
+    assert list(target_dir.iterdir()) == []
+
+    with pytest.raises(dsar_export.DsarExportError, match="workdir"):
+        dsar_export.export(_args(workdir=""), _ctx(apply=False), ActionRecord("w1b"))
+    with pytest.raises(dsar_export.DsarExportError, match="workdir"):
+        dsar_export.export(_args(workdir=str(tmp_path / "missing")), _ctx(apply=False), ActionRecord("w2"))
+    with pytest.raises(dsar_export.DsarExportError, match="require --audio"):
+        dsar_export.export(_args(audio=False, include_staging_audio=True), _ctx(apply=False), ActionRecord("w3"))
+    with pytest.raises(dsar_export.DsarExportError, match="require --audio"):
+        dsar_export.export(_args(audio=False, include_speech_profile=True), _ctx(apply=False), ActionRecord("w4"))
+    with pytest.raises(dsar_export.DsarExportError, match="readme-note"):
+        dsar_export.export(
+            _args(readme_note="x" * (dsar_export.MAX_README_NOTE_CHARS + 1)), _ctx(apply=False), ActionRecord("w5")
+        )
+
+
+def test_cli_parses_new_optional_flags():
+    default_args = _parser().parse_args(["dsar", "export", UID, "--approval", "n1"])
+    assert default_args.include_staging_audio is False
+    assert default_args.include_speech_profile is False
+    assert default_args.readme_note is None
+    assert default_args.workdir is None
+
+    opt_args = _parser().parse_args(
+        [
+            "dsar",
+            "export",
+            UID,
+            "--approval",
+            "n1",
+            "--include-staging-audio",
+            "--include-speech-profile",
+            "--readme-note",
+            "custom note",
+            "--workdir",
+            "/tmp",
+        ]
+    )
+    assert opt_args.include_staging_audio is True
+    assert opt_args.include_speech_profile is True
+    assert opt_args.readme_note == "custom note"
+    assert opt_args.workdir == "/tmp"

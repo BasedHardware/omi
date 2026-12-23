@@ -2,7 +2,7 @@
 set -euo pipefail
 
 chart="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-digest="sha256:$(printf '%064d' 1)"
+digest="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 render() {
   helm template prod-omi-workerd "$chart" --namespace prod-omi-backend \
     -f "$chart/values-prod.yaml" --set-string "image.digest=$digest" \
@@ -59,12 +59,17 @@ intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.
   --set-string intake.summaryHandler=https://fixture.run.app/v2/enrichment/run
   --set-string intake.summaryInvoker=fixture@based-hardware.iam.gserviceaccount.com)
 intake_render="$(render "${erase[@]}" "${intake[@]}")"
+# Intake must preserve the queue inputs admitted by the workerd install workflow.
+for key in WORKER_FINALIZATION_GATEWAY_ENABLED OMI_LLM_GATEWAY_URL OMI_LLM_GATEWAY_SERVICE_TOKEN; do
+  [[ "$disabled" != *"$key"* && "$intake_render" != *"$key"* ]] ||
+    { echo "unexpected gateway binding $key" >&2; exit 1; }
+done
 for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"' 'targetPort: intake' 'targetPort: erase' \
     'secretName: "prod-omi-workerd-intake-tls"' 'name: "prod-omi-workerd-batch-edge"' 'key: GO_BATCH_SESSION_EDGE_KEY' \
     'name: INTAKE_PORT, value: "10443"' 'name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"' \
     'configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}' 'name: REDIS_DB_PORT, value: "13151"' \
     'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}' 'name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"' \
-    'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
+    'https://fixture.run.app/v2/enrichment/run' 'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 [[ "$(grep -c 'networking.gke.io/load-balancer-type: "Internal"' <<<"$intake_render")" == 2 ]]
@@ -81,6 +86,86 @@ if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
   echo 'intake accepted invalid protected configuration' >&2
   exit 1
 fi
+
+# SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
+# SCA-10220: prod vendor slots stay above the binary default, which cannot keep up at 100% Go.
+for fragment in '{name: GO_BATCH_VENDOR_CONCURRENCY, value: "6"}' '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+  [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
+done
+quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
+[[ "$quiet" != *GO_BATCH_SESSION_NATIVE_RECORD* && "$quiet" != *GO_BATCH_ROUTE_METRICS_ENABLED* ]] ||
+  { echo 'empty nativeRecord/routeMetrics still rendered their env' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.nativeRecord=true >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.routeMetrics=on >/dev/null 2>&1; then
+  echo 'intake accepted a nativeRecord/routeMetrics value the binary would not read' >&2; exit 1
+fi
+
+# SCA-10393: the second transcriber is on in the binary; the chart renders only an explicit choice.
+[[ "$intake_render" != *GO_BATCH_GPU_SECOND_TRANSCRIBER* ]] || { echo 'default intake pinned the second transcriber switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.gpuSecondTranscriber=off)" == *'{name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: "off"}'* ]] ||
+  { echo 'second transcriber kill switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/null 2>&1; then
+  echo 'intake accepted a second transcriber value the binary would not read' >&2; exit 1
+fi
+
+# SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
+[[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.keepStagedAudio=off)" == *'{name: GO_BATCH_KEEP_STAGED_AUDIO, value: "off"}'* ]] ||
+  { echo 'staged audio kill switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
+  echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
+fi
+
+# SCA-9476: intake projects the monitored image revision by default. The kill
+# switch removes the projection but must leave the pod's monitoring label intact.
+measured="$(render "${intake[@]}")"
+unmeasured="$(render "${intake[@]}" --set intake.summaryCohort=false)"
+[[ "$disabled" == "$(render --set migration.enabled=false --set intake.summaryCohort=false)" ]] ||
+  { echo 'summary switch changed a non-intake install' >&2; exit 1; }
+for fragment in '- name: summary-cohort' 'downwardAPI:' '- path: revision' \
+    "fieldPath: metadata.labels['omi_image_revision']" \
+    'name: summary-cohort, mountPath: /var/run/workerd-summary, readOnly: true'; do
+  [[ "$measured" == *"$fragment"* && "$intake_render" == *"$fragment"* ]] ||
+    { echo "default intake missing $fragment" >&2; exit 1; }
+done
+for manifest in "$unmeasured" "$disabled" "$erase_render"; do
+  [[ "$manifest" != *summary-cohort* && "$manifest" != *'/var/run/workerd-summary'* ]] ||
+    { echo 'summary projection present with measurement or intake disabled' >&2; exit 1; }
+done
+for manifest in "$measured" "$unmeasured" "$disabled" "$erase_render"; do
+  [[ "$manifest" == *"omi_image_revision: \"${digest:7:40}\""* ]] ||
+    { echo 'missing or incorrect workerd revision label' >&2; exit 1; }
+done
+if result="$(render "${intake[@]}" --set-string intake.summaryCohort=false 2>&1)" ||
+    [[ "$result" != *'intake.summaryCohort must be boolean'* ]]; then
+  echo 'expected boolean validation for intake.summaryCohort' >&2; exit 1
+fi
+
+# The workerd-install "Admit isolated claims" preflight must let these settings change on a
+# running worker, and still refuse any other env change.
+workflow="$(git -C "$chart" rev-parse --show-toplevel)/.github/workflows/gcp_backend.yml"
+claims_jq="$(awk '/--arg admission "\$LISTENER_ADMISSION"/{on=1; next} on && /^          '"'"' "\$RUNNER_TEMP\/live.json"/{exit} on' "$workflow")"
+[[ "$claims_jq" == *'(claims == ($target[0] | claims))'* ]] || { echo 'could not extract the claims preflight' >&2; exit 1; }
+pod() {
+  jq -n --argjson extra "$1" '{spec:{replicas:2,template:{spec:{serviceAccountName:"prod-omi-workerd",containers:[{
+    name:"workerd", image:"gcr.io/based-hardware/workerd@sha256:0", env:([
+      {name:"DATABASE_URL",valueFrom:{secretKeyRef:{name:"prod-omi-workerd-runtime",key:"DATABASE_URL"}}},
+      {name:"WORKERS",value:"4"},{name:"INTAKE_PORT",value:"10443"}] + $extra)}]}}}}'
+}
+claims_ok() {
+  jq -e --slurpfile target <(pod "$2") --arg image "gcr.io/based-hardware/workerd@sha256:0" --arg admission "" \
+    --argjson identity '{"rendered_sha256":"x"}' "$claims_jq" <(pod "$1") >/dev/null 2>&1
+}
+toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
+claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
+claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
+off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"}]'
+claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
+  { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
+  { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
+  { echo 'claims preflight admitted a listed claim input change' >&2; exit 1; }
 
 transition="$chart/check-intake-transition.sh"
 off='{}'

@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Spravovat předplatné",
     "playBilledByGoogle": "Účtováno přes Google Play",
     "playPurchasePending": "Platba čeká na vyřízení. Omi Pro začne, jakmile ji Google Play potvrdí.",
+    "playRestoreOtherSignIn": "Omi Pro máte na jiném účtu. Přihlaste se účtem použitým při nákupu nebo kontaktujte podporu.",
+    "playRestoreUnavailable": "Nákup se nepodařilo ověřit. Zkuste to znovu nebo kontaktujte podporu.",
+    "playRestoreSwitch": "Přepnout účet",
+    "playRestoreSupport": "Kontaktovat podporu",
     "playPurchaseOtherAccount": "Tento nákup v Google Play patří jinému účtu Omi.",
     "playPurchaseNotConfirmed": "Nákup se zatím nepodařilo potvrdit. Zkusíme to znovu automaticky.",
     "playRenewalTerms": "Automaticky se obnovuje za uvedenou cenu, dokud ho nezrušíte. Spravovat nebo zrušit ho můžete kdykoli v Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Tato nabídka již není dostupná.",
     "shopifyClaimInvalid": "Tento odkaz je neplatný. Původní odkaz najdete v e-mailu s objednávkou.",
     "shopifyClaimFailed": "Nepodařilo se uplatnit Omi Pro. Zkuste to prosím znovu.",
-    "shopifyClaimSuccess": "Omi Pro je aktivní do {date}."
+    "shopifyClaimSuccess": "Omi Pro je aktivní do {date}.",
+    "playRestoreOtherSignInTitle": "Našli jsme vaše Omi Pro",
+    "playRestoreUnavailableTitle": "Obnovení nebylo dokončeno"
 }

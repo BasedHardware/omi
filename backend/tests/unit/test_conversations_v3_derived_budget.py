@@ -1924,3 +1924,46 @@ def test_an_on_open_allowance_load_at_the_source_limit_reads_each_seed_once(monk
     recordings, existing, _ = store.load('u', conversation_id='open', firestore_client=MemoryQuery(on_open(3)))
     assert sorted(recordings) == ['r0', 'r1', 'r2'] and 'open' in existing
     assert gets == ['r0', 'r1', 'r2']  # the repeated id is read once, and no seed past the bound
+
+
+@pytest.mark.parametrize('batched', [False, True])
+def test_reconcile_reuses_full_lookahead_snapshot_as_linked_source(monkeypatch, batched):
+    from types import SimpleNamespace
+
+    from database.firestore_read_origin import bind_read_scope, reset_read_scope
+
+    rows = neighbours()
+    rows[C + 'q'].update(v3_pending=True, v3_pending_since=AT)
+    rows[C + 'dp']['v3_recording_ids'].append('q')
+    # The terminal scan read both rows, but a bounded load seeds only p.
+    client = MemoryQuery(rows)
+    scanned = store.PendingPage([client.copy(path=C + rid).get() for rid in ('p', 'q')], complete=True)
+
+    def load():
+        return store.load('u', pending_limit=1, pending_page=scanned, batch_gets=batched, firestore_client=client)
+
+    point_reads = []
+    original_get = MemoryQuery.get
+
+    def count(self, **options):
+        if self.path == C + 'q':
+            point_reads.append(self.path)
+        snapshot = original_get(self, **options)
+        # BatchGet correlates unordered results by DocumentReference.id.
+        snapshot.reference.id = snapshot.id
+        return snapshot
+
+    monkeypatch.setattr(MemoryQuery, 'get', count)
+    scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path='/v1/conversations-v3/reconcile')})
+    try:
+        monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_reconcile_snapshot_reuse":0}')
+        before = load()
+        legacy_reads = len(point_reads)
+        point_reads.clear()
+        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+        after = load()
+        assert after == before
+        assert 'q' in after[0]
+        assert len(point_reads) == legacy_reads - 1
+    finally:
+        reset_read_scope(scope)

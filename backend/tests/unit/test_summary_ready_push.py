@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -12,6 +13,19 @@ import pytest
 import utils.other.summary_ready_push as push
 from database.summary_ready_push import EarlyConversation
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
+from utils.omi_flags import FlagRule, Snapshot
+
+
+def _write_rule(
+    monkeypatch: pytest.MonkeyPatch, active: bool = True, variant: Optional[str] = None, **payload: Any
+) -> None:
+    """Write this push's Omi rule, its payload carrying the given fields."""
+    key = push.RULE_KEY
+    rule = FlagRule(
+        key, active=active, rollout_percentage=100.0, variant=variant, payload=json.dumps(payload) if payload else None
+    )
+    monkeypatch.setattr(push.push_rule.omi_flags, 'snapshot', lambda: Snapshot(rules={key: rule}))
+
 
 # 10:30 in Los Angeles (PST, UTC-8): outside quiet hours.
 NOW = datetime(2026, 12, 2, 18, 30, tzinfo=timezone.utc)
@@ -384,7 +398,7 @@ def test_never_more_than_three_per_account(world: World):
 
 
 def test_daily_cap_holds(world: World, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 2)
+    _write_rule(monkeypatch, daily_cap=2)
     for n in range(2, 6):
         uid = f'uid-{n}'
         world.users[uid] = {'time_zone': 'America/Los_Angeles'}
@@ -606,7 +620,7 @@ def test_dry_run_logs_each_pair_once_across_ticks(world: World, monkeypatch: pyt
 def test_a_dry_run_stops_at_the_room_left_today(world: World, monkeypatch: pytest.MonkeyPatch):
     """A dry run reserves nothing, so only the pass's own room keeps it at the cap."""
     monkeypatch.setenv(push.MODE_ENV, 'dry_run')
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 2)
+    _write_rule(monkeypatch, daily_cap=2)
     for n in range(2, 6):
         uid = f'uid-{n}'
         world.users[uid] = {'time_zone': 'America/Los_Angeles'}
@@ -975,7 +989,7 @@ def test_the_signup_read_projects_the_push_fields_only():
 
     client = _Query([_Doc('u1', {'signup_platform_at': NOW})])
     get_recent_signups(NOW - timedelta(days=28), 10, firestore_client=client)
-    assert client.selected == ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at']
+    assert client.selected == ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at', 'language']
 
 
 # ------------------------------------------------------------------ promises of the pass
@@ -1047,3 +1061,130 @@ def test_a_dry_run_counts_a_summary_of_this_quarter_hour_on_the_next_tick(
         assert world.run(at)[push.WOULD_SEND_REPEAT] == 1
         assert world.run(at + timedelta(minutes=15))[push.WOULD_SEND] == 1
     assert caplog.text.count('dry_run would_send') == 1
+
+
+def test_only_a_first_send_counts_toward_its_keep_source_cohort(world: World, monkeypatch: pytest.MonkeyPatch):
+    from utils.sync.custody_keep_metrics import OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL
+
+    def sent(cohort: str) -> float:
+        return OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL.labels(
+            cohort=cohort, signal='summary_ready_push_sent'
+        )._value.get()
+
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', 'pct:100')
+    before = sent('percent'), sent('other')
+    assert world.run()[push.SENT] == 1
+    assert (sent('percent'), sent('other')) == (before[0] + 1, before[1])
+    # The repeat is claimed away before any send, so it is never counted.
+    assert world.run(NOW + timedelta(minutes=15))['already_sent'] == 1
+    assert (sent('percent'), sent('other')) == (before[0] + 1, before[1])
+
+
+# ------------------------------------------------------------------ the rule: the switch and the payload
+
+_BUILT_IN_FINGERPRINT = push.push_config.fingerprint_of(push.RULE_KEY, push.BUILT_IN)
+
+
+def test_with_no_rule_the_pass_says_it_ran_on_the_built_in_values(world: World, caplog):
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert (
+        f'summary_ready_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} '
+        'send_hours_local=8-22 daily_cap=1000 body_from_summary=True languages=0'
+    ) in caplog.text
+
+
+def test_the_built_in_values_written_as_a_payload_send_the_same_push(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog
+):
+    _write_rule(monkeypatch, **push.push_config.summary_ready_payload(push.BUILT_IN))
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    [intent] = world.sent
+    assert (intent.title, intent.body) == ('Your summary is ready', '3 topics and 2 tasks from Planning with Anna')
+    assert intent.data == {'type': 'summary_ready', 'conversation_id': 'c1', 'navigate_to': '/conversation/c1'}
+    assert f'summary_ready_push config source=payload fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+
+
+def test_the_payload_sets_what_the_push_says_and_where_it_opens(world: World, monkeypatch: pytest.MonkeyPatch):
+    _write_rule(monkeypatch, title='Recap ready', body='Open it.', route='/conversations')
+    world.users['uid-2'] = {'time_zone': 'America/Los_Angeles'}
+    world.rows['uid-2'] = [_conv('c2', topics=0, tasks=0)]
+    world.tokens['uid-2'] = ['t2']
+    assert world.run()[push.SENT] == 2
+    said = {intent.user_id: (intent.title, intent.body, intent.data['navigate_to']) for intent in world.sent}
+    assert said == {
+        UID: ('Recap ready', '3 topics and 2 tasks from Planning with Anna', '/conversations'),
+        # A summary that says too little gets the payload's plain body.
+        'uid-2': ('Recap ready', 'Open it.', '/conversations'),
+    }
+
+
+def test_the_payload_can_keep_the_summary_out_of_the_body(world: World, monkeypatch: pytest.MonkeyPatch):
+    _write_rule(monkeypatch, body_from_summary=False)
+    world.run()
+    assert world.sent[0].body == 'Tap to read it.'
+
+
+def test_an_account_gets_the_push_in_its_language_when_the_payload_has_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    _write_rule(monkeypatch, text={'es': {'title': 'Tu resumen está listo', 'body': 'Toca para leerlo.'}})
+    world.users[UID]['language'] = 'es'
+    world.users['uid-2'] = {'time_zone': 'America/Los_Angeles', 'language': 'de'}
+    world.rows['uid-2'] = [_conv('c2')]
+    world.tokens['uid-2'] = ['t2']
+    world.run()
+    said = {intent.user_id: (intent.title, intent.body) for intent in world.sent}
+    assert said == {
+        # Its body as written: the English counts never go into another language's push.
+        UID: ('Tu resumen está listo', 'Toca para leerlo.'),
+        'uid-2': ('Your summary is ready', '3 topics and 2 tasks from Planning with Anna'),
+    }
+
+
+def test_the_payload_moves_the_hours_it_may_go_in(world: World, monkeypatch: pytest.MonkeyPatch):
+    # 10:30 in Los Angeles.
+    _write_rule(monkeypatch, send_hours_local=[12, 20])
+    assert world.run()['quiet_hours'] == 1 and world.sent == []
+    _write_rule(monkeypatch, send_hours_local=[9, 11])
+    assert world.run()[push.SENT] == 1
+
+
+def test_a_payload_that_does_not_read_leaves_the_push_as_it_was(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
+    fallbacks: List[Dict[str, Any]] = []
+    monkeypatch.setattr(push.push_rule, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    # One field reads and one does not: none of it is used.
+    _write_rule(monkeypatch, title='Recap ready', route='/pay')
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert world.sent[0].title == 'Your summary is ready'
+    assert 'summary_ready_push payload_refused field=route' in caplog.text
+    assert f'summary_ready_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+    assert [(f['component'], f['from_mode'], f['to_mode'], f['outcome']) for f in fallbacks] == [
+        ('feature_flags', 'summary_ready_push_payload', 'summary_ready_push_built_in', 'degraded')
+    ]
+
+
+def test_an_inactive_rule_turns_the_push_off(world: World, monkeypatch: pytest.MonkeyPatch):
+    _write_rule(monkeypatch, active=False)
+    assert push.mode() == 'off' and world.run() is None
+    assert world.reads == [] and world.sent == [] and world.writes() == 0
+
+
+def test_a_dry_run_rule_makes_the_pass_a_dry_run(world: World, monkeypatch: pytest.MonkeyPatch):
+    _write_rule(monkeypatch, variant='dry_run')
+    assert push.mode() == 'dry_run'
+    assert world.run()[push.WOULD_SEND] == 1
+    assert world.sent == [] and world.writes() == 0
+
+
+@pytest.mark.parametrize('variant', [None, 'dry_run'])
+def test_the_env_var_off_is_off_whatever_the_rule_says(world: World, monkeypatch: pytest.MonkeyPatch, variant):
+    _write_rule(monkeypatch, variant=variant)
+    monkeypatch.setenv(push.MODE_ENV, 'off')
+    assert push.mode() == 'off' and world.run() is None
+    assert world.reads == [] and world.sent == []
+    # The job's entry does not even ask the rule.
+    asyncio.run(push.run_summary_ready_pass(True))
+    assert world.reads == []

@@ -67,6 +67,13 @@ rootProject.buildDir = '../build'
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
 }
+// Override only this build of the plugin. Other checkouts share the pub cache.
+findProject(':whisper_flutter_new')?.with { whisper ->
+    whisper.pluginManager.withPlugin('com.android.library') {
+        def baseline = rootProject.file('whisper-arm64.cmake')
+        whisper.android.defaultConfig.externalNativeBuild.cmake.arguments "-DCMAKE_PROJECT_INCLUDE=${baseline}"
+    }
+}
 subprojects {
     project.evaluationDependsOn(':app')
 }

@@ -48,6 +48,36 @@ void main() {
       expect(assembler.add(index: 4, seq: 0, numFrags: 2, payload: [1]), [1, 2]);
     });
 
+    test('a stale fragment inside the new range never fills a gap', () {
+      final assembler = LimitlessFragmentAssembler();
+      // seq 1 of a four-fragment message, then seq 0 of a two-fragment message under the same index:
+      // the stale seq 1 must not complete the new message.
+      expect(assembler.add(index: 1, seq: 1, numFrags: 4, payload: [0xEE]), isNull);
+      expect(assembler.add(index: 1, seq: 0, numFrags: 2, payload: [1]), isNull);
+      expect(assembler.length, 1);
+      expect(assembler.add(index: 1, seq: 1, numFrags: 2, payload: [2]), [1, 2]);
+      expect(assembler.length, 0);
+    });
+
+    test('a gap is never spliced even when the fragment count matches', () {
+      final assembler = LimitlessFragmentAssembler();
+      // Two entries for a two-fragment message, but seq 1 is missing: a stale seq 3 from an earlier
+      // count must not let seq 0 complete early.
+      expect(assembler.add(index: 2, seq: 3, numFrags: 4, payload: [0xEE]), isNull);
+      expect(assembler.add(index: 2, seq: 0, numFrags: 2, payload: [1]), isNull);
+      expect(assembler.add(index: 2, seq: 1, numFrags: 2, payload: [2]), [1, 2]);
+    });
+
+    test('a count that grows drops stale fragments from the smaller count', () {
+      final assembler = LimitlessFragmentAssembler();
+      expect(assembler.add(index: 3, seq: 0, numFrags: 2, payload: [0xEE]), isNull);
+      expect(assembler.add(index: 3, seq: 1, numFrags: 3, payload: [2]), isNull);
+      expect(assembler.add(index: 3, seq: 2, numFrags: 3, payload: [3]), isNull);
+      expect(assembler.length, 1);
+      expect(assembler.add(index: 3, seq: 0, numFrags: 3, payload: [1]), [1, 2, 3]);
+      expect(assembler.length, 0);
+    });
+
     test('lost fragments never grow the buffer without bound', () {
       final assembler = LimitlessFragmentAssembler();
       for (var index = 0; index < 10000; index++) {

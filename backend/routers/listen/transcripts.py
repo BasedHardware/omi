@@ -26,6 +26,7 @@ from config.refactor_modes import serving_for
 from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 
 
+from database.live_producer import LiveProducer
 from database.firestore_read_metrics import FirestoreReadSite
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
@@ -41,6 +42,7 @@ from models.transcript_segment import (
     Translation,
     transcript_segment_for_client,
 )
+from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
 from utils.enrichment.outbox import mark as mark_enrichment
@@ -147,44 +149,14 @@ class LegacyPhotoPersistError(RuntimeError):
     """Speech committed; retry the photos without replaying that speech."""
 
 
-class ConversationCache:
-    """Cache one live conversation without hiding its freshness contract."""
-
-    def __init__(self, loader: Any, monotonic: Any = time.monotonic, refresh_seconds: float = 30.0):
-        self.loader = loader
-        self.monotonic = monotonic
-        self.refresh_seconds = refresh_seconds
-        self.data: Optional[Dict[str, Any]] = None
-        self.conversation_id: Optional[str] = None
-        self.loaded_at = 0.0
-        self.protection_level = 'standard'
-
-    async def get(self, conversation_id: Optional[str], *, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
-        if not conversation_id:
-            return None
-        now = self.monotonic()
-        stale = now - self.loaded_at >= self.refresh_seconds
-        if self.data is None or self.conversation_id != conversation_id or stale or force_refresh:
-            data = await self.loader(conversation_id)
-            if data:
-                self.data = data
-                self.conversation_id = conversation_id
-                self.loaded_at = now
-                self.protection_level = data.get('data_protection_level', 'standard')
-            return data
-        return self.data
-
-    def update_segments(self, segments: List[Dict[str, Any]]) -> None:
-        if self.data is not None:
-            self.data['transcript_segments'] = segments
-
-    def clear(self) -> None:
-        self.data = None
-
-
 class TranscriptProcessor:
-    def __init__(self, host: Any):
+    def _producer_kwargs(self) -> dict[str, LiveProducer]:
+        producer = getattr(self, 'live_producer', None)
+        return {'live_producer': producer} if producer is not None else {}
+
+    def __init__(self, host: Any, *, live_producer: Optional[LiveProducer] = None):
         self.host = host
+        self.live_producer = live_producer
         self.checkpoint_inflight: dict[str, str | None] = {}
         self.checkpoint_pending: set[str] | None = None
         self.checkpoint_owner: str | None = None
@@ -441,6 +413,7 @@ class TranscriptProcessor:
                         source_hint=(coordinator.source_language if coordinator else ''),
                         policy_version=policy_version,
                         reservation=reservation,
+                        **self._producer_kwargs(),
                     )
                     if committed is not None and conversation_id == self.host.state.current_conversation_id:
                         await self.cache.get(conversation_id, force_refresh=True)
@@ -487,6 +460,7 @@ class TranscriptProcessor:
                         # document (a finalize overlapping capture).
                         invalidate_client_processing=False,
                         segment_update_fields=('translations',),
+                        **self._producer_kwargs(),
                         return_segments=True,
                     )
                     if isinstance(written, list) and conversation_id == self.host.state.current_conversation_id:
@@ -591,6 +565,7 @@ class TranscriptProcessor:
                 conversation.id,
                 [segment.model_dump() for segment in targets],
                 live_segments=fresh,
+                **self._producer_kwargs(),
                 on_end_tail=functools.partial(_queue_end_tail_rewrite, self.host.request.uid, conversation.id),
                 live_capture_reasons={str(s.id): s.capture_window_reason for s in segments},
                 **snapshot_proofs(self._capture_merge_tails, conversation.id, segments),
@@ -719,6 +694,7 @@ class TranscriptProcessor:
                         self.host.request.uid,
                         conversation_id,
                         boundary_snapshot,
+                        **self._producer_kwargs(),
                     )
                 except Exception:
                     observation.flush_failed(boundary_snapshot)
@@ -750,6 +726,7 @@ class TranscriptProcessor:
             invalidate_client_processing=False,
             **({'owner_recognition_diagnostics': diagnostic_snapshot} if diagnostic_snapshot else {}),
             segment_update_fields=('person_id', 'is_user', 'speaker_identity_status', 'speaker_match_source'),
+            **self._producer_kwargs(),
             return_segments=True,
         )
         if not written:

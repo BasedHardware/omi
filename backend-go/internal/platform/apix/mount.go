@@ -31,6 +31,16 @@ type mounted struct {
 	fences   []Admit
 	// records runs the activity hook on this read-only route (Config.RecordsActivity).
 	records bool
+	uploads chan struct{}
+}
+
+func (s *Server) routeTimeout(p Policy) time.Duration {
+	// A proxied transfer retains backend-sync's request timeout.
+	// Go custody has its own shorter budget from request entry.
+	if p.StreamUpload && s.cfg.UploadProxy != nil {
+		return time.Hour
+	}
+	return s.cfg.Timeouts[p.Timeout]
 }
 
 // Mount adds a unit's routes. It refuses, and mounts nothing of the unit, on: a duplicate
@@ -78,7 +88,10 @@ func (s *Server) Mount(u Unit) error {
 		m := &mounted{
 			unit: u.Name, route: route, reasons: reasons,
 			identity: routeIdentity{unit: u.Name, method: route.Method, pattern: route.Pattern},
-			timeout:  s.cfg.Timeouts[route.Policy.Timeout], headers: map[string]bool{},
+			timeout:  s.routeTimeout(route.Policy), headers: map[string]bool{},
+		}
+		if route.Policy.StreamUpload {
+			m.uploads = make(chan struct{}, 3)
 		}
 		if fences != nil {
 			m.fences = fences[i]
@@ -241,6 +254,9 @@ func (s *Server) facts(r Route) rules.RouteFacts {
 func (s *Server) routeProblems(route Route, facts rules.RouteFacts) []string {
 	prefix := route.Method + " " + route.Pattern + ": "
 	var problems []string
+	if route.Policy.StreamUpload && (route.Policy.JSONBody || route.Policy.MaxBodyBytes <= 0 || slices.Contains(route.Policy.Auth, AuthSignedToken)) {
+		problems = append(problems, prefix+"streaming requires body-independent auth")
+	}
 	if err := route.Policy.validateActivity(s.cfg.ActivityHook); err != nil {
 		problems = append(problems, prefix+err.Error())
 	}

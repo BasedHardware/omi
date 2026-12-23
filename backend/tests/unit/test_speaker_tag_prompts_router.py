@@ -8,10 +8,12 @@ from fastapi.testclient import TestClient
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.speaker_tag_prompts import SpeakerTagPromptQualityOutcome, SpeakerTagPromptsResponse
 from routers import speaker_tag_prompts as router_module
+from utils.other.account_gate_app import register_account_gate_handlers
 
 
 def _client(monkeypatch):
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(router_module.router)
     app.dependency_overrides[router_module.auth.get_current_user_uid] = lambda: 'u'
     for route in router_module.router.routes:

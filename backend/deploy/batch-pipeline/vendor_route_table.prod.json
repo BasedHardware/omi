@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "table_version": "cjk-soniox-1214",
+  "table_version": "ja-modulate-1218",
   "selection": "ordered",
   "gpu_floor_percent": 0.0,
   "routes": {
@@ -74,21 +74,6 @@
     },
     {
       "language_class": "zh",
-      "options": [
-        {
-          "route": "soniox",
-          "quality_tier": "accepted",
-          "quality_source": "public_eval_1127"
-        },
-        {
-          "route": "modulate",
-          "quality_tier": "accepted",
-          "quality_source": "legacy_parity"
-        }
-      ]
-    },
-    {
-      "language_class": "ja",
       "options": [
         {
           "route": "soniox",
