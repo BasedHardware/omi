@@ -1,5 +1,8 @@
 part of 'local_wal_sync.dart';
 
+// Linked recordings an upgrade sent back to the upload path in this process.
+final _upgradeReleases = Expando<bool>('upgradeReleases');
+
 /// Phone-first custody (SCA-6157 C): recordings the server answered `kept_on_device` for. It
 /// keeps nothing, so the phone is their only custodian until the on-device runner transcribes them
 /// or the user sends them to the cloud with this month's minutes (INV-CAP-1: never discarded).
@@ -45,7 +48,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds}) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     if (prefs == null || _cloudUploadNeedsHold(prefs)) return 0;
-    var rows = _wals.where((wal) => wal.isLinkedAudioKept && !_upgradeReleases.contains(wal)).toList()
+    var rows = _wals.where((wal) => wal.isLinkedAudioKept && _upgradeReleases[wal] != true).toList()
       ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
     if (maxSeconds != null) {
       var left = maxSeconds;
@@ -53,7 +56,11 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       rows = fits.isEmpty ? rows.take(1).toList() : fits;
     }
     final released = await _releasePhoneRows(rows, _sessionGeneration);
-    if (released > 0) _upgradeReleases.addAll(rows);
+    if (released > 0) {
+      for (final wal in rows) {
+        _upgradeReleases[wal] = true;
+      }
+    }
     return released;
   }
 

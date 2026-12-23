@@ -626,7 +626,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     stopReceiptWait();
     _sessionGeneration++;
     _onDeviceClaims.clear();
-    _upgradeReleases.clear();
     DrainedAudioCustody.clearApproval();
     _cancelStopRetry();
     _drainGroupBatchCounts.clear();
@@ -3903,9 +3902,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// WALs the on-device runner is transcribing now. A manual cloud Sync never releases them.
   final Set<Wal> _onDeviceClaims = Set.identity();
-
-  /// Linked recordings an upgrade sent back to the upload path in this process.
-  final Set<Wal> _upgradeReleases = Set.identity();
 
   void claimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.addAll(wals);
 
