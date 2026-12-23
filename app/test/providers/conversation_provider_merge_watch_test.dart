@@ -459,6 +459,49 @@ void main() {
       expect(reopened.mergingConversationIds, unorderedEquals(['a', 'b']));
     });
 
+    test('released originals can be selected after a failed list refresh and an offline restart', () async {
+      PlatformManager.initializeForLocalHarness();
+      ServerConversation merging(String id) => row(id, status: ConversationStatus.merging);
+      await SharedPreferencesUtil().cacheConversations([merging('a'), merging('b'), row('other')]);
+      var refreshes = 0;
+      ConversationProvider make() => ConversationProvider(
+            isSignedIn: () => true,
+            mergeConversationFetcher: (id) async => ApiSuccess(row(id)),
+            conversationListFetcher: () async {
+              refreshes++;
+              return (items: <ServerConversation>[], ok: false);
+            },
+          );
+      final provider = make()
+        ..mergeProbeInterval = const Duration(milliseconds: 5)
+        ..conversations = [merging('a')]
+        ..searchedConversations = [merging('a')]
+        ..processingConversations = [merging('b')];
+      provider.watchMerge(['a', 'b'], targetId: 'target');
+      await until(() => refreshes > 0);
+
+      void selectOriginals(ConversationProvider home) {
+        for (final id in ['a', 'b']) {
+          expect(home.isConversationMerging(id), isFalse);
+          expect(home.isConversationEligibleForMerge(id), isTrue);
+          home.toggleConversationSelection(id);
+        }
+        expect(home.canMerge, isTrue);
+      }
+
+      selectOriginals(provider);
+      expect(provider.processingConversations, isEmpty);
+      expect(provider.searchedConversations.single.status, ConversationStatus.completed);
+      expect(journal(), isNot(contains('"target"')));
+      provider.dispose();
+
+      final reopened = make();
+      addTearDown(reopened.dispose);
+      expect(await reopened.fetchConversations(), isFalse);
+      expect(reopened.conversations.map((c) => c.id), unorderedEquals(['a', 'b', 'other']));
+      selectOriginals(reopened);
+    });
+
     test('an expired watch without a target whose sources never merged drops its journal row', () async {
       final provider = ConversationProvider(
         isSignedIn: () => true,

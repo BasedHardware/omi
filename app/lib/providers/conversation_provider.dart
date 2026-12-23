@@ -2600,9 +2600,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       onRefresh: (reason) async {
         if (!current()) return;
         if (reason == MergeRefreshReason.sourcesReleased) {
-          // Retire the journal before notifying listeners that can refresh or retry.
-          _pendingMerges.remove(key);
-          await _persistMergeWatches();
+          await _restoreReleasedMergeSources(key, watch, current);
           if (!current() || _mergeWatchers[key] != watch) return;
         }
         _mergeWatchers.remove(key);

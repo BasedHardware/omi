@@ -56,6 +56,10 @@ class ConversationMergeWatch {
   bool _probing = false;
   MergeRefreshReason _reason = MergeRefreshReason.inconclusive;
   bool _sawMerging = false;
+  Map<String, ServerConversation> _releasedSources = const {};
+
+  /// The complete set of point reads that proved the originals were released.
+  Map<String, ServerConversation> get releasedSources => _releasedSources;
 
   Future<void> _refreshRecovery() async {
     try {
@@ -83,8 +87,9 @@ class ConversationMergeWatch {
     if (_cancelled || _probing || !isCurrent()) return;
     _probing = true;
     _reason = MergeRefreshReason.inconclusive;
+    _releasedSources = const {};
     try {
-      var completed = 0;
+      final completed = <String, ServerConversation>{};
       for (final id in sourceIds) {
         final result = await fetch(id);
         if (_cancelled || !isCurrent()) return;
@@ -97,15 +102,16 @@ class ConversationMergeWatch {
             return;
           }
           if (result.data.status != ConversationStatus.completed) return;
-          completed++;
+          completed[id] = result.data;
           continue;
         }
         if (result is! ApiFailure<ServerConversation> || result.problem.kind != ApiProblemKind.notFound) return;
       }
-      if (completed > 0) {
-        if (completed != sourceIds.length) return;
+      if (completed.isNotEmpty) {
+        if (completed.length != sourceIds.length) return;
         // Admission marks every source merging before returning the target ID.
         // Without admission evidence, allow a lost response the full fast window.
+        _releasedSources = completed;
         _reason = MergeRefreshReason.sourcesReleased;
         if (targetId != null || _sawMerging) _stopAndRefresh();
         return;
