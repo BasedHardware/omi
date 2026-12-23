@@ -2647,9 +2647,7 @@ def _delete_conversation_under_gate(
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),
         ):
-            conversation_tombstones.record_deletion(
-                uid, conversation_id, expected_exists=expected_exists, cascade=False
-            )
+            conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):

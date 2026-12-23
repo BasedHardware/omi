@@ -28,6 +28,32 @@ def arm(writer, client, uid, conversation_id, row):
     _arm(writer, client, uid, conversation_id, 'go_notice_due_at')
 
 
+def release_fields(recording, card_id, remaining, cascade):
+    # A stale link does not own the source. Persist a real last release
+    # even if processing must complete before the purge.
+    if recording.get('v3_backfill_run') or len(remaining) == len(recording.get('claims') or []):
+        return {}
+    if cascade and not remaining:
+        return {'v3_go_source_release': card_id}
+    if 'v3_go_source_release' in recording:
+        return {'v3_go_source_release': firestore.DELETE_FIELD}
+    return {}
+
+
+def close_recording(writer, client, uid, rid, row, tombstones, exists, now):
+    # The inferred Go purge reads the marker before acting on a deleted row.
+    source = row.get('v3_go_source_release')
+    if not exists:
+        intent = {'conversation_id': rid, 'deleted_at': now, 'created_at': row.get('created_at')}
+        if source:
+            intent['v3_source_notice'] = True
+        writer.set(tombstones.document(rid), intent)
+    if source:
+        arm_source(writer, client, uid, rid)
+    else:
+        arm(writer, client, uid, rid, row)
+
+
 def arm_source(writer, client, uid, recording_id):
     # Old dispatchers must never send a recording as an ordinary conversation.
     _arm(writer, client, uid, recording_id, 'go_source_due_at')

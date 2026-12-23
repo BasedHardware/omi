@@ -4,7 +4,7 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outl
 
 ## Deleting the final claim on a recording
 
-The [source cleanup change](changes/2026-12-23-v3-source-erasure.md) is disabled. When enabled, a new cascade tombstone carries `v3_source_cascade`. Only removal of an actual last claim marks the recording with `v3_go_source_release`. Processing may finish later. The audio purge transaction rechecks that the source is complete, unclaimed and outside pending work, then records `v3_source_notice` and a separate `go_source_due_at` obligation. An authenticated POST to `/internal/batch/privacy/v3-source-delete` carries the owner and source ID. Only a 204 acknowledges durable SQL enqueue.
+[Go source cleanup](changes/2026-12-23-v3-source-erasure.md) defaults off. After a cascade releases the last claim, closing the recording also queues its source ID. HTTP 204 acknowledges SQL enqueue.
 
 ## Day pagination and reconcile reads
 
