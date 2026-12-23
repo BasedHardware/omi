@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -53,7 +53,52 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 class AuthenticationProvider extends BaseProvider {
   FirebaseAuth get _auth => FirebaseAuth.instance;
 
-  User? user;
+  User? _user;
+  User? get user => _user;
+
+  // A counter also handles sign-out and sign-in to the same UID in one frame.
+  int _accountGeneration = 0;
+  bool _switching = false;
+  int? get accountGeneration => _switching ? null : _accountGeneration;
+  Future<void>? _retirement;
+
+  /// Explicit sign-out and deletion retire capture before Firebase exits.
+  /// A direct UID change or a session expiry can arrive without that step.
+  Future<void> retireUserState(BuildContext context, {Future<bool>? captureRetirement}) =>
+      _retirement ??= clearAllUserState(context,
+          ownerUid: _user?.uid ?? SharedPreferencesUtil().uid, captureRetirement: captureRetirement);
+
+  // The navigator can disappear and Firebase can sign back in while capture
+  // seals its tail. Keep the next tree out of the retiring sync session.
+  Future<void> _finishSwitch(Future<void> retirement) async {
+    _switching = true;
+    try {
+      await retirement;
+    } finally {
+      _retirement = null;
+      _switching = false;
+      if (hasListeners) notifyListeners();
+    }
+  }
+
+  set user(User? next) {
+    final previous = _user;
+    if (previous?.uid != next?.uid) {
+      if (previous != null) {
+        var retirement = _retirement;
+        if (retirement == null) {
+          final root = globalNavigatorKey.currentContext;
+          if (root != null && root.mounted) retirement = retireUserState(root);
+          SharedPreferencesUtil().clearAccountDisplayData(previous.uid);
+        }
+        if (!_switching && retirement != null) unawaited(_finishSwitch(retirement));
+        resetAccountNavigator();
+      }
+      _accountGeneration++;
+    }
+    _user = next;
+  }
+
   String? authToken;
   bool _loading = false;
   bool _requiresReauthentication = false;
@@ -134,6 +179,8 @@ class AuthenticationProvider extends BaseProvider {
 
   void _initializeAuthListeners() {
     _startupUid = SharedPreferencesUtil().uid;
+    // The first stream event for a restored session must not restart Home.
+    _user = _auth.currentUser;
     // DEBUG: Log initial state
     Logger.debug(
       'DEBUG AuthProvider: Initial currentUser=${_auth.currentUser?.uid}, isAnonymous=${_auth.currentUser?.isAnonymous}',
@@ -211,10 +258,6 @@ class AuthenticationProvider extends BaseProvider {
         _sessionExpirationGeneration++;
         user = null;
         authToken = null;
-        final rootContext = globalNavigatorKey.currentContext;
-        if (rootContext != null && rootContext.mounted) {
-          await clearAllUserState(rootContext);
-        }
         notifyListeners();
         await SiriIntegration.instance.accountChanged(null);
       });

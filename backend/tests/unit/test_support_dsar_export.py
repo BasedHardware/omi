@@ -5,7 +5,7 @@ import json
 import zipfile
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -137,7 +137,8 @@ def _ctx(apply):
 
 
 def _data_plane_clients(project="based-hardware", database="omi-uc1"):
-    client = SimpleNamespace(project=project, _database=database)
+    client = SimpleNamespace(project=project, _database=database, collection=MagicMock())
+    client.collection.return_value.select.return_value.limit.return_value.stream.return_value = []
     return {"default": client, "customer": client, "data_plane": client}
 
 
@@ -631,6 +632,10 @@ class _FakeColRef:
 
     def document(self, doc_id):
         return _FakeDocRef(self._store, f"{self._path}/{doc_id}")
+
+    def select(self, fields):
+        assert fields == []
+        return self.order_by("__name__")
 
     def order_by(self, field):
         prefix = f"{self._path}/"
@@ -1299,3 +1304,34 @@ def test_cli_parses_new_optional_flags():
     assert opt_args.include_speech_profile is True
     assert opt_args.readme_note == "custom note"
     assert opt_args.workdir == "/tmp"
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("in_json", [False, True])
+def test_no_raw_audio_when_deletion_cannot_be_excluded(seams, apply, in_json):
+    clients = _data_plane_clients()
+    if in_json:
+        dsar_export._export_chunks.side_effect = lambda uid: iter(['{"recording_redactions":{"applied":true}}'])
+    else:
+        clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.return_value = [
+            object()
+        ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients), patch.object(
+        dsar_export, "_audio_blobs"
+    ) as read:
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=apply), ActionRecord(action_id="partial"))
+        read.assert_not_called()
+    assert not seams.created
+
+
+def test_deletion_after_audio_enumeration_stops_publication(seams):
+    clients = _data_plane_clients()
+    clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.side_effect = [
+        [],
+        [object()],
+    ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients):
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id="late"))
+    assert not seams.created

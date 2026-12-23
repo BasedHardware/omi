@@ -914,7 +914,7 @@ overlay:
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
           # Activated by David 2026-11-22 on every role (SCA-3544); rollback is 'false'.
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
-          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
+          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
@@ -1209,13 +1209,18 @@ overlay:
           # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
           # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
-          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
-          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # SCA-9589 Shopify free-month grants: pilot from 2026-12-22 (David's 80/20 Commerce & Trial cut
+          # ruling: GO to exit shadow). Pilot grants 30 days of cardless Omi Pro for the three
+          # omi-q4-free-month SKUs only, by verified-email auto-claim on GET /v1/users/me/subscription or the
+          # 1-tap claim link/code. Shadow (2026-12-18..22) verified the HMAC webhooks and recorded 0 grants
+          # because no free-month order arrived; the internal test order was not placed. 'on' covers every
+          # mapped SKU; keep pilot until the win gate (>=25 delivered pilot orders + 7d: >=50% claimed, 0
+          # unintended charges and 0 double grants).
           # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
           # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
           # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
-          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
-          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
+          # the lookup. Rollback: 'shadow' (records grants only) or 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: pilot, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout
