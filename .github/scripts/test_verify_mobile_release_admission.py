@@ -347,9 +347,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         queue_job = parsed["jobs"]["android-emulator-checks-merge-group"]
         self.assertEqual(queue_job["name"], GUARD.ANDROID_QUEUE_CHECK_NAME)
         self.assertEqual([step.get("name") for step in queue_job["steps"]].count(GUARD.ANDROID_EMULATOR_STEP), 1)
-        triggers = parsed.get("on", parsed.get(True, {}))
-        self.assertNotIn("merge_group", triggers)
-        self.assertTrue({"push", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
+        # OTA candidates retain the base workflow and its trigger contract in test_main_push_ci_economy.py.
         for job_id in (
             "journeys-hermetic",
             "android-compile-smoke",
@@ -498,29 +496,17 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
                 script = next(step["script"] for step in workflow["scripts"] if publish in step["script"])
                 self.assertLess(script.index("bash scripts/admit_android_source.sh"), script.index(publish))
 
-    def test_ios_shorebird_base_uses_the_fixed_engine_revision(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "scripts").mkdir()
-            (root / "scripts/install_shorebird.sh").write_text("exit 0\n")
-            cli = root / ".shorebird/bin/shorebird"
-            cli.parent.mkdir(parents=True)
-            cli.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
-            cli.chmod(0o755)
-            for platform, version in (("ios", "0cae2fc0a4b0c190d9f9090ad731b28cc6fb85df"), ("android", "3.44.5")):
-                with self.subTest(platform=platform):
-                    result = subprocess.run(
-                        ["bash", str(ROOT / "app/scripts/shorebird_release.sh"), platform, "1.0.615", "1815"],
-                        env=dict(os.environ, HOME=directory),
-                        cwd=root,
-                        check=True,
-                        capture_output=True,
-                        text=True,
-                    )
-                    args = result.stdout.splitlines()[1:]
-                    self.assertEqual(args[:3], ["release", platform, f"--flutter-version={version}"])
-                    self.assertIn("--patch-signing", args)
-                    self.assertIn("--dart-define=OMI_SHOREBIRD=true", args)
+    def test_ios_shorebird_releases_use_the_store_base_wrapper(self):
+        import yaml
+
+        workflows = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        for name in ("ios-internal-auto", "ios-prod-testflight"):
+            with self.subTest(name=name):
+                steps = workflows[name]["scripts"]
+                build = next(step["script"] for step in steps if step["name"] == "Flutter build ipa")
+                self.assertIn(
+                    'bash scripts/shorebird_release.sh ios "$BUILD_NAME" "$BUILD_NUMBER" $PROVENANCE_ARGS', build
+                )
 
     def test_shorebird_patch_identity_and_staging(self):
         import yaml

@@ -141,7 +141,7 @@ func (k keptAudio) completeGPU() {
 
 func (k keptAudio) purge() {
 	k.t.Helper()
-	purger := sessionPurger{store: k.privacy, objects: k.gpu.objects, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
+	purger := sessionPurger{store: k.privacy, objects: k.gpu.objects, gate: noHold, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
 	if err := purger.pass(k.t.Context()); err != nil {
 		k.t.Fatal(err)
 	}
