@@ -40,7 +40,7 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   It starts at the stored `users/{uid}.first_device_paired_at`, which the pairing
   transaction writes once and later pairings never move. Expiry is exclusive.
   A missing or malformed value funds nothing. There is no new field, write or
-  migration. The window answers before support credit. Credit is derived from the
+  migration. The window answers before the 48-hour grace and support credit. Credit is derived from the
   month's usage total, so seconds transcribed in the window still count against a
   grant the account already holds once the window ends.
   The window also covers percentage users outside the upload gate: they keep

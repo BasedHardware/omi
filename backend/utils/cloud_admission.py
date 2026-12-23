@@ -83,11 +83,11 @@ def admit_cloud(facts: Facts) -> AdmitCloud | RefuseKeepOnDevice:
         return RefuseKeepOnDevice(RefuseReason.INACTIVE)
     if facts.paid:
         return AdmitCloud(FundingReason.TRIAL if facts.trialing else FundingReason.PAID)
+    if first_pairing_window_live(facts.first_paired_at, facts.now):
+        return AdmitCloud(FundingReason.FIRST_PAIRING_WINDOW)
     grace = facts.grace
     if grace and grace.live(facts.now):
         return AdmitCloud(FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE)
-    if first_pairing_window_live(facts.first_paired_at, facts.now):
-        return AdmitCloud(FundingReason.FIRST_PAIRING_WINDOW)
     if facts.support_seconds > 0:
         return AdmitCloud(FundingReason.SUPPORT_CREDIT)
     return RefuseKeepOnDevice(RefuseReason.UNENTITLED)

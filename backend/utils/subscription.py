@@ -1542,11 +1542,12 @@ def _funding_facts(
         else:
             raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
             first_paired_at = cloud_admission_grace.first_paired_seconds(shadow_data)
+        # First: the upload gate funds a percentage user on this answer alone, so grace must not hide it.
+        if first_pairing_window_live(first_paired_at, now):
+            return Facts(now, first_paired_at=first_paired_at), None
         grace = Grace(**raw) if raw is not None else None
         if grace and grace.live(now):
             return Facts(now, grace=grace), None
-        if first_pairing_window_live(first_paired_at, now):
-            return Facts(now, first_paired_at=first_paired_at), None
         if read_credit:
             support_credit = stored
 

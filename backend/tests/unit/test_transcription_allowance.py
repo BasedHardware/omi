@@ -514,3 +514,15 @@ def test_failed_window_read_keeps_credit_and_is_never_a_denial(sub, monkeypatch,
     _enroll(monkeypatch, 'percent')
     read.side_effect = RuntimeError('blip')
     assert resolve_at(PAIRED).reason == reason
+
+
+def test_a_live_grace_never_hides_the_window_from_the_upload_gate(monkeypatch, pairing):
+    """The gate funds a percentage upload on the window's reason alone, even with monthly credits left."""
+    resolve_at, read = pairing
+    started = WINDOW_END - 86400  # live across the end of the window
+    grace = dict(invoice_id='invoice', started_at=started, expires_at=started + 172800, consumed_at=None)
+    read.return_value = (grace, None, PAIRED)
+    _enroll(monkeypatch, 'percent')
+    assert resolve_at(started, used=0, enforce=True).reason == 'first_pairing_window'
+    assert resolve_at(WINDOW_END, used=0, enforce=True).reason == 'trial_charge_declined'
+    assert resolve_at(WINDOW_END, used=0, enforce=False).reason == 'plan_within_allowance'
