@@ -216,6 +216,37 @@ def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities
         ttl_resources('foreign/path')
 
 
+def test_rootless_purge_clears_parked_positions_with_version_check(monkeypatch):
+    from google.cloud import firestore
+
+    client = MagicMock()
+    users = client.collection('users')
+    users.document.return_value.get.return_value.exists = False
+    sweep = MagicMock()
+    client.collection.side_effect = lambda name: sweep if name == 'candidate_integration_sweep_state' else users
+    cursor = sweep.document.return_value
+    snapshot = cursor.get.return_value
+    snapshot.to_dict.return_value = {
+        'pending': 'users/a/candidate_integration_outbox/one',
+        'failed': 'users/a/candidate_integration_outbox/two',
+        'processing': 'users/ab/candidate_integration_outbox/three',
+    }
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda uid: None)
+    monkeypatch.setattr('database.user_data_deletion.search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', MagicMock())
+    monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
+    monkeypatch.setattr('database.user_data_deletion.purge_finalization_jobs', lambda *_a: None)
+    assert purge_user_subtree('a', client, MagicMock())['status'] == 'ok'
+    sweep.document.assert_called_once_with('cursor')
+    client.write_option.assert_called_once_with(last_update_time=snapshot.update_time)
+    cursor.update.assert_called_once_with(
+        {'pending': firestore.DELETE_FIELD, 'failed': firestore.DELETE_FIELD}, option=client.write_option.return_value
+    )
+    cursor.update.side_effect = RuntimeError('concurrent advance')
+    with pytest.raises(RuntimeError, match='concurrent advance'):
+        purge_user_subtree('a', client, MagicMock())
+
+
 def test_account_purge_erases_cohort_membership_and_retries_failures(monkeypatch):
     client, recursive = MagicMock(), MagicMock()
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda uid: None)
@@ -245,7 +276,13 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     user_ref = MagicMock()
     user_ref.get.return_value.exists = False
     user_ref.collections.return_value = []
-    client.collection.side_effect = lambda name: {'plugins_data': plugins, 'users': users}[name]
+    sweep = MagicMock()
+    sweep.document.return_value.get.return_value.exists = False
+    client.collection.side_effect = lambda name: {
+        'plugins_data': plugins,
+        'users': users,
+        'candidate_integration_sweep_state': sweep,
+    }[name]
     users.document.return_value = user_ref
 
     app_ref = MagicMock()

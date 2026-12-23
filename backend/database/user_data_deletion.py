@@ -139,6 +139,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # Top-level batch stores are outside users/{uid}; fence and purge them
     # before deleting the last references needed for retryable object erasure.
     from database.batch_pipeline_purge import purge_batch_owner
+    from database.candidate_integration_outbox import purge_candidate_integration_sweep_cursors
 
     purge_batch_owner(uid)
     # Membership is user data outside the recursive users/{uid} subtree, and it
@@ -208,6 +209,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
         logger.info(f"Deleting subcollection {sub.id} for user {uid}")
         with fenced_action_item_commit(uid) if sub.id == 'action_items' else nullcontext():
             delete_collection(sub, client=client)
+    purge_candidate_integration_sweep_cursors(uid, firestore_client=client)
     # A historical-source-index bump or build (database/memories.py) can land
     # after memory_state was walked; the doc holds only hashes, but drop it too.
     user_ref.collection('memory_state').document('historical_source_index').delete()

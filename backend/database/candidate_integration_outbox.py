@@ -11,6 +11,12 @@ from google.cloud.firestore_v1 import FieldFilter
 from config.explicit_reminders import POLICY_REVISION, enabled as reminders_enabled
 from database import dream_dirty
 from database._client import db, get_firestore_client
+from database.account_deletion_marker import account_deletion_document
+from database.account_deletion_policy import (
+    account_deletion_blocks_access,
+    account_deletion_restorable,
+    normalize_account_deletion_status,
+)
 from database.action_items_cache import bump_action_items_list_version
 from database.candidates import (
     TASK_INTELLIGENCE_CONTROL_COLLECTION,
@@ -619,6 +625,33 @@ def current_task_account_generation(uid: str, *, firestore_client: Any = None) -
     return parse_snapshot_strict(TaskWorkflowControl, snapshot).account_generation
 
 
+SWEEP_STATUSES = ('failed', 'processing', 'pending')
+
+
+def _cursor_owner(path: Any) -> Optional[str]:
+    if not isinstance(path, str):
+        return None
+    parts = path.split('/')
+    if len(parts) != 4 or parts[0] != 'users' or parts[2] != CANDIDATE_INTEGRATION_OUTBOX_COLLECTION:
+        return None
+    return parts[1] if parts[1] and parts[3] else None
+
+
+def purge_candidate_integration_sweep_cursors(uid: str, *, firestore_client: Any) -> None:
+    """Remove only this owner's positions. A competing advance must retry the wipe."""
+    ref = firestore_client.collection(SWEEP_CURSOR_COLLECTION).document(SWEEP_CURSOR_DOCUMENT)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        return
+    removed = {
+        status: firestore.DELETE_FIELD
+        for status, path in _snapshot_dict(snapshot).items()
+        if _cursor_owner(path) == uid
+    }
+    if removed:
+        ref.update(removed, option=firestore_client.write_option(last_update_time=snapshot.update_time))
+
+
 def read_candidate_integration_sweep_cursors(*, firestore_client: Any = None) -> dict[str, str]:
     """Last document path visited per status. Missing document means start at the beginning."""
     client = _firestore(firestore_client)
@@ -628,7 +661,7 @@ def read_candidate_integration_sweep_cursors(*, firestore_client: Any = None) ->
     payload = _snapshot_dict(snapshot)
     cursors: dict[str, str] = {}
     for status, path in payload.items():
-        if isinstance(path, str) and path:
+        if status in SWEEP_STATUSES and _cursor_owner(path):
             cursors[status] = path
     return cursors
 
@@ -641,11 +674,27 @@ def write_candidate_integration_sweep_cursors(
     """Replace the sweep cursor. One document write per pass."""
     client = _firestore(firestore_client)
     ref = client.collection(SWEEP_CURSOR_COLLECTION).document(SWEEP_CURSOR_DOCUMENT)
-    payload = {status: path for status, path in cursors.items() if path}
     transaction = client.transaction()
 
     @firestore.transactional
     def apply(write_transaction):
+        # Rebuild on each retry, including positions untouched by this pass.
+        payload = {}
+        for status in SWEEP_STATUSES:
+            path = cursors.get(status)
+            uid = _cursor_owner(path)
+            if not uid or not path:
+                continue
+            if not client.document(path).get(transaction=write_transaction, field_paths=['status']).exists:
+                continue
+            marker = account_deletion_document(uid, firestore_client=client).get(transaction=write_transaction)
+            wipe_status = normalize_account_deletion_status(
+                marker_exists=marker.exists, raw_status=_snapshot_dict(marker).get('wipe_status')
+            )
+            # A restorable account still owns its rows. Retain scan progress
+            # through grace without changing provider dispatch eligibility.
+            if account_deletion_restorable(wipe_status) or not account_deletion_blocks_access(wipe_status):
+                payload[status] = path
         write_transaction.set(ref, payload)
         return True
 

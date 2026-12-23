@@ -43,7 +43,7 @@ PENDING_GRACE = timedelta(minutes=10)
 # export that is still queued; one hour is long enough for that job to start
 # and re-stamp, or to lose the token and skip the provider.
 SWEEP_RECLAIM_AFTER = timedelta(hours=1)
-SCAN_STATUSES = ('failed', 'processing', 'pending')
+SCAN_STATUSES = integration_outbox_db.SWEEP_STATUSES
 
 
 def _aware(value: datetime) -> datetime:
@@ -363,7 +363,10 @@ async def sweep_candidate_integrations(
     remaining = max_rows
     generations: dict[str, int] = {}
     client, cursors = await run_blocking(db_executor, _load_sweep_state, firestore_client)
-    for status in SCAN_STATUSES:
+    # Rotate first access to the budget on the 15-minute schedule, even
+    # when a status cannot persist its position across passes.
+    first = int(observed.timestamp() // (15 * 60)) % len(SCAN_STATUSES)
+    for status in SCAN_STATUSES[first:] + SCAN_STATUSES[:first]:
         if remaining <= 0 or clock() >= deadline:
             break
         cursor = cursors.get(status)
