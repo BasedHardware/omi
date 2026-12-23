@@ -69,6 +69,17 @@ def _patch_document_id_query_ordering():
 
     FakeDocumentSnapshot.to_dict = _to_dict
 
+    # The fake filters via _get_by_field_path, not to_dict. The SDK
+    # compares __name__ against references with the full document path.
+    original_field = FakeDocumentSnapshot._get_by_field_path
+
+    def _query_field(self, field_path):
+        if field_path == '__name__':
+            return self.reference
+        return original_field(self, field_path)
+
+    FakeDocumentSnapshot._get_by_field_path = _query_field
+
     # fake-firestore applies stable sorts in declaration order, making the LAST
     # field primary. Firestore's first order_by is primary. #20629's explicit
     # created_at/document-id cursor reproduced the reversal in the HTTP journey.
