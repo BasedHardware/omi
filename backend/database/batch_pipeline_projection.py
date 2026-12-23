@@ -76,10 +76,11 @@ from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
 from database import native_finish_transcript
 from database.batch_pipeline_projection_usage import (
-    ON_TIME_SEGMENTS,
     charge_chain,
     commit_usage,
     extend_chain,
+    paid_on_time,
+    text_written_at,
     usage_stamp,
     billing_parts,
 )
@@ -777,6 +778,7 @@ class ProjectionStore:
         idle_execution_seconds = 0.0
         late_seconds: dict[str, float] = {}
         units: list[tuple[str, dict, float]] = []
+        written: dict[str, float | None] = {}
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -803,17 +805,25 @@ class ProjectionStore:
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
             units.append((sid, job, value))
+            written[sid] = text_written_at(entry)
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
                 source = 'sync_fresh'
         ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
-        paid_on_time = ledger.get(ON_TIME_SEGMENTS) or () if ledger.get('status') == BATCH_PARTIAL_STATUS else ()
+        paid = paid_on_time(
+            ledger,
+            [
+                (sid, written[sid], value)
+                for sid, job, value in units
+                if not (job.get('idle_backlog') or stamped_period(job) or legacy_period(job))
+            ],
+        )
         on_time: list[str] = []
         for sid, job, value in units:
             marker = job.get('idle_backlog')
             period = stamped_period(job)
-            late = None if sid in paid_on_time else late_period(job, now)
+            late = None if sid in paid else late_period(job, now)
             if marker or late:  # Not speech spoken now: stays out of the live fair-use windows.
                 idle_execution_seconds += value
             if marker and period is None:

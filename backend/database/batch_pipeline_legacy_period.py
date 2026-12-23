@@ -89,7 +89,7 @@ def late_period(job: Any, now: float) -> str | None:
 def bill_late(late: dict[str, float], already_intake: float) -> dict[str, float]:
     """Late units' months, less any ``intake`` speech already billed that no on-time unit accounts for.
 
-    Only a partial that did not record its segments, or whose billed speech was erased since, leaves such a gap.
+    Only a partial whose paid segments are unknown (``paid_on_time``) or were erased since leaves such a gap.
     It is taken from the earliest months, so the total never changes and nothing is charged twice.
     """
     result = dict(late)

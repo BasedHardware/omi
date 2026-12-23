@@ -18,6 +18,7 @@ the row parked. Newer text reopens it with a full window, as before.
 capture month (`late_period`), whatever `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED` says, and stays out of the live fair-use
 windows. A month the owner chose to spend still pays. An upload that closes within 72 h is billed as before. A partial
 records the segments it billed on time (`usage_committed_on_time_segments`), so the final close bills only the others.
+For an older partial the paid ones are those written before its bill, if they add up to the seconds billed.
 
 **Limit.** A row whose attempt is refused still stays open. Most are the v3 custody refusal (SCA-9980).
 

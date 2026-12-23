@@ -37,6 +37,7 @@ from config.firestore_read_levers import lever_enabled, lever_percent
 from config.policy import ProjectionPolicy
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay
 from database.batch_pipeline_projection_protocol import binding_from_hint
+from database.batch_pipeline_projection_usage import text_written_at
 from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES
 from database.batch_pipeline_projection_claim import projection_claim
 from database.batch_pipeline_projection_followup_clock import random_open_commit
@@ -179,17 +180,6 @@ class DiscoveryHint:
     job: dict
     entry: dict
     policy: ProjectionPolicy | None = None
-
-
-def text_written_at(entry: dict) -> float | None:
-    """When the row's text was written: the latest ``persisted_at`` of its receipt and parts."""
-    receipts = [entry.get('projection') or {}, *((entry.get('projection_parts') or {}).values())]
-    stamps = [
-        float(stamp)
-        for stamp in (receipt.get('persisted_at') for receipt in receipts if isinstance(receipt, dict))
-        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and math.isfinite(stamp)
-    ]
-    return max(stamps) if stamps else None
 
 
 def pinned_projection_policy(raw_job: dict) -> ProjectionPolicy | None:
