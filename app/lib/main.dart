@@ -451,11 +451,7 @@ Future _init() async {
   }
   ServerExperiments.instance.refreshIfDue();
   if (isAuth) {
-    PlatformManager.instance.crashReporter.identifyUser(
-      FirebaseAuth.instance.currentUser?.email ?? '',
-      SharedPreferencesUtil().fullName,
-      SharedPreferencesUtil().uid,
-    );
+    PlatformManager.instance.crashReporter.identifyUser(SharedPreferencesUtil().uid);
   }
   if (!PhysicalQualification.enabled) {
     AnalyticsManager().bindIdentity(FirebaseAuth.instance.currentUser?.uid);

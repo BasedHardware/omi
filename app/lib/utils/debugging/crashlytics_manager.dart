@@ -44,15 +44,9 @@ class CrashlyticsManager {
     }
   }
 
-  void identifyUser(String email, String name, String userId) {
+  void identifyUser(String userId) {
     if (!_deliverable) return;
     FirebaseCrashlytics.instance.setUserIdentifier(userId);
-    if (email.isNotEmpty) {
-      FirebaseCrashlytics.instance.setCustomKey('user_email', email);
-    }
-    if (name.isNotEmpty) {
-      FirebaseCrashlytics.instance.setCustomKey('user_name', name);
-    }
   }
 
   void logInfo(String message) {
