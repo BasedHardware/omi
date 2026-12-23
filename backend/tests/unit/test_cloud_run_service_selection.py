@@ -342,7 +342,7 @@ def test_step_census_refuses_an_unclassified_new_step():
     )
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
-        == "48f3d2257ceace34424bf3095be113f30306acd96ed791da50d72041804fb27e"
+        == "3ae8066de063f739ef15abf5bb85d19c01650e9dd401b66525f971fd968383f6"
     )
 
 

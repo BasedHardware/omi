@@ -67,8 +67,7 @@ def schedule(uid: str, subscription: Mapping, *, now: int | None = None) -> str:
     trial_end = subscription.get('trial_end')
     current_time = int(time.time()) if now is None else now
     if (
-        not isinstance(uid, str)
-        or not uid
+        not uid
         or not isinstance(subscription_id, str)
         or not subscription_id
         or metadata.get('uid') != uid

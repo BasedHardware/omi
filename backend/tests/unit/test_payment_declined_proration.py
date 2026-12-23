@@ -139,6 +139,9 @@ def _install_stub_modules() -> None:
 
     fallback_mod = types.ModuleType("utils.observability.fallback")
     fallback_mod.record_fallback = _shared_mock()
+    fallback_mod.bucket_outcome = _shared_mock()
+    fallback_mod.bucket_reason = _shared_mock()
+    fallback_mod.safe_label = _shared_mock()
     sys.modules["utils.observability.fallback"] = fallback_mod
 
     billing_ledger_mod = types.ModuleType("utils.observability.billing_ledger")
