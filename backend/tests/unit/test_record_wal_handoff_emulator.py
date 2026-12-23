@@ -126,7 +126,7 @@ def test_committed_reply_loss_replays_one_revision_and_one_outbox(world, monkeyp
     assert (
         len([row for row in handoff.intake_collection(client, namespace).stream() if row.to_dict().get('outbox')]) == 2
     )
-    count, oldest = handoff.pending_sample(client, namespace)
+    count, oldest = capacity.pending_sample(client, namespace)
     assert count == 2 and 0 < oldest <= accepted['accepted_at']
     # Restarted reader/producer with phone offline: no local bytes or old process state.
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
@@ -237,7 +237,7 @@ async def test_registered_handoff_status_restart_and_actual_original_erasure(wor
         assert handoff.read_status(restarted, namespace, uid, job_id)['status'] == 'processing'
     finally:
         restarted.close()
-    assert handoff.pending_sample(client, namespace)[0] == 2
+    assert capacity.pending_sample(client, namespace)[0] == 2
     assert len(list(objects.bucket('synthetic-wal-private').list_blobs(prefix=f'record-wal/{uid}/'))) == 2
     # Simulate object-only interrupted custody: account/protection erasure must
     # also find media which no committed file receipt can reference yet.

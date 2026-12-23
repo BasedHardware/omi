@@ -27,7 +27,6 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
     read_batch_owner_snapshot,
 )
-from database.firestore_read_origin import read_origin
 from database.batch_pipeline_store import FirestoreTransaction
 from database import record_wal_capacity as capacity
 
@@ -642,13 +641,3 @@ def read_status(client, namespace, uid, job_id, *, poll: bool = False):
     if run_transactional(client, read) != result:
         raise HandoffConflict('retained original authority changed during verification')
     return status(result)
-
-
-@read_origin('job:record_wal_handoff:pending_sample')
-def pending_sample(client, namespace):
-    """Indexed work discovery, independent of phones, producer switch and TTL."""
-    query = intake_collection(client, namespace)
-    # Single-field indexes only. pending_since exists exactly while unsettled.
-    oldest = list(query.order_by('wal_pending_since').limit(1).stream(timeout=10, retry=None))
-    count = query.where('wal_pending_since', '>=', 0).count().get(timeout=10, retry=None)[0][0].value
-    return int(count), (oldest[0].to_dict()['wal_pending_since'] if oldest else None)
