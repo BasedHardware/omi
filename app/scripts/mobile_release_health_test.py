@@ -500,6 +500,27 @@ class AndroidNativeTests(unittest.TestCase):
         crash = health.VitalsErrorIssue("CRASH", 1, 1, "SIGABRT", "")
         self.assertTrue(self.evaluate(FakePlayVitalsClient(issues=[crash], error=RuntimeError("503"))).should_halt)
 
+    def test_firebase_freshness_uses_both_receipts_separately_from_incident_time(self):
+        def read(project, sql):
+            sql = " ".join(sql.split())
+            for dataset in ("firebase_sessions", "firebase_crashlytics"):
+                table = f"`{project}.{dataset}.com_friend_ios_ANDROID_REALTIME`"
+                self.assertIn(f"SELECT MAX(received_timestamp) FROM {table}", sql)
+                self.assertIn(f"FROM {table} WHERE event_timestamp >=", sql)
+            self.assertIn("LEAST(", sql)
+            return [firebase_row("1783", age_minutes=120)]
+
+        for stage in ("admit", "hop"):
+            result = health.check_android_crashlytics("1783", stage=stage, baseline_build=None, env={}, bq_query=read)
+            self.assertEqual(result.action, "proceed", result.reason)
+            for age in (None, -1, 121):
+                with self.subTest(stage=stage, age=age):
+                    result = health.check_android_crashlytics(
+                        "1783", stage=stage, baseline_build=None, env={},
+                        bq_query=lambda *_: [firebase_row("1783", age_minutes=age)],
+                    )
+                    self.assertEqual(result.action, "hold")
+
     def test_firebase_ndk_and_anr_are_independent_vetoes(self):
         client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1783", "userPerceivedCrashRate", 0, 200)])
         for row in (firebase_row("1783", native_fatals=1, installs=0), firebase_row("1783", anr_installs=4)):
