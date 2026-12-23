@@ -330,6 +330,16 @@ const savePurgeReceiptSQL = `WITH part AS (
  AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
  FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
 
+// A chunk row is the only evidence of what its month's reservation holds for it
+// (sessionstore's settleReservedSQL), so the row that goes gives back what it did
+// not use: all of it when nothing was transcribed. The amount is
+// checked and capped at a chunk's length, so an odd row can never stop a deletion.
+const returnReservedSQL = `UPDATE session_audio_reservations r
+			SET seconds=GREATEST(0,r.seconds-GREATEST(0,CASE WHEN jsonb_typeof(removed.metadata->'free_reserved')='number' THEN LEAST((removed.metadata->'free_reserved')::numeric,7200)::float8 ELSE 0 END
+				-CASE WHEN removed.state='complete' THEN COALESCE(removed.speech_seconds,0) ELSE 0 END))
+			FROM removed WHERE r.uid=$1 AND r.request_key='monthly:'||(removed.metadata->>'free_period')
+			AND NOT removed.metadata ? 'free_settled'`
+
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
@@ -362,7 +372,8 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		// away. Finished, rangeless fences never dispatch a conversation purge.
 		k := session.IdempotencyKey(key)
 		if _, err := tx.Exec(ctx, `WITH removed AS (
-			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind)
+			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,speech_seconds,metadata
+			), returned AS (`+returnReservedSQL+`)
 			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
 			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
 			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5

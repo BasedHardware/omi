@@ -160,11 +160,19 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
             _record_fair_use(uid, cursor_ref, seen)
         if cumulative == prior:
             continue
+        if cumulative < prior:
+            # Either the owner was erased, or another delivery read Go after this one did. Only a
+            # reading taken after the cursor's tells them apart, and moving the cursor down on an
+            # old one would debit the difference a second time.
+            again = _readings(fetch(uid)).get(period)
+            if again is None or again[0] >= prior:
+                continue
+            cumulative, fresh_cum, metered_cum = again
         if cumulative > prior and not plan_read:
             plan, plan_read = llm_usage.resolve_usage_plan_id(uid, firestore_client=client), True
         stamp = _stamp(period, now)
 
-        def debit(tx, ref=cursor_ref, cumulative=cumulative, stamp=stamp):
+        def debit(tx, ref=cursor_ref, cumulative=cumulative, stamp=stamp, prior=prior):
             seen = ref.get(transaction=tx).to_dict() or {}
             done = _count(seen, 'seconds')
             metered_done = _count(seen, 'metered')
@@ -172,7 +180,7 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
             if cumulative <= done:
                 # Equal: another publisher got here. Lower: the owner was erased and Go started
                 # over; follow it down so only new speech is debited, never a negative or repeat.
-                if cumulative < done:
+                if cumulative < done and done == prior:
                     if added > metered_cum:
                         # Go's reservations went with the erased owner, so what the edge adds back must too.
                         tx.set(
