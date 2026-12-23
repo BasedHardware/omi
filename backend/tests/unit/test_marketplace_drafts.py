@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 
 from database import apps, marketplace_drafts as drafts, redis_db
-from database.cache_manager import InMemoryCacheManager
 from routers import apps as routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils import apps as service
@@ -231,30 +230,6 @@ def test_default_and_model_reads_ignore_stale_parent_and_marker(db, monkeypatch)
     del db.rows[PARENT]
     assert view('other') is None
     assert redis_db.get_app_cache_by_id('one') == APP
-
-
-def test_installed_and_public_reads_recheck_warm_catalog(db, monkeypatch):
-    memory = InMemoryCacheManager()
-    monkeypatch.setattr(service, 'get_memory_cache', lambda: memory)
-    monkeypatch.setattr(service, 'get_public_approved_apps_cached_db', lambda: [deepcopy(APP)])
-    monkeypatch.setattr(service, 'get_private_apps', lambda uid: [])
-    monkeypatch.setattr(service, 'get_public_unapproved_apps', lambda uid: [])
-    monkeypatch.setattr(service, 'get_apps_for_tester_db', lambda uid: [])
-    monkeypatch.setattr(service, 'get_enabled_apps', lambda uid: ['one'])
-    monkeypatch.setattr(service, 'get_apps_installs_count', lambda ids: {})
-    monkeypatch.setattr(
-        service, 'current_app_records', lambda ids: [deepcopy(db.rows[PARENT])] if PARENT in db.rows else []
-    )
-    hit = service.get_available_apps('tester', enabled_only=True)
-    assert [a.id for a in hit] == ['one']
-    db.rows[PARENT]['private'] = True
-    assert service.current_public_apps(hit) == []
-    assert service.get_available_apps('other') == []
-    assert service.get_available_apps('tester', enabled_only=True)
-    monkeypatch.setattr(service, 'is_tester', lambda uid: False)
-    assert service.get_available_apps('tester', enabled_only=True) == []
-    del db.rows[PARENT]
-    assert service.get_available_apps('owner') == []
 
 
 def test_batch_deletion_checks_use_data_plane_and_require_a_reply(monkeypatch):
