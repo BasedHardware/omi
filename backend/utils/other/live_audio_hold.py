@@ -66,6 +66,7 @@ DISCARD_REASONS = (
     'user_deleted',
     'hold_expired',  # The client has no receipt protocol: assume this audio is lost.
     'hold_expired_client_copy',  # The client got no receipt, so it still keeps its copy.
+    'merged_away',  # A merge deleted the recording before its held audio was stored: lost.
     'storage_refused',  # LIVE_AUDIO_HOLD_ENABLED is off and teardown's one retry failed.
     'interrupted',  # The session was cancelled before the frame entered a pack.
 )
@@ -88,7 +89,16 @@ for _platform in _PLATFORMS:
         SESSION_SECONDS.labels(_platform, _outcome, 'none').inc(0)
     for _reason in DISCARD_REASONS:
         SESSION_SECONDS.labels(_platform, 'discarded', _reason).inc(0)
-for _event in ('refused_gate', 'refused_storage', 'refused_other', 'recovered', 'deleted', 'expired', 'limit'):
+for _event in (
+    'refused_gate',
+    'refused_storage',
+    'refused_other',
+    'recovered',
+    'deleted',
+    'merged',
+    'expired',
+    'limit',
+):
     HOLD_EVENTS.labels(_event).inc(0)
 
 

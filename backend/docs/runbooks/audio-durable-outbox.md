@@ -206,11 +206,12 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
 - Every attempt passes the gate and tombstone fences again. If the owner deleted the recording, or an account
   deletion can no longer be cancelled, its audio is dropped as `user_deleted`. An unreadable tombstone means wait.
 - A merge deletes its sources without a tombstone, so those fences would accept audio that arrives later and store it
-  where nothing can reach or delete it. A pack that waited is therefore checked first, and is counted as expired if a
-  merge has deleted its recording. A merge that starts during that write is still a gap (SCA-10644).
+  where nothing can reach or delete it. After the socket ends, each retry therefore looks first, and a pack whose
+  recording a merge has deleted is dropped as `merged_away`. A lookup that fails never drops audio: the pack keeps
+  waiting. A merge that starts during that write is still a gap; the merge guard (SCA-10644) replaces this check.
 - A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
 - When the socket ends, audio that was refused or is queued gets one retry at once, and the conversation completes
-  only after it is stored or refused again. Otherwise a merge could delete the source before a write that would have
+  only after each piece is stored or refused again. Otherwise a merge could delete the source before a write that would have
   succeeded. The session's shutdown deadline (about 30 s after an ordinary disconnect) still bounds this wait.
 - The loop then keeps the remaining packs for up to 300 s, outside the session's task supervisor.
   `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
@@ -229,7 +230,7 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
   rest of the first 60 s after SIGTERM, but at least 8 s. What is left is then counted as expired.
 
 `omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
-`expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
+`merged`, `expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
 A `limit` event while storage is healthy means the process limit is too low. When a session settles,
 `omi_listen_session_audio_seconds_total{client_platform,outcome,reason}` reports `received`, `committed` and
 `discarded`; the first always equals the sum of the other two. Seconds are per channel. Discard reasons:
@@ -241,11 +242,12 @@ A `limit` event while storage is healthy means the process limit is too low. Whe
 | `user_deleted` | The owner deleted the recording or the account |
 | `hold_expired_client_copy` | Not stored in time; the client negotiated receipts, got none, and keeps its copy |
 | `hold_expired` | Not stored in time, and the client has no receipt protocol: assume the audio is lost |
+| `merged_away` | A merge deleted the recording before its held audio was stored: the audio is lost |
 | `storage_refused` | The switch is off and teardown's single retry failed |
 | `interrupted` | The session was cancelled before the frame entered a pack |
 
 Undecodable frames are stored but have no duration, so they do not appear in these seconds. Alert
-`omi-live-audio-not-stored` fires on any of the last four reasons. A pod in shutdown is no longer scraped, so its last
+`omi-live-audio-not-stored` fires on any of the last five reasons. A pod in shutdown is no longer scraped, so its last
 counts never reach Prometheus. Every expiry also logs `event=live_audio_hold outcome=expired`, and the log metric and
 alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. No workflow applies those two files, so an operator with log-metric and
 alert-policy write access runs this once, from the repository root:

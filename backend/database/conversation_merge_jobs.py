@@ -49,7 +49,7 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     A sync bridge keeps its source row and its audio, and has no ``merge_job_id``.
     """
     client = client_for(firestore_client)
-    source = _source(client, uid, conversation_id).get(field_paths=['deleted', 'merge_job_id'])
+    source = _source(client, uid, conversation_id).get(field_paths=['deleted', 'merge_job_id'], timeout=10)
     if source.exists:
         row = source.to_dict() or {}
         return bool(row.get('deleted') and row.get('merge_job_id'))

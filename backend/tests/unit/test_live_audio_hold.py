@@ -77,8 +77,14 @@ def world(monkeypatch):
     monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: store)
     monkeypatch.setattr(conversation_tombstones, 'db', store)
     merged = set()  # Sources that a merge deleted. The lookup itself is tested in test_conversation_merge_jobs.
-    monkeypatch.setattr(conversation_merge_jobs, 'merged_away', lambda uid, cid: cid in merged)
-    return SimpleNamespace(bucket=bucket, rows=store.rows, merged=merged)
+    lookups = []
+
+    def merged_away(uid, cid):
+        lookups.append(cid)
+        return cid in merged
+
+    monkeypatch.setattr(conversation_merge_jobs, 'merged_away', merged_away)
+    return SimpleNamespace(bucket=bucket, rows=store.rows, merged=merged, lookups=lookups)
 
 
 @pytest.fixture
@@ -315,26 +321,83 @@ async def test_deleting_the_recorded_conversation_during_the_wait_drops_only_its
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('ended', [True, False])
-async def test_audio_of_a_recording_merged_away_during_the_wait_is_counted_as_lost(world, quick, ended):
+async def test_audio_of_a_recording_merged_away_after_the_session_is_counted_as_lost(world, quick):
     """A merge leaves no tombstone, so storage alone would accept the write and keep it out of reach."""
     account, h = Account(), host()
     archive = LiveAudioArchive(h)
     gate_up(world, 'owner')
     await speak(archive, 0, 20)
     await speak(archive, 20, 10, conversation='next')
-    if ended:
-        await archive.leave()
-    await until(lambda: archive.failed and not archive.inflight)
+    await archive.leave()
     world.merged.add('recording')
     gate_down(world, 'owner')
-    await until(lambda: not any(pack.conversation_id == 'recording' for pack, _ in archive.uncommitted.values()))
-    if not ended:
-        await archive.leave()
     await settled(archive)
     assert stored(world) == acknowledged(h) == [float(index) for index in range(20, 30)]
     assert not world.bucket.list_blobs('raw-live/owner/recording/')
-    assert account.delta() == {'received': 30, 'committed': 10, 'hold_expired_client_copy': 20}
+    assert account.delta() == {'received': 30, 'committed': 10, 'merged_away': 20}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', [ServiceUnavailable('down'), TimeoutError('lookup timed out')])
+@pytest.mark.parametrize('merged', [False, True])
+async def test_a_failed_merge_lookup_never_drops_audio(world, quick, monkeypatch, failure, merged):
+    account, archive, answer = Account(), LiveAudioArchive(host()), []
+
+    def lookup(uid, cid):
+        world.lookups.append(cid)
+        if not answer:
+            raise failure
+        return answer[0]
+
+    monkeypatch.setattr(conversation_merge_jobs, 'merged_away', lookup)
+    gate_up(world, 'owner')
+    await speak(archive, 0, 10)
+    await archive.leave()
+    gate_down(world, 'owner')  # Storage is ready; only the lookup fails.
+    await until(lambda: len(world.lookups) > 3)
+    assert archive.uncommitted and stored(world) == [] and account.delta() == {}
+    answer.append(merged)
+    await settled(archive)
+    assert stored(world) == ([] if merged else [float(index) for index in range(10)])
+    assert account.delta() == {'received': 10, 'merged_away' if merged else 'committed': 10}
+
+
+@pytest.mark.asyncio
+async def test_only_a_late_retry_looks_for_a_merge(world, quick):
+    archive = LiveAudioArchive(host())
+    await speak(archive, 0, 65)
+    await archive.leave()
+    assert len(stored(world)) == 65
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 65)
+    await until(lambda: archive.failed and not archive.inflight)
+    gate_down(world, 'owner')
+    await until(lambda: not archive.uncommitted)  # Retried while connected.
+    assert world.lookups == []
+    await archive.leave()
+
+
+@pytest.mark.asyncio
+async def test_one_refused_object_does_not_end_the_wait_for_the_others(world, quick):
+    """The older pack would succeed, so it has to land before the conversation completes."""
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 60)
+    await until(lambda: archive.failed and not archive.inflight)
+    await speak(archive, 60, 5)
+
+    def refuse_the_tail(name):
+        if f'{archive.capture_session_id}/60' in name:
+            raise ServiceUnavailable('this object only')
+
+    world.bucket.before_upload = refuse_the_tail
+    gate_down(world, 'owner')
+    await archive.leave()
+    assert stored(world) == [float(index) for index in range(60)] and archive.uncommitted
+    world.bucket.before_upload = lambda name: None
+    await settled(archive)
+    assert len(stored(world)) == 65
 
 
 @pytest.mark.asyncio

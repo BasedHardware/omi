@@ -54,7 +54,7 @@ class LiveAudioArchive:
         self.inflight: set[asyncio.Task] = set()
         self._attempts: dict[int, asyncio.Task] = {}  # The held packs among them, by pack.
         self._tried: set[int] = set()  # Held packs that have had at least one attempt.
-        self._refused = 0  # Refused attempts of this session.
+        self._refused: set[int] = set()  # Packs refused since the receiver left. A gate refuses them all.
         self._faulted: set[int] = set()  # Packs refused once for a reason other than a deletion gate.
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
@@ -338,10 +338,10 @@ class LiveAudioArchive:
     def _launch(self, pack: CapturePack, channel: int) -> asyncio.Task:
         # Not host.spawn: the session's own drain must not cancel a commit.
         key = id(pack)
-        waited = self.failed or key in self._tried
+        late = self._ends_at is not None and (self.failed or key in self._tried)
         self.running.add(key)
         self._tried.add(key)
-        task = start_background_task(self._attempt(pack, channel, waited), name='raw_capture_commit')
+        task = start_background_task(self._attempt(pack, channel, late), name='raw_capture_commit')
         self.inflight.add(task)
         self._attempts[key] = task
 
@@ -356,18 +356,19 @@ class LiveAudioArchive:
         task.add_done_callback(finished)
         return task
 
-    async def _attempt(self, pack: CapturePack, channel: int, waited: bool) -> str | None:
+    async def _attempt(self, pack: CapturePack, channel: int, late: bool) -> str | None:
         """Try one pack through every storage fence. None means it is settled, not that it was stored."""
         key, uid, conversation_id = id(pack), self.host.request.uid, pack.conversation_id
         kind = None
         try:
-            # Storage refuses a deleted recording, but not one that was merged away during the wait.
+            # Storage refuses a deleted recording, but not one that was merged away after the session.
+            # A lookup that fails is an ordinary refusal: the pack keeps waiting.
             if (
-                waited
+                late
                 and conversation_id
                 and await run_blocking(db_executor, conversation_merge_jobs.merged_away, uid, conversation_id)
             ):
-                self._give_up({key})
+                self._give_up({key}, 'merged_away')
                 self._deleted.add(conversation_id)
                 self.pending_acks.pop(conversation_id, None)
             else:
@@ -384,7 +385,7 @@ class LiveAudioArchive:
             else:
                 kind = hold.refusal_kind(error)
                 hold.HOLD_EVENTS.labels(f'refused_{kind}').inc()
-                self._refused += 1
+                self._refused |= set(self.uncommitted) if kind == 'gate' else {key}
                 if not self.failed:
                     logger.warning(
                         'event=live_audio_hold outcome=waiting reason=%s type=%s', kind, type(error).__name__
@@ -503,11 +504,11 @@ class LiveAudioArchive:
         self.pending_acks.clear()
         self._give_up(keys)
 
-    def _give_up(self, keys: set[int]) -> None:
+    def _give_up(self, keys: set[int], reason: str | None = None) -> None:
         """Count these packs as lost and free them."""
         query = getattr(self.host.request.websocket, 'query_params', {})
         kept = query.get('audio_custody') == '1' or query.get('capture_receipts') == '1'
-        reason = 'hold_expired_client_copy' if kept else 'hold_expired'
+        reason = reason or ('hold_expired_client_copy' if kept else 'hold_expired')
         # A pack with a receipt is stored; only a later metadata step kept failing.
         lost = keys - self._committed
         logger.error(
@@ -517,7 +518,7 @@ class LiveAudioArchive:
             len(keys) - len(lost),
             self.host.request.uid,
         )
-        hold.HOLD_EVENTS.labels('expired').inc(len(lost))
+        hold.HOLD_EVENTS.labels('merged' if reason == 'merged_away' else 'expired').inc(len(lost))
         for key in keys:
             record_failure('raw_commit')
             self._drop(key, reason)
@@ -557,7 +558,8 @@ class LiveAudioArchive:
         """The receiver is gone. Hand over, then give waiting audio one more try before returning.
 
         The conversation can complete once this returns, and a merge can then delete it, so a write
-        that would succeed has to land first. A second refusal ends the wait; the retry loop goes on.
+        that would succeed has to land first. The wait ends once each pack is stored or refused again;
+        the retry loop goes on.
         A write that hangs is bounded by the session's shutdown deadline, which cancels this wait but
         not the write. Callers that need proof of storage use `close`.
         """
@@ -568,11 +570,11 @@ class LiveAudioArchive:
                 if self.durable:
                     self._report_refused()
             return
-        refused = self._refused
+        self._refused.clear()
         self.hand_over()
         if self.failed or any(key not in self.running for key in self.uncommitted):
             self._retry_now.set()
-            while self.uncommitted and self._refused == refused:
+            while self.uncommitted.keys() - self._refused:
                 await asyncio.sleep(0.05)
         elif self.inflight:
             await asyncio.wait(tuple(self.inflight), timeout=hold.SETTLE_WAIT_SECONDS)
