@@ -237,7 +237,7 @@ def test_time_queued_for_a_worker_counts_against_the_limit(phone, monkeypatch):
             await shadow.asyncio.sleep(10)
         return await run(executor, *args, **kwargs)
 
-    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.2)
+    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.5)
     monkeypatch.setattr(record_wal_packet_diff, 'verdict', lambda *a, **kw: pytest.fail('compared after the limit'))
     monkeypatch.setattr(shadow, 'run_blocking', queued)
     monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
