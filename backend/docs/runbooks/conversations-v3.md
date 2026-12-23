@@ -477,7 +477,7 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   head leave it as it is. A run from before the recording last became pending is dropped.
 - **Isolation.** On a due park the builder checks pending recordings within 10 seconds of the head's
   time. An overlap keeps the owner parked unless the entire group qualifies below. A source closure
-  budget always requires isolation. A head whose time cannot be checked (still
+  budget requires isolation by default. A head whose time cannot be checked (still
   recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
   failed read) counts `outcome="unproven"`.
 - **Derived budget groups.** For `v3_derived_budget`, all overlaps must be unclaimed, completed and inside
@@ -487,6 +487,18 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   rechecks each member's revision and pending bit in one masked BatchGet of at most 32 documents. A late
   write invalidates the entire group. The builder never extends an active peer hold. On success the
   next pass can reach unrelated recordings while every group member remains pending.
+- **[Extended budget groups](../listen_pusher_pipeline/changes/2026-12-23-v3-budget-overlap.md).**
+  The `v3-budget-groups` runtime cohort defaults to empty. On due budget parks, the builder uses the
+  existing membership cache (one point read on a cold miss). Unknown membership leaves the default
+  check in place. Start with one QA owner using `scripts/rollout_cohort.py`.
+  For either budget the same ascending pending query can look up to 12 hours past the original
+  right boundary, still reading at most 34 documents. Each overlap can extend the end.
+  Stop at the first start more than 10 seconds beyond that end. An overlap starting before the
+  head, a group reaching beyond the query, or an overflow document within the group leaves the
+  owner parked. The same stability, no-peer-claims and transaction checks apply to every member.
+  Check for one card for the later independent source and unchanged pending bits for the group.
+  Remove membership to stop new extended holds after the cache refresh. Existing holds expire within 24 hours. Turning
+  `CONVERSATIONS_V3_HEAD_SET_ASIDE` off also stops skipping all held heads immediately.
 - **Fence while held.** A load that reads any recording within 10 seconds of a held head's time, as a
   seed or through a closure, placed or owed, loads the head too. If that load overflows, the park names no
   head, ends the head's hold and counts `outcome="pulled_back"`. `v3_set_aside_reason` then reads
