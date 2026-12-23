@@ -204,8 +204,14 @@ def test_batch_intake_discovered_owner_uses_same_coverage_protocol(case, poll_cl
     content = capture_manifest.sync_content_id_from_claims('owner', [(name, claims[0]['sha256'])])
     if case == 'receipt':
         store.rows['content', f'owner/{content}'] = {'dispatch_protocol': 'batch_v1', 'job_id': 'bp_existing'}
-        monkeypatch.setattr(intake, 'durable_status', lambda *_: {'job_id': 'bp_existing'})
-        monkeypatch.setattr(intake, 'start_response', lambda status: sync.JSONResponse(status, status_code=202))
+        store.rows['intakes', 'bp_existing'] = {
+            'owner_id': 'owner',
+            'content_id': content,
+            'segment_ids': ['segment'],
+            'total_files': 1,
+            'lane': 'fresh',
+        }
+        store.rows['jobs', 'segment'] = {'state': 'ready'}
     answer = AsyncMock(
         return_value=live_upload._coverage_pending('owner', 'target', 'a' * 64, 'b' * 64, (1, len(audio)), memo='hit')
     )
@@ -221,6 +227,9 @@ def test_batch_intake_discovered_owner_uses_same_coverage_protocol(case, poll_cl
     before = [counter._value.get() for counter in counters]
     response = poll_client.post(URL + '?conversation_id=target', headers=headers, files=[('files', (name, audio))])
     assert response.status_code == (202 if case == 'receipt' else 503), response.text
+    if case == 'receipt':
+        assert response.json()['job_id'] == 'bp_existing'
+        assert response.json()['status'] == 'queued'
     assert ('retry-after' in response.headers) == (case != 'receipt')
     assert 'x-omi-wal-retry' not in response.headers
     ticket = response.headers.get('x-omi-wal-coverage')
