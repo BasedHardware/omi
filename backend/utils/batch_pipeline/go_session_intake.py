@@ -34,7 +34,6 @@ from database.batch_engine_pin import (
     GoCustodyConflict,
     begin_go_handoff,
     finish_external_go_handback,
-    is_earlier_sync_receipt,
     settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
@@ -326,7 +325,7 @@ async def prior_go_response(uid, previous, cid, *, store=None, pin=None):
     status = await run_blocking(sync_executor, go_session.status, uid, handle)
     if not status or status.get('job_id') != handle:
         return sync_unavailable_response('go_status_missing')
-    if pin and pin.admits_go and status.get('reopenable') is True and is_earlier_sync_receipt(previous, pin.epoch):
+    if pin and pin.admits_go and status.get('reopenable') is True and pin.follows_receipt(previous):
         return None
     response = start_response(status)
     receipt_replayed()
@@ -385,12 +384,14 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
         raise GoAdmissionUnavailable('Protected Go Batch owner')
     if pin.engine != 'to_python':
         raise GoAdmissionUnavailable('Go Batch owner is not parked')
-    advance = settle_parked_go_owner if external_intake_open() else finish_external_go_handback
+    advance = partial(
+        settle_parked_go_owner if external_intake_open() else finish_external_go_handback, store, uid, pin.epoch
+    )
     try:
         # Allow a receipt page and its empty-page proof in one upload. Each
         # call independently checks the parked epoch and persisted cursor.
         for _ in range(2):
-            current = await run_blocking(sync_executor, advance, store, uid, pin.epoch)
+            current = await run_blocking(sync_executor, advance)
             if current.engine != 'to_python':
                 GO_HANDBACK.labels('complete' if current.engine == 'python' else 'returned_to_go').inc()
                 return current

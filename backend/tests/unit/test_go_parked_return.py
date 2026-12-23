@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from google.cloud import firestore
@@ -54,6 +55,14 @@ class Workerd:
 
 
 @pytest.fixture
+def endpoint(monkeypatch):
+    """The network call to workerd, the one thing these tests replace. Each test sets its ``answer``."""
+    workerd = SimpleNamespace(answer=None)
+    monkeypatch.setattr(go_session, '_call', lambda *args: workerd.answer(*args))
+    return workerd
+
+
+@pytest.fixture
 def plane(monkeypatch, clock):  # noqa: F811  (pytest fixture)
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'protected')
     monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
@@ -85,10 +94,10 @@ def outcomes():
     return {name: go_session_intake.GO_HANDBACK.labels(name)._value.get() for name in ('complete', 'returned_to_go')}
 
 
-def test_undrained_owner_returns_to_go_with_every_receipt(plane, monkeypatch):
+def test_undrained_owner_returns_to_go_with_every_receipt(plane, endpoint):
     store, rows = plane
     workerd = Workerd([receipt(n, cancelled=n == 2) for n in range(1, 102)])
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     before = outcomes()
     with pytest.raises(go_session_intake.GoReceiptPagePending):
         retry(store)
@@ -108,11 +117,11 @@ def test_undrained_owner_returns_to_go_with_every_receipt(plane, monkeypatch):
     assert len(workerd.requests) == 3
 
 
-def test_paused_intake_keeps_the_drained_handback(plane, monkeypatch, clock):  # noqa: F811
+def test_paused_intake_keeps_the_drained_handback(plane, monkeypatch, endpoint, clock):  # noqa: F811
     store, rows = plane
     serving(monkeypatch, clock, percent=100.0, intake={**OPEN, 'open': False})
     workerd = Workerd([receipt(1)])
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     with pytest.raises(go_session.GoEpochDraining):
         retry(store)
     assert workerd.requests == [OLD_FORM] and rows[OWNER] == PARKED_ROW and ledger(1) not in rows
@@ -122,10 +131,10 @@ def test_paused_intake_keeps_the_drained_handback(plane, monkeypatch, clock):  #
 
 
 @pytest.mark.parametrize('drained', [False, True])
-def test_a_workerd_without_the_early_form_is_asked_the_old_way(plane, monkeypatch, drained):
+def test_a_workerd_without_the_early_form_is_asked_the_old_way(plane, endpoint, drained):
     store, rows = plane
     workerd = Workerd([receipt(1)], drained=drained, early=False)
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     if drained:
         assert retry(store) == EnginePin('to_go', EPOCH + 1)
         assert rows[ledger(1)]['job_id'] == receipt(1)['handle']
@@ -137,9 +146,9 @@ def test_a_workerd_without_the_early_form_is_asked_the_old_way(plane, monkeypatc
 
 
 @pytest.mark.parametrize('reason', [AdmissionFailure.UNAUTHORIZED, AdmissionFailure.FORBIDDEN])
-def test_only_an_unknown_field_falls_back(monkeypatch, reason):
+def test_only_an_unknown_field_falls_back(endpoint, reason):
     call = MagicMock(side_effect=go_session.GoAdmissionRefused('refused', reason=reason))
-    monkeypatch.setattr(go_session, '_call', call)
+    endpoint.answer = call
     with pytest.raises(go_session.GoAdmissionRefused):
         go_session.sealed_receipts(UID, EPOCH, '', early=True)
     call.assert_called_once()
@@ -162,7 +171,7 @@ def test_only_an_unknown_field_falls_back(monkeypatch, reason):
     ],
 )
 @pytest.mark.parametrize('sync', [True, False])
-def test_other_refusals_keep_the_drained_handback(plane, monkeypatch, path, change, sync):
+def test_other_refusals_keep_the_drained_handback(plane, endpoint, path, change, sync):
     store, rows = plane
     if not sync and path == USER and 'byok' in change or not sync and 'owners' in change:
         pytest.skip('cloud sync off releases these to Python')
@@ -170,27 +179,27 @@ def test_other_refusals_keep_the_drained_handback(plane, monkeypatch, path, chan
     rows[path] = {**rows.get(path, {}), **change}
     before = {key: dict(value) for key, value in rows.items()}
     workerd = Workerd([receipt(1)])
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     with pytest.raises(go_session.GoEpochDraining):
         retry(store)
     assert workerd.requests == [OLD_FORM]
     assert rows == before
 
 
-def test_an_owner_outside_the_percent_keeps_the_drained_handback(plane, monkeypatch, clock):  # noqa: F811
+def test_an_owner_outside_the_percent_keeps_the_drained_handback(plane, monkeypatch, endpoint, clock):  # noqa: F811
     """An operator may hand an owner back while intake is open, once the percent excludes the owner."""
     store, rows = plane
     serving(monkeypatch, clock, percent=0.0, intake=OPEN)
     workerd = Workerd(drained=True)
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     assert retry(store) == EnginePin('python', EPOCH + 1)
     assert workerd.requests == [OLD_FORM]
 
 
-def test_cloud_sync_off_is_released_to_python_with_receipts(plane, monkeypatch):
+def test_cloud_sync_off_is_released_to_python_with_receipts(plane, endpoint):
     store, rows = plane
     rows[USER]['private_cloud_sync_enabled'] = False
-    monkeypatch.setattr(go_session, '_call', Workerd([receipt(1), receipt(2, cancelled=True)]))
+    endpoint.answer = Workerd([receipt(1), receipt(2, cancelled=True)])
     before = outcomes()
     assert retry(store) == EnginePin('python', EPOCH + 1)
     assert owner_row(rows) == {'batch_engine': 'python', 'batch_engine_epoch': EPOCH + 1}
@@ -206,14 +215,14 @@ def test_cloud_sync_off_is_released_to_python_with_receipts(plane, monkeypatch):
         ({'data_protection_level': 'e2ee'}, None),
     ],
 )
-def test_the_move_rereads_the_account(plane, monkeypatch, change, expected):
+def test_the_move_rereads_the_account(plane, endpoint, change, expected):
     store, rows = plane
 
     def changed_during_the_call(*args):
         rows[USER].update(change)
         return Workerd()(*args)
 
-    monkeypatch.setattr(go_session, '_call', changed_during_the_call)
+    endpoint.answer = changed_during_the_call
     if expected:
         assert retry(store) == EnginePin(expected, EPOCH + 1)
     else:
@@ -222,10 +231,10 @@ def test_the_move_rereads_the_account(plane, monkeypatch, change, expected):
         assert rows[OWNER] == PARKED_ROW
 
 
-def test_a_crash_resumes_at_the_saved_page(plane, monkeypatch):
+def test_a_crash_resumes_at_the_saved_page(plane, monkeypatch, endpoint):
     store, rows = plane
     workerd = Workerd([receipt(n) for n in range(1, 151)])
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     # Between pages.
     assert fence.settle_parked_go_owner(store, UID, EPOCH) == PARKED
     assert rows[OWNER]['go_batch_handback_cursor'] == f'{100:064x}' and ledger(101) not in rows
@@ -242,10 +251,12 @@ def test_a_crash_resumes_at_the_saved_page(plane, monkeypatch):
     assert [r['after'] for r in workerd.requests] == ['', *(f'{n:064x}' for n in (100, 150, 150))]
 
 
-def test_a_pause_or_an_older_workerd_between_pages_keeps_the_owner_parked(plane, monkeypatch, clock):  # noqa: F811
+def test_a_pause_or_an_older_workerd_between_pages_keeps_the_owner_parked(
+    plane, monkeypatch, endpoint, clock
+):  # noqa: F811
     store, rows = plane
     workerd = Workerd([receipt(n) for n in range(1, 151)])
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     assert fence.settle_parked_go_owner(store, UID, EPOCH) == PARKED
     halfway = dict(rows[OWNER])
     workerd.early = False
@@ -262,7 +273,7 @@ def test_a_pause_or_an_older_workerd_between_pages_keeps_the_owner_parked(plane,
 
 
 @pytest.mark.parametrize('page', [1, 2])
-def test_a_pause_during_one_retry_leaves_the_owner_parked(plane, monkeypatch, clock, page):  # noqa: F811
+def test_a_pause_during_one_retry_leaves_the_owner_parked(plane, monkeypatch, endpoint, clock, page):  # noqa: F811
     """The move checks the pause again in its transaction, so a pause during either call stops it."""
     store, rows = plane
     workerd = Workerd([receipt(1)])
@@ -273,7 +284,7 @@ def test_a_pause_during_one_retry_leaves_the_owner_parked(plane, monkeypatch, cl
             serving(monkeypatch, clock, percent=100.0, intake={**OPEN, 'open': False})
         return reply
 
-    monkeypatch.setattr(go_session, '_call', paused_during_the_call)
+    endpoint.answer = paused_during_the_call
     with pytest.raises(go_session_intake.GoAdmissionUnavailable):
         retry(store)
     assert fence.read_pin(rows[OWNER]) == PARKED
@@ -282,7 +293,7 @@ def test_a_pause_during_one_retry_leaves_the_owner_parked(plane, monkeypatch, cl
 
 @pytest.mark.parametrize('settled', [EnginePin('to_go', EPOCH + 1), EnginePin('python', EPOCH + 1)])
 @pytest.mark.parametrize('page', [[], [receipt(1)]], ids=['empty', 'page'])
-def test_a_slower_retry_accepts_the_winners_move(plane, monkeypatch, settled, page):
+def test_a_slower_retry_accepts_the_winners_move(plane, endpoint, settled, page):
     store, rows = plane
 
     def other_retry_wins(*args):
@@ -290,43 +301,43 @@ def test_a_slower_retry_accepts_the_winners_move(plane, monkeypatch, settled, pa
         rows[OWNER] = {'batch_engine': settled.engine, 'batch_engine_epoch': settled.epoch}
         return reply
 
-    monkeypatch.setattr(go_session, '_call', other_retry_wins)
+    endpoint.answer = other_retry_wins
     conflicts = go_session_intake.batch_rollout.custody_conflict._value.get()
     assert retry(store) == settled
     assert fence.read_pin(rows[OWNER]) == settled and ledger(1) not in rows
     assert go_session_intake.batch_rollout.custody_conflict._value.get() == conflicts
 
 
-def test_a_retry_that_go_no_longer_takes_accepts_an_earlier_move(plane, monkeypatch):
+def test_a_retry_that_go_no_longer_takes_accepts_an_earlier_move(plane, endpoint):
     store, rows = plane
     rows[OWNER].update(batch_engine='to_go', batch_engine_epoch=EPOCH + 1)
     rows[USER]['byok'] = {'active': True}
-    monkeypatch.setattr(go_session, '_call', MagicMock(side_effect=AssertionError('nothing to ask')))
+    endpoint.answer = MagicMock(side_effect=AssertionError('nothing to ask'))
     assert retry(store) == EnginePin('to_go', EPOCH + 1)
 
 
-def test_a_file_retried_and_then_deleted_is_reported_as_cancelled(plane, monkeypatch):
+def test_a_file_retried_and_then_deleted_is_reported_as_cancelled(plane, endpoint):
     store, rows = plane
     handle = receipt(1)['handle']
     rows[ledger(1)] = {'engine': 'go', 'engine_epoch': EPOCH - 2, 'status': 'go_session_receipt', 'job_id': handle}
-    monkeypatch.setattr(go_session, '_call', Workerd([receipt(1, cancelled=True)]))
+    endpoint.answer = Workerd([receipt(1, cancelled=True)])
     assert retry(store) == EnginePin('to_go', EPOCH + 1)
     assert (rows[ledger(1)]['status'], rows[ledger(1)]['job_id']) == ('owner_cancelled', handle)
 
 
-def test_a_different_epoch_is_still_a_conflict(plane, monkeypatch):
+def test_a_different_epoch_is_still_a_conflict(plane, endpoint):
     store, rows = plane
     rows[OWNER]['batch_engine_epoch'] = EPOCH + 2
     workerd = Workerd()
-    monkeypatch.setattr(go_session, '_call', workerd)
+    endpoint.answer = workerd
     with pytest.raises(go_session.GoAdmissionUnavailable, match='custody conflict'):
         retry(store)
     assert not workerd.requests
 
 
-def test_the_upload_that_moves_the_owner_continues_in_go(plane, monkeypatch):
+def test_the_upload_that_moves_the_owner_continues_in_go(plane, endpoint):
     store, _ = plane
-    monkeypatch.setattr(go_session, '_call', Workerd([receipt(1)]))
+    endpoint.answer = Workerd([receipt(1)])
     assert asyncio.run(go_session_intake.admission_pin(UID, store)) == EnginePin('to_go', EPOCH + 1)
 
 
@@ -340,12 +351,12 @@ def test_the_upload_that_moves_the_owner_continues_in_go(plane, monkeypatch):
         ({'dispatch_protocol': 'batch_v1', 'status': 'completed'}, False),
     ],
 )
-def test_a_file_retried_in_a_later_epoch_keeps_its_latest_receipt(plane, monkeypatch, earlier, replaced):
+def test_a_file_retried_in_a_later_epoch_keeps_its_latest_receipt(plane, endpoint, earlier, replaced):
     """A failed file is taken again at a later epoch. Another decode can give it another handle, which must
     not refuse every upload of the owner at the next handback."""
     store, rows = plane
     rows[ledger(1)] = {**earlier, 'job_id': f'bp_go_{99:064x}'}
-    monkeypatch.setattr(go_session, '_call', Workerd([receipt(1)]))
+    endpoint.answer = Workerd([receipt(1)])
     if not replaced:
         with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='custody conflict'):
             retry(store)

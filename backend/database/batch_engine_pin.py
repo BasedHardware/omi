@@ -46,6 +46,18 @@ class EnginePin:
         # to_go drains Python. Go drains during to_python until the reverse seal.
         return self.engine in ('python', 'to_go')
 
+    def follows_receipt(self, row: Mapping) -> bool:
+        """``row`` is an ordinary file Go took before this epoch, as a handback left it in the content ledger."""
+        taken = row.get('engine_epoch')
+        return (
+            row.get('engine') == 'go'
+            and row.get('status') == 'go_session_receipt'
+            and 'kind' not in row
+            and 'record_content_id' not in row
+            and type(taken) is int
+            and 0 < taken < self.epoch
+        )
+
 
 class InvalidEnginePin(ValueError):
     """An explicit but malformed fence cannot authorize either writer."""
@@ -80,19 +92,6 @@ def require_python_admission(
         if not (handles_external_handback and owner.get(EXTERNAL_PIN) is True):
             batch_rollout.go_admission_required.inc()
         raise GoAdmissionRequired(pin)
-
-
-def is_earlier_sync_receipt(row: Mapping, epoch: int) -> bool:
-    """An ordinary file Go took before ``epoch``, as a handback left it in the content ledger."""
-    taken = row.get('engine_epoch')
-    return (
-        row.get('engine') == 'go'
-        and row.get('status') == 'go_session_receipt'
-        and 'kind' not in row
-        and 'record_content_id' not in row
-        and type(taken) is int
-        and 0 < taken < epoch
-    )
 
 
 def pin_fields(owner: Mapping) -> dict:
@@ -375,7 +374,7 @@ def _project_external_receipts(store, uid, expected, after, receipts, *, operato
             row = current.to_dict() or {}
             if not current.exists:
                 writes.append((tx.create, target, handle, cancelled))
-            elif is_earlier_sync_receipt(row, expected.epoch):
+            elif expected.follows_receipt(row):
                 # Go took this failed file again. The later receipt answers for it: its handle can differ if the
                 # file decoded differently, and its recording can have been deleted since.
                 writes.append((tx.set, target, handle, cancelled))

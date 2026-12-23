@@ -135,7 +135,7 @@ def native_unit_count(uid, paths, handle):
 
 def still_owned(store, uid, cid, content_id, pin, generation, target):
     """Do not send on a stale authorization after decoding or owner enrollment."""
-    from database.batch_engine_pin import EXTERNAL_PIN, is_earlier_sync_receipt, read_pin, requires_python_byok
+    from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
     from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
 
     def read(tx):
@@ -143,7 +143,7 @@ def still_owned(store, uid, cid, content_id, pin, generation, target):
         if owner.get(EXTERNAL_PIN) is not True or read_pin(owner) != pin:
             return False
         prior = tx.get('content', f'{uid}/{content_id}')
-        if prior and not is_earlier_sync_receipt(prior, pin.epoch):
+        if prior and not pin.follows_receipt(prior):
             return False
         snapshots = {}
         read_batch_owner_snapshot(
