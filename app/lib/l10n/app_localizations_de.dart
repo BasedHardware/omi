@@ -34,6 +34,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get deleteConversationTitle => 'Unterhaltung löschen?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Cloud-Kopien werden aus deinem Konto und von allen synchronisierten Geräten gelöscht. Sobald „Rückgängig“ verschwindet, ist die Löschung endgültig.';
+
+  @override
   String get deleteConversationMessage =>
       'Dadurch werden auch zugehörige Erinnerungen, Aufgaben und Audiodateien gelöscht.';
 

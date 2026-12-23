@@ -1895,19 +1895,22 @@ enum ConversationActionSurface {
   overflow("overflow"),
   detailBody("detail_body"),
   rowLongPress("row_long_press"),
-  rowSwipe("row_swipe");
+  rowSwipe("row_swipe"),
+  selectionToolbar("selection_toolbar"),
+  episode("episode");
   const ConversationActionSurface(this.wireName);
   final String wireName;
 }
 
 final class ConversationAction extends RegisteredEvent {
-  const ConversationAction({required this.action, required this.surface});
+  const ConversationAction({required this.action, required this.surface, this.count});
   final ConversationActionAction action;
   final ConversationActionSurface surface;
+  final int? count;
   @override
   String get wireName => "Conversation Action";
   @override
-  Map<String, Object> get properties => {"action": action.wireName, "surface": surface.wireName};
+  Map<String, Object> get properties => {"action": action.wireName, "surface": surface.wireName, if (count != null) "count": count!};
 }
 
 enum ConversationAskOpenedConversationState {

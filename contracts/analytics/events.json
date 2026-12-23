@@ -2983,8 +2983,15 @@
             "overflow",
             "detail_body",
             "row_long_press",
-            "row_swipe"
+            "row_swipe",
+            "selection_toolbar",
+            "episode"
           ]
+        },
+        "count": {
+          "type": "int",
+          "wire_name": "count",
+          "optional": true
         }
       },
       "consumers": [
