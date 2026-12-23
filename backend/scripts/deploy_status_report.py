@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Mapping, cast
 
@@ -34,6 +35,10 @@ class Finding:
     severity: str
     scope: str
     message: str
+
+
+class RollbackCountMismatch(Finding):
+    """Separate deployment and pod reads may straddle an autoscaler update."""
 
 
 @dataclass(frozen=True)
@@ -76,16 +81,21 @@ def main() -> int:
     candidate_tracker: dict[str, Any] | None = None
 
     if include_gke:
-        k8s_state = load_json(args.k8s_state) if args.k8s_state else fetch_k8s_state(namespace)
         gke_services = cast(list[str], args.gke_services or list(DEFAULT_GKE_SERVICES))
-        section, gke_findings = render_gke_report(
-            k8s_state,
-            namespace=namespace,
-            services=gke_services,
-            now=now,
-            stale_rs_threshold_minutes=args.stale_rs_threshold_minutes,
-            worker_rollback_digest=args.worker_rollback_digest,
-        )
+        attempts = 3 if args.worker_rollback_digest and not args.k8s_state else 1
+        for attempt in range(attempts):
+            k8s_state = load_json(args.k8s_state) if args.k8s_state else fetch_k8s_state(namespace)
+            section, gke_findings = render_gke_report(
+                k8s_state,
+                namespace=namespace,
+                services=gke_services,
+                now=now,
+                stale_rs_threshold_minutes=args.stale_rs_threshold_minutes,
+                worker_rollback_digest=args.worker_rollback_digest,
+            )
+            if attempt + 1 == attempts or not any(isinstance(f, RollbackCountMismatch) for f in gke_findings):
+                break
+            time.sleep(1)
         sections.append(section)
         findings.extend(gke_findings)
 
@@ -310,7 +320,7 @@ def check_worker_rollback(deployment: dict[str, Any], pods: list[dict[str, Any]]
         and running + pending == desired == counts.get('updatedReplicas')
         and counts.get('unavailableReplicas', 0) in (0, pending)
     ):
-        return [Finding('FAIL', name, 'rollback pod evidence inconsistent with deployment counts')]
+        return [RollbackCountMismatch('FAIL', name, 'rollback pod evidence inconsistent with deployment counts')]
     if pending:
         return [Finding('WARN', name, f'{running} verified on {digest}, {pending} waiting for GPU capacity')]
     return []
