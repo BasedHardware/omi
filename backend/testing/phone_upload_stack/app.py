@@ -120,7 +120,7 @@ def _control(op: str, args: dict) -> Any:
         return None
     if op == 'docs':
         return [snapshot.id for snapshot in client.collection(args['path']).stream()]
-    if op == 'env':
+    if op == 'settings':
         for key, value in args.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -158,6 +158,16 @@ def _is_upload(scope) -> bool:
     return scope['method'] == 'POST' and scope['path'] == '/v2/sync-local-files'
 
 
+def _edge_matches(scope) -> bool:
+    """``on``: ``upload`` (default), ``poll`` for job status reads, or ``all``."""
+    on = _edge.get('on', 'upload')
+    if on == 'all':
+        return True
+    if on == 'poll':
+        return scope['method'] == 'GET' and scope['path'].startswith('/v2/sync-local-files/')
+    return _is_upload(scope)
+
+
 async def app(scope, receive, send):
     if scope['type'] != 'http':
         return await api(scope, receive, send)
@@ -185,7 +195,7 @@ async def app(scope, receive, send):
     names: list[str] = []
     entry['files'] = names
     _log.append(entry)
-    if _edge and (_is_upload(scope) or _edge.get('all')):
+    if _edge and _edge_matches(scope):
         body = await _read(receive)
         names += _filenames(body)
         entry.update(status=_edge['status'], code=_code(_edge.get('body', '').encode()), injected=True)

@@ -1,0 +1,468 @@
+// Sweeps upload trouble against the real API and prints what is still stuck afterwards.
+// Not a CI test: backend/testing/phone_upload_stack/run.sh --test test/harness/phone_sync/real_server_explore.dart
+// PHONE_EXPLORE=<text> limits it to cases whose name contains the text.
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+
+import 'real_server.dart';
+
+const _pending = '{"code":"record_capture_pending","retry_after_seconds":1800}';
+const _json = {'content-type': 'application/json'};
+
+Map<String, Object?> answer(int status, [String body = '{}', Map<String, String> headers = _json]) =>
+    {'status': status, 'body': body, 'headers': headers};
+
+/// Answers put in front of the real API while the trouble lasts.
+final answers = <String, Map<String, Object?>>{
+  '200 empty body': answer(200, ''),
+  '200 partial': answer(200, '{"new_memories":[],"updated_memories":[],"failed_segments":1,"total_segments":2}'),
+  '202 without job': answer(202, '{"job_id":"","status":"queued","total_files":1,"total_segments":1}'),
+  '202 kept_on_device': answer(202, '{"status":"kept_on_device"}'),
+  '302': answer(302, '', {'location': '/elsewhere'}),
+  '400 generic': answer(400, '{"detail":"bad"}'),
+  '400 html': answer(400, '<html>Bad Request</html>'),
+  '400 invalid_capture_time': answer(400, '{"code":"invalid_capture_time","detail":"x"}'),
+  '400 audio_decode_failed': answer(400, '{"code":"audio_decode_failed","detail":"x"}'),
+  '401': answer(401),
+  '403 html': answer(403, '<html>Forbidden</html>'),
+  '404': answer(404),
+  '408': answer(408),
+  '409 generic': answer(409, '{"detail":"conflict"}'),
+  '409 record_capture_conflict': answer(409, '{"code":"record_capture_conflict"}'),
+  '409 record_capture_byok_conflict': answer(409, '{"code":"record_capture_byok_conflict"}'),
+  '409 record privacy': answer(409, '{"code":"record_capture_privacy_blocked"}'),
+  '409 record privacy account':
+      answer(409, '{"code":"record_capture_privacy_blocked"}', {..._json, 'x-omi-sync-disabled': 'account'}),
+  '409 in progress no job': answer(409, '{"code":"sync_content_in_progress"}', {..._json, 'retry-after': '60'}),
+  '410': answer(410, '{"code":"sync_v1_retired"}'),
+  '413 proxy': answer(413, '<html>Too Large</html>'),
+  '422 generic': answer(422, '{"detail":[{"msg":"x"}]}'),
+  '422 lookback': answer(422, '{"code":"backfill_lookback_exceeded","detail":{"code":"backfill_lookback_exceeded"}}'),
+  '425': answer(425),
+  '429 plain': answer(429, ''),
+  '429 long': answer(429, '{}', {..._json, 'retry-after': '99999999'}),
+  '429 fair use': answer(429, '{"detail":{"code":"fair_use_restricted"}}',
+      {..._json, 'retry-after': '2592000', 'x-omi-rate-limit-reason': 'fair_use'}),
+  '500': answer(500, 'oops'),
+  '502 html': answer(502, '<html>Bad Gateway</html>'),
+  '503 plain': answer(503, 'no healthy upstream'),
+  '503 long retry-after': answer(503, '{}', {..._json, 'retry-after': '99999999'}),
+  '503 pending': answer(503, _pending),
+  '503 pending daily': answer(503, _pending, {..._json, 'x-omi-record-retry': 'missing-jobs-v1'}),
+  '503 dispatch hold': answer(
+      503, '{"code":"dispatch_hold"}', {..._json, 'retry-after': '60', 'x-omi-rate-limit-reason': 'dispatch_hold'}),
+  '504': answer(504, ''),
+};
+
+String job(String status, [String extra = '']) =>
+    '{"job_id":"JOB","status":"$status","total_files":1,"total_segments":1$extra}';
+
+/// Answers to the job status read after a real 202.
+final polls = <String, Map<String, Object?>>{
+  'poll 401': answer(401),
+  'poll 403': answer(403),
+  'poll 404': answer(404),
+  'poll 429': answer(429),
+  'poll 500': answer(500, 'x'),
+  'poll garbage': answer(200, '<html>'),
+  'poll failed': answer(200, job('failed', ',"failed_segments":1,"error":"boom"')),
+  'poll failed unknown reason': answer(200, job('failed', ',"failed_segments":1,"reason_code":"new_reason"')),
+  'poll failed invalid audio': answer(200, job('failed', ',"failed_segments":1,"reason_code":"sync_invalid_audio"')),
+  'poll partial': answer(200, job('partial_failure', ',"failed_segments":1,"successful_segments":0')),
+  'poll allowance held': answer(200, job('processing', ',"reason_code":"allowance_held"')),
+  'poll kept on device': answer(200, job('kept_on_device')),
+  'poll new status': answer(200, job('some_new_status')),
+};
+
+void main() {
+  final server = RealServer.fromEnvironment();
+  final only = Platform.environment['PHONE_EXPLORE'] ?? '';
+  final rows = <String>[];
+  late Directory dir;
+  late Phone phone;
+  var owner = 0;
+
+  setUp(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    dir = await Directory.systemTemp.createTemp('phone_explore_');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (call) async => call.method == 'getApplicationDocumentsDirectory' ? dir.path : null,
+    );
+    phone = Phone(server!, dir, 'phone-explore-${owner++}');
+    await phone.install();
+  });
+
+  tearDown(() async {
+    await server!.edge(null);
+    await server.control('settings', {'SYNC_LEDGER_FENCE_MODE': 'active', 'GO_BATCH_SESSION_UID_ALLOWLIST': null});
+    await phone.sync.stop();
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  bool gone(Wal w) => w.status == WalStatus.uploaded || w.status == WalStatus.synced;
+
+  String describe(Wal wal) {
+    final w = phone.row(wal);
+    return 'status=${w.status.name} retries=${w.retryCount} reason=${w.uploadRejectionReason} job=${w.jobId != null}'
+        ' phoneOnly=${w.onDeviceOnly} audio=${phone.hasAudio(wal)}';
+  }
+
+  /// Opens the app twice a day for [days] with a healthy server. Null when nothing arrives.
+  Future<double?> heal(List<Wal> wals, {int days = 16, bool reconnect = false}) async {
+    for (var half = 0; half < days * 2; half++) {
+      if (half.isEven) await phone.boot();
+      if (reconnect) await phone.sync.resetExhaustedAutoRetries();
+      await phone.pass();
+      if (wals.every((w) => gone(phone.row(w)))) return half / 2;
+      server!.advance(const Duration(hours: 12, minutes: 7));
+    }
+    return null;
+  }
+
+  void report(String name, double? days, Iterable<Wal> wals, List<Seen> last) {
+    final verdict = days == null ? 'STUCK' : 'ok after ${days}d';
+    rows.add('$name | $verdict | ${wals.map(describe).join(' ; ')} | ${last.where((s) => s.isUpload).join(', ')}');
+    // ignore: avoid_print
+    print('ROW ${rows.last}');
+  }
+
+  void probe(String name, Future<void> Function() body) =>
+      test(name, body, skip: server == null || !name.contains(only), timeout: const Timeout(Duration(minutes: 6)));
+
+  for (final MapEntry(key: name, value: reply) in answers.entries) {
+    for (final hours in [1, 73]) {
+      probe('$name for ${hours}h', () async {
+        final wals = [await phone.record(), await phone.record(conversationId: 'c-1', session: 's-1')];
+        await server!.edge(reply);
+        var seen = <Seen>[];
+        // Four passes near the start, then one at the end of the trouble.
+        for (final gap in [0, 10, 20, 30]) {
+          server.advance(Duration(minutes: gap));
+          seen = await phone.pass();
+        }
+        server.advance(Duration(hours: hours));
+        await phone.boot();
+        seen += await phone.pass();
+        await server.edge(null);
+        final fresh = await phone.record();
+        var days = await heal([...wals, fresh]);
+        if (days == null) {
+          report('$name for ${hours}h', days, [...wals, fresh], seen);
+          days = await heal([...wals, fresh], days: 2, reconnect: true);
+          report('$name for ${hours}h, then reconnect', days, [...wals, fresh], const []);
+        } else {
+          report('$name for ${hours}h', days, [...wals, fresh], seen);
+        }
+      });
+    }
+  }
+
+  for (final MapEntry(key: name, value: reply) in polls.entries) {
+    probe(name, () async {
+      final wal = await phone.record();
+      await phone.pass();
+      var seen = <Seen>[];
+      for (var i = 0; i < 8; i++) {
+        final job = phone.row(wal).jobId;
+        await server!.edge({
+          ...reply,
+          'on': 'poll',
+          'body': (reply['body'] as String).replaceAll('JOB', job ?? 'none'),
+        });
+        server.advance(const Duration(hours: 7));
+        seen = await phone.pass();
+      }
+      await server!.edge(null);
+      final before = describe(wal);
+      final fresh = await phone.record();
+      final days = await heal([wal, fresh]);
+      report('$name (left $before)', days, [wal, fresh], seen);
+    });
+  }
+
+  Map<String, Object?> live(String session, [Map<String, Object?> more = const {}]) => {
+        'record_lane_owner': 'batch_live_v1',
+        'recording_session_id': session,
+        'client_device_id': 'macos_01234567',
+        'client_platform': 'macos',
+        ...more,
+      };
+
+  /// A phone copy of audio that the server's live recording [id] already has a row for.
+  Future<Wal> copyOf(String id, String session,
+      {Duration endedAgo = const Duration(hours: 2), bool bind = true, Map<String, Object?> fields = const {}}) async {
+    final end = nowSeconds - endedAgo.inSeconds;
+    await server!.conversation(phone.uid, id, end - 60, end, live(session, fields));
+    if (bind) {
+      await server.control('bind_session', {'uid': phone.uid, 'recording_session_id': session, 'conversation_id': id});
+    }
+    return phone.record(endedAgo: endedAgo, conversationId: id, session: session);
+  }
+
+  /// One cold start and one pass a day, then the verdict with the last real answers.
+  Future<void> settle(String name, List<Wal> wals, {int days = 70}) async {
+    var last = <Seen>[];
+    double? arrived;
+    var uploads = 0;
+    for (var day = 0; day < days; day++) {
+      await phone.boot();
+      final seen = (await phone.pass()).where((s) => s.isUpload).toList();
+      uploads += seen.length;
+      if (seen.isNotEmpty) last = seen;
+      if (wals.every((w) => gone(phone.row(w)))) {
+        arrived = day.toDouble();
+        break;
+      }
+      server!.advance(const Duration(hours: 24, minutes: 7));
+    }
+    report('$name (uploads $uploads)', arrived, wals, last);
+  }
+
+  void life(String name, Future<void> Function() body) => probe('life $name', body);
+  Future<void> pin(String engine, int epoch) => server!.control('owner_pin', {
+        'uid': phone.uid,
+        'fields': {'batch_engine': engine, 'batch_engine_epoch': epoch}
+      });
+  Future<void> account(Map<String, Object?> fields) =>
+      server!.control('doc_update', {'path': 'users/${phone.uid}', 'fields': fields});
+
+  /// The trouble [reply] is seen while the phone's clock reads [skew] away from the truth.
+  Future<void> skewed(String reply, Duration skew, {bool before = false}) async {
+    final wal = await phone.record();
+    await server!.edge(answers[reply]!);
+    if (before) await phone.pass();
+    server.advance(skew);
+    await phone.pass();
+    server.advance(-skew);
+    await server.edge(null);
+    await settle('clock off by ${skew.inDays}d at $reply${before ? ' after an earlier one' : ''}', [wal]);
+  }
+
+  life('copy, record never got jobs', () async => settle('live copy, record has no jobs', [await copyOf('c', 's')]));
+  life('copy, no binding',
+      () async => settle('live copy, session binding missing', [await copyOf('c', 's', bind: false)]));
+  life('copy after rollover', () async {
+    await copyOf('first', 's', endedAgo: const Duration(hours: 5));
+    await settle('live copy after a rollover', [
+      await copyOf('second', 's', bind: false, fields: {
+        'external_data': {'recording_origin_id': 's'}
+      })
+    ]);
+  });
+  life('device id changed', () async {
+    final wal = await copyOf('c', 's');
+    PlatformManager.initializeForLocalHarness(deviceIdHash: 'ffffffff');
+    await settle('device id changed', [wal]);
+  });
+  life(
+      'conversation never created',
+      () async => settle('conversation never created',
+          [await phone.record(endedAgo: const Duration(hours: 2), conversationId: 'nowhere', session: 's')]));
+  life('copy, conversation deleted', () async {
+    await settle('live conversation deleted', [
+      await copyOf('c', 's', fields: {'deleted': true})
+    ]);
+  });
+  life('copy, conversation merged', () async {
+    await server!.conversation(phone.uid, 'target', nowSeconds - 9000, nowSeconds - 7000, live('t'));
+    await settle('live conversation merged', [
+      await copyOf('c', 's', fields: {'deleted': true, 'sync_merged_into': 'target'})
+    ]);
+  });
+  life('ordinary conversation deleted', () async {
+    await server!.conversation(phone.uid, 'c', nowSeconds - 9000, nowSeconds - 7000, {'deleted': true});
+    await settle('ordinary conversation deleted',
+        [await phone.record(endedAgo: const Duration(hours: 2), conversationId: 'c', session: 's')]);
+  });
+  life('ordinary conversation exists', () async {
+    await server!.conversation(phone.uid, 'c', nowSeconds - 9000, nowSeconds - 7000);
+    await settle('ordinary conversation exists',
+        [await phone.record(endedAgo: const Duration(hours: 2), conversationId: 'c', session: 's')]);
+  });
+  life('conversation cloud sync off', () async {
+    await settle('conversation has cloud sync off', [
+      await copyOf('c', 's', fields: {'private_cloud_sync_enabled': false})
+    ]);
+  });
+  life('account cloud sync off then on', () async {
+    final copy = await copyOf('c', 's');
+    final plain = await phone.record();
+    await account({'private_cloud_sync_enabled': false});
+    final off = await phone.pass();
+    await account({'private_cloud_sync_enabled': true});
+    report('  answers while sync was off', null, [copy, plain], off);
+    await settle('account cloud sync off then on', [copy, plain]);
+  });
+  life('good file beside a refused one', () async {
+    final bad = await copyOf('c', 's', bind: false);
+    final good = await phone.record(endedAgo: const Duration(hours: 3), conversationId: 'c2', session: 's2');
+    await settle('good file beside a refused one', [good]);
+    report('  the refused one', null, [bad], const []);
+  });
+  life('58 days old behind a wait', () async {
+    final wal = await phone.record(endedAgo: const Duration(days: 58));
+    await server!.edge(answers['503 pending']!);
+    for (var i = 0; i < 3; i++) {
+      await phone.pass();
+      server.advance(const Duration(hours: 25));
+    }
+    await server.edge(null);
+    await settle('58 days old, then three days of waits', [wal]);
+  });
+  life('go paused', () async {
+    await pin('go', 1);
+    await settle('owner in Go custody, intake paused', [await phone.record()]);
+  });
+  life('go paused 40 h then python', () async {
+    await pin('go', 1);
+    final wal = await phone.record();
+    await phone.pass();
+    server!.advance(const Duration(hours: 40));
+    await phone.pass();
+    await pin('python', 2);
+    await settle('Go paused 40 h, then Python', [wal]);
+  });
+  life('handback cannot finish', () async {
+    await pin('to_python', 1);
+    await settle('owner parked to_python', [await phone.record()]);
+  });
+  life('go owner, workerd down', () async {
+    await server!.control('settings', {'GO_BATCH_SESSION_UID_ALLOWLIST': phone.uid});
+    await pin('go', 1);
+    await settle('Go owner, Go service unreachable', [await phone.record()]);
+  });
+  life('python to go mid recording', () async {
+    final one = await copyOf('c', 's');
+    await phone.pass();
+    await pin('go', 1);
+    final two = await phone.record(endedAgo: const Duration(minutes: 90), conversationId: 'c', session: 's');
+    await settle('copies across a Python to Go switch', [one, two]);
+  });
+  life('ledger fence 80 h', () async {
+    await server!.control('settings', {'SYNC_LEDGER_FENCE_MODE': 'standby'});
+    final wal = await phone.record();
+    await phone.pass();
+    server.advance(const Duration(hours: 80));
+    await phone.pass();
+    await server.control('settings', {'SYNC_LEDGER_FENCE_MODE': 'active'});
+    await settle('ledger fence for 80 h', [wal]);
+  });
+  life('offline 5 days', () async {
+    final wal = await phone.record();
+    for (var i = 0; i < 10; i++) {
+      phone.offline();
+      await phone.pass();
+      server!.advance(const Duration(hours: 12));
+    }
+    await settle('offline 5 days', [wal]);
+  });
+  for (final reply in [
+    '503 pending',
+    '409 record_capture_conflict',
+    '429 fair use',
+    '400 generic',
+    '400 invalid_capture_time',
+    '422 lookback',
+  ]) {
+    life('clock ahead $reply', () => skewed(reply, const Duration(days: 365)));
+    life('clock behind $reply', () => skewed(reply, const Duration(days: -365)));
+    life('clock ahead later $reply', () => skewed(reply, const Duration(days: 365), before: true));
+  }
+  life('real answer to a clock a year ahead', () async {
+    // The phone alone is wrong here: the file name carries the phone's time.
+    final wal = await phone.record(endedAgo: const Duration(days: -365));
+    await settle('recorded with the clock a year ahead', [wal]);
+  });
+  life('recorded in 1970', () async {
+    final wal = await phone.record(endedAgo: Duration(seconds: nowSeconds - 5000));
+    await settle('recorded with the clock in 1970', [wal]);
+  });
+  life('sign out and back in', () async {
+    final uid = phone.uid;
+    final wal = await phone.record();
+    await phone.signOut();
+    await server!.control('user', {'uid': '$uid-other'});
+    await phone.boot(as: '$uid-other');
+    await phone.pass();
+    await phone.signOut();
+    await phone.boot(as: uid);
+    await settle('sign out, another account, back', [wal]);
+  });
+  life('sign out after a conflict', () async {
+    final uid = phone.uid;
+    final wal = await phone.record();
+    await server!.edge(answers['409 record privacy']!);
+    await phone.pass();
+    await phone.signOut();
+    await server.edge(null);
+    await phone.boot(as: uid);
+    await settle('privacy stop, then sign out and in', [wal]);
+  });
+  life('file missing', () async {
+    final wal = await phone.record();
+    File('${dir.path}/${wal.filePath}').deleteSync();
+    await settle('audio file missing', [wal], days: 3);
+  });
+  life('garbage audio', () async {
+    final wal = await phone.record();
+    File('${dir.path}/${wal.filePath}').writeAsBytesSync(List.filled(4000, 255));
+    await settle('undecodable audio', [wal], days: 20);
+  });
+  life('empty file', () async {
+    final wal = await phone.record();
+    File('${dir.path}/${wal.filePath}').writeAsBytesSync(const []);
+    await settle('empty file', [wal], days: 20);
+  });
+  life('truncated file', () async {
+    final wal = await phone.record();
+    final file = File('${dir.path}/${wal.filePath}');
+    file.writeAsBytesSync(file.readAsBytesSync().sublist(0, 50001));
+    await settle('file cut mid frame', [wal], days: 20);
+  });
+  life('custom stt', () async {
+    await account({
+      'transcription_preferences': {'uses_custom_stt': true}
+    });
+    await settle('account uses its own transcription', [await phone.record(), await copyOf('c', 's')], days: 10);
+  });
+  life('fair use restricted', () async {
+    await server!.control('doc_update', {
+      'path': 'users/${phone.uid}/fair_use_state/current',
+      'fields': {
+        'stage': 'restrict',
+        'restrict_until': {r'$ts': nowSeconds + 40 * 86400}
+      }
+    });
+    await settle('fair use restriction for 40 days', [await phone.record()]);
+  });
+  life('backlog of conflicts', () async {
+    for (var i = 0; i < 40; i++) {
+      await copyOf('c$i', 's$i', bind: false, endedAgo: Duration(days: 5, minutes: i));
+    }
+    final old = await phone.record(endedAgo: const Duration(days: 4));
+    double? arrived;
+    for (var day = 0; day < 10 && arrived == null; day++) {
+      await phone.pass(maxRequests: 10);
+      if (gone(phone.row(old))) arrived = day.toDouble();
+      server!.advance(const Duration(hours: 25));
+      await phone.boot();
+    }
+    report('40 refused files, 10 uploads a day', arrived, [old], const []);
+  });
+
+  tearDownAll(() {
+    final out = Platform.environment['PHONE_EXPLORE_OUT'];
+    if (out != null) File(out).writeAsStringSync('${rows.join('\n')}\n');
+  });
+}

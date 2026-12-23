@@ -124,9 +124,11 @@ class Phone {
   int? _limit;
 
   static Uint8List? _speech;
+  static bool _configured = false;
 
   Future<void> install({String deviceIdHash = '01234567'}) async {
-    Env.init(_Env());
+    if (!_configured) Env.init(_Env());
+    _configured = true;
     PlatformManager.initializeForLocalHarness(deviceIdHash: deviceIdHash);
     HttpOverrides.global = null;
     SharedPreferencesUtil().uid = uid;
@@ -194,7 +196,19 @@ class Phone {
     await sync.testWalIoQuiescent;
   }
 
-  /// Writes one finished file, [seconds] of synthetic speech that ended [endedAgo] ago.
+  /// What sign-out does to the ledger and preferences, in the app's order.
+  Future<void> signOut() async {
+    sync.clearUserData();
+    SyncRateLimiter.instance.clear();
+    await SharedPreferencesUtil().clear();
+    await sync.testWalIoQuiescent;
+  }
+
+  /// No network: the socket refuses. [boot] undoes it.
+  void offline() => Env.overrideApiBaseUrl('http://127.0.0.1:1/');
+
+  /// Writes one finished file, [seconds] of synthetic speech that ended about [endedAgo] ago.
+  /// Files are named by start second, so each call moves back by one file length.
   Future<Wal> record({
     Duration endedAgo = Duration.zero,
     int seconds = 4,
@@ -208,7 +222,7 @@ class Phone {
     }
     ByteData.sublistView(pcm).setUint32(0, ++_seq, Endian.little); // No two files share content.
     final wal = Wal(
-      timerStart: nowSeconds - endedAgo.inSeconds - seconds,
+      timerStart: nowSeconds - endedAgo.inSeconds - seconds * _seq,
       codec: BleAudioCodec.pcm16,
       seconds: seconds,
       status: WalStatus.miss,

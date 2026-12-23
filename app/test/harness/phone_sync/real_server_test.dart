@@ -34,7 +34,6 @@ void main() {
 
   tearDown(() async {
     await server!.edge(null);
-    await server.control('env', {'SYNC_LEDGER_FENCE_MODE': 'active'});
     await phone.sync.stop();
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });
