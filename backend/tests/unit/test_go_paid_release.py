@@ -294,20 +294,32 @@ def test_the_review_walks_every_owner_then_answers_oldest_audio_first_and_rests(
     assert workerd.redis[go_paid_release._released_key(NOW)] == 240
 
 
-def test_an_owner_whose_review_fails_goes_round_again_before_it_rests(workerd):
+def test_an_owner_whose_review_fails_is_asked_again_before_anyone_behind_it(workerd):
     workerd.due, workerd.reply['a'] = ['a', 'b'], GoAdmissionUnavailable('down')
     go_paid_release.reconcile()
     del workerd.reply['a']
     go_paid_release.reconcile()
-    assert [call[0] for call in workerd.calls] == ['a', 'b', 'a']
+    assert [call[0] for call in workerd.calls] == ['a', 'a', 'b']
     assert 'next_at' in json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
+
+
+def test_an_owner_that_keeps_failing_lets_the_rest_through_and_goes_round_again(workerd):
+    tries = go_paid_release.REVIEW_TRIES
+    workerd.due, workerd.reply['a'] = ['a', 'b'], GoAdmissionUnavailable('down')
+    for _ in range(tries):
+        go_paid_release.reconcile()
+    assert [call[0] for call in workerd.calls] == ['a'] * tries + ['b']
+    del workerd.reply['a']
+    go_paid_release.reconcile()
+    assert workerd.calls[-1][0] == 'a' and 'next_at' in json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
 
 
 def test_an_owner_that_always_fails_cannot_hold_up_the_next_review(workerd):
     workerd.due, workerd.reply['a'] = ['a'], GoAdmissionUnavailable('down')
-    for _ in range(go_paid_release.REVIEW_TRIES + 3):
+    rounds = go_paid_release.REVIEW_TRIES * (go_paid_release.REVIEW_TRIES + 1)
+    for _ in range(rounds + 3):
         go_paid_release.reconcile()
-    assert len(workerd.calls) == go_paid_release.REVIEW_TRIES + 1
+    assert len(workerd.calls) == rounds
 
 
 def test_a_walk_that_fails_goes_on_from_the_last_page(workerd, monkeypatch):

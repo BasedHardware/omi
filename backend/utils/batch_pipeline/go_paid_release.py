@@ -183,7 +183,8 @@ def review(now: float) -> None:
     """Resolve one page of owners at risk and release what is covered. A dry run while the switch is off.
 
     workerd first walks every owner in pages; those at risk are then answered oldest audio first.
-    Redis keeps the place in both. Owners that fail go round again before the review rests.
+    Redis keeps the place in both. An owner that fails is asked again first on the next ticks: the
+    list is oldest first, so nobody behind it is more urgent. After that it goes round again at the end.
     """
     state: dict[str, Any] = json.loads(redis_db.r.get(REVIEW_STATE) or '{}')
     if now < state.get('next_at', 0):
@@ -213,11 +214,17 @@ def review(now: float) -> None:
             if claim is not None:
                 release = partial(_release, uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
                 reply = _booked(now, release) if enabled else release()
-        except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; it goes round again
+        except Exception as error:  # noqa: BLE001 - one owner must not stop the rest for long
             logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
             totals['failed'] += 1
+            state['in_a_row'] = state.get('in_a_row', 0) + 1
+            if state['in_a_row'] < REVIEW_TRIES:
+                state['owners'].insert(0, uid)
+                break
+            state['in_a_row'] = 0
             state['failed'].append(uid)
             continue
+        state['in_a_row'] = 0
         if not reply:
             continue
         totals['covered'] += 1
