@@ -199,8 +199,7 @@ coverage; its accepted-frame checkpoint must have committed original audio.
 ### Audio that waits for storage
 
 A deletion takes an account-wide gate, and `external_write_fence` refuses every storage write for that owner until
-the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen treats that refusal, and a transient
-storage or database error, as "wait":
+the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen treats that refusal as "wait":
 
 - The refused pack stays in memory, frames keep arriving, and one retry loop per session tries again after 0.5 s,
   backing off to 5 s. No `audio_custody` or `capture_committed` event is sent until the pack is stored.
@@ -219,8 +218,9 @@ storage or database error, as "wait":
 - A socket that ends while the process is over its limit gets 15 s instead of 300 s.
 - A session runs at most four writes at once. When its time is up, a write that is still running is given up too: a
   late finish sends no receipt and changes no count. Its thread keeps its own copy until the storage client returns.
-- Any other refusal, such as a permission error or a replaced producer, also closes the socket with 1011. The
-  packs still get their retries.
+- Any other refusal, such as a storage or database error, a permission error or a replaced producer, can belong to
+  this pod alone. The pack gets one retry; if that is refused too, the next frame closes the socket with 1011 so the
+  client can connect to another pod. The packs still get their retries after that.
 - Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 285 s of the 360 s grace.
   Retries keep running through uvicorn's graceful shutdown, which can use its whole 60 s; the drain then waits for the
   rest of the first 60 s after SIGTERM, but at least 8 s. What is left is then counted as expired.

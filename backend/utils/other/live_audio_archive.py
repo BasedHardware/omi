@@ -55,6 +55,7 @@ class LiveAudioArchive:
         self._attempts: dict[int, asyncio.Task] = {}  # The held packs among them, by pack.
         self._tried: set[int] = set()  # Held packs that have had at least one attempt.
         self._refused = 0  # Refused attempts of this session.
+        self._faulted: set[int] = set()  # Packs refused once for a reason other than a deletion gate.
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
         # Keep refused packs and retry them, instead of ending the session (SCA-10543).
@@ -63,7 +64,7 @@ class LiveAudioArchive:
         self._settler: asyncio.Task[None] | None = None
         self._retry_now = asyncio.Event()
         self._ends_at: float | None = None  # Set once the receiver has left.
-        self._refusal: Exception | None = None  # Waiting alone will not clear this one.
+        self._refusal: Exception | None = None  # A second fault on one pack: the client should move.
         self._lost = False
         self._deleted: set[str] = set()
         self._committed: set[int] = set()  # Packs with a receipt, even if a later step still fails.
@@ -226,7 +227,7 @@ class LiveAudioArchive:
                     **self._producer_kwargs(conversation_id),
                 )
             except Exception as error:
-                if not self.hold or hold.refusal_kind(error) == 'other':
+                if not self.hold or hold.refusal_kind(error) != 'gate':
                     raise
                 self._note_received_after = time.monotonic() + hold.RETRY_MAX_SECONDS
             else:
@@ -379,8 +380,12 @@ class LiveAudioArchive:
                     )
                     self.note_background_stt_risk()
                 self.failed = True
-                if kind == 'other':
-                    self._refusal = error
+                # A gate follows the account to every pod. Any other fault may be this pod's own, so
+                # its second refusal closes the socket and lets the client connect elsewhere.
+                if kind != 'gate':
+                    if key in self._faulted:
+                        self._refusal = error
+                    self._faulted.add(key)
         self.running.discard(key)
         if kind is not None:
             self._ensure_settler()
@@ -398,6 +403,7 @@ class LiveAudioArchive:
         self._encoded.pop(key, None)
         self._committed.discard(key)
         self._tried.discard(key)
+        self._faulted.discard(key)
         hold.charge(-self._charged.pop(key, 0))
 
     def _drop(self, key: int, reason: str) -> None:

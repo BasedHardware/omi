@@ -2,8 +2,9 @@
 
 A deletion takes an account-wide gate that refuses every storage write for the
 owner, usually for seconds. The refusal says nothing about the audio itself, so
-``LiveAudioArchive`` keeps the pack and retries. This module decides which
-errors are worth waiting for, how much may wait, and for how long, and it
+``LiveAudioArchive`` keeps the pack, keeps receiving and retries. Any other fault
+may belong to this pod, so a second one closes the socket and the client moves.
+This module names each refusal, limits how much may wait and for how long, and
 accounts for every received second when a session settles.
 """
 
@@ -92,7 +93,7 @@ for _event in ('refused_gate', 'refused_storage', 'refused_other', 'recovered', 
 
 
 def refusal_kind(error: BaseException) -> str:
-    """'gate' and 'storage' pass by themselves; 'other' needs a new connection or a fix."""
+    """Only 'gate' keeps the socket open. 'storage' may pass by itself; 'other' needs a fix."""
     if isinstance(error, DestructiveOperationInProgress):
         return 'gate'
     if (

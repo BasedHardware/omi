@@ -411,10 +411,15 @@ async def test_partial_store_then_gate_reuses_the_same_objects(world, quick, mon
 
 
 @pytest.mark.asyncio
-async def test_outage_waits_but_a_permanent_refusal_ends_the_socket_without_losing_the_frame(world, quick):
+@pytest.mark.parametrize(
+    'fault', [ServiceUnavailable('storage down'), TimeoutError('read timed out'), PermissionDenied('not allowed')]
+)
+async def test_a_fault_that_is_not_a_gate_ends_the_socket_without_losing_the_frame(world, quick, fault):
+    """The fault can belong to this pod, so the client must be able to move, even after a gate."""
     account = Account()
     archive = LiveAudioArchive(host())
-    error = [ServiceUnavailable('storage down')]
+    gate_up(world, 'owner')
+    error = [None]
 
     def fail(name):
         if error[0] is not None:
@@ -423,18 +428,36 @@ async def test_outage_waits_but_a_permanent_refusal_ends_the_socket_without_losi
     world.bucket.before_upload = fail
     await speak(archive, 0, 60)
     await asyncio.sleep(0.1)
-    await speak(archive, 60, 5)  # Still accepted.
-    error[0] = PermissionDenied('not allowed')
-    await asyncio.sleep(0.1)
-    with pytest.raises(PermissionDenied):
+    await speak(archive, 60, 5)  # Still accepted: every pod would refuse this account.
+    error[0] = fault
+    gate_down(world, 'owner')
+    await until(lambda: archive._refusal is not None)
+    with pytest.raises(type(fault)):
         await speak(archive, 65, 1)
-    with pytest.raises(PermissionDenied):
+    with pytest.raises(type(fault)):
         await archive.close()  # A caller that needs proof of storage gets the real reason at once.
     error[0] = None
     await archive.leave()
     await settled(archive)
     assert stored(world) == [float(index) for index in range(66)]
     assert account.delta() == {'received': 66, 'committed': 66}
+
+
+@pytest.mark.asyncio
+async def test_one_fault_that_passes_keeps_the_socket(world, quick):
+    archive, attempts = LiveAudioArchive(host()), []
+
+    def fail_once(name):
+        attempts.append(name)
+        if len(attempts) == 1:
+            raise ServiceUnavailable('storage down')
+
+    world.bucket.before_upload = fail_once
+    await speak(archive, 0, 60)
+    await until(lambda: not archive.uncommitted)
+    await speak(archive, 60, 5)
+    await archive.leave()
+    assert stored(world) == [float(index) for index in range(65)] and not archive._faulted
 
 
 @pytest.mark.asyncio
