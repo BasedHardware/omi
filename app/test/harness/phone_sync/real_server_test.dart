@@ -78,7 +78,7 @@ void main() {
   }, skip: skip);
 
   test('refused recordings do not keep an unsent one waiting', () async {
-    // Each old recording names a server recording whose session belongs elsewhere: a real 409 every time.
+    // Each old recording names a server recording that has no record of its session: a real 409 every time.
     final now = nowSeconds;
     for (var i = 0; i < 12; i++) {
       final id = 'refused-$i';
@@ -86,6 +86,7 @@ void main() {
       await server!.conversation(phone.uid, id, start, start + 4, {
         'record_lane_owner': 'batch_live_v1',
         'recording_session_id': 'live-$i',
+        'client_device_id': 'macos_01234567',
       });
       await phone.record(endedAgo: Duration(seconds: now - start - 4), conversationId: id, session: 'live-$i');
     }

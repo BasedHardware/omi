@@ -7,7 +7,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -193,6 +192,8 @@ class Phone {
     sync = next;
     sync.start();
     await sync.walReady;
+    // SyncProvider does this once per cold start, before the first pass.
+    await sync.resetExhaustedAutoRetries();
     await sync.testWalIoQuiescent;
   }
 

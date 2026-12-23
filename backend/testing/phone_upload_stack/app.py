@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import zlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -260,6 +261,8 @@ def _filenames(body: bytes) -> list[str]:
 
 
 def _code(body: bytes) -> str | None:
+    if body[:2] == b'\x1f\x8b':
+        body = zlib.decompressobj(31).decompress(body)
     try:
         value = json.loads(body)
     except ValueError:
