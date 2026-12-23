@@ -30,14 +30,16 @@ from utils.rollout.runtime_percent import configure_runtime_percent
 
 REVISION = 92
 LIMIT = 32768
+PAGE = 100
+MAX_RECEIPTS = 4096
 
 
-def validate(request, *, terminal=False):
+def validate(request, *, terminal=False, paged=False):
     revision, uid, epoch, proof, page = request
     require(type(request) is list and type(revision) is int and revision == REVISION)
     check_subject(uid, epoch)
     require(proof['owner_key'] == privacy_owner_key(uid) and type(proof['epoch']) is int and proof['epoch'] == epoch)
-    stage = 'check_ledger' if page else 'no_cursor'
+    stage = 'sealed_pages' if paged else ('check_ledger' if page else 'no_cursor')
     require(proof['stage'] == (stage if terminal else 'needs_park') and proof['sql_clear'] is True)
     require(proof['refused'] is False and proof['erased'] is False)
     seal = proof['sealed_through']
@@ -48,11 +50,12 @@ def validate(request, *, terminal=False):
         require(seal == epoch)
     for key in ('chunks', 'publish', 'summary', 'purges', 'uncommitted'):
         require(type(proof[key]) is int and proof[key] == 0)
-    require(type(page) is list and len(page) <= 100)
+    require(type(page) is list and len(page) <= (MAX_RECEIPTS if paged else PAGE))
     receipts = []
     previous = ''
     for row in page:
-        require(type(row) is list)
+        if type(row) is not list:
+            raise ValueError("refused")
         content, handle, cancelled = row
         require(valid_cursor(content) and content > previous and is_handle(handle) and type(cancelled) is bool)
         receipts.append((content, handle, cancelled))
@@ -62,17 +65,17 @@ def validate(request, *, terminal=False):
     return uid, epoch, datetime.fromisoformat(proof['at']), receipts
 
 
-def run(store, request, *, apply=False, terminal_screen=None):
-    uid, epoch, screened, receipts = validate(request)
+def run(store, request, *, apply=False, terminal_screen=None, paged=False, completed=False):
+    require(not completed or (paged and not apply))
+    uid, epoch, screened, receipts = validate(request, terminal=completed, paged=paged)
     ref = fence.owner_reference(store, uid)
     control = read_control(store, REVISION)
     require(control['locked_by'] == 'lead')
     initial = fence.EnginePin('to_go', epoch)
     parked = fence.EnginePin('to_python', epoch)
     final = fence.EnginePin('python', epoch + 1)
-    ledger = {k: (handle, cancelled) for k, handle, cancelled in receipts}
 
-    def verify(tx, owner, pin, cursor, budget=None):
+    def verify(tx, owner, pin, cursor, rows, budget=None):
         def get(doc):
             return doc.get(transaction=tx, timeout=2, retry=None).to_dict() or {}
 
@@ -84,14 +87,15 @@ def run(store, request, *, apply=False, terminal_screen=None):
             require(owner.get(fence.EXTERNAL_PIN) is True)
         require(CURSOR not in owner if cursor is None else owner.get(CURSOR) == cursor)
         generation = check_authority(store, uid, ref.id, tx, get, budget)
-        found = set()
-        if ledger:
+        for start in range(0, len(rows), PAGE):
+            ledger = {k: (handle, cancelled) for k, handle, cancelled in rows[start : start + PAGE]}
+            found = set()
             refs = [sync_content_document(store.client, uid, k) for k in ledger]
             for snap in store.client.get_all(refs, transaction=tx, timeout=5, retry=None):
                 require(snap.id in ledger and snap.id not in found)
                 found.add(snap.id)
                 if not snap.exists:
-                    require(pin != final and cursor is None)
+                    require(pin != final and (cursor is None or snap.id > cursor))
                     continue
                 data = snap.to_dict()
                 handle, cancelled = ledger[snap.id]
@@ -105,35 +109,43 @@ def run(store, request, *, apply=False, terminal_screen=None):
             require(found == ledger.keys())
         return generation
 
-    def observe(pin, cursor=None):
+    def observe(pin, cursor=None, rows=receipts):
         def read(view):
             owner = ref.get(transaction=view.transaction, timeout=2, retry=None).to_dict() or {}
-            return verify(view.transaction, owner, pin, cursor, view.read_budget)
+            return verify(view.transaction, owner, pin, cursor, rows, view.read_budget)
 
         return store.run_read_only(read)
 
-    generation = observe(initial)
+    generation = observe(final if completed else initial)
     require(0 <= (datetime.now(timezone.utc) - screened).total_seconds() <= 120)
     if not apply:
-        return 'eligible'
+        return 'complete' if completed else 'eligible'
 
-    require(callable(terminal_screen))
+    if not callable(terminal_screen):
+        raise ValueError("refused")
 
-    def step(before, cursor, expected, after, next_cursor):
+    def refresh():
+        nonlocal screened
+        requested = datetime.now(timezone.utc)
+        subject, version, at, page = validate(terminal_screen(), terminal=True, paged=paged)
+        require((subject, version, page) == (uid, epoch, receipts))
+        require(screened < at and requested <= at <= datetime.now(timezone.utc))
+        if paged:
+            screened = at
+
+    def step(before, cursor, expected, after, next_cursor, rows):
         def check_seal(after_id):
             require(expected == [] and after_id == (cursor or ''))
-            requested = datetime.now(timezone.utc)
-            subject, version, at, page = validate(terminal_screen(), terminal=True)
-            require((subject, version, page) == (uid, epoch, receipts))
-            require(screened < at and requested <= at <= datetime.now(timezone.utc))
+            refresh()
 
         def guard(tx, owner, page):
             require(page == expected)
-            require(verify(tx, owner, before, cursor) == generation)
+            require(verify(tx, owner, before, cursor, rows) == generation)
             require(0 <= (datetime.now(timezone.utc) - screened).total_seconds() <= 120)
 
         time.sleep(2)
-        require(observe(before, cursor) == generation)
+        require(observe(before, cursor, rows) == generation)
+        require(0 <= (datetime.now(timezone.utc) - screened).total_seconds() <= 120)
         try:
             if expected is None:
                 result = fence.park_external_go_owner(store, uid, operator_check=guard)
@@ -143,29 +155,35 @@ def run(store, request, *, apply=False, terminal_screen=None):
                 )
         finally:
             # An uncertain reply may follow a committed write. Never retry it.
-            require(observe(after, next_cursor) == generation)
+            require(observe(after, next_cursor, rows) == generation)
         require(result == after)
 
-    step(initial, None, None, parked, None)
+    step(initial, None, None, parked, None, receipts)
     cursor = None
-    if receipts:
-        cursor = receipts[-1][0]
-        step(parked, None, receipts, parked, cursor)
-    step(parked, cursor, [], final, None)
+    for start in range(0, len(receipts), PAGE):
+        # Read back the previous cursor too. The full set is checked at
+        # selection, park and release, not once per page (quadratic reads).
+        page = receipts[start : start + PAGE]
+        rows = receipts[max(0, start - 1) : start + len(page)]
+        step(parked, cursor, page, parked, page[-1][0], rows)
+        cursor = page[-1][0]
+        if paged and (start == 0 or (datetime.now(timezone.utc) - screened).total_seconds() >= 45):
+            refresh()
+    step(parked, cursor, [], final, None, receipts)
     return 'complete'
 
 
-def frame(fd):
+def frame(fd, limit=LIMIT):
     # Read directly from the pipe so that a partial line cannot evade the timeout.
     deadline = monotonic() + 60
     raw = bytearray()
     while b'\n' not in raw:
         remaining = deadline - monotonic()
         require(remaining > 0 and select.select([fd], [], [], remaining)[0])
-        chunk = os.read(fd, LIMIT + 1 - len(raw))
+        chunk = os.read(fd, limit + 1 - len(raw))
         require(chunk)
         raw.extend(chunk)
-        require(len(raw) <= LIMIT)
+        require(len(raw) <= limit)
     require(raw.index(b'\n') == len(raw) - 1)
     return json.loads(raw)
 
