@@ -1,10 +1,20 @@
 """Shared helpers for parsing Google Calendar API event payloads."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, ZoneInfo
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from utils.conversations.datetime_utils import coerce_utc_datetime
 
+
+
+def _attach_iana_tz(dt: datetime, tz_name: object) -> datetime:
+    """Attach a valid IANA timezone to a naive datetime; leave aware/invalid as-is."""
+    if dt.tzinfo is not None or not isinstance(tz_name, str) or not tz_name:
+        return dt
+    try:
+        return dt.replace(tzinfo=ZoneInfo(tz_name))
+    except Exception:
+        return dt
 
 def parse_event_times(event: Dict[str, Any]) -> Tuple[Optional[datetime], Optional[datetime]]:
     """Parse start and end times from a Google Calendar event dict.
@@ -34,6 +44,8 @@ def parse_event_times(event: Dict[str, Any]) -> Tuple[Optional[datetime], Option
         else:
             return None, None
 
+        start_dt = _attach_iana_tz(start_dt, start.get('timeZone'))
+        end_dt = _attach_iana_tz(end_dt, end.get('timeZone'))
         return coerce_utc_datetime(start_dt), coerce_utc_datetime(end_dt)
     except (ValueError, KeyError):
         return None, None
