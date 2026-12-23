@@ -149,7 +149,7 @@ void main() {
     expect(copy.audioEvidence, WalAudioEvidence.serverAudio);
     expect(copy.isLinkedAudioKept, isFalse);
     expect(copy.onDeviceOnly, isTrue);
-    expect(await ledger.releaseKeptAudioForUpload(), 0);
+    expect(await ledger.releaseLinkedAudioForUpgrade(), 0);
   });
   for (final enabled in [false, true]) {
     test('ledger receipt release is explicit opt-in ($enabled), and never deletes the file', () async {

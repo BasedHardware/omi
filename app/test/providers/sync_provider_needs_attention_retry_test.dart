@@ -171,29 +171,29 @@ void main() {
     expect(private.onDeviceOnly, isTrue);
   });
 
-  test('this month’s minutes and an upgrade both send linked recordings through the real provider', () async {
+  test('linked recordings wait for an upgrade; this month’s minutes ignore how long unlinked ones are', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // The server charges speech, not length, so a balance shorter than the recordings holds none back.
     TranscriptionAllowanceCache.replace(
         const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_allowance', remainingSeconds: 60));
     addTearDown(TranscriptionAllowanceCache.clear);
-    final [newest, older] = [
-      for (final (name, age) in [('newest.bin', 900), ('older.bin', 90000)])
+    final [linked, ...unlinked] = [
+      for (final (name, age) in [('linked.bin', 90000), ('one.bin', 900), ('two.bin', 40000)])
         (await diskWal(name, timerStart: now - age))
-          ..conversationId = 'conversation-$name'
           ..capturedOnDeviceOnly = false
           ..onDeviceOnly = true
           ..keptForAllowance = true
     ];
-    final syncProvider = await start([older, newest]);
-    expect(syncProvider.derivedWals.linkedKeptSeconds, 120);
-    expect(await syncProvider.uploadPhoneKeptAudio(), 1);
-    expect(older.isLinkedAudioKept, isTrue);
+    linked.conversationId = 'conversation';
+    final syncProvider = await start([linked, ...unlinked]);
+    expect(syncProvider.derivedWals.phoneKeptSeconds, 120, reason: 'the card shows what its button sends');
+    expect(await syncProvider.uploadPhoneKeptAudio(), 2);
+    expect(linked.isLinkedAudioKept, isTrue);
+    uploads.clear();
     await syncProvider.uploadLinkedAudioAfterUpgrade(null);
     expect(uploads, [
-      ['newest.bin'],
-      ['older.bin']
+      ['linked.bin']
     ]);
-    expect(syncProvider.derivedWals.linkedKeptSeconds, 0);
   });
 
   test('the provider skips a phone-only backlog and sends only the reviewed historical files', () async {

@@ -6,8 +6,8 @@ part of 'local_wal_sync.dart';
 extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// Phone-first (SCA-6157 C): the server answered `kept_on_device` for [wals]. They leave every
   /// cloud drain ([Wal.onDeviceOnly]) and wait for the on-device runner, which transcribes them
-  /// and uploads only the transcript. [releaseKeptAudioForUpload] sends them to
-  /// the cloud again; an upgrade sends the linked ones ([releaseLinkedAudioForUpgrade]).
+  /// and uploads only the transcript. [releaseKeptAudioForUpload] sends them to the
+  /// cloud again, except linked ones, which only an upgrade sends ([releaseLinkedAudioForUpgrade]).
   Future<void> keepOnPhoneForAllowance(List<Wal> wals, int generation) async {
     if (!_isCurrent(generation)) return;
     for (final wal in wals) {
@@ -32,43 +32,30 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// Recordings the server kept on this phone that are still waiting for on-device transcription.
   List<Wal> get keptForAllowanceWals => _wals.where(isPhoneKeptWaiting).toList();
 
-  /// The user chose "Use this month's minutes": phone-kept recordings, linked ones included, return
-  /// to the ordinary cloud upload path, except any the runner is transcribing now. [maxSeconds] is
-  /// what the plan has left (null: no limit). Returns how many moved.
-  Future<int> releaseKeptAudioForUpload({int? maxSeconds}) =>
-      _releaseKept((wal) => isPhoneKeptWaiting(wal) || wal.isLinkedAudioKept, maxSeconds);
+  /// The user chose "Use this month's minutes": phone-kept recordings the runner is not transcribing
+  /// now return to the ordinary cloud upload path. All of them: the server charges only the speech it
+  /// finds, so recorded length cannot say here what the minutes cover. Returns how many moved.
+  Future<int> releaseKeptAudioForUpload() => _releasePhoneRows(keptForAllowanceWals, _sessionGeneration);
 
   /// A paid plan can take the linked recordings the free allowance kept here (David 2026-12-01: an
   /// upgrade releases them, a new month does not). The runner still transcribes the unlinked ones.
-  /// Each goes once per process, so a server that keeps one again is not asked on every plan read.
+  /// With [maxSeconds], the newest whose recorded length fits; a newest one longer than that goes
+  /// alone, and the server decides. Each goes once per process, so a server that keeps one again is
+  /// not asked on every plan read.
   Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds}) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     if (prefs == null || _cloudUploadNeedsHold(prefs)) return 0;
-    return _releaseKept((wal) => wal.isLinkedAudioKept && _keptReleases[wal] != true, maxSeconds, upgrade: true);
-  }
-
-  /// Newest first, and only what fits in [maxSeconds] beside earlier releases still on their way.
-  /// A newest recording longer than everything left goes alone, and the server decides.
-  Future<int> _releaseKept(bool Function(Wal) kept, int? maxSeconds, {bool upgrade = false}) async {
-    final generation = _sessionGeneration;
-    var rows = _wals.where((wal) => kept(wal) && !_claimedForOnDevice(wal)).toList()
+    var rows = _wals.where((wal) => wal.isLinkedAudioKept && !_upgradeReleases.contains(wal)).toList()
       ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
     if (maxSeconds != null) {
-      var left = _keptReleases.keys.where(_stillSpending).fold(maxSeconds, (left, wal) => left - max(0, wal.seconds));
-      if (left <= 0) return 0;
+      var left = maxSeconds;
       final fits = rows.takeWhile((wal) => (left -= max(0, wal.seconds)) >= 0).toList();
       rows = fits.isEmpty ? rows.take(1).toList() : fits;
     }
-    final released = await _releasePhoneRows(rows, generation);
-    if (released > 0) _keptReleases.addAll({for (final wal in rows) wal: upgrade});
+    final released = await _releasePhoneRows(rows, _sessionGeneration);
+    if (released > 0) _upgradeReleases.addAll(rows);
     return released;
   }
-
-  bool _stillSpending(Wal wal) => switch (wal.processing) {
-        WalProcessing.cloud => !_uploadGate.isRecordingWaiting(filePath: wal.filePath),
-        WalProcessing.serverProcessing => true,
-        _ => false,
-      };
 
   /// David 2026-12-01: when a fresh subscription read already says this free account has no cloud
   /// minutes left this month ([PhoneFirst.knownOutOfMinutes]), the server could only answer

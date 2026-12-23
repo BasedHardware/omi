@@ -486,30 +486,28 @@ void main() {
         expect(wal.isLinkedAudioKept, isTrue);
       });
 
-      test('a limited plan sends only the newest that fit, once', () async {
+      test('a limited plan sends only the newest that fit', () async {
         await read(out: false);
         final wals = [for (var i = 5; i > 0; i--) kept('r$i.bin', age: i * 86400)];
         final (sync, requests) = await ledger(wals);
         expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 150), 2);
-        // The same reading of the plan cannot be spent twice.
-        expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 120), 0);
         await sync.syncAll();
         expect(requests.expand((files) => files), unorderedEquals(['r1.bin', 'r2.bin']));
         expect(wals.where((wal) => wal.isLinkedAudioKept).map((wal) => wal.filePath), ['r5.bin', 'r4.bin', 'r3.bin']);
       });
 
-      test('this month\'s minutes take linked and unlinked recordings together, newest first', () async {
-        final unlinked = kept('unlinked.bin', age: 7200)..conversationId = null;
-        final (sync, _) = await ledger([kept('old.bin', age: 9000), unlinked, kept('new.bin')]);
-        expect(await sync.releaseKeptAudioForUpload(maxSeconds: 120), 2);
-        final wals = await sync.getAllWals();
-        expect(wals.where((wal) => wal.onDeviceOnly).map((wal) => wal.filePath), ['old.bin']);
-        expect(wals.where((wal) => !wal.onDeviceOnly).map((wal) => wal.retryCount), everyElement(0));
+      test('a recording longer than everything the plan has left still goes, alone', () async {
+        final (sync, _) = await ledger([kept('long.bin', seconds: 3600), kept('older.bin', age: 9000)]);
+        expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 600), 1);
       });
 
-      test('a recording longer than everything left still goes, alone', () async {
-        final (sync, _) = await ledger([kept('long.bin', seconds: 3600), kept('older.bin', age: 9000)]);
-        expect(await sync.releaseKeptAudioForUpload(maxSeconds: 600), 1);
+      test('this month\'s minutes take every unlinked recording and leave linked ones', () async {
+        final unlinked = [
+          for (final name in ['a.bin', 'b.bin']) kept(name, seconds: 7200)..conversationId = null
+        ];
+        final (sync, _) = await ledger([...unlinked, kept('linked.bin')]);
+        expect(await sync.releaseKeptAudioForUpload(), 2);
+        expect(sync.testWals.where((wal) => wal.onDeviceOnly).map((wal) => wal.filePath), ['linked.bin']);
       });
 
       test('a server that keeps it again is not asked on every plan read', () async {

@@ -36,8 +36,6 @@ import '../support/on_device_fakes.dart';
 
 /// SCA-6157 C states, dark palette, iPhone width. Behaviour is asserted in every run;
 /// `--dart-define=OMI_HELD_AUDIO_RENDER_DIR=<dir>` also writes each state as a 393-wide @3x PNG.
-const _light = bool.fromEnvironment('OMI_HELD_AUDIO_LIGHT');
-const _brightness = _light ? Brightness.light : Brightness.dark;
 const _renderDir = String.fromEnvironment('OMI_HELD_AUDIO_RENDER_DIR');
 final _boundary = GlobalKey();
 final _now = DateTime(2026, 12, 2, 9);
@@ -153,8 +151,8 @@ Future<void> _pump(WidgetTester tester, Widget child,
   tester.view.physicalSize = Size(393, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  OmiColors.active = OmiColors.forBrightness(_brightness);
-  final theme = buildOmiTheme(brightness: _brightness);
+  OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+  final theme = buildOmiTheme(brightness: Brightness.dark);
   final titleStyle = theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge ?? const TextStyle();
   await tester.pumpWidget(RepaintBoundary(
     key: _boundary,
@@ -284,32 +282,6 @@ void main() {
     expect(sync.uploads, 0);
     expect(find.text('Cancel'), findsNothing);
     expect(sync.wals.single.onDeviceOnly, isTrue);
-  });
-
-  testWidgets('on your phone: recordings linked to a conversation count, without a promise to transcribe them here',
-      (tester) async {
-    Wal linked(int seconds) => _kept(DateTime(2026, 12, 1, 18), seconds)
-      ..capturedOnDeviceOnly = false
-      ..conversationId = 'conversation';
-    final proved = linked(3600)..audioEvidence = WalAudioEvidence.serverAudio;
-    final controller = _controller();
-    addTearDown(controller.dispose);
-    final usage = _usage(_subscription());
-    addTearDown(usage.dispose);
-    final plain = _kept(DateTime(2026, 12, 2, 8), 50 * 60);
-    await _pump(tester, PhoneKeptAudioCard(controller: controller),
-        sync: _FakeSync([plain, linked(80 * 60), proved]), usage: usage, height: 300);
-    await _shot(tester, '11-phone-kept-with-linked');
-    expect(find.text('2h 10m on your phone'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsOneWidget);
-    expect(find.text("Use This Month's Minutes"), findsOneWidget);
-
-    await _pump(tester, PhoneKeptAudioCard(key: const Key('linked'), controller: controller),
-        sync: _FakeSync([linked(80 * 60), proved]), usage: usage, height: 300);
-    await _shot(tester, '12-phone-kept-only-linked');
-    expect(find.text('1h 20m on your phone'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsNothing);
-    expect(find.text("Use This Month's Minutes"), findsOneWidget);
   });
 
   testWidgets('on your phone: transcribing now', (tester) async {

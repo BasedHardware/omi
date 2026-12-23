@@ -29,7 +29,6 @@ import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
-import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/wals.dart';
@@ -1247,10 +1246,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
   /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
-  /// Newest first, and only what this month's minutes still cover.
   Future<int> uploadPhoneKeptAudio() async {
-    final released =
-        await _phoneLedger.releaseKeptAudioForUpload(maxSeconds: TranscriptionAllowanceCache.current?.remainingSeconds);
+    final released = await _phoneLedger.releaseKeptAudioForUpload();
     if (released > 0) await syncWals();
     return released;
   }
