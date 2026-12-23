@@ -1458,7 +1458,7 @@ class ListenSessionRuntime:
         conversation_id = self.state.current_conversation_id
         if conversation_id and not owner_persistence_blocked:
             archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
-            if getattr(archive, 'hold', False) is True:
+            if archive is not None and getattr(archive, 'hold', False) is True:
                 # An error close cancels the receiver before its audio is stored.
                 closing = self.receiver.shutdown_deadline
                 bound = None if closing is None else closing + receiver_module.SHUTDOWN_CLEANUP_SECONDS

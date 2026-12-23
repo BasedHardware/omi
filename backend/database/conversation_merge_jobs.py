@@ -13,7 +13,6 @@ from uuid import uuid4
 from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 from models.finalization_owner import python_owns_finalization
 from database.quiet_check_retirement import stop_quiet_checks_for_job
@@ -56,7 +55,7 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
         merged = bool(row.get('deleted') and row.get('merge_job_id'))
     else:
         jobs = client.collection(COLLECTION).where(
-            filter=FieldFilter('conversation_ids', 'array_contains', conversation_id)
+            filter=firestore.FieldFilter('conversation_ids', 'array_contains', conversation_id)
         )
         merged = any(
             job.get('kind') == KIND
