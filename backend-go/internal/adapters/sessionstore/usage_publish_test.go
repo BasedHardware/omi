@@ -153,6 +153,8 @@ func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
 	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
 	admitWithMetadata(t, s, "o", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
 	settleNext(t, s, "o", speech)
+	// A later admission rewrites the decision rows, so they are the newest tuples in the table.
+	admitWithMetadata(t, s, "o", 2000, 10, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
 	var stored int
 	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM session_audio_reservations
  WHERE uid='o' AND request_key ~ '^claim(at)?:'`).Scan(&stored); err != nil || stored != 2 {

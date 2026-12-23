@@ -110,6 +110,7 @@ func TestLifecycleOnDemandAudio(t *testing.T) {
 		t.Fatal("tenant leak")
 	}
 	s.Plans.Clock = clock.Fixed{T: now.Add(time.Minute)}
+	storeDecision(t, s, "existing", 18000, now.Add(time.Minute)) // the edge speaks again in the new month
 	audioRequest(t, h, "existing", "short", 422)
 	if got, err := s.Claim(t.Context(), session.GPU, 1, 5, time.Minute); err != nil || len(got) != 0 {
 		t.Fatalf("implicit release: %v %v", got, err)
