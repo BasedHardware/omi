@@ -1,5 +1,6 @@
 """Invocation-scoped limits shared by staged objects and manifest source reads."""
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import threading
 import time
@@ -7,6 +8,10 @@ import time
 
 class ArtifactReadLimit(RuntimeError):
     pass
+
+
+class ArtifactReadDeadline(ArtifactReadLimit):
+    """The time budget expired, distinct from an object, byte or read count limit."""
 
 
 @dataclass
@@ -24,7 +29,7 @@ class ArtifactReadBudget:
     def timeout(self, ceiling):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
-            raise ArtifactReadLimit('artifact read deadline')
+            raise ArtifactReadDeadline('artifact read deadline')
         return min(ceiling, remaining)
 
     def begin(self):
@@ -48,3 +53,8 @@ class ArtifactReadBudget:
     def release_reserved(self, size: int) -> None:
         with self._lock:
             self.downloaded_bytes -= size
+
+
+# One HTTP poll can cross several transactions (duplicate witness, coalesced
+# members, WAL receipts). Only the Python GET handler installs this budget.
+status_read_budget: ContextVar[ArtifactReadBudget | None] = ContextVar('status_read_budget', default=None)

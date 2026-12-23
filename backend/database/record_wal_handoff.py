@@ -571,24 +571,29 @@ def accepted_bundle(view, uid, cid, files, generation, revision, source, device)
 def read_status(client, namespace, uid, job_id, *, poll: bool = False):
     @firestore.transactional
     def read(tx):
-        receipt = _ref(client, namespace, job_id).get(transaction=tx).to_dict() or {}
-        if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
-            return None
-        if receipt.get('schema') != SCHEMA or receipt.get('version') != VERSION:
-            raise HandoffConflict('unsupported custody receipt schema')
-        if poll and lever_enabled('bpp_status_skip', uid):
-            STATUS_SKIP.labels('wal_receipt').inc()
-        else:
-            assert_batch_write_allowed(
-                client,
-                tx,
-                uid,
-                conversation_ids=(receipt['conversation_id'],),
-                expected_generation=receipt['privacy_generation'],
-            )
-        return status(receipt)
+        return read_status_in_transaction(FirestoreTransaction(client, namespace, tx), uid, job_id, poll=poll)
 
     return run_transactional(client, read)
+
+
+def read_status_in_transaction(view, uid, job_id, *, poll: bool):
+    receipt = view.get('intakes', job_id)
+    if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
+        return None
+    if receipt.get('schema') != SCHEMA or receipt.get('version') != VERSION:
+        raise HandoffConflict('unsupported custody receipt schema')
+    if poll and lever_enabled('bpp_status_skip', uid):
+        STATUS_SKIP.labels('wal_receipt').inc()
+    else:
+        assert_batch_write_allowed(
+            view.client,
+            view.transaction,
+            uid,
+            conversation_ids=(receipt['conversation_id'],),
+            expected_generation=receipt['privacy_generation'],
+            **({'read_budget': view.read_budget, 'allow_token_mint': False} if view.read_budget is not None else {}),
+        )
+    return status(receipt)
 
 
 @read_origin('job:record_wal_handoff:pending_sample')
