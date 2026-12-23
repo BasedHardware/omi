@@ -173,6 +173,7 @@ The stocks above count rows. `omi_stuck_people{symptom,cause,age}` counts distin
 people, so judge a fix by this number. The hourly request measures it after the
 waiting ages (`backend/utils/sync/stuck_people.py`); panel "People with stuck
 recordings", alert `omi-stuck-people-rising`.
+[Why it exists](../listen_pusher_pipeline/changes/2026-12-22-stuck-people-count.md).
 
 | symptom | a person counts when |
 |---|---|
