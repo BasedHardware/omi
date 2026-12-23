@@ -25,6 +25,7 @@ from database import review_queue
 from models.memories import MemoryDB, Memory, MemoryCategory
 from models.memory_imports import MemoryImportBatchRequest, MemoryImportBatchResponse
 from utils.apps import update_personas_async
+from utils.memory import l1_trial
 from utils.memory.canonical_memory_adapter import CanonicalVisibilityRetryError, visibility_mutation_budget
 from utils.memory.memory_service import (
     MEMORY_LIST_SCAN_BUDGET_DETAIL,
@@ -1060,6 +1061,7 @@ def delete_memories_batch(
         raise
     except ValueError:
         raise HTTPException(status_code=404, detail='Memory not found')
+    l1_trial.record_changes(uid, memory_ids)
     record_product_event('memory_deleted', request=http_request, count=len(memory_ids))
     return {'status': 'ok'}
 
@@ -1076,6 +1078,7 @@ def delete_memory(
         MemoryService(db_client=getattr(db_client_module, 'db', None)).delete(uid, memory_id)
     except ValueError:
         raise HTTPException(status_code=404, detail='Memory not found')
+    l1_trial.record_changes(uid, [memory_id])
     record_product_event('memory_deleted', request=http_request)
     return {'status': 'ok'}
 
@@ -1175,6 +1178,7 @@ def edit_memory(
         raise
     except ValueError:
         raise HTTPException(status_code=404, detail='Memory not found')
+    l1_trial.record_changes(uid, [memory_id])
     if updated.ledger_schema_version == 'knowledge_ledger.v1':
         record_product_event('memory_updated', request=http_request, op='update')
         return {'status': 'ok', 'memory': updated}

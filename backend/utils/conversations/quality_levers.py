@@ -318,6 +318,7 @@ class MemoryGate:
         db_client: Any,
         *,
         canonical_reader: Callable[..., Iterable[Any]] | None = None,
+        judged: bool = False,
     ):
         self.uid = uid
         self.conversation_id = conversation_id
@@ -327,6 +328,7 @@ class MemoryGate:
         self.source_guard = memory_source_guard_enabled()
         self.claim_dedupe = memory_claim_dedupe_enabled()
         self.biography_guard = memory_biography_guard_enabled()
+        self.judged = judged
         self.text_pool: set[tuple[str, str]] | None = None
         self.structured_pool: set[tuple[str, str, str]] | None = None
         self.claim_pool: list[tuple[str, tuple[frozenset[str], tuple[str, ...], bool]]] = []
@@ -404,10 +406,15 @@ class MemoryGate:
         subject_entity_id: Any,
         user_name: Any,
         evidence_segments: list[Any] | None,
+        support: str | None = None,
     ) -> str | None:
         content = field(memory, 'content')
+        # A model assertion cannot supply missing duration or speaker evidence.
+        asserted = self.judged and support == 'asserted'
+        if self.judged and support in ('not_literal', 'unclear'):
+            return 'unsupported_evidence'
         if self.source_guard:
-            if _SPEC.search(str(content or '')) and not _names_a_person(content, user_name):
+            if not asserted and _SPEC.search(str(content or '')) and not _names_a_person(content, user_name):
                 return 'spec'
             if _uncorroborated_identity(memory, persisted_subject, user_name, evidence_segments):
                 return 'uncorroborated_identity'
@@ -439,10 +446,11 @@ class MemoryGate:
         *,
         user_name: Any = None,
         evidence_segments: list[Any] | None = None,
+        support: str | None = None,
     ) -> bool:
         """Whether to drop this candidate. ``evidence_segments`` are its quote-matched transcript segments,
         None for a source without quotes (imported text), which the identity check then leaves alone."""
-        reason = self._reason(memory, persisted_subject, subject_entity_id, user_name, evidence_segments)
+        reason = self._reason(memory, persisted_subject, subject_entity_id, user_name, evidence_segments, support)
         if reason is not None:
             MEMORY_GATE_DROPPED.labels(reason=reason_label(ReasonFamily.MEMORY_GATE, reason, MemoryGateReason)).inc()
             logger.info('event=memory_gate_dropped reason=%s conversation_id=%s', reason, self.conversation_id)
