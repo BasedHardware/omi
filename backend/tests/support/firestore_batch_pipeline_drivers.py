@@ -469,6 +469,10 @@ def entries():
             },
         ),
         DriverEntry(
+            'database.batch_pipeline_projection_followup_clock.random_open_commit',
+            domains={'namespace': namespaces},
+        ),
+        DriverEntry(
             'database.batch_pipeline_store.projection_outbox_page',
             domains={'namespace': namespaces, 'due_after': [None, 2999700.0]},
             neutrals={'now': (3000000.0, 'due cutoff operand only'), 'limit': (100, 'bounded page size only')},

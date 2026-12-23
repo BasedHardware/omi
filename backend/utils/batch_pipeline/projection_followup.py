@@ -39,6 +39,7 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import binding_from_hint
 from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES
 from database.batch_pipeline_projection_claim import projection_claim
+from database.batch_pipeline_projection_followup_clock import random_open_commit
 from database.batch_pipeline_projection_hold import discovered_attempt_verdict
 from database.batch_pipeline_projection_session import (
     ProjectionSession,
@@ -263,28 +264,37 @@ class ProjectionFollowups:
         self.recent_reading = False
 
     def seed_offset(self):
-        """Start this process's first pass at a hashed point between the oldest receipt and now.
+        """Start this process's first pass at a random open row.
 
         Every process otherwise pages the same global head in lockstep after a
-        roll. The cursor is a discovery hint only: the page wraps to the head at
-        its end, so one full cycle still visits every row.
+        roll. A process rarely lives for a full cycle, so where passes start decides
+        which rows are ever read: a point uniform in time all but skipped the rows of
+        a day that committed 25 times the usual volume. Stores without the key-ordered
+        read keep that hashed point between the oldest receipt and now. The cursor is
+        a discovery hint only: one full cycle still visits every row.
         """
         self.seeded = True
         if self.discovery.after is not None:
             return  # Never move a cursor discovery already holds.
+        store = self.discovery.store
         try:
-            _, head = self.projector.store.store.projection_page(limit=1, states=PROJECTION_FINISH_STATES)
-            oldest = float(head[0]) if head else None
             # committed_at is stamped with the projector's clock.
             now = float(self.projector.clock())
+            row = random_open_commit(store.client, store.namespace) if isinstance(store, FirestoreStore) else None
+            if row is not None:
+                start = row
+            else:
+                _, head = store.projection_page(limit=1, states=PROJECTION_FINISH_STATES)
+                oldest = float(head[0]) if head else now
+                start = oldest + instance_fraction() * (now - oldest)
         except Exception as error:  # fail open: head-first discovery as before
             logger.warning(
                 'event=batch_projection_followup action=seed outcome=error exception_type=%s', error_type(error)
             )
             return
-        if oldest is None or not oldest < now:
+        if not start < now:
             return
-        self.discovery.after = (oldest + instance_fraction() * (now - oldest), '')
+        self.discovery.after = (start, '')
         self.wrap_at = now
         OUTCOMES.labels('seeded').inc()
 
