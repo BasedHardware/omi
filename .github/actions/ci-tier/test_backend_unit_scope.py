@@ -455,6 +455,48 @@ class EmulatorWorkflow(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertIn(f"applies={expected}\n", output.read_text(), files)
 
+    def test_superseded_pull_request_run_leaves_the_gate_skipped(self):
+        document = yaml.safe_load(EMULATOR)
+        gate = document["jobs"]["emulator-proofs-gate"]
+        condition = gate["if"]
+        self.assertIn("always()", condition)
+        self.assertIn("github.event_name != 'pull_request' || !github.event.pull_request.draft", condition)
+        self.assertIn("github.event_name == 'merge_group' || !cancelled()", condition)
+
+    def test_gate_fails_closed_on_cancelled_scope_or_shards(self):
+        document = yaml.safe_load(EMULATOR)
+        run = document["jobs"]["emulator-proofs-gate"]["steps"][0]["run"]
+
+        def run_gate(scope_result, applies, proofs_result):
+            return subprocess.run(
+                ["bash", "-e", "-c", run],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "SCOPE_RESULT": scope_result,
+                    "APPLIES": applies,
+                    "PROOFS_RESULT": proofs_result,
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        # A job killed by its timeout reports `cancelled` without cancelling
+        # the run; the gate must not turn that into a green required check.
+        for scope_result, proofs_result in (
+            ("cancelled", "cancelled"),
+            ("success", "cancelled"),
+            ("cancelled", "skipped"),
+        ):
+            with self.subTest(scope=scope_result, proofs=proofs_result):
+                result = run_gate(scope_result, "", proofs_result)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+        self.assertEqual(run_gate("failure", "", "skipped").returncode, 1)
+        self.assertEqual(run_gate("success", "true", "failure").returncode, 1)
+        self.assertEqual(run_gate("success", "false", "skipped").returncode, 0)
+        self.assertEqual(run_gate("success", "true", "success").returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
