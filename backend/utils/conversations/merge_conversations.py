@@ -46,7 +46,11 @@ from utils.memory.retraction_scope import (
 )
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
-from utils.conversations.merge_skipped_audio import require_skipped_audio_covered
+from utils.conversations.merge_skipped_audio import (
+    SkippedAudioNotCovered,
+    require_skipped_audio_covered,
+    stored_chunk_pcm,
+)
 from utils.conversations.projection_payload import omit_null_processing_state
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -558,6 +562,8 @@ def perform_merge_async(
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
             logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
+            if isinstance(e, SkippedAudioNotCovered):
+                _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
         logger.error(f"Merge failed with exception: {e}")
         import traceback
@@ -569,6 +575,15 @@ def perform_merge_async(
             merged_conversation_id=new_conversation_id,
             failure_phase=failure_phase,
         )
+
+
+def _release_stopped_merge(job_id: str, epoch: int) -> None:
+    """Hand the sources back now: waiting out the lease can't change a stop on skipped audio."""
+    try:
+        lifecycle_service.merge_jobs.reconcile(job_id, owner_epoch=epoch)
+    except Exception as e:
+        # The sweeper still recovers the job when its lease expires.
+        logger.warning('event=conversation_merge outcome=release_failed exception_type=%s', type(e).__name__)
 
 
 def _merge_transcript_segments(conversations: List[Dict]) -> List[Dict]:
@@ -815,7 +830,13 @@ def _copy_audio_chunks_for_merge(
         for conv in conversations:
             skipped: List[Dict] = []
             checked.append((listing(conv["id"], skipped=skipped), skipped))
-        require_skipped_audio_covered(checked, attempt=deletion_attempt)
+        require_skipped_audio_covered(
+            checked,
+            attempt=deletion_attempt,
+            read_chunk=lambda chunk: stored_chunk_pcm(
+                _get_storage_client().bucket(chunk.get('bucket') or private_cloud_sync_bucket), uid, chunk
+            ),
+        )
 
     for index, conv in enumerate(conversations):
         conv_id = conv["id"]
@@ -839,7 +860,7 @@ def _copy_audio_chunks_for_merge(
             target = buckets[name]
             source_blob = target.blob(chunk["path"])
             if not skip_existing:
-                _copy_chunk_with_backoff(uid, target, source_blob, new_path)
+                _copy_chunk_with_backoff(uid, target, source_blob, new_path, source_generation=chunk.get('generation'))
             else:
                 identity = _copied_source_identity(chunk)
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
@@ -893,18 +914,27 @@ def _copy_chunk_with_backoff(
     new_path: str,
     *,
     if_generation_match: Optional[int] = None,
+    source_generation: Optional[int] = None,
     bridge: bool = False,
 ) -> None:
-    """Copy one object, retrying only GCS 429 with bounded equal-jitter backoff."""
+    """Copy one object, retrying only GCS 429 with bounded equal-jitter backoff.
+
+    ``source_generation`` is the version the listing saw. A merge deletes the sources on the strength
+    of that version, so a source replaced since then fails the copy instead of being copied.
+    """
+    preconditions: Dict[str, Any] = {}
+    if if_generation_match is not None:
+        preconditions['if_generation_match'] = if_generation_match
+    if source_generation is not None:
+        preconditions['if_source_generation_match'] = int(source_generation)
+    if preconditions:
+        # retry=None: the library's conditional policy would otherwise
+        # retry 429 for up to two minutes, unbounded and uncounted.
+        preconditions['retry'] = None
     for attempt in range(1, _COPY_RATE_LIMIT_ATTEMPTS + 1):
         try:
             with owner_storage_write_gate(uid, bucket):
-                if if_generation_match is None:
-                    bucket.copy_blob(source_blob, bucket, new_path)
-                else:
-                    # retry=None: the library's conditional policy would otherwise
-                    # retry 429 for up to two minutes, unbounded and uncounted.
-                    bucket.copy_blob(source_blob, bucket, new_path, if_generation_match=if_generation_match, retry=None)
+                bucket.copy_blob(source_blob, bucket, new_path, **preconditions)
         except google_exceptions.TooManyRequests:
             if bridge:
                 OMI_SYNC_BRIDGE_AUDIO_COPY_TOTAL.labels(outcome='rate_limited').inc()
@@ -924,7 +954,7 @@ def _copied_source_identity(chunk: Dict) -> Dict:
     The copy reads the listed object in the bucket it was listed from, so the
     listing's own checksum describes exactly the copied bytes.
     """
-    return {'crc32c': chunk.get('crc32c'), 'size': chunk.get('size')}
+    return {'crc32c': chunk.get('crc32c'), 'size': chunk.get('size'), 'generation': chunk.get('generation')}
 
 
 def _same_object(blob: Any, identity: Dict) -> bool:
@@ -944,7 +974,15 @@ def _copy_bridge_chunk(uid: str, bucket: Any, source_blob: Any, new_path: str, i
         # A GCS listing always carries a generation; None (test doubles only) keeps
         # the pre-idempotency unconditional copy.
         generation = getattr(current, 'generation', None) if current is not None else 0
-        _copy_chunk_with_backoff(uid, bucket, source_blob, new_path, if_generation_match=generation, bridge=True)
+        _copy_chunk_with_backoff(
+            uid,
+            bucket,
+            source_blob,
+            new_path,
+            if_generation_match=generation,
+            source_generation=identity.get('generation'),
+            bridge=True,
+        )
     except google_exceptions.PreconditionFailed:
         winner = bucket.get_blob(new_path, retry=None)
         # Archive packs list no checksum; their capture-named object of the same size

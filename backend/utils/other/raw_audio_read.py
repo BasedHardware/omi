@@ -44,8 +44,6 @@ from utils.other.audio_raw_read_metrics import (
 from config.refactor_modes import inventory_manifest_body_cache_enabled, raw_live_gapped_packs_enabled
 from config.record_drain import RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID
 
-LEFT_OUT_FOR_UNMEASURED_CHUNK = 'unmeasured_chunk'
-
 _index_lock = threading.Lock()
 _indexes: dict[tuple, tuple[float, list]] = {}
 # Pack writes invalidate their conversation's entry proactively
@@ -153,7 +151,13 @@ def list_packs(
             exclude(reason)
             if skipped is not None:
                 skipped.append(
-                    {'reason': reason, 'start': metadata.get('capture_start'), 'end': metadata.get('capture_end')}
+                    {
+                        'reason': reason,
+                        'start': metadata.get('capture_start'),
+                        'end': metadata.get('capture_end'),
+                        'sample_rate': metadata.get('sample_rate'),
+                        'pcm_sha256': metadata.get('pcm_sha256'),
+                    }
                 )
 
         if metadata.get('clock_source') == 'arrival_estimate':
@@ -345,7 +349,13 @@ def raw_chunks_for_listing(
             # uncovered_raw_packs drops a readable pack when a chunk without a length starts inside it.
             stamps = [chunk['timestamp'] for chunk in chunks if not chunk_span(chunk)]
             skipped.extend(
-                {'reason': LEFT_OUT_FOR_UNMEASURED_CHUNK}
+                {
+                    'reason': 'unmeasured_chunk',
+                    'start': pack['timestamp'],
+                    'end': pack['raw_end'],
+                    'sample_rate': pack.get('raw_capture_rate', pack['span']['sample_rate']),
+                    'pcm_sha256': pack.get('pcm_sha256'),
+                }
                 for pack in packs
                 if any(pack['timestamp'] <= stamp < pack['raw_end'] for stamp in stamps)
             )

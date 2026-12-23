@@ -4,8 +4,10 @@ Every case runs the whole merge over the real listing. Only the bucket, the data
 deletion itself are stand-ins.
 """
 
+import hashlib
 import logging
 import struct
+import tracemalloc
 from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -17,6 +19,7 @@ from models.audio_file import AudioFile
 from tests.unit.test_audio_custody_frames import frame
 from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
 from utils.conversations import merge_conversations as merge
+from utils.conversations.merge_skipped_audio import SkippedAudioNotCovered, require_skipped_audio_covered
 from utils.other import audio_outbox, storage
 from utils.other.audio_framed_projection import upload_projection
 
@@ -46,6 +49,8 @@ def world(remote, monkeypatch):  # noqa: F811
     monkeypatch.setattr(merge.lifecycle_service, 'complete', lambda *a, **kw: None)
     monkeypatch.setattr(merge.lifecycle_service, 'create_processing_conversation', lambda *a, **kw: None)
     monkeypatch.setattr(merge.lifecycle_service.merge_jobs, 'checkpoint', lambda *a, **kw: None)
+    remote.release = MagicMock()
+    monkeypatch.setattr(merge.lifecycle_service.merge_jobs, 'reconcile', remote.release)
     from database import review_overlay_merge
     from utils import notification_dispatch
 
@@ -122,6 +127,7 @@ def assert_stopped(world, result, reason):
     done, (line,) = result
     assert done is False
     world.delete_source.assert_not_called()
+    world.release.assert_called_once_with('job', owner_epoch=1)
     assert not world.list_blobs(f'chunks/{UID}/merged/'), 'stopped before copying anything'
     assert 'outcome=stopped attempt=1 objects=1' in line and line.endswith(f'reasons={reason}')
     assert UID not in line and 'raw-live' not in line
@@ -145,7 +151,7 @@ def test_a_v3_sources_own_skipped_audio_stops_the_merge(world, monkeypatch, capl
     assert_stopped(world, run_merge(world, caplog), 'invalid')
 
 
-@pytest.mark.parametrize('reason', SKIPS)
+@pytest.mark.parametrize('reason', [reason for reason in SKIPS if reason != 'arrival_clock'])
 def test_merge_goes_through_when_another_copy_covers_the_skipped_audio(world, caplog, reason):
     SKIPS[reason](world)
     store_chunk(world, START - 1, 3)
@@ -155,6 +161,12 @@ def test_merge_goes_through_when_another_copy_covers_the_skipped_audio(world, ca
     assert 'outcome=covered attempt=1 objects=1 seconds=1.0 uncovered_seconds=0.0' in line
 
 
+def test_time_alone_never_covers_a_pack_on_an_estimated_clock(world, caplog):
+    metadata_case(clock_source='arrival_estimate')(world)
+    store_chunk(world, START - 1, 3)  # Silence at the same time, not the pack's audio.
+    assert_stopped(world, run_merge(world, caplog), 'arrival_clock')
+
+
 def test_disabled_gapped_packs_stop_the_merge(world, monkeypatch, caplog):
     monkeypatch.setenv('RAW_LIVE_GAPPED_PACKS_ENABLED', 'false')
     set_metadata(store_pack(world, framed=False)[0], gap_count='1')
@@ -162,17 +174,18 @@ def test_disabled_gapped_packs_stop_the_merge(world, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize(
-    'values', [{'capture_end': 'nan'}, {'capture_end': '999.0'}, {'capture_start': 'inf', 'capture_end': 'inf'}]
+    'values',
+    [
+        {'capture_end': 'nan'},
+        {'capture_end': '999.0'},
+        {'capture_end': repr(START)},
+        {'capture_start': 'inf', 'capture_end': 'inf'},
+    ],
 )
 def test_a_pack_without_valid_times_stops_the_merge_even_beside_a_chunk(world, caplog, values):
     set_metadata(store_pack(world)[0], **values)
     store_chunk(world, START - 1, 3)
     assert_stopped(world, run_merge(world, caplog), 'bounds')
-
-
-def test_a_pack_that_holds_no_audio_does_not_stop_the_merge(world, caplog):
-    set_metadata(store_pack(world)[0], capture_end=repr(START))
-    assert run_merge(world, caplog) == (True, [])
 
 
 @pytest.mark.parametrize('covered, stops', [(0.95, False), (0.5, True)])
@@ -190,12 +203,34 @@ def test_a_chunk_without_a_recorded_length_does_not_prove_coverage(world, caplog
     assert_stopped(world, run_merge(world, caplog), 'invalid')
 
 
-def test_a_readable_pack_left_out_for_an_unmeasured_chunk_is_counted_but_does_not_stop(world, caplog):
-    store_pack(world)
-    store_chunk(world, START, 0.5, measured=False)
-    done, (line,) = run_merge(world, caplog)
-    assert done is True and len(world.list_blobs(f'chunks/{UID}/merged/')) == 1
-    assert 'outcome=counted attempt=1 objects=0' in line and 'readable_left_out=1' in line
+@pytest.mark.parametrize('framed', [True, False])
+@pytest.mark.parametrize('held', [True, False])
+def test_a_readable_pack_left_out_for_an_unmeasured_chunk_needs_the_same_audio_in_it(world, caplog, framed, held):
+    store_pack(world, framed=framed)
+    chunk = store_chunk(world, START, 1, measured=False)
+    if held:
+        chunk.data = PCM
+        done, (line,) = run_merge(world, caplog)
+        assert done is True and 'outcome=covered' in line and line.endswith('reasons=unmeasured_chunk')
+    else:
+        assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
+
+
+@pytest.mark.parametrize('framed', [True, False])
+@pytest.mark.parametrize('held', [True, False])
+def test_a_readable_pack_with_a_gap_stops_beside_an_unmeasured_chunk(world, caplog, framed, held):
+    """Its digest spans both sides of the gap, so it can't prove one side even when the chunk has both."""
+    parts = [tone(1), tone(2)]
+    frames = [frame(parts[0], START), frame(parts[1], START + 5, 1, len(parts[0]), gap=True)]
+    receipt = audio_outbox.commit_pcm_window(
+        UID, b''.join(parts), 'a', START, RATE, 'root', 0, frames, data_protection_level='standard', framed=framed
+    )
+    if not framed:
+        set_metadata(world.blob(receipt.path), gap_count='1')
+    chunk = store_chunk(world, START, 2, measured=False)
+    if held:
+        chunk.data = b''.join(parts)
+    assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
 
 
 def test_a_readable_pack_covers_a_damaged_copy_of_the_same_second(world, caplog):
@@ -239,9 +274,15 @@ def test_a_damaged_projection_is_covered_by_its_readable_pack(world, caplog):
     assert 'outcome=covered attempt=1 objects=1 seconds=1.0 uncovered_seconds=0.0' in line
 
 
-def test_a_tiny_pack_still_needs_another_copy(world, caplog):
-    set_metadata(store_pack(world)[0], codec='unknown', capture_end=repr(START + 0.05))
-    assert_stopped(world, run_merge(world, caplog), 'codec')
+@pytest.mark.parametrize('seconds', [0.05, 1 / 48000])
+@pytest.mark.parametrize('covered', [True, False])
+def test_a_tiny_pack_still_needs_another_copy(world, caplog, seconds, covered):
+    set_metadata(store_pack(world)[0], codec='unknown', capture_end=repr(START + seconds))
+    if covered:
+        store_chunk(world, START, 1)
+        assert run_merge(world, caplog)[0] is True
+    else:
+        assert_stopped(world, run_merge(world, caplog), 'codec')
 
 
 def test_a_hole_inside_a_skipped_pack_stops_the_merge(world, caplog):
@@ -283,3 +324,138 @@ def test_a_bridge_that_keeps_its_sources_still_copies_what_it_can_read(world):
     store_chunk(world, START + 5, 1)
     merge.copy_sync_bridge_audio(UID, 'a', 'merged')
     assert len(world.list_blobs(f'chunks/{UID}/merged/')) == 1
+
+
+def store_old_pusher_windows(bucket, windows, projected, *, level='standard'):
+    """A session without a capture clock: one pack per window on an arrival clock, one joined chunk."""
+    at = START
+    for index, pcm in enumerate(windows):
+        audio_outbox.commit_pcm_window(
+            UID,
+            pcm,
+            'a',
+            at,
+            RATE,
+            'root',
+            index,
+            [frame(pcm, at, index)],
+            data_protection_level=level,
+            clock_source='arrival_estimate',
+        )
+        at += len(pcm) / 2 / RATE + 0.02  # Network jitter moves the next estimate.
+    if projected:
+        storage.upload_audio_chunks_batch(
+            [{'data': b''.join(projected), 'timestamp': START}], UID, 'a', level, sample_rate=RATE
+        )
+
+
+def tone(value, seconds=1.0):
+    return struct.pack('<h', value) * round(RATE * seconds)
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize('windows', [[tone(1)], [tone(1), tone(2, 0.5), tone(3)]])
+def test_a_projection_with_the_same_audio_covers_its_estimated_clock_packs(world, caplog, windows, level):
+    store_old_pusher_windows(world, windows, windows, level=level)
+    done, (line,) = run_merge(world, caplog)
+    assert done is True
+    assert f'outcome=covered attempt=1 objects={len(windows)}' in line and 'uncovered_seconds=0.0' in line
+    assert len(world.list_blobs(f'chunks/{UID}/merged/')) == 1
+
+
+@pytest.mark.parametrize(
+    'projected',
+    [
+        None,
+        [tone(9), tone(9)],  # Unrelated audio at the same time and of the same length.
+        [tone(1), tone(2, 0.5)],  # The second window was only partly projected.
+        [tone(2), tone(1)],  # Same bytes in another order: only the later match is proven.
+    ],
+)
+def test_a_projection_without_the_same_audio_does_not_cover(world, caplog, projected):
+    store_old_pusher_windows(world, [tone(1), tone(2)], projected)
+    done, (line,) = run_merge(world, caplog)
+    assert done is False and 'outcome=stopped attempt=1 objects=2' in line
+    world.delete_source.assert_not_called()
+
+
+def test_an_unreadable_projection_does_not_cover(world, caplog):
+    store_old_pusher_windows(world, [tone(1)], [tone(1)], level='enhanced')
+    (chunk,) = world.list_blobs(f'chunks/{UID}/a/')
+    chunk.data = chunk.data[:-3]
+    done, _ = run_merge(world, caplog)
+    assert done is False
+    world.delete_source.assert_not_called()
+
+
+def test_a_projection_read_that_times_out_is_retryable_and_not_missing_audio(world, caplog):
+    store_old_pusher_windows(world, [tone(1)], [tone(1)])
+    (chunk,) = world.list_blobs(f'chunks/{UID}/a/')
+    chunk.download_as_bytes = MagicMock(side_effect=TimeoutError('read timed out'))
+    assert run_merge(world, caplog) == (False, [])
+    world.delete_source.assert_not_called()
+    world.release.assert_not_called()
+    chunk.download_as_bytes.assert_called_once()
+
+
+def test_a_projection_replaced_after_the_check_is_not_copied(world, caplog):
+    store_old_pusher_windows(world, [tone(1), tone(2)], [tone(1), tone(2)])
+    (chunk,) = world.list_blobs(f'chunks/{UID}/a/')
+    read = chunk.download_as_bytes
+
+    def replaced_after_read(**kwargs):
+        data = read(**kwargs)
+        chunk.data, chunk.generation = tone(1), chunk.generation + 1
+        return data
+
+    chunk.download_as_bytes = replaced_after_read
+    done, _ = run_merge(world, caplog)
+    assert done is False and 'exception_type=PreconditionFailed' in caplog.text
+    world.delete_source.assert_not_called()
+    world.release.assert_not_called()
+
+
+def test_a_failed_release_leaves_the_job_to_the_sweeper(world, caplog):
+    damaged_manifest(world)
+    world.release.side_effect = ConnectionError('unavailable')
+    done, _ = run_merge(world, caplog)
+    assert done is False and 'outcome=release_failed exception_type=ConnectionError' in caplog.text
+
+
+@pytest.mark.parametrize('same', [True, False])
+def test_a_three_hour_recording_is_checked_one_chunk_at_a_time(same):
+    """180 windows of a minute in 18 chunks: 346 MB of audio, of which only one chunk is held."""
+    minute, per_chunk = 60 * RATE * 2, 10
+
+    def pcm(index):
+        return struct.pack('<h', index + 1) * (minute // 2)
+
+    skipped = [
+        {
+            'reason': 'arrival_clock',
+            'start': START + index * 60.02,
+            'end': START + index * 60.02 + 60,
+            'sample_rate': RATE,
+            'pcm_sha256': hashlib.sha256(pcm(index)).hexdigest(),
+        }
+        for index in range(180)
+    ]
+    chunks = [{'timestamp': round(skipped[i]['start'], 3), 'first': i} for i in range(0, 180, per_chunk)]
+    reads = []
+
+    def read_chunk(chunk):
+        reads.append(chunk['first'])
+        return b''.join(pcm(i if same else 500) for i in range(chunk['first'], chunk['first'] + per_chunk))
+
+    tracemalloc.start()
+    try:
+        if same:
+            require_skipped_audio_covered([(chunks, skipped)], attempt=1, read_chunk=read_chunk)
+        else:
+            with pytest.raises(SkippedAudioNotCovered):
+                require_skipped_audio_covered([(chunks, skipped)], attempt=1, read_chunk=read_chunk)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert reads == [chunk['first'] for chunk in chunks], 'each chunk is read once'
+    assert peak < 4 * per_chunk * minute
