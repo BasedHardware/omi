@@ -2533,6 +2533,9 @@ def _delete_privacy_audio_after_response(
     uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
 ) -> None:
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+    from database.firestore_transaction_retry import FirestoreContentionExhausted
+    from google.api_core.exceptions import Aborted, InvalidArgument
+    from utils.other.firestore_contention import is_contention
 
     try:
         delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
@@ -2551,6 +2554,22 @@ def _delete_privacy_audio_after_response(
             'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
             sanitize(error),
         )
+        return
+    except (
+        DestructiveOperationInProgress,
+        DestructiveGateTakeover,
+        LegalHoldAuthorityUnavailable,
+        FirestoreContentionExhausted,
+        Aborted,
+        InvalidArgument,
+        ValueError,
+    ) as error:
+        if isinstance(error, (InvalidArgument, ValueError)) and not is_contention(error):
+            raise
+        # The 204 is already sent. Leave the runner's revision intact or arm a retry.
+        if owed_revision is None:
+            conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
+        logger.info('event=conversation_audio_purge outcome=gate_busy')
         return
     if owed_revision is not None:
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
