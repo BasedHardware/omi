@@ -153,6 +153,18 @@ func computeJSON(t *testing.T, body any) string {
 	return string(data)
 }
 
+// TestBatchComputeLongPollWaitsOnTheRealQueue checks no upper bound: a loaded machine may answer late, never early.
+func TestBatchComputeLongPollWaitsOnTheRealQueue(t *testing.T) {
+	t.Parallel()
+	_, h := packedCompute(t)
+	before := time.Now()
+	w := computeRequest(t, h, "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"wait_ms":175}`, "token")
+	if elapsed := time.Since(before); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"leases":[]`) ||
+		elapsed < 175*time.Millisecond {
+		t.Fatalf("poll status=%d body=%s elapsed=%v", w.Code, w.Body, elapsed)
+	}
+}
+
 // emptyQueue records when each claim pass starts and finds no work. Its first pass takes
 // stall and, like a real claim, reports the wait running out during the pass.
 type emptyQueue struct {
