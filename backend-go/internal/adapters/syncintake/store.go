@@ -32,6 +32,7 @@ type Store struct {
 	Stage, ProtectedUID              string
 	Enabled                          bool
 	CheckRamp                        func(map[string]any, string, bool) error
+	IntakeOpen                       func(map[string]any) bool
 	Enroll                           func(context.Context, docstore.Live, api.Batch) (int64, error)
 	Handback                         func(context.Context, docstore.Live, int64) (bool, error)
 	Standby, BackfillPaused, FairUse bool

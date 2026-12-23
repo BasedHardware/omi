@@ -1502,13 +1502,25 @@ async def sync_local_files_v2(
             ),
         )
         owner = record_snapshot.get('record_lane_owner')
+        if owner and session_pin is None:
+            # A Record upload skips the Python owner fence: route a Go-custody owner by the same decision.
+            try:
+                recorded = await go_session_intake.record_upload_pin(uid)
+            except go_session_intake.GoAdmissionUnavailable as error:
+                return go_session_intake.pin_unavailable_response(error)
+            session_pin = recorded if recorded.admits_go else None
         # Repair was bound to an original Python job before archive. Recheck it in intake.
-        wal_route = bool(session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy))
+        wal_route = bool(
+            session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy, established=True)
+        )
         if (
             session_pin
             and owner
             and not wal_route
-            and (repair_identity is not None or not go_session_intake.external_record_enabled(uid, batch_policy))
+            and (
+                repair_identity is not None
+                or not go_session_intake.external_record_enabled(uid, batch_policy, established=True)
+            )
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if repair_identity is not None or (session_pin and not owner) or (wal_route and owner == 'batch_sync_v1'):

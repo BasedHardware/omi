@@ -313,7 +313,7 @@ func TestSyncUploadRefusals(t *testing.T) {
 			case "delete-during-stage":
 				f.objects.afterOriginal = mark
 			case "rollback":
-				f.put(t, "rollout_cohorts/_ramp", map[string]any{})
+				f.open(t, false)
 			case "record":
 				query = "?conversation_id=test"
 				f.put(t, "users/"+uploadOwner+"/conversations/test", map[string]any{"record_lane_owner": "batch_live_v1"})

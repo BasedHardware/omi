@@ -57,7 +57,7 @@ def _pinned_intake(
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
     monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid, **_: True)
     monkeypatch.setattr(
         go_session_intake.go_session, '_call', lambda *a, **k: pytest.fail('record upload reached the Go wire')
     )
@@ -255,7 +255,7 @@ def test_external_replay_requires_explicit_opt_in_even_in_serve_mode(monkeypatch
     key = 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED'
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid, **_: True)
     if raw is None:
         monkeypatch.delenv(key, raising=False)
     else:
@@ -265,7 +265,7 @@ def test_external_replay_requires_explicit_opt_in_even_in_serve_mode(monkeypatch
 
 def _enable_external(monkeypatch):
     monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid, **_: True)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
 
 
@@ -334,7 +334,7 @@ def test_external_target_uses_record_handler_before_generic_ack_or_go(monkeypatc
 def test_external_switch_cannot_bypass_step_zero_or_closed_cohort(client, monkeypatch, protected):
     _enable_external(monkeypatch)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: protected)
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: protected)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid, **_: protected)
     calls = _pinned_router(monkeypatch, POLICY, {'record_lane_owner': 'batch_live_v1'})
     response = _post(client, conversation_id='conversation')
     assert response.status_code == 503 and response.json()['code'] == 'sync_batch_unavailable'
