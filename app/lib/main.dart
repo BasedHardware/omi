@@ -296,7 +296,8 @@ Future _init() async {
         try {
           AnalyticsManager().recordProductError(ProductErrorKind.flutterFramework);
           final errorType = details.exception.runtimeType.toString();
-          Logger.instance.talker.handle(errorType, details.stack);
+          // Already reported above, so keep this one on the device.
+          Logger.instance.talker.error(errorType, null, details.stack);
           DebugLogManager.logError(errorType, details.stack, 'FlutterError');
         } catch (_) {}
       },

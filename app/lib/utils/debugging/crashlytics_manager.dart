@@ -47,6 +47,9 @@ class CrashlyticsManager {
   void identifyUser(String userId) {
     if (!_deliverable) return;
     FirebaseCrashlytics.instance.setUserIdentifier(userId);
+    // Earlier versions stored these. Clear any value the reporter still holds.
+    setUserAttribute('user_email', '');
+    setUserAttribute('user_name', '');
   }
 
   void logInfo(String message) {

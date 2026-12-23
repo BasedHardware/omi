@@ -1,8 +1,7 @@
-import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import test from 'node:test'
+import { expect, it } from 'vitest'
 
-test('malformed host frames stay out of stderr', () => {
+it('keeps malformed host frames out of stderr', () => {
   const source = readFileSync(new URL('../src/main/agentKernel/omi-mcp-entry.mjs', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /logErr\([^\n]*\bline\b/)
+  expect(source).not.toMatch(/logErr\([^\n]*\bline\b/)
 })
