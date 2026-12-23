@@ -366,6 +366,24 @@ func TestMCPPostSearchForwardNeverReentersApid(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(front), DisableKeepAlives: true}, Timeout: 10 * time.Second}
+	send := func(path, credential, body string) (int, string) {
+		t.Helper()
+		req, e := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://api.omi.me"+path, strings.NewReader(body))
+		if e != nil {
+			t.Fatal(e)
+		}
+		req.Header = http.Header{"Authorization": {credential}, "Content-Type": {"application/json"}, "Mcp-Session-Id": {"client-session"}, "X-Forwarded-Host": {"api.omi.me"}, "Forwarded": {"host=api.omi.me"}}
+		resp, e := client.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer closeMCPStream(t, resp.Body)
+		reply, e := io.ReadAll(resp.Body)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return resp.StatusCode, string(reply)
+	}
 
 	// An API key, an OAuth token and an account Go has never seen. Go must not
 	// authenticate, normalize or swap any of them: Python derives the account.
@@ -377,19 +395,8 @@ func TestMCPPostSearchForwardNeverReentersApid(t *testing.T) {
 		for _, body := range []string{single, "[" + single + "]", "[ " + read + ", " + single + " ]", "[" + single + "," + read + "]"} {
 			for _, credential := range credentials {
 				for _, path := range []string{"/v1/mcp", "/v1/mcp/sse?x=1&x=%2B"} {
-					req, e := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://api.omi.me"+path, strings.NewReader(body))
-					if e != nil {
-						t.Fatal(e)
-					}
-					req.Header = http.Header{"Authorization": {credential}, "Content-Type": {"application/json"}, "Mcp-Session-Id": {"client-session"}, "X-Forwarded-Host": {"api.omi.me"}, "Forwarded": {"host=api.omi.me"}}
-					resp, e := client.Do(req)
-					if e != nil {
-						t.Fatal(e)
-					}
-					reply, e := io.ReadAll(resp.Body)
-					closeMCPStream(t, resp.Body)
-					if e != nil || resp.StatusCode != 200 || string(reply) != "ranked by python" {
-						t.Fatal(tool, path, resp.StatusCode, string(reply), e)
+					if status, reply := send(path, credential, body); status != http.StatusOK || reply != "ranked by python" {
+						t.Fatal(tool, path, status, reply)
 					}
 					sent++
 					if addr := <-dialed; addr != integrationHost+":443" {
