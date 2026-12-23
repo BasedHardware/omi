@@ -290,6 +290,8 @@ jobs:
             if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
               git worktree add --detach "$RUNNER_TEMP/control-src" "$WORKFLOW_CONTROL_SHA"
               git worktree add --detach "$RUNNER_TEMP/contract-src" "$DEPLOY_SHA"
+              echo "ROLLBACK_VERIFY=$RUNNER_TEMP/control-src/backend/scripts/verify_pusher_promotion_evidence.py" >> "$GITHUB_ENV"
+              echo "ROLLBACK_CLOSURE=$RUNNER_TEMP/control-src/backend/scripts/verify_pusher_source_closure.py" >> "$GITHUB_ENV"
             fi
             git checkout --detach "$DEPLOY_SHA"
           fi
@@ -359,16 +361,30 @@ jobs:
               exit 1
               ;;
           esac
-          python3 backend/scripts/verify_pusher_promotion_evidence.py \
-            --phase qualification \
-            --evidence "${EVIDENCE_FILES[0]}" \
-            --deployment-receipt "${DEPLOYMENT_RECEIPTS[0]}" \
-            --run-json "$QUALIFICATION_DIR/run.json" \
-            --expected-digest "$REQUESTED_DIGEST" \
-            --expected-repository "$DEV_PUSHER_REPOSITORIES" \
-            --expected-workflow-id "$EXPECTED_WORKFLOW_ID" \
-            --expected-qualification-source-sha "$PINNED_PUSHER_RELEASE_SHA" \
-            --expected-run-id "$QUALIFICATION_RUN_ID"
+          if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            python3 "$ROLLBACK_VERIFY" \
+              --phase qualification \
+              --evidence "${EVIDENCE_FILES[0]}" \
+              --deployment-receipt "${DEPLOYMENT_RECEIPTS[0]}" \
+              --run-json "$QUALIFICATION_DIR/run.json" \
+              --expected-digest "$REQUESTED_DIGEST" \
+              --expected-repository "$DEV_PUSHER_REPOSITORIES" \
+              --expected-workflow-id "$EXPECTED_WORKFLOW_ID" \
+              --expected-qualification-source-sha "$PINNED_PUSHER_RELEASE_SHA" \
+              --expected-run-id "$QUALIFICATION_RUN_ID" \
+              --contract-root "$RUNNER_TEMP/contract-src"
+          else
+            python3 backend/scripts/verify_pusher_promotion_evidence.py \
+              --phase qualification \
+              --evidence "${EVIDENCE_FILES[0]}" \
+              --deployment-receipt "${DEPLOYMENT_RECEIPTS[0]}" \
+              --run-json "$QUALIFICATION_DIR/run.json" \
+              --expected-digest "$REQUESTED_DIGEST" \
+              --expected-repository "$DEV_PUSHER_REPOSITORIES" \
+              --expected-workflow-id "$EXPECTED_WORKFLOW_ID" \
+              --expected-qualification-source-sha "$PINNED_PUSHER_RELEASE_SHA" \
+              --expected-run-id "$QUALIFICATION_RUN_ID"
+          fi
           QUALIFIED_SOURCE_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "${EVIDENCE_FILES[0]}")"
           if [[ -n "$PINNED_PUSHER_RELEASE_SHA" && "$QUALIFIED_SOURCE_SHA" != "$CHECKED_OUT_SHA" ]]; then
             echo "Explicit production source must match the development qualification source exactly." >&2
@@ -388,7 +404,11 @@ jobs:
           # image's closure instead — the pusher target of Dockerfile.roles plus
           # the role Dockerfile and its venv lock — selected by the repository
           # the evidence names.
-          mapfile -t PUSHER_SOURCE_PATHS < <(python3 backend/scripts/verify_pusher_source_closure.py --image-repository "$DEV_PUSHER_REPOSITORY")
+          if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            mapfile -t PUSHER_SOURCE_PATHS < <(python3 "$ROLLBACK_CLOSURE" --image-repository "$DEV_PUSHER_REPOSITORY")
+          else
+            mapfile -t PUSHER_SOURCE_PATHS < <(python3 backend/scripts/verify_pusher_source_closure.py --image-repository "$DEV_PUSHER_REPOSITORY")
+          fi
           if ! git diff --quiet "$QUALIFIED_SOURCE_SHA" "$CHECKED_OUT_SHA" -- "${PUSHER_SOURCE_PATHS[@]}"; then
             echo "Current main changed Pusher image source or chart since the selected dev qualification; run a new dev bake." >&2
             git diff --stat "$QUALIFIED_SOURCE_SHA" "$CHECKED_OUT_SHA" -- "${PUSHER_SOURCE_PATHS[@]}" >&2 || true

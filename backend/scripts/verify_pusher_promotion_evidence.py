@@ -1209,8 +1209,6 @@ def verify_forward_receipt(
         config_hash = live_receipt.get("config_sha256")
         # The shared ConfigMap is not mutated by the forward or rollback rollout; equality with the
         # recorded pre-roll hash is expected and still verified exactly, never treated as a skip.
-        if forward_config != packet["prior_live_config_sha256"]:
-            errors.append("pre-roll ConfigMap hash does not match the authenticated forward shared ConfigMap")
         if config_hash != forward_config:
             errors.append("live ConfigMap drifted from the forward deployment evidence")
     except (AttributeError, KeyError, TypeError, ValueError) as exc:

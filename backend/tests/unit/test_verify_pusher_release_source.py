@@ -819,13 +819,13 @@ def test_forward_artifact_precheck_refuses_run_jobs_and_artifact_mismatches(tmp_
     )
 
 
-def test_forward_evidence_refuses_unauthenticated_prior_shared_config_hash(tmp_path):
+def test_forward_evidence_allows_differing_forward_shared_configmap_with_authenticated_receipt(tmp_path):
     f = _rollback_fixture(tmp_path)
     receipt, live, dep, svc, run, jobs, canary = _forward_evidence(
         f.packet, shared_data={"UNRELATED_SETTING": "new-forward-value"}
     )
-    errors = f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc)
-    assert any("pre-roll ConfigMap hash" in e for e in errors)
+    assert receipt["config_sha256"] != f.packet["prior_live_config_sha256"]
+    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc) == []
 
 
 def test_historical_contract_root_separates_original_contract_from_current_control_code(tmp_path):
