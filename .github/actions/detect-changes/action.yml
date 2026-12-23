@@ -205,7 +205,9 @@ runs:
             # is not a substitute: GitHub can build the merge on a main older
             # than one the branch already merged (#27774), and that diff misses
             # paths. If GitHub cannot answer, fetch the base branch's history.
-            if ! git rev-parse --verify --quiet "$DIFF_BASE^{commit}" >/dev/null; then
+            # The test is depth, not a missing base branch: a checkout recovery
+            # fetches every branch and still leaves the merge commit shallow.
+            if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
               if merge_base="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_REF...$(git rev-parse HEAD)?per_page=1&page=2" --jq .merge_base_commit.sha)" \
                 && [[ "$merge_base" =~ ^[a-f0-9]{40}$ ]] \
                 && git fetch --no-tags --filter=blob:none --depth=1 origin "$merge_base"; then

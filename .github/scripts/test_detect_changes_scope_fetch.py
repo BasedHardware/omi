@@ -129,8 +129,9 @@ class DetectChangesMergeBaseTests(unittest.TestCase):
         A diff from the merge commit's first parent misses `kept.txt`, which
         the branch changed back relative to that newer main (SCA-9202).
         """
-        for lookup in ("ok", "failed"):
-            with self.subTest(lookup=lookup), tempfile.TemporaryDirectory() as raw_tmp:
+        # A checkout recovery fetches every branch into the still-shallow clone.
+        for lookup, recovered in (("ok", False), ("failed", False), ("ok", True), ("failed", True)):
+            with self.subTest(lookup=lookup, recovered=recovered), tempfile.TemporaryDirectory() as raw_tmp:
                 tmp = Path(raw_tmp)
                 source, checkout, tools = tmp / "source", tmp / "checkout", tmp / "tools"
                 source.mkdir()
@@ -166,6 +167,9 @@ class DetectChangesMergeBaseTests(unittest.TestCase):
                     check=True,
                     capture_output=True,
                 )
+                if recovered:
+                    git(checkout, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
+                    self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "true")
                 (tools / "gh").write_text(
                     f'#!/bin/sh\necho "$*" > {tmp}/gh-args\n' + (f"echo {newer_main}\n" if lookup == "ok" else "exit 1\n")
                 )
