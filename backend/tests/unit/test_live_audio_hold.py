@@ -480,8 +480,7 @@ async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(worl
     finally:
         release.set()
     await archive.leave()
-    if archive.uncommitted:
-        await settled(archive)
+    await settled(archive)  # It reports the totals.
     assert stored(world) == [float(index) for index in range(accepted)]
     assert account.delta() == {'received': accepted, 'committed': accepted}
 
@@ -534,8 +533,7 @@ async def test_running_writes_and_their_encoded_copies_count_toward_both_limits(
     assert hold._held_bytes - before <= room + 2 * RATE + hold.FRAME_OVERHEAD_BYTES
     stalled.release.set()
     await archive.leave()
-    if archive.uncommitted:
-        await settled(archive)
+    await settled(archive)  # It reports the totals.
     assert stored(world) == [float(index) for index in range(accepted)]
     assert account.delta() == {'received': accepted, 'committed': accepted}
     assert hold._held_bytes == before
