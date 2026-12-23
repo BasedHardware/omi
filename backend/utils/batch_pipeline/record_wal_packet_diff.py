@@ -451,6 +451,7 @@ def verdict(
     source_claims=None,
     retained=None,
     allow_chunk_windows=True,
+    original_only=False,
     proof=None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
@@ -502,6 +503,9 @@ def verdict(
                 if proof is not None and proof.reason is None:
                     proof.reason = 'missing_raw_slices'
                 return PacketDiff('not_attested', only_processed_chunks=derived == [] and not has_attested)
+            if original_only:
+                # Only a chunks-only manifest qualifies. Do not load or compare raw archives.
+                return PacketDiff('not_attested')
             if has_attested and derived != slices:
                 if proof is not None:
                     proof.reason = 'attestation_mismatch'
