@@ -20,7 +20,9 @@ from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_projection_finish import projection_finish_state_fields
 from database.batch_pipeline_projection_followup_clock import DUE_FIELD
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, binding_from_hint, normalized_binding
+from database.sync_ledger import BATCH_PARTIAL_STATUS, sync_content_ledger_ref
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync import capture_end
 
@@ -86,18 +88,20 @@ def completion_cannot_progress(
     quarantined and a ready row would change or the sealed record's first notes are owed. Anything
     the hold would refuse (a binding mismatch) returns False, so the full path keeps its outcome.
     """
-    held = unsettled = blocked = changes = False
+    held = unsettled = blocked = changes = parked_held = False
     for sid in binding.segment_ids:
         job, result = rows[sid] if sid in rows else read(sid)
         receipt = (result.get('projection') or {}).get('state')
         erased = result.get('projection_state') == 'erased'
-        quarantined = receipt == 'quarantined' or job.get('state') == 'quarantined'
+        parked = job.get('state') == 'quarantine_parked' and held_without_recovery(job)
+        parked_held = parked_held or parked
+        quarantined = parked or receipt == 'quarantined' or job.get('state') == 'quarantined'
         if (quarantined or not erased) and not _bound(job, binding):
             # A missing or foreign sibling is not evidence of anything, and the hold refuses a quarantined
             # one even when its result is erased: take the full path.
             return False
         if quarantined:
-            if job.get('state') == 'quarantined' and job.get('merge_pending') is not False:
+            if (parked or job.get('state') == 'quarantined') and job.get('merge_pending') is not False:
                 return False
             held = True
         if not blocked and not erased and receipt == 'ready' and not _finite_speech(result):
@@ -118,6 +122,11 @@ def completion_cannot_progress(
         return False  # Accounting can proceed: completion may commit.
     if not held:
         return True
+    if parked_held and not unsettled:
+        # Current ready rows say nothing about the settlement a parked sibling still owes.
+        ledger = sync_content_ledger_ref(client, binding.owner_id, binding.content_id).get().to_dict() or {}
+        if ledger.get('status') != BATCH_PARTIAL_STATUS:
+            return False
     if changes:
         return False
     if unsettled or not (

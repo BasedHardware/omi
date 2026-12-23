@@ -193,12 +193,17 @@ No live provider acceptance or cleanup has been tested using customer content.
 included language-guarded units that never had a recovery attempt, and nothing read a parked unit
 back. `requeue-quarantined` sends a unit to Parakeet, which refuses this audio again.
 
+Parked recordings are closed (SCA-6641; David, 2026-12-22): keep the audio, never count it as
+unfinished work, no bulk transcription; redo only when a user asks, transcript only. To redo one
+owner's pieces, use the per-owner allowlist `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS`; it
+must not be widened to `*`.
+
 - **New units.** The sweep no longer parks a language-guarded `held` unit with no recovery marker
   (`started_at`, `settled_at`, `recognizers`, `provider`, `paid_attempt`, `missing_result_history`),
   no speech redrive or disposition, a recovery-enabled recorded policy, and staged input that still
   exists (kept `owners/` input at any age, `session-staging/` input younger than 59 days, #27930). It dispatches it to ordinary recovery. Every other aged hold still parks.
 - **Parked stock.** `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED=true` plus
-  `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS` (comma-separated uids, or `*`) or
+  `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS` (comma-separated uids; never `*`) or
   `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS` (unit ids) lets the recovery leader return such
   parked units to `quarantined`/`held` with a fresh held deadline. It then dispatches each one as the
   sweep would. Empty scope is off. Each sweep takes one eighth of the dispatch batch. Owner pages
@@ -212,8 +217,7 @@ back. `requeue-quarantined` sends a unit to Parakeet, which refuses this audio a
   (`lane=walk` for dispatches instead of parking, `lane=parked` for returned units).
 
 Canary: bind `_OWNERS` as a secret on the recovery role (uids never go in Git), set the switch on
-for one owner, and watch `lane=parked` and that owner's receipts. Then use `*` after the lead
-approves the spend. Turning the switch off stops the next pass; units already returned keep their
+for one owner, and watch `lane=parked` and that owner's receipts. Turning the switch off stops the next pass; units already returned keep their
 ordinary recovery intent.
 
 Spend at repo rates (Modulate $0.06/h, Soniox $0.10/h): at most $0.16 per hour of units of 60 s or

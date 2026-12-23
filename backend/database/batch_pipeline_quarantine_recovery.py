@@ -292,7 +292,11 @@ class RecoveryStore(RecoveryFence):
         return self.store.run(commit)
 
     def park_quarantined(self, segment_id, now, *, before):
-        """Remove a dormant GPU hold from queues while its staged input is still recoverable."""
+        """Remove a dormant GPU hold from queues while its staged input is still recoverable.
+
+        A parked recording is closed (SCA-6641; David, 2026-12-22): keep the audio, never count it as
+        unfinished work, no bulk transcription; redo only when a user asks, transcript only.
+        """
 
         def commit(tx):
             job, _ = self.checked(tx, segment_id)

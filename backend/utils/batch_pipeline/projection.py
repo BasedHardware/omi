@@ -780,7 +780,9 @@ class Projector:
                 else self.store.prepare_accounting(binding, self.clock())
             )
         if accounting is None:
-            self.store.hold_for_quarantine(segment_id, binding, self.clock(), policy=policy)
+            self.store.hold_for_quarantine(
+                segment_id, binding, self.clock(), policy=policy, settle_parked=lambda: self._settle_parked(binding)
+            )
             return None
         if not accounting.get('source_deleted'):
             with projection_phase('usage', policy, unit_key=segment_id):
@@ -827,6 +829,14 @@ class Projector:
                     # cannot count the same multipart unit again.
                     observe_full_completion(binding, result)
         return result
+
+    def _settle_parked(self, binding) -> bool:
+        """A piece finished beside a parked one: list what was transcribed. Never fails that delivery."""
+        try:
+            return self.complete_held(binding) is not None
+        except Exception as error:
+            logger.warning('event=batch_parked_settle outcome=failed exception_type=%s', error_type(error))
+            return False
 
     def complete_held(self, binding):
         """Complete an upload as partial once its unprojected units are all held.

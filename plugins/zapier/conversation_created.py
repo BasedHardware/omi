@@ -111,12 +111,15 @@ def _change_connection(request: Request, uid: str, omi_token: str, csrf: str, *,
                 raise ValueError('Exchange returned the wrong account')
         except (ValueError, RequestException, HTTPException):
             raise HTTPException(status_code=503, detail='Zapier credential issuance is unavailable') from None
-    try:
-        consume_setup_nonce(claims)
-    except HTTPException as exc:
-        if exc.status_code == 401:
-            return _setup_link_error(request, exc)
-        raise
+    else:
+        # Connecting spends the grant in the backend exchange above. Both services
+        # share one Redis, so spending it again here would always fail.
+        try:
+            consume_setup_nonce(claims)
+        except HTTPException as exc:
+            if exc.status_code == 401:
+                return _setup_link_error(request, exc)
+            raise
     status = 'enabled' if enable else 'disabled'
     slot = connection_digest(token) if enable else CONNECTION_PREFIX + 'revoked:' + secrets.token_urlsafe(16)
     try:

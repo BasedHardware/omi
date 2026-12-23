@@ -81,6 +81,7 @@ from database.batch_pipeline_projection_usage import (
     extend_chain,
     usage_stamp,
     billing_parts,
+    received_or_captured_long_ago,
 )
 from database.batch_pipeline_legacy_period import stamped_period, legacy_period
 from database.batch_pipeline_projection_protocol import (
@@ -625,13 +626,21 @@ class ProjectionStore:
             operation_name='batch_projection',
         )
 
-    def hold_for_quarantine(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None) -> bool:
-        """Stop re-sweeping a persisted sibling; keep ledger/assignment fences intact."""
+    def hold_for_quarantine(
+        self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None, settle_parked=None
+    ) -> bool:
+        """Stop re-sweeping a persisted sibling; keep ledger/assignment fences intact.
+
+        A parked sibling is held. When nothing else is still on its way, ``settle_parked``
+        runs before anything is written: nothing else will ever settle that upload. If it
+        returns False the parked sibling counts as unfinished, so nothing changes.
+        """
 
         policy = policy or self.policy(segment_id)
         group_ready = projection_followup_page_enabled()
         outbox = FirestoreEnrichmentOutbox(self.client)
         notes_wakes: list[tuple[str, str]] = []
+        count_parked = True
 
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
@@ -642,6 +651,7 @@ class ProjectionStore:
                 return False, {}
             held = False
             unsettled = False
+            parked_held = False
             ready = []
             for sibling in binding.segment_ids:
                 job = self.ref('jobs', sibling).get(transaction=transaction).to_dict() or {}
@@ -651,7 +661,9 @@ class ProjectionStore:
                     if not job.get('projection_binding') or normalized_binding(job['projection_binding']) != binding:
                         raise ProjectionBlocked('quarantined sibling binding mismatch')
                     held = quarantined = True
-                if job.get('state') == 'quarantined':
+                parked = count_parked and job.get('state') == 'quarantine_parked' and held_without_recovery(job)
+                parked_held = parked_held or parked
+                if parked or job.get('state') == 'quarantined':
                     if (
                         not job.get('projection_binding')
                         or normalized_binding(job['projection_binding']) != binding
@@ -684,6 +696,8 @@ class ProjectionStore:
                             result,
                         )
                     )
+            if parked_held and not unsettled and settle_parked is not None:
+                return None, {}
             writes = []
             if (
                 held
@@ -733,6 +747,9 @@ class ProjectionStore:
             return held, {}
 
         held, field_diffs = self.run(commit, policy=policy)
+        if held is None:
+            count_parked, settle_parked = settle_parked(), None
+            held, field_diffs = self.run(commit, policy=policy)
         record_hold_field_changes(field_diffs)
         for row_id, token in notes_wakes:
             self._wake_notes(outbox, row_id, token)
@@ -772,6 +789,7 @@ class ProjectionStore:
         sibling_jobs = []
         nonidle_seconds: dict[str, float] = {}
         unmetered_seconds = 0.0  # Not speech spoken now: stays out of the live fair-use windows.
+        old_seconds = 0.0
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -801,6 +819,8 @@ class ProjectionStore:
             period = stamped_period(job)
             if marker or entry.get('backlog_release') is True:
                 unmetered_seconds += value
+            elif received_or_captured_long_ago(job, now):
+                old_seconds += value
             if marker and period is None:
                 period = marker['period']
                 if usage_stamp(datetime.fromtimestamp(now, timezone.utc), period).timestamp() >= now:
@@ -820,6 +840,9 @@ class ProjectionStore:
         ):
             # Charge nothing for a partial that cannot commit.
             return None
+        # A partial settles long after the speech was spoken: it must not count as speech spoken now.
+        if not (held or ledger.get('status') == BATCH_PARTIAL_STATUS):
+            old_seconds = 0.0
         if source_deleted:
             if not projection_source_deleted_enabled():
                 raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
@@ -902,7 +925,7 @@ class ProjectionStore:
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
             **({'nonidle_periods': nonidle_seconds} if held else {}),
-            'fair_use_seconds': seconds - unmetered_seconds,
+            'fair_use_seconds': seconds - unmetered_seconds - old_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,
@@ -985,14 +1008,25 @@ class ProjectionStore:
             target = binding.target_conversation_id
             upload_revision = native_finish.upload_revision(session.job)
             sealed_at = session.job.get('record_sealed_at')
-            finish_units_proven = bool(
+            whole_record = bool(
                 target
                 and binding.native_record
                 and binding.record_origin
                 and not binding.partial_record
-                and upload_revision is not None
                 and sealed_at
                 and session.ledger.get('status') != BATCH_PARTIAL_STATUS
+            )
+            finish_units_proven = whole_record and upload_revision is not None
+            # Recovery has no manual-stop revision. Native intake stamps the seal
+            # on every unit, even when token leases are off.
+            input_revision = session.job.get('record_input_upload_revision')
+            recovery_units_proven = (
+                whole_record
+                and binding.client_platform in ('ios', 'android')
+                and binding.private_cloud_sync_enabled
+                and not binding.is_locked
+                and (type(sealed_at) is int or type(sealed_at) is float)
+                and 0 < sealed_at <= now
             )
             silent_count = 0
             for sibling in binding.segment_ids:
@@ -1039,6 +1073,18 @@ class ProjectionStore:
                 if finish_units_proven:
                     finish_units_proven = native_finish.unit_matches(
                         job, entry, binding, sibling, upload_revision, sealed_at
+                    )
+                if recovery_units_proven:
+                    recovery_units_proven = (
+                        job.get('record_lane_owner') == 'batch_live_v1'
+                        and job.get('engine', 'python') == 'python'
+                        and not job.get('go_native_record')
+                        and not job.get('record_go_handback')
+                        and not job.get('recovery_state')
+                        and not entry.get('projection_privacy_refusal')
+                        and job.get('record_input_upload_revision') == input_revision
+                        and entry.get('result', {}).get('outcome') == 'success'
+                        and native_finish.sealed_unit_matches(job, entry, binding, sibling, sealed_at)
                     )
                 if entry.get('result', {}).get('outcome') in EMPTY_OUTCOMES:
                     silent_count += 1
@@ -1227,6 +1273,24 @@ class ProjectionStore:
                         finish_outcome = 'whole_record_consumed'
                     elif row.get('sync_merged_into'):
                         finish_outcome = 'whole_record_redirected'
+            recovered_session = None
+            if (
+                recovery_units_proven
+                and target
+                and not erased_count
+                and seconds > 0
+                and set(new + updated) == {target}
+                and native_finish.receipts_match(target, receipts)
+            ):
+                recovered_session = native_finish.prepare_recovery(
+                    self.client,
+                    transaction,
+                    binding,
+                    conversation_rows[target],
+                    sealed_at,
+                    input_revision,
+                    datetime.fromtimestamp(now, timezone.utc),
+                )
             prepared_finish = None
             if (
                 binding.native_record
@@ -1436,6 +1500,8 @@ class ProjectionStore:
                 run_token=binding.run_token,
                 run_epoch=binding.run_epoch,
             )
+            if recovered_session is not None:
+                transaction.update(*recovered_session)
             coalescing_completion.write(transaction, members, result, now)
             for sibling in live_siblings:
                 # All assignment/enrichment receipts now exist. Wake held
