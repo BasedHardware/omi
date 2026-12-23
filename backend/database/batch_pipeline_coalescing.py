@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from config import batch_pipeline_coalescing as config
-from config.go_batch import record_wal_route_enabled
 from database.batch_engine_pin import read_pin
 from database.batch_coalescing_capabilities import extended_ready
 from database.batch_pipeline_coalescing_identity import digest
@@ -40,9 +39,12 @@ def enqueue(store, member, key, now):
         group = tx.get('coalesce_groups', head.get('group_id', 'missing'))
         quota = tx.get('coalesce_quota', 'global')
         owner = member['owner_key']
-        if record_wal_route_enabled() and read_pin(tx.get('owners', owner)).engine != 'python':
-            # Enrollment won. Do not mint a held receipt behind the Go epoch.
-            return 'wait'
+        if read_pin(tx.get('owners', owner)).engine != 'python':
+            # Whatever any route flag says: never mint a held receipt behind a Go epoch. A second ledger row
+            # for an upload Go already holds makes handback refuse it on every retry (Dec 17 custody conflict).
+            # Decline, never wait: ordinary admission reaches the owner fence, which answers paused for a
+            # Go owner and finishes a to_python handback. A wait here would strand a to_python owner.
+            return None
         join = bool(group and group['state'] == 'holding' and group['release_by'] > now)
         if group and not join and group['state'] != 'done':
             return 'wait'  # Do not overtake a sealed/draining predecessor.
