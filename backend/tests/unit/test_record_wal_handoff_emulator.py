@@ -1594,11 +1594,21 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
 
 @pytest.mark.parametrize(
     'erase',
-    ['account', 'conversation', 'manual', 'late_slot', 'late_slot_reload', 'late_slot_delete', 'retiring', 'abandoned'],
+    [
+        'account',
+        'conversation',
+        'manual',
+        'projected',
+        'late_slot',
+        'late_slot_reload',
+        'late_slot_delete',
+        'retiring',
+        'abandoned',
+    ],
 )
 def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase):
     from database import conversations_v3
-    from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD
+    from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD, ORIGINAL_IDS_FIELD
     import hashlib
 
     client, namespace, uid, cid, conversation, files, _, _ = world
@@ -1623,6 +1633,18 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
 
     raw = (bytes([2, 0, 0, 0, 248, 1])) * 10
     entry = dict(files[0], codec='opus', sample_count=3200, size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    if erase == 'projected':
+        card = conversation.parent.document('visible')
+        card.set(
+            dict(
+                id=card.id,
+                status='completed',
+                v3_derived=True,
+                v3_recording_ids=[cid],
+                recording_pieces=[{'recording_id': cid}],
+            )
+        )
+        conversation.update(dict(id=cid, status='completed', recording=True, claims=[{'conversation_id': card.id}]))
     item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True)
     from utils.batch_pipeline.record_wal_slots import slot_checkpoint
 
@@ -1697,20 +1719,47 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         assert not list(handoff.intake_collection(client, namespace).stream())
         assert capacity.sample(client) == {'bytes': 0, 'files': 0}
         assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
         return
     slot = bucket.blob(path)
     slot.metadata = {'wal_slot': rows[0]['reservation_id']}
     slot.upload_from_string(b'', if_generation_match=0)
     generation = slot.generation
-    if erase == 'manual':
+    if erase in ('manual', 'projected'):
         retained_original(rows[0], raw, lambda: None)
         with ThreadPoolExecutor(max_workers=2) as pool:
             answers = list(pool.map(lambda row: item.archive(store, row, raw), rows))
         assert answers[0] == answers[1]
+        assert conversation.get().to_dict()[ORIGINAL_IDS_FIELD] == [answers[0]['job_id']]
+        if erase == 'projected':
+            assert handoff.published_ids(card.get().to_dict()) == [answers[0]['job_id']]
+            assert handoff.published_ids(conversation.get().to_dict()) == []
+            merged = conversation.parent.document('merged')
+            merged.set({'id': merged.id})
+            with pytest.raises(conversations_v3.Conflict, match='merge_original_unavailable'):
+                conversations_v3.transfer_claims(
+                    uid, [card.get().to_dict()], {'id': merged.id}, firestore_client=client
+                )
+            assert conversation.get().to_dict()['claims'] == [{'conversation_id': card.id}]
+            assert 'v3_claims_transferred_to' not in card.get().to_dict()
+            card.parent.parent.collection('deleted_conversations').document(card.id).set({'deleted': True})
+            with pytest.raises((handoff.BatchPrivacyBlocked, handoff.HandoffConflict)):
+                item.transaction(store)
+            card.update(
+                dict(
+                    started_at=datetime.fromtimestamp(1700000000, timezone.utc),
+                    finished_at=datetime.fromtimestamp(1700000001, timezone.utc),
+                )
+            )
+            conversations_v3.release_claims(uid, card.get().to_dict(), firestore_client=client)
+            assert conversation.get().to_dict()['deleted_spans'][0]['conversation_id'] == card.id
+            assert conversation.get().to_dict()['v3_audio_purge_pending']
+            erase = 'manual'
         assert capacity.sample(client)['files'] == 0
         conversation.update(dict(status='completed', recording=True, v3_audio_purge_pending=True))
         assert conversations_v3.claim_audio_purge(uid, cid, firestore_client=client).intakes == 'inline'
         assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
     elif erase == 'conversation':
         client.collection('users').document(uid).collection('deleted_conversations').document(cid).set(
             {'deleted': True}
