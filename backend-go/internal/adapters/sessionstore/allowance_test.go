@@ -99,6 +99,11 @@ func TestLifecycleOnDemandAudio(t *testing.T) {
 		admitRecording(t, s, "existing", float64(i*1000), 2)
 	}
 	admitRecording(t, s, "existing", 22004, 3)
+	// No decision yet: the monthly limit is known and what is left of it is not. A zero
+	// limit would tell a free owner there is no monthly cap.
+	if v := audioRequest(t, h, "existing", "", 200); v.SecondsLimit != 18000 || v.Allowance.Remaining != nil || v.Allowance.Mode != "managed" {
+		t.Fatalf("no decision: limit = %d allowance = %+v", v.SecondsLimit, v.Allowance)
+	}
 	// Python's allowance decision for the month: the whole 18000 seconds are left.
 	storeDecision(t, s, "existing", 18000, now)
 	v := audioRequest(t, h, "existing", "", 200)

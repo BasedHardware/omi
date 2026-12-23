@@ -197,25 +197,18 @@ def main(
         if not args.apply:
             print('Dry run: nothing written. Re-run with --apply.')
             return 0
+        # One commit: an entry is never spent without opening intake, nor intake opened without spending it.
+        batch = client.batch()
         if args.state == 'open':
-            try:
-                opening.create(
-                    {'entry_sha256': entry_id, 'actor': args.actor, 'ramp_revision': revision, 'opened_at': stamp},
-                    timeout=5.0,
-                    retry=None,
-                )
-            except gax.AlreadyExists:
-                print(USED, file=sys.stderr)
-                return 2
-        option = (
-            client.write_option(last_update_time=snapshot.update_time)
-            if snapshot.exists
-            else client.write_option(exists=False)
-        )
+            batch.create(
+                opening,
+                {'entry_sha256': entry_id, 'actor': args.actor, 'ramp_revision': revision, 'opened_at': stamp},
+            )
         if snapshot.exists:
-            ref.update(after, option=option)
+            batch.update(ref, after, option=client.write_option(last_update_time=snapshot.update_time))
         else:
-            ref.create(after, timeout=5.0, retry=None)
+            batch.create(ref, after)
+        batch.commit(timeout=5.0, retry=None)
         confirmed = ref.get(timeout=5.0, retry=None).to_dict()
         print('after (read back):', _show(confirmed))
         print('Allow about 30 seconds for process caches. Verify a Go upload outcome before reporting.')
