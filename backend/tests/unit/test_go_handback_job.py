@@ -227,6 +227,7 @@ def test_all_receipts_and_independent_snapshot(flow, n):
     old = json.loads(flow.saved[flow.ticket.attempt])
     assert old['seal'] is None and old['engine'] == 'to_go' and not old['cursor'] and not old['existing']
     assert old['evidence']['receipts'] == rows(n)
+    assert old['evidence']['chunks_by_status'] == flow.source['chunks_by_status']
     assert ledger_entries() == expected
     assert flow.fire.rows[OWNER] == {'batch_engine': 'python', 'batch_engine_epoch': 8}
     flow.fire.seal.assert_not_called()
