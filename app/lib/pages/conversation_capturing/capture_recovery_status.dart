@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:omi/pages/conversation_capturing/capture_state_header.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/conversations/sync_pending_work.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:provider/provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -40,7 +43,24 @@ class CaptureRecoveryStatus extends StatelessWidget {
       listenable: wedge,
       builder: (context, _) {
         final episode = wedge.visiblePrompt;
-        if (episode == null) return const SizedBox.shrink();
+        if (episode == null) {
+          if (wedge.storageAtRisk?.isEarlyWarning != true) return const SizedBox.shrink();
+          final sync = context.read<SyncProvider?>();
+          return Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(context.l10n.captureStorageAlmostFull,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+              if (sync != null)
+                OmiButton.tertiary(
+                  label: context.l10n.offlineSync,
+                  onPressed: () => openOfflineSyncDetails(context, sync, phoneLocal: true),
+                  size: OmiButtonSize.compact,
+                ),
+            ],
+          );
+        }
         final isTransferRecovery = episode.trigger == CaptureWedgeMonitor.triggerStorageAtRisk;
         final isIngressFailure = episode.trigger == CaptureWedgeMonitor.triggerIngressRecoveryFailed;
         if (TickerMode.valuesOf(context).enabled) {

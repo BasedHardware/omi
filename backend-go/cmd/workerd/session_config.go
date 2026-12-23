@@ -19,6 +19,8 @@ type sessionConfig struct {
 	byok, nativeRecord                bool
 	disableAmbientIdleOnly            bool
 	routeMetrics                      bool
+	secondTranscriber                 bool
+	keepStagedAudio                   bool
 	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
 	// The deployment has no native batch profile binding yet.
@@ -66,6 +68,14 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
+	s.secondTranscriber, err = sessionSwitch(lookup, "GO_BATCH_GPU_SECOND_TRANSCRIBER")
+	if err != nil {
+		return err
+	}
+	s.keepStagedAudio, err = sessionSwitch(lookup, "GO_BATCH_KEEP_STAGED_AUDIO")
+	if err != nil {
+		return err
+	}
 	s.modulateKey, _ = lookup("MODULATE_API_KEY")
 	s.sonioxKey, _ = lookup("SONIOX_API_KEY")
 	if strings.TrimSpace(s.modulateKey) == "" || strings.TrimSpace(s.sonioxKey) == "" {
@@ -85,12 +95,17 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 // sessionBYOK reads the BYOK admission kill switch. Unset means on: Python
 // decides which owners are BYOK and signs that decision into the owner proof.
 func sessionBYOK(lookup lookupEnv) (bool, error) {
-	switch value, _ := lookup("GO_BATCH_SESSION_BYOK"); value {
+	return sessionSwitch(lookup, "GO_BATCH_SESSION_BYOK")
+}
+
+// sessionSwitch reads a kill switch that is on unless set to off.
+func sessionSwitch(lookup lookupEnv, name string) (bool, error) {
+	switch value, _ := lookup(name); value {
 	case "", "on":
 		return true, nil
 	case "off":
 		return false, nil
 	default:
-		return false, errors.New("invalid GO_BATCH_SESSION_BYOK; want on or off")
+		return false, errors.New("invalid " + name + "; want on or off")
 	}
 }

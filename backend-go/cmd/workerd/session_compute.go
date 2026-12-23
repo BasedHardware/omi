@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -30,6 +31,8 @@ type sessionGPU struct {
 	language    languageGate
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
+	// shutdownCall replaces defaultShutdownCall in tests.
+	shutdownCall time.Duration
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
@@ -139,14 +142,17 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 			return s.complete(ctx, a, key, token, report, &receipt)
 		}
 		if report.Action == rules.ComputeFail {
-			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, &receipt)
+			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, measuredSpeech(report.Evidence), &receipt)
 		}
 		return s.release(ctx, a, key, token, report, &receipt)
 	})
 	return receipt, err
 }
 
-func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, receipt *batch.SettlementReceipt) error {
+func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, speech *float64, receipt *batch.SettlementReceipt) error {
+	if done, err := s.handover(ctx, a, key, token, quarantine, speech, receipt); done || err != nil {
+		return err
+	}
 	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine)
 	if err != nil {
 		return err
@@ -177,7 +183,10 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 	if report.Action == rules.ComputeDefer {
 		return session.ErrLease
 	}
-	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true})
+	if done, handErr := s.handover(ctx, a, key, token, true, nil, receipt); done || handErr != nil {
+		return handErr
+	}
+	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true, FailureReason: "released"})
 	if err != nil {
 		return err
 	}
@@ -189,13 +198,98 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 	return nil
 }
 
+// speechFloorSeconds matches SPEECH_FLOOR_SECONDS in
+// backend/config/batch_language_recovery.py: less speech than this has nothing
+// a second recognizer can transcribe.
+const speechFloorSeconds = 1.0
+
+// measuredSpeech is the most speech the GPU worker's VAD evidence reports, or
+// nil when it reports none.
+func measuredSpeech(ev rules.ComputeEvidence) *float64 {
+	speech := ev.SpeechSeconds
+	if ev.VAD != nil {
+		if seconds := float64(ev.VAD.SpeechSamples) / 16000; speech == nil || seconds > *speech {
+			speech = &seconds
+		}
+	}
+	return speech
+}
+
+// handover keeps a terminal GPU failure from losing speech. False leaves the
+// ordinary failure path: the switch is off, the attempt may still retry, or the
+// reservation or its conversation is gone.
+func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, terminal bool, speech *float64, receipt *batch.SettlementReceipt) (bool, error) {
+	if !s.store.SecondTranscriber {
+		return false, nil
+	}
+	chunk, err := s.store.Lookup(ctx, a, key)
+	if errors.Is(err, session.ErrAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var meta session.Metadata
+	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
+		return false, session.ErrInvalid
+	}
+	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
+		if errors.Is(err, session.ErrDeleted) {
+			return false, nil
+		}
+		return false, err
+	}
+	duration := chunk.CaptureEnd - chunk.CaptureStart
+	if speech != nil && !(*speech >= 0 && *speech <= duration+0.1) {
+		speech = nil
+	}
+	silent := rules.VendorSkipsSpeech(speech, speechFloorSeconds)
+	var spans []session.SpeechSpan
+	if !silent {
+		// The worker reports how much speech, not where. Without a measure the
+		// vendor decides over the whole chunk.
+		seconds := duration
+		if speech != nil {
+			seconds = min(*speech, duration)
+		}
+		spans = []session.SpeechSpan{{End: seconds}}
+	}
+	changed, err := s.store.HandoverGPU(ctx, a, key, token, s.attemptCap(), terminal, spans)
+	if !changed || err != nil {
+		return false, err
+	}
+	receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
+	if silent {
+		// The GPU worker rejects result_ready as the answer to a failure report.
+		receipt.Disposition = rules.ComputeDeadLetter
+		s.reportCleanup(s.releaseStaged(ctx, a, chunk))
+	}
+	return true, nil
+}
+
 func (s sessionGPU) deadLetter(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, receipt *batch.SettlementReceipt) {
 	receipt.Disposition = rules.ComputeDeadLetter
 	chunk, err := s.store.Lookup(ctx, a, key)
 	if err == nil {
-		err = s.objects.Delete(ctx, a, key, chunk.Object)
+		err = s.releaseStaged(ctx, a, chunk)
 	}
 	s.reportCleanup(err)
+}
+
+// releaseStaged decides what happens to a settled chunk's source audio. It is the
+// only server copy, so it stays until the staging lifecycle or a privacy purge
+// removes it. A revoked journal still loses it at once.
+func (s sessionGPU) releaseStaged(ctx context.Context, a queue.Admitting, c session.Chunk) error {
+	if s.store.KeepStagedAudio {
+		var meta session.Metadata
+		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+			return session.ErrInvalid
+		}
+		if err := s.store.JournalOpen(ctx, a, meta.JournalGeneration); !errors.Is(err, session.ErrDeleted) {
+			return err
+		}
+	}
+	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }
 
 func (s sessionGPU) reportCleanup(err error) {
@@ -224,7 +318,7 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
 		if errors.Is(err, session.ErrDeleted) {
-			return s.fail(ctx, a, key, token, true, receipt)
+			return s.fail(ctx, a, key, token, true, nil, receipt)
 		}
 		return err
 	}
@@ -245,6 +339,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		return err
 	}
 	result, err := speechResult(raw, chunk.CaptureEnd-chunk.CaptureStart, wire)
+	if err == nil {
+		err = publishable(chunk, result)
+	}
 	if err != nil {
 		return err
 	}
@@ -256,7 +353,19 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
 	}
-	s.reportCleanup(errors.Join(s.objects.Delete(ctx, a, key, chunk.Object), s.objects.DeleteResult(ctx, a, key, ref)))
+	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
+	return nil
+}
+
+// publishable refuses a transcript that publication could not read back.
+func publishable(c session.Chunk, result session.Result) error {
+	if result.Payload == nil {
+		return nil
+	}
+	c.Result, c.SpeechSeconds = result.Payload, result.SpeechSeconds
+	if batchconv.CheckResult(c) != nil {
+		return session.ErrInvalid
+	}
 	return nil
 }
 

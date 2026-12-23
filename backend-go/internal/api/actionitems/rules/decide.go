@@ -11,9 +11,9 @@ type Access uint8
 
 // The access outcomes.
 const (
-	// AccessAllowed means the row exists, is not soft-deleted and is not locked.
+	// AccessAllowed means the row is visible and is not locked.
 	AccessAllowed Access = iota + 1
-	// AccessMissing means there is no row, or it is soft-deleted: the caller sees 404.
+	// AccessMissing means there is no row, or it is soft-deleted or hidden: the caller sees 404.
 	AccessMissing
 	// AccessLocked means the row needs a paid plan: the caller sees 402.
 	AccessLocked
@@ -22,11 +22,11 @@ const (
 // Accesses lists every Access value.
 func Accesses() []Access { return []Access{AccessAllowed, AccessMissing, AccessLocked} }
 
-// Admit decides access to one row. Missing wins over locked: a soft-deleted locked row is
-// reported as not found, never as payable.
+// Admit decides access to one row. Missing wins over locked: a soft-deleted or hidden locked
+// row is reported as not found, never as payable.
 func Admit(found bool, f Fields) Access {
 	switch {
-	case !found, f.Deleted():
+	case !found, f.Deleted(), f.Hidden():
 		return AccessMissing
 	case f.Locked():
 		return AccessLocked
@@ -226,16 +226,20 @@ const (
 func ShareVerdicts() []ShareVerdict { return []ShareVerdict{ShareAcceptable, ShareGone, ShareLocked} }
 
 // JudgeShare decides whether a share can be accepted from the sharer's rows, and which of
-// them may be copied. A nil entry is a task that no longer exists.
+// them may be copied. A nil entry is a task that no longer exists; a hidden one counts as gone.
 func JudgeShare(taskIDs []string, rows []Fields) (ShareVerdict, []int) {
 	var existing int
 	var eligible []int
 	for i := range taskIDs {
-		if i >= len(rows) || rows[i] == nil || rows[i].Deleted() {
+		if i >= len(rows) {
+			continue
+		}
+		access := Admit(rows[i] != nil, rows[i])
+		if access == AccessMissing {
 			continue
 		}
 		existing++
-		if !rows[i].Locked() {
+		if access == AccessAllowed {
 			eligible = append(eligible, i)
 		}
 	}

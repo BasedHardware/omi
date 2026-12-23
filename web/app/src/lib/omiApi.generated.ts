@@ -749,6 +749,7 @@ export interface AudioTimelineProvenance {
 export interface AudioUrlsResponse {
   audio_files: Array<AudioFileUrlInfo>;
   conversation_audio?: ConversationAudioUrlInfo | null;
+  original_file_ids?: Array<string>;
   poll_after_ms?: number | null;
 }
 
@@ -5166,6 +5167,11 @@ export interface RestoreLegacyConversationItemsResponse {
   status?: string;
 }
 
+export interface ResumeCheck {
+  conversation_id: string;
+  recording_session_id: string;
+}
+
 export interface RetentionOfferResponse {
   currency?: string | null;
   discounted_amount?: number | null;
@@ -7824,6 +7830,7 @@ export interface OmiApiSchemas {
   "ReplyToReviewRequest": ReplyToReviewRequest;
   "ResponseMessage": ResponseMessage;
   "RestoreLegacyConversationItemsResponse": RestoreLegacyConversationItemsResponse;
+  "ResumeCheck": ResumeCheck;
   "RetentionOfferResponse": RetentionOfferResponse;
   "RetryAllRequest": RetryAllRequest;
   "ReviewAnswer": ReviewAnswer;
@@ -13639,6 +13646,16 @@ export interface OmiApiPaths {
         "200": unknown;
         "401": void;
         "404": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v2/sync-local-files/privacy-check": {
+    post: {
+      operationId: "check_sync_resume_v2_sync_local_files_privacy_check_post";
+      responses: {
+        "200": Record<string, boolean>;
+        "401": void;
         "422": HTTPValidationError;
       };
     };
@@ -24872,6 +24889,27 @@ export async function list_held_audio_endpoint_v2_sync_local_files_held_audio_ge
 export async function commit_held_audio_endpoint_v2_sync_local_files_held_audio_commit_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: HeldLocalCommitRequest, init?: OmiApiClientInit): Promise<HeldLocalCommitResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/sync-local-files/held-audio/commit`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function check_sync_resume_v2_sync_local_files_privacy_check_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ResumeCheck, init?: OmiApiClientInit): Promise<Record<string, boolean>> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/sync-local-files/privacy-check`;
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "POST",

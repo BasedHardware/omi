@@ -5,7 +5,7 @@ name: Desktop Windows CI
 #
 # - `checks` runs on ubuntu (fast; the vitest electron stub lets the suite run
 #   without the electron binary) and BLOCKS merge on typecheck/test failures.
-# - `build-windows` proves the app still packages on a real Windows runner,
+# - `build-windows` checks packaging and the sign-in screen on a real Windows runner,
 #   exercising the native paths (better-sqlite3 rebuild, OCR/automation helpers)
 #   that ubuntu cannot.
 #
@@ -133,8 +133,18 @@ jobs:
       # electron-rebuild better-sqlite3, ensure-ocr-helper).
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build unpacked app
-        run: pnpm run build:win:unpack
+      - name: Build Windows app and NSIS installer without publishing
+        run: pnpm run build:win
+      - name: Launch packaged app and verify sign-in controls
+        shell: powershell
+        timeout-minutes: 2
+        run: ./scripts/check-packaged-login.ps1
+      - name: Install for the current user and verify installed sign-in controls
+        shell: powershell
+        timeout-minutes: 5
+        env:
+          OMI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/check-packaged-login.ps1 -Installed
       - name: Upload unpacked build
         uses: actions/upload-artifact@v7
         with:
