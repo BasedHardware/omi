@@ -300,7 +300,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
       final storage = wal.storage;
       if (storage == WalStorage.mem) {
         mem.add(wal);
-      } else if (storage == WalStorage.disk && !wal.holdForUser && !wal.onDeviceOnly) {
+      } else if (storage == WalStorage.disk && !wal.holdForUser && (!wal.onDeviceOnly || wal.isLinkedAudioKept)) {
         final status = wal.status;
         if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
           commitDisk.add(wal);

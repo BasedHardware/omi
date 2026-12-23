@@ -1262,6 +1262,17 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     return released;
   }
 
+  /// A paid plan can take the linked recordings the free allowance kept on this phone.
+  Future<void> uploadLinkedAudioAfterUpgrade(int? maxSeconds) async {
+    final generation = _sessionGeneration;
+    try {
+      await initialized;
+      if (!_isCurrent(generation) || _deviceSyncs?.transfersHeldForClear == true) return;
+      final released = await _phoneLedger.releaseLinkedAudioForUpgrade(maxSeconds: maxSeconds);
+      if (released > 0 && _isCurrent(generation)) await syncWals(trigger: WakeTrigger.phoneBacklogReady);
+    } catch (_) {} // omi-ux-allow: silent-catch -- nobody asked for it; the audio stays on the phone
+  }
+
   Future<void> syncWals({WakeTrigger trigger = WakeTrigger.userRetry}) async {
     if (_deviceSyncs?.transfersHeldForClear == true) return;
     if (trigger == WakeTrigger.userRetry) _deviceSyncs?.prepareManualRetry();
