@@ -18,6 +18,18 @@ sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch, request):
+    """Plans below walk the stage mechanics of an ungraduated wave; the GRADUATED tests see the
+    contract's own markers."""
+    if request.node.originalname not in GRADUATED:
+        monkeypatch.setattr(wave_plan, "graduated", lambda w: [])
+        monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
+
+GRADUATED = {"test_a_wave_with_a_graduated_route_never_goes_below_100",
+             "test_a_wave_without_graduated_routes_keeps_its_inverse"}
 REAL_TRAFFIC = {"test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling",
                 "test_a_wave_below_the_request_floor_needs_a_named_acceptance"}
 
@@ -600,6 +612,8 @@ def test_boosted_rate_limits_match_python():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             name = manifest.get((r["method"], r["pattern"]), {}).get("rate_limit", {}).get("policy_name")
+            if r.get("graduated"):  # no Python route, so no manifest entry: the policy must still be boosted
+                name = r.get("boostedRateLimit")
             if r["unit"] == "mcp-hosted":
                 # backend-integration runs at 1x even while backend runs at 100x.
                 expected = {("GET", "/v1/mcp/chat/wait"): "mcp:read", ("POST", "/v1/mcp"): "mcp:sse"}
@@ -937,7 +951,7 @@ def test_cli(tmp_path):
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
     assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
     assert audit == {"clean": True, "problems": []}
-    python.remove({"method": "GET", "path": "/v1/scores"})
+    python.remove({"method": "GET", "path": "/v1/daily-score"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
@@ -1394,3 +1408,26 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
     apid, python = dumps()
     next(r for r in apid if r["unit"] == "synchttp-upload")["writable"] = False
     assert any("exactly" in p for p in wave_plan.audit(apid, python)[0])
+
+
+# --- Graduated routes: the Python handler is deleted -----------------------------------------
+
+@pytest.mark.parametrize("name", ["2B", "2C", "receipts-wait", "2E"])
+def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
+    w = wave_plan.wave(name)
+    assert wave_plan.graduated(w)
+    for frm, to in ((100, 0), (10, 0), (0, 10), (0, 0)):
+        live = snapshot(wave_plan.rule(w, frm)) if frm else snapshot()
+        with pytest.raises(ValueError, match="cannot go below 100%"):
+            wave_plan.plan(live, name, frm, to)
+    if name in PATH_NAMES:  # forward to 100 stays open
+        staged_wave = snapshot(wave_plan.rule(w, 10))
+        done = apply(staged_wave, wave_plan.plan(staged_wave, name, 10, 100))
+        assert wave_plan.current_weight(done, name) == 100
+
+
+def test_a_wave_without_graduated_routes_keeps_its_inverse():
+    w = wave_plan.wave("2D")
+    assert not wave_plan.graduated(w)
+    live = snapshot(wave_plan.rule(w, 100))
+    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 100, 0)), "2D") == 0

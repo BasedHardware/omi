@@ -28,6 +28,7 @@ import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/data_privacy_page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
+import 'package:omi/pages/settings/trial_ending_reminder_page.dart';
 import 'package:omi/pages/settings/wrapped_2025_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
@@ -288,6 +289,11 @@ Future<bool> openHomeDeepLink(
       unawaited(openSettings());
       if (id == 'data-privacy') unawaited(routeToPage(context, const DataPrivacyPage()));
       if (id == 'device') unawaited(routeToPage(context, const DeviceSettings()));
+      if (id == 'trial-ending') {
+        final trialEnd = int.tryParse(link.query['trial_end'] ?? '');
+        if (trialEnd == null || trialEnd <= 0) return false;
+        unawaited(routeToPage(context, TrialEndingReminderPage(expectedTrialEnd: trialEnd)));
+      }
     case 'memories':
     case 'facts':
       unawaited(routeToPage(context, const MemoriesPage()));

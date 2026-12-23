@@ -25,6 +25,7 @@ import 'scenarios/settings_pages.dart';
 import 'scenarios/speaker_labels.dart';
 import 'scenarios/tasks.dart';
 import 'scenarios/transcript_player.dart';
+import 'scenarios/trial_reminder.dart';
 
 final auditSuite = AuditSuite(
   name: 'current',
@@ -44,6 +45,7 @@ final auditSuite = AuditSuite(
     ...reviewScenarios,
     ...conversationDetailScenarios,
     ...transcriptPlayerScenarios,
+    ...trialReminderScenarios,
     ...memoriesScenarios,
     ...tasksScenarios,
     ...chatScenarios,
