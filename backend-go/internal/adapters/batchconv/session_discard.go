@@ -36,11 +36,7 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 		}
 		if found && !provisional && merged(fields) && fields[sessionBinding] == row.ID {
 			// Nothing to add to the row that absorbed this one.
-			gone, goneErr := tx.ConversationDeleted(row.UID, row.ConversationID)
-			if goneErr == nil && gone {
-				goneErr = session.ErrDeleted
-			}
-			return goneErr
+			return survivorDeleted(tx, row)
 		}
 		if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
 			if provisional {
@@ -52,12 +48,21 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 			return err
 		}
 		s.count(path, "write", 1)
-		if row.Live || (provisional && !created.Equal(updated)) || !(openPlaceholder(fields) || emptyV3Source(fields)) || userEdited(fields) {
+		if row.Live || (provisional && !created.Equal(updated)) || (!openPlaceholder(fields) && !emptyV3Source(fields)) || userEdited(fields) {
 			return tx.Update(ref, map[string]any{sessionBinding: nil})
 		}
 		return tx.Delete(ref)
 	}
 	return s.tx(ctx, a, path, discard)
+}
+
+// survivorDeleted reports ErrDeleted once the row that absorbed this one is deleted.
+func survivorDeleted(tx *docstore.Tx, row session.Session) error {
+	gone, err := tx.ConversationDeleted(row.UID, row.ConversationID)
+	if err == nil && gone {
+		return session.ErrDeleted
+	}
+	return err
 }
 
 // emptyV3Source recognizes a session's hidden v3 row that never got words.

@@ -318,10 +318,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	}
 	// Keep observations local to the winning write attempt. A replayed
 	// revision, an abandoned transaction or a tombstone contributes nothing.
-	var added map[string]bool
-	if s.ObserveAmbientText != nil && row.Finish == nil && !row.Metadata.UntrustedCapture {
-		added = make(map[string]bool)
-	}
+	added := s.newScopes(row)
 	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
 		return s.observeFlush(chunks, added, updateErr)
 	}
@@ -360,6 +357,14 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		s.WakeV3(ctx, a, row)
 	}
 	return s.observeFlush(chunks, added, err)
+}
+
+// newScopes collects a write's new speaker scopes, or is nil when nobody observes them.
+func (s SessionWriter) newScopes(row session.Session) map[string]bool {
+	if s.ObserveAmbientText == nil || row.Finish != nil || row.Metadata.UntrustedCapture {
+		return nil
+	}
+	return make(map[string]bool)
 }
 
 func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row session.Session) (map[string]any, error) {
@@ -419,6 +424,16 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	return false, nil
 }
 
+// addScopes records the speaker scopes in segments that previous did not have.
+func addScopes(added map[string]bool, segments, previous []any) {
+	for _, scope := range speakerScopes(segments) {
+		added[scope] = true
+	}
+	for _, scope := range speakerScopes(previous) {
+		delete(added, scope)
+	}
+}
+
 func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any, added map[string]bool) (map[string]any, error) {
 	logical, err := decode(s.Codec, row.UID, stored)
 	if err != nil {
@@ -447,13 +462,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		wireSegments[i] = segment
 	}
 	if added != nil && !deliberateFinish(stored) {
-		previous := value[[]any](logical, transcriptField)
-		for _, scope := range speakerScopes(wireSegments) {
-			added[scope] = true
-		}
-		for _, scope := range speakerScopes(previous) {
-			delete(added, scope)
-		}
+		addScopes(added, wireSegments, value[[]any](logical, transcriptField))
 	}
 	fields := map[string]any{
 		"transcript_segments": wireSegments, "started_at": clockOrigin, "finished_at": finish,

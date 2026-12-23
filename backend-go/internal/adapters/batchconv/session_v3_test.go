@@ -1,10 +1,12 @@
 package batchconv
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
-	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -72,6 +74,20 @@ func (b *v3Bench) fields(t *testing.T, id string) map[string]any {
 	return snap.Data()
 }
 
+// sameJSON compares a stored field with the shared fixture, which both writers read as JSON.
+func sameJSON(t *testing.T, got, want any) bool {
+	t.Helper()
+	a, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Equal(a, b)
+}
+
 func (b *v3Bench) set(t *testing.T, id string, fields map[string]any) {
 	t.Helper()
 	if _, err := b.Raw.Collection("users").Doc(testSessionOwner).Collection("conversations").Doc(id).Set(t.Context(), fields); err != nil {
@@ -120,7 +136,7 @@ func TestV3UploadStoresTheRowPythonStores(t *testing.T) {
 			b.flush(t, sessionResult(b.row, 100, "speech"))
 			got := b.fields(t, "session")
 			for field, want := range tc.Row {
-				if !reflect.DeepEqual(got[field], want) {
+				if !sameJSON(t, got[field], want) {
 					t.Errorf("%s = %#v, Python stores %#v", field, got[field], want)
 				}
 			}
@@ -157,7 +173,7 @@ func TestV3PublicationWakesTheBuilderOncePerRevision(t *testing.T) {
 	b.writer.Clock = clock.Fixed{T: time.Unix(300, 0)}
 	b.flush(t, words, sessionResult(b.row, 102, "later"))
 	got := b.fields(t, "session")
-	if got["v3_pending"] != true || got["v3_speech_landed_at"] != time.Unix(300, 0).UTC() || !reflect.DeepEqual(b.wakes, []int64{2, 3}) {
+	if got["v3_pending"] != true || got["v3_speech_landed_at"] != time.Unix(300, 0).UTC() || !slices.Equal(b.wakes, []int64{2, 3}) {
 		t.Fatalf("late words: pending=%v wakes=%v", got["v3_pending"], b.wakes)
 	}
 }
@@ -175,9 +191,7 @@ func TestUploadOntoALiveRecordingOwesABuilderPass(t *testing.T) {
 			b := openV3(t)
 			b.row.Metadata.V3 = false // the live row decides, not the upload's verdict
 			live := liveRecording(100)
-			for field, value := range tc.edit {
-				live[field] = value
-			}
+			maps.Copy(live, tc.edit)
 			b.set(t, "live", live)
 			if target := b.initialize(t); target.ID != "live" || !target.Live {
 				t.Fatalf("target: %+v", target)
@@ -239,9 +253,7 @@ func TestDiscardEmptyRemovesAStampedPlaceholder(t *testing.T) {
 			b := openV3(t)
 			b.initialize(t)
 			got := b.fields(t, "session")
-			for field, value := range tc.edit {
-				got[field] = value
-			}
+			maps.Copy(got, tc.edit)
 			b.set(t, "session", got)
 			if err := b.writer.DiscardEmpty(t.Context(), b.a, b.row); err != nil {
 				t.Fatal(err)

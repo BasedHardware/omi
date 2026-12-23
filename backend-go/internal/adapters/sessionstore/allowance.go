@@ -346,7 +346,7 @@ func (s *Store) releaseSettled(ctx context.Context, uid string) {
 	if s.Plans == nil || s.Plans.Clock == nil {
 		return
 	}
-	_ = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
@@ -361,6 +361,9 @@ func (s *Store) releaseSettled(ctx context.Context, uid string) {
 		}
 		return releaseFitting(ctx, tx, uid, period, left)
 	})
+	if err != nil {
+		return // the audio stays held, and the next settlement or upload tries again
+	}
 }
 
 // releaseHeldSQL paces released rows oldest first when $5>0: each becomes

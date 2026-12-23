@@ -185,7 +185,7 @@ func TestSharedRecordingStillGetsItsOwnBatchWords(t *testing.T) {
 	if f.words("recording") != 1 {
 		t.Fatal("recording lost its batch words")
 	}
-	if got := f.conversation("recording")["finished_at"].(time.Time); got.After(time.Unix(recordCapture+30, 0)) {
+	if got, ok := f.conversation("recording")["finished_at"].(time.Time); !ok || got.After(time.Unix(recordCapture+30, 0)) {
 		t.Fatalf("recording gained later speech: %v", got)
 	}
 	f.checkSuccessor(first, 1, 1)

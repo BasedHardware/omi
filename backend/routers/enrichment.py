@@ -175,7 +175,11 @@ async def _wake_v3(payload: dict) -> JSONResponse:
     from utils.conversations.v3 import triggers
 
     uid, conversation_id = payload.get('uid'), payload.get('conversation_id')
-    if not all(isinstance(value, str) and re.fullmatch('[^/]{1,128}', value) for value in (uid, conversation_id)):
+    if (
+        not isinstance(uid, str)
+        or not isinstance(conversation_id, str)
+        or not all(re.fullmatch('[^/]{1,128}', value) for value in (uid, conversation_id))
+    ):
         return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
     if not reprocess.owns_runtime():
         return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})

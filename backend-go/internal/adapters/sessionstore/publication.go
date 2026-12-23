@@ -347,6 +347,37 @@ func lockPublication(ctx context.Context, tx pgx.Tx, prior session.Session) erro
 	return nil
 }
 
+// publishable reads the session's transcribed chunks and the upload handles they answer.
+// The session interval also includes admitted chunks without a transcript result.
+func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.Captured[session.Chunk], []string, error) {
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,COALESCE(c.result_revision,0),
+		EXISTS (SELECT 1 FROM session_chunks
+		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
+		FROM session_chunks c
+		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, row.UID, row.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var chunks []rules.Captured[session.Chunk]
+	var handles []string
+	for results.Next() {
+		var c session.Chunk
+		var ids []string
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &c.ResultRevision, &row.Metadata.UntrustedCapture)...); queryErr != nil {
+			results.Close()
+			return nil, nil, queryErr
+		}
+		if c.Kind == session.ExternalUpload {
+			handles = append(handles, ids...)
+		}
+		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
+	}
+	if queryErr := results.Err(); queryErr != nil {
+		return nil, nil, queryErr
+	}
+	return chunks, handles, nil
+}
+
 func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Session, now time.Time, writer session.ConversationWriter) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -361,36 +392,13 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
-	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,COALESCE(c.result_revision,0),
-		EXISTS (SELECT 1 FROM session_chunks
-		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
-		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
+	chunks, handles, err := publishable(ctx, tx, &row)
 	if err != nil {
 		return err
 	}
-	var chunks []rules.Captured[session.Chunk]
-	var handles []string
-	for results.Next() {
-		var c session.Chunk
-		var ids []string
-		if queryErr := results.Scan(append(chunkFields(&c), &ids, &c.ResultRevision, &row.Metadata.UntrustedCapture)...); queryErr != nil {
-			results.Close()
-			return queryErr
-		}
-		if c.Kind == session.ExternalUpload {
-			handles = append(handles, ids...)
-		}
-		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
-	}
-	if queryErr := results.Err(); queryErr != nil {
-		return queryErr
-	}
 	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
-	var closed session.ClosedError
-	if errors.As(err, &closed) {
+	if closed, ok := errors.AsType[session.ClosedError](err); ok {
 		if err = closeSession(ctx, tx, row, closed); err != nil {
 			return err
 		}
