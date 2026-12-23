@@ -4515,6 +4515,7 @@ export interface PersonaSources {
   private: boolean;
   private_sources?: "allowed" | "public_only" | null;
   prompt_locked?: boolean;
+  prompt_locked_if_public?: boolean;
   rebuilding: boolean;
 }
 

@@ -101,6 +101,7 @@ class GeneratedPersonaSources {
   final bool private;
   final String? privateSources;
   final bool promptLocked;
+  final bool promptLockedIfPublic;
   final bool rebuilding;
 
   const GeneratedPersonaSources({
@@ -110,6 +111,7 @@ class GeneratedPersonaSources {
     required this.private,
     this.privateSources,
     this.promptLocked = false,
+    this.promptLockedIfPublic = false,
     required this.rebuilding,
   });
 
@@ -121,6 +123,7 @@ class GeneratedPersonaSources {
       private: _required(_readFieldValue<bool>(_readField(json, const ["private"]), "private", _readBool, requiredField: true, nullable: false), "private"),
       privateSources: _readFieldValue<String>(_readField(json, const ["private_sources"]), "private_sources", _readString, requiredField: false, nullable: true),
       promptLocked: _required(_readFieldValue<bool>(_readField(json, const ["prompt_locked"]), "prompt_locked", _readBool, requiredField: false, nullable: false, defaultValue: false), "prompt_locked"),
+      promptLockedIfPublic: _required(_readFieldValue<bool>(_readField(json, const ["prompt_locked_if_public"]), "prompt_locked_if_public", _readBool, requiredField: false, nullable: false, defaultValue: false), "prompt_locked_if_public"),
       rebuilding: _required(_readFieldValue<bool>(_readField(json, const ["rebuilding"]), "rebuilding", _readBool, requiredField: true, nullable: false), "rebuilding"),
     );
   }
@@ -133,6 +136,7 @@ class GeneratedPersonaSources {
       'private': private,
       'private_sources': privateSources,
       'prompt_locked': promptLocked,
+      'prompt_locked_if_public': promptLockedIfPublic,
       'rebuilding': rebuilding,
     };
   }

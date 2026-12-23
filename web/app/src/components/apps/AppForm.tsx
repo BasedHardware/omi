@@ -16,6 +16,7 @@ import {
   generateAppDescription,
   deleteApp,
 } from '@/lib/api';
+import type { PersonaSources } from '@/lib/omiApi.generated';
 import type {
   App,
   AppCategory,
@@ -120,6 +121,11 @@ function ArrowLeftIcon({ className }: { className?: string }) {
   );
 }
 
+type PromptLock = Pick<
+  PersonaSources,
+  'id' | 'prompt_locked' | 'prompt_locked_if_public'
+>;
+
 interface AppFormProps {
   mode: 'create' | 'edit';
   app?: App;
@@ -212,10 +218,11 @@ export function AppForm({ mode, app }: AppFormProps) {
 
   const personaId =
     mode === 'edit' && app?.capabilities?.includes('persona') ? app.id : null;
-  const [promptLock, setPromptLock] = useState<{ id: string; locked: boolean } | null>(
-    null,
-  );
-  const promptLocked = promptLock?.id === personaId && promptLock.locked;
+  const [promptLock, setPromptLock] = useState<PromptLock | null>(null);
+  const promptLocked =
+    promptLock?.id === personaId &&
+    (promptLock.prompt_locked === true ||
+      (app?.private && !isPrivate && promptLock.prompt_locked_if_public === true));
 
   useEffect(() => {
     if (!personaId) return;
@@ -223,14 +230,14 @@ export function AppForm({ mode, app }: AppFormProps) {
     // Older servers may omit the lock or the whole route. The server still checks edits.
     const timer = setTimeout(() => {
       controller.abort();
-      setPromptLock({ id: personaId, locked: false });
+      setPromptLock({ id: personaId });
     }, 3000);
     getPersonaSources(controller.signal)
-      .then((rows) => rows.find((row) => row.id === personaId)?.prompt_locked === true)
-      .catch(() => false)
-      .then((locked) => {
+      .then((rows) => rows.find((row) => row.id === personaId))
+      .catch(() => undefined)
+      .then((sources) => {
         clearTimeout(timer);
-        if (!controller.signal.aborted) setPromptLock({ id: personaId, locked });
+        if (!controller.signal.aborted) setPromptLock(sources ?? { id: personaId });
       });
     return () => {
       clearTimeout(timer);

@@ -395,7 +395,9 @@ def test_changing_no_to_yes_rebuilds(world):
 def test_prompt_lock_matches_prompt_edits(world, answer, fields, locked):
     row = _seed(world, **fields)
     if answer:
-        assert _answer(answer).prompt_locked is locked
+        updated = _answer(answer)
+        assert updated.prompt_locked is locked
+        assert updated.prompt_locked_if_public is locked
     if fields.get('connected_accounts') == [] and locked:
         assert 'persona_prompt' in row['persona_rebuild']
     else:
@@ -408,6 +410,24 @@ def test_prompt_lock_matches_prompt_edits(world, answer, fields, locked):
     else:
         _app_edit(persona_prompt='I teach algebra.')
         assert row['persona_prompt'] == 'I teach algebra.'
+
+
+@pytest.mark.parametrize('choice', [None, 'allowed', 'public_only'])
+@pytest.mark.parametrize('prompt', [OLD_PROMPT, 'Be Ada.'], ids=['generated', 'typed'])
+def test_prompt_lock_if_public_matches_publishing_an_edit(world, choice, prompt):
+    row = _seed(world, private=True, connected_accounts=[], persona_prompt=prompt)
+    if choice:
+        row['private_sources'] = choice
+
+    [sources] = apps.get_persona_sources(uid='owner')
+    if sources.prompt_locked_if_public:
+        _refuse_prompt(_app_edit, 'I teach algebra.', private=False)
+        assert row['private'] is True
+        _app_edit(private=False)
+    else:
+        _app_edit(persona_prompt='I teach algebra.', private=False)
+        assert row['persona_prompt'] == 'I teach algebra.'
+    assert row['private'] is False
 
 
 def test_only_the_owner_can_answer(world):

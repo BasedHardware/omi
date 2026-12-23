@@ -28507,6 +28507,11 @@
             "title": "Prompt Locked",
             "type": "boolean"
           },
+          "prompt_locked_if_public": {
+            "default": false,
+            "title": "Prompt Locked If Public",
+            "type": "boolean"
+          },
           "rebuilding": {
             "title": "Rebuilding",
             "type": "boolean"

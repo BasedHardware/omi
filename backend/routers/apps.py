@@ -1281,6 +1281,7 @@ class PersonaSources(PydanticBaseModel):
     answered: bool
     rebuilding: bool
     prompt_locked: bool = False
+    prompt_locked_if_public: bool = False
 
 
 class PersonaSourcesUpdate(PydanticBaseModel):
@@ -1296,6 +1297,7 @@ def _persona_sources_view(persona: dict) -> PersonaSources:
         answered=bool(persona.get('private_sources_answered_at')),
         rebuilding=bool(persona.get('persona_rebuild')),
         prompt_locked=prompt_locked(persona, persona.get('private_sources')),
+        prompt_locked_if_public=prompt_locked(persona, persona.get('private_sources') or 'public_only'),
     )
 
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppForm } from '@/components/apps/AppForm';
 import type { PersonaSources } from '@/lib/omiApi.generated';
@@ -120,6 +120,51 @@ describe('AppForm persona prompt', () => {
     expect(api.updateApp.mock.calls[0][1]).not.toHaveProperty('persona_prompt');
   });
 
+  const unanswered = {
+    ...sources,
+    private: true,
+    private_sources: null,
+    answered: false,
+    prompt_locked: false,
+  };
+
+  function togglePublic() {
+    const setting = screen.getByText('Make Public').parentElement!.parentElement!;
+    fireEvent.click(within(setting).getByRole('button'));
+  }
+
+  it('keeps the draft while toggling Make Public and omits it when publishing', async () => {
+    api.getPersonaSources.mockResolvedValueOnce([
+      { ...unanswered, prompt_locked_if_public: true },
+    ]);
+    api.updateApp.mockClear();
+    render(<AppForm mode="edit" app={{ ...persona, private: true }} />);
+    fireEvent.change(await screen.findByDisplayValue('You are Ada.'), {
+      target: { value: 'Be Ada.' },
+    });
+
+    togglePublic();
+    expect(screen.getByText('Omi writes this prompt from public data.')).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/Define the personality/)).toBeNull();
+    togglePublic();
+    expect(screen.getByDisplayValue('Be Ada.')).toBeTruthy();
+
+    togglePublic();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(api.updateApp).toHaveBeenCalled());
+    const edit = api.updateApp.mock.calls[0][1];
+    expect(edit.private).toBe(false);
+    expect(edit).not.toHaveProperty('persona_prompt');
+  });
+
+  it('keeps the box on Make Public when the server omits the publication lock', async () => {
+    api.getPersonaSources.mockResolvedValueOnce([unanswered]);
+    render(<AppForm mode="edit" app={{ ...persona, private: true }} />);
+    await screen.findByDisplayValue('You are Ada.');
+    togglePublic();
+    expect(screen.getByDisplayValue('You are Ada.')).toBeTruthy();
+  });
+
   it('allows editing after a timeout and ignores a late lock', async () => {
     vi.useFakeTimers();
     try {
@@ -147,6 +192,13 @@ describe('AppForm persona prompt', () => {
 
   it('leaves out a prompt that was not edited', async () => {
     expect(await save()).not.toHaveProperty('persona_prompt');
+  });
+
+  it('ignores the publication lock for an already public persona', async () => {
+    api.getPersonaSources.mockResolvedValueOnce([
+      { ...unanswered, private: false, prompt_locked_if_public: true },
+    ]);
+    expect(await save('Be Ada.')).toHaveProperty('persona_prompt', 'Be Ada.');
   });
 
   it('sends an edited prompt when the owner can edit it', async () => {
