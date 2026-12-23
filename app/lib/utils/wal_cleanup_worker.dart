@@ -68,13 +68,18 @@ WalCleanupResult? runWalCleanup(
                   continue;
                 }
                 try {
-                  final type = FileSystemEntity.typeSync(fullPath, followLinks: false);
+                  var type = FileSystemEntity.typeSync(fullPath, followLinks: false);
                   if (type != FileSystemEntityType.file && type != FileSystemEntityType.notFound) continue;
                   // A journal or pending receipt whose proof failed authorizes only
                   // forgetting an already absent file.
                   if (type == FileSystemEntityType.file && row[3] != true) continue;
-                  if (refs == 1) {
-                    if (row.length > 4 && _verifiedBytes(fullPath, row[4]) == null) continue;
+                  final requiresProof = row.length > 4; // Purge and playback copies have no digest field.
+                  if (refs == 1 && requiresProof && type == FileSystemEntityType.file) {
+                    final stamp = _verifiedBytes(fullPath, row[4]);
+                    if (stamp == null) continue;
+                    type = stamp.type;
+                  }
+                  if (refs == 1 && (!requiresProof || type == FileSystemEntityType.file)) {
                     final file = File(fullPath);
                     final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
                     final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);

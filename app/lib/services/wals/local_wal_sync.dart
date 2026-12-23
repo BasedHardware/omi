@@ -2886,14 +2886,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           return false;
         }
       }
-      if (!wal.playbackCopy && await _verifiedCopy(file, wal) == null) return false;
+      final stamp = wal.playbackCopy ? null : await _verifiedCopy(file, wal);
+      if (!wal.playbackCopy && stamp == null) return false;
       // After the last await: the counts hold only at their revision, and a lease may be new.
       if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
+      // Absence permits forgetting the old row, never unlinking a file that has since taken its name.
+      if (stamp?.type == FileSystemEntityType.notFound) return true;
       try {
         await file.delete();
         if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
       } on PathNotFoundException {
-        // Already gone (the OS cleared the cache, or an earlier pass): the row goes too.
+        return true; // Already gone. Any later sidecar may belong to a replacement.
       } catch (e) {
         Logger.debug('Retention delete failed: $e');
         return false;
@@ -3409,17 +3412,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           if (!shared && _coldBefore != null) {
             final cold = await _coldFileReferenced(fileName);
             // Warm rows again after the read: a row it raced into the ledger was excluded from it.
-            // Nothing awaits between this check and the unlink.
             shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
           }
+          FileStat? stamp;
           if (confirmedOnly && !wal.playbackCopy) {
             final revision = _referenceRevision;
-            if (await _verifiedCopy(file, wal) == null || revision != _referenceRevision) return false;
+            stamp = await _verifiedCopy(file, wal);
+            if (stamp == null || revision != _referenceRevision) return false;
           }
           if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
           if (shared) {
             if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
-          } else {
+          } else if (stamp?.type != FileSystemEntityType.notFound) {
             await file.delete();
             if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
             final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));

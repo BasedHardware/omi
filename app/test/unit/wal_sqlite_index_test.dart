@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/experiments/wal_sqlite_store_gate.dart';
@@ -97,6 +98,36 @@ void main() {
       expect(await WalSqliteStoreGate.sqliteStoreAllowed(readFlag: (_) async => null), isTrue);
       expect(await WalSqliteStoreGate.sqliteStoreAllowed(readFlag: (_) async => true), isFalse);
     });
+  });
+
+  test('SQLite cleanup forgets a missing row without unlinking its replacement', () async {
+    writeIndex('wals.json', []);
+    await boot();
+    final generation = store((s) => s.generation);
+    const name = 'audio_omibatch_race.bin';
+    final audio = file(name)..writeAsBytesSync([1]);
+    final io = ReappearingWal(audio, probe: 2);
+    final result = IOOverrides.runWithIOOverrides(
+        () => runWalCleanup(
+            sqlite(),
+            generation,
+            [
+              [
+                audio.path,
+                name,
+                null,
+                true,
+                confirmedDigest([1])
+              ]
+            ],
+            {name: 1},
+            false),
+        io);
+    expect(io.replaced, isTrue);
+    expect(audio.readAsBytesSync(), [9]);
+    expect(io.sidecar.readAsBytesSync(), [8]);
+    expect(result?.removed, [0]);
+    expect(result?.remaining[name], 0);
   });
 
   group('existing install confirmed retention', () {

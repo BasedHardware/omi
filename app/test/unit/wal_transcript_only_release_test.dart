@@ -564,6 +564,29 @@ void main() {
     }
   });
 
+  for (final automatic in [true, false]) {
+    test('${automatic ? 'Age cleanup' : 'Free up space'} forgets a missing row without unlinking its replacement',
+        () async {
+      newInstall();
+      final ledger = await openLedger();
+      final wal = _releasedRow(31, nowSeconds(), evidence: 'server_audio')..filePath = 'audio_omibatch_race.bin';
+      ledger.testWals = [wal];
+      final file = fileOf(wal)..writeAsBytesSync([1]);
+      final io = ReappearingWal(file, probe: automatic ? 1 : 2);
+      await IOOverrides.runWithIOOverrides(() async {
+        if (automatic) {
+          expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+        } else {
+          await ledger.deleteAllSyncedWals();
+        }
+      }, io);
+      expect(io.replaced, isTrue);
+      expect(file.readAsBytesSync(), [9]);
+      expect(io.sidecar.readAsBytesSync(), [8]);
+      expect(ledger.testWals, isEmpty);
+    });
+  }
+
   group('Free up space vs Delete everything', () {
     test('Free up space keeps unconfirmed transcript_only and unproven live copies at any age', () async {
       final ledger = await openLedger();
