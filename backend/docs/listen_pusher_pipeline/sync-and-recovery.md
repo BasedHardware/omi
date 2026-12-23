@@ -1157,11 +1157,12 @@ multipart admission. Only the multipart route acknowledges audio.
 Other 400 refusals expose closed codes for malformed multipart, part count or
 size, invalid filenames and invalid capture time. Filename/time refusals log
 UID-scoped metadata only; parser failures precede authentication and show up in
-the client's `WAL Upload Refused` event. An undecodable WAL answers 400
-`audio_decode_failed` (`SYNC_DECODE_FAILURE_TERMINAL_REFUSAL=false`: 503), so it
-cannot block later uploads; a decodable prefix is refused too, as a 202 would
-release the tail. The mobile ledger keeps the audio, retries daily for seven
-days on a persisted schedule, then reports it without asking for user action.
+the client's `WAL Upload Refused` event. By default, an undecodable WAL returns
+400 `audio_decode_failed`, so the client isolates it and continues uploading.
+With `SYNC_DECODE_FAILURE_TERMINAL_REFUSAL=false`, the retryable 503 can block
+later uploads. The server refuses even a decodable prefix because a 202 would
+release the tail. After a 400, the mobile ledger keeps the audio, retries daily
+for seven days on a persisted schedule, then reports it without asking for user action.
 
 ### Sync full-processing settle window (occasion architecture step 1)
 
