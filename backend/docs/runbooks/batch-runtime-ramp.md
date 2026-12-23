@@ -154,7 +154,8 @@ gets a 503 until an operator opens intake, so the gap between deploy and open is
 service gap for every enrolled owner (about 1,798 `to_go` or `go` owners were
 enrolled at 2026-12-22 20:28Z). Sequence: the other three conditions for opening (#29738,
 #29742, #29700) are live first; merge this change last; deploy the Python services with `backend-sync` last, then `apid`; prove all five
-upload services below; open. Target 30 minutes from merge to open, hard limit 6 hours.
+upload services below; open. Target 30 minutes from merge to open. The longest pause is 48 hours, by any route: newer app builds stop
+retrying a file after 72 hours of refusals, so past 48 hours either open (at percent 0) or revert the deploy.
 
 Release steps and the 2-hour limit. Deploying this change with intake paused answers every upload from an owner
 already pinned `to_go` or `go` with a retryable 503 until intake opens (about 1,782 owners at 2026-12-22 21:40Z), so
@@ -162,7 +163,10 @@ the deploy is the last step and opening follows its readback at once:
 1. The other three conditions for opening (#29738, #29742, #29700) are live and this change merges last. David approved
    this shorter list at about 23:52Z on 2026-12-22. He still approves the exact one-way change and is asked again before
    the lock is lifted: opening needs his recorded yes. Coalescing stays off and the five services are proven.
-2. Deploy, then read the serving revisions (`SERVING:` receipts) of all five upload services.
+2. Deploy, then read the serving revisions (`SERVING:` receipts) of all five upload services. Also check by hand that
+   workerd serves the revision with the required fixes: `go_batch_intake.py` proves only the five upload services
+   (`UPLOAD_SERVICES`, `go_batch_intake.py:36-38`) and does not read workerd. Read workerd's serving revision (ready pod
+   imageIDs) and confirm the merge commit is in it; write that `SERVING:` line on the issue before opening.
 3. Open with `go_batch_intake.py` as soon as that readback is done. Target: opened within 30 minutes of the deploy.
 4. If intake is still paused 2 hours after the deploy, do not wait longer. Opening at the live percent (0) is the
    fallback that keeps the one-way rule: owners already in Go continue whatever the percent says, and nobody new moves
