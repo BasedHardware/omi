@@ -13,7 +13,7 @@ from prometheus_client import Counter
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from utils.batch_pipeline.intake_support import start_response
 from utils.executors import db_executor, run_blocking
-from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
+from utils.sync.admission_responses import sync_content_in_progress_response
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ for _outcome in OUTCOMES:
 
 
 def _classify(tx, uid: str, content_id: str, job_id: str) -> str:
+    """What remains of the upload; raises when a purge erased part of it."""
     ledger = tx.get('content', f'{uid}/{content_id}')
     if (
         ledger.get('dispatch_protocol') != 'batch_v1'
@@ -44,7 +45,7 @@ def _classify(tx, uid: str, content_id: str, job_id: str) -> str:
             continue
         result = tx.get('results', segment)
         if result.get('projection_state') == 'erased' and result.get('owner_key') == owner:
-            return 'erased'
+            raise BatchPrivacyBlocked('conversation_deleted')
     if ledger.get('status') == 'completed':
         return 'completed'
     if any(tx.get_existing('jobs', segment) is not None for segment in segments):
@@ -55,7 +56,8 @@ def _classify(tx, uid: str, content_id: str, job_id: str) -> str:
 async def batch_receipt_response(store, uid: str, content_id: str, job_id: str, status: dict | None) -> JSONResponse:
     """The receipt's own status, or what to say when ``durable_status`` found no upload record.
 
-    Refuse audio of a deleted conversation; answer "in progress" for anything not proven deleted.
+    Audio of a deleted conversation raises, and the upload route turns that into its ordinary
+    privacy refusal. Anything not proven deleted still answers "in progress".
 
     Released apps park the file on the privacy refusal and keep it. ``completed`` is counted but
     never acknowledged: those apps may later delete audio the server cannot prove it holds.
@@ -64,10 +66,11 @@ async def batch_receipt_response(store, uid: str, content_id: str, job_id: str, 
         return start_response(status)
     try:
         outcome = await run_blocking(db_executor, store.run, lambda tx: _classify(tx, uid, content_id, job_id))
+    except BatchPrivacyBlocked:
+        ORPHANED_RECEIPTS.labels('erased').inc()
+        raise
     except Exception as error:
         logger.warning('event=batch_orphaned_receipt outcome=read_failed exception_type=%s', type(error).__name__)
         outcome = 'read_failed'
     ORPHANED_RECEIPTS.labels(outcome).inc()
-    if outcome == 'erased':
-        return privacy_blocked_response(BatchPrivacyBlocked('conversation_deleted'))
     return sync_content_in_progress_response(job_id)
