@@ -155,12 +155,19 @@ def validate_workflow(text: str) -> list[str]:
         errors.append(
             "release eligibility result job may only skip pull requests and must not be otherwise skipped or tolerated"
         )
-    require_fragment(
-        errors,
-        text,
-        "uses: actions/checkout@v7\n        with:\n          ref: ${{ github.sha }}\n          fetch-depth: 0",
-        "release eligibility must check out the exact GitHub SHA with complete history",
-    )
+    checkout_step = named_step_block(text, "Checkout exact SHA", 6)
+    if checkout_step is None:
+        errors.append("release eligibility must check out the exact GitHub SHA with complete history")
+    else:
+        for fragment, message in (
+            ("uses: actions/checkout@v7", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("          ref: ${{ github.sha }}", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("          fetch-depth: 0", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("        id: checkout", "release eligibility checkout must expose an id for its recovery step"),
+            ("        continue-on-error: true", "release eligibility checkout must tolerate a transient failure for its recovery step"),
+            ("        timeout-minutes: 10", "release eligibility checkout must carry a bounded 10-minute ceiling"),
+        ):
+            require_fragment(errors, checkout_step, fragment, message)
     require_fragment(
         errors,
         text,

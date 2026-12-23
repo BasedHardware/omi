@@ -16,6 +16,7 @@ class _FakeSyncs {
   Completer<List<Wal>>? hangGetAllWals;
   int getAllWalsCalls = 0;
   int cancelSyncCalls = 0;
+  String? retiredOwner;
   IWalSyncProgressListener? transferProgress;
 
   _FakeSyncs(this.wals);
@@ -38,7 +39,8 @@ class _FakeSyncs {
     cancelSyncCalls++;
   }
 
-  void clearUserData() {
+  void clearUserData({String? ownerUid}) {
+    retiredOwner = ownerUid;
     cancelSync();
   }
 
@@ -85,6 +87,36 @@ Future<SyncProvider> _provider(_FakeSyncs syncs) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('capture finishes under the outgoing owner even after preferences switch', () async {
+    final syncs = _FakeSyncs([_wal()]);
+    final provider = await _provider(syncs);
+    addTearDown(provider.dispose);
+    final seal = Completer<bool>();
+    final retirement = provider.clearUserDataAfterCapture(seal.future, ownerUid: 'a');
+    SharedPreferencesUtil().uid = 'b';
+    expect(syncs.cancelSyncCalls, 0);
+    seal.complete(false);
+    expect(await retirement, isFalse);
+    expect(syncs.retiredOwner, 'a');
+    expect(provider.allWals, isEmpty);
+  });
+
+  test('a late capture seal cannot reset a replacement sync session', () async {
+    final syncs = _FakeSyncs([_wal()]);
+    final provider = await _provider(syncs);
+    addTearDown(provider.dispose);
+    final seal = Completer<bool>();
+    final retirement = provider.clearUserDataAfterCapture(seal.future, ownerUid: 'a');
+    provider.clearUserData(ownerUid: 'a');
+    final replacement = _wal()..ownerUid = 'b';
+    syncs.wals[0] = replacement;
+    await provider.refreshWals();
+    seal.complete(true);
+    expect(await retirement, isTrue);
+    expect(syncs.cancelSyncCalls, 1);
+    expect(provider.allWals, [replacement]);
+  });
 
   test('first direct transfer admits progress and rejects it after session reset', () async {
     final wal = _wal()..storage = WalStorage.sdcard;

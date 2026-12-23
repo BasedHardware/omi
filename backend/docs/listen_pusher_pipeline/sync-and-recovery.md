@@ -85,6 +85,10 @@ and clears the boolean. This acknowledgement does not remove conversations alrea
 A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
 settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
 
+## Signed phone original retention
+
+[`RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY`](changes/2026-12-22-signed-phone-original.md) defaults off.
+
 ## Legacy sync staging and batch cleanup custody
 
 Legacy sync no longer schedules staging deletion when it creates a signed URL.

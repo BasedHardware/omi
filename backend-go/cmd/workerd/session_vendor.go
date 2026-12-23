@@ -190,6 +190,9 @@ func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessio
 func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
 	c, token := held.Chunk, held.Reservation()
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
+	if err == nil {
+		err = publishable(c, result)
+	}
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
 		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
@@ -228,7 +231,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
 		return err
 	}
-	return s.objects.Delete(ctx, a, c.Key, c.Object)
+	return s.releaseStaged(ctx, a, c)
 }
 
 // emptyHandover settles an empty reply for audio the GPU failed as Python
@@ -250,7 +253,7 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
 		return err
 	}
-	return s.objects.Delete(ctx, a, c.Key, c.Object)
+	return s.releaseStaged(ctx, a, c)
 }
 
 type vendorWord struct {
@@ -285,6 +288,8 @@ func vendorResult(transcript speech.Transcript, duration, speechSeconds float64,
 		}
 
 	}
+	// The measured speech may pass the audio's end by a sample of rounding.
+	speechSeconds = min(speechSeconds, duration)
 	out := session.Result{SpeechSeconds: speechSeconds, Paid: true}
 	if len(words) == 0 {
 		return session.Result{}, session.ErrInvalid

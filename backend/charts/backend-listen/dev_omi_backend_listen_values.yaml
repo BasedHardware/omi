@@ -230,6 +230,8 @@ env:
     value: "true"
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
     value: "true"
+  - name: BATCH_GO_USAGE_PUBLISH_ENABLED
+    value: "false"
   - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
@@ -528,10 +530,7 @@ env:
     value: "http://vad.omiapi.com:80/v1/vad"
   - name: HOSTED_SPEAKER_EMBEDDING_API_URL
     value: "http://diarizer.omiapi.com:80"
-  - name: HOSTED_TRANSLATION_API_URL
-    value: "http://nllb.omiapi.com"
-  # Mirrors prod (Luna only). The dev NLLB service stays reachable at
-  # HOSTED_TRANSLATION_API_URL for experiments: set this to "nllb,luna".
+  # Mirrors prod (Luna only).
   - name: TRANSLATION_SERVICE_MODELS
     value: "luna"
   - name: TRANSLATION_CACHE_TTL

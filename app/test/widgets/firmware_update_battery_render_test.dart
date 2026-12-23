@@ -237,7 +237,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  for (final status in ['verifying', 'not-installed', 'no-reconnect', 'installed']) {
+  for (final status in ['verifying', 'not-installed', 'no-reconnect', 'installed', 'bluetooth-off']) {
     testWidgets('OTA outcome renders $status', (tester) async {
       await pumpPage(tester, _DeviceProvider(batteryLevel: 80));
       final dynamic state = tester.state(find.byType(FirmwareUpdate));
@@ -252,6 +252,7 @@ void main() {
                 ? '3.0.1'
                 : '2.0.10';
         state.updateFailure = switch (status) {
+          'bluetooth-off' => FirmwareUpdateFailure.bluetoothOff,
           'not-installed' => FirmwareUpdateFailure.notInstalled,
           'no-reconnect' => FirmwareUpdateFailure.noReconnect,
           _ => null,
@@ -259,6 +260,11 @@ void main() {
       });
       await tester.pump();
       expect(tester.takeException(), isNull);
+      if (status == 'bluetooth-off') {
+        expect(find.text(en.pairingBluetoothOff), findsOneWidget);
+        expect(find.text(en.firmwareUpdateFailedMessage), findsNothing);
+        expect(tester.widget<OmiButton>(find.byKey(const Key('firmware_update_try_again'))).onPressed, isNotNull);
+      }
       if (status == 'not-installed') {
         expect(find.text(en.firmwareUpdateNotInstalledCv1Message('2.0.10')), findsOneWidget);
       }
