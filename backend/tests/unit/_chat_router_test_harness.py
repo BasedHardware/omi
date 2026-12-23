@@ -175,6 +175,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
     product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
+    product_metrics.sanitize_app_build = MagicMock(return_value='unknown')
     install('database.voice_chat_wake').publish_voice_message = AsyncMock()
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
