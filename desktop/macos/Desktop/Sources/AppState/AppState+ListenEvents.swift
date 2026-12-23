@@ -136,7 +136,7 @@ extension AppState {
         speakerSegments[existingIdx] = updatedSeg
         wakeWordSegment = updatedSeg
         log(
-          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]: \(segment.text.prefix(80))"
+          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]"
         )
         segmentsToPersist.append(segment)
       } else if sttSession.useLocalSTT {
@@ -286,7 +286,7 @@ extension AppState {
     captureAttempt?.noteSpeech()
     segmentsToPersist.append(segment)
     log(
-      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]: \(segment.text.prefix(80))"
+      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]"
     )
   }
 
