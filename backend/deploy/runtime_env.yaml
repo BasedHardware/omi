@@ -473,9 +473,6 @@ environments:
             category: config
           BATCH_PIPELINE_UID_ALLOWLIST:
             value: ''
-          HOSTED_TRANSLATION_API_URL:
-            category: service_discovery
-            value: http://nllb.omiapi.com
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware

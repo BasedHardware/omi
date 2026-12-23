@@ -694,11 +694,11 @@ def test_prod_private_env_cannot_reselect_retired_nllb(private_env: dict, messag
     assert "http://nllb" not in str(raised.value)
 
 
-def test_translation_override_allows_luna_in_prod_and_nllb_where_bound():
+def test_translation_override_allows_luna_in_prod_and_no_environment_binds_nllb():
     HELPER.check_translation_endpoint(_load_values(PROD_VALUES), {"TRANSLATION_SERVICE_MODELS": "luna"}, {})
     HELPER.check_translation_endpoint(_load_values(PROD_VALUES), {"TRANSLATION_SERVICE_MODELS": ""}, {})
-    # Dev still binds its NLLB endpoint for experiments.
-    HELPER.check_translation_endpoint(_load_values(DEV_VALUES), {"TRANSLATION_SERVICE_MODELS": "nllb,luna"}, {})
+    with pytest.raises(ValueError, match="no NLLB endpoint"):
+        HELPER.check_translation_endpoint(_load_values(DEV_VALUES), {"TRANSLATION_SERVICE_MODELS": "nllb,luna"}, {})
 
 
 def test_cli_prod_translation_override_naming_nllb_fails_closed(tmp_path: Path):
