@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,17 +40,17 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('covered Watch copy is deleted without upload and native receipt stays', () async {
+  test('a 95% overlap keeps the entire Watch recording in recovery', () async {
     await coverage.record('owner', start.toDouble(), start + .5, serverReachable: true);
     await coverage.record('owner', start + .4, start + .95, serverReachable: true);
     final ledger = await custodyLedger();
     await NativeRecordingIntake(ledger, coverage: coverage, dedupeOff: () async => false).scan();
-    expect(await File('${dir.path}/$name').exists(), isFalse);
+    expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
-    expect(await ledger.getAllWals(), isEmpty);
+    expect((await ledger.getAllWals()).single.holdForUser, isFalse);
     final restored =
         WatchLiveCoverage(() async => dir, now: () => DateTime.fromMillisecondsSinceEpoch((start + 100) * 1000));
-    expect(await restored.covers('owner', start.toDouble(), start + 1), isTrue);
+    expect(await restored.covers('owner', start.toDouble(), start + 1), isFalse);
     expect(await restored.covers('other', start.toDouble(), start + 1), isFalse);
   });
 
@@ -98,6 +99,7 @@ void main() {
       expect(ledger.nativeWalForFileName(name), isNull, reason: 'deferred copies neither upload nor delete');
 
       if (mode == 'serverAudio') {
+        live.custodyDigest = confirmedDigest();
         live.audioEvidence = WalAudioEvidence.serverAudio;
         live.syncedAt = start + 10;
       } else if (mode == 'bind') {
@@ -115,8 +117,8 @@ void main() {
       }
       await intake.scan();
       if (mode == 'serverAudio') {
-        expect(await file.exists(), isFalse);
-        expect(ledger.nativeWalForFileName(name), isNull);
+        expect(await file.exists(), isTrue);
+        expect(ledger.nativeWalForFileName(name)?.holdForUser, isTrue);
       } else {
         expect(await file.exists(), isTrue);
         final admitted = ledger.nativeWalForFileName(name)!;
@@ -172,7 +174,6 @@ void main() {
   }
 
   test('unknown timerStart, negative seconds, and invalidCaptureTime never trigger 60d Watch dedupe', () {
-    const now = start + 100 * 86400;
     final unknownClock = Wal(
       timerStart: 0,
       codec: BleAudioCodec.pcm16,
@@ -203,9 +204,9 @@ void main() {
       device: 'watch-live',
       deviceType: DeviceType.appleWatch,
     );
-    expect(watchWalConfirmedForDedupe(unknownClock, nowSeconds: now), isFalse);
-    expect(watchWalConfirmedForDedupe(negativeSeconds, nowSeconds: now), isFalse);
-    expect(watchWalConfirmedForDedupe(invalidCaptureTime, nowSeconds: now), isFalse);
+    expect(watchWalConfirmedForDedupe(unknownClock), isFalse);
+    expect(watchWalConfirmedForDedupe(negativeSeconds), isFalse);
+    expect(watchWalConfirmedForDedupe(invalidCaptureTime), isFalse);
   });
 
   for (final kind in ['uploaded', 'transcript_only', 'legacy_transcript_only']) {
@@ -244,7 +245,7 @@ void main() {
     });
   }
 
-  test('legacy v2 coverage journal without v3 proof cannot delete a Watch copy', () async {
+  test('legacy v2 coverage journal without audio proof cannot delete a Watch copy', () async {
     await File('${dir.path}/watch_live_coverage.json').writeAsString(jsonEncode({
       'version': 2,
       'durable': {
@@ -263,6 +264,21 @@ void main() {
     await openIntake(ledger).scan();
     expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(ledger.nativeWalForFileName(name)?.status, WalStatus.miss);
+  });
+
+  test('v3 timestamp coverage can defer recovery, never authorize deletion', () async {
+    final ranges = {
+      'owner': [
+        [start, start + 1]
+      ]
+    };
+    await File('${dir.path}/watch_live_coverage.json')
+        .writeAsString(jsonEncode({'version': 3, 'durable': ranges, 'reachable': ranges}));
+    expect(await coverage.covers('owner', start.toDouble(), start + 1, serverReachable: false), isTrue);
+    expect(await coverage.covers('owner', start.toDouble(), start + 1), isFalse);
+    final ledger = await openLedger();
+    await openIntake(ledger).scan();
+    expect(await File('${dir.path}/$name').exists(), isTrue);
   });
 
   test('audited serverAudio receipt confirms Watch coverage and survives Free up space', () async {
@@ -291,17 +307,17 @@ void main() {
 
     await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner');
     expect(live.audioEvidence, WalAudioEvidence.serverAudio);
-    // Even if the user frees up the confirmed live WAL before the Watch copy arrives, v3 proof stays.
+    // Even if the user frees up the confirmed live WAL before the Watch copy arrives, verified proof stays.
     await ledger.deleteAllSyncedWals();
     expect(await ledger.getAllWals(), isEmpty);
 
     await openIntake(ledger).scan();
-    expect(await File('${dir.path}/$name').exists(), isFalse);
+    expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
-    expect(await ledger.getAllWals(), isEmpty);
+    expect((await ledger.getAllWals()).single.holdForUser, isTrue);
   });
 
-  test('covering durable Watch WAL past 60d cutoff drops Watch copy; uncovered 61d copy stays', () async {
+  test('transcript-only Watch WAL past 60d cannot authorize dropping a Watch copy', () async {
     clock = DateTime.fromMillisecondsSinceEpoch((start + 61 * 86400) * 1000);
     coverage = WatchLiveCoverage(() async => dir, now: () => clock);
 
@@ -338,7 +354,7 @@ void main() {
     await coveredLedger.addExternalWal(oldLive, admittedGeneration: coveredLedger.sessionGeneration);
 
     await openIntake(coveredLedger).scan();
-    expect(await File('${dir.path}/$name').exists(), isFalse);
+    expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
   });
 
