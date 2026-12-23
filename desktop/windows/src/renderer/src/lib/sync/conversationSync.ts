@@ -106,7 +106,7 @@ function refusedForSize(c: LocalConversation): boolean {
 async function driveOutbox(
   row: LocalConversation,
   syncState: ConversationSyncState,
-  resetAttempts = false
+  manual: boolean
 ): Promise<SyncOutcome> {
   const owner = auth.currentUser?.uid
   const { signal } = uploads
@@ -132,10 +132,8 @@ async function driveOutbox(
             ? { ...patch, syncError: COMPACTED_PREFIX + patch.syncError }
             : patch
         ),
-      claim: (id) =>
-        resetAttempts
-          ? window.omi.claimConversationForPosting(id, true)
-          : window.omi.claimConversationForPosting(id)
+      // Reset the attempt cap only when the manual retry wins the database claim.
+      claim: (id) => window.omi.claimConversationForPosting(id, manual)
     },
     getPreferences().language
   )
@@ -154,22 +152,22 @@ async function driveOutbox(
   return out
 }
 
-/**
- * Drive one local conversation through the outbox against the real backend.
- * Returns null when it's already being synced by THIS process (inFlight guard).
- *
- * The passed `c` may be a STALE snapshot (e.g. read by a list load that raced an
- * earlier sync of the same row), so we re-read the row's current state from the
- * DB before deciding, and the pending→posting flip is a DB-level compare-and-swap
- * (claimConversationForPosting). Together these ensure exactly one POST even when
- * two drivers (stop's fire-and-forget + the list retry pass) target one row.
- */
-export async function syncLocalConversation(c: LocalConversation): Promise<SyncOutcome | null> {
-  if (inFlight.has(c.id)) return null
-  inFlight.add(c.id)
+export function syncLocalConversation(c: LocalConversation): Promise<SyncOutcome | null> {
+  return driveConversation(c.id, false)
+}
+
+export function resyncConversation(id: string): Promise<SyncOutcome | null> {
+  return driveConversation(id, true)
+}
+
+// Both entry points must own the row before the first IPC read. Otherwise a
+// late manual retry can overwrite an automatic sync that already finished.
+async function driveConversation(id: string, manual: boolean): Promise<SyncOutcome | null> {
+  if (inFlight.has(id)) return null
+  inFlight.add(id)
   try {
-    // Re-read fresh — never act on the caller's possibly-stale syncState/segments.
-    const fresh = (await window.omi.getLocalConversation(c.id)) ?? c
+    const fresh = await window.omi.getLocalConversation(id)
+    if (!fresh || (manual && !fresh.segments?.length)) return null
     let state = fresh.syncState ?? 'local_only'
     if (state === 'posting') {
       // A 'posting' row with no in-process owner is a crash mid-POST (ambiguous):
@@ -180,31 +178,7 @@ export async function syncLocalConversation(c: LocalConversation): Promise<SyncO
       })
       state = 'unconfirmed'
     }
-    return await driveOutbox(fresh, state)
-  } finally {
-    inFlight.delete(c.id)
-  }
-}
-
-/**
- * Manual per-row re-sync for a wedged row (auto-retries exhausted, or the user
- * wants to force it): reset the attempt counter and drive it once more. Returns
- * the outcome, or null if the row can't be re-synced (already syncing / gone /
- * no segments).
- */
-export async function resyncConversation(id: string): Promise<SyncOutcome | null> {
-  if (inFlight.has(id)) return null
-  const row = await window.omi.getLocalConversation(id)
-  if (!row || (row.segments?.length ?? 0) === 0) return null
-  // Reset attempts so the auto-retry cap no longer skips it; keep the current
-  // state (failed/unconfirmed) so the outbox still runs the dedupe path.
-  await window.omi.updateLocalConversationSync(id, {
-    syncState: row.syncState === 'done' ? 'done' : (row.syncState ?? 'pending')
-  })
-  inFlight.add(id)
-  try {
-    const state = row.syncState === 'posting' ? 'unconfirmed' : (row.syncState ?? 'pending')
-    return await driveOutbox(row, state, true)
+    return await driveOutbox(fresh, state, manual)
   } finally {
     inFlight.delete(id)
   }
