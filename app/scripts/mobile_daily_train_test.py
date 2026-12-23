@@ -2457,7 +2457,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         _RELEASE_HEALTH_GREEN.stop()
         self.addCleanup(_RELEASE_HEALTH_GREEN.start)
-        with patch.dict(os.environ, {}, clear=True), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
+        rows = [{"build_version": "1", "total_installs": 100, "crashed_installs": 0}]
+        with patch.dict(os.environ, {"CRASHLYTICS_BQ_PROJECT": "test"}, clear=True), patch.object(
+            train.release_health, "_query_crashlytics", return_value=rows
+        ), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
             for hour in (6, 11):
                 action, _ = train.ios_phased_release_action("live", now=datetime(2026, 1, 1, hour, tzinfo=timezone.utc))
                 self.assertEqual(action, "hold")
