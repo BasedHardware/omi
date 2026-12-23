@@ -26,8 +26,10 @@ from testing.sync_cloud_tasks_stack.app import app as api
 
 from database import conversations as conversations_db
 from database import recording_sessions
+from database import sync_ledger
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
+from utils.observability import batch_rollout
 from utils.rollout import runtime_percent
 
 if os.getenv('OMI_PHONE_STACK_GO_DIR'):
@@ -108,6 +110,20 @@ def _owner_row(uid: str) -> Any:
     return owners.document(privacy_owner_key(uid))
 
 
+def _update_rows(kind: str, uid: str, fields: dict, drop: list[str]) -> int:
+    client = get_firestore_client()
+    if kind == 'jobs':
+        rows = client.collection(os.environ['BATCH_PIPELINE_NAMESPACE'] + '_jobs').where('uid', '==', uid)
+    else:
+        rows = sync_ledger.sync_content_ledger_ref(client, uid, 'x').parent
+    found = list(rows.stream())
+    for snapshot in found:
+        snapshot.reference.set(
+            {**{key: value for key, value in snapshot.to_dict().items() if key not in drop}, **fields}
+        )
+    return len(found)
+
+
 def _control(op: str, args: dict) -> Any:
     client = get_firestore_client()
     if op == 'user':
@@ -126,6 +142,17 @@ def _control(op: str, args: dict) -> Any:
     if op == 'owner':
         row = _owner_row(args['uid']).get().to_dict() or {}
         return {key: row.get(key) for key in ('batch_engine', 'batch_engine_epoch')}
+    if op == 'intake_counts':
+        # Which engine took each upload since the start, and why Python kept it.
+        samples = [sample for metric in batch_rollout.INTAKE.collect() for sample in metric.samples]
+        return {
+            ' '.join(sample.labels[key] for key in ('engine', 'outcome', 'reason') if sample.labels[key]): sample.value
+            for sample in samples
+            if sample.name.endswith('_total') and sample.value
+        }
+    if op in ('jobs', 'content'):
+        # Changes every job row, or every content receipt, of one owner.
+        return _update_rows(op, args['uid'], _decode(args['fields']), args.get('drop', []))
     if op == 'doc_update':
         client.document(args['path']).set(_decode(args['fields']), merge=True)
         return None

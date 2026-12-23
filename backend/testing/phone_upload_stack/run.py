@@ -12,6 +12,8 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
+import yaml
+
 from testing.sync_cloud_tasks_stack.batch import BatchStack
 from testing.sync_cloud_tasks_stack.run import PROJECT, PYTHON, ROOT, _wait_for_port, _wait_until
 
@@ -31,11 +33,24 @@ def build_clock(state_dir: Path) -> dict[str, str]:
     return {'OMI_CLOCK_OFFSET_FILE': str(offset), variable: str(library)}
 
 
+def production_settings() -> dict[str, str]:
+    """The upload switches production's sync service runs with. No secret or service address is read."""
+    config = yaml.safe_load((ROOT / 'backend/deploy/runtime_env.yaml').read_text())
+    entries = config['environments']['prod']['cloud_run']['services']['backend-sync']['env']
+    prefixes = ('GO_BATCH_', 'SYNC_', 'BATCH_PIPELINE_', 'RECORD_')
+    return {
+        name: str(entry['value'])
+        for name, entry in entries.items()
+        if name.startswith(prefixes) and entry.get('category') == 'rollout' and entry.get('value') is not None
+    }
+
+
 class PhoneStack(BatchStack):
     """Redis and the API on the shared clock.
 
     ``pipeline`` adds the serving and batch worker processes. ``go`` adds the real Go session
-    service, then puts the API in the production stage, the only one that routes owners to it.
+    service, gives the API production's upload switches and puts it in the production stage, the only
+    one that routes owners to Go.
     """
 
     def __init__(self, state_dir: Path, *, pipeline: bool, go: bool):
@@ -59,6 +74,10 @@ class PhoneStack(BatchStack):
                 }
             )
         return settings
+
+    def _role_env(self, role: str) -> dict[str, str]:
+        settings = super()._role_env(role)
+        return {**settings, **production_settings()} if self.go and role == 'admission' else settings
 
     def _start_go(self) -> None:
         """Serve the session routes from the Go test binary: real handler, real Postgres, no object store."""

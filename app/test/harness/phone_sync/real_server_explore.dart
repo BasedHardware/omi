@@ -90,6 +90,7 @@ final polls = <String, Map<String, Object?>>{
 void main() {
   final server = RealServer.fromEnvironment();
   final only = Platform.environment['PHONE_EXPLORE'] ?? '';
+  final withGo = Platform.environment['OMI_PHONE_STACK_GO'] == '1';
   final rows = <String>[];
   late Directory dir;
   late Phone phone;
@@ -105,6 +106,10 @@ void main() {
       (call) async => call.method == 'getApplicationDocumentsDirectory' ? dir.path : null,
     );
     phone = Phone(server!, dir, 'phone-explore-${owner++}');
+    // With --go every case starts as production runs: Go intake open, every owner in its percent.
+    if (withGo) {
+      await server.control('go_intake', {'open': true, 'percent': 100});
+    }
     await phone.install();
   });
 
@@ -254,10 +259,17 @@ void main() {
   }
 
   void life(String name, Future<void> Function() body) => probe('life $name', body);
-  Future<void> pin(String engine, int epoch) => server!.control('owner_pin', {
-        'uid': phone.uid,
-        'fields': {'batch_engine': engine, 'batch_engine_epoch': epoch}
-      });
+  Future<void> pin(String engine, int epoch) async {
+    // A pinned owner waits only while intake is paused.
+    if (withGo) {
+      await server!.control('go_intake', {'open': false, 'percent': 100});
+    }
+    await server!.control('owner_pin', {
+      'uid': phone.uid,
+      'fields': {'batch_engine': engine, 'batch_engine_epoch': epoch}
+    });
+  }
+
   Future<void> account(Map<String, Object?> fields) =>
       server!.control('doc_update', {'path': 'users/${phone.uid}', 'fields': fields});
 
@@ -565,6 +577,62 @@ void main() {
     await settle('job rows gone, content receipt left ($after)', [wal]);
     print('ROW   polls ${await phone.pass()}');
   });
+  for (final earlier in ['job failed for good', 'old engine left it unfinished']) {
+    life('sent again, $earlier', () async {
+      // Start on Python: this is audio from before the owner moved to Go.
+      if (withGo) {
+        await server!.control('go_intake', {'open': false, 'percent': 0});
+      }
+      final wal = await phone.record();
+      await phone.pass();
+      final changed = earlier == 'job failed for good'
+          ? await server!.control('jobs', {
+              'uid': phone.uid,
+              'fields': {'state': 'quarantined'}
+            })
+          : await server!.control('content', {
+              'uid': phone.uid,
+              'fields': {'status': 'retryable'},
+              'drop': ['dispatch_protocol', 'engine']
+            });
+      if (earlier != 'job failed for good') {
+        phone.row(wal)
+          ..status = WalStatus.miss
+          ..jobId = null;
+      }
+      if (withGo) {
+        await server.control('go_intake', {'open': true, 'percent': 100});
+      }
+      final log = <String>[];
+      for (var day = 0; day < 30; day++) {
+        await phone.boot();
+        final seen = await phone.pass();
+        if (day < 3 || day == 29) log.add('day $day ${seen.join(', ')} -> ${describe(wal)}');
+        server.advance(const Duration(hours: 24, minutes: 7));
+      }
+      print('ROW   $changed rows changed; ${log.join('; ')}');
+      await settle('sent again after $earlier', [wal], days: 5);
+    });
+  }
+  life('job rows stay gone', () async {
+    final wal = await phone.record();
+    await phone.pass();
+    final path = '${withGo ? 'batch_pipeline_prod' : 'batch_pipeline_dev'}_jobs';
+    if (!withGo) {
+      for (final table in [path, 'batch_pipeline_dev_intakes']) {
+        for (final id in await server!.control('docs', {'path': table}) as List) {
+          await server.control('doc_delete', {'path': '$table/$id'});
+        }
+      }
+    }
+    var sent = 0;
+    for (var day = 0; day < 30; day++) {
+      await phone.boot();
+      sent += (await phone.pass()).where((s) => s.isUpload).length;
+      server!.advance(const Duration(hours: 24, minutes: 7));
+    }
+    report('job rows gone for 30 days ($sent uploads)', null, [wal], const []);
+  });
   life('signed out while the server has it', () async {
     final uid = phone.uid;
     final wal = await phone.record();
@@ -660,14 +728,13 @@ void main() {
   });
 
   // ---- With --go: the real Go session service behind the API.
-  final withGo = Platform.environment['OMI_PHONE_STACK_GO'] == '1';
   Future<void> intake(bool open, num percent) => server!.control('go_intake', {'open': open, 'percent': percent});
   void go(String name, Future<void> Function() body) {
     if (withGo) probe('go $name', body);
   }
 
-  Future<String> custody(Wal wal) async =>
-      '${await server!.control('owner', {'uid': phone.uid})} job=${phone.row(wal).jobId?.substring(0, 6)}';
+  Future<String> custody(Wal wal) async => '${await server!.control('owner', {'uid': phone.uid})}'
+      ' job=${phone.row(wal).jobId?.substring(0, 6)} intake=${await server.control('intake_counts')}';
 
   go('first upload enrolls the owner', () async {
     await intake(true, 100);
