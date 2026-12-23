@@ -12,6 +12,7 @@ from typing import Any, Callable
 from config.pusher_record import abandon_record_drain_cap
 from utils.executors import start_background_task
 from utils.other.audio_outbox import AudioProjection
+from utils.other.single_pcm_copy import StoredPcmChunk
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +152,7 @@ class ProjectionQueueWaitTimeout(TimeoutError):
     """Capacity expired; the committed slot still belongs to the drain worker."""
 
 
-class RecordProjectionQueue(asyncio.Queue[AudioProjection]):
+class RecordProjectionQueue(asyncio.Queue[AudioProjection | StoredPcmChunk]):
     """Track queued work per conversation without inspecting Queue internals."""
 
     def __init__(self, maxsize: int):
@@ -159,11 +160,11 @@ class RecordProjectionQueue(asyncio.Queue[AudioProjection]):
         self.conversations: Counter[str] = Counter()
         # One producer, one committed reference. It never holds a PCM copy and
         # remains part of drain proof if its capacity waiter times out/cancels.
-        self.pending_projection: AudioProjection | None = None
+        self.pending_projection: AudioProjection | StoredPcmChunk | None = None
         self._pending_delivered = asyncio.Event()
         self.capacity_wait_active = False
 
-    def stage_committed(self, item: AudioProjection) -> None:
+    def stage_committed(self, item: AudioProjection | StoredPcmChunk) -> None:
         if self.pending_projection is not None:
             raise RuntimeError('committed projection slot already occupied')
         self.pending_projection = item
@@ -188,12 +189,12 @@ class RecordProjectionQueue(asyncio.Queue[AudioProjection]):
         finally:
             self.capacity_wait_active = False
 
-    def put_nowait(self, item: AudioProjection) -> None:
+    def put_nowait(self, item: AudioProjection | StoredPcmChunk) -> None:
         super().put_nowait(item)
         if item.conversation_id is not None:
             self.conversations[item.conversation_id] += 1
 
-    def get_nowait(self) -> AudioProjection:
+    def get_nowait(self) -> AudioProjection | StoredPcmChunk:
         item = super().get_nowait()
         cid = item.conversation_id
         if cid is not None:

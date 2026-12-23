@@ -464,3 +464,58 @@ pusher through a lead-approved train. This restores known lossy legacy caps;
 retain all existing outbox objects and source WALs, record the incident ruling
 and restore custody as soon as storage is healthy. Re-enable by removing that
 override or setting it to `true`.
+
+## One stored PCM copy
+
+Background: [change note](../listen_pusher_pipeline/changes/2026-12-23-single-pcm-copy.md).
+
+An admitted Listen session connects with `original_confirmations=1`. After an
+original and its manifest commit, Listen sends the wall spans of its decoded
+frames in the payload of an ordinary heartbeat (opcode 100):
+`{"conversation_id": "...", "original_spans": [[start, end], ...]}`, at most 256
+spans. Pushers without the feature ignore the parameter and the payload. A
+pusher that does not receive the parameter never waits, so either side can be
+older.
+
+An admitted pusher ends a window before the run that would pass 60 s, then holds
+it until the confirmed spans contain every frame (2 ms tolerance). It writes a
+confirmed window once, from memory, to `chunks/{uid}/{conversation_id}/` with
+`if_generation_match=0` and a CRC32C check, always in the private bucket. That
+commit, never the confirmation, releases the window. It writes no `raw-live`
+pack, no `audio-outbox` manifest, and reads nothing back. The object name,
+metadata and encryption match the projection's, so readers see no new shape.
+
+Pusher uses the pack, manifest and projection exactly as before when:
+
+- no confirmation arrives within 75 s, or 10 s after a conversation switch;
+- the socket closes, or a process or recording-close request (opcode 104)
+  arrives first: every held window commits before the reply or dispatch;
+- held audio passes half of the socket's 20 MiB budget;
+- the chunk write fails or has an unknown outcome, the name holds other bytes, or
+  the conversation is deleted or merged away;
+- the session has no conversation id, several channels, estimated clocks, framed
+  windows, or a producer that asked for custody ACKs (the ACK carries a receipt).
+
+A held window keeps its recording open, its producer token and its byte charge.
+The write passes the same account fence and conversation tombstone checks as a
+pack, including the check after the write that erases only the new generation.
+
+### Operate and roll back
+
+`AUDIO_CUSTODY_SINGLE_PCM_PERCENT` defaults to 0. Set the same value on
+backend-listen and pusher. It removes the pack, manifest and read-back for windows
+whose original Listen has confirmed.
+Set 0 on both to restore the previous writer; open sockets keep their admission
+until they close, and stored chunks need no migration. Check:
+
+```promql
+sum by (outcome) (increase(omi_pusher_single_pcm_windows_total{job="prod-omi-pusher"}[1h]))
+```
+
+`single_copy` is the new path. `unconfirmed_timeout`, `unconfirmed_capacity` and
+`write_failed` used the previous path and also count in
+`omi_fallback_total{component="pusher",from_mode="single_pcm_copy"}`.
+`unconfirmed_boundary` (a close or disconnect came first) and `owner_gone` are
+ordinary. If timeouts are common, Listen is not confirming; if `write_failed` is
+above zero, read the `event=single_pcm_copy` log line for the exception class.
+Pusher holds a finished window in memory while it waits, so also watch pusher memory.
