@@ -43,5 +43,6 @@ func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDeta
 	}
 	kind, refusal, detail := wire.recordDetails(enabled, wire.Chunks)
 	details.Kind = kind
+	details.PartialContent = wire.Chunks[0].Meta.PartialContent
 	return details, refusal, detail
 }

@@ -110,6 +110,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version":               1,
+			"partial_record":        s.nativeRecord,
 			"native_record":         s.nativeRecord,
 			"declared_server_batch": s.nativeRecord,
 		})

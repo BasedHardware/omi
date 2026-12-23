@@ -88,6 +88,8 @@ class Upload:
             _warn(0, 'chunk_limit')
             raise ValueError('capture bundle exceeds the session chunk limit')
         key = chunk_key(self._owner, audio, capture_at)
+        if metadata.get('partial_content'):
+            key = hashlib.sha256(f"partial:{metadata['partial_content']}:{key}".encode()).hexdigest()
         prefix = b'{"wav":"'
         suffix = b'",' + _json_bytes({'capture_at': capture_at, 'route': route, 'meta': metadata})[1:]
         wav = base64.b64encode(audio)
@@ -101,6 +103,9 @@ class Upload:
 
     def close(self):
         self._file.close()
+
+    def ordered_keys(self):
+        return [key for key, _ in self._chunks]
 
     def keys(self):
         return sorted({key for key, _ in self._chunks})
@@ -139,7 +144,8 @@ class Upload:
             # Native Record funding comes from the validated claim, not sync request keys.
             byok = record.get('byok') is True
             wire['kind'] = 'native_record'
-            wire['record_ranges'] = record['ranges']
+            if 'ranges' in record:
+                wire['record_ranges'] = record['ranges']
             if record.get('finish') is not None:
                 wire['finish'] = record['finish']
         envelope = _json_bytes(wire)
@@ -344,7 +350,7 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
-def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
+def native_record_ready(uid: str, *, declared_server_batch=False, partial=False) -> bool:
     """Only a serving Record handler can justify a new owner handoff."""
     try:
         reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
@@ -356,6 +362,7 @@ def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
         and reply['version'] == 1
         and reply.get('native_record') is True
         and (not declared_server_batch or reply.get('declared_server_batch') is True)
+        and (not partial or reply.get('partial_record') is True)
     )
 
 
