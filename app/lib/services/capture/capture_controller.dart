@@ -86,6 +86,7 @@ import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
+import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/services/capture/live_finalize_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
@@ -215,6 +216,7 @@ class CaptureController extends ChangeNotifier
   static bool nativeParkForTesting = false;
   bool _mobileBatchOwnsSocketAudio = false;
   HomeRowTelemetry? homeRowTelemetry;
+  LeadAgentVoiceCapture? leadAgentVoice;
 
   HomeCaptureKey? get _homeCaptureKey {
     final id = activeRecordingId;
@@ -1312,7 +1314,7 @@ class CaptureController extends ChangeNotifier
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
   bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
-  Timer? _voiceCommandTimeoutTimer; // 15s auto-end timer for voice questions
+  Timer? _voiceCommandTimeoutTimer; // Auto-end timer for voice questions
   static const Duration _voiceCommandAutoSubmitGrace = Duration(seconds: 2);
 
   @override
@@ -2641,6 +2643,7 @@ class CaptureController extends ChangeNotifier
         final routedPayload = blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot;
         if (_voiceCommandSession != null && voiceCommandSupported && collectCommandAudio) {
           _commandBytes.add(routedPayload);
+          _endVoiceCommandAfterSilence(deviceId, codec, routedPayload);
         }
 
         if (snapshot.length > BleDeviceSource.headerSize && snapshot[2] == 0) {

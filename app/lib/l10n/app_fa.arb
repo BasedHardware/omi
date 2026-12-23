@@ -12719,5 +12719,16 @@
     "shopifyClaimFailed": "دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.",
     "shopifyClaimSuccess": "Omi Pro تا {date} فعال است.",
     "playRestoreOtherSignInTitle": "Omi Pro شما را پیدا کردیم",
-    "playRestoreUnavailableTitle": "بازیابی کامل نشد"
+    "playRestoreUnavailableTitle": "بازیابی کامل نشد",
+    "leadAgentTitle": "Lead Agent",
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "leadAgentStatusListening": "Lead · Listening",
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "leadAgentSentTo": "Sent to {name}",
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "leadAgentSentQueued": "Sent to {name} · Queued"
 }

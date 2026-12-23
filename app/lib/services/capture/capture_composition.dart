@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:ffi' as ffi;
 import 'package:path_provider/path_provider.dart';
 import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
@@ -205,6 +207,7 @@ CaptureProvider composeProductionCaptureProvider({
     omiCallState: PhoneCallProvider.callStateListenable,
   );
   unawaited(_installMobileStandardBatch(provider));
+  provider.leadAgentVoice = LeadAgentVoiceCapture(leadAgentActive: () => LeadAgentState.instance.isActive);
   final livePreview = composeLivePreview();
   if (livePreview != null) provider.installLivePreview(livePreview);
   final liveWords = livePreview == null ? null : _composeLiveWords(provider, livePreview);

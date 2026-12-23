@@ -72,7 +72,7 @@ void main() {
     var failureHaptics = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
         yield ServerMessageChunk(
           'voice-message-id',
           'No speech was detected.',
@@ -100,7 +100,7 @@ void main() {
   test('pendant reply cannot append to an explicitly selected past thread', () async {
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
         yield ServerMessageChunk('voice', 'Pendant answer', MessageChunkType.data);
       },
     );
@@ -124,7 +124,7 @@ void main() {
     appProvider.setSelectedChatAppId('mentor');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -147,7 +147,7 @@ void main() {
     appProvider.setSelectedChatAppId('no_selected');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -164,13 +164,45 @@ void main() {
     );
   });
 
+  test('a question sent to the Lead Agent leaves the question alone and succeeds', () async {
+    String? sentSource;
+    var firstChunks = 0;
+    final provider = MessageProvider(
+      voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
+        sentSource = source;
+        yield ServerMessageChunk('question', '', MessageChunkType.message,
+            message: _voiceRow('question', MessageSender.human, 'Book the flight')..routedToAgentName = 'OpenClaw');
+        yield ServerMessageChunk('question', 'OpenClaw', MessageChunkType.routedToAgent);
+      },
+    );
+    addTearDown(provider.dispose);
+
+    final result = await provider.sendVoiceMessageStreamToServer(
+      [
+        <int>[1]
+      ],
+      codec: BleAudioCodec.opus,
+      source: 'pendant',
+      onFirstChunkRecived: () => firstChunks++,
+    );
+
+    expect(sentSource, 'pendant');
+    expect(result.routedToAgent, isTrue);
+    expect(result.failure, isNull);
+    expect(result.question, 'Book the flight');
+    expect(firstChunks, 1, reason: 'one confirmation buzz');
+    expect(provider.messages.map((m) => m.text), ['Book the flight'], reason: 'no empty or failed Omi reply');
+    expect(provider.showTypingIndicator, isFalse);
+  });
+
   test('voice reply timeout clears the re-entry guard for the next question', () async {
     var streamCalls = 0;
     final stalled = StreamController<ServerMessageChunk>();
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 10),
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) {
+      voiceReplyStreamer: (_, {language, source, abort}) {
         streamCalls++;
         if (streamCalls == 1) return stalled.stream;
         return Stream.value(ServerMessageChunk('reply', 'Done.', MessageChunkType.data));

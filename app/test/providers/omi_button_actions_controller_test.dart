@@ -100,6 +100,7 @@ class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   }) async {
     sendCount++;
     firstChunk = onFirstChunkRecived;

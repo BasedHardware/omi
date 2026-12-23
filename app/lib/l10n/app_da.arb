@@ -5287,5 +5287,16 @@
     "shopifyClaimFailed": "Kunne ikke indløse Omi Pro. Prøv venligst igen.",
     "shopifyClaimSuccess": "Omi Pro er aktivt indtil {date}.",
     "playRestoreOtherSignInTitle": "Vi fandt dit Omi Pro",
-    "playRestoreUnavailableTitle": "Gendannelsen blev ikke fuldført"
+    "playRestoreUnavailableTitle": "Gendannelsen blev ikke fuldført",
+    "leadAgentTitle": "Lead Agent",
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "leadAgentStatusListening": "Lead · Listening",
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "leadAgentSentTo": "Sent to {name}",
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "leadAgentSentQueued": "Sent to {name} · Queued"
 }

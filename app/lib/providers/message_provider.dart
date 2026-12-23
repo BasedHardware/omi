@@ -57,7 +57,7 @@ typedef ChatReplyStreamer = Stream<ServerMessageChunk> Function(
   String? chatSessionId,
 });
 typedef VoiceReplyStreamer = Stream<ServerMessageChunk> Function(List<File> files,
-    {String? language, Future<void>? abort});
+    {String? language, String? source, Future<void>? abort});
 typedef VoiceAudioFileSaver = Future<File> Function(List<List<int>> bytes, int startTime, int frameSize);
 
 class _ChatTelemetryAttempt {
@@ -675,9 +675,9 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   // question pending forever. The deadline aborts the HTTP request and settles at
   // once: it never waits for upstream cleanup, which can be stalled on body I/O,
   // and nothing the request produces afterwards is read.
-  Stream<ServerMessageChunk> _voiceReplyWithDeadline(File file) async* {
+  Stream<ServerMessageChunk> _voiceReplyWithDeadline(File file, String? source) async* {
     final abort = Completer<void>();
-    final iterator = StreamIterator(_voiceReplyStreamer([file], abort: abort.future));
+    final iterator = StreamIterator(_voiceReplyStreamer([file], source: source, abort: abort.future));
     final deadline = Completer<bool>();
     final timer = Timer(_voiceReplyTimeout, () {
       if (!abort.isCompleted) abort.complete();
@@ -700,6 +700,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     Future<void> Function()? onNoSpeech,
     BleAudioCodec? codec,
     bool playResponseAudio = false,
+    String? source,
   }) async {
     if (chatAtCap != null) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.chatQuota);
@@ -796,13 +797,14 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
             .timeout(_voiceReplyTimeout);
       }
       bool firstChunkRecieved = false;
-      await for (var chunk in _voiceReplyWithDeadline(file)) {
+      await for (var chunk in _voiceReplyWithDeadline(file, source)) {
         if (!firstChunkRecieved &&
             [
               MessageChunkType.message,
               MessageChunkType.data,
               MessageChunkType.done,
               MessageChunkType.think,
+              MessageChunkType.routedToAgent,
             ].contains(chunk.type)) {
           firstChunkRecieved = true;
           if (onFirstChunkRecived != null) {
@@ -856,6 +858,17 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
           return message.text.trim().isEmpty
               ? const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable)
               : VoiceQuestionResult.answered(message.text, question: question);
+        }
+
+        if (chunk.type == MessageChunkType.routedToAgent) {
+          // The agent replies in its own chat: take back the row held for Omi's answer.
+          voiceMessages.remove(message);
+          stopPlayback(VoiceReplyPlaybackInterruptSource.none);
+          // Complete it here: no answer will ever be laid out to do so.
+          chatAttemptCompleted = true;
+          chatAttempt.complete(ProductOutcome.success);
+          notifyListeners();
+          return VoiceQuestionResult.routed(question: question);
         }
 
         if (chunk.type == MessageChunkType.message) {

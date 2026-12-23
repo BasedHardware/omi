@@ -250,6 +250,24 @@ ServerMessageChunk? parseVoiceMessageStreamChunk(String line, String messageId) 
     }
   }
 
+  if (line.startsWith('routed: ')) {
+    // The frame itself says the agent has the question; its details are only for display.
+    Object? details;
+    try {
+      details = jsonDecode(decodeBase64(line.substring('routed: '.length)));
+    } catch (e) {
+      Logger.debug('Lead Agent frame without readable details: ${e.runtimeType}');
+    }
+    final fields = details is Map ? details : const {};
+    final routedId = fields['message_id'];
+    final agentName = fields['agent_name'];
+    return ServerMessageChunk(
+      routedId is String ? routedId : messageId,
+      agentName is String ? agentName : '',
+      MessageChunkType.routedToAgent,
+    );
+  }
+
   return parseMessageChunk(line, messageId);
 }
 
@@ -336,13 +354,16 @@ Future<ServerMessage> getInitialAppMessage(String? appId) {
 }
 
 Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
-    {String? language, ApiStreamingSeams? seams, Future<void>? abort}) async* {
+    {String? language, String? source, ApiStreamingSeams? seams, Future<void>? abort}) async* {
   var messageId = "1000"; // Default new message
 
   await for (var line in makeMultipartStreamingApiCall(
     url: '${Env.apiBaseUrl}v2/voice-messages',
     files: files,
-    fields: language != null ? {'language': language} : {},
+    fields: {
+      if (language != null) 'language': language,
+      if (source != null) 'source': source,
+    },
     seams: seams,
     abort: abort,
   )) {
@@ -350,7 +371,7 @@ Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     var messageChunk = parseVoiceMessageStreamChunk(line, messageId);
     if (messageChunk != null) {
       yield messageChunk;
-      if (messageChunk.type == MessageChunkType.error) return;
+      if (messageChunk.type == MessageChunkType.error || messageChunk.type == MessageChunkType.routedToAgent) return;
     } else {
       yield ServerMessageChunk.failedMessage();
       return;

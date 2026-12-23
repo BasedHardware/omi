@@ -265,6 +265,14 @@ class ServerMessage {
   Map<String, dynamic>? rawChartData;
   List<Map<String, dynamic>> contentBlocks;
 
+  /// The Lead Agent a pendant voice question was sent to instead of Omi, and whether it has it yet.
+  String? routedToAgentKeyId;
+  String? routedToAgentName;
+
+  /// `pending` until the agent receives the question, then `delivered`.
+  String? deliveryStatus;
+  DateTime? deliveredAt;
+
   /// Receipt for a successful memory write in this streamed reply.
   String? memoryAction;
 
@@ -314,7 +322,7 @@ class ServerMessage {
       fromIntegration: fromIntegration,
       contentBlocks: _decodeContentBlocks(json['content_blocks'], generated.metadata),
       evidenceEnvelope: _decodeEvidenceEnvelope(json, generated.metadata),
-    );
+    ).._readAgentRouting(json);
   }
 
   static ServerMessage fromResponseJson(Map<String, dynamic> json) {
@@ -328,7 +336,16 @@ class ServerMessage {
       fromIntegration: fromIntegration,
       contentBlocks: _decodeContentBlocks(json['content_blocks'], generated.metadata),
       evidenceEnvelope: _decodeEvidenceEnvelope(json, generated.metadata),
-    );
+    ).._readAgentRouting(json);
+  }
+
+  /// Status chrome: a missing or malformed value reads as absent and never costs the message.
+  void _readAgentRouting(Map<String, dynamic> json) {
+    String? text(String key) => json[key] is String && (json[key] as String).isNotEmpty ? json[key] as String : null;
+    routedToAgentKeyId = text('routed_to_agent_key_id');
+    routedToAgentName = text('routed_to_agent_name');
+    deliveryStatus = text('delivery_status');
+    deliveredAt = DateTime.tryParse(text('delivered_at') ?? '');
   }
 
   factory ServerMessage.fromGenerated(
@@ -419,6 +436,10 @@ class ServerMessage {
       'chart_data': chartJson,
       'content_blocks': contentBlocks,
       if (evidenceEnvelope != null) 'evidence': evidenceEnvelope!.toJson(),
+      if (routedToAgentKeyId != null) 'routed_to_agent_key_id': routedToAgentKeyId,
+      if (routedToAgentName != null) 'routed_to_agent_name': routedToAgentName,
+      if (deliveryStatus != null) 'delivery_status': deliveryStatus,
+      if (deliveredAt != null) 'delivered_at': deliveredAt!.toUtc().toIso8601String(),
     };
   }
 
@@ -675,7 +696,11 @@ enum MessageChunkType {
 
   /// The server is asking this client to run a tool that only exists on the
   /// device. The turn stays open while the user answers.
-  tool('tool');
+  tool('tool'),
+
+  /// The question went to the Lead Agent, which replies in its own chat. Ends the stream; the
+  /// chunk's text is the agent's name.
+  routedToAgent('routed');
 
   final String value;
 

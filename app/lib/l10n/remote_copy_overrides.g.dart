@@ -1990,6 +1990,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'later',
     'latest',
     'latestVersion',
+    'leadAgentCopySetupPrompt',
+    'leadAgentStatusListening',
+    'leadAgentStatusQueuing',
+    'leadAgentStatusVoiceReady',
+    'leadAgentStatusWebhook',
+    'leadAgentTitle',
     'learnMore',
     'learnMoreAtOmiTraining',
     'learnMoreLink',
@@ -4743,6 +4749,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'largeTimeGapDetected': ['gap'],
     'largeTimeGapsDetected': ['gaps'],
     'lastNEvents': ['count'],
+    'leadAgentDescription': ['name'],
+    'leadAgentNeedsSetup': ['name'],
+    'leadAgentSentDelivered': ['name'],
+    'leadAgentSentQueued': ['name'],
+    'leadAgentSentTo': ['name'],
     'leaveFlowStepOf': ['current', 'total'],
     'linkedToEvent': ['title'],
     'listeningWithDuration': ['duration'],
@@ -13410,6 +13421,49 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get latestVersion => RemoteCopy.active?.text('latestVersion', localeName) ?? super.latestVersion;
+
+  @override
+  String get leadAgentCopySetupPrompt =>
+      RemoteCopy.active?.text('leadAgentCopySetupPrompt', localeName) ?? super.leadAgentCopySetupPrompt;
+
+  @override
+  String leadAgentDescription(String name) =>
+      RemoteCopy.active?.format('leadAgentDescription', localeName, [name]) ?? super.leadAgentDescription(name);
+
+  @override
+  String leadAgentNeedsSetup(String name) =>
+      RemoteCopy.active?.format('leadAgentNeedsSetup', localeName, [name]) ?? super.leadAgentNeedsSetup(name);
+
+  @override
+  String leadAgentSentDelivered(String name) =>
+      RemoteCopy.active?.format('leadAgentSentDelivered', localeName, [name]) ?? super.leadAgentSentDelivered(name);
+
+  @override
+  String leadAgentSentQueued(String name) =>
+      RemoteCopy.active?.format('leadAgentSentQueued', localeName, [name]) ?? super.leadAgentSentQueued(name);
+
+  @override
+  String leadAgentSentTo(String name) =>
+      RemoteCopy.active?.format('leadAgentSentTo', localeName, [name]) ?? super.leadAgentSentTo(name);
+
+  @override
+  String get leadAgentStatusListening =>
+      RemoteCopy.active?.text('leadAgentStatusListening', localeName) ?? super.leadAgentStatusListening;
+
+  @override
+  String get leadAgentStatusQueuing =>
+      RemoteCopy.active?.text('leadAgentStatusQueuing', localeName) ?? super.leadAgentStatusQueuing;
+
+  @override
+  String get leadAgentStatusVoiceReady =>
+      RemoteCopy.active?.text('leadAgentStatusVoiceReady', localeName) ?? super.leadAgentStatusVoiceReady;
+
+  @override
+  String get leadAgentStatusWebhook =>
+      RemoteCopy.active?.text('leadAgentStatusWebhook', localeName) ?? super.leadAgentStatusWebhook;
+
+  @override
+  String get leadAgentTitle => RemoteCopy.active?.text('leadAgentTitle', localeName) ?? super.leadAgentTitle;
 
   @override
   String get learnMore => RemoteCopy.active?.text('learnMore', localeName) ?? super.learnMore;

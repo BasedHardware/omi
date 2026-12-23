@@ -5245,5 +5245,16 @@
     "shopifyClaimFailed": "Nepodařilo se uplatnit Omi Pro. Zkuste to prosím znovu.",
     "shopifyClaimSuccess": "Omi Pro je aktivní do {date}.",
     "playRestoreOtherSignInTitle": "Našli jsme vaše Omi Pro",
-    "playRestoreUnavailableTitle": "Obnovení nebylo dokončeno"
+    "playRestoreUnavailableTitle": "Obnovení nebylo dokončeno",
+    "leadAgentTitle": "Lead Agent",
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "leadAgentStatusListening": "Lead · Listening",
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "leadAgentSentTo": "Sent to {name}",
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "leadAgentSentQueued": "Sent to {name} · Queued"
 }

@@ -12719,5 +12719,16 @@
     "shopifyClaimFailed": "Не успеавме да го активираме Omi Pro. Обидете се повторно.",
     "shopifyClaimSuccess": "Omi Pro е активен до {date}.",
     "playRestoreOtherSignInTitle": "Го пронајдовме вашиот Omi Pro",
-    "playRestoreUnavailableTitle": "Враќањето не заврши"
+    "playRestoreUnavailableTitle": "Враќањето не заврши",
+    "leadAgentTitle": "Lead Agent",
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "leadAgentStatusListening": "Lead · Listening",
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "leadAgentSentTo": "Sent to {name}",
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "leadAgentSentQueued": "Sent to {name} · Queued"
 }

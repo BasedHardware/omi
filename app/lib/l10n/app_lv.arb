@@ -5245,5 +5245,16 @@
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
     "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
     "playRestoreOtherSignInTitle": "Mēs atradām jūsu Omi Pro",
-    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta"
+    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta",
+    "leadAgentTitle": "Lead Agent",
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "leadAgentStatusListening": "Lead · Listening",
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "leadAgentSentTo": "Sent to {name}",
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "leadAgentSentQueued": "Sent to {name} · Queued"
 }

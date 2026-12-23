@@ -5245,5 +5245,16 @@
     "shopifyClaimFailed": "无法领取 Omi Pro。请重试。",
     "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。",
     "playRestoreOtherSignInTitle": "我们找到了您的 Omi Pro",
-    "playRestoreUnavailableTitle": "恢复未完成"
+    "playRestoreUnavailableTitle": "恢复未完成",
+    "leadAgentTitle": "Lead Agent",
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "leadAgentStatusListening": "Lead · Listening",
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "leadAgentSentTo": "Sent to {name}",
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "leadAgentSentQueued": "Sent to {name} · Queued"
 }
