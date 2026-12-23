@@ -27,6 +27,9 @@ type taskPayload struct {
 	Kind  string `json:"kind,omitempty"`
 	Key   string `json:"key,omitempty"`
 	Token string `json:"task_token,omitempty"`
+	// A v3 wake names its source instead of an outbox row.
+	UID          string `json:"uid,omitempty"`
+	Conversation string `json:"conversation_id,omitempty"`
 }
 
 func (n NamedTasks) send(ctx context.Context, g docstore.Live, d Dispatch, name string, due time.Time, payload taskPayload) error {

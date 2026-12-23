@@ -874,17 +874,6 @@ actor ActionItemStorage {
     return deletedIds.count
   }
 
-  /// Returns all active scored tasks for batch-syncing scores to backend
-  func getAllScoredTasks() async throws -> [TaskActionItem] {
-    let db = try await ensureInitialized()
-    return try await db.read { database in
-      try ActionItemRecord
-        .filter(Column("deleted") == false && Column("completed") == false && Column("relevanceScore") != nil)
-        .fetchAll(database)
-        .map { $0.toTaskActionItem() }
-    }
-  }
-
   /// Permanently delete an action item from local cache by backend ID.
   /// Used when user explicitly deletes a task.
   func hardDeleteByBackendId(
