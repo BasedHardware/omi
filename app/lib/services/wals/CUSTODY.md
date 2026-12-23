@@ -124,8 +124,8 @@ Native batch directory and WAL documents directory must match. A mismatch (for e
 absolute path after an iOS update moves the app container) emits `Native Custody Observed /
 directory_mismatch`, repoints `batchAudioDir` at the documents directory, and scans there.
 
-On-device transcript exports send one from-segments request of at most 500 segments; a longer
-transcript keeps its audio and is not uploaded. The chunked continuation export (flag
+On-device transcript exports send one from-segments request of at most 500 segments. A longer group
+splits between recordings; one recording over the limit keeps its audio and waits. The chunked continuation export (flag
 `clients_from_segments_chunks`, never served) is retired. A WAL that still carries its prepared
 snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disabled`: the snapshot is
 dropped, the audio file stays, and no speech model or upload runs. Guard:
@@ -1021,6 +1021,20 @@ later mode switch never rewrites custody.
 - A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes) waits
   30 min, doubling to a day, and never blocks other groups; its audio stays untouched. A chunk with
   an unknown device clock (`timerStart` 0) is always its own conversation.
+- The same wait applies when repeating an upload cannot succeed: a 422, a 404 when an accepted
+  conversation is read back, or one recording over 500 segments. Other server and network errors end
+  the run, and a Retry-After on a 429 or 503 pauses the runner.
+- The decoded transcript is saved in the recording's index row (`on_device_transcript`) before the
+  upload and reused by every retry. It leaves with the row, at sign-out, when the conversation is
+  saved, or when the recording returns to the cloud path. A refused recording, and an accepted upload that could
+  not be read back, also pin their `client_session_id` there, so audio drained later starts its own
+  conversation.
+- `from-segments` answers `deleted` when the user deleted that conversation. The recording is then
+  finished (`synced`, `on_device_upload_failure: conversation_deleted`): nothing is fetched, shown or
+  uploaded again, and server-held audio for it is cancelled. The file stays until the user removes it,
+  because the server never confirmed its audio.
+- `mobile-on-device-queue-isolation-disabled` restores the older queue (every upload failure ends the
+  run, each try decodes again). Guard: `unit/on_device_queue_isolation_test.dart`.
 - The runner kill switch (`mobile-on-device-runner-disabled`) is checked on every run, in the app
   and in the Android background worker. Killed, nothing is transcribed, the controller and native
   overflow configuration turn off, and custody is unchanged.
