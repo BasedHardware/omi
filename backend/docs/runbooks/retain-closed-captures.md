@@ -5,7 +5,8 @@ owns production rollout. No STT, LLM, audio access, content reads, deletion,
 status changes or recording relaxation. Keep SCA-9808 off. Go and missing
 finish clocks remain separate (SCA-9678, SCA-6701).
 
-**Production writes disabled.** The CLI refuses apply and rollback, including
+**[Production writes disabled](../listen_pusher_pipeline/changes/2026-12-23-retention-writer.md).**
+The CLI refuses apply and rollback, including
 restarts, before opening a client or checkpoint. The [control](#writer-exclusion)
 is offline only. No production initialization, access grant or rollout is approved.
 
@@ -27,7 +28,8 @@ is offline only. No production initialization, access grant or rollout is approv
    traffic. Stop before apply on any discrepancy. Do not target a fixed quota.
 4. Stop until the trusted execution path below is approved and verified.
    A future executor must use the reconciled eligible count. Pause on any
-   discrepancy, interrupt or error. Require a new grant before resuming. Never run parallel copies, replay an old checkpoint or remove a
+   discrepancy, interrupt or error. Require a new grant before resuming.
+   Never run parallel copies, replay an old checkpoint or remove a
    changed row's marker manually. Keep the private checkpoint through rollback.
 5. Repeat readback and compare to the fresh served gauge. Report eligible,
    marked, skipped, changed, pending, residual, post-cutoff and all five stock
@@ -261,7 +263,7 @@ the existing status, record_audio_closed, finished_at index. Only in_progress,
 closed=true, timestamp finishes strictly before 2026-12-18T06:22:17Z with
 the marker absent enter the plan. Each write rechecks the projected fields
 and dry-run revision and commits with an update-time precondition. A lost
-acknowledgement requires the pending paths, grant history in the control,
+acknowledgement requires the pending paths, last page receipt in the control,
 exact commit version and expected marker postimage. Budget two control writes
 per page (16,396 for 409,891 rows) plus initialization, grant, claim, hold,
 close and retry transitions. Only one conversation field is masked. The tool refuses writes if the privacy fence would
