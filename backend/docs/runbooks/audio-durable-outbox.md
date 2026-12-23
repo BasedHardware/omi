@@ -536,6 +536,10 @@ The inventory continues with the committed receipts, as it did before.
 original writer can finish it. Counts are attempts, so one pack can count more than once. A
 reservation with no media holds no audio and is not counted.
 
+A conversation merge publishes pending packs before it copies a source, and stops before deleting
+anything if one could still be recovered. The quiet empty-recording proof never calls a recording
+empty while a pending reservation exists.
+
     sum(increase(omi_audio_custody_recovered_packs_total[1h]))
     sum by (reason) (increase(omi_audio_custody_unrecovered_packs_total[1h]))
     sum by (reason) (increase(omi_fallback_total{component="audio_custody",from_mode="regional_receipt_recovery"}[1h]))
