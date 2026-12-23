@@ -140,7 +140,7 @@ def test_protection_purge_keeps_engine_authority_and_drops_fairness(plane, monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('in_next_bucket', [True, False])
-async def test_external_handback_projects_sealed_receipts_before_python_admission(plane, monkeypatch, in_next_bucket):
+async def test_external_handback_projects_sealed_receipts_before_the_next_admission(plane, monkeypatch, in_next_bucket):
     from config import go_batch
     from database import batch_engine_pin as fence
     from database.sync_ledger import sync_content_reference
@@ -172,7 +172,7 @@ async def test_external_handback_projects_sealed_receipts_before_python_admissio
 
     content, handle = 'a' * 64, 'bp_go_' + 'b' * 64
     monkeypatch.setattr(
-        go_session, 'sealed_receipts', lambda uid, epoch, after: [] if after else [(content, handle, False)]
+        go_session, 'sealed_receipts', lambda uid, epoch, after, **_: [] if after else [(content, handle, False)]
     )
     assert fence.finish_external_go_handback(store, uid, 1) == fence.EnginePin('to_python', 1)
     with pytest.raises(fence.GoAdmissionRequired):
@@ -181,11 +181,110 @@ async def test_external_handback_projects_sealed_receipts_before_python_admissio
     percent[0] = 100 if in_next_bucket else 1  # the next ramp can start before this parked owner retries
     monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: 50)
     if in_next_bucket:
-        assert await go_session_intake.admission_pin(uid, store) == fence.EnginePin('python', 2)
+        assert await go_session_intake.admission_pin(uid, store) == fence.EnginePin('to_go', 2)
+        with pytest.raises(fence.GoAdmissionRequired):
+            fence.require_python_admission(owner.get().to_dict())
     else:
         # Owners outside the new bucket use the existing Python transaction fence.
         await go_session_intake.resume_external_handback(uid, store, fence.EnginePin('to_python', 1))
-    fence.require_python_admission(owner.get().to_dict())
+        fence.require_python_admission(owner.get().to_dict())
+
+
+@pytest.mark.asyncio
+async def test_concurrent_retries_return_a_parked_owner_once_and_resent_files_stay_matched(plane, monkeypatch):
+    """Two phone retries race over a page and the move. Afterwards each old file answers from its receipt."""
+    import threading
+
+    from config import go_batch
+    from config.policy import BatchUnitPolicy
+    from database import batch_engine_pin as fence
+    from database.sync_ledger import sync_content_reference
+    from utils.batch_pipeline import go_session, go_session_intake, intake
+
+    client, store, uid = plane
+    _configured(monkeypatch, 'step0')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: 100)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
+    monkeypatch.setattr(fence, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(fence, 'account_authority_writer_enabled', lambda: True)
+    owner = fence.owner_reference(store, uid)
+    owner.set({'batch_engine': 'to_python', 'batch_engine_epoch': 4, fence.EXTERNAL_PIN: True, 'revision': 9})
+    kept, cancelled, fresh = 'a' * 64, 'b' * 64, 'c' * 64
+    together = threading.Barrier(2, timeout=20)
+    requests = []
+
+    def seal(method, path, subject, body):
+        request = json.loads(body)
+        assert (path, subject, request['early']) == ('/internal/batch/session-seal', uid, True)
+        requests.append(request['after'])
+        together.wait()
+        rows = [
+            {'content_id': content, 'handle': 'bp_go_' + content, 'cancelled': content == cancelled}
+            for content in (kept, cancelled)
+            if content > request['after']
+        ]
+        return {'version': 1, 'epoch': 4, 'drained': True, 'receipts': rows}
+
+    monkeypatch.setattr(go_session, '_call', seal)
+    pins = await asyncio.gather(*(go_session_intake.admission_pin(uid, store) for _ in range(2)))
+    moved = fence.EnginePin('to_go', 5)
+    assert pins == [moved, moved]
+    assert requests == ['', '', cancelled, cancelled]
+    row = owner.get().to_dict()
+    assert row.pop('handoff_started_at') is not None
+    assert row == {'batch_engine': 'to_go', 'batch_engine_epoch': 5, fence.EXTERNAL_PIN: True, 'revision': 9}
+    assert {doc.id for doc in sync_content_reference(client, uid, kept).parent.stream()} == {kept, cancelled}
+
+    admitted = []
+
+    async def admit_go(uid, paths, decoder, pin, *args, content_id, **kwargs):
+        admitted.append((content_id, pin))
+        return intake.start_response(status(uid, 'bp_go_' + content_id))
+
+    def status(subject, handle):
+        return {
+            'job_id': handle,
+            'status': 'queued',
+            'reason_code': 'allowance_held',  # still held in the old epoch
+            'total_files': 1,
+            'total_segments': 1,
+            'poll_after_ms': 300000,
+            'lane': 'fresh',
+        }
+
+    def authorize(store, seed, *, snapshots):
+        snapshots['user'] = {'private_cloud_sync_enabled': True}
+        return SimpleNamespace(generation=0)
+
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda *args, **kwargs: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    monkeypatch.setattr(intake, 'admit_session_upload', admit_go)
+    monkeypatch.setattr(go_session, 'status', status)
+    answers = {}
+    for content in (kept, cancelled, fresh):
+        response = await intake.accept_upload(
+            uid=uid,
+            job_id='retry',
+            content_id=content,
+            paths=['capture.bin'],
+            lane='fresh',
+            recording_age_seconds=10,
+            source='omi',
+            should_lock=False,
+            conversation_id=None,
+            client_device_id=None,
+            client_platform='ios',
+            policy=BatchUnitPolicy(batch_enabled=True),
+            routing_pin=moved,
+        )
+        assert response is not None and response.status_code == 202, response and response.body
+        answers[content] = json.loads(response.body)
+    assert admitted == [(fresh, moved)]
+    assert answers[kept]['job_id'] == 'bp_go_' + kept and answers[kept]['status'] == 'queued'
+    assert (answers[cancelled]['status'], answers[cancelled]['reason_code']) == ('failed', 'owner_cancelled')
 
 
 def test_external_zero_cannot_park_a_step0_pin_after_allowlist_change(plane, monkeypatch):
