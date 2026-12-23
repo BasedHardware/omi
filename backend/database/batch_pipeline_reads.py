@@ -8,7 +8,7 @@ from google.api_core.exceptions import Cancelled, DeadlineExceeded, GoogleAPICal
 from google.cloud import firestore
 
 from database import batch_pipeline_queue_flow, batch_pipeline_store
-from utils.batch_pipeline.artifact_reads import ArtifactReadDeadline
+from utils.batch_pipeline.artifact_reads import read_deadline_error
 
 
 class BudgetedSnapshot(firestore.Transaction):
@@ -112,7 +112,7 @@ def budgeted_transaction(client, transaction, budget, *, write=True, on_rpc=None
         transaction.bind_snapshot(response.transaction)
         yield
     except DeadlineExceeded as error:
-        raise ArtifactReadDeadline('artifact read deadline') from error
+        raise read_deadline_error() from error
     finally:
         try:
             # Release an uncommitted snapshot while time

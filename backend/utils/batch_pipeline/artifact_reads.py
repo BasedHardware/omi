@@ -1,5 +1,6 @@
 """Invocation-scoped limits shared by staged objects and manifest source reads."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import threading
@@ -29,7 +30,7 @@ class ArtifactReadBudget:
     def timeout(self, ceiling):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
-            raise ArtifactReadDeadline('artifact read deadline')
+            raise read_deadline_error()
         return min(ceiling, remaining)
 
     def begin(self):
@@ -58,3 +59,18 @@ class ArtifactReadBudget:
 # One HTTP poll can cross several transactions (duplicate witness, coalesced
 # members, WAL receipts). Only the Python GET handler installs this budget.
 status_read_budget: ContextVar[ArtifactReadBudget | None] = ContextVar('status_read_budget', default=None)
+
+
+@contextmanager
+def status_read_scope(budget: ArtifactReadBudget | None):
+    token = status_read_budget.set(budget)
+    try:
+        yield
+    finally:
+        status_read_budget.reset(token)
+
+
+def read_deadline_error() -> ArtifactReadLimit:
+    # Only polls distinguish timeouts. Other readers report ArtifactReadLimit by class name.
+    error = ArtifactReadDeadline if status_read_budget.get() is not None else ArtifactReadLimit
+    return error('artifact read deadline')

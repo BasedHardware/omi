@@ -43,7 +43,7 @@ from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_budget
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
@@ -640,9 +640,16 @@ def get_audio_signed_urls_endpoint(
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
-    return sync_playback.get_audio_signed_urls(
+    result = sync_playback.get_audio_signed_urls(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
     )
+    try:
+        ids = record_wal_handoff.published_ids(conversation)
+    except record_wal_handoff.HandoffConflict:
+        return result
+    if ids:
+        return {**result, 'original_file_ids': ids}
+    return result
 
 
 # **********************************************
@@ -705,6 +712,20 @@ def download_audio_file_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+
+    # An archived phone file is separate from the live playback timeline.
+    if audio_file_id.startswith(record_wal_handoff.JOB_PREFIX):
+        try:
+            if audio_file_id in record_wal_handoff.published_ids(conversation):
+                store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
+                pcm = record_wal_handoff.read_original_audio(
+                    store.client, store.namespace, uid, conversation_id, audio_file_id
+                )
+                if pcm:
+                    return sync_playback.original_audio_response(pcm, request, format)
+        except (BatchPrivacyBlocked, record_wal_handoff.HandoffConflict):
+            pass
+        raise HTTPException(status_code=404, detail="Audio file not found in conversation")
 
     # Find the audio file in the conversation
     audio_files = conversation.get('audio_files', [])
@@ -1937,13 +1958,13 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         budget = _status_read_budget(start) if job_id.startswith('bp_') else None
-        token = status_read_budget.set(budget)
         try:
-            durable = (
-                get_durable_job_status(job_id, uid, artifact_retry=True)
-                if x_omi_custody_repair_protocol == '1'
-                else get_durable_job_status(job_id, uid)
-            )
+            with status_read_scope(budget):
+                durable = (
+                    get_durable_job_status(job_id, uid, artifact_retry=True)
+                    if x_omi_custody_repair_protocol == '1'
+                    else get_durable_job_status(job_id, uid)
+                )
         except (DeadlineExceeded, ArtifactReadDeadline):
             if budget is None:
                 raise
@@ -1952,8 +1973,6 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
                 component='sync_dispatch', from_mode='none', to_mode='none', reason='timeout', outcome='degraded'
             )
             return {'job_id': job_id, 'status': 'processing', 'poll_after_ms': 3000}
-        finally:
-            status_read_budget.reset(token)
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:
