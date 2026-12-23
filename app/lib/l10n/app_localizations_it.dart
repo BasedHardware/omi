@@ -17846,4 +17846,47 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Il ripristino non è stato completato';
+
+  @override
+  String get leadAgentTitle => 'Agente principale';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tocca il tuo pendente e parla. $name riceve ciò che dici e risponde nella sua chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name non ha ancora configurato la voce. Copia questo prompt e incollalo a $name. Tutto ciò che dici fino ad allora resta in attesa.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copia prompt di configurazione vocale';
+
+  @override
+  String get leadAgentStatusListening => 'Principale · In ascolto';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principale · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principale · In coda offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voce pronta';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Inviato a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Inviato a $name · Consegnato';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Inviato a $name · In coda';
+  }
 }
