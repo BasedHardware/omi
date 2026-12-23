@@ -276,3 +276,45 @@ func TestMCPPostBodyBoundAndCancellation(t *testing.T) {
 		t.Fatal(attempts, rec.Code)
 	}
 }
+
+// Python owns relevance ranking for these two searches (#29805). Served from Go
+// they would sort newest first, so the caller must get Python's whole reply.
+func TestMCPPostForwardsRankedSearch(t *testing.T) {
+	for _, tc := range []struct {
+		setting string
+		forward bool
+	}{{"", true}, {"true", true}, {"unknown", true}, {" OFF ", false}, {"false", false}, {"0", false}, {"no", false}} {
+		t.Run(tc.setting, func(t *testing.T) {
+			t.Setenv("APID_MCP_FALLBACK_ORIGIN", "https://"+integrationHost)
+			t.Setenv("OMI_PINECONE_ENABLED", "false")
+			t.Setenv("OMI_GO_MCP_SEARCH_FORWARD", tc.setting)
+			sent := ""
+			var cfg apix.Config
+			err := configureMCPProxy(&cfg, options{mode: ModeRoutes, names: []string{"mcp-hosted"}}, prometheus.NewRegistry(), uploadTransport(func(r *http.Request) (*http.Response, error) {
+				raw, err := io.ReadAll(r.Body)
+				sent = string(raw)
+				return incumbentReply(200, "ranked by python"), err
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for tool, forward := range map[string]bool{"search_conversations": tc.forward, "search_memories": tc.forward, "search_transcripts": false, "search_action_items": false, "search_x_posts": false, "get_conversations": false} {
+				single := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":{"query":"Q3 budget"}}}`, tool)
+				for _, body := range []string{single, `[{"jsonrpc":"2.0","id":2,"method":"ping"},` + single + `]`} {
+					handler := cfg.MCPFallback([]byte(body))
+					if (handler != nil) != forward {
+						t.Fatalf("%s forwarded=%t, want %t", tool, handler != nil, forward)
+					}
+					if !forward {
+						continue
+					}
+					rec := httptest.NewRecorder()
+					handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/mcp", strings.NewReader(body)))
+					if rec.Code != 200 || rec.Body.String() != "ranked by python" || sent != body {
+						t.Fatal(tool, rec.Code, rec.Body.String(), sent)
+					}
+				}
+			}
+		})
+	}
+}
