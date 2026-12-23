@@ -317,9 +317,12 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 			return fenceErr
 		}
 		clear(added)
-		stored, readErr := s.readBoundSession(tx, ref, row.ID)
+		stored, readErr := s.readBoundSession(tx, ref, row)
 		if readErr != nil {
 			return readErr
+		}
+		if refusal := refused(tx, row, stored, chunks); refusal != nil {
+			return refusal
 		}
 		if cleanupErr := s.retireDeviceBinding(tx, "flush", row); cleanupErr != nil {
 			return cleanupErr
@@ -340,13 +343,15 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	return s.observeFlush(chunks, added, err)
 }
 
-func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, id string) (map[string]any, error) {
+func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row session.Session) (map[string]any, error) {
 	var stored map[string]any
 	found, err := s.read(tx, "flush", ref, &stored)
 	if err != nil {
 		return nil, err
 	}
-	if !found || truthy(stored["deleted"]) || value[string](stored, sessionBinding) != id {
+	kind, _ := row.Kind.Normalize()
+	follows := merged(stored) && kind != session.NativeRecord
+	if !found || (truthy(stored["deleted"]) && !follows) || value[string](stored, sessionBinding) != row.ID {
 		return nil, session.ErrDeleted
 	}
 	return stored, nil

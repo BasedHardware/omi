@@ -8,7 +8,7 @@ sessions now treat that as a merge, not as a deletion.
   The row does not wait or retry. If the surviving conversation is missing, deleted or tombstoned,
   cleanup runs as before.
 - **Unbound sessions (workerd).** A session that names a merged recording gets its own conversation. A
-  session that had matched a merged recording by device stays unpublished and queues no cleanup.
+  session that had matched a merged recording by device queues no cleanup.
 - **Manual merge (backend).** A source with a Go session (`sync_batch_session_id`) is replaced by a
   redirect without content, in the same shape automatic merges leave. The merged conversation lists it
   in `sync_merged_from`. No cleanup notice is written. Sources without a Go session are removed as before.
@@ -16,7 +16,8 @@ sessions now treat that as a merge, not as a deletion.
   `sync_merged_from`, so the absorbed part goes too. Account deletion is unchanged. A source its owner
   deletes while the merge runs is still cleaned up.
 
-Sessions whose conversation was merged keep their unpublished text but do not publish it yet.
+Words that reach a merged conversation late are covered in
+[Go sessions start a new conversation](2026-12-22-go-session-successor.md).
 
 Rollout: no flag and no migration. Backend and workerd can deploy in either order. A merge handled by an
 older backend still writes a cleanup notice, so both must be live before Go Batch takes traffic.

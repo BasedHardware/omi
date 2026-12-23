@@ -34,6 +34,14 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 		if err != nil {
 			return err
 		}
+		if found && !provisional && merged(fields) && fields[sessionBinding] == row.ID {
+			// Nothing to add to the row that absorbed this one.
+			gone, goneErr := tx.ConversationDeleted(row.UID, row.ConversationID)
+			if goneErr == nil && gone {
+				goneErr = session.ErrDeleted
+			}
+			return goneErr
+		}
 		if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
 			if provisional {
 				return nil

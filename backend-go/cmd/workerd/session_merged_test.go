@@ -1,13 +1,11 @@
 package main
 
 import (
-	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
-	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func (f *recordFixture) setConversation(id string, fields map[string]any) {
@@ -42,7 +40,7 @@ func (f *recordFixture) passes(n int) {
 }
 
 // lateWords publishes one chunk to a conversation of its own, applies the change to that
-// conversation, then publishes a later chunk of the same session.
+// conversation, then settles a later chunk of the same session.
 func lateWords(t *testing.T, change func(f *recordFixture)) *recordFixture {
 	t.Helper()
 	f, wire := closedUpload(t, true)
@@ -64,7 +62,14 @@ func lateWords(t *testing.T, change func(f *recordFixture)) *recordFixture {
 		t.Fatalf("admit late chunk: %d", code)
 	}
 	f.settle()
-	if err := f.publishExternal(f.runtime.writer); err != nil {
+	return f
+}
+
+// inferredPurge marks the session deleted, as a worker that does not follow merges would.
+func inferredPurge(t *testing.T, change func(f *recordFixture)) *recordFixture {
+	t.Helper()
+	f := lateWords(t, change)
+	if _, err := f.pool.Exec(t.Context(), "UPDATE sessions SET deleted_at=clock_timestamp()"); err != nil {
 		t.Fatal(err)
 	}
 	if f.count("SELECT count(*) FROM session_privacy_purges WHERE inferred") != 1 {
@@ -83,7 +88,7 @@ func (f *recordFixture) checkKept() {
 
 func TestMergedConversationIsNotPurged(t *testing.T) {
 	t.Run("then the survivor is deleted", func(t *testing.T) {
-		f := lateWords(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
+		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
 		f.passes(1)
 		f.checkKept()
 		// Nothing queues the purge again while the survivor lives.
@@ -102,7 +107,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		f.checkPurged(f.sid)
 	})
 	t.Run("then the account is deleted", func(t *testing.T) {
-		f := lateWords(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
+		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
 		f.passes(1)
 		f.checkKept()
 		if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: f.uid, Revision: time.Now(), Refused: true, Deleting: true}); err != nil {
@@ -112,7 +117,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		f.checkPurged("")
 	})
 	t.Run("through two merges", func(t *testing.T) {
-		f := lateWords(t, func(f *recordFixture) {
+		f := inferredPurge(t, func(f *recordFixture) {
 			f.mergeAway(f.sid, "middle")
 			f.mergeAway("middle", "recording")
 		})
@@ -120,7 +125,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		f.checkKept()
 	})
 	t.Run("in a loop", func(t *testing.T) {
-		f := lateWords(t, func(f *recordFixture) {
+		f := inferredPurge(t, func(f *recordFixture) {
 			f.mergeAway(f.sid, "middle")
 			f.mergeAway("middle", f.sid)
 		})
@@ -147,7 +152,7 @@ func TestInferredPurgeErasesRealDeletions(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := lateWords(t, change)
+			f := inferredPurge(t, change)
 			f.passes(2)
 			f.checkPurged(f.sid)
 		})
@@ -173,20 +178,28 @@ func TestMergedRecordingBeforeInitialize(t *testing.T) {
 }
 
 func TestMergedDeviceMatchAfterLostInitialize(t *testing.T) {
-	f, _ := lostDeviceBinding(t)
-	f.setConversation("survivor", map[string]any{"deleted": false})
-	f.mergeAway("recording", "survivor")
-	if err := f.publishExternal(f.runtime.writer); !errors.Is(err, session.ErrMissingBinding) || errors.Is(err, session.ErrDeleted) {
-		t.Fatalf("merge treated as a deletion: %v", err)
+	for name, gone := range map[string]bool{"survivor lives": false, "survivor deleted": true} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := lostDeviceBinding(t)
+			f.setConversation("survivor", map[string]any{"deleted": false})
+			f.mergeAway("recording", "survivor")
+			if gone {
+				// Deleting the survivor tombstones the absorbed recording.
+				f.writeTombstone("recording")
+			}
+			first := f.sid
+			if err := f.publishExternal(f.runtime.writer); err != nil {
+				t.Fatal(err)
+			}
+			if gone {
+				f.passes(2)
+				f.checkPurged(first)
+				return
+			}
+			if err := f.publishExternal(f.runtime.writer); err != nil {
+				t.Fatal(err)
+			}
+			f.checkSuccessor(first, 0, 1)
+		})
 	}
-	if f.purges() != 0 || f.count("SELECT count(*) FROM sessions WHERE deleted_at IS NULL") != 1 {
-		t.Fatal("merge queued a purge")
-	}
-	// Deleting the survivor tombstones the absorbed recording.
-	f.writeTombstone("recording")
-	if err := f.publishExternal(f.runtime.writer); err != nil {
-		t.Fatal(err)
-	}
-	f.passes(2)
-	f.checkPurged(f.sid)
 }

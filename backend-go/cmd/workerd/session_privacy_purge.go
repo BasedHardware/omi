@@ -76,7 +76,7 @@ func (p sessionPurger) verifyDeleted(ctx context.Context, uid, conversation stri
 	var deleted bool
 	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
 		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) (err error) {
-			deleted, err = conversationDeleted(tx, uid, conversation)
+			deleted, err = tx.ConversationDeleted(uid, conversation)
 			return err
 		})
 	})

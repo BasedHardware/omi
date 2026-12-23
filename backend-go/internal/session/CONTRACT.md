@@ -56,6 +56,16 @@ Platform session transaction uses the placeholder version as a precondition.
 A version conflict or an ambiguous commit reads the current conversation so
 a retry preserves intervening edits.
 
+A conversation can stop taking new speech while its session is open: it was
+merged into another conversation, or its owner shared, starred, renamed,
+foldered or corrected it. The publication transaction reads that state, so it
+cannot race the change. Chunks that conversation has not shown move to a
+successor session, which publishes a new private conversation. The first session
+is closed (`sessions.closed_at`) and takes no more chunks. Chunks that settle
+into it later move to the same successor. A live recording still receives the
+batch version of its own words. If the surviving conversation of a merge is
+gone, the session is deleted as before.
+
 ### Server-held backfill
 
 The [journal range protocol](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-02-pendant-journal-prototype.md)

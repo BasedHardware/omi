@@ -13,10 +13,6 @@ const (
 	mergedInto   = "sync_merged_into"
 )
 
-// A merged row is marked deleted, but its words moved to the row it names. Deleting that row
-// tombstones this one, and callers check the tombstone first where they can name it.
-func merged(fields map[string]any) bool { return value[string](fields, mergedInto) != "" }
-
 func deviceMatch(row session.Session) bool {
 	kind, _ := row.Kind.Normalize()
 	return kind == session.ExternalUpload && !row.Metadata.UntrustedCapture &&
@@ -106,7 +102,8 @@ func (s SessionWriter) recoverDevice(tx *docstore.Tx, row session.Session, targe
 	if fields["deleted"] == true && !merged(fields) {
 		return session.InitializationDeletionError{ID: row.ID}
 	}
-	if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
+	// The next flush follows a merged row. Deleting the row it names tombstones this one.
+	if !found || (truthy(fields["deleted"]) && !merged(fields)) || fields[sessionBinding] != row.ID {
 		return session.ErrMissingBinding
 	}
 	target.Protection = value[string](fields, "data_protection_level")
@@ -187,7 +184,7 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		}
 		return target, session.InitializationDeletionError{ID: id}
 	}
-	if truthy(rows[0].Fields["deleted"]) {
+	if truthy(rows[0].Fields["deleted"]) && !merged(rows[0].Fields) {
 		return target, session.ErrMissingBinding
 	}
 	target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
