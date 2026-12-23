@@ -10,7 +10,8 @@ The same job retires pre-marker empty indexes in bounded batches. New writers
 store null for a cleared index. No separate backfill is required.
 Verify the serving revision and a successful authorized toggle with trace-correlated
 phase logs, request status and latency, and confirmation that consent applied.
-For rollback, set `PRIVACY_SCRUB_BUDGET_SECONDS=0` on both services or revert the
-change and reconcile Scheduler against the reverted manifest.
+For rollback, revert the change and reconcile Scheduler against the reverted
+manifest. Use `PRIVACY_SCRUB_BUDGET_SECONDS=0` on both services only after
+the scheduled job has retired all legacy empty maps.
 
 [Implementation and verification](https://github.com/BasedHardware/omi/pull/26359)
