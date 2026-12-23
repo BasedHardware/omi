@@ -1,10 +1,13 @@
 // Keep consent-bound bytes stable through sparse receipt fallback and HTTP auth replay.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/persistent_isolate.dart';
 
 /// Read-only file view for the uploader. Preserve names for manifests and ledger
 /// lookups, but never reopen a path after its contents have been verified.
@@ -71,7 +74,7 @@ final class SentWalFile implements File {
   final File _file;
   // The whole body as sent, never read again from the path. Null for no proof.
   List<List<int>>? _sent;
-  // A body past [CheckedWalFile.maxBatchBytes] is hashed as it is sent instead of kept in memory.
+  // A body past [CheckedWalFile.maxBatchBytes] is hashed by a worker as it is sent instead of kept in memory.
   Digest? _streamed;
   int _generation = 0;
 
@@ -93,22 +96,31 @@ final class SentWalFile implements File {
   }
 
   Stream<List<int>> _read(int generation, bool whole, int? start, int? end) async* {
-    final large = whole && await _file.length() > CheckedWalFile.maxBatchBytes;
-    final digest = _CompletedDigest();
-    final hash = large ? sha256.startChunkedConversion(digest) : null;
-    var kept = whole && !large ? <List<int>>[] : null;
+    var kept = whole ? <List<int>>[] : null;
+    _StreamDigest? overflow;
     var length = 0;
-    await for (final bytes in _file.openRead(start, end)) {
-      length += bytes.length;
-      if (length > CheckedWalFile.maxBatchBytes) kept = null;
-      kept?.add(bytes);
-      hash?.add(bytes);
-      yield bytes;
+    try {
+      await for (final bytes in _file.openRead(start, end)) {
+        length += bytes.length;
+        // Decided by what was read, not by the file's size, which can grow while it is sent.
+        if (kept != null && length > CheckedWalFile.maxBatchBytes) {
+          overflow = _StreamDigest();
+          for (final earlier in kept) {
+            await overflow.add(earlier);
+          }
+          kept = null;
+        }
+        kept?.add(bytes);
+        if (overflow != null) await overflow.add(bytes);
+        yield bytes;
+      }
+      final digest = await overflow?.finish(length);
+      if (generation != _generation) return;
+      _sent = kept;
+      _streamed = digest;
+    } finally {
+      overflow?.close();
     }
-    hash?.close();
-    if (generation != _generation) return;
-    _sent = kept;
-    _streamed = digest.result;
   }
 
   @override
@@ -172,6 +184,59 @@ final class _Bodies {
     chunks.forEach(hash.add);
     hash.close();
     return sink.result!;
+  }
+}
+
+/// Bodies hashed by a worker while they were sent, for tests.
+@visibleForTesting
+int walStreamDigestsForTesting = 0;
+
+/// SHA-256 of a body too large to keep, one chunk at a time on its own worker. The caller waits for each chunk,
+/// so at most one is in flight. A failure loses the proof and never the upload.
+final class _StreamDigest {
+  final _worker = PersistentIsolate('wal_stream_digest', _hashChunk);
+  bool _failed = false;
+
+  Future<void> add(List<int> bytes) async {
+    if (_failed) return;
+    try {
+      await _worker.request<Object?>(bytes);
+    } catch (error) {
+      _failed = true;
+      Logger.debug('Upload stream digest unavailable: $error');
+    }
+  }
+
+  /// Null unless the worker hashed all [length] bytes: one that died and respawned has seen only the rest.
+  Future<Digest?> finish(int length) async {
+    if (_failed) return null;
+    try {
+      final (digest, hashed) = await _worker.request<(Digest, int)>(null);
+      if (hashed != length) return null;
+      walStreamDigestsForTesting++;
+      return digest;
+    } catch (error) {
+      Logger.debug('Upload stream digest unavailable: $error');
+      return null;
+    }
+  }
+
+  void close() => unawaited(_worker.dispose());
+
+  // Worker state: each worker hashes one body.
+  static final _result = _CompletedDigest();
+  static final _hash = sha256.startChunkedConversion(_result);
+  static int _hashed = 0;
+
+  static Object? _hashChunk(Object? message) {
+    if (message is List<int>) {
+      _hash.add(message);
+      _hashed += message.length;
+      return null;
+    }
+    if (message != null) return null; // [PersistentIsolate.stop]
+    _hash.close();
+    return (_result.result!, _hashed);
   }
 }
 

@@ -46,8 +46,8 @@ class _FreeDiskProbe {
 final _freeDiskProbes = Expando<_FreeDiskProbe>();
 
 // Concurrent callers (admission, retention, playback copy) share one answer, checked against the reservations
-// accounted at that time. [FreeDiskSpace] keeps an answer only while the space above the next floor cannot
-// run out; at a floor every call asks the volume.
+// accounted at that time. [FreeDiskSpace] keeps an answer only while the space above the cleanup floor cannot
+// run out; at or below that floor every call asks the volume.
 extension _FreeDiskBytes on LocalWalSyncImpl {
   Future<int?> _freeDiskBytes() {
     final probe = _freeDiskProbes[this] ??= _FreeDiskProbe();

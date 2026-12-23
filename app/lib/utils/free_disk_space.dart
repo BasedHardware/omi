@@ -1,5 +1,5 @@
 // Free disk space for capture, storage and export, so they share one answer instead of each asking iOS.
-// A kept answer must never hide a floor: near one, every call asks the volume again.
+// A kept answer must never hide low space: near or below the cleanup floor, every call asks the volume again.
 import 'dart:io';
 
 import 'package:disk_space_2/disk_space_2.dart';
@@ -26,8 +26,10 @@ Future<int?> freeDiskBytesForPath(String path, {required bool isIOS}) async {
 ///
 /// iOS answers by asking the CacheDelete daemon what it could purge. Three capture paths each asked every
 /// ten seconds or so, all night, on phones with hundreds of gigabytes free. An answer is reused only for as
-/// long as the space above the next floor would last at [_fillBytesPerSecond], at most [maxAge]: with plenty
-/// free that is five minutes, near a floor every call asks again, and an unknown answer is never kept.
+/// long as the space above [floor] would last at [_fillBytesPerSecond], at most [maxAge]: with plenty free
+/// that is five minutes. At or below the floor nothing is kept, because each answer there can delete audio:
+/// a sweep that acted on the reading from before the last one would delete twice for the same shortage.
+/// An unknown answer is never kept.
 class FreeDiskSpace {
   FreeDiskSpace({Future<int?> Function(String path)? query, DateTime Function()? now})
       : _query = query ?? ((path) => freeDiskBytesForPath(path, isIOS: Platform.isIOS)),
@@ -37,9 +39,9 @@ class FreeDiskSpace {
 
   static const maxAge = Duration(minutes: 5);
 
-  /// Where a decision changes: low-storage cleanup (LocalAudioRetention.lowDiskFloorBytes), the low-storage
-  /// warning (lowPhoneStorageWarningBytes), then the reserve that refuses audio (minFreeDiskReserveBytes).
-  static const floors = [2 * 1024 * 1024 * 1024, 1024 * 1024 * 1024, 512 * 1024 * 1024];
+  /// The highest point where a decision changes: low-storage cleanup (LocalAudioRetention.lowDiskFloorBytes).
+  /// The low-storage warning and the reserve that refuses audio are lower.
+  static const floor = 2 * 1024 * 1024 * 1024;
 
   /// Faster than anything here writes: capture is about 32 KB/s, and a download is bounded by the radio.
   static const _fillBytesPerSecond = 32 * 1024 * 1024;
@@ -77,11 +79,8 @@ class FreeDiskSpace {
   }
 
   static Duration _keep(int bytes) {
-    for (final floor in floors) {
-      if (bytes < floor) continue;
-      final seconds = (bytes - floor) ~/ _fillBytesPerSecond;
-      return seconds >= maxAge.inSeconds ? maxAge : Duration(seconds: seconds);
-    }
-    return Duration.zero;
+    if (bytes <= floor) return Duration.zero;
+    final seconds = (bytes - floor) ~/ _fillBytesPerSecond;
+    return seconds >= maxAge.inSeconds ? maxAge : Duration(seconds: seconds);
   }
 }

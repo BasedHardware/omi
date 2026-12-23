@@ -468,7 +468,9 @@ recording conflict sets a daily deadline for the check. It never grants permissi
 to send a file. A kept-on-device answer also leaves the park intact.
 The first refusal binds the hold to the digest of the completed upload stream.
 The digest is computed from the exact chunks sent, never the path, and only when
-such a refusal or a `bp_wh_` receipt arrives. An incomplete read grants no retry. After the account check, the phone verifies
+such a refusal or a `bp_wh_` receipt arrives. The park is stored before that hash starts
+and the proof is added after it, so a failed hash leaves a park with no retry. An
+incomplete read grants no retry. After the account check, the phone verifies
 a snapshot of the whole batch and uses it for receipt fallback and authentication
 replays. A batch over 16 MiB stays parked. If the path has changed when the
 response arrives, that response cannot retire the replacement file.

@@ -143,7 +143,8 @@ class SyncUploadGate {
   }
 
   /// Bind the exception to the sealed files and their original target. Only the
-  /// conversation and session IDs are sent during a metadata check.
+  /// conversation and session IDs are sent during a metadata check. Empty, never an
+  /// error, when a file cannot be read or hashed.
   static Future<Map<String, String>> _fingerprints(
       List<File> files, String owner, String? conversation, String? session) async {
     if (owner.isEmpty ||
@@ -163,7 +164,8 @@ class SyncUploadGate {
         result[key] =
             sha256.convert(utf8.encode(jsonEncode([owner, key, conversation, session, digest.toString()]))).toString();
       }
-    } on FileSystemException {
+    } catch (error) {
+      Logger.debug('Upload fingerprint unavailable: $error');
       return const {};
     }
     return result;
@@ -526,10 +528,13 @@ class SyncUploadGate {
               if (error.accountSyncDisabled && sameSession() && revision == _recordingWaits.accountRevision) {
                 _recordingWaits.confirmAccountSync(owner, false);
               }
-              final proofs = error.accountSyncDisabled
-                  ? checked ?? await _fingerprints(outgoing, owner, conversationId, recordingSessionId)
-                  : null;
-              await _recordingWaits.parkRefusal(owner, fileKeys, fingerprints: proofs);
+              // Store the park before hashing. A hash that fails costs the later retry, never the park.
+              final parked = await _recordingWaits.parkRefusal(owner, fileKeys,
+                  fingerprints: error.accountSyncDisabled ? checked ?? const {} : null);
+              if (error.accountSyncDisabled && checked == null && parked.isNotEmpty) {
+                final proofs = await _fingerprints(outgoing, owner, conversationId, recordingSessionId);
+                await _recordingWaits.attachProof(owner, parked, proofs);
+              }
             }
           }
         }

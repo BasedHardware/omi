@@ -9,9 +9,10 @@ import 'package:omi/utils/free_disk_space.dart';
 const _mib = 1024 * 1024;
 
 void main() {
-  test('the floors are the ones the ledger acts on', () {
-    expect(FreeDiskSpace.floors,
-        [LocalAudioRetention.lowDiskFloorBytes, lowPhoneStorageWarningBytes, minFreeDiskReserveBytes]);
+  test('nothing is kept where the ledger acts', () {
+    expect(FreeDiskSpace.floor, LocalAudioRetention.lowDiskFloorBytes);
+    expect(lowPhoneStorageWarningBytes, lessThan(FreeDiskSpace.floor));
+    expect(minFreeDiskReserveBytes, lessThan(FreeDiskSpace.floor));
   });
 
   test('ten locked hours of ten-second probes ask a roomy volume once per five minutes', () async {
@@ -38,12 +39,25 @@ void main() {
     }
 
     const minute = Duration(seconds: 59);
-    for (final floor in FreeDiskSpace.floors) {
-      expect(await queriesOver(floor, minute), 60, reason: 'at a floor every caller asks');
-      expect(await queriesOver(floor + 31 * _mib, minute), 60);
-      expect(await queriesOver(floor + 320 * _mib, minute), 6, reason: '320 MiB lasts ten seconds');
+    const floor = FreeDiskSpace.floor;
+    expect(await queriesOver(floor, minute), 60, reason: 'at the floor every caller asks');
+    expect(await queriesOver(floor + 31 * _mib, minute), 60);
+    expect(await queriesOver(floor + 320 * _mib, minute), 6, reason: '320 MiB lasts ten seconds');
+    for (final low in [floor - 1, 1536 * _mib, 1024 * _mib, 100 * _mib]) {
+      expect(await queriesOver(low, minute), 60, reason: 'cleanup may run at $low bytes');
     }
-    expect(await queriesOver(100 * _mib, minute), 60, reason: 'below every floor');
+  });
+
+  test('two sweeps in one second reclaim one shortage, not two', () async {
+    final now = DateTime.utc(2026, 12, 22);
+    var free = 1536 * _mib, reclaimed = 0;
+    final space = FreeDiskSpace(query: (_) async => free, now: () => now);
+    for (var sweep = 0; sweep < 2; sweep++) {
+      if ((await space.bytes('/docs'))! >= LocalAudioRetention.lowDiskFloorBytes) continue;
+      free += 1024 * _mib;
+      reclaimed++;
+    }
+    expect(reclaimed, 1);
   });
 
   test('an unknown answer, a failed query, a fresh read and a clock moved back all ask again', () async {

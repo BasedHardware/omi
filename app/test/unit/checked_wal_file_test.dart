@@ -1,4 +1,5 @@
 // Regression checks for replacement during a consent-bound multipart retry.
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -16,6 +17,32 @@ import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/home_fixture_env.dart';
+
+/// Sends one chunk no hash can read, then a good one.
+class _BrokenChunk implements File {
+  _BrokenChunk(this.file, this.size);
+  final File file;
+  final int size;
+  @override
+  String get path => file.path;
+  @override
+  Stream<List<int>> openRead([int? start, int? end]) => Stream.fromIterable([
+        _Unreadable(size),
+        [1]
+      ]);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(invocation.memberName.toString());
+}
+
+class _Unreadable extends ListBase<int> {
+  _Unreadable(this.length);
+  @override
+  int length;
+  @override
+  int operator [](int index) => throw StateError('unreadable');
+  @override
+  void operator []=(int index, int value) => throw UnsupportedError('read only');
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -71,16 +98,44 @@ void main() {
     expect(await late, isNull);
   });
 
-  test('a body too large to keep in memory is hashed as it is sent', () async {
-    final handle = await file.open(mode: FileMode.write);
+  test('a body too large to keep in memory is hashed by a worker as it is sent', () async {
+    final handle = await file.open(mode: FileMode.append);
     await handle.truncate(CheckedWalFile.maxBatchBytes + 1);
     await handle.close();
     final sent = SentWalFile(file);
-    final before = offUiIsolateWorkerCompletions;
+    final before = walStreamDigestsForTesting;
     await sent.openRead().drain<void>();
+    expect(walStreamDigestsForTesting, before + 1);
     expect(await sent.digest, await sha256.bind(file.openRead()).first);
-    expect(offUiIsolateWorkerCompletions, before);
-    await sent.openRead().first;
+    var length = 0;
+    await for (final chunk in sent.openRead()) {
+      if ((length += chunk.length) > CheckedWalFile.maxBatchBytes) break;
+    }
+    expect(length, greaterThan(CheckedWalFile.maxBatchBytes));
+    expect(await sent.digest, isNull, reason: 'the reader stopped before the end');
+    expect(walStreamDigestsForTesting, before + 1);
+  });
+
+  test('a file that grows past the memory cap while it is sent keeps the digest of what was sent', () async {
+    final handle = await file.open(mode: FileMode.append);
+    await handle.truncate(CheckedWalFile.maxBatchBytes - 1);
+    await handle.close();
+    final sent = SentWalFile(file);
+    expect(await sent.length(), lessThan(CheckedWalFile.maxBatchBytes));
+    final before = walStreamDigestsForTesting;
+    final body = BytesBuilder();
+    await for (final chunk in sent.openRead()) {
+      if (body.isEmpty) await file.writeAsBytes(List.filled(256 * 1024, 7), mode: FileMode.append, flush: true);
+      body.add(chunk);
+    }
+    expect(body.length, CheckedWalFile.maxBatchBytes - 1 + 256 * 1024);
+    expect(walStreamDigestsForTesting, before + 1);
+    expect(await sent.digest, sha256.convert(body.takeBytes()));
+  });
+
+  test('a worker that cannot hash a large body costs the proof, not the upload', () async {
+    final sent = SentWalFile(_BrokenChunk(file, CheckedWalFile.maxBatchBytes + 1));
+    expect(await sent.openRead().length, 2);
     expect(await sent.digest, isNull);
   });
 

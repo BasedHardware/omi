@@ -164,8 +164,10 @@ class RecordingWaitDeferrals {
 
   /// Persist a refusal and any available proof in one write. Never reopen the
   /// file here. A missed digest or a prior permanent refusal keeps the park.
-  Future<void> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
-    if (keys.isEmpty) return;
+  /// Returns the keys this call parked with no proof, for [attachProof].
+  Future<Set<String>> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
+    final unproven = <String>{};
+    if (keys.isEmpty) return unproven;
     final target = _forOwner(owner);
     final now = _now().millisecondsSinceEpoch;
     // An unwritten change from an earlier failed save is written here too.
@@ -179,11 +181,33 @@ class RecordingWaitDeferrals {
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
       if (fingerprints?[key] case final fingerprint?) {
         target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
+      } else {
+        unproven.add(key);
       }
     }
-    if (!changed) return;
+    if (!changed) return unproven;
     target._recomputeMaxDeadline();
     await target._save();
+    return unproven;
+  }
+
+  /// Adds the opt-out proof to [parked], the keys [parkRefusal] just returned. Proof takes time to compute and
+  /// can fail, so the park is stored first and stays without it. An older park is never given one: it may be
+  /// a permanent refusal.
+  Future<void> attachProof(String owner, Set<String> parked, Map<String, String> fingerprints) async {
+    final target = _forOwner(owner);
+    var changed = false;
+    for (final key in parked) {
+      final id = _storageKey(key);
+      final fingerprint = fingerprints[key];
+      if (fingerprint == null || target._waits[id]?.deadlineMs != _parked) continue;
+      if (target._accountHolds.containsKey(id)) continue;
+      target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
+      changed = true;
+      // Sync was confirmed on while the proof was computed: the row may be checked now.
+      if (target._due(id)) target.releases++;
+    }
+    if (changed) await target._save();
   }
 
   /// Only a fresh refusal after 72 hours parks a file. Time spent offline
