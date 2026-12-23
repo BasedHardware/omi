@@ -393,7 +393,7 @@ class FirestoreEnrichmentOutbox:
             raise ValueError('enrichment dedupe_key must be the outbox key of (owner, conversation)')
         stamps: list[tuple[str, str]] = []
 
-        def update(old):
+        def update(old) -> tuple[dict[str, Any], tuple[dict[str, Any], bool]]:
             if old and content_at and age_gate.parked(old) and age_gate.text_expired(old, content_at, now=now):
                 return old, ({**old, '_wake': False}, True)  # Late follow-up, old text: not new content.
             first_week = payload.get('first_week_summary')
