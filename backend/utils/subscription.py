@@ -13,7 +13,7 @@ import os
 from database.fsr_read_cache import fresh_reader, observe_funding_snapshot
 from config.policy.kill_switches import cloud_admission_enabled
 from utils.observability.stt_cap_dispatch import record_cloud_admission_shadow
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple, assert_never, overload
@@ -1485,7 +1485,17 @@ def _shadow_allowance(now, subscription, usage, support_credit, snapshots, resul
 
 
 def _funding_facts(
-    uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now, *, shadow_data=None
+    uid,
+    subscription,
+    limit,
+    usage,
+    ready_usage_only,
+    support_credit,
+    firestore_client,
+    now,
+    *,
+    shadow_data=None,
+    usage_read=None,
 ):
     def seconds_used():
         record = usage
@@ -1497,6 +1507,8 @@ def _funding_facts(
             )
         if record is None:
             raise LookupError('Usage unavailable')
+        if usage_read is not None:
+            usage_read.append(record)
         return credits.usage_seconds(record)
 
     paid = is_paid_plan(subscription.plan)
@@ -1541,6 +1553,16 @@ def _funding_facts(
     return Facts(now, support_seconds=balance), balance
 
 
+def _with_go_published(allowance: TranscriptionAllowance, usage: Any) -> TranscriptionAllowance:
+    """Every finite answer carries the Go seconds its usage already counts, so the edge can add them back once."""
+    if not allowance.managed or allowance.remaining_seconds is None or not isinstance(usage, dict):
+        return allowance
+    published = usage.get('go_published_seconds', 0)
+    if published is not None and (type(published) is not int or published < 0):
+        published = 0
+    return replace(allowance, go_published_seconds=published)
+
+
 def _monthly_allowance(uid, limit, usage, support_credit):
     used = _usage_seconds(usage)
     if used is None:
@@ -1548,11 +1570,12 @@ def _monthly_allowance(uid, limit, usage, support_credit):
         return _closed('usage_invalid', limit_seconds=limit)
     remaining = max(0, limit - used)
     if remaining > 0:
-        return TranscriptionAllowance(
+        plan = TranscriptionAllowance(
             TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=limit
         )
+        return _with_go_published(plan, usage)
     exhausted = TranscriptionAllowance(TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=limit)
-    return credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted
+    return _with_go_published(credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted, usage)
 
 
 def resolve_transcription_allowance(
@@ -1573,6 +1596,7 @@ def resolve_transcription_allowance(
     limit = remaining = None
     enforce = cloud_admission_enabled()
     snapshots = []
+    usage_read: list = []
     try:
         if is_marketplace_reviewer(uid):
             return TranscriptionAllowance('managed', None, 'marketplace_reviewer', limit_seconds=None)
@@ -1615,7 +1639,15 @@ def resolve_transcription_allowance(
                     _shadow_allowance(now, subscription, usage, support_credit, snapshots, result)
                     return result
                 facts, remaining = _funding_facts(
-                    uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now
+                    uid,
+                    subscription,
+                    limit,
+                    usage,
+                    ready_usage_only,
+                    support_credit,
+                    firestore_client,
+                    now,
+                    usage_read=usage_read,
                 )
     except Exception as exc:
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
@@ -1630,10 +1662,12 @@ def resolve_transcription_allowance(
         case FundingReason.BYOK:
             return TranscriptionAllowance('managed', None, 'byok', limit_seconds=None)
         case FundingReason.SUPPORT_CREDIT:
-            return TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
+            credit = TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
+            return _with_go_published(credit, usage_read[-1] if usage_read else None)
         case FundingReason.PAID | FundingReason.TRIAL:
             reason_code = 'plan_unlimited' if remaining is None else 'plan_within_allowance'
-            return TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)
+            plan = TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)
+            return _with_go_published(plan, usage_read[-1] if usage_read else None)
         case FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE:
             return TranscriptionAllowance('managed', None, 'trial_charge_declined', limit_seconds=limit)
         case FundingReason.EXPLICIT_USER_CLICK:

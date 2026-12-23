@@ -973,7 +973,7 @@ def test_flow_depth_counts_only_live_work_without_an_oldest_read(key, scope, fil
 
 def test_privacy_and_wal_counts_cross_the_old_10001_ceiling(monkeypatch):
     from unittest.mock import Mock
-    from database import privacy_check_metrics as privacy, record_wal_handoff as wal
+    from database import privacy_check_metrics as privacy, record_wal_capacity as wal
 
     client = Mock()
     collection = client.collection.return_value
@@ -983,7 +983,9 @@ def test_privacy_and_wal_counts_cross_the_old_10001_ceiling(monkeypatch):
     privacy.observe_post_window_pending(collection, 'execute_at', 'artifact_execution')
     assert privacy.POST_WINDOW_PENDING.labels('artifact_execution')._value.get() == 48823
     count.limit.assert_not_called()
-    monkeypatch.setattr(wal, 'intake_collection', lambda *args: collection)
+    monkeypatch.setattr(
+        wal.FirestoreTransaction, 'intake_reference', staticmethod(lambda *args: SimpleNamespace(parent=collection))
+    )
     collection.where.return_value = count
     count.limit.return_value.stream.return_value = [FakeSnapshot({'wal_pending_since': 11})]
     assert wal.pending_sample(client, 'test') == (48823, 11)
@@ -1561,22 +1563,27 @@ def test_hourly_age_families_fit_both_backend_sync_profiles():
 
 class _FakeRedis:
     def __init__(self, *, fail: bool = False):
+        import threading
+
         self.values: dict[str, str] = {}
         self.fail = fail
+        self.lock = threading.Lock()
 
     def set(self, key, value, *, nx=False, ex=None):
         if self.fail:
             raise ConnectionError('private redis detail')
         assert ex == 7200
-        if nx and key in self.values:
-            return False
-        self.values[key] = value
-        return True
+        with self.lock:
+            if nx and key in self.values:
+                return False
+            self.values[key] = value
+            return True
 
     def get(self, key):
         if self.fail:
             raise ConnectionError('private redis detail')
-        return self.values.get(key)
+        with self.lock:
+            return self.values.get(key)
 
 
 def _fake_redis(monkeypatch, **kwargs):
@@ -1671,13 +1678,13 @@ def test_hourly_count_older_than_two_hours_fails_closed_without_refreshing(monke
     assert metrics.OBSERVED_AT.labels(**labels)._value.get() == observed
 
 
-def test_failed_exact_hour_fails_closed_instead_of_republishing_the_previous_hour(monkeypatch):
-    """03:00 count ok, 03:10-03:50 reuse it, 04:00 count times out, 04:10 must not report 61/61."""
+def test_failed_exact_hour_recovers_on_one_later_pass_without_reusing_old_hour(monkeypatch):
+    """A failed 04:00 count is absent at first, then a 04:10 retry restores it."""
     import asyncio
 
     from utils.sync import batch_census as sweep
 
-    _fake_redis(monkeypatch)
+    redis = _fake_redis(monkeypatch)
     _hourly_pass(monkeypatch, counts={'batch:committed': 41})
     three = 2_000_000_000.0 - 2_000_000_000.0 % 3600 + 3 * 3600
     labels = {'machine': 'batch', 'state': 'committed'}
@@ -1701,15 +1708,24 @@ def test_failed_exact_hour_fails_closed_instead_of_republishing_the_previous_hou
     assert observed == three + 50 * 60 + 5
 
     calls = _hourly_pass(monkeypatch)
+    too_soon = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=four + 300))
+    assert too_soon['failed'] == 1
+    assert ('exact', 'batch:committed', four + 300) not in calls
+
+    calls = _hourly_pass(monkeypatch)
     after = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=four + 600))
 
-    assert after['failed'] == 1 and after['stocks'] == 2
-    assert ('oldest', 'batch:committed', four + 600) not in calls
-    assert metrics.OBSERVED_AT.labels(**labels)._value.get() == observed
+    assert after['failed'] == 0 and after['stocks'] == 3
+    assert ('exact', 'batch:committed', four + 600) in calls
+    assert json.loads(redis.values['batch-census:exact-count-value:batch:committed']) == {
+        'units': 50_000_000,
+        'read_at': four + 600,
+    }
+    assert metrics.OBSERVED_AT.labels(**labels)._value.get() == four + 600
 
 
-def test_late_claimed_hour_count_is_never_accepted_in_the_next_hour(monkeypatch):
-    """03:00 missed, 03:10 counts, 04:00 times out: 04:10 must fail although 03:10 is only 3600 s old."""
+def test_late_claimed_hour_count_is_not_reused_but_can_recover_in_new_hour(monkeypatch):
+    """03:10 count is not published at 04:00; a fresh 04:10 attempt can recover."""
     import asyncio
 
     from utils.sync import batch_census as sweep
@@ -1736,9 +1752,119 @@ def test_late_claimed_hour_count_is_never_accepted_in_the_next_hour(monkeypatch)
     calls = _hourly_pass(monkeypatch)
     after = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=three + 4200))
 
-    assert after['failed'] == 1
-    assert ('oldest', 'batch:committed', three + 4200) not in calls
-    assert metrics.OBSERVED_AT.labels(**labels)._value.get() == three + 50 * 60
+    assert after['failed'] == 0
+    assert ('exact', 'batch:committed', three + 4200) in calls
+    assert metrics.OBSERVED_AT.labels(**labels)._value.get() == three + 4200
+
+
+def test_hourly_recovery_is_bounded_per_stock_and_never_revives_expired_cache(monkeypatch):
+    import asyncio
+
+    from utils.sync import batch_census as sweep
+
+    redis = _fake_redis(monkeypatch)
+    start = 2_200_000_000.0 - 2_200_000_000.0 % 3600
+    redis.values['batch-census:exact-count-value:batch:committed'] = json.dumps({'units': 43, 'read_at': start - 60})
+    redis.values['batch-census:exact-count-value:batch_projection:completed'] = json.dumps(
+        {'units': 44, 'read_at': start - 60}
+    )
+
+    first_calls = _hourly_pass(
+        monkeypatch,
+        counts={
+            'batch:committed': RuntimeError('DEADLINE_EXCEEDED'),
+            'batch_projection:completed': RuntimeError('DEADLINE_EXCEEDED'),
+        },
+    )
+    first = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=start + 5))
+    assert first['failed'] == 2
+    assert sorted(
+        (kind, key) for kind, key, _ in first_calls if key in sweep.batch_census_export.HOURLY_COUNT_STOCKS
+    ) == [('exact', 'batch:committed'), ('exact', 'batch_projection:completed')]
+
+    retry_calls = _hourly_pass(
+        monkeypatch,
+        counts={
+            'batch:committed': RuntimeError('DEADLINE_EXCEEDED'),
+            'batch_projection:completed': RuntimeError('DEADLINE_EXCEEDED'),
+        },
+    )
+    retry = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=start + 605))
+    assert retry['failed'] == 2
+    assert sorted(
+        (kind, key) for kind, key, _ in retry_calls if key in sweep.batch_census_export.HOURLY_COUNT_STOCKS
+    ) == [('exact', 'batch:committed'), ('exact', 'batch_projection:completed')]
+
+    no_more_calls = _hourly_pass(monkeypatch)
+    no_more = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=start + 1205))
+    assert no_more['failed'] == 2
+    assert not [
+        call
+        for call in no_more_calls
+        if call[0] == 'exact' and call[1] in sweep.batch_census_export.HOURLY_COUNT_STOCKS
+    ]
+    for key in sweep.batch_census_export.HOURLY_COUNT_STOCKS:
+        attempts = [
+            call
+            for calls in (first_calls, retry_calls, no_more_calls)
+            for call in calls
+            if call[0] == 'exact' and call[1] == key
+        ]
+        assert len(attempts) == 2
+        assert len(attempts) * len(batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]) <= 16
+
+    # A later hour gets one new initial attempt, but cannot reuse the prior
+    # hour's cached value after its two-hour Redis TTL would have elapsed.
+    expired_calls = _hourly_pass(
+        monkeypatch,
+        counts={
+            'batch:committed': RuntimeError('DEADLINE_EXCEEDED'),
+            'batch_projection:completed': RuntimeError('DEADLINE_EXCEEDED'),
+        },
+    )
+    expired = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=start + 7205))
+    assert expired['failed'] == 2
+    assert sorted(
+        (kind, key) for kind, key, _ in expired_calls if key in sweep.batch_census_export.HOURLY_COUNT_STOCKS
+    ) == [('exact', 'batch:committed'), ('exact', 'batch_projection:completed')]
+    assert batch_census_export.COUNT_PARTITION_CAP == 8
+    # One initial plus at most one full recovery is 16 range RPCs per terminal stock.
+    assert 2 * batch_census_export.COUNT_PARTITION_CAP == 16
+
+
+def test_concurrent_hourly_recovery_claims_admit_one_worker(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from utils.sync import batch_census as sweep
+
+    redis = _fake_redis(monkeypatch)
+    start = 2_300_000_000.0 - 2_300_000_000.0 % 3600
+    hour = int(start // 3600)
+    redis.values[f'batch-census:exact-count:{hour}'] = repr(start + 5)
+    moment = start + 605
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        claims = list(
+            executor.map(lambda _: sweep._claim_exact_count_recovery(hour, 'batch:committed', moment), range(16))
+        )
+
+    assert sum(claims) == 1
+    assert f'batch-census:exact-count-recovery:{hour}:batch:committed' in redis.values
+
+
+def test_legacy_hour_claim_waits_a_full_interval_before_recovery(monkeypatch):
+    from utils.sync import batch_census as sweep
+
+    redis = _fake_redis(monkeypatch)
+    start = 2_400_000_000.0 - 2_400_000_000.0 % 3600
+    hour = int(start // 3600)
+    redis.values[f'batch-census:exact-count:{hour}'] = '1'
+    detected = start + 1000
+
+    assert not sweep._claim_exact_count_recovery(hour, 'batch:committed', detected)
+    assert not sweep._claim_exact_count_recovery(hour, 'batch:committed', detected + 599)
+    assert sweep._claim_exact_count_recovery(hour, 'batch:committed', detected + 600)
+    assert not sweep._claim_exact_count_recovery(hour, 'batch:committed', detected + 600)
 
 
 @pytest.mark.parametrize(

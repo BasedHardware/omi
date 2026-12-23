@@ -4994,6 +4994,14 @@
               }
             ]
           },
+          "original_file_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Original File Ids",
+            "type": "array"
+          },
           "poll_after_ms": {
             "anyOf": [
               {

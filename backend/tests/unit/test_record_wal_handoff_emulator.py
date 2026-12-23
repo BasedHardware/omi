@@ -126,7 +126,7 @@ def test_committed_reply_loss_replays_one_revision_and_one_outbox(world, monkeyp
     assert (
         len([row for row in handoff.intake_collection(client, namespace).stream() if row.to_dict().get('outbox')]) == 2
     )
-    count, oldest = handoff.pending_sample(client, namespace)
+    count, oldest = capacity.pending_sample(client, namespace)
     assert count == 2 and 0 < oldest <= accepted['accepted_at']
     # Restarted reader/producer with phone offline: no local bytes or old process state.
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
@@ -237,7 +237,7 @@ async def test_registered_handoff_status_restart_and_actual_original_erasure(wor
         assert handoff.read_status(restarted, namespace, uid, job_id)['status'] == 'processing'
     finally:
         restarted.close()
-    assert handoff.pending_sample(client, namespace)[0] == 2
+    assert capacity.pending_sample(client, namespace)[0] == 2
     assert len(list(objects.bucket('synthetic-wal-private').list_blobs(prefix=f'record-wal/{uid}/'))) == 2
     # Simulate object-only interrupted custody: account/protection erasure must
     # also find media which no committed file receipt can reference yet.
@@ -1590,3 +1590,199 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
         assert live_upload.RECOVERY_HEADER not in response.headers
         assert not case.store.run(lambda tx: tx.get('content', key))
     forbidden.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'erase',
+    [
+        'account',
+        'conversation',
+        'manual',
+        'projected',
+        'late_slot',
+        'late_slot_reload',
+        'late_slot_delete',
+        'retiring',
+        'abandoned',
+    ],
+)
+def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase):
+    from database import conversations_v3
+    from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD, ORIGINAL_IDS_FIELD
+    import hashlib
+
+    client, namespace, uid, cid, conversation, files, _, _ = world
+    store = FirestoreStore(namespace, firestore_client=client)
+    for key in ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY'):
+        monkeypatch.setenv(key, privacy_owner_key(uid))
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'enforce')
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '10')
+    monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'synthetic-wal-private')
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'synthetic-wal-private')
+    objects = LocalStorageClient(tmp_path)
+    bucket = objects.bucket('synthetic-wal-private')
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: objects)
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *_: False)
+    monkeypatch.setattr(local_storage, 'create_storage_client', lambda: objects)
+    monkeypatch.setattr(record_wal_erasure, 'create_storage_client', lambda: objects)
+    monkeypatch.setattr(conversation_purge, 'NAMESPACES', (namespace,))
+    monkeypatch.setattr(conversation_purge, 'purge_jobstore_owner', lambda *_: None)
+    from utils.other.record_wal_readback import retained_original, _destination
+    from google.api_core.exceptions import PreconditionFailed, NotFound
+
+    raw = (bytes([2, 0, 0, 0, 248, 1])) * 10
+    entry = dict(files[0], codec='opus', sample_count=3200, size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    if erase == 'projected':
+        card = conversation.parent.document('visible')
+        card.set(
+            dict(
+                id=card.id,
+                status='completed',
+                v3_derived=True,
+                v3_recording_ids=[cid],
+                recording_pieces=[{'recording_id': cid}],
+            )
+        )
+        conversation.update(dict(id=cid, status='completed', recording=True, claims=[{'conversation_id': card.id}]))
+    item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True)
+    from utils.batch_pipeline.record_wal_slots import slot_checkpoint
+
+    checkpoint = client.collection(namespace + '_control').document(slot_checkpoint('synthetic-wal-private'))
+    checkpoint.delete()
+    rows = [item.transaction(store), item.transaction(store)]
+    assert checkpoint.get().to_dict()['next_scan'] > time.time()
+    assert capacity.sample(client)['files'] == 1
+    _, path = _destination(rows[0])
+    if erase.startswith('late_slot'):
+        # The empty create arrives only after erasure removed its reservation.
+        create = local_storage.LocalBlob.upload_from_string
+
+        def delayed(blob, data, **opts):
+            assert not data
+            purge.purge_batch_owner(uid, namespaces=(namespace,), firestore_client=client)
+            return create(blob, data, **opts)
+
+        monkeypatch.setattr(local_storage.LocalBlob, 'upload_from_string', delayed)
+        with monkeypatch.context() as patch:
+            if erase != 'late_slot':
+
+                def unavailable(*a, **kw):
+                    raise TimeoutError()
+
+                patch.setattr(local_storage.LocalBlob, erase.split('_')[-1], unavailable)
+            with pytest.raises((handoff.HandoffConflict, TimeoutError)):
+                item.archive(store, rows[0], raw)
+        if erase != 'late_slot':
+            from contextlib import nullcontext
+            from types import SimpleNamespace
+            from utils.batch_pipeline.record_wal_slots import sweep_slots
+
+            assert bucket.blob(path).size == 0
+
+            # Local storage has no page iterator or creation time.
+            def listing(bucket, **kwargs):
+                assert kwargs['versions'] and kwargs['page_size'] == 128
+                orphan = bucket.blob(path)
+                orphan.time_created = datetime.now(timezone.utc)
+                return SimpleNamespace(pages=iter([[orphan]]), next_page_token=None)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(local_storage.LocalBucket, 'list_blobs', listing)
+                patch.setattr(storage, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+                sweep_slots(store, datetime.fromtimestamp(time.time() + 1900, timezone.utc))
+        assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+        assert capacity.sample(client) == {'bytes': 0, 'files': 0}
+        return
+
+    if erase in ('retiring', 'abandoned'):
+        from utils.batch_pipeline.record_wal_cleanup import discard, reap_originals
+
+        retained_original(rows[0], raw, lambda: None)
+        client.collection('users').document(uid).update({'private_cloud_sync_enabled': False})
+        monkeypatch.delenv('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY')
+        if erase == 'retiring':
+            with monkeypatch.context() as patch:
+
+                def unavailable(*args, **kwargs):
+                    raise TimeoutError()
+
+                patch.setattr(local_storage.LocalBlob, 'delete', unavailable)
+                with pytest.raises(TimeoutError):
+                    discard(store, rows[0])
+        assert capacity.sample(client)['files'] == 1
+        assert list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+        due = datetime.fromtimestamp(time.time() + 1900, timezone.utc)
+        reap_originals(store, due)
+        reap_originals(store, due)
+        assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+        assert not list(handoff.intake_collection(client, namespace).stream())
+        assert capacity.sample(client) == {'bytes': 0, 'files': 0}
+        assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
+        return
+    slot = bucket.blob(path)
+    slot.metadata = {'wal_slot': rows[0]['reservation_id']}
+    slot.upload_from_string(b'', if_generation_match=0)
+    generation = slot.generation
+    if erase in ('manual', 'projected'):
+        retained_original(rows[0], raw, lambda: None)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            answers = list(pool.map(lambda row: item.archive(store, row, raw), rows))
+        assert answers[0] == answers[1]
+        assert conversation.get().to_dict()[ORIGINAL_IDS_FIELD] == [answers[0]['job_id']]
+        if erase == 'projected':
+            assert handoff.published_ids(card.get().to_dict()) == [answers[0]['job_id']]
+            assert handoff.published_ids(conversation.get().to_dict()) == []
+            merged = conversation.parent.document('merged')
+            merged.set({'id': merged.id})
+            with pytest.raises(conversations_v3.Conflict, match='merge_original_unavailable'):
+                conversations_v3.transfer_claims(
+                    uid, [card.get().to_dict()], {'id': merged.id}, firestore_client=client
+                )
+            assert conversation.get().to_dict()['claims'] == [{'conversation_id': card.id}]
+            assert 'v3_claims_transferred_to' not in card.get().to_dict()
+            card.parent.parent.collection('deleted_conversations').document(card.id).set({'deleted': True})
+            with pytest.raises((handoff.BatchPrivacyBlocked, handoff.HandoffConflict)):
+                item.transaction(store)
+            card.update(
+                dict(
+                    started_at=datetime.fromtimestamp(1700000000, timezone.utc),
+                    finished_at=datetime.fromtimestamp(1700000001, timezone.utc),
+                )
+            )
+            conversations_v3.release_claims(uid, card.get().to_dict(), firestore_client=client)
+            assert conversation.get().to_dict()['deleted_spans'][0]['conversation_id'] == card.id
+            assert conversation.get().to_dict()['v3_audio_purge_pending']
+            erase = 'manual'
+        assert capacity.sample(client)['files'] == 0
+        conversation.update(dict(status='completed', recording=True, v3_audio_purge_pending=True))
+        assert conversations_v3.claim_audio_purge(uid, cid, firestore_client=client).intakes == 'inline'
+        assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
+    elif erase == 'conversation':
+        client.collection('users').document(uid).collection('deleted_conversations').document(cid).set(
+            {'deleted': True}
+        )
+    if erase == 'conversation':
+        progress = SyntheticProgress()
+
+        def sweep():
+            conversation_purge.purge_conversation(uid, cid, progress, firestore_client=client)
+
+    else:
+
+        def sweep():
+            purge.purge_batch_owner(
+                uid,
+                conversation_id=cid if erase == 'manual' else None,
+                namespaces=(namespace,),
+                firestore_client=client,
+            )
+
+    sweep()
+    with pytest.raises((PreconditionFailed, NotFound)):
+        bucket.blob(path).upload_from_string(raw, if_generation_match=generation)
+    assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+    assert not list(handoff.intake_collection(client, namespace).stream())
+    assert capacity.sample(client) == {'bytes': 0, 'files': 0}

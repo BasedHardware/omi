@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from config import conversations_v3 as switch
 from config import rollout_cohorts as policy
+from database import conversation_tombstones
 from database import conversations as db
 from routers import conversations as routes, episodes
 from utils.conversations.v3 import service, audio, triggers
@@ -761,6 +762,8 @@ def test_released_episode_and_home_kind_fallback(monkeypatch):
 
 
 def test_audio_alias_is_owner_checked(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     calls = []
 
     def load(uid, cid):

@@ -1,12 +1,15 @@
 """Run only against an isolated, empty local emulator."""
 
 from datetime import datetime, timedelta, timezone
+import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 from google.api_core.exceptions import FailedPrecondition
 from google.cloud import firestore
 import pytest
+import requests
 
 from config.capture_retention import RETAINED_AT
 from database.lifecycle_metrics_queries import in_progress_capture_stock
@@ -16,6 +19,33 @@ pytestmark = pytest.mark.skipif(
     not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith('127.0.0.1:'),
     reason='requires a fresh loopback Firestore emulator',
 )
+
+
+def test_guard_rollback_counts_all_markers_from_runbook():
+    client = firestore.Client(project='demo-retain-rollback')
+    runbook = Path(__file__).resolve().parents[2] / 'docs/runbooks/retain-closed-captures.md'
+    rollback = runbook.read_text().split('## Guard rollback\n', 1)[1]
+    query = json.loads(rollback.split('```json\n', 1)[1].split('```', 1)[0])
+    host = os.environ['FIRESTORE_EMULATOR_HOST']
+    url = f'http://{host}/v1/projects/{client.project}/databases/(default)/documents:runAggregationQuery'
+
+    def count():
+        response = requests.post(url, json=query, timeout=10)
+        response.raise_for_status()
+        (result,) = response.json()
+        assert result['readTime']
+        return result['result']['aggregateFields']['markers']['integerValue']
+
+    client.document('users/a/conversations/unmarked').create({'status': 'in_progress'})
+    client.document('users/b/conversations/unmarked').create({'record_audio_closed': True})
+    assert count() == '0'
+    now = datetime.now(timezone.utc)
+    client.document('users/b/conversations/statusless').create({RETAINED_AT: now})
+    assert count() == '1'
+    client.document('users/a/conversations/marked').create({'status': 'completed', RETAINED_AT: now})
+    assert count() == '2'
+    client.document('users/b/conversations/null').create({RETAINED_AT: None})
+    assert count() == '3'
 
 
 def test_retained_stock_above_cap():

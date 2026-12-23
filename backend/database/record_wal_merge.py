@@ -1,6 +1,15 @@
 """Persist and flatten the bounded lineage of already-settled native WALs."""
 
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.record_wal_duplicate import (
+    MERGE_TARGET_FIELD,
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
+    RETAINED_DONORS_FIELD,
+    SETTLED_FIELD,
+    has_separate_original,
+    has_duplicate_custody,
+)
 
 MAX_RETAINED_DONORS = 16
 
@@ -24,6 +33,8 @@ def plan_retention(sources):
     plans = {}
     original_ids = set()
     for cid, row in sources.items():
+        if has_separate_original(row):
+            raise RetainedMergeDeferred('separate original has no transferable lineage')
         inherited = _lineage(row.get(RETAINED_DONORS_FIELD, []))
         if not inherited and row.get(SETTLED_FIELD) is not True:
             continue
@@ -95,3 +106,44 @@ def publication(tx, owner, sources, target_id, target, expected):
         'sync_merged_from': sorted({*(target.get('sync_merged_from') or ()), *original_ids}),
     }
     return patches
+
+
+def projection_blocked(current, planned, retiring, patch, settle):
+    """A retained card can be refreshed in place but must keep every playback source."""
+    if not current:
+        return False
+    if current.get(ORIGINAL_FIELD) or has_duplicate_custody(current):
+        return True
+    if not current.get(PROJECTED_ORIGINAL_IDS_FIELD):
+        return False
+    planned = {**(planned if planned is not None else current), **(patch or {}), **(settle or {})}
+    if retiring or planned.get('deleted') or not planned.get('v3_derived') or planned.get('sync_merged_into'):
+        return True
+    before = set(current.get('v3_recording_ids') or ())
+    pieces = {p.get('recording_id') for p in current.get('recording_pieces') or ()}
+    return not before.issubset(planned.get('v3_recording_ids') or ()) or not pieces.issubset(
+        p.get('recording_id') for p in planned.get('recording_pieces') or ()
+    )
+
+
+def original_claims_changed(current, claims):
+    """An accepted original needs its unique claimant even on a concurrent projection."""
+    if not current.get(ORIGINAL_IDS_FIELD):
+        return False
+    owners = {c['conversation_id'] for c in current.get('claims') or ()}
+    return len(owners) != 1 or owners != {c['conversation_id'] for c in claims}
+
+
+def adds_original_claim(observed, rows):
+    for row in rows:
+        if row.get('deleted'):
+            continue
+        for rid in row.get('v3_recording_ids') or ():
+            source = observed.get(rid)
+            if (
+                source
+                and source.get(ORIGINAL_IDS_FIELD)
+                and original_claims_changed(source, [{'conversation_id': row['id']}])
+            ):
+                return True
+    return False
