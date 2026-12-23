@@ -48,12 +48,18 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 			return err
 		}
 		s.count(path, "write", 1)
-		if row.Live || (provisional && !created.Equal(updated)) || (!openPlaceholder(fields) && !emptyV3Source(fields)) || userEdited(fields) {
+		touched := provisional && !created.Equal(updated)
+		if row.Live || touched || !untouchedPlaceholder(fields) {
 			return tx.Update(ref, map[string]any{sessionBinding: nil})
 		}
 		return tx.Delete(ref)
 	}
 	return s.tx(ctx, a, path, discard)
+}
+
+// untouchedPlaceholder recognizes a generated row without words or a user's edit.
+func untouchedPlaceholder(row map[string]any) bool {
+	return (openPlaceholder(row) || emptyV3Source(row)) && !userEdited(row)
 }
 
 // survivorDeleted reports ErrDeleted once the row that absorbed this one is deleted.
