@@ -40,13 +40,22 @@ def release_fields(recording, card_id, remaining, cascade):
     return {}
 
 
+def source_closure_matches(row, intent):
+    # A new card can still point to an older, separately deleted source.
+    # Only create a new closure or retry the very same marked release.
+    if not intent.exists:
+        return not row.get('deleted') and not row.get('v3_audio_erased')
+    marker = intent.to_dict() or {}
+    return marker.get('v3_source_notice') is True and marker.get('v3_source_card') == row['v3_go_source_release']
+
+
 def close_recording(writer, client, uid, rid, row, tombstones, exists, now):
     # The inferred Go purge reads the marker before acting on a deleted row.
     source = row.get('v3_go_source_release')
     if not exists:
         intent = {'conversation_id': rid, 'deleted_at': now, 'created_at': row.get('created_at')}
         if source:
-            intent['v3_source_notice'] = True
+            intent.update({'v3_source_notice': True, 'v3_source_card': source})
         writer.set(tombstones.document(rid), intent)
     if source:
         arm_source(writer, client, uid, rid)

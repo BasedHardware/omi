@@ -83,7 +83,14 @@ def _tombstone_payload(conversation_id: str, row: dict, *, cascade=False) -> dic
     external = row.get('external_data') or {}
     return {
         'conversation_id': conversation_id,
-        **({'v3_source_cascade': cascade} if V3_SOURCE_CASCADE and row.get('v3_derived') else {}),
+        **(
+            {'v3_source_cascade': cascade}
+            if V3_SOURCE_CASCADE
+            and row.get('v3_derived')
+            and not row.get('deleted')
+            and not row.get('sync_merged_into')
+            else {}
+        ),
         'deleted_at': datetime.now(timezone.utc),
         'client_session_id': external.get('from_segments_client_session_id'),
         'created_at': row.get('created_at'),

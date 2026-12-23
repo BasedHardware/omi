@@ -63,7 +63,7 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 
 // Existing workers can start on privacy schema 008. Read optional flags
 // by name from the matching row until 009 is installed and source writes begin.
-const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred,(to_jsonb(p)->>'v3_source')::boolean IS TRUE FROM session_privacy_purges p
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred,enqueued_at,(to_jsonb(p)->>'v3_source')::boolean IS TRUE FROM session_privacy_purges p
 			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
 			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -80,7 +80,8 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var fenced, inferred, source bool
-		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred, &source)
+		var enqueued time.Time
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred, &enqueued, &source)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -89,7 +90,7 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		}
 		found = true
 		if conversation != "" && !source && e.AwaitSource != nil {
-			if pending, err := awaitSource(ctx, tx, e, uid, conversation); pending || err != nil {
+			if pending, err := awaitSource(ctx, tx, e, uid, conversation, enqueued); pending || err != nil {
 				return err
 			}
 		}

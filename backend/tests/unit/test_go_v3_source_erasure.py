@@ -153,3 +153,43 @@ def test_redirect_detected_at_claim_never_falls_back_to_legacy(strict, monkeypat
     assert not store.claim_audio_purge(UID, 'r', firestore_client=strict)
     assert not any('go_notice_due_at' in r or 'go_source_due_at' in r for r in strict.rows.values())
     assert not strict.rows[R].get('deleted')
+
+
+@pytest.mark.parametrize('marker', [None, {}, {'v3_source_notice': True, 'v3_source_card': 'other'}])
+def test_new_card_never_adopts_earlier_source_delete(strict, monkeypatch, marker):
+    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+    strict.rows[R] = {**recording('r', 'new'), 'sync_batch_session_id': 'go'}
+    release(strict, visible('new', 'r'))
+    # Independent deletion between claim release and source closure.
+    strict.rows[R]['deleted'] = True
+    if marker is not None:
+        strict.rows[(*TOMBS, 'r')] = {'conversation_id': 'r', 'deleted_at': AT, **marker}
+    prior = strict.rows.get((*TOMBS, 'r'))
+    for _ in range(2):
+        assert not store.claim_audio_purge(UID, 'r', firestore_client=strict)
+    assert strict.rows.get((*TOMBS, 'r')) == prior
+    assert strict.rows[R]['v3_audio_purge_pending']
+    assert not any('go_notice_due_at' in r or 'go_source_due_at' in r for r in strict.rows.values())
+
+
+def test_pending_source_before_activation_never_retrofits_notice(strict, monkeypatch):
+    strict.rows[R] = recording('r', 'card')
+    card = visible('card', 'r')
+    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', False)
+    release(strict, card)
+    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+    release(strict, card)
+    assert store.claim_audio_purge(UID, 'r', firestore_client=strict)
+    assert not queued(strict)
+    assert 'v3_source_notice' not in strict.rows[(*TOMBS, 'r')]
+
+
+def test_existing_source_delete_is_not_marked_or_upgraded_by_new_card(strict, monkeypatch):
+    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+    strict.rows[R] = recording('r', 'new')
+    strict.rows[(*TOMBS, 'r')] = {'conversation_id': 'r', 'deleted_at': AT}
+    release(strict, visible('new', 'r'))
+    assert 'v3_go_source_release' not in strict.rows[R]
+    assert store.claim_audio_purge(UID, 'r', firestore_client=strict)
+    assert not queued(strict)
+    assert strict.rows[(*TOMBS, 'r')] == {'conversation_id': 'r', 'deleted_at': AT}

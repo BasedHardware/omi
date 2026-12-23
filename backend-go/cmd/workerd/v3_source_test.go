@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -43,7 +44,10 @@ func TestV3SourceLateInitializationNoticeIsDeferred(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pending, err := p.awaitSource(ctx, f.uid, "recording")
+		if legacy, err := p.awaitSource(ctx, f.uid, "recording", time.Unix(1, 0)); err != nil || legacy {
+			t.Fatalf("touched earlier purge: %v", err)
+		}
+		pending, err := p.awaitSource(ctx, f.uid, "recording", time.Now().Add(time.Minute))
 		if err != nil || pending != source {
 			t.Fatalf("source %t pending %t: %v", source, pending, err)
 		}
@@ -73,7 +77,7 @@ func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 	if _, err := user.Collection("conversations").Doc("recording").Set(ctx, data); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording"); err != nil {
+	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	p := sessionPurger{queue: f.queue, docs: f.db.Store}
@@ -120,7 +124,7 @@ func TestV3SourceDisabledOnPrivacy008(t *testing.T) {
 	if err := checkPrivacySchema(ctx, f.privacy, true); err == nil {
 		t.Fatal("activation without migration")
 	}
-	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording"); err == nil {
+	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording", time.Now().Add(-time.Minute)); err == nil {
 		t.Fatal("accepted a V3 source on old schema")
 	}
 	user := f.db.Raw.Collection("users").Doc(f.uid)
@@ -143,5 +147,69 @@ func TestV3SourceDisabledOnPrivacy008(t *testing.T) {
 	}
 	if err := checkPrivacySchema(ctx, f.privacy, true); err != nil {
 		t.Fatalf("after migration: %v", err)
+	}
+}
+
+// Even an authenticated retry cannot turn old tombstones into cleanups.
+func TestV3SourceRequiresNewPairOfTombstones(t *testing.T) {
+	f, _ := closedUpload(t, true)
+	ctx := t.Context()
+	p := sessionPurger{queue: f.queue, docs: f.db.Store, store: f.privacy}
+	h := conversationDelete(p.enqueueSource)
+	request := func(want int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"uid":%q,"conversation_id":"recording","version":%d}`, f.uid, batchComputeVersion)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", sessionPrivacyPath+"/v3-source-delete", strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("source response %d, want %d", w.Code, want)
+		}
+	}
+	tombs := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations")
+	put := func(id string, m map[string]any) {
+		t.Helper()
+		if _, err := tombs.Doc(id).Set(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request(503)
+	put("card", map[string]any{"deleted": true})
+	put("new", map[string]any{"v3_source_cascade": true})
+	put("recording", map[string]any{"deleted": true})
+	request(503)
+	put("recording", map[string]any{"v3_source_notice": true, "v3_source_card": "card"})
+	request(503)
+	if f.count("SELECT count(*) FROM session_privacy_purges") != 0 {
+		t.Fatal("adopted historical tombstone")
+	}
+	put("recording", map[string]any{"v3_source_notice": true, "v3_source_card": "new"})
+	request(204)
+	request(204)
+	if f.count("SELECT count(*) FROM session_privacy_purges WHERE v3_source") != 1 {
+		t.Fatal("expected one new closure")
+	}
+}
+
+func TestV3SourceDoesNotReplaceOldDevicePurge(t *testing.T) {
+	f, _ := lostDeviceBinding(t)
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,enqueued_at,retry_at)
+	VALUES ($1,$2,now()-interval '1 day',now()+interval '1 day')`, f.uid, f.sid); err != nil {
+		t.Fatal(err)
+	}
+	user := f.db.Raw.Collection("users").Doc(f.uid)
+	if _, err := user.Collection("deleted_conversations").Doc("recording").Set(ctx, map[string]any{"v3_source_notice": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.publishExternal(f.runtime.writer); err != nil && !errors.Is(err, session.ErrMissingBinding) {
+		t.Fatal(err)
+	}
+	var unchanged bool
+	if err := f.pool.QueryRow(ctx, `SELECT (v3_source IS NULL AND retry_at>now() AND fenced_at IS NULL)
+	FROM session_privacy_purges WHERE uid=$1 AND conversation_id=$2`, f.uid, f.sid).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("old alias modified: %v", err)
 	}
 }

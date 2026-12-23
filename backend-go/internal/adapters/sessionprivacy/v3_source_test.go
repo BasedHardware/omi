@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -32,7 +33,9 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	early := noHold(func(context.Context, string, string) error { t.Fatal("unprotected erase"); return nil })
-	early.AwaitSource = func(_ context.Context, uid, id string) (bool, error) { return uid == "owner" && id == "r", nil }
+	early.AwaitSource = func(_ context.Context, uid, id string, _ time.Time) (bool, error) {
+		return uid == "owner" && id == "r", nil
+	}
 	for range 2 {
 		if _, err := s.pool.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp()`); err != nil {
 			t.Fatal(err)
@@ -42,7 +45,7 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if err := s.EnqueueV3Source(ctx, "owner", "r"); err != nil {
+		if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now().Add(-time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,7 +89,7 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 	if err != nil || !valid {
 		t.Fatalf("source result or neighbour changed: %v", err)
 	}
-	if err := s.EnqueueV3Source(ctx, "owner", "r"); err != nil {
+	if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if worked, err := s.Purge(ctx, erase); worked || err != nil {
@@ -112,7 +115,7 @@ func TestV3SourceDefersPartialUpload(t *testing.T) {
         INSERT INTO session_external_parts(uid,content_id,epoch,chunk_key,payload) VALUES ('owner',repeat('c',64),7,'first','{}');`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EnqueueV3Source(ctx, "owner", "r"); err == nil {
+	if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now().Add(-time.Minute)); err == nil {
 		t.Fatal("unsettled multipart accepted")
 	}
 	var valid bool
@@ -134,7 +137,7 @@ func TestV3SourceWaitsForLeaseAndErasesLateResult(t *testing.T) {
 				statement_timestamp(),statement_timestamp(),statement_timestamp()+interval '1 minute');`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EnqueueV3Source(ctx, "owner", "source"); err != nil {
+	if err := s.EnqueueV3Source(ctx, "owner", "source", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	var removed []string
@@ -170,7 +173,7 @@ func TestV3SourceWaitsForLeaseAndErasesLateResult(t *testing.T) {
 func TestV3SourceWithoutSessionNeverBlocksUnrelatedUpload(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
-	if err := s.EnqueueV3Source(ctx, "owner", "r"); err != nil {
+	if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Admit(ctx, "owner", []Capture{{Start: 5000, End: 5001}}, 120, func() error { return nil }); err != nil {
@@ -178,5 +181,69 @@ func TestV3SourceWithoutSessionNeverBlocksUnrelatedUpload(t *testing.T) {
 	}
 	if err := s.Admit(ctx, "owner", []Capture{{Start: 5000, End: 5001, Target: "r"}}, 120, func() error { t.Fatal("deleted target admitted"); return nil }); err == nil {
 		t.Fatal("lost exact fence")
+	}
+}
+
+// No ordinary job may be advanced, even when an old deletion and a new
+// source happen to point into the same committed multipart receipt.
+func TestV3SourceCannotAdoptEarlierDeletion(t *testing.T) {
+	for _, tc := range []struct{ name, prior string }{
+		{"same", "r"}, {"shared", "neighbour"}, {"account", ""},
+		{"partly erased", "erased"}, {"cancelled", "cancelled"}, {"unaccounted", "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestStore(t)
+			ctx := t.Context()
+			if _, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s)
+ VALUES ('owner','s','r',1,2), ('owner','n','neighbour',1,2);
+ INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,result)
+ VALUES ('owner','one','s',1,2,'complete','{}'), ('owner','other-key','n',1,2,'complete','{}');
+ INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed)
+ VALUES ('owner',repeat('a',64),3,'shared',ARRAY['one','other-key'],true);`); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch tc.prior {
+			case "erased":
+				_, err = s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_count=1,cancelled=true; DELETE FROM session_chunks WHERE chunk_key='other-key'`)
+			case "missing":
+				_, err = s.pool.Exec(ctx, `DELETE FROM session_chunks WHERE chunk_key='other-key'`)
+			case "cancelled":
+				_, err = s.pool.Exec(ctx, `UPDATE session_external_receipts SET cancelled=true`)
+			default:
+				_, err = s.pool.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,enqueued_at,retry_at) VALUES ('owner',$1,now()-interval '1 day',now()+interval '1 day')`, tc.prior)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now()); err == nil {
+				t.Fatal("historical deletion was adopted")
+			}
+			var untouched bool
+			if err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM session_privacy_purges WHERE retry_at<=now() OR v3_source OR fenced_at IS NOT NULL)
+ AND NOT EXISTS(SELECT FROM sessions WHERE deleted_at IS NOT NULL)
+ AND EXISTS(SELECT FROM session_external_receipts WHERE v3_original_pending IS NULL AND cancelled=$1)
+ AND EXISTS(SELECT FROM session_chunks WHERE chunk_key='one' AND result IS NOT NULL)`, tc.prior == "erased" || tc.prior == "cancelled").Scan(&untouched); err != nil || !untouched {
+				t.Fatalf("changed old state: %v", err)
+			}
+		})
+	}
+}
+
+func TestV3SourceCannotSupersedeAccountWipeWithoutReceipts(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+       INSERT INTO session_privacy_purges(uid) VALUES ('owner')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now()); err == nil {
+		t.Fatal("overlapping wipe")
+	}
+	var rows int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM session_privacy_purges`).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("overlap: %d %v", rows, err)
 	}
 }

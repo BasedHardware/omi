@@ -149,7 +149,8 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 
 // Initialization can independently enqueue a non-inferred deletion when it
 // encounters a fresh tombstone. Wait for its source notice on either path.
-func (p sessionPurger) awaitSource(ctx context.Context, uid, id string) (bool, error) {
+func (p sessionPurger) awaitSource(ctx context.Context, uid, id string, enqueued time.Time) (bool, error) {
+	var created time.Time
 	var marker struct {
 		Source bool `firestore:"v3_source_notice"`
 	}
@@ -159,12 +160,58 @@ func (p sessionPurger) awaitSource(ctx context.Context, uid, id string) (bool, e
 			if err != nil {
 				return err
 			}
-			_, err = tx.Get(ref, &marker)
+			created, _, err = tx.GetTimestamps(ref, &marker)
 			return err
 		})
 	})
 	if errors.Is(err, queue.ErrErased) {
 		return false, nil
 	}
-	return marker.Source, err
+	// A later marker must not change an existing deletion or its retry schedule.
+	return marker.Source && !created.IsZero() && !created.After(enqueued), err
+}
+
+// A notice is only a delivery hint. Require the exact new release and its
+// originating cascade under this owner, including on redelivery. Use the
+// source's server creation time, never a timestamp supplied in the POST.
+func (p sessionPurger) enqueueSource(ctx context.Context, uid, id string) error {
+	var created time.Time
+	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
+			ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
+			if err != nil {
+				return err
+			}
+			var source struct {
+				Notice bool   `firestore:"v3_source_notice"`
+				Card   string `firestore:"v3_source_card"`
+			}
+			created, _, err = tx.GetTimestamps(ref, &source)
+			if err != nil {
+				return err
+			}
+			if created.IsZero() || !source.Notice || !sessionprivacy.ValidID(source.Card) || source.Card == id {
+				return errors.New("missing source release")
+			}
+			card, err := docstore.Doc("users", uid, "deleted_conversations", source.Card)
+			if err != nil {
+				return err
+			}
+			var intent struct {
+				Cascade bool `firestore:"v3_source_cascade"`
+			}
+			start, _, err := tx.GetTimestamps(card, &intent)
+			if err != nil {
+				return err
+			}
+			if start.IsZero() || start.After(created) || !intent.Cascade {
+				return errors.New("missing source cascade")
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return p.store.EnqueueV3Source(ctx, uid, id, created)
 }

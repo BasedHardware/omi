@@ -1045,3 +1045,27 @@ def test_cascade_after_hold_release_upgrades_the_new_tombstone(plane, cascade, m
     finally:
         conversation_tombstones._DEFERRED_BATCH_PURGES.reset(token)
     assert _tombstone(plane, 'c1')['v3_source_cascade'] is True
+
+
+def test_held_legacy_cascade_stays_unmarked_after_retry_and_release(plane, cascade, monkeypatch):
+    _hold(plane)
+    plane.docs[_conversation_path('c1')]['v3_derived'] = True
+    monkeypatch.setattr(conversation_tombstones, 'V3_SOURCE_CASCADE', False)
+    assert _accept_behind_peer(cascade).status_code == 204
+    monkeypatch.setattr(conversation_tombstones, 'V3_SOURCE_CASCADE', True)
+    assert _accept_behind_peer(cascade).status_code == 204
+    assert 'v3_source_cascade' not in _tombstone(plane, 'c1')
+    _hold(plane, active=False)
+    _advance(plane, 3600)
+    monkeypatch.setattr('database.conversations_v3.firestore.transactional', lambda fn: fn)
+    outcomes, _ = _drain_erasures(plane, cascade)
+    assert 'erased' in outcomes
+    assert 'v3_source_cascade' not in _tombstone(plane, 'c1')
+
+
+def test_soft_deleted_card_without_tombstone_does_not_gain_source_permission(plane, cascade, monkeypatch):
+    _hold(plane)
+    plane.docs[_conversation_path('c1')].update({'v3_derived': True, 'deleted': True})
+    monkeypatch.setattr(conversation_tombstones, 'V3_SOURCE_CASCADE', True)
+    assert _accept_behind_peer(cascade).status_code == 204
+    assert 'v3_source_cascade' not in _tombstone(plane, 'c1')

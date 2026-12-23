@@ -127,9 +127,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	privacyAuth := batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
 	}
-	registerSessionPrivacy(mux, privacyAuth, privacy)
-	registerRecordRetention(mux, privacyAuth, store)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
+	registerSessionPrivacy(mux, privacyAuth, purger)
+	registerRecordRetention(mux, privacyAuth, store)
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
 		closeRuntime()

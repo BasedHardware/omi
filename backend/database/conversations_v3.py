@@ -3154,10 +3154,22 @@ def release_claims(uid, row, *, firestore_client=None):
         ids = set(current.get('v3_recording_ids') or []) | {
             p['recording_id'] for p in current.get('recording_pieces') or []
         }
-        snapshots = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
+        recordings = {rid: coll.document(rid).get(transaction=tx).to_dict() or {} for rid in ids}
         cascade = (intent.to_dict() or {}).get('v3_source_cascade') is True and not current.get('sync_merged_into')
-        for rid, snapshot in snapshots:
-            recording = snapshot.to_dict() or {}
+        # A new card may retain a link to an earlier independent deletion.
+        # Leave those sources on their existing path. All reads precede writes.
+        fresh = {
+            rid
+            for rid, recording in recordings.items()
+            if cascade
+            and recording.get('recording')
+            and not recording.get('deleted')
+            and not recording.get('v3_audio_erased')
+            and recording.get('claims')
+            and all(c['conversation_id'] == row['id'] for c in recording['claims'])
+            and not tombstones.document(rid).get(transaction=tx).exists
+        }
+        for rid, recording in recordings.items():
             if not recording.get('recording'):
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] != row['id']]
@@ -3193,7 +3205,7 @@ def release_claims(uid, row, *, firestore_client=None):
                 {
                     'claims': claims,
                     'deleted_spans': spans,
-                    **go_conversation_purge.release_fields(recording, row['id'], claims, cascade),
+                    **go_conversation_purge.release_fields(recording, row['id'], claims, rid in fresh),
                     **({'v3_backfill_deleted_copies': deleted_copies} if deleted_copies else {}),
                     # A backfill donor is a legacy conversation hidden only for the spot check: deleting
                     # a backfilled copy never erases the donor's audio or tombstones it; undo restores it.
@@ -3646,7 +3658,12 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
             not row.get('recording')
             or not row.get('v3_audio_purge_pending')
             or (
-                row.get('v3_go_source_release') and (row.get('sync_merged_into') or row.get('v3_claims_transferred_to'))
+                row.get('v3_go_source_release')
+                and (
+                    row.get('sync_merged_into')
+                    or row.get('v3_claims_transferred_to')
+                    or not go_conversation_purge.source_closure_matches(row, intent)
+                )
             )
             or row.get('v3_backfill_run')
             or row.get('claims')

@@ -36,7 +36,7 @@ func TestSessionPrivacyUsesComputeAudienceAndSubject(t *testing.T) {
 		return &idtoken.Payload{Issuer: "accounts.google.com", Subject: token}, nil
 	}
 	auth := batchComputeEndpoint{caller: authorizeBatchCompute(validate, "worker-audience", "trusted")}
-	registerSessionPrivacy(mux, auth, sessionprivacy.Store{})
+	registerSessionPrivacy(mux, auth, sessionPurger{})
 	for _, tc := range []struct {
 		token string
 		want  int
@@ -143,7 +143,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		func(context.Context, string, string) (*idtoken.Payload, error) {
 			return &idtoken.Payload{Issuer: "accounts.google.com", Subject: "trusted"}, nil
 		}, "worker-audience", "trusted")}
-	registerSessionPrivacy(mux, auth, privacy)
+	registerSessionPrivacy(mux, auth, sessionPurger{store: privacy})
 	notice := func(uid, revision, state string, purge bool) {
 		t.Helper()
 		body := fmt.Sprintf(`{"version":1,"uid":%q,"revision":%q,"generation":1,"state":%q,"deleting":false,"purge_staging":%t}`,

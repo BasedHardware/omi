@@ -27,7 +27,8 @@ type privacyConversationWire struct {
 	ConversationID string `json:"conversation_id"`
 }
 
-func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store sessionprivacy.Store) {
+func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, purger sessionPurger) {
+	store := purger.store
 	mux.HandleFunc("POST "+sessionPrivacyPath, auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyWire) {
 		if body.Generation == nil || body.Deleting == nil || (body.State != "refused" && body.State != "allowed") {
 			batchComputeError(w, http.StatusBadRequest)
@@ -51,7 +52,7 @@ func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store
 	})))
 	mux.HandleFunc("POST "+sessionPrivacyPath+"/conversation-delete", auth.authenticate(conversationDelete(store.EnqueueConversation)))
 	if v3SourcePurge {
-		mux.HandleFunc("POST "+sessionPrivacyPath+"/v3-source-delete", auth.authenticate(conversationDelete(store.EnqueueV3Source)))
+		mux.HandleFunc("POST "+sessionPrivacyPath+"/v3-source-delete", auth.authenticate(conversationDelete(purger.enqueueSource)))
 	}
 }
 
