@@ -6,6 +6,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | --- | --- | --- | --- | --- |
 | walSpeechRetentionObserved | WAL Speech Retention Observed | flagged_count, flagged_estimated_bytes, flagged_early_age_removals, transcript_only_early_removals | active | wal-speech-retention |
 | onDeviceTranscriptionUsed | On Device Transcription Used | route, audio_ms, segment_count | active | on-device-transcription-usage |
+| onDeviceQueueOutcome | On Device Queue Outcome | result | active | on-device-queue-outcomes |
 | walWriteReceipt | WAL Write Receipt | result, recovered, withheld | active | wal-write-receipt |
 | savedPendantReconnectObserved | Saved Pendant Reconnect | trigger, attempt, result, disconnected_ms | active | saved-pendant-reconnect |
 | onboardingCompleted | Onboarding Completed | none | active | mobile-instrumentation-presence |
