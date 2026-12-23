@@ -205,6 +205,23 @@ def test_unsigned_cannot_replay_even_a_match(phone, world, monkeypatch):
     assert not world.bucket.attempts and phone.rows == before
 
 
+@pytest.mark.parametrize('edge', ['before', 'after', 'trailing', 'overlap', 'boundary'])
+def test_unsigned_original_does_not_cross_recordings(phone, world, edge):
+    first, target = phone.rows[cases.FIRST], phone.rows[ROW_PATH]
+    if edge == 'before':
+        target['started_at'] = phone.capture + timedelta(milliseconds=1)
+    elif edge == 'after':
+        target['finished_at'] = phone.capture + timedelta(milliseconds=199)
+    elif edge == 'overlap':
+        first['finished_at'] = target['started_at'] + timedelta(milliseconds=1)
+    else:
+        first['finished_at'] = phone.capture - timedelta(seconds=60 if edge == 'boundary' else 59)
+        target['started_at'] = phone.capture - timedelta(seconds=30)
+    before = deepcopy(phone.rows)
+    assert phone.unsigned(s1=True).status_code == 409
+    assert not world.bucket.attempts and phone.rows == before
+
+
 @pytest.mark.parametrize('shift', [-120, 120])
 def test_file_outside_recording_window_is_refused(phone, world, shift):
     row = phone.rows[ROW_PATH]
