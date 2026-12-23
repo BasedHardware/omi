@@ -86,6 +86,16 @@ func (f *recordFixture) checkKept() {
 	}
 }
 
+// checkErased also accepts the replay fence that each further chunk of the session leaves.
+func (f *recordFixture) checkErased(id string) {
+	f.t.Helper()
+	if f.count("SELECT count(*) FROM sessions") != 0 || f.count("SELECT count(*) FROM session_chunks") != 0 ||
+		f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NULL") != 0 ||
+		f.count("SELECT count(*) FROM session_privacy_purges WHERE conversation_id='"+id+"'") != 1 {
+		f.t.Fatal("purge incomplete")
+	}
+}
+
 func TestMergedConversationIsNotPurged(t *testing.T) {
 	t.Run("then the survivor is deleted", func(t *testing.T) {
 		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
@@ -104,7 +114,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.passes(2)
-		f.checkPurged(f.sid)
+		f.checkErased(f.sid)
 	})
 	t.Run("then the account is deleted", func(t *testing.T) {
 		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
@@ -114,7 +124,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.passes(2)
-		f.checkPurged("")
+		f.checkErased("")
 	})
 	t.Run("through two merges", func(t *testing.T) {
 		f := inferredPurge(t, func(f *recordFixture) {
@@ -154,7 +164,7 @@ func TestInferredPurgeErasesRealDeletions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := inferredPurge(t, change)
 			f.passes(2)
-			f.checkPurged(f.sid)
+			f.checkErased(f.sid)
 		})
 	}
 }
