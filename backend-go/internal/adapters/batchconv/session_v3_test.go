@@ -40,6 +40,13 @@ func openV3(t *testing.T) *v3Bench {
 
 func (b *v3Bench) initialize(t *testing.T) session.Conversation {
 	t.Helper()
+	if b.row.MatchesDevice() { // The store saves the match before the first write.
+		live, err := b.writer.MatchDevice(t.Context(), b.a, b.row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.row.DeviceTarget = &live
+	}
 	target, err := b.writer.Initialize(t.Context(), b.a, b.row)
 	if err != nil {
 		t.Fatal(err)

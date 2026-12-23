@@ -171,6 +171,7 @@ async def _wake_v3(payload: dict) -> JSONResponse:
 
     The recording is already stored ``v3_pending``, so a wake that fails here waits for the v3 sweep.
     """
+    from utils.batch_pipeline import go_usage
     from utils.conversations.v3 import triggers
 
     uid, conversation_id = payload.get('uid'), payload.get('conversation_id')
@@ -180,6 +181,8 @@ async def _wake_v3(payload: dict) -> JSONResponse:
         return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})
     recording = {'id': conversation_id, 'recording': True}
     await run_blocking(db_executor, triggers.committed_sync_assignment, uid, recording)
+    # A v3 upload gets no summary delivery, where every other Go upload settles its owner's usage.
+    await run_blocking(postprocess_executor, go_usage.publish_quietly, uid)
     return JSONResponse(status_code=200, content={'status': 'woken'})
 
 
