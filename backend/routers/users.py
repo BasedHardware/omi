@@ -163,6 +163,7 @@ from database import (
 )
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
@@ -1305,6 +1306,8 @@ async def get_user_subscription_endpoint(
     response, already_read = await run_billing_read(
         budget, lambda: _get_user_subscription(request, uid, x_app_platform, x_app_version, x_app_build)
     )
+    if not response.show_subscription_ui:
+        start_hidden_signup_check(uid, x_app_platform, x_app_version)
     response.cloud_screen_vectors = await run_billing_read(
         budget,
         lambda: _subscription_screen_vectors(uid, already_read),
