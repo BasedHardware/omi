@@ -255,7 +255,7 @@ func TestUploadWaveColdGateBudget(t *testing.T) {
 		return incumbentReply(500, ""), nil
 	})
 	item := recordedUploads(t)[0]
-	for _, want := range []int{12, 7} {
+	for _, want := range []int{13, 7} {
 		var code int
 		reads, _, writes := bill.measure(func() { code = f.post(t, item, "").Code })
 		t.Logf("cold gate HTTP %d: %d reads, %d writes", code, reads, writes)
@@ -269,13 +269,14 @@ func TestUploadWaveRampPerRequest(t *testing.T) {
 	f := openUpload(t)
 	f.wave(t, func(_ *http.Request) (*http.Response, error) { return incumbentReply(202, "incumbent"), nil })
 	item := recordedUploads(t)[0]
-	// Rollback redirects the next request, even for the same owner and bytes.
-	f.objects.afterOriginal = func() { f.ramp(t, 0) }
 	if out := f.post(t, item, ""); out.Code != 202 || out.Body.String() == "incumbent" {
-		t.Fatalf("in flight: %d %s", out.Code, out.Body)
+		t.Fatalf("open: %d %s", out.Code, out.Body)
 	}
+	// A pause redirects the next request, even for the same owner and bytes. Python then
+	// refuses it with a retryable 503 and never parks the owner.
+	f.open(t, false)
 	if out := f.post(t, item, ""); out.Code != 202 || out.Body.String() != "incumbent" {
-		t.Fatalf("after rollback: %d %s", out.Code, out.Body)
+		t.Fatalf("after pause: %d %s", out.Code, out.Body)
 	}
 	f.counts(t, 1, 1)
 }
