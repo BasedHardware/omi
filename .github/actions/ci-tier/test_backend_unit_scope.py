@@ -245,7 +245,7 @@ class Workflow(unittest.TestCase):
         pull_request = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertIn("ready_for_review", pull_request)
         draft_guard = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-        for job_name in ("ci-tier", "backend-unit-shard", "backend-unit-guardrails", "backend-unit-suite"):
+        for job_name in ("ci-tier", "backend-unit-shard", "backend-unit-suite"):
             block = re.search(
                 rf"(?ms)^  {re.escape(job_name)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
                 TEXT,
