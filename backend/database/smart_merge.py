@@ -431,7 +431,7 @@ def absorb_conversation(
                 ancestor_id: collection.document(ancestor_id).get(transaction=transaction).to_dict()
                 for ancestor_id in union_ancestors
             }
-            if any(has_retained_custody(row) for row in ancestor_rows.values()):
+            if any(has_retained_custody(row) or has_device_original(row) for row in ancestor_rows.values()):
                 return AbsorbResult('rejected', 'conversation_not_eligible')
         else:
             ancestor_rows = {}

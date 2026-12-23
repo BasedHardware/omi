@@ -119,10 +119,10 @@ def _describe(paths, source, deadline):
     described: dict = {}
     budget = ArtifactReadBudget(deadline, 0, 0)
     read_staged_packets(paths, budget, descriptors=described, normalize_opus_names=True)
-    files = [described.get(str(path).rsplit('/', 1)[-1]) for path in paths]
-    if any(
-        entry is None
-        or entry['codec'] != 'opus'
+    names = [str(path).rsplit('/', 1)[-1] for path in paths]
+    files: list[dict] = [described[name] for name in names if name in described]
+    if len(files) != len(paths) or any(
+        entry['codec'] != 'opus'
         or entry['sample_rate'] != 16000
         or detect_source_from_filenames([entry['name']]).value != source
         for entry in files

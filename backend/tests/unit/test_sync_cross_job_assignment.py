@@ -910,6 +910,15 @@ def test_new_audio_between_conversations_never_absorbs_saved_phone_audio(saved):
     assert ('held' in result['sync_merged_from']) is not saved
 
 
+def test_a_neighbour_may_join_a_conversation_with_saved_phone_audio():
+    store = saved_neighbours()
+    store.rows[('users', 'u', 'conversations', 'held')][SAVED] = 1
+    # The marked conversation keeps its id, so its archived audio stays within reach of a deletion.
+    result, created, survivors = intake(store, chunk('late', 1030, text='Said in between.'), target_id='held')
+    assert result['id'] == 'held' and not created and survivors
+    assert 'plain' in result['sync_merged_from']
+
+
 def test_a_retry_held_by_a_conversation_with_saved_phone_audio_returns_to_it():
     store = saved_neighbours()
     held = store.rows[('users', 'u', 'conversations', 'held')]

@@ -354,10 +354,12 @@ func TestAssignmentLeavesSavedPhoneAudioInPlace(t *testing.T) {
 		offset               time.Duration
 		saved                any
 		absorbed             bool
+		target               string
 	}{
-		{"unmarked is absorbed", "late", "plain", 30 * time.Second, nil, true},
-		{"marked stays", "late", "plain", 30 * time.Second, int64(1), false},
-		{"its own retry returns to it", "held", "held", time.Minute, int64(1), false},
+		{"unmarked is absorbed", "late", "plain", 30 * time.Second, nil, true, ""},
+		{"marked stays", "late", "plain", 30 * time.Second, int64(1), false, ""},
+		{"its own retry returns to it", "held", "held", time.Minute, int64(1), false, ""},
+		{"a neighbour may join it", "late", "held", 30 * time.Second, int64(1), true, "held"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -369,7 +371,7 @@ func TestAssignmentLeavesSavedPhoneAudioInPlace(t *testing.T) {
 			}
 			rows["conversations/held"]["record_wal_device_original_v1"] = tc.saved
 			rows[assignRecent] = AssignmentRow{"entries": []any{map[string]any(rows["conversations/plain"]), map[string]any(rows["conversations/held"])}}
-			plan, err := PlanAssignment(AssignmentInput{Incoming: line(tc.incoming, tc.offset), Rows: rows, CandidateID: "plain", Now: at,
+			plan, err := PlanAssignment(AssignmentInput{Incoming: line(tc.incoming, tc.offset), Rows: rows, TargetID: tc.target, CandidateID: "plain", Now: at,
 				UUIDv5URL: assignmentTestUUID, Policy: AssignmentPolicy{}})
 			if err != nil {
 				t.Fatal(err)
@@ -377,12 +379,9 @@ func TestAssignmentLeavesSavedPhoneAudioInPlace(t *testing.T) {
 			if plan.ConversationID != tc.want {
 				t.Fatalf("audio landed in %s, want %s", plan.ConversationID, tc.want)
 			}
-			if tc.want == "plain" {
-				if _, moved := plan.Changes["conversations/held"]; moved != tc.absorbed {
-					t.Fatalf("absorbed = %v, want %v", moved, tc.absorbed)
-				}
-			} else if _, touched := plan.Changes["conversations/plain"]; touched {
-				t.Fatal("the retry changed its neighbour")
+			other := map[string]string{"plain": "held", "held": "plain"}[tc.want]
+			if _, moved := plan.Changes["conversations/"+other]; moved != tc.absorbed {
+				t.Fatalf("%s absorbed = %v, want %v", other, moved, tc.absorbed)
 			}
 		})
 	}
