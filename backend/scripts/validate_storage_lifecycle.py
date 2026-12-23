@@ -14,12 +14,15 @@ The load-bearing facts this guards:
   ``--allow-rule-removal-of <apply document>`` permits dropping only rules that
   the apply variant declared (the Coldline rule); any other live rule still
   blocks. ``--allow-rule-removal`` remains as an explicit operator override.
-* No ``Delete`` action may reach ``chunks/``, including unscoped Deletes
-  and the historical scoped noncurrent chunk-deletion proposal.
-* At most one ``SetStorageClass`` rule is permitted, targeting COLDLINE from
-  STANDARD/MULTI_REGIONAL and prefix-scoped to exactly ``chunks/``. David
-  dropped the prod-stock ARCHIVE transition on 11-02 because of its one-time
-  operation cost. The new-empty-bucket forward policy is a separate contract.
+* No ``Delete`` action may reach ``chunks/`` or the canonical raw capture
+  prefixes (``raw-live/``, ``raw-sync/``, ``raw-mobile-batch/``), including
+  unscoped Deletes and the historical scoped noncurrent chunk-deletion proposal.
+* Every ``SetStorageClass`` rule must target ``COLDLINE`` from
+  ``STANDARD``/``MULTI_REGIONAL`` and be prefix-scoped to ``['chunks/']`` or
+  ``['raw-live/', 'raw-sync/', 'raw-mobile-batch/']`` (at most one per scope).
+  David dropped the prod-stock ARCHIVE transition on 11-02 because of its
+  one-time operation cost. The new-empty-bucket forward policy is a separate
+  contract.
 * For prod, the existing seven-day noncurrent playback/merged cache Delete is
   preserved verbatim. All other noncurrent-version rules (``isLive: false`` and friends) are
   forbidden: a bucket-wide noncurrent rule would move ``playback/`` noncurrent
@@ -40,6 +43,12 @@ else:
     from retention_contract import floor_violations, load as load_retention_contract
 
 CHUNKS_PREFIX = "chunks/"
+RAW_CAPTURE_PREFIXES: tuple[str, ...] = ("raw-live/", "raw-sync/", "raw-mobile-batch/")
+PROTECTED_AUDIO_PREFIXES: tuple[str, ...] = (CHUNKS_PREFIX, *RAW_CAPTURE_PREFIXES)
+ALLOWED_COLDLINE_PREFIX_SCOPES: tuple[list[str], ...] = (
+    [CHUNKS_PREFIX],
+    list(RAW_CAPTURE_PREFIXES),
+)
 ALLOWED_ACTIONS = {"Delete", "SetStorageClass"}
 ALLOWED_SOURCE_CLASSES = {"STANDARD", "MULTI_REGIONAL"}
 NONCURRENT_CONDITION_KEYS = ("daysSinceNoncurrentTime", "noncurrentTimeBefore", "numNewerVersions")
@@ -53,6 +62,14 @@ PROD_COLDLINE_RULE: dict[str, Any] = {
         "matchesPrefix": ["chunks/"],
         "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
         "matchesSuffix": [".batch.enc", ".batch.bin"],
+    },
+}
+RAW_COLDLINE_RULE: dict[str, Any] = {
+    "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
+    "condition": {
+        "age": 30,
+        "matchesPrefix": list(RAW_CAPTURE_PREFIXES),
+        "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
     },
 }
 PROD_SIZE_FLOOR = 131072
@@ -90,9 +107,13 @@ def _rules(document: Mapping[str, Any] | None) -> list[Any]:
     return list(rules) if isinstance(rules, list) else []
 
 
-def _prefix_touches_chunks(prefix: str) -> bool:
-    """True when a lifecycle prefix can select an object under ``chunks/``."""
-    return prefix.startswith(CHUNKS_PREFIX) or CHUNKS_PREFIX.startswith(prefix)
+def _matching_protected_prefixes(prefix: str) -> list[str]:
+    """Return canonical audio prefixes that ``prefix`` could select."""
+    return [
+        protected
+        for protected in PROTECTED_AUDIO_PREFIXES
+        if prefix.startswith(protected) or protected.startswith(prefix)
+    ]
 
 
 def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
@@ -113,7 +134,7 @@ def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
             errors.append("regional lifecycle must be the approved derived policy or its empty rollback")
         return errors
 
-    set_class_rules = 0
+    seen_coldline_scopes: list[list[str]] = []
     for index, rule in enumerate(lifecycle["rule"]):
         if not isinstance(rule, Mapping):
             errors.append(f"desired rule {index} is not an object")
@@ -146,29 +167,34 @@ def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
         if action_type == "Delete":
             if not prefixes:
                 errors.append(
-                    f"desired rule {index} is an unscoped Delete; a Delete rule must never be able to match {CHUNKS_PREFIX!r}"
+                    f"desired rule {index} is an unscoped Delete; a Delete rule must never be able to match "
+                    f"{PROTECTED_AUDIO_PREFIXES!r}"
                 )
             else:
                 for prefix in prefixes:
-                    if _prefix_touches_chunks(prefix):
+                    for protected in _matching_protected_prefixes(prefix):
                         errors.append(
-                            f"desired rule {index} is a Delete rule whose prefix {prefix!r} can match {CHUNKS_PREFIX!r}"
+                            f"desired rule {index} is a Delete rule whose prefix {prefix!r} can match {protected!r}"
                         )
         else:  # SetStorageClass
             if "sizeAboveBytes" in condition and rule != PROD_COLDLINE_SIZE_RULE:
                 errors.append(f"desired rule {index} must use the reviewed prod Coldline size floor")
             target_class = action.get("storageClass")
-            set_class_rules += 1
             if target_class != "COLDLINE":
                 errors.append(f"desired rule {index} must set storageClass COLDLINE, got {target_class!r}")
             age = condition.get("age")
             if not isinstance(age, int) or isinstance(age, bool) or age < 30:
                 errors.append(f"desired rule {index} must carry an integer age >= 30, got {age!r}")
-            if list(prefixes or []) != [CHUNKS_PREFIX]:
+            prefix_scope = list(prefixes or [])
+            if prefix_scope not in ALLOWED_COLDLINE_PREFIX_SCOPES:
                 errors.append(
-                    f"desired rule {index} SetStorageClass must be prefix-scoped to exactly ['{CHUNKS_PREFIX}'], "
-                    f"got {prefixes!r}"
+                    f"desired rule {index} SetStorageClass must be prefix-scoped to exactly one of "
+                    f"{list(ALLOWED_COLDLINE_PREFIX_SCOPES)!r}, got {prefixes!r}"
                 )
+            elif prefix_scope in seen_coldline_scopes:
+                errors.append(f"desired rule {index} duplicates SetStorageClass prefix scope {prefix_scope!r}")
+            else:
+                seen_coldline_scopes.append(prefix_scope)
             source_classes = condition.get("matchesStorageClass")
             classes_ok = (
                 isinstance(source_classes, list)
@@ -182,8 +208,6 @@ def validate_desired_document(document: Mapping[str, Any]) -> list[str]:
                     f"got {source_classes!r}"
                 )
 
-    if set_class_rules > 1:
-        errors.append(f"desired document declares {set_class_rules} SetStorageClass rules; at most one is expected")
     if bucket == PROD_BUCKET:
         for legacy in (*LEGACY_DELETE_RULES, PROD_NONCURRENT_CACHE_RULE):
             if legacy not in lifecycle["rule"]:
@@ -243,12 +267,17 @@ def validate_against_live(
 
         # Check both directions so a stale declaration cannot introduce a
         # Delete or remove a live rule during apply or rollback.
-        def without_size_floor(rules):
-            return [PROD_COLDLINE_RULE if rule == PROD_COLDLINE_SIZE_RULE else rule for rule in rules]
+        def without_reviewed_coldline_changes(rules):
+            return [
+                PROD_COLDLINE_RULE if rule == PROD_COLDLINE_SIZE_RULE else rule
+                for rule in rules
+                if rule != RAW_COLDLINE_RULE
+            ]
 
-        if without_size_floor(live_rules) != without_size_floor(desired_rules):
+        if without_reviewed_coldline_changes(live_rules) != without_reviewed_coldline_changes(desired_rules):
             errors.append(
-                "prod lifecycle may only change the reviewed Coldline size floor against the live ordered rules"
+                "prod lifecycle may only change the reviewed Coldline size floor and raw-* Coldline rule "
+                "against the live ordered rules"
             )
     if allow_rule_removal_of is not None or (bucket != PROD_BUCKET and not allow_rule_removal):
         # Scoped removal (rollback): only rules the apply variant declared may
