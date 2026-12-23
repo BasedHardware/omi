@@ -140,7 +140,7 @@ def test_merge_stops_when_skipped_audio_has_no_other_copy(world, caplog, reason)
     assert_stopped(world, run_merge(world, caplog), reason)
 
 
-@pytest.mark.parametrize('reason', SKIPS)
+@pytest.mark.parametrize('reason', [reason for reason in SKIPS if reason != 'arrival_clock'])
 def test_merge_goes_through_when_another_copy_covers_the_skipped_audio(world, caplog, reason):
     SKIPS[reason](world)
     store_chunk(world, START - 1, 3)
@@ -148,6 +148,12 @@ def test_merge_goes_through_when_another_copy_covers_the_skipped_audio(world, ca
     assert done is True
     assert world.delete_source.call_count == 2
     assert 'outcome=covered attempt=1 objects=1 seconds=1.0 uncovered_seconds=0.0' in line
+
+
+def test_time_alone_never_covers_a_pack_on_an_estimated_clock(world, caplog):
+    metadata_case(clock_source='arrival_estimate')(world)
+    store_chunk(world, START - 1, 3)  # Silence at the same time, not the pack's audio.
+    assert_stopped(world, run_merge(world, caplog), 'arrival_clock')
 
 
 def test_disabled_gapped_packs_stop_the_merge(world, monkeypatch, caplog):

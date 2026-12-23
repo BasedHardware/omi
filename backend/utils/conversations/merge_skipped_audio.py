@@ -116,11 +116,12 @@ def require_skipped_audio_covered(
 ) -> None:
     """Raise unless the ``(chunks, skipped)`` of every source shows each skipped object is covered.
 
-    A chunk without a recorded length proves nothing by its time, only by holding the same PCM. A
-    skipped object without valid times proves nothing either. Coverage never comes from another source: two devices recording at once hold
-    different audio. Every attempt that met a skip logs one line without ids; ``attempt=1`` (0 for a
-    merge without a job) counts merges rather than retries. ``readable_left_out`` only counts readable
-    packs dropped for a chunk without a recorded length; those don't stop the merge.
+    A chunk without a recorded length proves nothing by its time, only by holding the same PCM. The
+    same goes for any chunk beside a skipped object on an estimated clock. A skipped object without
+    valid times proves nothing either. Coverage never comes from another source: two devices
+    recording at once hold different audio. Every attempt that met a skip logs one line without ids;
+    ``attempt=1`` (0 for a merge without a job) counts merges rather than retries. ``readable_left_out``
+    only counts readable packs dropped for a chunk without a recorded length; those don't stop the merge.
     """
     skipped_seconds = uncovered = 0.0
     unmeasured = left_out = 0
@@ -141,7 +142,8 @@ def require_skipped_audio_covered(
                 unmeasured += 1
                 stop = True
                 continue
-            missing, lost = _uncovered(*bounds, measured)
+            # An estimated clock says nothing about when its audio was recorded, so time never covers it.
+            missing, lost = _uncovered(*bounds, [] if item['reason'] == 'arrival_clock' else measured)
             skipped_seconds += bounds[1] - bounds[0]
             if lost:
                 unplaced.append((item, missing))
