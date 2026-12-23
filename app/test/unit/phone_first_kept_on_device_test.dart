@@ -81,21 +81,13 @@ void main() {
     test('a job status says kept_on_device by status or by reason code', () {
       expect(_kept('j').keptOnDevice, isTrue);
       expect(
-        SyncJobStatusResponse.fromJson({
-          'job_id': 'j',
-          'status': 'queued',
-          'reason_code': 'keep_on_device',
-        }).keptOnDevice,
-        isTrue,
-      );
+          SyncJobStatusResponse.fromJson({'job_id': 'j', 'status': 'queued', 'reason_code': 'keep_on_device'})
+              .keptOnDevice,
+          isTrue);
       expect(
-        SyncJobStatusResponse.fromJson({
-          'job_id': 'j',
-          'status': 'processing',
-          'reason_code': 'allowance_held',
-        }).keptOnDevice,
-        isFalse,
-      );
+          SyncJobStatusResponse.fromJson({'job_id': 'j', 'status': 'processing', 'reason_code': 'allowance_held'})
+              .keptOnDevice,
+          isFalse);
     });
 
     test('a synchronous upload answer can carry kept_on_device', () {
@@ -138,12 +130,10 @@ void main() {
   group('reconciliation', () {
     test('kept_on_device keeps the recording on the phone for on-device transcription', () async {
       final listener = _Listener();
-      final sync = LocalWalSyncImpl(
-        listener,
-        now: () => now,
-        persistWals: (_) async {},
-        jobStatusFetcher: (id) async => SyncJobFetch(SyncJobFetchOutcome.ok, _kept(id)),
-      );
+      final sync = LocalWalSyncImpl(listener,
+          now: () => now,
+          persistWals: (_) async {},
+          jobStatusFetcher: (id) async => SyncJobFetch(SyncJobFetchOutcome.ok, _kept(id)));
       final file = await File('${dir.path}/kept.bin').writeAsBytes([1, 2, 3]);
       final wal = uploaded('kept.bin', hold: true)..allowanceHeldUntil = nowSeconds + 3600;
       sync.testWals = [wal];
@@ -168,21 +158,18 @@ void main() {
     });
 
     test('an allowance_held answer is unchanged: it stays uploaded and shows it waits', () async {
-      final sync = LocalWalSyncImpl(
-        _Listener(),
-        now: () => now,
-        persistWals: (_) async {},
-        jobStatusFetcher: (id) async => SyncJobFetch(
-          SyncJobFetchOutcome.ok,
-          SyncJobStatusResponse.fromJson({
-            'job_id': id,
-            'status': 'processing',
-            'reason_code': 'allowance_held',
-            'retry_after': 86400,
-            'poll_after_ms': 300000,
-          }),
-        ),
-      );
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          jobStatusFetcher: (id) async => SyncJobFetch(
+              SyncJobFetchOutcome.ok,
+              SyncJobStatusResponse.fromJson({
+                'job_id': id,
+                'status': 'processing',
+                'reason_code': 'allowance_held',
+                'retry_after': 86400,
+                'poll_after_ms': 300000,
+              })));
       await File('${dir.path}/held.bin').writeAsBytes([1]);
       final wal = uploaded('held.bin');
       sync.testWals = [wal];
@@ -215,14 +202,12 @@ void main() {
     });
 
     test('a failed release leaves allowance custody and retry evidence intact', () async {
-      final sync = LocalWalSyncImpl(
-        _Listener(),
-        now: () => now,
-        persistWals: (rows) async {
-          expect(isAutoUploadEligible(rows.single, nowSeconds: nowSeconds), isFalse);
-          throw const FileSystemException('full');
-        },
-      );
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (rows) async {
+            expect(isAutoUploadEligible(rows.single, nowSeconds: nowSeconds), isFalse);
+            throw const FileSystemException('full');
+          });
       final kept = uploaded('kept.bin')
         ..status = WalStatus.miss
         ..onDeviceOnly = true
@@ -305,29 +290,23 @@ void main() {
         SharedPreferencesUtil().uid = 'owner-a';
         PhoneFirst.update(active: true, capable: true);
         await PhoneFirst.recordAllowance(
-          owner: PhoneFirst.captureAllowanceOwner()!,
-          freeOutOfMinutes: outOfMinutes,
-          at: now,
-        );
+            owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: outOfMinutes, at: now);
         final uploads = <int>[];
         final gate = SyncUploadGate(
-          limiter: SyncRateLimiter.instance,
-          fairUseStatusLoader: () async => {'stage': 'none'},
-          uploader: (
-            files, {
-            onUploadProgress,
-            conversationId,
-            captureEvidence,
-            recordingSessionId,
-            audioStartSeconds,
-            audioEndSeconds,
-            claimLiveCapture = false,
-            geolocation,
-          }) async {
-            uploads.add(files.length);
-            return UploadFilesResult.queued('job-1');
-          },
-        );
+            limiter: SyncRateLimiter.instance,
+            fairUseStatusLoader: () async => {'stage': 'none'},
+            uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async {
+              uploads.add(files.length);
+              return UploadFilesResult.queued('job-1');
+            });
         final sync = LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {}, uploadGate: gate);
         await File('${dir.path}/fresh.bin').writeAsBytes([1, 2, 3]);
         final wal = uploaded('fresh.bin')
