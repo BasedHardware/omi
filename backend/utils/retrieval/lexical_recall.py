@@ -142,7 +142,7 @@ class QueryPlan:
         singles += [
             stem[:-1] + 'ing'
             for c, stem in zip(self.concepts, singles)
-            if c.key.endswith(('ing', 'ed')) and c.forms == {stem} and stem.endswith('e')
+            if c.key.endswith(('ing', 'ed')) and c.forms == frozenset((stem,)) and stem.endswith('e')
         ]
         # One equivalent per concept in turn, so the first word cannot use up the budget.
         depth = max((len(c.related) for c in self.concepts), default=0)
