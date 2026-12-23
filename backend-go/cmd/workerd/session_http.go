@@ -421,10 +421,14 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 }
 
+// seal closes an epoch and pages its receipts once they are final. An early
+// request does not wait for the epoch's work to settle; "drained" then says only
+// that the receipts are final.
 func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
 		Epoch int64  `json:"epoch"`
 		After string `json:"after"`
+		Early bool   `json:"early"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
@@ -435,7 +439,11 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	drained, err := s.store.SealEpoch(ctx, uid, request.Epoch)
+	seal := s.store.SealEpoch
+	if request.Early {
+		seal = s.store.SealEpochEarly
+	}
+	drained, err := seal(ctx, uid, request.Epoch)
 	if err != nil {
 		if s.observeCustody != nil && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrDeleted) {
 			s.observeCustody("seal_error")
