@@ -713,6 +713,23 @@ def test_only_a_paid_owner_releases(monkeypatch, plan_client, subscription):
     read.assert_called_once_with(field_paths=['subscription', 'subscription_promo'])  # Cached per owner.
 
 
+@pytest.mark.parametrize('fresh_stamp', [False, None])
+def test_legacy_release_holds_free_backlog_but_allows_fresh_upload(monkeypatch, plan_client, fresh_stamp):
+    monkeypatch.setenv(METER, 'false')
+    monkeypatch.setenv(RELEASE, 'true')
+    read = plan_client.collection.return_value.document.return_value.get
+    read.return_value.to_dict.return_value = {'subscription': {'plan': 'basic'}}
+    store = MemoryStore()
+    ready(store, 'old', fresh=fresh_stamp)
+    before = deepcopy(store.rows)
+    assert merge(store) is None and store.rows == before
+    ready(store, 'fresh', fresh=True, capture=NOW)
+    assert merge(store)['segment_id'] == 'fresh'
+    assert store.rows['jobs', 'old'] == before['jobs', 'old']
+    assert ('results', 'old') not in store.rows
+    read.assert_called_once_with(field_paths=['subscription', 'subscription_promo'])
+
+
 def test_exempt_owners_stay_held_without_a_read(monkeypatch, plan_client):
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'reviewer')
     assert not any(gate.paid_owner(uid) for uid in ('', 'reviewer', 'omi-release-probe'))

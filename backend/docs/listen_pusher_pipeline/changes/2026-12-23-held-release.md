@@ -6,6 +6,10 @@ mark. Trusted captures must exceed the historical age. Untrusted captures must h
 non-fresh at admission. Marked speech stays out of live fair-use windows and still counts toward
 monthly usage. A token alone does not guarantee transcript-only processing.
 
+Both metered and legacy unmetered provider releases require a paid owner. With the meter
+disabled, ordered merge holds unpaid provider backlog even when the legacy switch is on.
+Fresh provider uploads can still pass the held head.
+
 Merge reads the stored subscription and promotion together. It caches the decision per process
 for up to five minutes. Free, trial, unknown and failed lookups stay held. The worker uses the
 plan catalog without importing CPU intake. The gate stays closed. Before activation, exclude or

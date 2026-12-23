@@ -188,6 +188,7 @@ def test_pl585_fresh_provider_passes_held_backlog_without_releasing_it(h, monkey
     # Explicit release resumes the retained result, after the fresh log entry.
     monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
     monkeypatch.setenv(RELEASE, 'true')
+    monkeypatch.setattr(backlog_release, 'paid_owner', lambda owner_id: owner_id == h.uid('owner'))
     released = OrderedMerge(h.store, head_wait_seconds=60, catch_up_depth=depth).commit_next(
         h.uid('owner'), SETTLED + 1001
     )

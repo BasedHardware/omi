@@ -129,7 +129,9 @@ def _backlog_held(job: dict) -> bool:
     return (
         (job.get('stt_route') or {}).get('stt_route') == 'provider'
         and job.get('fresh_capture') is not True
-        and provider_backlog_held()
+        # The metered lane checks eligibility in backlog_release.read after the gate opens.
+        # Legacy release skips that read, so hold unpaid rows here, including fresh-first predecessors.
+        and (provider_backlog_held() or not backlog_release.paid_owner(job.get('owner_id', '')))
     )
 
 
