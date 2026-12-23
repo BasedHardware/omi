@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:math';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:path/path.dart' as path;
-import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 
 /// Paces repeat custody probes for one recording. The WAL ledger owns audio and
 /// acknowledgment. This state only controls when the gate can send another POST.
@@ -148,9 +148,10 @@ class RecordingWaitDeferrals {
     await target._save();
   }
 
-  /// Only an explicit refusal ([park]) parks a file. A 503 at least 72 hours
-  /// after the first one moves it to the daily retry: the phone can hold the
-  /// only copy. A group hold never parks unsent siblings.
+  /// Only a fresh refusal after 72 hours parks a file. Time spent offline
+  /// alone must never strand a WAL. While [WalTemporary503Retry] is on, a late
+  /// 503 moves the file to the daily retry instead: the phone can hold the only
+  /// copy. [park] always parks. A group hold never parks unsent siblings.
   Future<void> defer(Set<String> keys, int? retryAfterSeconds,
       {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
     if (keys.isEmpty) return;
