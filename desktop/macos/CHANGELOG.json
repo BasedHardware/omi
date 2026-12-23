@@ -2,6 +2,14 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.593",
+      "date": "2026-12-23",
+      "changes": [
+        "Fixed the last words of a stopped recording appearing in the next one when you quickly restart on-device transcription",
+        "Fixed the last words of a recording moving to the next conversation when your Mac wakes up"
+      ]
+    },
+    {
       "version": "0.12.592",
       "date": "2026-12-22",
       "changes": [
