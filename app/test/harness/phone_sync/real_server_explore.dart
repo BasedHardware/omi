@@ -333,6 +333,8 @@ void main() {
   });
   life('account cloud sync off then on', () async {
     final copy = await copyOf('c', 's', fields: {
+      'uid': phone.uid,
+      'record_audio_closed': true,
       'external_data': {'recording_origin_id': 's', 'recording_session_id': 's'}
     });
     await server!.conversation(phone.uid, 'd', nowSeconds - 3000, nowSeconds - 60);
