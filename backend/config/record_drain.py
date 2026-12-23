@@ -172,9 +172,34 @@ def record_drain_failure_backoff_enabled() -> bool:
     return default_on('RECORD_DRAIN_FAILURE_BACKOFF')
 
 
+# SCA-6215: the same unchanged listing refusing the same tail this many times in
+# a row proves the next walk refuses too, so admission skips its download. Aged
+# rows have no seal wake and retried every 15 min, re-reading Coldline audio.
+TAIL_NOT_DURABLE = 'retained capture tail not durable yet'
+TAIL_REFUSAL_REUSE_MIN_REFUSALS = 3
+
+
+def record_tail_refusal_reuse_enabled() -> bool:
+    """Kill switch: RECORD_TAIL_REFUSAL_REUSE=false/0/off/no restores the full download on every retry."""
+    return default_on('RECORD_TAIL_REFUSAL_REUSE')
+
+
 def failure_retry_delay(age_seconds: float) -> int:
     """Retry delay for a row whose admission failed, by its record_pending age."""
     return _retry_delay(FAILURE_RETRY_STEPS, FAILURE_RETRY_MAX_SECONDS, age_seconds)
+
+
+# SCA-6215: a strict inventory refusal counts objects against a fixed limit, so
+# more audio cannot clear it (769 recordings retried every 15 min, 61k attempts/day,
+# 312 manifest GETs each). Young rows keep the fast steps, in case the listing was
+# merely racing the upload; after an hour the row retries daily. A seal wake still
+# pulls it forward, and the certified retry marker lets a repair wake it at once.
+INVENTORY_LIMIT_RETRY_MAX_SECONDS = 86400
+
+
+def inventory_limit_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a row refused by a strict inventory count limit, by its record_pending age."""
+    return _retry_delay(FAILURE_RETRY_STEPS, INVENTORY_LIMIT_RETRY_MAX_SECONDS, age_seconds)
 
 
 def record_drain_idle_without_progress_enabled() -> bool:

@@ -5,8 +5,10 @@ import importlib.util
 import json
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -610,7 +612,9 @@ def test_play_edit_creation_retries_conflicts_with_bounded_backoff(monkeypatch):
     )
     monkeypatch.setattr(lifecycle, "AuthorizedSession", lambda _credentials: session)
     sleeps = []
-    monkeypatch.setattr(lifecycle.time, "sleep", sleeps.append)
+    monkeypatch.setattr(
+        lifecycle, "time", SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=sleeps.append)
+    )
 
     assert lifecycle._play_production_state() == ({"412"}, {})
     assert session.posts == 5

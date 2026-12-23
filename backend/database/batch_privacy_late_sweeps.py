@@ -44,7 +44,12 @@ from database.privacy_check_metrics import (
     POST_WINDOW_UNRESOLVED_PROOFS,
     observe_post_window_pending,
 )
-from utils.batch_pipeline.retention import BATCH_OBJECT_BUCKET_ENV, batch_object_address, delete_batch_object
+from utils.batch_pipeline.retention import (
+    BATCH_OBJECT_BUCKET_ENV,
+    batch_object_address,
+    delete_batch_object,
+    purge_go_staging_owner,
+)
 from utils.other.local_storage import create_storage_client
 
 logger = logging.getLogger(__name__)
@@ -742,6 +747,15 @@ def _run(client, event, now, origin=None):
         if page:
             changes = park({'after': page[-1].id, 'execute_at': now + PAGE_RETRY})
         else:
+            if reason == 'account_deleted':
+                # A worker that held a lease during the wipe could still write to its staging prefix.
+                # Artifacts are erased above, only through a receipt that names this owner.
+                staging = rpc_deadline.bind_storage_client(create_storage_client())
+                authority.remote(
+                    lambda: purge_go_staging_owner(uid, namespace, storage_client=staging),
+                    target=f'late-batch-storage:{namespace}',
+                )
+                POST_WINDOW_OPERATIONS.labels(reason, 'object_storage').inc()
             if data.get('needs_postgres') or reason == 'account_deleted':
                 rows = authority.remote(lambda: purge_owner(namespace, uid), target=f'late-batch:{namespace}')
                 POST_WINDOW_OPERATIONS.labels(reason, 'postgres').inc(rows)

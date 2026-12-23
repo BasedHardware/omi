@@ -44,6 +44,8 @@ def _build_pipeline_fakes() -> dict:
         'database.sync_jobs',
         'database.sync_ledger',
         'database.sync_cap_recovery',
+        'database.conversation_finalization_jobs',
+        'utils.conversations.v3.triggers',
         'database.redis_db',
         'database.owner_profile_updates',
         'database.firestore_read_metrics',

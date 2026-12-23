@@ -347,6 +347,21 @@ def _restore_logging_disable():
 
 
 @pytest.fixture(autouse=True)
+def _restore_runtime_stage():
+    """Undo ``OMI_ENV_STAGE`` left by an operator script's ``main()`` under test.
+
+    Left at ``prod``, it makes every later test in the same process read a production
+    runtime (``test_llm_gateway_client_config`` fails on it).
+    """
+    previous = os.environ.get('OMI_ENV_STAGE')
+    yield
+    if previous is None:
+        os.environ.pop('OMI_ENV_STAGE', None)
+    else:
+        os.environ['OMI_ENV_STAGE'] = previous
+
+
+@pytest.fixture(autouse=True)
 def isolated_dream_dynamic_control(monkeypatch):
     """Unit tests inject flag state instead of reading remote operator config."""
     from config import dream_control

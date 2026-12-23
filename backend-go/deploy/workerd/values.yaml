@@ -34,13 +34,17 @@ intake:
   summaryQueue: ""
   summaryHandler: ""
   summaryInvoker: ""
-  # Optional override for GO_BATCH_VENDOR_CONCURRENCY (1..32; binary defaults to 2/pod, <=6 fleet-wide with maxSurge=1).
+  # Optional override for GO_BATCH_VENDOR_CONCURRENCY (1..32; the binary defaults to 2 per pod). Prod sets it in values-prod.yaml.
   vendorConcurrency: ""
   # GO_BATCH_SESSION_NATIVE_RECORD: "on" admits native_record/wal kinds and runs the promote pass; "" or "off" refuses them (403).
   # workerd only sees record kinds when Python routes them (GO_BATCH_NATIVE_RECORD_ROUTE + allowlist), so "on" alone changes no traffic.
   nativeRecord: ""
   # GO_BATCH_ROUTE_METRICS_ENABLED: "true" emits omi_go_batch_route_* (queue depth, oldest runnable age; ~27 series/pod).
   routeMetrics: ""
+  # GO_BATCH_GPU_SECOND_TRANSCRIBER: audio the GPU cannot transcribe goes to Modulate (then Soniox). "" or "on" is on; "off" fails it as before.
+  gpuSecondTranscriber: ""
+  # GO_BATCH_KEEP_STAGED_AUDIO: settled chunks keep their source audio until the bucket lifecycle or a privacy purge. "" or "on" is on; "off" deletes it at settlement.
+  keepStagedAudio: ""
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true

@@ -609,3 +609,15 @@ async def test_serving_attempt_second_commit_reads_token_and_marker_and_mutation
     assert len({id(tx) for tx in token_transactions}) == 4
     assert current_attempt() is None
     assert all(attempt._closed for attempt in attempts)
+
+
+@pytest.mark.parametrize('value', [False, None, 0])
+def test_disabled_marker_rechecks_live_account_after_a_cached_decision(monkeypatch, reads, value):
+    enabled(monkeypatch)
+    db = database()
+    db.rows[('users', UID)]['private_cloud_sync_enabled'] = value
+    with batch_privacy_attempt():
+        assert check(db, ids=()) == 7
+        with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed') as caught:
+            check(db)
+        assert caught.value.account_sync_disabled is (value is False)

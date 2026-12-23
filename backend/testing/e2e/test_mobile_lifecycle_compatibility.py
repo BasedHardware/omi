@@ -84,6 +84,7 @@ def _assert_mobile_action_item_shape(body, expected_description):
 
 def test_mobile_bootstrap_lifecycle_shapes(client, auth_headers, sample_conversation_data):
     """Canonical app boot: prefs + conversations + memories + action items keep mobile parse contracts."""
+    from database import users as users_db
 
     set_language = client.patch("/v1/users/language", json={"language": "en"}, headers=auth_headers)
     assert set_language.status_code == 200, set_language.text
@@ -145,9 +146,8 @@ def test_mobile_bootstrap_lifecycle_shapes(client, auth_headers, sample_conversa
     listed_action = next(item for item in action_body["action_items"] if item["id"] == action_create.json()["id"])
     _assert_mobile_action_item_shape(listed_action, "Mobile-visible task")
 
-    prefs = client.get("/v1/users/transcription-preferences", headers=auth_headers)
-    assert prefs.status_code == 200, prefs.text
-    prefs_body = prefs.json()
+    # Go apid serves the GET; Python still owns the write.
+    prefs_body = users_db.get_user_transcription_preferences("123")
     assert prefs_body["language"] == "en"
     assert prefs_body["single_language_mode"] is True
     assert prefs_body["vocabulary"] == ["Omi", "Hermes"]

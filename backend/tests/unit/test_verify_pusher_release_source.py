@@ -14,10 +14,18 @@ import pytest
 import yaml
 
 from scripts.select_backend_unit_tests import discover_all_tests, tests_for_changed_paths as _tests_for_changed_paths
+from scripts.verify_pusher_live_alert_route import RULES as PUSHER_ALERT_RULES
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = "backend/scripts/verify_pusher_promotion_evidence.py"
 PROOF_PATH = ".github/scripts/verify_backend_release_admission.py"
+MONITORING = Path("backend/charts/monitoring")
+UNRELATED_ALERTS = (
+    "alerts/batch-record-dead-letter.json",
+    "alerts/resilience.json",
+    "live-alert-gate.json",
+    "mute-timings.json",
+)
 
 
 def test_source_helper_and_workflows_select_admission_regressions():
@@ -82,7 +90,9 @@ def history(tmp_path_factory):
         _git(repository, "commit", "-qm", message)
         return _git(repository, "rev-parse", "HEAD")
 
+    alerts = {"alert": PUSHER_ALERT_RULES.relative_to(ROOT), **{name: MONITORING / name for name in UNRELATED_ALERTS}}
     for relative in (
+        *alerts.values(),
         "backend/charts/pusher/prod_omi_pusher_values.yaml",
         ".github/workflows/gcp_backend_pusher.yml",
     ):
@@ -107,6 +117,7 @@ def history(tmp_path_factory):
         "config_map",
         "chart",
         "alert",
+        *UNRELATED_ALERTS,
         "missing",
         "inverse_helper",
         "inverse_dependency",
@@ -129,11 +140,18 @@ def history(tmp_path_factory):
             path = repository / ".github/workflows/gcp_backend_pusher.yml"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("name: changed Pusher workflow\n")
-        else:
-            relative = "pusher/prod_omi_pusher_values.yaml" if kind == "chart" else "monitoring/alerts/policy.yaml"
-            path = repository / "backend/charts" / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
+        elif kind == "chart":
+            path = repository / "backend/charts/pusher/prod_omi_pusher_values.yaml"
             path.write_text("policy: changed\n")
+        elif kind == "alerts/resilience.json":
+            path = repository / alerts[kind]
+            rules = json.loads(path.read_text())
+            chat = next(rule for rule in rules if rule["uid"] == "omi-journey-chat-fail")
+            chat["annotations"]["summary"] = "Updated chat alert summary"
+            path.write_text(json.dumps(rules, indent=2, ensure_ascii=False) + "\n")
+        else:
+            path = repository / alerts[kind]
+            path.write_bytes(path.read_bytes() + b"\n")
         policy_commits[kind] = commit(f"changed {kind} policy")
     foreign = _git(repository, "commit-tree", f"{source}^{{tree}}", input="foreign unmerged commit\n")
     _git(repository, "remote", "add", "origin", str(repository))
@@ -164,6 +182,16 @@ def test_unrelated_main_advance_preserves_exact_pin_and_blank_defaults(admitted_
     _git(h.repository, "update-ref", "refs/remotes/origin/main", h.unrelated_main)
     assert h.verifier.admit_source(h.repository, release_sha=h.source, workflow_sha=h.workflow) == h.source
     assert h.verifier.admit_source(h.repository, release_sha="", workflow_sha=h.workflow) == h.workflow
+
+
+@pytest.mark.parametrize("alert", UNRELATED_ALERTS)
+def test_unrelated_alert_change_preserves_rollback_pin(admitted_history, alert):
+    h = admitted_history
+    changed = h.policy_commits[alert]
+    _git(h.repository, "update-ref", "refs/remotes/origin/main", changed)
+    for workflow in (h.workflow, changed):
+        _git(h.repository, "checkout", "-q", "--detach", workflow)
+        assert h.verifier.admit_source(h.repository, release_sha=h.workflow, workflow_sha=workflow) == h.workflow
 
 
 @pytest.mark.parametrize("release_sha", ["short", "A" * 40, "0" * 40, "f" * 40, " "])

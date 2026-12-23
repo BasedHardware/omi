@@ -42,7 +42,7 @@ from config.summary_guarantee import (
     preserves_admitted,
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
-from config.sync_reprocess import settle_seconds, stuck_defer_wait_seconds
+from config.sync_reprocess import settle_seconds
 from utils.enrichment import age_gate
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
@@ -72,13 +72,10 @@ WAKE_CHECK_SECONDS = 300
 LIVE_DEFER_SECONDS = 120
 OWNERSHIP_PROBE_SECONDS = 3600
 # Custody deferrals whose cause can outlive the obligation: a merge redirect that
-# never resolves, a missing row, or a live target/bridge that never settles. On
-# 2026-11-01 about 1.7k such rows, most of them days old, were re-polled every
-# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. A reason's episode (``deferred_since``)
-# polls hourly past the grace, or backs off sooner for live custody: ``stuck_defer_wait_seconds``.
-STUCK_DEFER_REASONS = frozenset(
-    {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
-)
+# never resolves or a missing row. Past the grace a reason's episode
+# (``deferred_since``) polls hourly. Live captures are not polled: they wake their
+# waiters on completion and end at one deadline (``utils/sync/capture_deadline``).
+STUCK_DEFER_REASONS = frozenset({'redirect_unresolved', 'conversation_missing'})
 STUCK_DEFER_GRACE_SECONDS = 6 * 3600
 STUCK_DEFER_POLL_SECONDS = 3600
 # Both bindings stay valid so rows created before the C3 switch drain on their stored handler.
@@ -120,9 +117,8 @@ def custody_deferred_since(row: Row, reason: str, now: float) -> float:
 def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
     """Next wake for a callback custody deferral; long-stuck causes back off, never before ``defer_until``."""
     due, reason = context.get('defer_until', now + LIVE_DEFER_SECONDS), context.get('defer_reason')
-    grace, poll = STUCK_DEFER_GRACE_SECONDS, STUCK_DEFER_POLL_SECONDS
-    wait = reason in STUCK_DEFER_REASONS and stuck_defer_wait_seconds(reason, now - deferred_since, grace, poll)
-    return max(due, now + wait) if wait else due
+    stuck = reason in STUCK_DEFER_REASONS and now - deferred_since >= STUCK_DEFER_GRACE_SECONDS
+    return max(due, now + STUCK_DEFER_POLL_SECONDS) if stuck else due
 
 
 def _is_document_size_limit(error: BaseException) -> bool:
@@ -593,7 +589,9 @@ def mark_update(
         from utils.enrichment.age_gate import parked
 
         if old and parked(old):
-            return old, ({**old, '_wake': False}, True)
+            # Parking is reversible custody: new content reopens the obligation
+            # with fresh clocks. Clear by value because the CAS write merges.
+            old = {**old, **age_gate.reopened_fields(current)}
         nonlocal candidate, recent
         if stamps is not None:
             stamps.clear()  # A CAS or transaction retry re-runs this operation.
@@ -956,6 +954,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             else None
         )
         if process_context is not None:
+            if row.get('deferred_reason') == 'open_live_target':
+                process_context['deferred_since'] = row.get('deferred_since')
             process_context.update(
                 sync_hold=bool(row.get('sync_hold')),
                 merge_hold=bool(row.get('merge_hold')),
@@ -1123,11 +1123,16 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 return old, None
             if process_context['defer_reason'] == FINALIZATION_OWNER_REFUSAL:
                 return park_for_ownership(old, current), None
+            reason = process_context['defer_reason']
+            if reason == age_gate.UNCLOSABLE:
+                if old.get('version') == row.get('version'):
+                    return age_gate.park_row(old, now=current), None
+                reason = 'open_live_target'  # Speech landed during the callback; keep it armed.
             pending = dict(old)
-            since = custody_deferred_since(old, process_context['defer_reason'], current)
+            since = custody_deferred_since(old, reason, current)
             due = custody_defer_until(process_context, since, current)
             pending.update(
-                deferred_reason=process_context['defer_reason'],
+                deferred_reason=reason,
                 deferred_since=since,
                 due_at=due,
                 task_due_at=due,
@@ -1535,7 +1540,8 @@ def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bo
         language=language,
         effects_only=True,
         summary_lane=summary_delivery.lane({}),
-        deferred_reason=None,
+        **age_gate.reopened_fields(current),
+        dormant=False,
         immediate=immediate,
         task_token=uuid.uuid4().hex,
         due_at=current + quiet_seconds,

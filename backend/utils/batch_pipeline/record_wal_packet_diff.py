@@ -36,6 +36,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactRead
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.input_retention import artifact_missing
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_live, overlap, tick
+from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
 from utils.batch_pipeline.record_wal_sample import (
     SampleReads,
     admitted_positions,
@@ -132,7 +133,9 @@ class PacketDiff:
     unmatched_runs: dict[str, tuple[tuple[int, int], ...]] = field(default_factory=dict)
 
 
-def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check) -> dict[int, tuple[int, int]]:
+def _extend(
+    wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check, *, repeats_only=False
+) -> dict[int, tuple[int, int]]:
     """Place unanchored packets one step from a placed neighbour, on its own run and diagonal."""
     placed = dict(anchored)
     for step in (1, -1):
@@ -141,6 +144,8 @@ def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, c
                 check(2)
             neighbour = placed.get(index - step)
             if index in placed or neighbour is None:
+                continue
+            if repeats_only and wal[index].identity != wal[index - step].identity:
                 continue
             run, position = neighbour[0], neighbour[1] + step
             live = runs[run]
@@ -153,6 +158,14 @@ def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, c
     ordered = [placed[index] for index in sorted(placed)]
     if any(left >= right for left, right in zip(ordered, ordered[1:])):
         return {}
+    if repeats_only and len(placed) > len(anchored):
+        # Keep overlap()'s two-millisecond bound over the whole expanded file.
+        # A per-step tolerance alone allows small clock errors to accumulate.
+        if len(placed) != len(wal):
+            return {}
+        offsets = [runs[r][p].start - wal[i].start for i, (r, p) in enumerate(ordered)]
+        if max(offsets) - min(offsets) > 96:
+            return {}
     return placed
 
 
@@ -168,7 +181,7 @@ def _holes(count: int, placed) -> tuple[tuple[int, int], ...]:
     return tuple(holes)
 
 
-def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> PacketDiff:
+def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None) -> PacketDiff:
     """Compare staged ``(name, size, packets)`` files with live packet runs.
 
     With ``admitted`` (``(run, packet)`` indexes the record jobs admitted), a packet placed on a
@@ -185,7 +198,12 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> Packe
         if not wal:
             unsupported = True
             continue
-        placed = _extend(wal, runs, overlap(wal, runs, live_index, check), check)
+        anchors = overlap(wal, runs, live_index, check)
+        # Repeated Opus packets cannot each form a distinct four-packet anchor.
+        # S1 still has to prove every position, including each exact repeat.
+        placed = _extend(wal, runs, anchors, check, repeats_only=qualify is not None)
+        if qualify is not None and not qualify(name, wal, placed):
+            return PacketDiff('not_attested')
         if admitted is not None:
             placed = {index: where for index, where in placed.items() if where in admitted}
         if claimed.intersection(placed.values()):
@@ -254,6 +272,7 @@ def _derive_slices(
     budget,
     *,
     allow_chunk_windows: bool = True,
+    proof=None,
 ):
     """Derive admitted slices at check time from committed jobs' AAD-authenticated OMIRECORD1 manifests.
 
@@ -284,6 +303,7 @@ def _derive_slices(
     raw_prefix = f'raw-live/{uid}/{cid}/'
     chunk_prefix = f'chunks/{uid}/{cid}/'
     allowed_chunk_buckets = {name for name in (archive_bucket, derived_audio_bucket()) if name}
+    saw_raw = saw_chunk = False
     raw_slices = []
     chunk_windows: list[tuple[int, int]] = []
     slice_count = 0
@@ -314,6 +334,7 @@ def _derive_slices(
             if sample_rate != 16000:
                 return None
             if path.startswith(raw_prefix):
+                saw_raw = True
                 if ref.get('bucket') != archive_bucket:
                     continue
                 ref_gen = ref.get('generation')
@@ -342,6 +363,7 @@ def _derive_slices(
                 )
             elif path.startswith(chunk_prefix):
                 if not allow_chunk_windows:
+                    saw_chunk = True
                     continue
                 if ref.get('bucket') not in allowed_chunk_buckets:
                     return None
@@ -355,6 +377,8 @@ def _derive_slices(
                 chunk_windows.append((base_tick + start_frame * 3, base_tick + (start_frame + frames) * 3))
             else:
                 return None
+    if proof is not None and saw_chunk and not saw_raw:
+        proof.reason = 'chunks_only'
     merged_windows: list[tuple[int, int]] = []
     for lo, hi in sorted(chunk_windows):
         if merged_windows and lo <= merged_windows[-1][1] + 1:
@@ -381,7 +405,10 @@ def verdict(
     artifacts: Any = None,
     coalesced=False,
     files=None,
+    source_claims=None,
+    retained=None,
     allow_chunk_windows=True,
+    proof=None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
@@ -407,6 +434,8 @@ def verdict(
             return PacketDiff('not_attested')
         try:
             if not _eligible_jobs(uid, cid, jobs):
+                if proof is not None:
+                    proof.reason = 'ineligible_jobs'
                 return PacketDiff('not_attested')
         except ArtifactReadLimit:
             return PacketDiff('timed_out' if time.monotonic() >= budget.deadline else 'over_limit')
@@ -424,28 +453,46 @@ def verdict(
                 private_archive_bucket(),
                 budget,
                 allow_chunk_windows=allow_chunk_windows,
+                proof=proof,
             )
-            if not derived or (has_attested and derived != slices):
+            if not derived:
+                if proof is not None and proof.reason is None:
+                    proof.reason = 'missing_raw_slices'
+                return PacketDiff('not_attested')
+            if has_attested and derived != slices:
+                if proof is not None:
+                    proof.reason = 'attestation_mismatch'
                 return PacketDiff('not_attested')
             slices = derived
         if files is None:
             files = read_staged_packets(paths, budget, normalize_opus_names=True)
         versions: list = []
         read_opus_manifest_inventory(
-            uid, cid, budget, versions=versions, max_listed=MAX_LISTED_OBJECTS, max_packs=MAX_PACKS
+            uid,
+            cid,
+            budget,
+            versions=versions,
+            max_listed=MAX_LISTED_OBJECTS,
+            max_packs=MAX_PACKS,
+            strict_s1=source_claims is not None or retained is not None,
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
         ordered = sorted(versions, key=lambda item: item[2][0].start)
         runs = [item[2] for item in ordered]
-        result = diff(
-            files,
-            runs,
-            budget.timeout,
-            admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows),
-        )
+        admitted = admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows)
+        qualify = None
+        if retained is not None:
+            if not retained.disjoint(slices, ordered):
+                return PacketDiff('not_attested')
+            qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
+        elif source_claims is not None:
+            qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget, proof=proof)
+        result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
+            if retained is not None and not retained.verify(ordered, budget):
+                return PacketDiff('not_attested')
             recheck_manifest_inventory(versions, budget)
         return result
     except (BatchPrivacyBlocked, HandoffConflict, PermissionError):

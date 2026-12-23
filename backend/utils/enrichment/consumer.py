@@ -336,6 +336,8 @@ class EnrichmentConsumer:
                 sync_hold_requested=bool(row.get('sync_hold_requested')),
                 first_pending_at=row['first_pending_at'],
             )
+            if row.get('deferred_reason') == 'open_live_target':
+                context['deferred_since'] = row.get('deferred_since')
             held_source = getattr(claim, 'held_source', None)
             if self._process is None and held_source is not None and not first_week_forced:
                 context['held_source_snapshot'] = held_source
