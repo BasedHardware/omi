@@ -108,6 +108,14 @@ if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/nu
   echo 'intake accepted a second transcriber value the binary would not read' >&2; exit 1
 fi
 
+# SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
+[[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.keepStagedAudio=off)" == *'{name: GO_BATCH_KEEP_STAGED_AUDIO, value: "off"}'* ]] ||
+  { echo 'staged audio kill switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
+  echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
+fi
+
 # SCA-9476: intake projects the monitored image revision by default. The kill
 # switch removes the projection but must leave the pod's monitoring label intact.
 measured="$(render "${intake[@]}")"
@@ -151,9 +159,9 @@ claims_ok() {
 toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
 claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
-off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"}]'
+off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
-  { echo 'claims preflight refused the second transcriber kill switch' >&2; exit 1; }
+  { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
