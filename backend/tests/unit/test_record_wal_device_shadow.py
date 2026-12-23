@@ -222,7 +222,7 @@ def test_time_queued_for_a_worker_counts_against_the_limit(phone, monkeypatch):
 
     async def queued(executor, *args, **kwargs):
         if executor is shadow.sync_executor:
-            await shadow.asyncio.sleep(1)
+            await shadow.asyncio.sleep(10)
         return await run(executor, *args, **kwargs)
 
     monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.2)
@@ -231,7 +231,7 @@ def test_time_queued_for_a_worker_counts_against_the_limit(phone, monkeypatch):
     monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
     started = time.monotonic()
     response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
-    assert time.monotonic() - started < 0.9
+    assert time.monotonic() - started < 5
     refused_unchanged(phone, response, before)
     assert results == {('timed_out', '-'): 1} and not seconds
 
