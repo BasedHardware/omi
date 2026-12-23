@@ -218,6 +218,14 @@ def raw_live_gapped_packs_enabled() -> bool:
     return default_on('RAW_LIVE_GAPPED_PACKS_ENABLED')
 
 
+def live_audio_hold_enabled() -> bool:
+    """Keep live audio in memory and retry while a deletion gate or outage refuses storage.
+
+    Off restores the previous behavior: a second refusal ends the socket and teardown tries once.
+    """
+    return default_on('LIVE_AUDIO_HOLD_ENABLED')
+
+
 def inventory_manifest_body_cache_enabled() -> bool:
     return default_on('PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED')
 
