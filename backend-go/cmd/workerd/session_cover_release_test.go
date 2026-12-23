@@ -216,8 +216,18 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 	const list = `{"version":1,"limit":10}`
 	for token, want := range map[string]int{"backend": http.StatusOK, "someone": http.StatusForbidden} {
 		code, reply := send(sessionCoverDuePath, list, map[string]string{"Authorization": "Bearer " + token})
-		if code != want || want == http.StatusOK && (len(reply["owners"].([]any)) != 1 || reply["owners"].([]any)[0].(map[string]any)["uid"] != "promo" || reply["next"] != "") {
+		if code != want {
 			t.Fatalf("list as %s = %d %v", token, code, reply)
+		}
+		if want != http.StatusOK {
+			continue
+		}
+		owners, ok := reply["owners"].([]any)
+		if !ok || len(owners) != 1 || reply["next"] != "" {
+			t.Fatalf("list = %v", reply)
+		}
+		if due, ok := owners[0].(map[string]any); !ok || due["uid"] != "promo" {
+			t.Fatalf("owner = %v", owners[0])
 		}
 	}
 	if code, _ := send(sessionCoverDuePath, `{"version":1,"limit":0}`, map[string]string{"Authorization": "Bearer backend"}); code != http.StatusBadRequest {

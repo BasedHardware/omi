@@ -18,7 +18,8 @@ func TestCoverDueWalksEveryOwnerInPages(t *testing.T) {
 	if err != nil || len(second) != 1 || second[0].UID != "owner" || next != "owner" {
 		t.Fatalf("second = %v %q %v", second, next, err)
 	}
-	if last, next, err := f.CoverDue(t.Context(), next, 1); err != nil || len(last) != 0 || next != "" {
+	last, next, err := f.CoverDue(t.Context(), next, 1)
+	if err != nil || len(last) != 0 || next != "" {
 		t.Fatalf("end = %v %q %v", last, next, err)
 	}
 }
