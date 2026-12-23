@@ -87,6 +87,7 @@ export class TranscriptionSocket {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   // Outage handling (surviveOutages). `outage` is set from the drop until audio flows again.
   private wasLive = false;
+  private ownerUid: string | null = null; // Audio only ever goes to the account that recorded it
   private refused = false; // The server said the next attempt would fail too
   private outage: { startedAt: number; deadline: ReturnType<typeof setTimeout> } | null =
     null;
@@ -342,15 +343,21 @@ export class TranscriptionSocket {
       if (!uid) {
         throw new Error('User ID not available');
       }
+      this.ownerUid ??= uid;
+      if (uid !== this.ownerUid) {
+        throw new Error('Signed in to a different account');
+      }
     } catch (err) {
       if ((this.state as ConnectionState) !== 'connecting') throw err; // Stopped meanwhile
       this.clearConnectionTimeout();
       this.state = 'disconnected';
       const message = err instanceof Error ? err.message : 'Failed to connect';
       if (this.holdsAudio) {
-        // Offline token reads fail too; only a missing account is a real sign-out.
+        // Offline token reads fail too; only a missing or different account is a real sign-out.
         this.handleOutage(
-          auth.currentUser ? undefined : 'Recording stopped. You are signed out.',
+          auth.currentUser?.uid === this.ownerUid
+            ? undefined
+            : 'Recording stopped. You are signed out.',
         );
       } else {
         this.options.onError(message);

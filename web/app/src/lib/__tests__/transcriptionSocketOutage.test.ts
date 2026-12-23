@@ -196,6 +196,18 @@ describe('recording through a dropped connection', () => {
     expect(FakeWebSocket.last.sent).toEqual(range(0, 35));
   });
 
+  it('never sends held audio to an account that signed in during the outage', async () => {
+    await start();
+    FakeWebSocket.last.drop(1006);
+    (auth as { currentUser: unknown }).currentUser = { uid: 'someone-else' };
+    await capture(3000);
+    expect(FakeWebSocket.all).toHaveLength(1);
+    expect(FakeWebSocket.delivered).toEqual([]);
+    expect(onOutageEnd.mock.calls[0][0]).toMatchObject({ outcome: 'refused' });
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onError.mock.calls[0][0]).toContain('You are signed out.');
+  });
+
   it('holds audio when the connection drops during a token refresh', async () => {
     await start();
     await vi.advanceTimersByTimeAsync(50 * 60 * 1000 - 1);
