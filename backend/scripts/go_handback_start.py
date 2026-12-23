@@ -4,6 +4,7 @@
 """Start one pre-screened #29267 handback. See go_handback_start.md for the private pipe contract."""
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import logging
 import os
@@ -66,9 +67,15 @@ def validate(request, *, terminal=False, paged=False):
     return uid, epoch, datetime.fromisoformat(proof['at']), receipts
 
 
-def run(store, request, *, apply=False, terminal_screen=None, paged=False, completed=False):
+def run(store, request, *, apply=False, terminal_screen=None, paged=False, completed=False, reclaim_after=None):
     require(not completed or (paged and not apply))
-    uid, epoch, screened, receipts = validate(request, terminal=completed, paged=paged)
+    reclaim = reclaim_after is not None
+    require(not reclaim or (paged and not completed and valid_cursor(reclaim_after)))
+    uid, epoch, screened, receipts = validate(request, terminal=completed or reclaim, paged=paged)
+    offset = 0
+    if reclaim:
+        offset = [item[0] for item in receipts].index(reclaim_after) + 1
+        require(offset == len(receipts) or offset % PAGE == 0)
     ref = fence.owner_reference(store, uid)
     control = read_control(store, REVISION)
     require(control['locked_by'] == 'lead')
@@ -78,13 +85,21 @@ def run(store, request, *, apply=False, terminal_screen=None, paged=False, compl
 
     token = uuid4().hex if paged and apply else None
 
-    def verify(tx, owner, pin, cursor, rows, budget=None):
+    def proof(generation):
+        # Bind any later recovery to the same SQL set, including cancelled
+        # flags and any rows that could disappear behind the saved cursor.
+        value = json.dumps([uid, epoch, generation, receipts], separators=(',', ':'))
+        return hashlib.sha256(value.encode()).hexdigest()
+
+    def verify(tx, owner, pin, cursor, rows, budget=None, *, reclaiming=False):
         def get(doc):
             return doc.get(transaction=tx, timeout=2, retry=None).to_dict() or {}
 
         require(read_control(store, REVISION, transaction=tx) == control)
         require(fence.read_pin(owner) == pin)
-        if pin == parked and token:
+        if reclaiming:
+            require(pin == parked and cursor == reclaim_after)
+        elif pin == parked and token:
             require(owner.get(fence.HANDBACK_LEASE, {}).get('token') == token)
         else:
             require(fence.HANDBACK_LEASE not in owner)
@@ -94,6 +109,8 @@ def run(store, request, *, apply=False, terminal_screen=None, paged=False, compl
             require(owner.get(fence.EXTERNAL_PIN) is True)
         require(CURSOR not in owner if cursor is None else owner.get(CURSOR) == cursor)
         generation = check_authority(store, uid, ref.id, tx, get, budget)
+        if reclaiming:
+            require(owner[fence.HANDBACK_LEASE]['proof'] == proof(generation))
         for start in range(0, len(rows), PAGE):
             ledger = {k: (handle, cancelled) for k, handle, cancelled in rows[start : start + PAGE]}
             found = set()
@@ -116,14 +133,18 @@ def run(store, request, *, apply=False, terminal_screen=None, paged=False, compl
             require(found == ledger.keys())
         return generation
 
-    def observe(pin, cursor=None, rows=receipts):
+    def observe(pin, cursor=None, rows=receipts, *, reclaiming=False):
         def read(view):
-            owner = ref.get(transaction=view.transaction, timeout=2, retry=None).to_dict() or {}
-            return verify(view.transaction, owner, pin, cursor, rows, view.read_budget)
+            snap = ref.get(transaction=view.transaction, timeout=2, retry=None)
+            owner = snap.to_dict() or {}
+            if reclaiming:
+                fence.require_handback_reclaim(owner, snap.read_time, cursor)
+            return verify(view.transaction, owner, pin, cursor, rows, view.read_budget, reclaiming=reclaiming)
 
         return store.run_read_only(read)
 
-    generation = observe(final if completed else initial)
+    first_pin = parked if reclaim else initial
+    generation = observe(final if completed else first_pin, reclaim_after, reclaiming=reclaim)
     require(0 <= (datetime.now(timezone.utc) - screened).total_seconds() <= 120)
     if not apply:
         return 'complete' if completed else 'eligible'
@@ -141,21 +162,30 @@ def run(store, request, *, apply=False, terminal_screen=None, paged=False, compl
             screened = at
 
     def step(before, cursor, expected, after, next_cursor, rows):
+        reclaiming = reclaim and expected is None
+
         def check_seal(after_id):
             require(expected == [] and after_id == (cursor or ''))
             refresh()
 
         def guard(tx, owner, page):
             require(page == expected)
-            require(verify(tx, owner, before, cursor, rows) == generation)
+            require(verify(tx, owner, before, cursor, rows, reclaiming=reclaiming) == generation)
             require(0 <= (datetime.now(timezone.utc) - screened).total_seconds() <= 120)
 
         time.sleep(2)
-        require(observe(before, cursor, rows) == generation)
+        require(observe(before, cursor, rows, reclaiming=reclaiming) == generation)
         require(0 <= (datetime.now(timezone.utc) - screened).total_seconds() <= 120)
         try:
             if expected is None:
-                result = fence.park_external_go_owner(store, uid, operator_check=guard, operator_token=token)
+                result = fence.park_external_go_owner(
+                    store,
+                    uid,
+                    operator_check=guard,
+                    operator_token=token,
+                    operator_proof=proof(generation) if token else None,
+                    reclaim_after=reclaim_after,
+                )
             else:
                 result = fence.finish_external_go_handback(
                     store, uid, epoch, operator_check=guard, before_release=check_seal, operator_token=token
@@ -165,16 +195,16 @@ def run(store, request, *, apply=False, terminal_screen=None, paged=False, compl
             require(observe(after, next_cursor, rows) == generation)
         require(result == after)
 
-    step(initial, None, None, parked, None, receipts)
-    cursor = None
-    for start in range(0, len(receipts), PAGE):
+    step(first_pin, reclaim_after, None, parked, reclaim_after, receipts)
+    cursor = reclaim_after
+    for start in range(offset, len(receipts), PAGE):
         # Read back the previous cursor too. The full set is checked at
         # selection, park and release, not once per page (quadratic reads).
         page = receipts[start : start + PAGE]
         rows = receipts[max(0, start - 1) : start + len(page)]
         step(parked, cursor, page, parked, page[-1][0], rows)
         cursor = page[-1][0]
-        if paged and (start == 0 or (datetime.now(timezone.utc) - screened).total_seconds() >= 45):
+        if paged and (start == offset or (datetime.now(timezone.utc) - screened).total_seconds() >= 45):
             refresh()
     step(parked, cursor, [], final, None, receipts)
     return 'complete'

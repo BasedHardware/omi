@@ -12,7 +12,7 @@ from pathlib import Path
 from psycopg.rows import dict_row
 
 from database.batch_engine_pin import EXTERNAL_PIN
-from scripts.go_handback_continue import CURSOR, check_subject, require
+from scripts.go_handback_continue import CURSOR, check_subject, require, valid_cursor
 from scripts.go_handback_pages import LIMIT, checked_store
 from scripts.go_handback_start import (
     MAX_RECEIPTS,
@@ -124,7 +124,8 @@ def _invoke(revision, request, flags, refresh=None):
                 send(child.stdin, refresh())
                 reply = child.stdout.readline(32)
             child.stdin.close()
-            expected = b'outcome=complete\n' if flags else b'outcome=eligible\n'
+            dry = flags in ((), ('--verify-reclaim',))
+            expected = b'outcome=eligible\n' if dry else b'outcome=complete\n'
             require(reply == expected and child.stdout.read(1) == b'' and child.wait() == 0)
         finally:
             signal.alarm(0)
@@ -142,7 +143,11 @@ def member(groups, uid):
     return uid, epoch
 
 
-def start_one(conn, revision, groups, uid, *, claim=None, canary_uid=None):
+class ReconciliationRequired(ValueError):
+    """The private parent must alert the operator and halt. No automatic retry."""
+
+
+def start_one(conn, revision, groups, uid, *, claim=None, canary_uid=None, reclaim_after=None):
     """Use only after verified image, runtime, private SQL connection and cohort selection."""
     with exclusive(conn):
         checked_store(revision)
@@ -155,19 +160,34 @@ def start_one(conn, revision, groups, uid, *, claim=None, canary_uid=None):
             completed_canary = member(groups, canary_uid)
             require(subject[0] != completed_canary[0])
             _invoke(revision, screen(conn, completed_canary, True), ('--read-back',))
-        request = screen(conn, subject, False)
-        _invoke(revision, request, ())
+        reclaim = reclaim_after is not None
+        require(not reclaim or valid_cursor(reclaim_after))
+        request = screen(conn, subject, reclaim)
+        if reclaim:
+            snapshot = request[3]
+            if not isinstance(snapshot, dict):
+                raise ValueError('refused')
+            snapshot['reclaim_after'] = reclaim_after
+        _invoke(revision, request, ('--verify-reclaim',) if reclaim else ())
         if claim is None:
             return 'eligible'
         # The private parent owns the durable, single-use approval. Consume
         # it before the first possible mutation, including uncertain calls.
-        require(claim(subject, completed_canary) is True)
+        if reclaim:
+            require(claim(subject, completed_canary, reclaim_after) is True)
+        else:
+            require(claim(subject, completed_canary) is True)
 
         def fresh():
             proof = screen(conn, subject, True)
             require(proof[4] == request[4])
             return proof
 
-        _invoke(revision, request, ('--apply-one',), fresh)
-        _invoke(revision, fresh(), ('--read-back',))
+        try:
+            _invoke(revision, request, ('--reclaim-one',) if reclaim else ('--apply-one',), fresh)
+            _invoke(revision, fresh(), ('--read-back',))
+        except Exception:
+            raise ReconciliationRequired(
+                'handback stopped: inspect lease and reconcile receipts before retry'
+            ) from None
         return 'complete'

@@ -507,7 +507,9 @@ async def test_private_handback_excludes_sync_then_recovers_after_expiry(plane, 
         return [] if cursor else [(content, 'bp_go_' + content, False)]
 
     monkeypatch.setattr(go_session, 'sealed_receipts', seal)
-    parked = fence.park_external_go_owner(store, uid, operator_check=guard, operator_token=token)
+    parked = fence.park_external_go_owner(
+        store, uid, operator_check=guard, operator_token=token, operator_proof='test-proof'
+    )
     for cursor in ('', content):
         with pytest.raises(go_session_intake.GoAdmissionUnavailable):
             await go_session_intake.resume_external_handback(uid, store, parked)
@@ -521,7 +523,26 @@ async def test_private_handback_excludes_sync_then_recovers_after_expiry(plane, 
     owner.update({f'{fence.HANDBACK_LEASE}.until': original.read_time - timedelta(seconds=1)})
     with pytest.raises(fence.GoCohortRefused):
         fence.finish_external_go_handback(store, uid, 4, operator_check=guard, operator_token=token)
-    assert await go_session_intake.resume_external_handback(uid, store, parked) == fence.EnginePin('python', 5)
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable):
+        await go_session_intake.resume_external_handback(uid, store, parked)
+    assert calls == ['']
+    next_token = uuid4().hex
+    assert (
+        fence.park_external_go_owner(
+            store,
+            uid,
+            operator_check=guard,
+            operator_token=next_token,
+            operator_proof='test-proof',
+            reclaim_after=content,
+        )
+        == parked
+    )
+    with pytest.raises(fence.GoCohortRefused):
+        fence.finish_external_go_handback(store, uid, 4, operator_check=guard, operator_token=token)
+    assert fence.finish_external_go_handback(
+        store, uid, 4, operator_check=guard, operator_token=next_token
+    ) == fence.EnginePin('python', 5)
     assert calls == ['', content]
     assert sync_content_reference(client, uid, content).get().update_time == original.update_time
     assert owner.get().to_dict() == {'batch_engine': 'python', 'batch_engine_epoch': 5}

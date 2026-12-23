@@ -9,5 +9,6 @@ allows release. The existing [batch pipeline](../batch-pipeline.md) keeps
 its admission policy, routing and retry budget. No job or flag is enabled.
 Deploy the [writer guard](../../../scripts/go_handback_pages.md#one-writer-across-python-and-go)
 to every Python and Go writer before use. Parking claims the cursor for
-15 minutes on the Firestore clock. Normal Sync retries can continue after
-expiry. Stop invoking the operator on uncertainty and reconcile prior writes.
+15 minutes on the Firestore clock. If a page committed, [reclaim](../../../scripts/go_handback_pages.md#interrupted-import-alert-and-recovery)
+after expiry requires a new approval and full ledger comparison. Stop on
+changed cancellations. Normal handbacks without an operator lease are unchanged.

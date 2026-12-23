@@ -416,7 +416,7 @@ def test_normal_sync_cannot_advance_operator_pages(start):
 
 
 @pytest.mark.parametrize('n', [0, 1, 100, 101])
-def test_expired_operator_stops_and_sync_resumes_from_last_committed_cursor(start, owner_clock, n):
+def test_expired_import_needs_a_checked_reclaim_only_after_first_cursor(start, owner_clock, n):
     data = rows(n)
     fence = tool.fence
     uid, epoch = ROW[:2]
@@ -443,6 +443,25 @@ def test_expired_operator_stops_and_sync_resumes_from_last_committed_cursor(star
         fence.park_external_go_owner(start.store, uid, operator_token='second', operator_check=Mock())
     start.seal.reset_mock()
     start.seal.side_effect = workerd(data)
+    if cursor:
+        with pytest.raises(fence.GoCohortRefused):
+            fence.finish_external_go_handback(start.store, uid, epoch)
+        start.seal.assert_not_called()
+        assert tool.run(start.store, confirmed(data), paged=True, reclaim_after=cursor) == 'eligible'
+        assert (
+            tool.run(
+                start.store,
+                confirmed(data),
+                paged=True,
+                apply=True,
+                reclaim_after=cursor,
+                terminal_screen=lambda: confirmed(data),
+            )
+            == 'complete'
+        )
+        assert start.seal.call_args_list[0].args[2] == cursor
+        assert start.rows[OWNER] == {'batch_engine': 'python', 'batch_engine_epoch': 8}
+        return
     pin = fence.finish_external_go_handback(start.store, uid, epoch)
     assert start.seal.call_args.args[2] == cursor
     assert fence.HANDBACK_LEASE not in start.rows[OWNER]
@@ -459,3 +478,92 @@ def test_malformed_or_foreign_lease_never_allows_normal_writer(start, bad):
     with pytest.raises(fence.GoCohortRefused):
         fence.finish_external_go_handback(start.store, ROW[0], ROW[1])
     start.seal.assert_not_called()
+
+
+@pytest.mark.parametrize('change', ['cancelled', 'dropped', 'ledger', 'lease', 'cursor', 'generation', 'unexpired'])
+def test_reclaim_requires_same_full_prefix_before_and_during_the_checked_claim(start, owner_clock, change):
+    fence = tool.fence
+    uid, epoch = ROW[:2]
+    data = rows(201)
+    cursor = data[99][0]
+    start.seal.side_effect = workerd(data)
+
+    # Stop immediately after the first page, before any approval to continue.
+    with pytest.raises(TimeoutError):
+        tool.run(start.store, request(data), paged=True, apply=True, terminal_screen=Mock(side_effect=TimeoutError))
+    lease = start.rows[OWNER][fence.HANDBACK_LEASE]
+    owner_clock.side_effect = None
+    owner_clock.return_value = lease['until']
+    if change == 'unexpired':
+        owner_clock.return_value -= timedelta(seconds=1)
+    else:
+        assert tool.run(start.store, confirmed(data), paged=True, reclaim_after=cursor) == 'eligible'
+    if change == 'cancelled':
+        data[1][2] = True  # SQL purge of a receipt behind the cursor.
+    elif change == 'dropped':
+        data.pop(0)
+    elif change == 'ledger':
+        start.rows[(*LEDGER[:-1], data[1][0])]['status'] = 'owner_cancelled'
+    elif change == 'lease':
+        lease['proof'] = 'different'
+    elif change == 'cursor':
+        cursor = data[199][0]
+    elif change == 'generation':
+        start.rows[PRIVACY]['generation'] = 2
+    before = deepcopy(start.rows)
+    start.seal.reset_mock()
+    with pytest.raises(fence.GoCohortRefused):
+        fence.finish_external_go_handback(start.store, uid, epoch)
+    with pytest.raises((fence.GoCohortRefused, ValueError)):
+        tool.run(
+            start.store,
+            confirmed(data),
+            paged=True,
+            apply=True,
+            reclaim_after=cursor,
+            terminal_screen=lambda: confirmed(data),
+        )
+    assert before == start.rows
+    start.seal.assert_not_called()
+
+
+def test_reclaim_rechecks_imported_ledger_in_lease_transaction(start, monkeypatch, owner_clock):
+    fence = tool.fence
+    data = rows(101)
+    start.seal.side_effect = workerd(data)
+    with pytest.raises(TimeoutError):
+        tool.run(start.store, request(data), paged=True, apply=True, terminal_screen=Mock(side_effect=TimeoutError))
+    lease = deepcopy(start.rows[OWNER][fence.HANDBACK_LEASE])
+    owner_clock.side_effect = None
+    owner_clock.return_value = lease['until']
+    park = fence.park_external_go_owner
+
+    def race(*args, **kwargs):
+        start.rows[(*LEDGER[:-1], data[1][0])]['status'] = 'owner_cancelled'
+        return park(*args, **kwargs)
+
+    monkeypatch.setattr(fence, 'park_external_go_owner', race)
+    with pytest.raises(ValueError):
+        tool.run(
+            start.store,
+            confirmed(data),
+            paged=True,
+            apply=True,
+            reclaim_after=data[99][0],
+            terminal_screen=lambda: confirmed(data),
+        )
+    assert start.rows[OWNER][fence.HANDBACK_LEASE] == lease
+    assert start.seal.call_count == 1
+
+
+def test_reclaim_demands_new_approval_scoped_to_cursor_and_alerts_on_failure():
+    data = rows(101)
+    cursor = data[99][0]
+    claim = Mock(return_value=True)
+    with patch.object(parent, 'checked_store'), patch.object(parent, 'exclusive'), patch.object(
+        parent, 'screen', return_value=confirmed(data)
+    ), patch.object(parent, '_invoke', side_effect=[None, TimeoutError]) as invoke:
+        with pytest.raises(parent.ReconciliationRequired, match='reconcile receipts'):
+            parent.start_one(None, 'backend-sync-test', groups(), ROW[0], claim=claim, reclaim_after=cursor)
+        assert [c.args[2] for c in invoke.call_args_list] == [('--verify-reclaim',), ('--reclaim-one',)]
+    claim.assert_called_once_with(tuple(ROW[:2]), None, cursor)

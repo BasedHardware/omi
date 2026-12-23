@@ -48,18 +48,20 @@ During rollback, stop the operator first and retain the guard until the
 last leased owner has resumed or completed.
 
 Parking writes the owner's `go_batch_handback_lease` with the exact epoch,
-a random run token and `until` set to the Firestore read time plus 15 minutes.
+a random run token, a digest of the owner, epoch, privacy generation and
+ordered receipt triples, and `until` set to the Firestore read time plus
+15 minutes.
 The private child has a 10-minute timeout. There is no renewal. Only this
 operator can advance that cursor or restore Python during the lease.
 Both implementations check the same server clock before sealing and inside
 every page and release transaction. Other uploads remain retryable.
 
-A successful release removes the lease atomically. After an interruption,
-the next ordinary handback at or after expiry can resume at the committed
-cursor under the existing seal, privacy and receipt checks. Its first page
-or terminal release removes the expired lease. Expiry alone never reopens
-Python. Stale tokens, malformed leases and wrong epochs fail closed.
-Do not remove a lease by hand or force a restart from the first page.
+Successful release removes the lease atomically. Expiry alone never
+reopens Python. If no page committed, ordinary Sync may take over after
+expiry. Its first successful write clears the lease. If a cursor exists,
+Python and Go continue refusing other writers even after expiry. A privacy
+purge may have changed a cancellation behind the cursor. This restriction
+applies only to operator leases. Ordinary handbacks remain unchanged.
 
 ## One owner at a time
 
@@ -102,5 +104,33 @@ The canary is checked again before each target.
 Stop on any exception, timing failure, ambiguity or unexpected status.
 Writes may have committed. Re-screen both stores, including the entire
 imported prefix, before deciding how to proceed. Never reset a cursor,
-force an epoch, release a hold or repeat an uncertain call. Remove this
-operator when the incident closes.
+force an epoch, release a hold or repeat an uncertain call.
+
+## Interrupted import alert and recovery
+
+The private launcher must stop the batch and alert the incident operator
+on `ReconciliationRequired`, a missing result or any other failure. Use a
+count-only alert such as **Handback interrupted. Verify the lease, SQL seal
+and imported receipts before continuing.** A process crash can leave no
+output. Reconcile every consumed approval without a confirmed final result.
+Keep the audit trail private. Never log owners, tokens, receipts or cursors.
+
+Check the live pin. If Python already owns the next epoch, verify both
+stores and never claim that epoch again. For a parked operator cursor,
+wait for lease expiry and verify the original run has stopped. Re-read
+the exact cursor in memory. Call `start_one` first without `claim` and
+with `reclaim_after` set to that cursor. Keep the same approved cohort
+and canary rules. Require a fresh exact SQL seal. The entire ordered
+receipt set, cancellations and privacy generation must match the parked
+proof. Every imported ledger row must match. Stop on any discrepancy.
+A changed cancellation requires separate privacy reconciliation. This
+operator cannot update or delete a conflicting receipt.
+
+Only after an eligible dry run obtain a fresh audited approval referencing
+the interrupted attempt. On apply provide a separate single-use callback
+`claim(subject, completed_canary, reclaim_after)` bound to this exact recovery.
+The transaction rechecks expiry, epoch, cursor, receipt evidence and the
+ledger before replacing the token without moving the cursor. Verify the
+remaining pages and the same independent final readback. No automated
+retry, manual lease removal or transfer from another cohort is allowed.
+Remove the operator when the incident closes.

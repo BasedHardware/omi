@@ -53,7 +53,7 @@ def checked_store(revision):
 def main(argv, pipe):
     try:
         require(__debug__ and not sys.gettrace() and not sys.getprofile())
-        require(argv in ((), ('--apply-one',), ('--read-back',)))
+        require(argv in ((), ('--apply-one',), ('--read-back',), ('--verify-reclaim',), ('--reclaim-one',)))
         fd = pipe.fileno()
         require(stat.S_ISFIFO(os.fstat(fd).st_mode))
         revision, request = frame(fd, LIMIT)
@@ -65,11 +65,21 @@ def main(argv, pipe):
             require(observed == revision)
             return proof
 
-        apply = argv == ('--apply-one',)
+        reclaim = argv in (('--verify-reclaim',), ('--reclaim-one',))
+        require(reclaim == ('reclaim_after' in request[3]))
+        if reclaim:
+            require(request[3]['reclaim_after'] is not None)
+        apply = argv in (('--apply-one',), ('--reclaim-one',))
         if apply:
             configure_runtime_percent()
         outcome = run(
-            store, request, apply=apply, terminal_screen=confirm, paged=True, completed=argv == ('--read-back',)
+            store,
+            request,
+            apply=apply,
+            terminal_screen=confirm,
+            paged=True,
+            completed=argv == ('--read-back',),
+            reclaim_after=request[3].get('reclaim_after'),
         )
     except (Exception, KeyboardInterrupt):  # noqa: BLE001 - never disclose pipe input or SDK errors
         outcome = 'stopped'

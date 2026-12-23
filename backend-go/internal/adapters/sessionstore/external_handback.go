@@ -28,6 +28,11 @@ func handbackOwner(tx *docstore.Tx, hash string) (docstore.Ref, externalRow, err
 		return ref, nil, err
 	}
 	if raw, set := owner[handbackLease]; set {
+		// A purge may have changed cancellations behind an interrupted cursor.
+		// Only the checked operator can re-verify that entire imported prefix.
+		if _, imported := owner[cursorField]; imported {
+			return ref, nil, queue.ErrState
+		}
 		lease, mapped := raw.(externalRow)
 		token, isToken := lease["token"].(string)
 		epoch, isEpoch := lease["epoch"].(int64)
