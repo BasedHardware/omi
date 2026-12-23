@@ -11,17 +11,6 @@ _USAGE_PERIOD = re.compile(r'(\d{4})-(\d{2})')
 ON_TIME_SEGMENTS = 'usage_committed_on_time_segments'
 
 
-def text_written_at(entry: dict) -> float | None:
-    """When the row's text was written: the latest ``persisted_at`` of its receipt and parts."""
-    receipts = [entry.get('projection') or {}, *((entry.get('projection_parts') or {}).values())]
-    stamps = [
-        float(stamp)
-        for stamp in (receipt.get('persisted_at') for receipt in receipts if isinstance(receipt, dict))
-        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and math.isfinite(stamp)
-    ]
-    return max(stamps) if stamps else None
-
-
 def paid_on_time(ledger: dict, units: list[tuple[str, float | None, float]]):
     """The segments a partial billed as on-time speech, among ``(segment, written at, speech seconds)`` units.
 

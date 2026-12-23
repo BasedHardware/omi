@@ -36,7 +36,6 @@ from config.firestore_read_levers import lever_enabled, lever_percent
 from config.policy import ProjectionPolicy
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay
 from database.batch_pipeline_projection_protocol import binding_from_hint
-from database.batch_pipeline_projection_usage import text_written_at
 from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES
 from database.batch_pipeline_projection_claim import projection_claim
 from database.batch_pipeline_projection_followup_clock import random_open_commit
@@ -48,7 +47,7 @@ from database.batch_pipeline_projection_session import (
 )
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import followup_push, push_pace
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, text_written_at
 from utils.batch_pipeline.projection import (
     error_site_field,
     error_type,

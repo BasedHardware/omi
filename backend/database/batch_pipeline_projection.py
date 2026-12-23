@@ -68,7 +68,7 @@ from database.sync_ledger import (
 )
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.metrics import OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL
-from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.contracts import ProjectionBinding, text_written_at
 from utils.batch_pipeline.projection_hold_observability import log_projection_hold
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.processing_hold import MAX_HOLD_SECONDS
@@ -80,7 +80,6 @@ from database.batch_pipeline_projection_usage import (
     commit_usage,
     extend_chain,
     paid_on_time,
-    text_written_at,
     usage_stamp,
     billing_parts,
 )
