@@ -2,7 +2,6 @@ package rules
 
 import (
 	"maps"
-	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -154,6 +153,11 @@ func TestRebuildSessionAddsRecoveredSpeechToAnnotatedConversation(t *testing.T) 
 				span.Incoming["transcript_segments"] = sessionRows(lines...)
 				for _, row := range assignList(span.Incoming["transcript_segments"]) {
 					row["id"] = "new " + assignText(row, "text")
+					for _, field := range assignSpeakerFields() {
+						if _, ok := row[field]; !ok {
+							row[field] = nil // a built line has every field
+						}
+					}
 				}
 				current := maps.Clone(fields)
 				current["started_at"], current["transcript_segments"] = partAt(0), sessionRows(tc.old...)
@@ -173,7 +177,7 @@ func TestRebuildSessionAddsRecoveredSpeechToAnnotatedConversation(t *testing.T) 
 					}
 					if pass == 0 {
 						first = rows
-					} else if !reflect.DeepEqual(rows, first) {
+					} else if !slices.EqualFunc(rows, first, func(a, b AssignmentRow) bool { return assignEqual(a, b) }) {
 						t.Fatalf("pass %d changed the lines: %v, want %v", pass, rows, first)
 					}
 					current["transcript_segments"] = next
@@ -191,5 +195,40 @@ func TestRebuildSessionRestoresDroppedSpeech(t *testing.T) {
 	rows := RebuildSession(current, partAt(0), []SessionSpan{span})
 	if len(rows) != 2 || assignText(rows[0], "text") != "old" || assignText(rows[1], "text") != "lost" {
 		t.Fatalf("got %v", rows)
+	}
+}
+
+// An owner's text correction names its line by position.
+func TestRebuildSessionKeepsCorrectedLinesInPlace(t *testing.T) {
+	for name, heard := range map[string][]sessionLine{
+		"with old lines covered": {{1, 2, "before", ""}, {4, 6, "middle", ""}, {9, 12, "after", ""}},
+		"with none covered":      {{0, 1, "before", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			end := heard[len(heard)-1].end
+			span := sessionChunk(0, end, heard[0])
+			for i := range heard {
+				heard[i].scope = span.Scope
+			}
+			span.Incoming["transcript_segments"] = sessionRows(heard...)
+			current := AssignmentRow{
+				"started_at": partAt(0), "has_transcript_corrections": true,
+				"transcript_segments": sessionRows(sessionLine{2, 3, "first", ""}, sessionLine{7, 8, "second", ""}),
+			}
+			for pass := range 3 {
+				rows := RebuildSession(current, partAt(0), []SessionSpan{span})
+				if len(rows) != 2+len(heard) {
+					t.Fatalf("pass %d: got %v", pass, rows)
+				}
+				next := make([]any, len(rows))
+				for i, want := range append([]sessionLine{{2, 3, "first", ""}, {7, 8, "second", ""}}, heard...) {
+					if assignText(rows[i], "text") != want.text || assignNumber(rows[i], "start") != want.start {
+						t.Fatalf("pass %d: line %d = %v, want %v", pass, i, rows[i], want)
+					}
+					next[i] = rows[i]
+				}
+				current["transcript_segments"] = next
+			}
+		})
 	}
 }

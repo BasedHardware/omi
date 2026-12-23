@@ -120,6 +120,7 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 		}
 		segments = moved
 	}
+	stored := segments
 	allocator := newAssignmentSpeakers(segments)
 	receipt := maps.Clone(assignObject(current["manual_speaker_assignments"]))
 	if receipt == nil {
@@ -143,7 +144,27 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 		segments = retained
 	}
 	slices.SortStableFunc(segments, assignRecordOrder)
+	if assignTruthy(current["has_transcript_corrections"]) {
+		sessionKeepOrder(stored, segments)
+	}
 	return assignApplyManual(segments, receipt)
+}
+
+// sessionKeepOrder puts new lines after the stored ones. An owner's text
+// correction names its line by position, so a line inserted before it would
+// make readers drop every correction (preserves_correction_anchors in Python).
+func sessionKeepOrder(stored, segments []AssignmentRow) {
+	position := make(map[string]int, len(stored))
+	for i, line := range stored {
+		position[assignText(line, "id")] = i
+	}
+	at := func(line AssignmentRow) int {
+		if i, ok := position[assignText(line, "id")]; ok {
+			return i
+		}
+		return len(stored)
+	}
+	slices.SortStableFunc(segments, func(a, b AssignmentRow) int { return cmp.Compare(at(a), at(b)) })
 }
 
 // SessionPlaceholderStructured supplies the same required public row shape
