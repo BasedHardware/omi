@@ -40,7 +40,7 @@ def world(monkeypatch):
 
     monkeypatch.setattr(signups, '_now_utc', lambda: state.now)
     monkeypatch.setattr(signups, 'get_signup_at', signup_at)
-    monkeypatch.setattr(redis_db, 'r', SimpleNamespace(set=redis_set))
+    monkeypatch.setattr(redis_db, '_REQUEST_DEADLINE_REDIS_CLIENT', SimpleNamespace(set=redis_set))
     monkeypatch.setattr(app_review_config, 'get_review_config', lambda platform: {'hidden_versions': state.hidden})
     return state
 
@@ -122,7 +122,7 @@ def test_a_failed_read_neither_counts_nor_raises(world, monkeypatch):
     def down(*args, **kwargs):
         raise RedisConnectionError('down')
 
-    monkeypatch.setattr(redis_db, 'r', SimpleNamespace(set=down))
+    monkeypatch.setattr(redis_db, '_REQUEST_DEADLINE_REDIS_CLIENT', SimpleNamespace(set=down))
     before = count()
     signups.record_hidden_signup('new', 'ios', '1.0.615')
     assert count() == before

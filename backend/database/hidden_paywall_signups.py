@@ -17,4 +17,6 @@ def get_signup_at(uid: str, *, firestore_client: Any = None) -> Any:
 
 def claim_hidden_paywall_signup(uid: str) -> bool:
     """True the first time this account is counted; the app reads its subscription many times."""
-    return redis_db.r.set(f'users:{uid}:hidden_paywall_signup', '1', ex=_CLAIM_TTL_SECONDS, nx=True) is not None
+    with redis_db.bounded_redis():
+        client = redis_db.request_deadline_redis_client()
+    return client.set(f'users:{uid}:hidden_paywall_signup', '1', ex=_CLAIM_TTL_SECONDS, nx=True) is not None

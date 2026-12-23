@@ -60,16 +60,12 @@ def get_review_config(platform: object) -> dict[str, Any]:
 _SUPPORTED_PLATFORMS = {"ios", "android", "macos"}
 
 
-def version_is_hidden(platform: object, app_version: object) -> bool:
-    """True when ``hidden_versions`` hides subscription surfaces for every caller on this version."""
-    if not isinstance(platform, str):
-        return False
-    normalized = platform.strip().lower()
-    if normalized not in _SUPPORTED_PLATFORMS or not isinstance(app_version, str) or not app_version.strip():
+def _config_hides_version(cfg: dict[str, Any], app_version: object) -> bool:
+    if not isinstance(app_version, str) or not app_version.strip():
         return False
 
     normalized_version = app_version.strip()
-    hidden_versions_raw = (get_review_config(normalized) or {}).get("hidden_versions")
+    hidden_versions_raw = cfg.get("hidden_versions")
     hidden_versions: list[object] = (
         cast(list[object], hidden_versions_raw) if isinstance(hidden_versions_raw, list) else []
     )
@@ -84,6 +80,13 @@ def version_is_hidden(platform: object, app_version: object) -> bool:
     return False
 
 
+def version_is_hidden(platform: object, app_version: object) -> bool:
+    """True when ``hidden_versions`` hides subscription surfaces for every caller on this version."""
+    if not isinstance(platform, str) or platform.strip().lower() not in _SUPPORTED_PLATFORMS:
+        return False
+    return _config_hides_version(get_review_config(platform) or {}, app_version)
+
+
 def should_hide_subscription_ui(uid: object, platform: object, app_version: object) -> bool:
     """True when subscription surfaces should be hidden for this caller."""
     if not isinstance(platform, str):
@@ -92,12 +95,14 @@ def should_hide_subscription_ui(uid: object, platform: object, app_version: obje
     if normalized not in _SUPPORTED_PLATFORMS:
         return False
 
+    cfg = get_review_config(normalized) or {}
+
     if isinstance(uid, str) and uid.strip():
-        reviewer_uids_raw = (get_review_config(normalized) or {}).get("reviewer_uids")
+        reviewer_uids_raw = cfg.get("reviewer_uids")
         reviewer_uids: list[object] = (
             cast(list[object], reviewer_uids_raw) if isinstance(reviewer_uids_raw, list) else []
         )
         if uid.strip() in {r.strip() for r in reviewer_uids if isinstance(r, str) and r.strip()}:
             return True
 
-    return version_is_hidden(normalized, app_version)
+    return _config_hides_version(cfg, app_version)
