@@ -920,7 +920,6 @@ and an explicit empty literal renders as `''`.
 | `client_telemetry_posthog_retirement` | Kill switch that stops moved infrastructure telemetry on PostHog after parity; desktop_health_event and connection-balance events are structurally exempt | macos | posthog | inverted | — | — | — | absent (enable) | keep | keep | — | auditfix |
 | `desktop-rating-prompt-disabled` | Stop the rating prompt | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
 | `free-tier-kill-switch-v1` | Remote free-tier stop | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
-| `intake.summaryCohort` | Default on for workerd intake. Set the Helm value to false to stop first-summary cohort measurement without changing intake or dispatch. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `listen_foreground_legacy` | Default off; true restores the old listen client_state rule where inactive and an unreported lifecycle (an iOS background launch) count as foreground | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Margin |
 | `meeting_calendar_screen_confirmation_kill` | Omi flag store (/v1/flags, omi_flags.py): stop Only Meetings confirmation from an in-progress Google Meet calendar event with its audible call on screen | macos | posthog | inverted | — | — | — | absent (kill) | keep | keep | — | desktop |
 | `mobile-battery-display-guard-off` | True shows every Omi battery percentage exactly as the pendant reports it; false or absent keeps hiding unbelievable readings (low while charging, stuck near-empty after a charge or on first pairing) | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | mobile-device |
@@ -2111,7 +2110,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `TYPESENSE_CONVERSATION_INDEX_WRITES` — Write conversations to Typesense index (fail: closed)
 - `USER_VOCABULARY_MEMORY_SEED` — Default on; seeds the per-user vocabulary with proper nouns found in at least two memories (or one the user wrote or confirmed), read fresh from at most 60 memories per request (never cached, so a rejected or locked memory stops at once); false keeps explicit terms and People only and skips the memory read (fail: open)
 - `VERTEX_EMBEDDING_DEDUPE_ENABLED` — Default on; same-owner exact-input Vertex vector reuse, keyed by complete text, task, title and endpoint. Successful vectors only, 600s TTL, 512 entries and 262144 scalar values per process. False bypasses batch and cross-request reuse and clears cache. (fail: open)
-- `intake.summaryCohort` — Default on for workerd intake. Set the Helm value to false to stop first-summary cohort measurement without changing intake or dispatch. (fail: open)
 
 ## Not feature flags
 

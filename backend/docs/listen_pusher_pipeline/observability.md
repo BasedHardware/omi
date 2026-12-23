@@ -427,29 +427,23 @@ Named support operators can post `uid`, a 12-hour UTC `window` and the optional 
 
 ## Go Batch first-summary cohorts
 
-Workerd measures cohorts by default when intake is enabled. Release must verify
-manual migration 015 and the serving Python receiver before installing enabled
-workerd. Set the Helm boolean `intake.summaryCohort=false` to disable measurement.
-Non-intake pods never mount the revision file. The enabled chart projects the
-pod's `omi_image_revision` label (40 image-digest characters)
-read-only via the Downward API. Workerd reads it once at startup. A missing or
-invalid revision disables measurement. Workerd freezes the first eligible close and that
-revision before enqueue or a racing reopen. The close clock uses the earlier of
-published Finish and last chunk plus ten minutes. Eligibility also requires a live
-conversation, a positive fully flushed revision and no pending or reserved chunks.
-This measures a different interval from capture end to summary.
+Intake enables [cohort measurement](changes/2026-12-19-go-summary-cohort.md) by default.
+Release verifies migrations 015 and 020 and the serving Python receiver before enabling workerd.
+Only enabled intake pods mount the read-only Downward API file for `omi_image_revision`
+(40 image-digest characters). Workerd reads it once at startup. Missing or invalid revisions disable measurement.
 
-Workerd sets `go_summary_cohort=true` on the existing outbox write. Both Python
-consumers use its private `go_session_summary` binding for this claim. Only the
-first usable conversation write reports Firestore's successful commit time to
-`POST /internal/batch/session-summary-delivery` with the existing session owner
-proof. The body contains `session_id`, `conversation_id` and RFC3339 `committed_at`.
-The response contains only `recorded`. Workerd updates a matching live obligation
-once under the owner and deletion fences. No polling, additional Firestore reads,
-or provider retries are required. A crash or failed callback can leave an accepted
-dispatch unobserved. `omi_go_summary_callback_total` splits recorded, unmatched and
-error counts by serving revision. Keep identifiers out of logs and metrics.
-
+Before enqueue or a racing reopen, workerd freezes the revision and first eligible close.
+The clock starts at the earlier of published Finish and last chunk plus ten minutes.
+Eligibility requires a live conversation, a positive fully flushed revision and no pending or reserved chunks.
 Use the [readback procedure](../../../backend-go/internal/adapters/sessionstore/README.md#summary-readback)
-for the five outcomes. Disabling the switch stops new markers and receipt writes.
-Already marked work can still send a single observation while draining.
+to reconcile all five outcomes from that close, independently of capture-end latency.
+
+Workerd adds `go_summary_cohort=true` to the outbox write. Both Python consumers use the claim’s
+private `go_session_summary` binding. Only the first usable summary write reports its Firestore commit
+to `POST /internal/batch/session-summary-delivery` with session owner proof, `session_id`,
+`conversation_id` and RFC3339 `committed_at`. Workerd records a matching live obligation once
+under owner and deletion fences and returns only `recorded`. This adds no polling, Firestore reads or provider retries.
+
+A crash or failed callback can leave an accepted dispatch unobserved. Track recorded, unmatched and error
+counts by serving revision in `omi_go_summary_callback_total`. Keep identifiers out of logs and metrics.
+Set `intake.summaryCohort=false` to stop new markers and receipt writes. Marked work can still report once while draining.
