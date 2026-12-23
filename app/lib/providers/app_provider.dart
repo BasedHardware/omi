@@ -710,8 +710,8 @@ class AppProvider extends BaseProvider {
     }
   }
 
-  Future<void> toggleAppPublic(String appId, bool value, {String? privateSources}) async {
-    final updated = await changeAppVisibilityServer(appId, value, privateSources: privateSources);
+  Future<void> toggleAppPublic(String appId, bool value) async {
+    final updated = await changeAppVisibilityServer(appId, value);
     if (updated != true) {
       final context = globalNavigatorKey.currentState?.context;
       AppSnackbar.showSnackbarError(
