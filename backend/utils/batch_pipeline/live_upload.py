@@ -946,7 +946,7 @@ async def _registered_record_response(
         job_route = (
             expired
             and recording_session_id
-            and not (jobs or prior or coalesced or replay_pin or coverage_recovery_handle)
+            and not (jobs or prior or coalesced or coverage_recovery_handle)
             and pending_job_route(
                 tx,
                 uid,
@@ -1163,14 +1163,14 @@ async def _registered_record_response(
             coalesced=coalesced,
             expired=expired,
             gap_fill=replay_pin is None,
-            wait_for_jobs=bool(job_route),
+            wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
         )
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs
             and before_coverage is not None
-            and retry_partial_selected(content)
+            and (replay_pin is None and retry_partial_selected(content))
         ):
             from utils.batch_pipeline.retry_partial_upload import attempt
 

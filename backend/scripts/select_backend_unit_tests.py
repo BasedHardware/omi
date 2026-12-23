@@ -139,7 +139,6 @@ MONITORING_CONTRACT_SOURCES = (
     'backend/charts/pusher/',
     'backend/charts/vad/',
     'backend/charts/diarizer/',
-    'backend/charts/nllb-translation/',
     'backend/charts/batch-pipeline-worker/',
     'backend/scripts/alert_backtest.py',
     'backend/charts/monitoring/metric-inventory.prod.json',

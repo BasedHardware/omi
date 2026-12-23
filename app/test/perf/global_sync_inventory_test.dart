@@ -57,7 +57,7 @@ class _Syncs {
   final entered = Completer<void>();
   final finished = Completer<SyncLocalFilesResponse?>();
   FlashSyncStallReason get flashStallReason => FlashSyncStallReason.none;
-  void clearUserData() {}
+  void clearUserData({String? ownerUid}) {}
   SyncLocalFilesResponse? get accumulatedResponse => null;
   void cancelSync() {}
   Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) {
