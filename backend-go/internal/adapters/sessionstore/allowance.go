@@ -298,15 +298,64 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 		if plan.metered() {
 			key = grantKey
 		}
-		return reserve(ctx, tx, uid, key+plan.claimPeriod(), plan.claimPeriod(), "processing", seconds)
+		if err := reserve(ctx, tx, uid, key+plan.claimPeriod(), plan.claimPeriod(), "processing", seconds); err != nil {
+			return err
+		}
+	}
+	if plan != nil && plan.metered() {
+		return releaseFitting(ctx, tx, uid, plan.claimPeriod(), remaining-seconds)
 	}
 	return nil
+}
+
+// releaseFitting releases the oldest held audio that the owner's remaining
+// seconds cover and charges it to the month, under the tenant lock. Admission
+// reserves clip length, so audio can be held behind seconds that settling later
+// gives back.
+func releaseFitting(ctx context.Context, tx pgx.Tx, uid, period string, left float64) error {
+	if left <= 0 {
+		return nil
+	}
+	var waiting bool
+	var seconds float64
+	var chunks int64
+	if err := tx.QueryRow(ctx, releaseHeldSQL, uid, false, left, 0, PaidReleaseRate, period, true).
+		Scan(&waiting, &seconds, &chunks); err != nil || seconds <= 0 {
+		return err
+	}
+	return reserve(ctx, tx, uid, grantKey+period, period, "processing", seconds)
+}
+
+// releaseSettled gives the seconds a settled chunk did not use to the owner's
+// held audio, on the word of the latest signed decision while it is current.
+// It runs after the settlement committed and never undoes it: what it misses,
+// the owner's next settlement or upload releases.
+func (s *Store) releaseSettled(ctx context.Context, uid string) {
+	if s.Plans == nil || s.Plans.Clock == nil {
+		return
+	}
+	_ = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.lockAdmission(ctx, tx, uid); err != nil {
+			return err
+		}
+		plan := AudioPlan{Now: s.Plans.Clock.Now()}
+		period := plan.period()
+		if _, err := tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period); err != nil {
+			return err
+		}
+		left, known, err := ownerLeft(ctx, tx, uid, plan)
+		if err != nil || !known || left > fundedSeconds/10 {
+			return err // a funded owner's held audio has its own release
+		}
+		return releaseFitting(ctx, tx, uid, period, left)
+	})
 }
 
 // releaseHeldSQL paces released rows oldest first when $5>0: each becomes
 // claimable once the audio parked before it has had $5 seconds per second. $6 is
 // the month a finite release is charged to: its rows are tagged as an admission
 // under the claim is, so settling corrects them and the edge adds them back once.
+// $7 spends a finite allowance on the oldest audio first, not the newest.
 const releaseHeldSQL = `WITH held AS (
  SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
@@ -319,7 +368,7 @@ const releaseHeldSQL = `WITH held AS (
  metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
  ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
- AND ($2 OR h.seconds<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
+ AND ($2 OR CASE WHEN $7::boolean THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
  SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`
 
 // ProcessHeld only releases the authenticated owner's currently funded rows.
@@ -387,7 +436,7 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		var waiting bool
 		var seconds float64
 		err = tx.QueryRow(ctx, releaseHeldSQL,
-			uid, plan.paid(), remaining, plan.PaidUntil, mode.Rate, plan.period()).Scan(&waiting, &seconds, &done.Chunks)
+			uid, plan.paid(), remaining, plan.PaidUntil, mode.Rate, plan.period(), false).Scan(&waiting, &seconds, &done.Chunks)
 		if err != nil {
 			return err
 		}

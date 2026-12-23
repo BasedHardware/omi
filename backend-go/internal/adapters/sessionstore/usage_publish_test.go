@@ -219,3 +219,64 @@ func setDecision(t *testing.T, s *Store, uid string, seconds float64) {
 		t.Fatal(err)
 	}
 }
+
+// Eight one-hour uploads at 30 percent speech, on the free five hours: 2.4 hours
+// of speech in all. Go reserves clip length, so three are held at first; the
+// seconds the others give back release them, oldest first, with no new upload.
+func TestHeldAudioThatFitsIsReleasedWhenSettlingGivesSecondsBack(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	s.Plans.Clock = clock.System{}
+	month := thisMonth()
+	for i := range 8 {
+		admitWithMetadata(t, s, "free", float64(10000*(i+1)), 3600, `{}`, &session.AllowanceClaim{Seconds: 18000, Period: month})
+	}
+	if got := chunkSeconds(t, s, "free", true); got != 3*3600 {
+		t.Fatalf("held %v at first, want three hours", got)
+	}
+	speech := session.Result{SpeechSeconds: 1080, Payload: []byte(`{"speech_seconds":1}`)}
+	settleNext(t, s, "free", speech) // 2520 back: one hour does not fit yet
+	if got := chunkSeconds(t, s, "free", true); got != 3*3600 {
+		t.Fatalf("held %v after one settled, want three hours", got)
+	}
+	settleNext(t, s, "free", speech) // 5040 back: the oldest hour fits
+	var oldest float64
+	if err := s.pool.QueryRow(t.Context(), `SELECT min(capture_start_s) FROM session_chunks WHERE uid='free' AND ready_at='infinity'`).Scan(&oldest); err != nil {
+		t.Fatal(err)
+	}
+	if got := chunkSeconds(t, s, "free", true); got != 2*3600 || oldest != 70000 {
+		t.Fatalf("held %v from %v after two settled, want two hours from 70000", got, oldest)
+	}
+	for range 6 {
+		settleNext(t, s, "free", speech)
+	}
+	if held, used := chunkSeconds(t, s, "free", true), reservedSeconds(t, s, "free", "monthly:"+month); held != 0 || used != 8*1080 {
+		t.Fatalf("held %v, reserved %v; want 0 and %v", held, used, 8*1080)
+	}
+}
+
+// Python's own use since an old decision is unknown, so settling releases
+// nothing on its word; the next upload brings a fresh one and releases then.
+func TestHeldAudioWaitsForACurrentDecision(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	s.Plans.Clock = clock.System{}
+	claim := func(seconds int64) *session.AllowanceClaim {
+		return &session.AllowanceClaim{Seconds: seconds, Period: thisMonth()}
+	}
+	admitWithMetadata(t, s, "free", 1000, 600, `{}`, claim(600))
+	admitWithMetadata(t, s, "free", 5000, 300, `{}`, claim(600)) // held
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=seconds-3600 WHERE request_key ~ '^claimat:'`); err != nil {
+		t.Fatal(err)
+	}
+	settleNext(t, s, "free", session.Result{SpeechSeconds: 100, Payload: []byte(`{"speech_seconds":1}`)})
+	if got := chunkSeconds(t, s, "free", true); got != 300 {
+		t.Fatalf("held %v on an old decision, want 300", got)
+	}
+	admitWithMetadata(t, s, "free", 9000, 10, `{}`, claim(400)) // Python used 200 since: 290 left after this one
+	if got := chunkSeconds(t, s, "free", true); got != 300 {
+		t.Fatalf("held %v with 290 left, want 300", got)
+	}
+	admitWithMetadata(t, s, "free", 12000, 10, `{}`, claim(600)) // 480 left after this one
+	if got := chunkSeconds(t, s, "free", true); got != 0 {
+		t.Fatalf("held %v with 480 left, want 0", got)
+	}
+}
