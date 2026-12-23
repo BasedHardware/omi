@@ -13,7 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:device_info_plus/device_info_plus.dart';
-import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/utils/free_disk_space.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -1355,7 +1355,8 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
     final appDir = await getApplicationSupportDirectory();
     final modelDir = Directory('${appDir.path}/models');
 
-    double? freeSpaceMB = await DiskSpace.getFreeDiskSpaceForPath(appDir.path);
+    final freeBytes = await FreeDiskSpace.instance.bytes(appDir.path, fresh: true);
+    final freeSpaceMB = freeBytes == null ? null : freeBytes / (1024 * 1024);
 
     if (!mounted) return;
     final roomy = freeSpaceMB == null || freeSpaceMB > estimatedSizeMB * 1.2;

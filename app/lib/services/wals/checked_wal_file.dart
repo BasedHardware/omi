@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:omi/utils/off_ui_isolate.dart';
 
 /// Read-only file view for the uploader. Preserve names for manifests and ledger
 /// lookups, but never reopen a path after its contents have been verified.
@@ -61,14 +63,24 @@ final class CheckedWalFile implements File {
   Never noSuchMethod(Invocation invocation) => throw UnsupportedError('Only verified WAL reads are supported');
 }
 
-/// Hash the actual stream consumed by the upload. An interrupted or partial read
-/// cannot grant a later retry. Each new request invalidates the previous digest.
+/// Proof of the bytes one upload actually sent, for a refusal that may later let the same file go out again.
+/// Almost no upload needs it, so the bytes are hashed only when one asks, and never on the UI isolate. An
+/// interrupted or partial read cannot grant a later retry. Each new request invalidates the previous proof.
 final class SentWalFile implements File {
   SentWalFile(this._file);
   final File _file;
-  Digest? _digest;
-  Digest? get digest => _digest;
+  // The whole body as sent, never read again from the path. Null for no proof.
+  List<List<int>>? _sent;
   int _generation = 0;
+
+  /// SHA-256 of the last fully sent body. Null past [CheckedWalFile.maxBatchBytes]: a retry sends a
+  /// [CheckedWalFile], which refuses that size anyway.
+  Future<Digest?> get digest async {
+    final sent = _sent;
+    if (sent == null) return null;
+    final result = await _hashOffUiIsolate(sent);
+    return identical(sent, _sent) ? result : null;
+  }
 
   @override
   String get path => _file.path;
@@ -79,24 +91,26 @@ final class SentWalFile implements File {
 
   @override
   Stream<List<int>> openRead([int? start, int? end]) {
-    _digest = null;
-    return _read(++_generation, start, end);
+    _sent = null;
+    return _read(++_generation, (start ?? 0) == 0 && end == null, start, end);
   }
 
-  Stream<List<int>> _read(int generation, int? start, int? end) async* {
-    final sink = _CompletedDigest();
-    final hash = sha256.startChunkedConversion(sink);
+  Stream<List<int>> _read(int generation, bool whole, int? start, int? end) async* {
+    var kept = whole ? <List<int>>[] : null;
+    var length = 0;
     await for (final bytes in _file.openRead(start, end)) {
-      hash.add(bytes);
+      length += bytes.length;
+      if (length > CheckedWalFile.maxBatchBytes) kept = null;
+      kept?.add(bytes);
       yield bytes;
     }
-    hash.close();
-    if (generation == _generation && (start ?? 0) == 0 && end == null) _digest = sink.result;
+    if (generation == _generation) _sent = kept;
   }
 
   @override
   Future<Uint8List> readAsBytes() async {
-    final bytes = BytesBuilder(copy: false);
+    // Copied: the caller may change what it gets, and [_sent] must stay what was read.
+    final bytes = BytesBuilder();
     await for (final chunk in openRead()) {
       bytes.add(chunk);
     }
@@ -105,6 +119,37 @@ final class SentWalFile implements File {
 
   @override
   Never noSuchMethod(Invocation invocation) => throw UnsupportedError('Only upload reads are supported');
+}
+
+/// SHA-256 of what [file] holds, or of what a [SentWalFile] sent. Null when a sent body has no proof.
+Future<Digest?> walFileDigest(File file) => switch (file) {
+      SentWalFile() => file.digest,
+      CheckedWalFile() => _hashOffUiIsolate([file._bytes]),
+      _ => _hashPath(file.path),
+    };
+
+Future<Digest> _hashPath(String path) => compute(_digestOfPath, path, debugLabel: 'wal_file_digest');
+
+Future<Digest> _digestOfPath(String path) => sha256.bind(File(path).openRead()).first;
+
+Future<Digest> _hashOffUiIsolate(List<List<int>> chunks) {
+  final body = _Body(chunks);
+  final size = chunks.fold(0, (sum, chunk) => sum + chunk.length);
+  return offUiIsolate(body.digest, size: size, threshold: 4096, debugName: 'wal_body_digest');
+}
+
+// The worker receives the bytes alone.
+final class _Body {
+  const _Body(this.chunks);
+  final List<List<int>> chunks;
+
+  Digest digest() {
+    final sink = _CompletedDigest();
+    final hash = sha256.startChunkedConversion(sink);
+    chunks.forEach(hash.add);
+    hash.close();
+    return sink.result!;
+  }
 }
 
 class _CompletedDigest implements Sink<Digest> {

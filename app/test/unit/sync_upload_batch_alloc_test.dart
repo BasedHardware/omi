@@ -556,9 +556,9 @@ void main() {
 
         expect(uploaded, [for (var i = 0; i < 10; i++) 'audio_ready_$i.bin'], reason: 'batch order is unchanged');
         expect(paced.every((wal) => wal.status == WalStatus.miss), isTrue);
-        // One scan to start, one to confirm nothing lapsed before the drain ends.
-        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 2);
-        expect(LocalWalSyncImpl.drainPendingChecksForTesting, lessThan(3 * 6810),
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1,
+            reason: 'the wait has 10 minutes left, so nothing can have lapsed when the drain ends');
+        expect(LocalWalSyncImpl.drainPendingChecksForTesting, lessThan(2 * 6810),
             reason: 'O(N) once, not 10 x N (was ${10 * 6810}+)');
       });
 
@@ -603,7 +603,7 @@ void main() {
         await sync.syncAll();
 
         expect(uploaded, ['audio_ready_0.bin', 'audio_live.bin', 'audio_ready_1.bin', 'audio_ready_2.bin']);
-        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 2);
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1);
       });
 
       // iOS lag trace (2026-12-17): ~6,800 backlog WALs were all ADMITTED, so the waiting-only
@@ -699,8 +699,8 @@ void main() {
 
         expect(uploaded, ['audio_ready_0.bin', 'audio_ready_1.bin', 'audio_ready_2.bin']);
         expect(paced.every((wal) => wal.status == WalStatus.miss), isTrue);
-        // Start and end-of-drain only: the pre-upload batch check caught the deferred group without a full rescan.
-        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 2);
+        // Start only: the pre-upload batch check caught the deferred group without a full rescan.
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1);
       });
 
       test('per-batch wait mutations across 6,800 admitted WALs never trigger per-batch full scans', () async {
@@ -755,23 +755,23 @@ void main() {
         addTearDown(drain.dispose);
 
         var allowW2 = false;
-        bool admits(Wal w) => !identical(w, w2) || allowW2;
+        int hold(Wal w) => !identical(w, w2) || allowW2 ? SyncUploadDrain.ready : SyncUploadDrain.untilChanged;
 
         // Initial full scan excludes w2 due to wait.
-        drain.refresh(list, nowSeconds, admits, fullScan: true);
+        drain.refresh(list, nowSeconds, hold, fullScan: true);
         expect(drain.admitted(w1), isTrue);
         expect(drain.admitted(w2), isFalse);
 
         // w2 temporarily becomes synced while a non-full reindex runs (triggered by removing `other`).
         w2.status = WalStatus.synced;
         list.remove(other);
-        drain.refresh(list, nowSeconds + 1, admits, fullScan: false);
+        drain.refresh(list, nowSeconds + 1, hold, fullScan: false);
         expect(drain.admitted(w2), isFalse);
 
         // Persistence fails and restores w2 to miss, and its wait has now lifted.
         allowW2 = true;
         w2.status = WalStatus.miss;
-        drain.refresh(list, nowSeconds + 2, admits, fullScan: false);
+        drain.refresh(list, nowSeconds + 2, hold, fullScan: false);
         expect(drain.admitted(w2), isTrue, reason: 'restored sibling must re-enter admitted set before live claim');
       });
 
@@ -791,19 +791,19 @@ void main() {
         final drain = SyncUploadDrain();
         addTearDown(drain.dispose);
 
-        bool admits(Wal _) => true;
+        int hold(Wal _) => SyncUploadDrain.ready;
         bool always(Wal _) => true;
 
         // Scan at T: borderline is live and beats olderHistorical.
-        drain.refresh(list, t, admits, fullScan: true);
+        drain.refresh(list, t, hold, fullScan: true);
         expect(drain.pending(always).first, same(borderline));
 
         // Age-boundary reindex at T+10: borderline ages into historical, so olderHistorical (smaller start) wins.
-        drain.refresh(list, t + 10, admits, fullScan: false);
+        drain.refresh(list, t + 10, hold, fullScan: false);
         expect(drain.pending(always).first, same(olderHistorical));
 
         // Clock rolls back to T+5 (still >= initial scan T): borderline is live again and must win priority.
-        drain.refresh(list, t + 5, admits, fullScan: false);
+        drain.refresh(list, t + 5, hold, fullScan: false);
         expect(drain.pending(always).first, same(borderline));
       });
     });

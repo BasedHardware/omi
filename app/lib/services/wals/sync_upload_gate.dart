@@ -141,7 +141,7 @@ class SyncUploadGate {
       for (final file in files) {
         final key = RecordingWaitDeferrals.key(filePath: file.path);
         if (key == null || result.containsKey(key)) return const {};
-        final digest = file is SentWalFile ? file.digest : await sha256.bind(file.openRead()).first;
+        final digest = await walFileDigest(file);
         if (digest == null) return const {};
         result[key] =
             sha256.convert(utf8.encode(jsonEncode([owner, key, conversation, session, digest.toString()]))).toString();
@@ -167,6 +167,13 @@ class SyncUploadGate {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
   }
+
+  /// Bumped when a recording wait ended early (see [RecordingWaitDeferrals.releases]).
+  int get recordingWaitReleases => _recordingWaits.releases;
+
+  /// When this wait can end by itself; null when it does not hold or only an event ends it.
+  int? recordingWaitEndsAt({String? recordingGroup, String? filePath}) =>
+      _recordingWaits.waitEndsAt(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
 
   static String _defaultAttemptId() => const Uuid().v4();
 

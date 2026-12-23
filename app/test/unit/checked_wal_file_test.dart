@@ -12,6 +12,7 @@ import 'package:omi/services/wals/checked_wal_file.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/home_fixture_env.dart';
@@ -42,18 +43,41 @@ void main() {
 
   test('each new stream invalidates a previous digest until the full body is consumed', () async {
     final sent = SentWalFile(file);
-    expect(sent.digest, isNull);
+    expect(await sent.digest, isNull);
     await sent.readAsBytes();
-    expect(sent.digest, sha256.convert(utf8.encode('original')));
+    expect(await sent.digest, sha256.convert(utf8.encode('original')));
     await file.writeAsString('replaced');
     final next = sent.openRead();
-    expect(sent.digest, isNull);
+    expect(await sent.digest, isNull);
     await next.drain<void>();
-    expect(sent.digest, sha256.convert(utf8.encode('replaced')));
+    expect(await sent.digest, sha256.convert(utf8.encode('replaced')));
     await sent.openRead(1, 4).drain<void>();
-    expect(sent.digest, isNull);
+    expect(await sent.digest, isNull);
     await sent.openRead().first;
-    expect(sent.digest, isNull);
+    expect(await sent.digest, isNull);
+  });
+
+  test('a sent body is hashed only when asked, on a worker, and a new request in between leaves no proof', () async {
+    final bytes = Uint8List.fromList(List.generate(256 * 1024, (i) => i % 251));
+    await file.writeAsBytes(bytes);
+    final sent = SentWalFile(file);
+    final before = offUiIsolateWorkerCompletions;
+    await sent.openRead().drain<void>();
+    expect(offUiIsolateWorkerCompletions, before, reason: 'an accepted upload never needs a hash');
+    expect(await sent.digest, sha256.convert(bytes));
+    expect(offUiIsolateWorkerCompletions, before + 1);
+    final late = sent.digest;
+    sent.openRead();
+    expect(await late, isNull);
+  });
+
+  test('a body too large to retry leaves no proof', () async {
+    final handle = await file.open(mode: FileMode.write);
+    await handle.truncate(CheckedWalFile.maxBatchBytes + 1);
+    await handle.close();
+    final sent = SentWalFile(file);
+    await sent.openRead().drain<void>();
+    expect(await sent.digest, isNull);
   });
 
   test('missing, empty and oversized batches do not yield a partial snapshot', () async {

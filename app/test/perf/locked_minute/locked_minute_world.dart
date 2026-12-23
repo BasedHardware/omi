@@ -29,12 +29,14 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart' show PureSocketStatus;
 import 'package:omi/services/wals/batch_ring_proof.dart' show BatchLiveContext;
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
-import 'package:omi/services/wals/local_wal_sync.dart' show UnacknowledgedDiskWals;
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/services/wals/wal_active_slices.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
@@ -206,16 +208,7 @@ Future<LockedMinuteRun> _run(
             directory: temp,
             now: world.clock.now,
             maxBytes: batchMaxBytes ?? 256 * 1024 * 1024,
-            pendingPublishedUsage: () {
-              if (!phone.fleetInventoryReady) return null;
-              var files = 0, bytes = 0;
-              for (final wal in phone.unacknowledgedDiskWals()) {
-                if (!MobileBatchBuffer.isBatchAudioPath(wal.filePath ?? '')) continue;
-                files++;
-                bytes += wal.storageTotalBytes;
-              }
-              return (files: files, bytes: bytes);
-            },
+            pendingPublishedUsage: () => phone.fleetInventoryReady ? phone.unacknowledgedBatchUsage : null,
             publish: (wal) async {
               await phone.addExternalWal(wal, admittedGeneration: phone.sessionGeneration);
               unawaited(world.coordinator.wake(WakeTrigger.mobileBatchReady));
@@ -422,6 +415,9 @@ class _Counts implements IoCounter {
   late int _socketSendStart;
   late int _socketConnectStart;
   late int _batchScanStart;
+  late int _sliceBuildStart;
+  late int _drainScanStart;
+  late int _waitHashStart;
   bool _counting = false;
 
   @override
@@ -473,6 +469,9 @@ class _Counts implements IoCounter {
       counters[name] = 0;
     }
     _batchScanStart = MobileBatchBuffer.usageScansForTesting;
+    _sliceBuildStart = walSliceBuildsForTesting;
+    _drainScanStart = LocalWalSyncImpl.drainPendingFullScansForTesting;
+    _waitHashStart = RecordingWaitDeferrals.keyHashesForTesting;
     _offUiStart = offUiIsolateWorkerCompletions;
     _offUiFallbackStart = offUiIsolateFallbacks;
     _spawnStart = _spawns;
@@ -487,6 +486,9 @@ class _Counts implements IoCounter {
     add('isolate_closure_fallbacks', offUiIsolateFallbacks - _offUiFallbackStart);
     add('coverage_key_hashes', WalCoverageWaits.keyHashesForTesting - _coverageHashStart);
     add('row_key_json_encodes', WalSqliteStore.rowKeysForTesting - _rowKeyStart);
+    add('ledger_slice_builds', walSliceBuildsForTesting - _sliceBuildStart);
+    add('drain_full_scans', LocalWalSyncImpl.drainPendingFullScansForTesting - _drainScanStart);
+    add('recording_wait_key_hashes', RecordingWaitDeferrals.keyHashesForTesting - _waitHashStart);
     add('analytics_events', _analytics - _queuedAnalyticsStart);
     add('http_requests', _worldHttp(world) - _worldHttpStart);
     add('socket_sends', _socketSends(world) - _socketSendStart);
@@ -512,6 +514,9 @@ const lockedMinuteCounters = [
   'sync_fs_calls',
   'coverage_key_hashes',
   'row_key_json_encodes',
+  'ledger_slice_builds',
+  'drain_full_scans',
+  'recording_wait_key_hashes',
   'preference_writes',
   'preference_write_bytes',
   'timer_fires',
