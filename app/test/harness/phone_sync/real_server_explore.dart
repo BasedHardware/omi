@@ -333,11 +333,14 @@ void main() {
   });
   life('account cloud sync off then on', () async {
     final copy = await copyOf('c', 's');
-    final plain = await phone.record();
+    await server!.conversation(phone.uid, 'd', nowSeconds - 3000, nowSeconds - 60);
+    final plain = await phone.record(conversationId: 'd', session: 'd');
     await account({'private_cloud_sync_enabled': false});
     final off = await phone.pass();
     await account({'private_cloud_sync_enabled': true});
     report('  answers while sync was off', null, [copy, plain], off);
+    await phone.boot();
+    print('ROW   first pass with sync back on: ${await phone.pass()}');
     await settle('account cloud sync off then on', [copy, plain]);
   });
   life('good file beside a refused one', () async {

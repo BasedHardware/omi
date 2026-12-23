@@ -58,7 +58,8 @@ class Seen {
   List<String> get files => (row['files'] as List).cast<String>();
   bool get isUpload => row['method'] == 'POST' && row['path'] == '/v2/sync-local-files';
   @override
-  String toString() => '${row['method']} ${row['path']} $status $code${injected ? ' (injected)' : ''}';
+  String toString() =>
+      '${row['method']} ${row['path']} $status $code ${row['headers'] ?? ''}${injected ? '(injected)' : ''}';
 }
 
 /// The API process and the shared clock.

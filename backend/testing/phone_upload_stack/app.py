@@ -276,7 +276,7 @@ async def app(scope, receive, send):
             entry['headers'] = {
                 key.decode(): value.decode()
                 for key, value in message['headers']
-                if key.lower() in (b'retry-after', b'x-omi-record-retry')
+                if key.lower() in (b'retry-after', b'x-omi-record-retry', b'x-omi-sync-disabled')
             }
         elif message['type'] == 'http.response.body' and message.get('body') and 'code' not in entry:
             entry['code'] = _code(message['body'])
