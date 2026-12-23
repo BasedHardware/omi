@@ -173,6 +173,7 @@ def test_off_is_the_plain_refusal(changed, monkeypatch, percent):
         (lambda rows: rows['users', UID].update(private_cloud_sync_enabled=False), ['skip_privacy']),
         (lambda rows: rows[ROW_PATH].pop('private_cloud_sync_enabled'), ['skip_privacy']),
         (lambda rows: rows[ROW_PATH].update(record_audio_closed=False), ['skip_open']),
+        (lambda rows: rows[ROW_PATH].update(v3_derived=True), ['skip_owner']),
         (lambda rows: rows[ROW_PATH].update(started_at=None), ['skip_window']),
         (lambda rows: rows[ROW_PATH].update(finished_at=rows[ROW_PATH]['started_at'] - timedelta(1)), ['skip_window']),
         (

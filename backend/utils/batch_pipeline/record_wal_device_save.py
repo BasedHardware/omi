@@ -78,8 +78,11 @@ def _eligible(view, uid, cid, source, device, session_id, files):
         raise Refused('skip_privacy')
     if row.get('record_audio_closed') is not True:
         raise Refused('skip_open')
-    if row.get('record_lane_owner') != 'batch_live_v1' or not receipts.python_owns_recording(
-        view, uid, record_identity(uid, cid)[0]
+    # A v3 card is replaced and retired by later passes. Only the recording itself may hold copies.
+    if (
+        row.get('v3_derived')
+        or row.get('record_lane_owner') != 'batch_live_v1'
+        or not receipts.python_owns_recording(view, uid, record_identity(uid, cid)[0])
     ):
         raise Refused('skip_owner')
     first = session.get('conversation_id')
