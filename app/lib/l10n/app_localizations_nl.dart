@@ -17633,45 +17633,45 @@ class AppLocalizationsNl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Herstellen is niet voltooid';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Hoofdagent';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Tik op je hanger en praat. $name ontvangt wat je zegt en antwoordt in een eigen chat.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name heeft spraak nog niet ingesteld. Kopieer deze prompt en plak die bij $name. Alles wat je tot die tijd zegt, blijft in de wachtrij.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Prompt voor stemconfiguratie kopiëren';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Hoofd · Luistert';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Hoofd · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Hoofd · In wachtrij offline';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Stem klaar';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Verzonden naar $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Verzonden naar $name · Bezorgd';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Verzonden naar $name · In wachtrij';
   }
 }

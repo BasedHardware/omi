@@ -17575,45 +17575,45 @@ class AppLocalizationsCs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Hlavní agent';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Klepněte na přívěsek a mluvte. $name dostává to, co říkáte, a odpovídá ve vlastním chatu.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name ještě nemá nastavený hlas. Zkopírujte tuto výzvu a vložte ji do chatu s $name. Vše, co řeknete předtím, bude čekat.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Kopírovat výzvu pro nastavení hlasu';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Hlavní · Poslouchá';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Hlavní · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Hlavní · Čeká offline';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Hlas je připraven';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Odesláno agentovi $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Odesláno agentovi $name · Doručeno';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Odesláno agentovi $name · Ve frontě';
   }
 }

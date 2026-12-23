@@ -17744,45 +17744,45 @@ class AppLocalizationsFr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'La restauration n\'a pas abouti';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Agent principal';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Touchez votre pendentif et parlez. $name reçoit ce que vous dites et répond dans son propre chat.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name n\'a pas encore configuré la voix. Copiez ce prompt et collez-le dans le chat de $name. Tout ce que vous direz d\'ici là restera en attente.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Copier le prompt de configuration vocale';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Principal · À l\'écoute';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Principal · En attente hors ligne';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Voix prête';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Envoyé à $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Envoyé à $name · Livré';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Envoyé à $name · En attente';
   }
 }

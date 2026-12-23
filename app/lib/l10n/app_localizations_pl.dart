@@ -17635,45 +17635,45 @@ class AppLocalizationsPl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Przywracanie nie zostało ukończone';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Agent główny';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Dotknij Pendant i mów. $name odbiera to, co mówisz, i odpowiada we własnym czacie.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name nie ma jeszcze skonfigurowanego głosu. Skopiuj ten prompt i wklej go do $name. Wszystko, co powiesz do tego czasu, poczeka.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Kopiuj prompt konfiguracji głosu';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Agent główny · Nasłuchuje';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Agent główny · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Agent główny · Kolejkowanie offline';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Gotowy do odbierania głosu';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Wysłano do $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Wysłano do $name · Dostarczono';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Wysłano do $name · W kolejce';
   }
 }

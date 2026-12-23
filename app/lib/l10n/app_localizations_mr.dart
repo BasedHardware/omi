@@ -17581,45 +17581,45 @@ class AppLocalizationsMr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'मुख्य एजंट';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'तुमच्या पेंडेंटवर टॅप करा आणि बोला. तुम्ही जे म्हणाल ते $name ला मिळते आणि त्याच्या स्वतःच्या चॅटमध्ये त्याचे उत्तर येते.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name कडे व्हॉइस अजून सेटअप झालेली नाही. हा प्रॉम्प्ट कॉपी करून $name कडे पेस्ट करा. त्याआधी तुम्ही जे म्हणाल ते रांगेत राहील.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'व्हॉइस सेटअप प्रॉम्प्ट कॉपी करा';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'मुख्य · ऐकत आहे';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'मुख्य · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'मुख्य · ऑफलाइन रांगेत';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'व्हॉइस तयार आहे';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'पाठवले: $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'पाठवले: $name · डिलिव्हर झाले';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'पाठवले: $name · रांगेत';
   }
 }

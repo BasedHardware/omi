@@ -17496,45 +17496,45 @@ class AppLocalizationsTh extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'คืนค่าไม่สำเร็จ';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'เอเจนต์หลัก';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'แตะจี้แล้วพูดได้เลย $name จะรับสิ่งที่คุณพูดและตอบกลับในแชทของตัวเอง';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name ยังไม่ได้ตั้งค่าเสียง ให้คัดลอกคำสั่งนี้แล้ววางให้ $name สิ่งที่คุณพูดก่อนหน้านั้นจะรออยู่';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'คัดลอกคำสั่งตั้งค่าเสียง';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'หลัก · กำลังฟัง';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'หลัก · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'หลัก · จัดคิวขณะออฟไลน์';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'เสียงพร้อมแล้ว';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'ส่งถึง $name แล้ว';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'ส่งถึง $name แล้ว · ส่งสำเร็จ';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'ส่งถึง $name แล้ว · อยู่ในคิว';
   }
 }

@@ -17606,45 +17606,45 @@ class AppLocalizationsSl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovitev ni bila dokončana';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Glavni agent';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Tapnite obesek in govorite. $name prejme, kar povedate, in odgovori v lastnem klepetu.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return 'Glas za $name še ni nastavljen. Kopirajte to navodilo in ga prilepite v klepet z $name. Vse, kar poveste do takrat, bo počakalo.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Kopiraj navodilo za nastavitev glasu';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Glavni agent · Posluša';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Glavni agent · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Glavni agent · V čakalni vrsti brez povezave';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Pripravljen za prejemanje glasu';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Poslano agentu $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Poslano agentu $name · Dostavljeno';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Poslano agentu $name · V čakalni vrsti';
   }
 }

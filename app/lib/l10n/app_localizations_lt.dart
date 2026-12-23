@@ -17607,45 +17607,45 @@ class AppLocalizationsLt extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Atkūrimas nebuvo baigtas';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Pagrindinis agentas';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Bakstelėkite pakabuką ir kalbėkite. $name gaus tai, ką sakote, ir atsakys atskirame pokalbyje.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name dar nenustatė balso. Nukopijuokite šią užklausą ir įklijuokite ją $name pokalbyje. Viskas, ką iki tol sakote, lauks savo eilės.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Kopijuoti balso sąrankos užklausą';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Pagrindinis · Klauso';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Pagrindinis · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Pagrindinis · Eilėje neprisijungus';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Balsas paruoštas';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Išsiųsta: $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Išsiųsta: $name · Pristatyta';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Išsiųsta: $name · Eilėje';
   }
 }

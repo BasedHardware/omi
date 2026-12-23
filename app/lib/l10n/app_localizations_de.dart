@@ -17726,45 +17726,45 @@ class AppLocalizationsDe extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Wiederherstellung nicht abgeschlossen';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Primärer Agent';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Tippen Sie auf Ihr Pendant und sprechen Sie. $name erhält, was Sie sagen, und antwortet in einem eigenen Chat.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name ist für Sprachnachrichten noch nicht eingerichtet. Kopieren Sie diesen Prompt und fügen Sie ihn in den Chat von $name ein. Alles, was Sie bis dahin sagen, wartet.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Sprach-Setup-Prompt kopieren';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Primär · Hört zu';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Primär · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Primär · Wartet offline';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Sprachnachrichten bereit';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'An $name gesendet';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'An $name gesendet · Zugestellt';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'An $name gesendet · In Warteschlange';
   }
 }

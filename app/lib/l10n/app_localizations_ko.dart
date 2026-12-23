@@ -17327,45 +17327,45 @@ class AppLocalizationsKo extends AppLocalizations {
   String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => '리드 에이전트';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return '펜던트를 탭하고 말해 보세요. $name이(가) 말씀하신 내용을 받아 자체 채팅으로 답장합니다.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name이(가) 아직 음성을 설정하지 않았습니다. 이 프롬프트를 복사하여 $name에게 붙여넣어 주세요. 그 전까지 말씀하신 내용은 대기됩니다.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => '음성 설정 프롬프트 복사';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => '리드 · 듣는 중';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => '리드 · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => '리드 · 오프라인 대기 중';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => '음성 준비 완료';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return '$name에게 전송';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return '$name에게 전송 · 전달됨';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return '$name에게 전송 · 대기 중';
   }
 }

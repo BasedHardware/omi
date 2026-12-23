@@ -17588,45 +17588,45 @@ class AppLocalizationsSr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Обнављање није завршено';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Главни агент';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Додирните привесак и говорите. $name добија оно што кажете и одговара у свом разговору.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return 'Глас за $name још није подешен. Копирајте ово упутство и налепите га у разговор са $name. Све што кажете до тада сачекаће.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Копирај упутство за подешавање гласа';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Главни агент · Слуша';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Главни агент · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Главни агент · У реду ван мреже';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Спреман за пријем гласа';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Послато агенту $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Послато агенту $name · Достављено';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Послато агенту $name · У реду';
   }
 }

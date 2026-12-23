@@ -17576,45 +17576,45 @@ class AppLocalizationsSk extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovenie nebolo dokončené';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Hlavný agent';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Klepnite na prívesok a hovorte. $name prijíma to, čo hovoríte, a odpovedá vo vlastnom chate.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return 'Hlas pre $name ešte nie je nastavený. Skopírujte túto výzvu a prilepte ju do $name. Všetko, čo poviete dovtedy, počká.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Kopírovať výzvu na nastavenie hlasu';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Hlavný agent · Počúva';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Hlavný agent · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Hlavný agent · Vo fronte (offline)';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Pripravený na prijímanie hlasu';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Odoslané agentovi $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Odoslané agentovi $name · Doručené';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Odoslané agentovi $name · Vo fronte';
   }
 }

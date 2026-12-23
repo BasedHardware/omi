@@ -17597,45 +17597,45 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Lider Ajan';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Kolyenize dokunun ve konuşun. $name söylediklerinizi alır ve kendi sohbetinde yanıtlar.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name henüz sesi kurmadı. Bu istemi kopyalayın ve şuraya yapıştırın: $name. O zamana kadar söyledikleriniz onu bekler.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Ses kurulum istemini kopyala';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Lider · Dinliyor';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Lider · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Lider · Çevrimdışı kuyrukta';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Ses hazır';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Şuna gönderildi: $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Şuna gönderildi: $name · Teslim edildi';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Şuna gönderildi: $name · Kuyrukta';
   }
 }

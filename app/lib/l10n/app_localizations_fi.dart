@@ -17594,45 +17594,45 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Pääagentti';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Napauta riipustasi ja puhu. $name kuulee, mitä sanot, ja vastaa omassa keskustelussaan.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name ei ole vielä ottanut ääntä käyttöön. Kopioi tämä kehote ja liitä se agentille $name. Kaikki ennen sitä sanomasi jää odottamaan.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Kopioi äänen käyttöönoton kehote';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Pääagentti · Kuuntelee';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Pääagentti · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Pääagentti · Jonossa yhteydettömänä';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Ääni valmis';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Lähetetty: $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Lähetetty: $name · Toimitettu';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Lähetetty: $name · Jonossa';
   }
 }

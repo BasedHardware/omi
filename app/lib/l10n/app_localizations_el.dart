@@ -17715,45 +17715,45 @@ class AppLocalizationsEl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Κύριος πράκτορας';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Πατήστε το περιδέραιό σας και μιλήστε. $name λαμβάνει όσα λέτε και απαντά στη δική του συνομιλία.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name δεν έχει ρυθμίσει ακόμη τη φωνή. Αντιγράψτε αυτή την εντολή και επικολλήστε τη σε $name. Ό,τι πείτε μέχρι τότε περιμένει.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Αντιγραφή εντολής ρύθμισης φωνής';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Κύριος πράκτορας · Ακούει';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Κύριος πράκτορας · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Κύριος πράκτορας · Αναμονή εκτός σύνδεσης';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Φωνή έτοιμη';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Στάλθηκε στο $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Στάλθηκε στο $name · Παραδόθηκε';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Στάλθηκε στο $name · Σε αναμονή';
   }
 }

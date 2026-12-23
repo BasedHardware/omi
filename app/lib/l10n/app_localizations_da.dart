@@ -17577,45 +17577,45 @@ class AppLocalizationsDa extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Primær agent';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Tryk på dit vedhæng og tal. $name modtager, hvad du siger, og svarer i sin egen chat.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name har endnu ikke gennemført stemmeopsætning. Kopier denne prompt og indsæt den i chatten med $name. Alt, hvad du siger inden da, venter.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Kopier prompt til stemmeopsætning';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Primær · Lytter';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Primær · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Primær · Sætter i kø offline';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Stemme klar';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Sendt til $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Sendt til $name · Leveret';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Sendt til $name · I kø';
   }
 }

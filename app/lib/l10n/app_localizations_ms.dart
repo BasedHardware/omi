@@ -17626,45 +17626,45 @@ class AppLocalizationsMs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
+  String get leadAgentTitle => 'Ejen Utama';
 
   @override
   String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+    return 'Ketuk pendant anda dan bercakap. $name akan menerima apa yang anda katakan dan membalas dalam chatnya sendiri.';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name belum menyiapkan suara lagi. Salin gesaan ini dan tampalkan kepada $name. Apa sahaja yang anda katakan sebelum itu akan menunggu giliran.';
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+  String get leadAgentCopySetupPrompt => 'Salin gesaan persediaan suara';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
+  String get leadAgentStatusListening => 'Utama · Mendengar';
 
   @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
+  String get leadAgentStatusWebhook => 'Utama · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+  String get leadAgentStatusQueuing => 'Utama · Baris gilir luar talian';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
+  String get leadAgentStatusVoiceReady => 'Suara sedia';
 
   @override
   String leadAgentSentTo(String name) {
-    return 'Sent to $name';
+    return 'Dihantar kepada $name';
   }
 
   @override
   String leadAgentSentDelivered(String name) {
-    return 'Sent to $name · Delivered';
+    return 'Dihantar kepada $name · Diterima';
   }
 
   @override
   String leadAgentSentQueued(String name) {
-    return 'Sent to $name · Queued';
+    return 'Dihantar kepada $name · Dalam baris gilir';
   }
 }
