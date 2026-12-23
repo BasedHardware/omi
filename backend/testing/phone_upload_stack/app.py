@@ -272,7 +272,10 @@ async def app(scope, receive, send):
                 seen = b''
         return message
 
+    answer = b''
+
     async def spy_send(message):
+        nonlocal answer
         if message['type'] == 'http.response.start':
             entry['status'] = message['status']
             entry['headers'] = {
@@ -280,8 +283,10 @@ async def app(scope, receive, send):
                 for key, value in message['headers']
                 if key.lower() in (b'retry-after', b'x-omi-record-retry', b'x-omi-sync-disabled')
             }
-        elif message['type'] == 'http.response.body' and message.get('body') and 'code' not in entry:
-            entry['code'] = _code(message['body'])
+        elif message['type'] == 'http.response.body':
+            answer += message.get('body', b'')
+            if not message.get('more_body'):
+                entry['code'] = _code(answer)
         await send(message)
 
     await api(scope, spy_receive, spy_send)
