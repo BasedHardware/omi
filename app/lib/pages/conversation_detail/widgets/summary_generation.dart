@@ -9,6 +9,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 import 'package:omi/pages/conversation_detail/widgets/summarized_apps_sheet.dart';
+import 'package:omi/pages/conversation_detail/widgets/summary_editorial_progress.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -215,62 +216,22 @@ class SummaryTranscriptExcerpt extends StatelessWidget {
   }
 }
 
-/// The one progress surface while a summary is being written: "Summarizing with <source>…" over
-/// a skeleton of the summary it will replace.
+/// The reader's own running request, as a sliver: the text as the server streams it, or the three
+/// steps when the server answers all at once.
 class SummaryGeneratingState extends StatelessWidget {
   const SummaryGeneratingState({super.key});
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ConversationDetailProvider>();
-    final label =
-        context.l10n.summarySummarizingWith(summarySourceName(provider, provider.reprocessingAppId, context.l10n));
-    Widget bar(double widthFactor, {double height = 14}) => FractionallySizedBox(
-          widthFactor: widthFactor,
-          alignment: Alignment.centerLeft,
-          child: Container(
-            height: height,
-            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
-          ),
-        );
-
-    return Semantics(
-      key: const Key('summary_generating_state'),
-      liveRegion: true,
-      label: label,
-      child: ExcludeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.only(top: OmiSpacing.xs, bottom: OmiSpacing.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const OmiSpinner(size: OmiSpinnerSize.small),
-                  const SizedBox(width: OmiSpacing.sm),
-                  Expanded(
-                    child: Text(label, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: OmiSpacing.xl),
-              bar(0.45, height: 20),
-              const SizedBox(height: OmiSpacing.md),
-              bar(1),
-              const SizedBox(height: OmiSpacing.xs),
-              bar(0.92),
-              const SizedBox(height: OmiSpacing.xs),
-              bar(0.7),
-              const SizedBox(height: OmiSpacing.xl),
-              bar(0.35, height: 18),
-              const SizedBox(height: OmiSpacing.md),
-              bar(0.85),
-              const SizedBox(height: OmiSpacing.xs),
-              bar(0.6),
-            ],
-          ),
-        ),
-      ),
+    final source = summarySourceName(provider, provider.reprocessingAppId, context.l10n);
+    const key = Key('summary_generating_state');
+    if (provider.reprocessUsesFallback) return SummaryEditorialProgress.stages(key: key, sourceName: source);
+    return SummaryEditorialProgress(
+      key: key,
+      sourceName: source,
+      stage: provider.reprocessStreamStage ?? 'reading',
+      markdown: provider.reprocessStreamMarkdown,
     );
   }
 }

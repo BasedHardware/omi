@@ -129,28 +129,56 @@ class ConversationDetailHeader extends StatelessWidget {
     return ValueListenableBuilder<Map<String, DateTime>>(
       valueListenable: TranscriptionPendingConversations.ids,
       builder: (context, _, __) {
+        final transcriptTitle = transcriptFallbackTitle(conversation);
+        // An empty display shows the hint: "Listening" while the conversation awaits its name
+        // (always, with the reliability experiment title_at_end, until it ends).
+        String display(String stored) {
+          final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
+                  awaitsLiveTitle(conversation, title: stored)
+              ? ''
+              : presentableConversationTitle(conversation, title: stored);
+          return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
+        }
+
+        // While the summary is written, the first transcript words are no name, whether the server
+        // stored them as one or this page would fall back to them.
+        final naming = _isNaming(provider, conversation, v3: v3?.v3 ?? false);
+        bool unnamed(String stored) {
+          if (!naming || conversation.v3?.titleLocked == true) return false;
+          final shown = display(stored);
+          return shown.isEmpty || shown == transcriptTitle;
+        }
+
+        final early = provider.generatingTitle;
         return ConversationTitleField(
           focusNode: provider.titleFocusNode,
           controller: provider.titleController,
           style: titleStyle,
-          // An empty display shows the hint: "Listening" while the conversation awaits its name
-          // (always, with the reliability experiment title_at_end, until it ends).
-          displayText: (stored) {
-            final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
-                    awaitsLiveTitle(conversation, title: stored)
-                ? ''
-                : presentableConversationTitle(conversation, title: stored);
-            return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
-          },
+          displayText: (stored) => early != null && unnamed(stored) ? early : display(stored),
+          generatingLabel: (stored) => early == null && unnamed(stored) ? context.l10n.summaryGeneratingTitle : null,
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
               ? (paused ? context.l10n.conversationTab : context.l10n.listening)
-              : transcriptFallbackTitle(conversation) ??
-                  recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
+              : naming
+                  ? early ?? context.l10n.summaryGeneratingTitle
+                  : transcriptTitle ??
+                      recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
       },
     );
+  }
+
+  /// Whether a summary being written may still name the conversation: the reader's own request, or
+  /// the server's after a v3 conversation ended.
+  bool _isNaming(ConversationDetailProvider provider, ServerConversation conversation, {required bool v3}) {
+    if (provider.isReprocessingOpenConversation) return true;
+    // A name that arrived stays up until the stored one replaces it, even once the stream is over.
+    if (!v3 || (provider.generatingTitle == null && (provider.liveSummarySettled || provider.processingReadsPaused))) {
+      return false;
+    }
+    final state = conversation.v3?.tileState;
+    return state == ConversationTileState.writing || (ended && state == ConversationTileState.live);
   }
 
   /// "Today 12:40 PM · 14m": when it started and how long it ran, the list row's length rule. A
