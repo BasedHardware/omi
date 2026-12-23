@@ -35,6 +35,7 @@ extension CaptureEndAcceptance on LocalWalSyncImpl {
 const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
+const int lowPhoneStorageWarningBytes = 2 * minFreeDiskReserveBytes;
 
 @visibleForTesting
 Future<int?> freeDiskBytesForPath(String path, {required bool isIOS}) async {
@@ -113,8 +114,16 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
         _admissionReservations.fold<int>(0, (a, b) => a + b),
         (a, b) => a + b,
       );
-      if (free - reserved - bytes < minFreeDiskReserveBytes) {
+      final remaining = free - reserved - bytes;
+      if (remaining < minFreeDiskReserveBytes) {
         blockReason = 'disk_reserve';
+      } else {
+        // An advisory never engages backpressure or changes the user's retention policy.
+        final low = remaining < lowPhoneStorageWarningBytes;
+        final changed = low != (_lowPhoneStorageSince != null) || _retentionRisk?.refusesAudio == true;
+        _lowPhoneStorageSince = low ? _lowPhoneStorageSince ?? _now() : null;
+        if (_retentionRisk?.refusesAudio == true) _retentionRisk = null;
+        if (changed) _notifyUpdated(admittedGeneration);
       }
     }
     if (blockReason == null) {
@@ -123,7 +132,6 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
       } else {
         _spoolReservations[spoolReservation] = bytes;
       }
-      if (_retentionRisk?.reason == 'disk_reserve') _retentionRisk = null;
       if (unknownSpaceDiagnostic) {
         DebugLogManager.logEvent('wal_admission_space_unknown', {
           'policy': 'admission_count_cap',
@@ -135,9 +143,10 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
       return true;
     }
 
+    _lowPhoneStorageSince = null;
     _admissionBlockedCount++;
     _retentionRisk = WalRetentionRisk(
-      engagedAt: _retentionRisk?.engagedAt ?? _now(),
+      engagedAt: _retentionRisk?.reason == blockReason ? _retentionRisk!.engagedAt : _now(),
       retainedCount: retained,
       blockedCount: _admissionBlockedCount,
       reason: blockReason,

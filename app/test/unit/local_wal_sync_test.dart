@@ -967,6 +967,37 @@ void main() {
       expect(sync.testWals, hasLength(2 * maxRetainedCaptureWalCount + 52));
     });
 
+    for (final always in [true, false]) {
+      test('storage advisory allows capture and escalates only below the reserve (Always $always)', () async {
+        SharedPreferencesUtil().unlimitedLocalStorageEnabled = always;
+        var free = lowPhoneStorageWarningBytes + 1024;
+        final ledger = LocalWalSyncImpl(listener, freeDiskBytes: () async => free);
+        Future<bool> admit() =>
+            ledger.ensureStorageAdmission(bytes: 1024, admittedGeneration: ledger.sessionGeneration);
+
+        expect(await admit(), isTrue);
+        expect(ledger.lowPhoneStorageSince, isNull);
+        expect(await admit(), isTrue, reason: 'account for the first reservation before warning');
+        final warning = ledger.lowPhoneStorageSince;
+        expect(warning, isNotNull);
+        expect(ledger.retentionRisk, isNull);
+        free = minFreeDiskReserveBytes + 3072;
+        expect(await admit(), isTrue, reason: 'exactly at reserve');
+        expect(ledger.lowPhoneStorageSince, warning);
+        expect(await admit(), isFalse);
+        expect(ledger.lowPhoneStorageSince, isNull);
+        expect(ledger.retentionRisk?.reason, 'disk_reserve');
+
+        free = minFreeDiskReserveBytes + 8192;
+        expect(await admit(), isTrue);
+        expect(ledger.retentionRisk, isNull);
+        expect(ledger.lowPhoneStorageSince, isNotNull);
+        free = 3 * lowPhoneStorageWarningBytes;
+        expect(await admit(), isTrue);
+        expect(ledger.lowPhoneStorageSince, isNull);
+      });
+    }
+
     test('admission refuses when free space would breach the 512MiB reserve', () async {
       const reserve = minFreeDiskReserveBytes;
       final low = LocalWalSyncImpl(listener, freeDiskBytes: () async => reserve + 512);

@@ -947,8 +947,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       );
       unawaited(_captureWedgeMonitor.observeCaptureStall(_captureStallSnapshot(views, changes, eligible)));
       try {
-        final risk = _walService.getSyncs().phone.retentionRisk as WalRetentionRisk?;
-        if (risk != null) {
+        final phone = _walService.getSyncs().phone;
+        final risk = phone.retentionRisk as WalRetentionRisk?;
+        final lowSince = phone is LocalWalSyncImpl ? phone.lowPhoneStorageSince : null;
+        if (lowSince != null && risk?.refusesAudio != true) {
+          _captureWedgeMonitor.observeLowPhoneStorage(lowSince);
+        } else if (risk != null) {
           _captureWedgeMonitor.observeStorageAtRisk(
             engagedAt: risk.engagedAt,
             blockedCount: risk.blockedCount,

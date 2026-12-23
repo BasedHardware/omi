@@ -531,6 +531,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   @visibleForTesting
   Set<String> coldShadowKeysForTesting() => _coldShadowKeys(_coldBefore!);
 
+  DateTime? _lowPhoneStorageSince;
+  DateTime? get lowPhoneStorageSince => _lowPhoneStorageSince;
   WalRetentionRisk? _retentionRisk;
 
   WalRetentionRisk? get retentionRisk => _retentionRisk;
@@ -661,6 +663,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _nextSourceFramePosition = 0;
     _sourceClockEpoch = 0;
     _admissionReservations.clear();
+    _lowPhoneStorageSince = null;
+    _retentionRisk = null;
     _liveProofPendingWalIds.clear();
     _pendantBlockedByStorage = false;
     _pendantStorageBackpressureActive = false;
