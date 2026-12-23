@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Omi Pro:n lunastus epäonnistui. Yritä uudelleen.",
     "shopifyClaimSuccess": "Omi Pro on voimassa {date} asti.",
     "playRestoreOtherSignInTitle": "Löysimme Omi Pro -ostoksesi",
-    "playRestoreUnavailableTitle": "Palautus ei valmistunut",
-    "pendantReconnectNudgeTitle": "Omisi ei ole muodostanut yhteyttä 3 päivään",
-    "pendantReconnectNudgeBody": "Pue se takaisin ja yhdistä se uudelleen, jotta Omi jatkaa tallentamista.",
-    "pendantReconnectNudgeAction": "Yhdistä uudelleen"
+    "playRestoreUnavailableTitle": "Palautus ei valmistunut"
 }

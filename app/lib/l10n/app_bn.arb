@@ -12719,8 +12719,5 @@
     "shopifyClaimFailed": "Omi Pro সক্রিয় করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
     "shopifyClaimSuccess": "Omi Pro {date} পর্যন্ত সক্রিয়।",
     "playRestoreOtherSignInTitle": "আমরা আপনার Omi Pro খুঁজে পেয়েছি",
-    "playRestoreUnavailableTitle": "পুনরুদ্ধার সম্পূর্ণ হয়নি",
-    "pendantReconnectNudgeTitle": "আপনার Omi ৩ দিন ধরে সংযুক্ত হয়নি",
-    "pendantReconnectNudgeBody": "এটি আবার পরে সংযোগ করুন, যাতে Omi রেকর্ডিং চালিয়ে যায়।",
-    "pendantReconnectNudgeAction": "আবার সংযোগ করুন"
+    "playRestoreUnavailableTitle": "পুনরুদ্ধার সম্পূর্ণ হয়নি"
 }

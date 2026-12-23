@@ -17304,13 +17304,4 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '復元が完了しませんでした';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Omi が 3 日間接続されていません';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Omi をもう一度身につけて再接続すると、録音を続けられます。';
-
-  @override
-  String get pendantReconnectNudgeAction => '再接続';
 }

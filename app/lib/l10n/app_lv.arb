@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
     "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
     "playRestoreOtherSignInTitle": "Mēs atradām jūsu Omi Pro",
-    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta",
-    "pendantReconnectNudgeTitle": "Tavs Omi nav pieslēdzies jau 3 dienas",
-    "pendantReconnectNudgeBody": "Uzliec to atkal un savieno no jauna, lai Omi turpinātu ierakstīt.",
-    "pendantReconnectNudgeAction": "Savienot no jauna"
+    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta"
 }

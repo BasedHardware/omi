@@ -17624,13 +17624,4 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Omi anda belum bersambung selama 3 hari';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Pakai semula dan sambungkan supaya Omi terus merakam.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Sambung semula';
 }

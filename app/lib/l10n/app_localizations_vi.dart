@@ -17579,13 +17579,4 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Omi của bạn đã 3 ngày không kết nối';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Đeo lại và kết nối để Omi tiếp tục ghi âm.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Kết nối lại';
 }

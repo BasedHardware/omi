@@ -2816,9 +2816,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pendantPausedResumesWhenYouFinish',
     'pendantPausesDuringCall',
     'pendantPausesUntilYouFinish',
-    'pendantReconnectNudgeAction',
-    'pendantReconnectNudgeBody',
-    'pendantReconnectNudgeTitle',
     'pendantRecordingNote',
     'pendantRecordingSyncBlocked',
     'pendantRecordingTitle',
@@ -16859,18 +16856,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get pendantPausesUntilYouFinish =>
       RemoteCopy.active?.text('pendantPausesUntilYouFinish', localeName) ?? super.pendantPausesUntilYouFinish;
-
-  @override
-  String get pendantReconnectNudgeAction =>
-      RemoteCopy.active?.text('pendantReconnectNudgeAction', localeName) ?? super.pendantReconnectNudgeAction;
-
-  @override
-  String get pendantReconnectNudgeBody =>
-      RemoteCopy.active?.text('pendantReconnectNudgeBody', localeName) ?? super.pendantReconnectNudgeBody;
-
-  @override
-  String get pendantReconnectNudgeTitle =>
-      RemoteCopy.active?.text('pendantReconnectNudgeTitle', localeName) ?? super.pendantReconnectNudgeTitle;
 
   @override
   String get pendantRecordingNote =>

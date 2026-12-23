@@ -17605,13 +17605,4 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atkūrimas nebuvo baigtas';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Tavo „Omi“ neprisijungė jau 3 dienas';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Vėl jį užsidėk ir prijunk, kad „Omi“ toliau įrašinėtų.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Prijungti iš naujo';
 }

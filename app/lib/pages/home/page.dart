@@ -42,7 +42,6 @@ import 'package:omi/pages/conversations/widgets/merge_action_bar.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/pages/home/widgets/pendant_stop_question.dart';
-import 'package:omi/pages/home/widgets/pendant_reconnect_nudge_card.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
 import 'package:omi/pages/home/shortcut_refresh.dart';
@@ -1021,10 +1020,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                                 );
                               },
                             ),
-                          HomePendantReconnectNudge(
-                            key: const ValueKey('home_pendant_reconnect_nudge'),
-                            homeSelected: onHome,
-                          ),
                           // Home shows an active call in its capture row; Tasks gets the slim bar.
                           if (!onHome) const ActiveCallTopBar(),
                           Expanded(

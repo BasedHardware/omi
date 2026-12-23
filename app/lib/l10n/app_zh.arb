@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "无法领取 Omi Pro。请重试。",
     "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。",
     "playRestoreOtherSignInTitle": "我们找到了您的 Omi Pro",
-    "playRestoreUnavailableTitle": "恢复未完成",
-    "pendantReconnectNudgeTitle": "你的 Omi 已有 3 天未连接",
-    "pendantReconnectNudgeBody": "重新戴上并连接 Omi，让它继续录音。",
-    "pendantReconnectNudgeAction": "重新连接"
+    "playRestoreUnavailableTitle": "恢复未完成"
 }

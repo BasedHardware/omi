@@ -41,7 +41,7 @@ significant and meaningless number. The 50% holdout is what makes the estimate c
 **Launch decision required.** The 30-day display cap is per installation. It
 survives sign-out and account switches, so one account can suppress another on
 a shared phone. Reinstalling or using a second phone can show the same person
-another card. This falls short of a per-person limit. Before enabling, obtain
+another row. This falls short of a per-person limit. Before enabling, obtain
 explicit acceptance of that scope or implement an authenticated account-wide
 claim for both arms. Repeat exposure can change the effect in either direction.
 
@@ -60,8 +60,9 @@ All of:
    clears the offline clock for that account and pendant. If loss was unobserved,
    start conservatively at the first disconnected launch with pairing evidence.
    Never count time spent connected.
-3. The app is open — the nudge is evaluated on app open/resume, so eligibility is
-   "opens the app while disconnected", not "is disconnected".
+3. Home is in the foreground with an available, visible prompt slot under Today.
+   Payment, recordings at risk and the other existing Home prompts take priority.
+   Neither arm enrolls while the slot is occupied or offscreen.
 4. No reconnect nudge shown in the last 30 days.
 5. The other drop-off surface (SCA-4815's one-tap "why did you stop" question) and
    the 24 h sync-stall alert have not fired today. Collision is decided on
@@ -72,9 +73,10 @@ why eligibility uses the offline interval and ignores `lastSyncTimestamp`.
 
 ## Treatment
 
-One dismissible card on Home, shown once per 30 days: reconnect prompt plus an action
-that opens the device page. No push (disconnect pushes are ruled out, #3328), no modal,
-no second surface. Control receives nothing and is never contacted.
+One dismissible row under Today on Home, shown at most once per installation in
+30 days. Tapping it starts the saved-device reconnect and opens Device Settings.
+Closing or swiping it away dismisses it without connecting. No push, modal or
+second surface. Holdout sees no reminder and spends no display or daily claim.
 
 ## Metrics
 
@@ -93,7 +95,7 @@ terminations and cancellations that never schedule an end. It cannot establish
 all-store churn. Report separately and descriptively.
 
 **Guardrails — stop for harm:** cancellation rate materially worse than holdout at any
-interim look, cards dismissed more than 90% of the time with no reconnect lift, and any
+interim look, rows dismissed more than 90% of the time with no reconnect lift, and any
 rise in notification opt-outs or app uninstalls.
 
 ## Power — and what is not knowable yet
@@ -113,7 +115,7 @@ Two-proportion, two-sided α=0.05, power 0.80, 50/50:
 | 10% | +5 pp | 683 | 1,366 |
 
 At ~100 eligible enrollments per week, the middle rows are 7–11 weeks plus 7 days of
-maturation. Stated plainly: a single in-app card cannot plausibly move 30-day
+maturation. Stated plainly: a single in-app row cannot plausibly move 30-day
 cancellation by a detectable amount. Cancellation is reported because the goal needs
 its direction and CI, not because a 30-day readback at this volume can confirm it.
 

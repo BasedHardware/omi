@@ -1,11 +1,13 @@
-// Owns the EXP-005 Home card and its foreground evaluation. A foreground
-// opportunity can claim the card once, only after an authenticated flag read.
+// EXP-005 uses the last free prompt slot under Today. Both arms wait for a
+// visible opportunity before recording enrollment or starting any cooldown.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -16,10 +18,11 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 
-class PendantReconnectNudgeCard extends StatefulWidget {
-  const PendantReconnectNudgeCard({
+class PendantReconnectNudgeRow extends StatefulWidget {
+  const PendantReconnectNudgeRow({
     super.key,
     required this.uid,
     required this.createdAt,
@@ -41,10 +44,10 @@ class PendantReconnectNudgeCard extends StatefulWidget {
   final Widget devicePage;
 
   @override
-  State<PendantReconnectNudgeCard> createState() => _PendantReconnectNudgeCardState();
+  State<PendantReconnectNudgeRow> createState() => _PendantReconnectNudgeRowState();
 }
 
-class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> with WidgetsBindingObserver {
+class _PendantReconnectNudgeRowState extends State<PendantReconnectNudgeRow> with WidgetsBindingObserver {
   static const _flagRetryDelay = Duration(seconds: 1);
   static const _flagRefreshInterval = Duration(seconds: 30);
 
@@ -58,10 +61,11 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
   bool _routeCurrent = true;
   bool _retried = false;
   bool _recheck = false;
-  int? _shownForGap;
+  int? _offlineSince;
+  bool _presented = false;
 
   int _generation = 0;
-  PendantReconnectNudgeEligible? _card;
+  PendantReconnectNudgeEligible? _row;
 
   bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   bool get _homeVisible => widget.homeSelected && _routeCurrent;
@@ -72,18 +76,18 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
     WidgetsBinding.instance.addObserver(this);
     _deviceChanges = _preferences.accountBtDeviceChanges.listen((_) {
       setState(() {
-        if (!_stillOffline) _card = null;
+        if (!_stillOffline) _row = null;
         _resetEvaluation();
       });
     });
   }
 
   @override
-  void didUpdateWidget(PendantReconnectNudgeCard oldWidget) {
+  void didUpdateWidget(PendantReconnectNudgeRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     final uidChanged = oldWidget.uid != widget.uid;
     if (uidChanged) _nextFlagReadAt = null;
-    if (uidChanged || widget.pendantConnected) _card = null;
+    if (uidChanged || widget.pendantConnected) _row = null;
     if (uidChanged ||
         oldWidget.pendantConnected != widget.pendantConnected ||
         (!oldWidget.homeSelected && widget.homeSelected)) {
@@ -102,13 +106,13 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     setState(() {
-      _recheck = _card != null;
+      _recheck = _row != null;
       _resetEvaluation();
     });
   }
 
   void _resetEvaluation() {
-    if (_card != null && !_recheck) return;
+    if (_row != null && !_recheck) return;
     _flagRetry?.cancel();
     _flagRetry = null;
     _generation++;
@@ -133,12 +137,14 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
       widget.uid == _preferences.uid &&
       !widget.pendantConnected &&
       PendantAbsence.isPendant(_preferences.btDevice) &&
-      _shownForGap == _preferences.pendantOfflineSince;
+      _offlineSince == _preferences.pendantOfflineSince;
 
   bool _canRestore(DateTime now) =>
       _stillOffline &&
-      PendantReconnectNudge.localDay(now) == _preferences.pendantDropoffSurfaceLastDay &&
-      _preferences.lastSyncAlertTimestamp < _preferences.pendantReconnectNudgeLastShownAt;
+      (!_presented
+          ? _eligibleGap(now) != null
+          : PendantReconnectNudge.localDay(now) == _preferences.pendantDropoffSurfaceLastDay &&
+              _preferences.lastSyncAlertTimestamp < _preferences.pendantReconnectNudgeLastShownAt);
 
   Duration? _eligibleGap(DateTime now) => PendantReconnectNudge.eligibleGap(
         hasPairedPendant: PendantAbsence.isPendant(_preferences.btDevice),
@@ -155,8 +161,8 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
     final nextFlagReadAt = _nextFlagReadAt;
     final beforeRead = DateTime.now();
     if (nextFlagReadAt != null && beforeRead.isBefore(nextFlagReadAt)) return;
-    if (_card != null && !_canRestore(beforeRead)) _card = null;
-    if (_card == null && _eligibleGap(beforeRead) == null) return;
+    if (_row != null && !_canRestore(beforeRead)) _row = null;
+    if (_row == null && _eligibleGap(beforeRead) == null) return;
 
     _checking = true;
     final generation = _generation;
@@ -182,15 +188,15 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
     _evaluated = true;
     if (enabled != true) {
       // Throttle definitive off answers and exhausted retries. Never reuse a true answer.
-      _card = null;
+      _row = null;
       _nextFlagReadAt = DateTime.now().add(_flagRefreshInterval);
       return;
     }
 
     final now = DateTime.now();
-    if (_card != null) {
+    if (_row != null) {
       setState(() {
-        if (!_canRestore(now)) _card = null;
+        if (!_canRestore(now)) _row = null;
         _recheck = false;
       });
       return;
@@ -207,22 +213,38 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
       createdAt: widget.createdAt,
       paying: widget.paying,
     );
-    _preferences.pendantReconnectNudgeLastEnrolledAt = now.millisecondsSinceEpoch;
-    _emit(enrollment);
-    if (enrollment.arm == PendantReconnectNudgeEligibleArm.holdout) return;
-
-    if (!PendantAbsence.instance.claimSurfaceToday()) return;
-    _shownForGap = _preferences.pendantOfflineSince;
-    _recheck = false;
-    _preferences.pendantReconnectNudgeLastShownAt = now.millisecondsSinceEpoch;
-    setState(() => _card = enrollment);
-    _emit(enrollment.shown);
+    setState(() {
+      _offlineSince = _preferences.pendantOfflineSince;
+      _presented = false;
+      _recheck = false;
+      _row = enrollment;
+    });
   }
 
-  bool _clearCard(PendantReconnectNudgeEligible card) {
+  // Slivers can be built offscreen, or replaced by a higher-priority prompt
+  // while the flag is in flight. Neither case is an opportunity in either arm.
+  void _onVisible(String uid, PendantReconnectNudgeEligible row) {
+    final now = DateTime.now();
+    if (_presented || _recheck || !_canEvaluate(uid) || !identical(_row, row) || !_canRestore(now)) return;
+    _presented = true;
+    _preferences.pendantReconnectNudgeLastEnrolledAt = now.millisecondsSinceEpoch;
+    _emit(row);
+    if (row.arm == PendantReconnectNudgeEligibleArm.holdout || !PendantAbsence.instance.claimSurfaceToday()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_row, row)) setState(() => _row = null);
+      });
+      return;
+    }
+    _preferences.pendantReconnectNudgeLastShownAt = now.millisecondsSinceEpoch;
+    _emit(row.shown);
+  }
+
+  bool _clearRow(PendantReconnectNudgeEligible row) {
     final uid = widget.uid;
-    if (!_canRestore(DateTime.now()) || !identical(_card, card) || uid == null || !_canEvaluate(uid)) return false;
-    setState(() => _card = null);
+    if (!_presented || !_canRestore(DateTime.now()) || !identical(_row, row) || uid == null || !_canEvaluate(uid)) {
+      return false;
+    }
+    setState(() => _row = null);
     return true;
   }
 
@@ -232,7 +254,7 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
     if (uid != null &&
         _foreground &&
         _homeVisible &&
-        (_card == null || _recheck) &&
+        (_row == null || _recheck) &&
         !_evaluated &&
         !_scheduled &&
         !_checking &&
@@ -244,58 +266,51 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
       });
     }
 
-    final card = _card;
-    if (card == null || _recheck || !_homeVisible || !_foreground || !_canRestore(DateTime.now())) {
+    final row = _row;
+    if (uid == null || row == null || _recheck || !_homeVisible || !_foreground || !_canRestore(DateTime.now())) {
       return const SizedBox.shrink();
     }
+    void dismiss() {
+      if (_clearRow(row)) _emit(row.dismissed);
+    }
+
     final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.sm),
-      child: DecoratedBox(
-        key: const ValueKey('pendant_reconnect_nudge'),
-        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-        child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.xs, OmiSpacing.sm),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: OmiSpacing.sm),
-                    Text(l10n.pendantReconnectNudgeTitle, style: OmiType.headline),
-                    const SizedBox(height: OmiSpacing.xs),
-                    Text(l10n.pendantReconnectNudgeBody,
-                        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-                    const SizedBox(height: OmiSpacing.xs),
-                    OmiButton(
-                      key: const ValueKey('pendant_reconnect_nudge_action'),
-                      label: l10n.pendantReconnectNudgeAction,
-                      size: OmiButtonSize.compact,
-                      maxLines: 2,
-                      onPressed: () {
-                        if (!_clearCard(card)) return;
-                        _emit(card.tapped);
-                        unawaited(routeToPage(context, widget.devicePage));
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
+    final since = DateTime.fromMillisecondsSinceEpoch(_offlineSince!);
+    final dates = OmiDateFormat.of(context);
+    final date = since.year == DateTime.now().year ? dates.monthDay(since) : dates.date(since);
+    return HomeRowRenderObserver(
+      shouldObserve: () => !_presented,
+      onComposited: () => _onVisible(uid, row),
+      // A holdout measures the same slot without drawing a reminder.
+      child: row.arm == PendantReconnectNudgeEligibleArm.holdout
+          ? const SizedBox.square(dimension: 1)
+          : HomeRowShell(
+              key: const ValueKey('pendant_reconnect_nudge'),
+              tile: HomeRowTile(child: Icon(Icons.bluetooth_searching_rounded, size: 20, color: OmiColors.textPrimary)),
+              title: l10n.firstCaptureConnectTitle,
+              titleMaxLines: null,
+              subtitle: l10n.deviceLinkNotConnectedSince(date),
+              semanticsHint: l10n.reconnect,
+              subtitleMaxLines: null,
+              actionTrailing: true,
+              onDismiss: dismiss,
+              trailing: OmiIconButton(
                 key: const ValueKey('pendant_reconnect_nudge_dismiss'),
-                tooltip: l10n.dismiss,
-                color: OmiColors.textSecondary,
-                icon: const Icon(Icons.close, size: 20),
-                onPressed: () {
-                  if (_clearCard(card)) _emit(card.dismissed);
-                },
+                label: MaterialLocalizations.of(context).closeButtonTooltip,
+                icon: const Icon(Icons.close_rounded, size: 18),
+                color: OmiColors.textTertiary,
+                onPressed: dismiss,
               ),
-            ],
-          ),
-        ),
-      ),
+              onTap: () {
+                if (!_clearRow(row)) return;
+                _emit(row.tapped);
+                final device = context.read<DeviceProvider>();
+                unawaited(device.reconnectSavedDeviceFromUser('pendant_reconnect_nudge').catchError((Object error) {
+                  Logger.warning('Home pendant reconnect failed: ${error.runtimeType}');
+                }));
+                unawaited(routeToPage(context, widget.devicePage));
+              },
+            ),
     );
   }
 }
@@ -317,7 +332,7 @@ class HomePendantReconnectNudge extends StatelessWidget {
     final pendantConnected = context.select<DeviceProvider?, bool>(
       (device) => device == null || device.isConnected || PendantAbsence.isPendant(device.connectedDevice),
     );
-    return PendantReconnectNudgeCard(
+    return PendantReconnectNudgeRow(
       uid: uid,
       createdAt: createdAt,
       paying: paying,

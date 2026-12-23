@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Omi Proの受け取りに失敗しました。もう一度お試しください。",
     "shopifyClaimSuccess": "Omi Proは{date}まで有効です。",
     "playRestoreOtherSignInTitle": "Omi Proが見つかりました",
-    "playRestoreUnavailableTitle": "復元が完了しませんでした",
-    "pendantReconnectNudgeTitle": "Omi が 3 日間接続されていません",
-    "pendantReconnectNudgeBody": "Omi をもう一度身につけて再接続すると、録音を続けられます。",
-    "pendantReconnectNudgeAction": "再接続"
+    "playRestoreUnavailableTitle": "復元が完了しませんでした"
 }

@@ -17673,13 +17673,4 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Il ripristino non è stato completato';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Il tuo Omi non si connette da 3 giorni';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Indossalo di nuovo e riconnettilo perché Omi continui a registrare.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Riconnetti';
 }

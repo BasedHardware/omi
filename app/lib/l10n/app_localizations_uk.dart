@@ -17617,13 +17617,4 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Відновлення не завершилося';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Твій Omi не підключався 3 дні';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Одягни його знову й підключи, щоб Omi продовжував записувати.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Підключити знову';
 }

@@ -12719,8 +12719,5 @@
     "shopifyClaimFailed": "Omi Proను క్లెయిమ్ చేయడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి.",
     "shopifyClaimSuccess": "Omi Pro {date} వరకు యాక్టివ్‌గా ఉంటుంది.",
     "playRestoreOtherSignInTitle": "మీ Omi Pro లభించింది",
-    "playRestoreUnavailableTitle": "పునరుద్ధరణ పూర్తి కాలేదు",
-    "pendantReconnectNudgeTitle": "మీ Omi 3 రోజులుగా కనెక్ట్ కాలేదు",
-    "pendantReconnectNudgeBody": "Omi రికార్డింగ్ కొనసాగించడానికి దాన్ని మళ్లీ ధరించి కనెక్ట్ చేయండి.",
-    "pendantReconnectNudgeAction": "మళ్లీ కనెక్ట్ చేయండి"
+    "playRestoreUnavailableTitle": "పునరుద్ధరణ పూర్తి కాలేదు"
 }

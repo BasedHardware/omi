@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Omi Pro konnte nicht eingelöst werden. Bitte versuchen Sie es erneut.",
     "shopifyClaimSuccess": "Omi Pro ist bis {date} aktiv.",
     "playRestoreOtherSignInTitle": "Wir haben Ihr Omi Pro gefunden",
-    "playRestoreUnavailableTitle": "Wiederherstellung nicht abgeschlossen",
-    "pendantReconnectNudgeTitle": "Dein Omi war seit 3 Tagen nicht verbunden",
-    "pendantReconnectNudgeBody": "Trag es wieder und verbinde es, damit Omi weiter aufzeichnet.",
-    "pendantReconnectNudgeAction": "Erneut verbinden"
+    "playRestoreUnavailableTitle": "Wiederherstellung nicht abgeschlossen"
 }

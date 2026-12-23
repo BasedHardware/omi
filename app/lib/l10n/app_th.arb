@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "ไม่สามารถใช้สิทธิ์ Omi Pro ได้ กรุณาลองใหม่อีกครั้ง",
     "shopifyClaimSuccess": "Omi Pro ใช้งานได้ถึง {date}",
     "playRestoreOtherSignInTitle": "เราพบ Omi Pro ของคุณแล้ว",
-    "playRestoreUnavailableTitle": "คืนค่าไม่สำเร็จ",
-    "pendantReconnectNudgeTitle": "Omi ของคุณไม่ได้เชื่อมต่อมา 3 วันแล้ว",
-    "pendantReconnectNudgeBody": "สวมอีกครั้งแล้วเชื่อมต่อใหม่เพื่อให้ Omi บันทึกต่อได้",
-    "pendantReconnectNudgeAction": "เชื่อมต่ออีกครั้ง"
+    "playRestoreUnavailableTitle": "คืนค่าไม่สำเร็จ"
 }

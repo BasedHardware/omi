@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Не вдалося активувати Omi Pro. Будь ласка, спробуйте ще раз.",
     "shopifyClaimSuccess": "Omi Pro активний до {date}.",
     "playRestoreOtherSignInTitle": "Ми знайшли ваш Omi Pro",
-    "playRestoreUnavailableTitle": "Відновлення не завершилося",
-    "pendantReconnectNudgeTitle": "Твій Omi не підключався 3 дні",
-    "pendantReconnectNudgeBody": "Одягни його знову й підключи, щоб Omi продовжував записувати.",
-    "pendantReconnectNudgeAction": "Підключити знову"
+    "playRestoreUnavailableTitle": "Відновлення не завершилося"
 }

@@ -5338,8 +5338,5 @@
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
     "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
     "playRestoreOtherSignInTitle": "Megtaláltuk az Omi Pro-odat",
-    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be",
-    "pendantReconnectNudgeTitle": "Az Omi 3 napja nem kapcsolódott",
-    "pendantReconnectNudgeBody": "Vedd fel újra, és csatlakoztasd, hogy az Omi folytassa a rögzítést.",
-    "pendantReconnectNudgeAction": "Újracsatlakozás"
+    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be"
 }

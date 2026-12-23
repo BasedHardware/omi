@@ -12719,8 +12719,5 @@
     "shopifyClaimFailed": "Omi Pro-ஐப் பெற முடியவில்லை. மீண்டும் முயலுங்கள்.",
     "shopifyClaimSuccess": "Omi Pro {date} வரை செயலில் உள்ளது.",
     "playRestoreOtherSignInTitle": "உங்கள் Omi Pro கிடைத்தது",
-    "playRestoreUnavailableTitle": "மீட்டமைப்பு முடிக்கப்படவில்லை",
-    "pendantReconnectNudgeTitle": "உங்கள் Omi 3 நாட்களாக இணைக்கப்படவில்லை",
-    "pendantReconnectNudgeBody": "Omi தொடர்ந்து பதிவுசெய்ய, அதை மீண்டும் அணிந்து இணைக்கவும்.",
-    "pendantReconnectNudgeAction": "மீண்டும் இணைக்கவும்"
+    "playRestoreUnavailableTitle": "மீட்டமைப்பு முடிக்கப்படவில்லை"
 }

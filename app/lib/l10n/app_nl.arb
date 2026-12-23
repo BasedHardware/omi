@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
     "shopifyClaimSuccess": "Omi Pro is actief tot {date}.",
     "playRestoreOtherSignInTitle": "We hebben je Omi Pro gevonden",
-    "playRestoreUnavailableTitle": "Herstellen is niet voltooid",
-    "pendantReconnectNudgeTitle": "Je Omi is al 3 dagen niet verbonden",
-    "pendantReconnectNudgeBody": "Draag hem weer en verbind hem opnieuw, zodat Omi blijft opnemen.",
-    "pendantReconnectNudgeAction": "Opnieuw verbinden"
+    "playRestoreUnavailableTitle": "Herstellen is niet voltooid"
 }

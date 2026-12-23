@@ -17630,13 +17630,4 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Восстановление не завершено';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Ваш Omi не подключался 3 дня';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Наденьте его снова и подключите, чтобы Omi продолжил запись.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Подключить снова';
 }

@@ -16,6 +16,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/models/subscription.dart';
@@ -51,8 +52,13 @@ void main() {
 
   group('pendant reconnect on HomePage', () {
     setUpAll(loadFonts);
-    for (final brightness in Brightness.values) {
-      testWidgets('treatment ${brightness.name}', (tester) async {
+    for (final (brightness, occupied) in [
+      for (final theme in Brightness.values) (theme, false),
+      (Brightness.light, true),
+    ]) {
+      testWidgets(
+          occupied ? 'monthly move owns the slot without spending the reconnect cap' : 'treatment ${brightness.name}',
+          (tester) async {
         _stubPlugins();
         await installCrashlyticsRecorder();
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -91,6 +97,12 @@ void main() {
             page: const HomePage(),
             providers: [
               ..._homeProviders(),
+              if (occupied)
+                ChangeNotifierProvider(
+                  create: (_) => UsageProvider()
+                    ..debugSetSubscription(_surveySubscription(PlanType.plus,
+                        move: const MonthlyMove(amount: 2999, currency: 'usd', movedAt: 1797163200))),
+                ),
               ChangeNotifierProvider(
                   create: (_) => AuthenticationProvider(initializeListeners: false)..user = _NudgeUser()),
               ChangeNotifierProvider<ConversationProvider>(create: (_) => seededHomeConversationProvider()),
@@ -106,8 +118,32 @@ void main() {
                   home: page,
                 )));
         await settleRenderFrames(tester);
-        expect(find.byKey(const ValueKey('pendant_reconnect_nudge')), findsOneWidget);
-        await captureRenderFrame(tester, 'home-${brightness.name}', boundaryKey: boundary);
+        final row = find.byKey(const ValueKey('pendant_reconnect_nudge'));
+        final other = find.byKey(const ValueKey('monthly_move_row'));
+        if (occupied) {
+          expect(other, findsOneWidget);
+          expect(row, findsNothing);
+          expect(prefs.pendantReconnectNudgeLastEnrolledAt, 0);
+          expect(prefs.pendantReconnectNudgeLastShownAt, 0);
+          expect(prefs.pendantDropoffSurfaceLastDay, isEmpty);
+          await tester.tap(find.byKey(const ValueKey('monthly_move_close')));
+          await settleRenderFrames(tester);
+        }
+        expect(other, findsNothing);
+        expect(find.descendant(of: find.byType(HomePromptSlot), matching: row), findsOneWidget);
+        expect(tester.getTopLeft(row).dy, greaterThan(tester.getBottomLeft(find.text('Today')).dy));
+        expect(tester.getBottomLeft(row).dy,
+            lessThan(tester.getTopLeft(find.text('Device Connection Troubleshooting')).dy));
+        if (!occupied) await captureRenderFrame(tester, 'home-${brightness.name}', boundaryKey: boundary);
+        if (occupied) {
+          final home = tester.element(find.byType(HomePage)).read<HomeProvider>();
+          home.setIndex(HomeProvider.tasksTab);
+          await tester.pump();
+          expect(row, findsNothing);
+          home.setIndex(HomeProvider.homeTab);
+          await settleRenderFrames(tester);
+          expect(row, findsOneWidget);
+        }
         AnalyticsManager().deviceConnected(sampleRenderPendant);
         await AnalyticsManager.flushPending(force: true);
         final eligible = analytics.events['Pendant Reconnect Nudge Eligible']!;
@@ -341,7 +377,8 @@ Future<void> _runHomeStartupPrompts(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-UserSubscriptionResponse _surveySubscription(PlanType plan) => UserSubscriptionResponse(
+UserSubscriptionResponse _surveySubscription(PlanType plan, {MonthlyMove? move}) => UserSubscriptionResponse(
+      monthlyMove: move,
       subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,

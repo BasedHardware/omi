@@ -17619,13 +17619,4 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'A restauração não foi concluída';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'O teu Omi não se liga há 3 dias';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Volta a usá-lo e liga-o novamente para que o Omi continue a gravar.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Voltar a ligar';
 }

@@ -5280,8 +5280,5 @@
     "shopifyClaimFailed": "Impossible d'activer Omi Pro. Veuillez réessayer.",
     "shopifyClaimSuccess": "Omi Pro est actif jusqu'au {date}.",
     "playRestoreOtherSignInTitle": "Nous avons trouvé votre Omi Pro",
-    "playRestoreUnavailableTitle": "La restauration n'a pas abouti",
-    "pendantReconnectNudgeTitle": "Ton Omi ne s’est pas connecté depuis 3 jours",
-    "pendantReconnectNudgeBody": "Remets-le et reconnecte-le pour qu’Omi continue d’enregistrer.",
-    "pendantReconnectNudgeAction": "Reconnecter"
+    "playRestoreUnavailableTitle": "La restauration n'a pas abouti"
 }

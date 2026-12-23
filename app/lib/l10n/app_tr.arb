@@ -5280,8 +5280,5 @@
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
     "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
     "playRestoreOtherSignInTitle": "Omi Pro’nuzu bulduk",
-    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı",
-    "pendantReconnectNudgeTitle": "Omi cihazın 3 gündür bağlanmadı",
-    "pendantReconnectNudgeBody": "Omi'nin kayda devam etmesi için cihazını yeniden tak ve bağla.",
-    "pendantReconnectNudgeAction": "Yeniden bağlan"
+    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı"
 }

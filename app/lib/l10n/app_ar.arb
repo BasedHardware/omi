@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
     "shopifyClaimSuccess": "Omi Pro نشط حتى {date}.",
     "playRestoreOtherSignInTitle": "لقد وجدنا Omi Pro الخاص بك",
-    "playRestoreUnavailableTitle": "لم تكتمل عملية الاستعادة",
-    "pendantReconnectNudgeTitle": "لم يتصل جهاز Omi منذ 3 أيام",
-    "pendantReconnectNudgeBody": "ارتدِه مجددًا وأعد توصيله ليواصل Omi التسجيل.",
-    "pendantReconnectNudgeAction": "إعادة الاتصال"
+    "playRestoreUnavailableTitle": "لم تكتمل عملية الاستعادة"
 }

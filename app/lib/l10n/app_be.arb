@@ -12719,8 +12719,5 @@
     "shopifyClaimFailed": "Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.",
     "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}.",
     "playRestoreOtherSignInTitle": "Мы знайшлі ваш Omi Pro",
-    "playRestoreUnavailableTitle": "Аднаўленне не завяршылася",
-    "pendantReconnectNudgeTitle": "Ваша Omi не падключалася 3 дні",
-    "pendantReconnectNudgeBody": "Надзеньце яе зноў і падключыце, каб Omi працягвала запісваць.",
-    "pendantReconnectNudgeAction": "Падключыць зноў"
+    "playRestoreUnavailableTitle": "Аднаўленне не завяршылася"
 }

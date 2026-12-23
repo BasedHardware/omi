@@ -17472,13 +17472,4 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'لم يتصل جهاز Omi منذ 3 أيام';
-
-  @override
-  String get pendantReconnectNudgeBody => 'ارتدِه مجددًا وأعد توصيله ليواصل Omi التسجيل.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'إعادة الاتصال';
 }

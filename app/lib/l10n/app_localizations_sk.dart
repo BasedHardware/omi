@@ -17574,13 +17574,4 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovenie nebolo dokončené';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Tvoje Omi sa už 3 dni nepripojilo';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Znova si ho nasaď a pripoj, aby Omi ďalej nahrávalo.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Znova pripojiť';
 }

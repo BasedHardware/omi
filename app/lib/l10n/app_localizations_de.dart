@@ -17724,13 +17724,4 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Wiederherstellung nicht abgeschlossen';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Dein Omi war seit 3 Tagen nicht verbunden';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Trag es wieder und verbinde es, damit Omi weiter aufzeichnet.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Erneut verbinden';
 }

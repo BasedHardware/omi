@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Nepavyko panaudoti Omi Pro. Bandykite dar kartą.",
     "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}.",
     "playRestoreOtherSignInTitle": "Radome jūsų Omi Pro",
-    "playRestoreUnavailableTitle": "Atkūrimas nebuvo baigtas",
-    "pendantReconnectNudgeTitle": "Tavo „Omi“ neprisijungė jau 3 dienas",
-    "pendantReconnectNudgeBody": "Vėl jį užsidėk ir prijunk, kad „Omi“ toliau įrašinėtų.",
-    "pendantReconnectNudgeAction": "Prijungti iš naujo"
+    "playRestoreUnavailableTitle": "Atkūrimas nebuvo baigtas"
 }

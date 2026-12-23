@@ -17713,13 +17713,4 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
-
-  @override
-  String get pendantReconnectNudgeTitle => 'Το Omi σου δεν έχει συνδεθεί εδώ και 3 ημέρες';
-
-  @override
-  String get pendantReconnectNudgeBody => 'Φόρεσέ το ξανά και σύνδεσέ το, ώστε το Omi να συνεχίσει την καταγραφή.';
-
-  @override
-  String get pendantReconnectNudgeAction => 'Επανασύνδεση';
 }

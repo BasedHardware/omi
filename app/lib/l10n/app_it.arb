@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Impossibile riscattare Omi Pro. Riprova.",
     "shopifyClaimSuccess": "Omi Pro è attivo fino al {date}.",
     "playRestoreOtherSignInTitle": "Abbiamo trovato il tuo Omi Pro",
-    "playRestoreUnavailableTitle": "Il ripristino non è stato completato",
-    "pendantReconnectNudgeTitle": "Il tuo Omi non si connette da 3 giorni",
-    "pendantReconnectNudgeBody": "Indossalo di nuovo e riconnettilo perché Omi continui a registrare.",
-    "pendantReconnectNudgeAction": "Riconnetti"
+    "playRestoreUnavailableTitle": "Il ripristino non è stato completato"
 }

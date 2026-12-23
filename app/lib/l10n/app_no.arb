@@ -5245,8 +5245,5 @@
     "shopifyClaimFailed": "Kunne ikke innløse Omi Pro. Prøv igjen.",
     "shopifyClaimSuccess": "Omi Pro er aktiv til {date}.",
     "playRestoreOtherSignInTitle": "Vi fant Omi Pro-abonnementet ditt",
-    "playRestoreUnavailableTitle": "Gjenopprettingen ble ikke fullført",
-    "pendantReconnectNudgeTitle": "Omi-en din har ikke vært tilkoblet på 3 dager",
-    "pendantReconnectNudgeBody": "Ta den på igjen og koble til, så Omi kan fortsette å ta opp.",
-    "pendantReconnectNudgeAction": "Koble til på nytt"
+    "playRestoreUnavailableTitle": "Gjenopprettingen ble ikke fullført"
 }
