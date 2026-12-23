@@ -68,6 +68,21 @@ void main() {
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 3);
   });
 
+  test('a reset Bee advertising its service with no name still surfaces for pairing', () async {
+    // A freshly reset Bee advertises its 16-bit service id (d5c4) with no local
+    // name. A name-only admission gate dropped it before it could be classified,
+    // so it never showed up to pair. It is admitted by service now.
+    advertised = [
+      BlePeripheral(uuid: 'bee-reset', name: '', rssi: -50, serviceUuids: ['d5c4']),
+      peripheral('Headphones'),
+    ];
+
+    final result = await NativeBluetoothDiscoverer().discover(timeout: 1);
+
+    expect(result.devices.length, 1);
+    expect(result.devices.single.type, DeviceType.bee);
+  });
+
   test('a scan in flight reports unfinished with no peripheral count', () async {
     advertised = [peripheral('Headphones')];
 

@@ -39,11 +39,13 @@ __all__ = [
     "get_customer_firestore_client",
     "get_data_plane_firestore_client",
     "get_firestore_client",
+    "get_mcp_auth_firestore_client",
     "get_pinned_data_plane_firestore_client",
     "get_users_uid",
     "is_document_size_limit_error",
     "is_expired_transaction_error",
     "is_retryable_firestore_transaction_error",
+    "recycle_mcp_auth_firestore_client",
     "run_in_transaction",
     "run_transactional",
 ]
@@ -420,6 +422,61 @@ def get_data_plane_firestore_client() -> Any:
             if _data_plane_firestore_client is None:
                 _data_plane_firestore_client = _build_data_plane_firestore_client()
     return _data_plane_firestore_client
+
+
+# One entry per process singleton (default and, only when pinned, data plane).
+_mcp_auth_clients: dict[Any, Any] = {}
+
+
+def _build_mcp_auth_firestore_client(source: Any) -> Any:
+    """Mirror Firestore 2.20's _firestore_api_helper with a channel-local subchannel pool.
+
+    A new Client alone can reuse the stalled HTTP/2 connection via gRPC's global
+    pool. Keep the SDK's endpoint, identity and keepalive on every generation.
+    """
+    import grpc
+    from google.cloud.firestore_v1.services.firestore import FirestoreClient
+    from google.cloud.firestore_v1.services.firestore.transports.grpc import FirestoreGrpcTransport
+
+    client: Any = firestore.Client(
+        project=source.project,
+        database=source._database,
+        credentials=source._credentials,
+        client_options=source._client_options,
+    )
+    options = [('grpc.use_local_subchannel_pool', 1)]
+    if client._emulator_host is not None:
+        token = getattr(client._credentials, 'id_token', None) or 'owner'
+        channel = grpc.insecure_channel(client._target, options=[*options, ('Authorization', f'Bearer {token}')])
+    else:
+        channel = FirestoreGrpcTransport.create_channel(
+            client._target, credentials=client._credentials, options=[*options, ('grpc.keepalive_time_ms', 30000)]
+        )
+    client._transport = FirestoreGrpcTransport(host=client._target, channel=channel)
+    client._firestore_api_internal = FirestoreClient(transport=client._transport, client_options=client._client_options)
+    return client
+
+
+def get_mcp_auth_firestore_client(*, data_plane: bool = True) -> Any:
+    """Use the existing project resolvers without borrowing their transports."""
+    source = get_data_plane_firestore_client() if data_plane else get_firestore_client()
+    client = _mcp_auth_clients.get(source)
+    if client is None:
+        with _firestore_client_lock:
+            client = _mcp_auth_clients.get(source)
+            if client is None:
+                client = _build_mcp_auth_firestore_client(source)
+                _mcp_auth_clients[source] = client
+    return client
+
+
+def recycle_mcp_auth_firestore_client(failed: Any) -> None:
+    """Retire only the failed generation. In-flight users keep their channel."""
+    with _firestore_client_lock:
+        for source, client in _mcp_auth_clients.items():
+            if client is failed:
+                del _mcp_auth_clients[source]
+                return
 
 
 _EXPIRED_TRANSACTION_MARKER = "transaction has expired"
