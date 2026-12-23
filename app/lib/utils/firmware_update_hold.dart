@@ -7,12 +7,13 @@
 // pendant and presents it as the newest firmware the device supports.
 //
 // The hold only suppresses repeat offers. It is not a safety boundary: losing it
-// (reinstall, another phone) costs one more harmless attempt.
+// (reinstall, another phone) costs one more harmless attempt. A newer release is
+// offered normally.
 //
-// Firmware 3.0.21 is the last version those stock pendants run, and an update over
-// Bluetooth cannot replace the bootloader. A pendant still on it after one rejection
-// will reject every later release too, so no release is offered to it again. On any
-// other firmware only the held release is withheld and a newer one is offered.
+// The firmware version does not identify the bootloader: a qualified .19 loader
+// can run 3.0.21 and a bootloader-only wired repair leaves the app on 3.0.21, so
+// 3.0.21 is never treated as proof of a stock loader. Only the release that
+// failed is withheld.
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,8 +27,6 @@ class FirmwareUpdateHold {
 
   /// Bound on remembered pendants; the oldest entries are dropped first.
   static const int maxEntries = 16;
-
-  static const String _stockBootloaderFirmware = '3.0.21';
 
   final SharedPreferences _prefs;
 
@@ -56,16 +55,15 @@ class FirmwareUpdateHold {
   /// The held release for [deviceId], if any.
   String? heldVersion(String deviceId) => deviceId.isEmpty ? null : _read()[deviceId];
 
-  /// Whether [version] is withheld from [device]; see [isHeld].
+  /// Whether [version] is withheld from [device]: the pendant already took it and kept its firmware.
+  /// The device's firmware version is not consulted; it does not identify the bootloader.
   static Future<bool> heldFor(BtDevice device, String version) async =>
-      (await load()).isHeld(deviceId: device.id, version: version, currentFirmware: device.firmwareRevision);
+      (await load()).isHeld(deviceId: device.id, version: version);
 
-  /// True when [version] already failed to install on [deviceId], or when the pendant rejected any
-  /// release and still runs the stock firmware ([currentFirmware]).
-  bool isHeld({required String deviceId, required String version, required String currentFirmware}) {
+  /// True when [version] is the release held for [deviceId].
+  bool isHeld({required String deviceId, required String version}) {
     final held = heldVersion(deviceId);
-    if (held == null || version.trim().isEmpty) return false;
-    return held == _normalize(version) || _normalize(currentFirmware) == _stockBootloaderFirmware;
+    return held != null && version.trim().isNotEmpty && held == _normalize(version);
   }
 
   /// Records that [version] uploaded to [deviceId] but the pendant kept its old firmware.

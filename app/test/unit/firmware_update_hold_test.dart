@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
 
 void main() {
@@ -10,25 +11,21 @@ void main() {
     final holds = await FirmwareUpdateHold.load();
     await holds.hold(deviceId: 'pendant-a', version: '3.0.25');
 
-    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.25', currentFirmware: '3.0.24'), isTrue);
-    expect(holds.isHeld(deviceId: 'pendant-a', version: 'v3.0.25', currentFirmware: '3.0.24'), isTrue);
-    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.26', currentFirmware: '3.0.24'), isFalse,
-        reason: 'a newer release is offered');
-    expect(holds.isHeld(deviceId: 'pendant-b', version: '3.0.25', currentFirmware: '3.0.24'), isFalse,
-        reason: 'another pendant is not held');
+    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.25'), isTrue);
+    expect(holds.isHeld(deviceId: 'pendant-a', version: 'v3.0.25'), isTrue);
+    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.26'), isFalse, reason: 'a newer release is offered');
+    expect(holds.isHeld(deviceId: 'pendant-b', version: '3.0.25'), isFalse, reason: 'another pendant is not held');
   });
 
-  test('a pendant on stock 3.0.21 that rejected one release is never offered another', () async {
+  test('a 3.0.21 pendant with a hold is still offered later releases', () async {
     final holds = await FirmwareUpdateHold.load();
-    bool held(String device, String firmware) =>
-        holds.isHeld(deviceId: device, version: '3.0.27', currentFirmware: firmware);
-
-    expect(held('pendant-a', '3.0.21'), isFalse, reason: 'every 3.0.21 pendant gets one try');
     await holds.hold(deviceId: 'pendant-a', version: '3.0.26');
-    expect(held('pendant-a', '3.0.21'), isTrue);
-    expect(held('pendant-a', 'v3.0.21'), isTrue);
-    expect(held('pendant-a', '3.0.26'), isFalse, reason: 'a wired reflash makes it updatable again');
-    expect(held('pendant-b', '3.0.21'), isFalse, reason: 'another pendant still gets its try');
+    final pendant = BtDevice(id: 'pendant-a', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21');
+
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.26'), isTrue,
+        reason: 'the release that failed is still withheld');
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.27'), isFalse,
+        reason: '3.0.21 does not prove a stock loader; a qualified or repaired unit can still update');
   });
 
   test('survives a reload and is cleared by a successful install', () async {
@@ -44,8 +41,8 @@ void main() {
     final holds = await FirmwareUpdateHold.load();
     await holds.hold(deviceId: 'pendant-a', version: '3.0.25');
     await holds.hold(deviceId: 'pendant-a', version: '3.0.26');
-    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.25', currentFirmware: '3.0.24'), isFalse);
-    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.26', currentFirmware: '3.0.24'), isTrue);
+    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.25'), isFalse);
+    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.26'), isTrue);
   });
 
   test('ignores empty identities and stays bounded', () async {
@@ -67,6 +64,6 @@ void main() {
     final holds = await FirmwareUpdateHold.load();
     expect(holds.heldVersion('pendant-a'), isNull);
     await holds.hold(deviceId: 'pendant-a', version: '3.0.25');
-    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.25', currentFirmware: '3.0.24'), isTrue);
+    expect(holds.isHeld(deviceId: 'pendant-a', version: '3.0.25'), isTrue);
   });
 }
