@@ -186,13 +186,19 @@ def check_source(path, source):
                         )
             try_end = before - 1
             try_start = next((j for j, k in matching.items() if k == try_end), None)
-            if try_start is not None and re.search(
-                r"\bPromise\s*\.\s*all\s*\(", code(ts[try_start:try_end])
+            if try_start is None:
+                continue
+            # Only flag the batch itself or the saved deletedItems snapshot
+            # from #22968. A separately collected subset can be safe to restore.
+            batch = code(ts[try_start:try_end])
+            if not re.search(r"\bPromise \. all \(", batch):
+                continue
+            whole = {"deletedItems"}
+            whole.update(re.findall(r"\bPromise \. all \( ([\w$]+) \. map \(", batch))
+            for restored in re.findall(
+                r"\[ \.\.\. [\w$]+ , \.\.\. ([\w$]+) (?:, )?\]", code(ts[start:end])
             ):
-                if re.search(
-                    r"\[\s*\.\.\.\s*prev\s*,\s*\.\.\.\s*\w+\s*,?\s*\]",
-                    code(ts[start:end]),
-                ):
+                if restored in whole:
                     fail(
                         "D",
                         "restore only failed deletes after Promise.all, not the whole deleted array (#22968)",

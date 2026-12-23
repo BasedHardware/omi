@@ -134,13 +134,31 @@ class WebContractsTests(unittest.TestCase):
 
     def test_bulk_delete_rollback(self):
         bad = "try { await Promise.all(tasks); } catch { setItems(prev => [...prev, ...deletedItems]); }"
-        self.assertIn("D", self.rules("web/app/src/hooks/useTasks.ts", bad))
+        for name in ("prev", "rows"):
+            self.assertIn("D", self.rules("web/app/src/hooks/useTasks.ts", bad.replace("prev", name)))
         for good in (
             bad.replace("Promise.all(tasks)", "save()"),
             bad.replace("...deletedItems", "failedItem"),
             "try { Promise.all(tasks); } catch {} try { save(); } catch { setItems(prev => [...prev, ...deletedItems]); }",
         ):
             self.assertEqual(set(), self.rules("web/app/src/hooks/useTasks.ts", good))
+
+    def test_bulk_delete_restores_only_failed_items(self):
+        path = "web/app/src/hooks/useTasks.ts"
+        batch = """
+            try {
+                await Promise.all(items.map(async item => {
+                    try { await remove(item) } catch { failed.push(item) }
+                }))
+                if (failed.length) throw Error()
+            } catch { setItems(prev => [...prev, ...failed]) }
+        """
+        for parameter in ("prev", "rows"):
+            with self.subTest(parameter=parameter, restore="partial"):
+                self.assertEqual(set(), self.rules(path, batch.replace("prev", parameter)))
+            with self.subTest(parameter=parameter, restore="full"):
+                full = batch.replace("prev", parameter).replace("...failed", "...items")
+                self.assertIn("D", self.rules(path, full))
 
     def test_day_arithmetic(self):
         for root in ("web/app/src", "web/frontend/src"):
