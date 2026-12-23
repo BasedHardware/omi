@@ -68,7 +68,7 @@ from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
-from utils.batch_pipeline.missing_job_retry import pending_job_route
+from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
@@ -1169,6 +1169,7 @@ async def _registered_record_response(
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs
+            and job_route
             and before_coverage is not None
             and (replay_pin is None and retry_partial_selected(content))
         ):
@@ -1535,13 +1536,11 @@ async def _answer_registered_upload(
             if acked:
                 return covered_response()
         if expired:
-            if wait_for_jobs:
+            owner = (uid, conversation_id, source, client_device_id)
+            path = 'conversation' if wait_for_jobs else await unadmitted_wait(store, *owner)
+            if path:
                 return _pending(
-                    RecordUploadWait.RECORD_JOBS_MISSING,
-                    content,
-                    path='conversation',
-                    memo='off',
-                    waiting_for_jobs=True,
+                    RecordUploadWait.RECORD_JOBS_MISSING, content, path=path, memo='off', waiting_for_jobs=True
                 )
             return _custody_conflict(RecordUploadWait.RECORD_JOBS_MISSING)
         return await conversation_pending(RecordUploadWait.RECORD_JOBS_MISSING, uid, conversation_id)
