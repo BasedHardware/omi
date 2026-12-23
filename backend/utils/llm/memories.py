@@ -198,7 +198,7 @@ def extract_canonical_l1_memory_candidates(
     # Imported here rather than at module load: the renderer pulls in ``database.auth``,
     # and ``utils.llm.memories`` must stay importable under the stubbed ``database`` package
     # the memory-validation unit tests install.
-    from utils.conversations.transcript_for_llm import memory_transcript_from_segments
+    from utils.conversations.transcript_for_llm import memory_transcript_from_segments, owner_voice_unlabelled
 
     content = memory_transcript_from_segments(segments, user_name=user_name, people=people)
     if not content or not content.strip():
@@ -224,6 +224,7 @@ def extract_canonical_l1_memory_candidates(
         prompt_cache_enabled=shared_conversation_cache_supported(),
         rejected_memory_examples=tuple(rejected_memory_examples),
         before_model_call=before_model_call,
+        infer_owner=owner_voice_unlabelled(segments),
     )
     # Deferred for the same reason as the transcript renderer above.
     from utils.llm.known_spellings import canonicalize_known_terms
