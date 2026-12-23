@@ -932,6 +932,7 @@ final class APIClientRoutingTests: XCTestCase {
       URLCapture.capturedRequests, host: "rust-test", port: 9002,
       pathContains: "v1/config/api-keys", method: "GET",
       label: "fetchApiKeys")
+    XCTAssertEqual(URLCapture.capturedRequests.last?.url.query, "legacy_calendar=false")
   }
 
   func testSynthesizeSpeechRoutesToRust() async {

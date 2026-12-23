@@ -11,6 +11,8 @@ struct SettingsPage: View {
   @Binding var highlightedSettingId: String?
   var chatProvider: ChatProvider? = nil
 
+  var calendarStatusStore: ImportConnectorStatusStore? = nil
+
   /// Whether the Reset Onboarding confirmation is up.
   ///
   /// It lives here rather than beside the card that raises it because a modal's dim is an overlay,
@@ -83,6 +85,7 @@ struct SettingsPage: View {
             selectedSection: $selectedSection,
             highlightedSettingId: $highlightedSettingId,
             chatProvider: chatProvider,
+            calendarStatusStore: calendarStatusStore,
             showResetOnboardingConfirm: $showResetOnboardingConfirm
           )
           .padding(.horizontal, SettingsGlassMetrics.paneHorizontalPadding)
@@ -564,13 +567,8 @@ struct SettingsContentView: View {
   @State var isProbingGmailAccounts: Bool = false
   @State var showingGmailAccountPicker: Bool = false
 
-  // Calendar Sync states
-  @State var calendarEvents: [CalendarEvent] = []
-  @State var isReadingCalendar: Bool = false
-  @State var calendarMemoriesCreated: Int = 0
-  @State var calendarTasksCreated: Int = 0
-  @State var calendarSyncError: String?
-  @State var calendarLastSynced: Date?
+  let calendarStatusStore: ImportConnectorStatusStore?
+  @State var calendarConnector: ImportConnector?
 
   @State var isDeletingAccount: Bool = false
   @State var deleteAccountError: String?
@@ -591,12 +589,14 @@ struct SettingsContentView: View {
     selectedSection: Binding<SettingsSection>,
     highlightedSettingId: Binding<String?> = .constant(nil),
     chatProvider: ChatProvider? = nil,
+    calendarStatusStore: ImportConnectorStatusStore? = nil,
     showResetOnboardingConfirm: Binding<Bool>
   ) {
     self.appState = appState
     self._selectedSection = selectedSection
     self._highlightedSettingId = highlightedSettingId
     self.chatProvider = chatProvider
+    self.calendarStatusStore = calendarStatusStore
     self._showResetOnboardingConfirm = showResetOnboardingConfirm
     let settings = AssistantSettings.shared
     _isMonitoring = State(initialValue: ProactiveAssistantsPlugin.shared.isMonitoring)

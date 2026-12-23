@@ -3083,8 +3083,7 @@ final class DesktopAutomationActionRegistry {
         let events = try await CalendarReaderService.shared.readEvents(
           daysBack: normalized.daysBack,
           daysForward: normalized.daysForward,
-          maxResults: normalized.maxResults,
-          userInitiated: true
+          maxResults: normalized.maxResults
         )
         return [
           "status": "connected",
@@ -3094,28 +3093,22 @@ final class DesktopAutomationActionRegistry {
           "daysForward": "\(normalized.daysForward)",
           "maxResults": "\(normalized.maxResults)",
         ]
-      } catch let error as CalendarReaderError {
+      } catch {
         let classification: String
         switch error {
-        case .noBrowserFound:
-          classification = "no_browser"
-        case .notSignedIn, .savedSelectionNeedsGrant:
+        case CalendarReaderError.notSignedIn, CalendarReaderError.savedSelectionNeedsGrant:
           classification = "not_signed_in"
-        case .sessionExpired:
+        case CalendarReaderError.sessionExpired:
           classification = "session_expired"
-        case .cookieDecryptionFailed:
-          classification = "decrypt_failed"
-        case .configurationError:
-          classification = "configuration"
-        case .networkError:
+        case APIError.unauthorized:
+          classification = "authentication"
+        default:
           classification = "network"
-        case .pythonNotFound:
-          classification = "python_not_found"
         }
         return [
           "status": "error",
           "classification": classification,
-          "message": error.errorDescription ?? "\(error)",
+          "message": (error as? CalendarReaderError)?.errorDescription ?? "Couldn't verify Google Calendar.",
           "daysBack": "\(normalized.daysBack)",
           "daysForward": "\(normalized.daysForward)",
           "maxResults": "\(normalized.maxResults)",

@@ -1709,7 +1709,8 @@ struct ImportConnectorSheet: View {
   @State private var showingDisconnectConfirmation = false
   @State private var disconnectStatusMessage: String?
   @State private var disconnectErrorMessage: String?
-  @State private var calendarGrantConnected = false
+  @State private var calendarStatus: CalendarConnectionStatus?
+  private var calendarGrantConnected: Bool { calendarStatus?.isConnected == true }
   @State private var calendarGrantProbeGeneration = 0
   @State private var disconnectAuthorizationSnapshot: RuntimeOwnerAuthorizationSnapshot?
 
@@ -1752,7 +1753,7 @@ struct ImportConnectorSheet: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: OmiSpacing.lg) {
-          if let entry = IntegrationNudgeCatalog.importEntry(connectorID: connector.id) {
+          if connector.id != "calendar", let entry = IntegrationNudgeCatalog.importEntry(connectorID: connector.id) {
             IntegrationValueSection(entry: entry)
           }
 
@@ -1797,7 +1798,8 @@ struct ImportConnectorSheet: View {
     .shellConfirmation(
       isPresented: $showingDisconnectConfirmation,
       title: "Disconnect Google Calendar?",
-      message: "Omi will stop syncing and using your Google Calendar. Memories already imported into Omi will remain.",
+      message:
+        "Omi will stop using Google Calendar on all your devices. Other services sharing this Google connection may also disconnect. Imported memories will remain.",
       confirmTitle: "Disconnect"
     ) {
       disconnectCalendar()
@@ -1812,20 +1814,36 @@ struct ImportConnectorSheet: View {
           .foregroundColor(Ink.secondary)
       }
 
-      Button {
-        startConnectorImport()
-      } label: {
-        ConnectionModalActionButton(
-          title: primaryActionTitle,
-          isConnected: connector.id == "calendar" ? calendarHasRevocableGrant : snapshot.isConnected
-        )
+      if connector.id == "calendar" && !calendarGrantConnected {
+        if !isRunning {
+          switch calendarStatus {
+          case .needsSignIn:
+            GoogleCalendarConsentView(connect: startConnectorImport, dismiss: onDismiss)
+              .disabled(isDisconnecting)
+          case .error(let message):
+            Text(message).scaledFont(size: OmiType.body).foregroundStyle(Ink.secondary)
+            Button("Try again") { Task { await refreshCalendarGrantState() } }
+              .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+          default:
+            ProgressView("Checking Calendar access…")
+          }
+        }
+      } else {
+        Button {
+          startConnectorImport()
+        } label: {
+          ConnectionModalActionButton(
+            title: primaryActionTitle,
+            isConnected: connector.id == "calendar" ? calendarGrantConnected : snapshot.isConnected
+          )
+        }
+        .buttonStyle(.plain)
+        .disabled(isRunning || isDisconnecting)
+        if connector.id == "calendar" {
+          GoogleCalendarSelectionEditor()
+        }
       }
-      .buttonStyle(.plain)
-      .disabled(isRunning || isDisconnecting)
 
-      if connector.id == "calendar" {
-        GoogleCalendarSelectionEditor()
-      }
       if connector.id == "calendar", calendarHasRevocableGrant {
         Button {
           beginCalendarDisconnectConfirmation()
@@ -1938,11 +1956,12 @@ struct ImportConnectorSheet: View {
     disconnectErrorMessage = nil
     switch connector.id {
     case "calendar":
+      let requestConsent = !calendarGrantConnected
       startRun(
         title: "Connecting to Calendar",
         detail: "Reading your past and upcoming events."
       ) { progress in
-        await ConnectorImportOperations.importCalendar(progress: progress)
+        await ConnectorImportOperations.importCalendar(progress: progress, requestConsent: requestConsent)
       }
     case "email":
       startRun(
@@ -2016,7 +2035,7 @@ struct ImportConnectorSheet: View {
       case .success(_, let message):
         runner.acknowledgeSuccess(connectorID: connectorID)
         statusStore.markDisconnected(connectorID: connectorID)
-        calendarGrantConnected = false
+        calendarStatus = .needsSignIn(message: message)
         disconnectStatusMessage = message
         AnalyticsManager.shared.integrationConnectSucceeded(
           integrationName: IntegrationConnectTelemetry.integrationName(forConnectorID: connectorID),
@@ -2062,22 +2081,19 @@ struct ImportConnectorSheet: View {
   }
 
   private func refreshCalendarGrantState() async {
-    guard connector.id == "calendar",
-      let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
-    else { return }
+    guard connector.id == "calendar" else { return }
+    calendarStatus = nil
+    guard let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
+      calendarStatus = .error(message: "Sign in to Omi to manage Google Calendar.")
+      return
+    }
     calendarGrantProbeGeneration &+= 1
     let generation = calendarGrantProbeGeneration
-    do {
-      let connected = try await APIClient.shared.googleCalendarGrantConnected(
-        authorizationSnapshot: authorizationSnapshot)
-      guard generation == calendarGrantProbeGeneration,
-        RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot)
-      else { return }
-      calendarGrantConnected = connected
-    } catch {
-      // Local successful-sync evidence remains a safe fallback when the grant
-      // probe is temporarily unavailable; never overwrite it with a failed read.
-    }
+    let status = await CalendarReaderService.shared.verifyConnection(authorizationSnapshot: authorizationSnapshot)
+    guard generation == calendarGrantProbeGeneration,
+      RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot)
+    else { return }
+    calendarStatus = status
   }
 
   private var isDraftEmpty: Bool {
@@ -2226,6 +2242,8 @@ struct ImportConnectorSheet: View {
       Text(UserFacingErrorPresentation.message(from: errorMessage, while: .integration(connector.title)))
         .scaledFont(size: OmiType.caption, weight: .medium)
         .foregroundColor(SettingsInk.notice)
+    } else if connector.id == "calendar" && !calendarGrantConnected {
+      EmptyView()
     } else if snapshot.isConnected || snapshot.secondaryText != nil {
       statusCard {
         VStack(alignment: .leading, spacing: OmiSpacing.xs) {

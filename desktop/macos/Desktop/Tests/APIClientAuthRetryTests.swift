@@ -271,7 +271,7 @@ import XCTest
         200, body: "{\"auth_url\":\"https://accounts.google.com/o/oauth2/auth?state=synthetic\"}")
       let url = try await client.googleCalendarOAuthURL(authorizationSnapshot: snapshot)
       XCTAssertEqual(url.host, "accounts.google.com")
-      XCTAssertEqual(AuthRetryURLStub.lastRequest?.url?.path, "/v1/integrations/google_calendar/oauth-url")
+      XCTAssertEqual(AuthRetryURLStub.lastRequest?.url?.path, "/v1/integrations/google_calendar_read/oauth-url")
       let calls = AuthRetryURLStub.attempts
       await transitionOwnerForAuthTest(to: nil)
       await transitionOwnerForAuthTest(to: "user-1")
@@ -309,64 +309,77 @@ import XCTest
         } catch { XCTAssertTrue(error is APIError) }
         XCTAssertEqual(AuthRetryURLStub.attempts, failStatus ? 1 : 2)
       }
-      AuthRetryURLStub.reset()
-      AuthRetryURLStub.returnStatus(200, body: "{\"connected\":false,\"read_selection_configured\":false}")
-      let absent = try await reader.readEventsViaGrant(daysBack: 1, daysForward: 1, maxResults: 1)
-      XCTAssertNil(absent)
-      XCTAssertEqual(AuthRetryURLStub.attempts, 1)
-
-      for configured in [true, nil] as [Bool?] {
+      for configured in [true, false, nil] as [Bool?] {
         AuthRetryURLStub.reset()
-        let field = configured == true ? ",\"read_selection_configured\":true" : ""
+        let field = configured.map { ",\"read_selection_configured\":\($0)" } ?? ""
         AuthRetryURLStub.returnStatus(200, body: "{\"connected\":false\(field)}")
         do {
-          _ = try await reader.readEvents(daysBack: 1, daysForward: 1, maxResults: 1)
-          XCTFail("A saved or unverifiable selection must never fall through to browser cookies")
+          _ = try await reader.readEvents()
+          XCTFail("Missing consent must never return an empty calendar")
         } catch {
-          if configured == true {
-            XCTAssertEqual(error as? CalendarReaderError, .savedSelectionNeedsGrant)
-          } else {
-            XCTAssertTrue(error is APIError)
-          }
+          XCTAssertEqual(error as? CalendarReaderError, configured == true ? .savedSelectionNeedsGrant : .notSignedIn)
         }
         XCTAssertEqual(AuthRetryURLStub.attempts, 1)
       }
     }
 
-    func testLegacyCalendarReadCannotPublishAfterSameUIDReauthentication() async throws {
+    func testRevokedCalendarConsentRequiresReconnectAndKeepsOmiSignedIn() async throws {
       try configureRefreshableSession()
       await establishOwnerForAuthTest("user-1")
+      let owner = try XCTUnwrap(RuntimeOwnerIdentity.captureAuthorizationSnapshot())
+      setenv("FIREBASE_API_KEY", "test-key", 1)
+      defer { unsetenv("FIREBASE_API_KEY") }
       let config = URLSessionConfiguration.ephemeral
       config.protocolClasses = [AuthRetryURLStub.self]
       let client = APIClient(session: URLSession(configuration: config))
       await client.useSyntheticCalendarTestDeviceIdentity()
       await client.setTestAuthHeader("Bearer synthetic-token")
-      AuthRetryURLStub.returnStatus(200, body: "{\"connected\":false,\"read_selection_configured\":false}")
-      let started = expectation(description: "Legacy read admitted")
-      let release = AsyncStream<Void>.makeStream()
-      let reader = CalendarReaderService(
-        calendarAPI: client,
-        legacyRead: { _, _ in
-          started.fulfill()
-          var iterator = release.stream.makeAsyncIterator()
-          _ = await iterator.next()
-          return []
-        })
-      let operation = Task { try await reader.readEvents() }
-      let admitted = await XCTWaiter.fulfillment(of: [started], timeout: 2)
-      XCTAssertEqual(admitted, .completed)
+      let reader = CalendarReaderService(calendarAPI: client)
+      AuthRetryURLStub.respond { request in
+        if request.url?.path == "/v1/calendar/google/events" {
+          return (401, Data(#"{"detail":"Google Calendar authentication expired. Please reconnect."}"#.utf8))
+        }
+        return (200, Data(#"{"connected":true}"#.utf8))
+      }
+      let status = await reader.verifyConnection()
+      XCTAssertEqual(status, .needsSignIn(message: CalendarReaderError.sessionExpired.localizedDescription))
+      XCTAssertTrue(RuntimeOwnerIdentity.isAuthorizationCurrent(owner))
+    }
+
+    func testCalendarGrantReadSortsEventsAndRejectsAReplacedSession() async throws {
+      try configureRefreshableSession()
+      await establishOwnerForAuthTest("user-1")
+      let owner = try XCTUnwrap(RuntimeOwnerIdentity.captureAuthorizationSnapshot())
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [AuthRetryURLStub.self]
+      let client = APIClient(session: URLSession(configuration: config))
+      await client.useSyntheticCalendarTestDeviceIdentity()
+      await client.setTestAuthHeader("Bearer synthetic-token")
+      let reader = CalendarReaderService(calendarAPI: client)
+      AuthRetryURLStub.respond { request in
+        if request.url?.path == "/v1/calendar/google/events" {
+          let body = """
+            [
+              {"event_id":"a","title":"A","start_time":"2026-01-01","end_time":"2026-01-02",
+               "attendees":[],"location":"","description":"","all_day":true},
+              {"event_id":"b","title":"B","start_time":"2026-01-02","end_time":"2026-01-03",
+               "attendees":[],"location":"","description":"","all_day":true}
+            ]
+            """
+          return (200, Data(body.utf8))
+        }
+        return (200, Data(#"{"connected":true}"#.utf8))
+      }
+      let events = try await reader.readEvents(maxResults: 1000, authorizationSnapshot: owner)
+      XCTAssertEqual(events.map(\.id), ["b", "a"])
+      XCTAssertTrue(AuthRetryURLStub.lastRequest?.url?.query?.contains("max_results=500") == true)
       await transitionOwnerForAuthTest(to: nil)
       await transitionOwnerForAuthTest(to: "user-1")
-      release.continuation.yield(())
-      release.continuation.finish()
       do {
-        _ = try await operation.value
-        XCTFail("A prior-session legacy read must not be published")
-      } catch {
-        guard case APIError.unauthorized = error else {
-          return XCTFail("Expected owner authorization failure")
-        }
-      }
+        _ = try await reader.readEvents(authorizationSnapshot: owner)
+        XCTFail("A previous session must not read events")
+      } catch APIError.unauthorized {}
+      XCTAssertEqual(AuthRetryURLStub.attempts, 2)
     }
 
     func testFeatureVoidRoutesUseShared401Recovery() async throws {

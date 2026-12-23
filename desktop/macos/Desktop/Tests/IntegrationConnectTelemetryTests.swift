@@ -160,8 +160,6 @@ final class IntegrationConnectTelemetryTests: XCTestCase {
     // 1:1 into the closed macOS ErrorClass vocabulary.
     XCTAssertEqual(IntegrationConnectTelemetry.ErrorClass(GmailFailureClass.notSignedIn), .notSignedIn)
     XCTAssertEqual(IntegrationConnectTelemetry.ErrorClass(GmailFailureClass.sessionExpired), .sessionExpired)
-    XCTAssertEqual(IntegrationConnectTelemetry.ErrorClass(CalendarFailureClass.configuration), .configuration)
-    XCTAssertEqual(IntegrationConnectTelemetry.ErrorClass(CalendarFailureClass.network), .network)
   }
 
   /// `nudge` joined the set when proactive integration nudges shipped: a

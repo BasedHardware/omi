@@ -365,18 +365,19 @@ extension APIClient {
     let deepgramApiKey: String?
     let geminiApiKey: String?
     let firebaseApiKey: String?
-    let googleCalendarApiKey: String?
 
     enum CodingKeys: String, CodingKey {
       case deepgramApiKey = "deepgram_api_key"
       case geminiApiKey = "gemini_api_key"
       case firebaseApiKey = "firebase_api_key"
-      case googleCalendarApiKey = "google_calendar_api_key"
     }
   }
 
   func fetchApiKeys() async throws -> ApiKeysResponse {
-    return try await get("v1/config/api-keys", customBaseURL: rustBackendURL)
+    try await get(
+      "v1/config/api-keys",
+      queryItems: [URLQueryItem(name: "legacy_calendar", value: "false")],
+      customBaseURL: rustBackendURL)
   }
 
   struct TtsSynthesizeRequest: Encodable {

@@ -110,7 +110,6 @@ final class APIKeyService: ObservableObject {
   // Backend-provided keys (in-memory only, never persisted to disk)
   @Published private(set) var geminiApiKey: String?
   @Published private(set) var firebaseApiKey: String?
-  @Published private(set) var googleCalendarApiKey: String?
   @Published private(set) var isLoaded: Bool = false
   @Published private(set) var loadError: String?
 
@@ -126,7 +125,7 @@ final class APIKeyService: ObservableObject {
 
   /// Wait for keys to be loaded. Returns immediately if already loaded.
   /// If no fetch is in-flight, starts one (handles app-restart-while-signed-in case).
-  /// A previously failed fetch clears fetchTask, so Calendar/Chat callers can retry without restarting.
+  /// A previously failed fetch clears fetchTask, so callers can retry without restarting.
   func waitForKeys() async {
     if isLoaded { return }
     if fetchTask == nil {
@@ -150,10 +149,6 @@ final class APIKeyService: ObservableObject {
     firebaseApiKey
   }
 
-  var effectiveGoogleCalendarApiKey: String? {
-    googleCalendarApiKey
-  }
-
   /// Fetch keys from the backend. Call after Firebase auth is ready.
   func fetchKeys() async {
     loadError = nil
@@ -164,7 +159,6 @@ final class APIKeyService: ObservableObject {
         let keys = try await APIClient.shared.fetchApiKeys()
         self.geminiApiKey = keys.geminiApiKey
         self.firebaseApiKey = keys.firebaseApiKey
-        self.googleCalendarApiKey = keys.googleCalendarApiKey
         self.isLoaded = true
 
         // Set env vars so existing getenv() consumers keep working during transition
@@ -178,7 +172,7 @@ final class APIKeyService: ObservableObject {
         fetchTask = nil
 
         log(
-          "APIKeyService: Fetched keys from backend (gemini=\(keys.geminiApiKey != nil), firebase=\(keys.firebaseApiKey != nil), calendar=\(keys.googleCalendarApiKey != nil))"
+          "APIKeyService: Fetched keys from backend (gemini=\(keys.geminiApiKey != nil), firebase=\(keys.firebaseApiKey != nil))"
         )
         return
       } catch {
@@ -202,7 +196,6 @@ final class APIKeyService: ObservableObject {
   func clear() {
     geminiApiKey = nil
     firebaseApiKey = nil
-    googleCalendarApiKey = nil
     isLoaded = false
     loadError = nil
     // Drop any completed/in-flight fetch task so the next sign-in can start a
@@ -213,7 +206,6 @@ final class APIKeyService: ObservableObject {
     unsetenv("GEMINI_API_KEY")
     // NOTE: Do NOT unset FIREBASE_API_KEY — it's needed for the next sign-in
     // (auth bootstrap requires Firebase key before backend is reachable)
-    unsetenv("GOOGLE_CALENDAR_API_KEY")
   }
 
   /// Push effective keys into the process environment for backward compatibility.
@@ -223,9 +215,6 @@ final class APIKeyService: ObservableObject {
     }
     if let key = effectiveFirebaseApiKey {
       setenv("FIREBASE_API_KEY", key, 1)
-    }
-    if let key = effectiveGoogleCalendarApiKey {
-      setenv("GOOGLE_CALENDAR_API_KEY", key, 1)
     }
   }
 

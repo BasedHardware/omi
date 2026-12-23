@@ -57,15 +57,7 @@ final class UserFacingErrorPresentationTests: XCTestCase {
   /// Driven off the production enums rather than copied literals: editing a
   /// message into a shape the sanitizer drops fails here instead of shipping.
   func testEveryGoogleConnectorErrorSurvivesDisplaySanitization() {
-    let calendarErrors: [CalendarReaderError] = [
-      .noBrowserFound,
-      .notSignedIn,
-      .sessionExpired,
-      .cookieDecryptionFailed("browser session could not be decrypted"),
-      .networkError("connection reset"),
-      .configurationError("API key is invalid or unavailable"),
-      .pythonNotFound,
-    ]
+    let calendarErrors: [CalendarReaderError] = [.notSignedIn, .savedSelectionNeedsGrant, .sessionExpired]
     let gmailErrors: [GmailReaderError] = [
       .noBrowserFound,
       .noGmailCookies,

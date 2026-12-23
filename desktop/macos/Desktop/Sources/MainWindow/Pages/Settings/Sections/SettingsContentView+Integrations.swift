@@ -238,111 +238,33 @@ extension SettingsContentView {
   // MARK: - Calendar Sync Subsection
 
   var calendarSyncSubsection: some View {
-    VStack(spacing: OmiSpacing.xl) {
-      settingsCard(settingId: "advanced.calendar.sync") {
-        HStack(spacing: OmiSpacing.lg) {
-          Image(systemName: "calendar.badge.clock")
-            .scaledFont(size: OmiType.subheading)
-            .foregroundColor(Ink.secondary)
-            .frame(width: 24, height: 24)
-          VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-            Text("Sync Calendar")
-              .scaledFont(size: OmiType.subheading, weight: .semibold)
-              .foregroundColor(Ink.primary)
-            if let lastSynced = calendarLastSynced {
-              Text("Last synced \(lastSynced, formatter: relativeDateFormatter)")
-                .scaledFont(size: OmiType.body)
-                .foregroundColor(Ink.secondary)
-            } else {
-              Text("Reads your Google Calendar through your signed-in browser. No separate Google sign-in needed.")
-                .scaledFont(size: OmiType.body)
-                .foregroundColor(Ink.secondary)
-            }
-          }
-          Spacer()
-          Button(action: { Task { await syncCalendar() } }) {
-            if isReadingCalendar {
-              ProgressView().scaleEffect(0.7).frame(width: 80, height: 22)
-            } else {
-              Text("Sync Calendar")
-                .scaledFont(size: OmiType.body, weight: .medium)
-            }
-          }
-          .buttonStyle(OmiButtonStyle(.primary, size: .compact))
-          .disabled(isReadingCalendar)
-          .accessibilityIdentifier("syncCalendarButton")
-        }
-      }
-      if let error = calendarSyncError {
-        settingsCard(settingId: "advanced.calendar.error") {
-          HStack(spacing: OmiSpacing.md) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(SettingsInk.notice)
-            Text(error).scaledFont(size: OmiType.body).foregroundColor(Ink.secondary).lineLimit(3)
+    settingsCard(settingId: "advanced.calendar.sync") {
+      VStack(alignment: .leading, spacing: OmiSpacing.md) {
+        if let calendarStatusStore {
+          HStack {
+            Text("Connect, sync or disconnect Google Calendar for your Omi account.")
+              .scaledFont(size: OmiType.body).foregroundColor(Ink.secondary)
             Spacer()
+            Button("Manage access") {
+              calendarConnector = ImportConnector.all.first { $0.id == "calendar" }
+            }
+            .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+            .accessibilityIdentifier("manageCalendarButton")
           }
-        }
-      }
-      if calendarMemoriesCreated > 0 || calendarTasksCreated > 0 {
-        settingsCard(settingId: "advanced.calendar.saved") {
-          HStack(spacing: OmiSpacing.md) {
-            Image(systemName: "checkmark.circle.fill").foregroundColor(Ink.listeningGreen)
-            Text(
-              "\(calendarMemoriesCreated) memories and \(calendarTasksCreated) tasks created from \(calendarEvents.count) events"
+          .dismissableSheet(item: $calendarConnector) { connector in
+            ImportConnectorSheet(
+              connector: connector, appState: appState, statusStore: calendarStatusStore,
+              onDismiss: { calendarConnector = nil }
             )
-            .scaledFont(size: OmiType.body).foregroundColor(Ink.secondary)
-            Spacer()
+            .frame(width: 500, height: 540)
           }
         }
-      }
-      if !calendarEvents.isEmpty {
-        VStack(spacing: OmiSpacing.sm) {
-          ForEach(calendarEvents.prefix(15)) { event in
-            settingsCard(settingId: "advanced.calendar.event.\(event.id)") {
-              VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-                Text(event.summary).scaledFont(size: OmiType.body, weight: .medium).foregroundColor(
-                  Ink.primary
-                ).lineLimit(1).help(event.summary)
-                Text(event.startTime).scaledFont(size: OmiType.caption).foregroundColor(Ink.secondary)
-                  .lineLimit(1)
-                  .help(event.startTime)
-                if !event.attendees.isEmpty {
-                  Text("With: \(event.attendees.prefix(3).joined(separator: ", "))").scaledFont(
-                    size: 12
-                  ).foregroundColor(Ink.secondary).lineLimit(1).help(
-                    "With: \(event.attendees.joined(separator: ", "))"
-                  )
-                }
-              }
-            }
-          }
+        if let connections = URL(string: "https://myaccount.google.com/connections") {
+          Link("Revoke Omi access in your Google Account ↗", destination: connections)
+            .scaledFont(size: OmiType.body).foregroundColor(Ink.accent)
         }
       }
     }
-  }
-
-  func syncCalendar() async {
-    isReadingCalendar = true
-    calendarSyncError = nil
-    calendarMemoriesCreated = 0
-    calendarTasksCreated = 0
-    do {
-      let events = try await CalendarReaderService.shared.readEvents(
-        daysBack: 30,
-        daysForward: 14,
-        userInitiated: true
-      )
-      calendarEvents = events
-      calendarLastSynced = Date()
-      viewModel.markIntegrationSynced()
-      if !events.isEmpty {
-        let result = await CalendarReaderService.shared.synthesizeFromEvents(events: events)
-        calendarMemoriesCreated = result.memories
-        calendarTasksCreated = result.tasks
-      }
-    } catch {
-      calendarSyncError = UserFacingErrorPresentation.message(for: error, while: .integration("Google Calendar"))
-    }
-    isReadingCalendar = false
   }
 
   var relativeDateFormatter: DateFormatter {

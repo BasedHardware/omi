@@ -263,7 +263,8 @@ struct ChatFirstShell: View {
         appState: appState,
         selectedSection: $selectedSettingsSection,
         highlightedSettingId: $highlightedSettingID,
-        chatProvider: viewModelContainer.chatProvider
+        chatProvider: viewModelContainer.chatProvider,
+        calendarStatusStore: viewModelContainer.homeStatusStore.connectorStatusStore
       )
     }
   }
