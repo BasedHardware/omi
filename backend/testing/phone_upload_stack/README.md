@@ -1,0 +1,40 @@
+# Phone upload stack
+
+Runs the phone's real upload code (`LocalWalSyncImpl`, `SyncUploadGate`, `uploadLocalFilesV2`, the job poller and the
+persisted waits) against the real FastAPI sync routes over loopback HTTP. Use it to find or prove a state in which a
+recording never leaves the phone. `app/test/harness/phone_sync` alone models the server; this stack does not.
+
+```bash
+# The permanent test. Needs flutter, redis-server, cc, Java and backend/.venv.
+backend/testing/phone_upload_stack/run.sh
+
+# Sweep of answers, clock changes, restarts and conversation changes. Prints ROW lines; asserts nothing.
+PHONE_EXPLORE='503' backend/testing/phone_upload_stack/run.sh \
+  --test test/harness/phone_sync/real_server_explore.dart
+
+# Same, with the real Go session service. Also needs go and Postgres 16.
+PHONE_EXPLORE='go ' backend/testing/phone_upload_stack/run.sh --go \
+  --test test/harness/phone_sync/real_server_explore.dart
+```
+
+`PHONE_EXPLORE` keeps cases whose name contains the text. `PHONE_FUZZ_SEED` moves the 200 random sequences.
+No CI job runs the stack, and a plain `flutter test` skips the test.
+
+**Two of the three permanent cases fail until their fixes merge.** `refusals 72 hours apart` needs #29815, and
+`refused recordings do not keep an unsent one waiting` needs #29784.
+
+## How it works
+
+- `run.sh` starts a private Firestore emulator (and Postgres with `--go`). `run.py` starts Redis and the API with the
+  fakes and the no-egress guard of `sync_cloud_tasks_stack`, then the Flutter test.
+- `clock_shim.c` adds one shared offset to wall time in Python, Redis, Dart and Go, so a test can move all of them by
+  73 hours at once. Firestore and Postgres keep real time.
+- `app.py` adds `/__phone/<op>` to seed accounts and conversations, record each request, and answer in front of the
+  API for replies the API itself cannot be made to give. Those are marked `injected` in the log.
+
+## Limits
+
+- A restart is simulated in one Dart process. The harness repeats the app's cold-start steps in `Phone.boot`; keep
+  them in step with `main.dart`, `SyncProvider` and `UserProvider`.
+- The app's sync coordinator, Wi-Fi rules, background windows and on-device transcription do not run.
+- Without `--pipeline`, accepted audio is not transcribed. The Go service admits uploads but never transcribes.
