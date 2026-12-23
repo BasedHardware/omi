@@ -44,6 +44,8 @@ type sessionHTTP struct {
 	// observeRelease counts paid-release calls by the state ReleasePaid returned.
 	observeRelease func(state string)
 	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	// ownerPending asks the authority whether a refused owner's refusal can still lift.
+	ownerPending func(context.Context, string) (bool, error)
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
 	byok bool
@@ -219,7 +221,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
 		return err
 	}
-	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
+	err := s.settleRefusal(ctx, uid, s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload))
 	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
@@ -239,8 +241,22 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
 }
 
+// settleRefusal turns an owner refusal into a retryable one only when the authority shows nothing
+// lasting against the owner. The upload stays refused either way.
+func (s sessionHTTP) settleRefusal(ctx context.Context, uid string, err error) error {
+	if s.ownerPending == nil || !errors.Is(err, session.ErrOwnerRefused) {
+		return err
+	}
+	if pending, readErr := s.ownerPending(ctx, uid); readErr != nil || !pending {
+		return err
+	}
+	return session.ErrPrivacyPending
+}
+
 func admissionFailure(err error) (int, string) {
 	switch {
+	case errors.Is(err, session.ErrPrivacyPending):
+		return http.StatusServiceUnavailable, "privacy_pending"
 	case errors.Is(err, session.ErrDeleted):
 		return http.StatusGone, "deleted"
 	case errors.Is(err, queue.ErrErased):

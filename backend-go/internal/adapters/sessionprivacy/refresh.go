@@ -81,7 +81,8 @@ func (s Store) refreshSlice(ctx context.Context, docs *docstore.Store, slice int
 	return ctx.Err()
 }
 
-func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
+// readProjection returns the owner's current flags from the authority, or nil when it has none.
+func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[string]any, error) {
 	hash := sha256.Sum256([]byte(uid))
 	key := hex.EncodeToString(hash[:])
 	rows, err := docs.ScanCollection(ctx, docstore.GroupScan{
@@ -90,22 +91,46 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_deletion_refused", "go_deleting"},
 	})
 	if err != nil || len(rows) == 0 {
-		return err
+		return nil, err
 	}
-	row := rows[0]
-	revision, ok := row.Fields["go_revision"].(time.Time)
-	if !ok || row.Path != privacyCollection+"/"+key {
-		return errors.New("invalid session privacy projection")
+	fields := rows[0].Fields
+	if _, ok := fields["go_revision"].(time.Time); !ok || rows[0].Path != privacyCollection+"/"+key {
+		return nil, errors.New("invalid session privacy projection")
 	}
-	fields := row.Fields
 	// Older projections may omit flags. A malformed flag must never be
 	// interpreted as a restore and cancel a pending owner purge.
 	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_deletion_refused"} {
 		if value, present := fields[name]; present {
 			if _, ok := value.(bool); !ok {
-				return errors.New("invalid session privacy flag")
+				return nil, errors.New("invalid session privacy flag")
 			}
 		}
+	}
+	return fields, nil
+}
+
+// OwnerPending reports that the authority holds no lasting refusal of an owner this store refuses:
+// a protection cleanup is running, or this store's copy is behind. A missing or unreadable
+// projection is not evidence of that. It reads only; the next notice or refresh moves the copy.
+func OwnerPending(ctx context.Context, docs *docstore.Store, uid string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	fields, err := readProjection(ctx, docs, uid)
+	if err != nil || fields == nil {
+		return false, err
+	}
+	return fields["blocked"] != true && fields["go_deleting"] != true &&
+		fields["go_user_refused"] != true && fields["go_deletion_refused"] != true, nil
+}
+
+func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
+	fields, err := readProjection(ctx, docs, uid)
+	if err != nil || fields == nil {
+		return err
+	}
+	revision, ok := fields["go_revision"].(time.Time)
+	if !ok {
+		return errors.New("invalid session privacy projection")
 	}
 	deleting := fields["blocked"] == true || fields["go_deleting"] == true
 	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true
