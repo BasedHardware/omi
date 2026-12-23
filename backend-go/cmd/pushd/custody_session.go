@@ -142,9 +142,7 @@ func (c *custodySession) audio(ctx context.Context, run pushd.CustodyRun) error 
 		c.begin(ctx, cid)
 		c.renew(ctx, cid)
 		if c.blocked[cid] {
-			if len(run.PCM) > 0 {
-				c.missing("other", "unknown")
-			}
+			c.noteRefusal(len(run.PCM))
 			return nil
 		}
 	}
@@ -192,14 +190,7 @@ func (c *custodySession) processClose(ctx context.Context, cid string) error {
 // tail is finish_receive's custody half: the last window commits once, never after an
 // unknown outcome, and every window still retained holds its conversation's token.
 func (c *custodySession) tail(ctx context.Context) {
-	defer func() {
-		if c.hasUnreceiptedAudio() {
-			c.missing("other", "unknown")
-		}
-		if c.missingReason != "" {
-			c.m.unreceiptedSessions.WithLabelValues(c.missingReason, c.missingMode).Inc()
-		}
-	}()
+	defer c.recordUnreceipted()
 	if c.fenced {
 		c.discard()
 		return
@@ -236,16 +227,6 @@ func (c *custodySession) take(ctx context.Context) {
 		c.refused(ctx, c.conversation)
 	case ok:
 		c.retained = append(c.retained, w)
-	}
-}
-
-func (c *custodySession) hasUnreceiptedAudio() bool {
-	return c.buffer.Bytes() > 0 || len(c.retained) > 1 || (len(c.retained) == 1 && !c.storedHead)
-}
-
-func (c *custodySession) missing(reason, mode string) {
-	if c.missingReason == "" {
-		c.missingReason, c.missingMode = reason, mode
 	}
 }
 
@@ -314,9 +295,7 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) error {
 	w := sealed.Window()
 	receipt, err := c.writer.Commit(ctx, c.uid, c.encrypted, sealed)
-	if err != nil {
-		c.observeCommitFailure(err)
-	}
+	c.observeCommitFailure(err)
 	switch {
 	case err == nil:
 		c.retained = c.retained[1:]
@@ -352,28 +331,6 @@ func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) 
 	}
 }
 
-func (c *custodySession) observeCommitFailure(err error) {
-	reason, mode := "write_error", "unknown"
-	if failure, ok := errors.AsType[*pushdcustody.CommitError](err); ok {
-		if failure.Stored {
-			c.storedHead = true
-			return
-		}
-		mode = "private"
-		if failure.Regional {
-			mode = "regional"
-		}
-		if failure.Overlap {
-			reason = "overlap"
-		}
-	}
-	if errors.Is(err, pushdcustody.ErrDeleted) || errors.Is(err, pushdowner.ErrConversationDeleted) ||
-		errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, pushdowner.ErrDestructiveOperation) {
-		reason = "deletion_gate"
-	}
-	c.missing(reason, mode)
-}
-
 // ackCommitted persists linked audio's marker before sending 203. Both the
 // CronJob and playback-on-demand discover work by marker.
 func (c *custodySession) ackCommitted(ctx context.Context, cid string, receipt pushd.Receipt) error {
@@ -396,9 +353,7 @@ func (c *custodySession) ackCommitted(ctx context.Context, cid string, receipt p
 // discard drops every retained and open window of a fenced socket and releases its bytes.
 // Its tokens stay as they are: the deletion executor removes the rows.
 func (c *custodySession) discard() {
-	if c.hasUnreceiptedAudio() {
-		c.missing("deletion_gate", "unknown")
-	}
+	c.noteFencedAudio()
 	c.retained = nil
 	clear(c.owed)
 	if _, _, err := c.buffer.Cut(); err != nil {

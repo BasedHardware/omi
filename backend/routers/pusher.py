@@ -1557,6 +1557,7 @@ async def _run_websocket_util_trigger(
                             durable_window_frames,
                             current_conversation_id,
                             private_cloud_chunk_start_time,
+                            LiveAudioWindow(),
                         )
                     )
                     _reset_private_cloud_buffer()
