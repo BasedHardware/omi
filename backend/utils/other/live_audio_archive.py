@@ -62,7 +62,7 @@ class LiveAudioArchive:
         self._lost = False
         self._deleted: set[str] = set()
         self._committed: set[int] = set()  # Packs with a receipt, even if a later step still fails.
-        self._charged: dict[int, int] = {}
+        self._charged: dict[int, int] = {}  # Active and queued packs, by pack.
         self._encoded: dict[int, tuple[bytes, dict]] = {}
         self._note_received_after = 0.0
         self.lock = asyncio.Lock()
@@ -201,6 +201,8 @@ class LiveAudioArchive:
                     'source': source_frame,
                 }
             )
+        if self.hold:
+            self._charge(id(pack), self._size(pack))
         if (
             getattr(self.host, 'server_batch_only', False) is True
             and conversation_id
@@ -251,12 +253,16 @@ class LiveAudioArchive:
         self._ensure_settler()
         if self._refusal is not None:
             raise self._refusal
-        if hold.over_limit(sum(self._charged.values()) + sum(map(self._size, self.packs.values()))):
+        if hold.over_limit(sum(self._charged.values())):
             hold.HOLD_EVENTS.labels('limit').inc()
             raise AudioBackpressure('raw_held')
 
     def _size(self, pack: CapturePack) -> int:
         return len(pack.data) + hold.FRAME_OVERHEAD_BYTES * len(self.frames.get(id(pack), ()))
+
+    def _charge(self, key: int, size: int) -> None:
+        hold.charge(size - self._charged.get(key, 0))
+        self._charged[key] = size
 
     def note_background_stt_risk(self) -> None:
         # A pack can fail after foreground resume or during disconnect. Keep
@@ -312,8 +318,6 @@ class LiveAudioArchive:
             return
         key = id(pack)
         self.uncommitted[key] = (pack, channel)
-        self._charged[key] = self._size(pack)
-        hold.charge(self._charged[key])
         if self.failed or len(self.inflight) >= 4:
             if not self.failed:
                 BACKPRESSURE.labels(stage='raw_capacity').inc()
@@ -417,8 +421,7 @@ class LiveAudioArchive:
                     hold.HOLD_EVENTS.labels('recovered').inc()
                     logger.info('event=live_audio_hold outcome=recovered')
         except asyncio.CancelledError:
-            if self._ends_at is not None:
-                self._expire(set(self.uncommitted))  # Process shutdown: this was the last chance.
+            self._expire(set(self.uncommitted))  # Process shutdown: this was the last chance.
             raise
         finally:
             if self._ends_at is not None and not self.uncommitted:
@@ -452,18 +455,12 @@ class LiveAudioArchive:
             getattr(getattr(self.host, 'client_device_context', None), 'platform', None),
         )
 
-    async def leave(self) -> None:
-        """The receiver is gone: no more frames. Hand what is not stored yet to the retry loop.
+    def hand_over(self) -> None:
+        """No more frames: give what is not stored yet to the retry loop.
 
-        The handoff has no await, so cancelling the session cannot lose a pack. After it,
-        only the first commits are waited for; callers that need proof use `close`.
+        It never awaits, so cancelling the session cannot lose a pack.
         """
         if not self.hold:
-            try:
-                await self.close()
-            finally:
-                if self.durable:
-                    self._report_refused()
             return
         if self._ends_at is None:
             self._ends_at = time.monotonic() + hold.HOLD_SECONDS
@@ -473,6 +470,20 @@ class LiveAudioArchive:
             self._report()
         else:
             self._ensure_settler()
+
+    async def leave(self) -> None:
+        """The receiver is gone. Hand over, then wait only for the first commits.
+
+        Callers that need proof of storage use `close`.
+        """
+        if not self.hold:
+            try:
+                await self.close()
+            finally:
+                if self.durable:
+                    self._report_refused()
+            return
+        self.hand_over()
         if self.inflight:
             await asyncio.wait(tuple(self.inflight), timeout=hold.SETTLE_WAIT_SECONDS)
 
@@ -546,6 +557,7 @@ class LiveAudioArchive:
             await self._write(pack, channel)
             self.uncommitted.pop(id(pack), None)
             self.frames.pop(id(pack), None)
+            self._committed.discard(id(pack))  # A later pack can reuse this id.
         except Exception:
             self._disable('upload_failed')
             if self.durable:
@@ -627,6 +639,7 @@ class LiveAudioArchive:
             cached = await self._encode(pack, channel)
             if self.hold and id(pack) in self.uncommitted:
                 self._encoded[id(pack)] = cached
+                self._charge(id(pack), self._size(pack) + len(cached[0]))
         return cached
 
     async def _encode(self, pack: CapturePack, channel: int) -> tuple[bytes, dict]:

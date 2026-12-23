@@ -136,7 +136,6 @@ class SessionAudio:
 
     def __init__(self):
         self.received = 0
-        self.packed = 0
         self.committed = 0
         self.discarded: Tally[str] = Tally()
         self.settled = False

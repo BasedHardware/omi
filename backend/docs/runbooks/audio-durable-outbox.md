@@ -209,7 +209,8 @@ storage or database error, as "wait":
 - A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
 - When the socket ends, the loop keeps the remaining packs for up to 300 s, outside the session's task supervisor.
   `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
-- Memory: 32 MiB for a session and 256 MiB of queued packs for the process, including 512 bytes per frame. At a limit
+- Memory: 32 MiB for a session and 256 MiB for the process, counting open and waiting packs, their encoded copy and
+  512 bytes per frame. At a limit
   the frame in hand is kept and the socket closes with 1011. The client keeps unsent and unacknowledged frames.
 - Any other refusal, such as a permission error or a replaced producer, also closes the socket with 1011. The
   packs still get their retries.

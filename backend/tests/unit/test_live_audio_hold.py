@@ -434,7 +434,7 @@ async def test_outage_waits_but_a_permanent_refusal_ends_the_socket_without_losi
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('limit, accepted', [('SESSION_HELD_BYTES', 61), ('PROCESS_HELD_BYTES', 120)])
+@pytest.mark.parametrize('limit, accepted', [('SESSION_HELD_BYTES', 61), ('PROCESS_HELD_BYTES', 61)])
 async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, quick, limit, accepted):
     quick(**{limit: 61 * 2 * RATE})
     account = Account()
@@ -443,7 +443,6 @@ async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, qui
     await speak(archive, 0, 60)
     while not archive.failed:
         await asyncio.sleep(0.01)
-    # The process total counts queued packs, so it fills when the second window closes.
     await speak(archive, 60, accepted - 61)
     with pytest.raises(AudioBackpressure):
         await speak(archive, accepted - 1, 1)
@@ -453,6 +452,57 @@ async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, qui
     assert stored(world) == [float(index) for index in range(accepted)]
     assert account.delta() == {'received': accepted, 'committed': accepted}
     assert not archive._charged
+
+
+@pytest.mark.asyncio
+async def test_open_packs_of_other_sessions_count_toward_the_process_limit(world, quick):
+    """Many sessions can close their packs at once, so the limit must already include them."""
+    before = hold._held_bytes
+    others = [LiveAudioArchive(host(uid)) for uid in ('one', 'two')]
+    for other in others:
+        await speak(other, 0, 40)
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 60)
+    while not archive.failed:
+        await asyncio.sleep(0.01)
+    quick(PROCESS_HELD_BYTES=hold._held_bytes)
+    with pytest.raises(AudioBackpressure):
+        await speak(archive, 60, 1)
+    gate_down(world, 'owner')
+    for each in (archive, *others):
+        await each.leave()
+        if each._settler:
+            await settled(each)
+    assert stored(world) == [float(index) for index in range(61)]
+    assert hold._held_bytes == before
+
+
+@pytest.mark.asyncio
+async def test_drain_accounts_for_a_session_that_is_still_connected(world, quick, caplog):
+    quick(DRAIN_FLOOR_SECONDS=0.05)
+    quick(drain_elapsed=lambda: hold.DRAIN_SECONDS_AFTER_SIGTERM)
+    account, archive = Account(), LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 60)
+    while not archive.failed:
+        await asyncio.sleep(0.01)
+    with caplog.at_level(logging.ERROR):
+        await hold.drain_held_audio()
+    assert 'outcome=expired' in caplog.text
+    await archive.leave()
+    assert account.delta() == {'received': 60, 'hold_expired_client_copy': 60}
+
+
+@pytest.mark.asyncio
+async def test_switch_off_counts_every_pack_even_when_an_id_is_reused(world, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')
+    account, archive = Account(), LiveAudioArchive(host())
+    await speak(archive, 0, 60)
+    await archive.close()
+    assert not archive._committed
+    await archive.leave()
+    assert account.delta() == {'received': 60, 'committed': 60}
 
 
 @pytest.mark.asyncio
