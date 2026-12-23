@@ -43,7 +43,6 @@ def world(remote, monkeypatch):  # noqa: F811
         lambda uid, cid: [AudioFile(id='file', uid=uid, conversation_id=cid, chunk_timestamps=[START], duration=1.0)],
     )
     monkeypatch.setattr(merge, '_collect_all_photos', lambda *a, **kw: [])
-    monkeypatch.setattr(merge, 'is_audio_merge_dispatch_enabled', lambda: False)
     monkeypatch.setattr(merge.lifecycle_service, 'complete', lambda *a, **kw: None)
     monkeypatch.setattr(merge.lifecycle_service, 'create_processing_conversation', lambda *a, **kw: None)
     monkeypatch.setattr(merge.lifecycle_service.merge_jobs, 'checkpoint', lambda *a, **kw: None)
@@ -250,7 +249,7 @@ def test_the_other_source_does_not_count_as_cover(world, caplog):
 @pytest.mark.parametrize('covered', [False, True])
 def test_raw_audio_keeps_its_source_while_archive_reads_are_off(world, monkeypatch, caplog, covered):
     """The switch still stops every raw read: only chunks are copied, and raw audio without one stays."""
-    monkeypatch.setattr(storage.audio_archive, 'admitted', lambda uid, phase: False)
+    monkeypatch.setenv('AUDIO_ARCHIVE_READ_ENABLED', 'false')
     monkeypatch.setattr(storage, 'read_pack', MagicMock(side_effect=AssertionError('raw audio was read')))
     store_pack(world)
     if covered:
