@@ -168,7 +168,7 @@ func (s SessionWriter) MatchDevice(ctx context.Context, a queue.Admitting, row s
 		return "", err
 	}
 	var id string
-	err = s.publicationTx(ctx, a, row.Kind, "initialize", func(tx *docstore.Tx) error {
+	err = s.tx(ctx, a, "initialize", func(tx *docstore.Tx) error {
 		live, fields, scanErr := s.scanDevice(tx, user, row)
 		if id = live; live != "" && outsideNative(fields, row) {
 			id = ""

@@ -5,7 +5,15 @@ conversation. It applies the P-ASSIGN transcript builder and preserves live
 text edits and speaker names during capture-span replacement. Publication uses
 the conversation's existing data protection, a session binding and an
 update-existing fence. Empty terminal sessions discard only their generated
-processing placeholder.
+placeholder, also after Python's crash sweep closed it, and never one the user
+edited.
+
+The first text completes the session's own placeholder, as Python's projection
+does, so the crash sweep leaves it alone. The same write records a summary debt
+due after the repair sweep's 72-hour window: Home hides a completed row that is
+owed nothing, and only the session outbox may start the summary.
+`TestFirstTextCompletesThisSessionsPlaceholder` and
+`backend/tests/unit/test_go_upload_facts.py` cover both sides.
 
 `TestSessionPublicationCountsAndDeletionFence` verifies the Firestore write
 fence and measured operations. `TestSessionLiveReplaceKeepsTextAndSpeakerEdits`

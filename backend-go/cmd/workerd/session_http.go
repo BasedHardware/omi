@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ import (
 const (
 	sessionAdmissionPath = "/internal/batch/session-admissions"
 	sessionStatusPath    = "/internal/batch/session-status/"
+	sessionCaptureHeader = "X-Omi-Session-Capture"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
 	sessionUploadLimit   = 160 << 20
 )
@@ -178,6 +180,10 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}
+	if stampCapture(r, wire.Chunks) != nil {
+		s.rejectSession(w, r, http.StatusUnprocessableEntity, "metadata", "")
+		return
+	}
 	details, refusal, detail := wire.uploadDetails(s.nativeRecord)
 	if refusal != 0 {
 		s.rejectSession(w, r, refusal, "manifest", detail)
@@ -224,6 +230,41 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		disposition = "accepted"
 	}
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
+}
+
+type captureFacts struct {
+	ClientPlatform string               `json:"client_platform"`
+	Geolocation    *session.Geolocation `json:"geolocation"`
+}
+
+// captureHeader reads facts that a worker built before them ignores. The strict
+// body decoder would refuse them, so either side can deploy or roll back first.
+func captureHeader(r *http.Request) (captureFacts, error) {
+	var facts captureFacts
+	raw := r.Header.Get(sessionCaptureHeader)
+	if raw == "" {
+		return facts, nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil || len(decoded) > 4<<10 || json.Unmarshal(decoded, &facts) != nil || len(facts.ClientPlatform) > 64 {
+		return captureFacts{}, session.ErrInvalid
+	}
+	if at := facts.Geolocation; at != nil && (math.Abs(at.Latitude) > 90 || math.Abs(at.Longitude) > 180) {
+		return captureFacts{}, session.ErrInvalid
+	}
+	return facts, nil
+}
+
+func stampCapture(r *http.Request, chunks []sessionAudioWire) error {
+	facts, err := captureHeader(r)
+	for i := range chunks {
+		m := &chunks[i].Meta
+		if m.ClientPlatform != "" || m.Geolocation != nil {
+			return session.ErrInvalid
+		}
+		m.ClientPlatform, m.Geolocation = facts.ClientPlatform, facts.Geolocation
+	}
+	return err
 }
 
 func admissionFailure(err error) (int, string) {
