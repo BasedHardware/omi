@@ -551,6 +551,49 @@ async def test_sockets_that_close_while_the_process_is_full_are_not_held(world, 
 
 
 @pytest.mark.asyncio
+async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(world, quick):
+    """The short wait of a full process, with one object that always times out."""
+    minute = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)
+    # The open last second fits, and closing it passes the limit.
+    quick(PROCESS_HELD_BYTES=hold._held_bytes + minute + 3 * RATE + hold.FRAME_OVERHEAD_BYTES, SETTLE_WAIT_SECONDS=0.3)
+    account, archive = Account(), LiveAudioArchive(host(query={}))
+    attempts = []
+
+    def refuse_the_first_object(name):
+        if f'{archive.capture_session_id}/0' in name:
+            attempts.append(name)
+            raise TimeoutError('this object only')
+
+    world.bucket.before_upload = refuse_the_first_object
+    await speak(archive, 0, 61)
+    await until(lambda: archive.failed)
+    await archive.leave()
+    await settled(archive)
+    assert len(attempts) > 1 and stored(world) == [60]
+    assert account.delta() == {'received': 61, 'committed': 1, 'hold_expired': 60}
+
+
+@pytest.mark.asyncio
+async def test_no_write_starts_after_the_deadline(world, quick):
+    """The first pause is longer than the time that is left."""
+    quick(HOLD_SECONDS=0.1, RETRY_FIRST_SECONDS=1.0)
+    account, archive, attempts = Account(), LiveAudioArchive(host()), []
+
+    def fail_once(name):
+        attempts.append(name)
+        if len(attempts) == 1:
+            raise ServiceUnavailable('storage down')
+
+    world.bucket.before_upload = fail_once
+    await speak(archive, 0, 5)
+    await archive.leave()
+    await settled(archive)
+    await asyncio.sleep(0.05)
+    assert len(attempts) == 1 and stored(world) == [] and archive.host.events == []
+    assert account.delta() == {'received': 5, 'hold_expired_client_copy': 5}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('by', ['deadline', 'drain'])
 async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by):
     """The write returns after the session gave up: no receipt, and the counts stay as reported."""
