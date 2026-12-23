@@ -539,8 +539,10 @@ def test_production_hpa_reads_the_scheduled_floor_and_rolls_back_without_it():
     assert metrics['true'][:2] == metrics['false'] and len(metrics['false']) == 2
     floor = metrics['true'][2]['external']
     assert floor['metric']['name'] == 'omi_batch_pipeline_scheduled_floor_replicas'
-    # Same release scope as the backlog signal, so the one fleet floor is read once.
+    # Namespace alone, like the backlog: Go Batch's count and the worker scrapes carry no worker_release.
     assert floor['metric']['selector'] == metrics['true'][0]['external']['metric']['selector']
+    assert floor['metric']['selector'] == metrics['true'][1]['external']['metric']['selector']
+    assert set(floor['metric']['selector']['matchLabels']) == {'namespace'}
     assert floor['target'] == {'type': 'AverageValue', 'averageValue': '1'}
     borrow = by_name([d for d in yaml.safe_load_all(render_prod().stdout) if d], 'HorizontalPodAutoscaler')
     assert len(borrow['synthetic-worker-borrow']['spec']['metrics']) == 2  # one fleet floor, read once
@@ -1799,8 +1801,10 @@ def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names(
         # SCA-5987: prod sizes the backlog on FRESH + RECENT; idle-only DEEP never buys a GPU.
         assert queue['name'] == 'omi_batch_pipeline_foreground_claimable_ready_units'
         assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
+        assert queue['selector']['matchLabels'] == {'namespace': 'prod-omi-backend'}
         queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
-    # Rollback of the deep exclusion changes only the backlog metric name.
+        queue['selector']['matchLabels']['worker_release'] = 'synthetic-worker'
+    # Rollback of the deep exclusion changes only the backlog metric and its Python-only scope.
     assert rendered('--set', 'autoscaling.claimableExcludesDeep=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.claimableExcludesDeep=false')
     assert invalid.returncode != 0
@@ -1817,7 +1821,7 @@ def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names(
 def test_prod_claimable_and_chain_switches_are_independent(excludes_deep, gpu_stage):
     # SCA-5987: claimableExcludesDeep picks only the backlog metric and
     # useGpuStageBusy picks only the chain metric; every combination renders
-    # and differs from prod (both on) in exactly those names.
+    # and differs from prod (both on) in exactly those metrics.
     result = render_prod(
         '--set',
         f'autoscaling.claimableExcludesDeep={str(excludes_deep).lower()},'
@@ -1833,6 +1837,7 @@ def test_prod_claimable_and_chain_switches_are_independent(excludes_deep, gpu_st
         assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
         if not excludes_deep:
             ready['external']['metric']['name'] = 'omi_batch_pipeline_claimable_ready_units'
+            ready['external']['metric']['selector']['matchLabels']['worker_release'] = 'synthetic-worker'
         if not gpu_stage:
             chain['external']['metric']['name'] = 'omi_batch_pipeline_gpu_chain_busy_seconds'
     assert docs == prod

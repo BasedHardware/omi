@@ -388,6 +388,36 @@ prometheus:
             target_label: namespace
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
+      # Go Batch's claimable GPU work, for the batch HPA backlog signal. workerd's
+      # PodMonitoring feeds managed monitoring only, not this adapter. Each scrape
+      # runs one aggregate query in Postgres, so 30s, and only the HPA input is kept.
+      - job_name: workerd-metrics
+        scrape_interval: 30s
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [prod-omi-backend]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+            regex: workerd
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            regex: metrics
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
+            action: keep
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: omi_go_batch_route_foreground_runnable
+            action: keep
       # CPU seal slots use the same local Prometheus -> Adapter path as the
       # batch HPA. PodMonitoring alone feeds managed monitoring, not this adapter.
       - job_name: record-seal-worker-metrics

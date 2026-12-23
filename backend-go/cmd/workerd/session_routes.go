@@ -11,9 +11,9 @@ import (
 )
 
 type routeCollector struct {
-	store                          *sessionstore.Store
-	attempts                       int
-	pending, reserved, age, leases *prometheus.Desc
+	store                                    *sessionstore.Store
+	attempts                                 int
+	pending, reserved, age, leases, runnable *prometheus.Desc
 }
 
 func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]func() {
@@ -26,6 +26,8 @@ func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]f
 		reserved: desc("reserved", "Reserved chunks across the fleet including expired leases."),
 		age:      desc("oldest_runnable_age_seconds", "Age since intake of the oldest claimable chunk across the fleet, zero if empty."),
 		leases:   desc("active_leases", "Unexpired reservations across the fleet. GPU execution is external."),
+		// The GPU autoscaler adds route="gpu" to the Python backlog (charts/monitoring/prometheus-adapter).
+		runnable: desc("foreground_runnable", "Claimable chunks received on time across the fleet, capped at 2000. Excludes held, parked and late work."),
 	}
 	s.vendorSlots = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "omi_go_batch_route_slots_in_use", Help: "Local vendor slots occupied from claim through release.",
@@ -51,6 +53,7 @@ func (c *routeCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.reserved
 	ch <- c.age
 	ch <- c.leases
+	ch <- c.runnable
 }
 
 func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
@@ -71,5 +74,6 @@ func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.reserved, prometheus.GaugeValue, float64(v.Reserved), string(route))
 		ch <- prometheus.MustNewConstMetric(c.age, prometheus.GaugeValue, v.OldestSeconds, string(route))
 		ch <- prometheus.MustNewConstMetric(c.leases, prometheus.GaugeValue, float64(v.LiveLeases), string(route))
+		ch <- prometheus.MustNewConstMetric(c.runnable, prometheus.GaugeValue, float64(v.ForegroundRunnable), string(route))
 	}
 }

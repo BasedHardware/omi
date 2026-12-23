@@ -399,12 +399,23 @@ Counting it in the backlog signal let a 175k-unit overnight DEEP backlog, and th
 bounded census's 1,024 cap, hold all 12 replicas while foreground work needed 6 to 8.
 DEEP now drains on the capacity foreground work leaves idle. On 12-18 the replay
 modeled the morning DEEP drain finishing about 20 to 50 minutes later.
+This rule also adds Go Batch's claimable GPU chunks (SCA-4373),
+`omi_go_batch_route_foreground_runnable{route="gpu"}`, scraped from workerd. With the Python
+scheduler off, Go's count answers alone. While that scheduler runs, a stale Python sample
+makes the metric unavailable, so the HPA never scales on half the work. If only Go's
+count is lost, the Python backlog answers and `omi-scrape-workerd-metrics` alerts.
+The backlog and the scheduled floor scope by namespace only, because Go's count and the
+worker scrapes carry no `worker_release`. An HPA that still selects on it reads the Python
+backlog alone. Release order: workerd, then the `workerd-metrics` scrape job, then the
+adapter, then the HPA-only Helm update. Only then may
+`BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` ship. Roll back in the reverse order.
 Release order: the adapter upgrade first. Before the batch Helm update, confirm that
 `/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_batch_pipeline_foreground_claimable_ready_units`
 returns an item. An unserved External metric leaves the HPA at FailedGetExternalMetric,
 holding its current replica count in both directions.
 Rollback: `autoscaling.claimableExcludesDeep=false`, an HPA-only Helm update with zero
-pod restarts. Watch `omi_batch_pipeline_admissible_ready_units_uncapped{priority="deep"}`
+pod restarts. That metric counts Python alone and needs its scheduler, so turn the
+scheduler back on first. Watch `omi_batch_pipeline_admissible_ready_units_uncapped{priority="deep"}`
 and the deep ready age. The falsifier: the DEEP stock does not return to its daytime
 plateau (about 933 units on 12-17) by 13Z, or the RECENT ready age, excluding the
 privacy-parked floor, rises.

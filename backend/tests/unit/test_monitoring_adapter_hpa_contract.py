@@ -19,6 +19,7 @@ from scripts.diff_prod_adapter import (
     CLAIMABLE_RULE_60,
     CLAIMABLE_RULE_LIVE,
     FOREGROUND_CLAIMABLE_RULE,
+    FOREGROUND_CLAIMABLE_RULE_PYTHON,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
     BATCH_PIPELINE_GPU_STAGE_RULE,
@@ -37,6 +38,7 @@ from scripts.diff_prod_adapter import (
     SCHEDULED_FLOOR_OFF_PEAK,
     SCHEDULED_FLOOR_PEAK,
     SCHEDULED_FLOOR_RULE,
+    SCHEDULED_FLOOR_RULE_CENSUS,
     SCHEDULED_FLOOR_RULE_STATIC,
     compare,
     expected_config,
@@ -607,14 +609,16 @@ def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
 
 
 def test_foreground_claimable_rule_is_the_claimable_rule_without_deep():
-    """SCA-5987: one pinned rule in both sources, identical to the claimable rule except
+    """SCA-5987: one pinned rule in both sources. Its Python part is the claimable rule except
     that FRESH and RECENT are summed and required; DEEP is never read."""
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
     name = FOREGROUND_CLAIMABLE_RULE['name']['as']
     for rules in (supplied['external'], _values_config()['externalRules']):
         assert [rule for rule in rules if rule['name']['as'] == name] == [FOREGROUND_CLAIMABLE_RULE]
-    assert FOREGROUND_CLAIMABLE_RULE['seriesQuery'] == CLAIMABLE_RULE['seriesQuery']
-    query = FOREGROUND_CLAIMABLE_RULE['metricsQuery']
+    assert FOREGROUND_CLAIMABLE_RULE_PYTHON['seriesQuery'] == CLAIMABLE_RULE['seriesQuery']
+    query = FOREGROUND_CLAIMABLE_RULE_PYTHON['metricsQuery']
+    assert ''.join(query.split()) in ''.join(FOREGROUND_CLAIMABLE_RULE['metricsQuery'].split())
+    assert 'vector(' not in FOREGROUND_CLAIMABLE_RULE['metricsQuery']
     assert 'deep' not in query and '== 3' not in query
     assert query.count('priority=~"fresh|recent",') == 4 and query.count('== 2') == 2
     reverted = query.replace('priority=~"fresh|recent",', 'priority=~"fresh|recent|deep",').replace('== 2', '== 3')
@@ -645,7 +649,7 @@ def test_foreground_claimable_promql_ignores_deep(tmp_path):
         return out
 
     def case(input_series, expected=None):
-        samples = [] if expected is None else [{'labels': '{' + scope + '}', 'value': expected}]
+        samples = [] if expected is None else [{'labels': '{namespace="prod"}', 'value': expected}]
         return {
             'interval': '1m',
             'input_series': input_series,
@@ -662,6 +666,138 @@ def test_foreground_claimable_promql_ignores_deep(tmp_path):
     fixture = tmp_path / 'foreground.yaml'
     fixture.write_text(yaml.safe_dump({'tests': cases}))
     subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True)
+
+
+def _promtool_cases(tmp_path, cases):
+    promtool = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
+    if not promtool:
+        pytest.skip('local PromQL execution requires promtool')
+    tests = [
+        {
+            'interval': '1m',
+            'name': name,
+            'input_series': [{'series': key, 'values': values} for key, values in series.items()],
+            'promql_expr_test': [
+                {
+                    'expr': expr,
+                    'eval_time': '10m',
+                    'exp_samples': [] if value is None else [{'labels': '{namespace="prod"}', 'value': value}],
+                }
+            ],
+        }
+        for name, expr, series, value in cases
+    ]
+    fixture = tmp_path / 'cases.yaml'
+    fixture.write_text(yaml.safe_dump({'tests': tests}))
+    subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True)
+
+
+WORKER_POD = {'up{namespace="prod",pod="one",job="batch-pipeline-worker-metrics"}': '1x10'}
+
+
+def _python_scheduler(fresh=3, recent=193, refreshed='0+60x10'):
+    labels = 'namespace="prod",worker_release="batch",pod="one",job="batch-pipeline-worker-metrics"'
+    series = {'sampler_observed_at_seconds': '0+60x10'}
+    for clock in ('capacity_refreshed_at', 'claimable_refreshed_at', 'claimable_census_at'):
+        series[f'{clock}_seconds'] = refreshed
+    rows = {f'omi_batch_pipeline_{name}{{{labels}}}': values for name, values in series.items()}
+    for prefix in ('claimable', 'admissible'):
+        for priority, value in (('fresh', fresh), ('recent', recent), ('deep', 5_000)):
+            rows[f'omi_batch_pipeline_{prefix}_ready_units{{{labels},priority="{priority}"}}'] = f'{value}x10'
+    return rows
+
+
+def _go_backlog(value=400, values=None):
+    # Every workerd pod reports the same fleet-wide count.
+    return {
+        f'omi_go_batch_route_foreground_runnable{{namespace="prod",pod="{pod}",job="workerd-metrics",route="{route}"}}': (
+            values or f'{value if route == "gpu" else 9_000}x10'
+        )
+        for pod in ('go-a', 'go-b')
+        for route in ('gpu', 'modulate')
+    }
+
+
+def _query(rule, scope='namespace="prod"'):
+    return rule['metricsQuery'].replace('<<.LabelMatchers>>', scope)
+
+
+def test_backlog_promql_counts_both_engines_and_never_turns_missing_data_into_zero(tmp_path):
+    expr = _query(FOREGROUND_CLAIMABLE_RULE)
+    live_selector = _query(FOREGROUND_CLAIMABLE_RULE, 'worker_release="batch",namespace="prod"')
+    python, go = {**WORKER_POD, **_python_scheduler()}, _go_backlog()
+    stale = {**WORKER_POD, **_python_scheduler(refreshed='0x10')}
+    down = {key: '0x10' for key in WORKER_POD}
+    _promtool_cases(
+        tmp_path,
+        [
+            ('both engines', expr, {**python, **go}, 596),
+            ('Go absent: the Python backlog, as before', expr, python, 196),
+            ('scheduler off: Go alone', expr, {**WORKER_POD, **go}, 400),
+            ('scheduler off, Go idle: a measured zero', expr, {**WORKER_POD, **_go_backlog(0)}, 0),
+            ('scheduler on but its sample is stale: hold', expr, {**stale, **go}, None),
+            ('scheduler off, Go lost: hold', expr, WORKER_POD, None),
+            (
+                'scheduler off, Go scrape stopped 3 m ago: hold',
+                expr,
+                {**WORKER_POD, **_go_backlog(values='400x7')},
+                None,
+            ),
+            ('no worker scrape proves the mode: hold', expr, {**down, **go}, None),
+            ('the HPA selector before this change: Python alone', live_selector, {**python, **go}, 196),
+        ],
+    )
+
+
+def test_floor_promql_survives_the_python_scheduler(tmp_path):
+    expr = _query(SCHEDULED_FLOOR_RULE)
+    live_selector = _query(SCHEDULED_FLOOR_RULE, 'worker_release="batch",namespace="prod"')
+    python = {**WORKER_POD, **_python_scheduler()}
+    # promtool time 0 is Thursday 00:00Z, inside the weekday window.
+    _promtool_cases(
+        tmp_path,
+        [
+            ('both', expr, {**python, **_go_backlog()}, SCHEDULED_FLOOR_PEAK),
+            ('Go absent', expr, python, SCHEDULED_FLOOR_PEAK),
+            ('scheduler off', expr, {**WORKER_POD, **_go_backlog()}, SCHEDULED_FLOOR_PEAK),
+            ('no worker scraped: hold', expr, _go_backlog(), None),
+            ('the HPA selector before this change', live_selector, python, SCHEDULED_FLOOR_PEAK),
+        ],
+    )
+
+
+def test_go_backlog_reaches_the_adapter_prometheus():
+    """The adapter reads in-cluster Prometheus, which scrapes workerd for this gauge only."""
+    values = yaml.safe_load((CHARTS / 'monitoring/kube-prometheus-stack/prod_omi_monitoring_values.yaml').read_text())
+    jobs = {job['job_name']: job for job in values['prometheus']['prometheusSpec']['additionalScrapeConfigs']}
+    job = jobs['workerd-metrics']
+    keeps = {rule['source_labels'][0]: rule['regex'] for rule in job['relabel_configs'] if rule.get('action') == 'keep'}
+    assert keeps == {
+        '__meta_kubernetes_pod_label_app_kubernetes_io_name': 'workerd',
+        '__meta_kubernetes_pod_container_port_name': 'metrics',
+        '__meta_kubernetes_pod_phase': 'Running',
+    }
+    assert {'namespace', 'pod'} <= {rule.get('target_label') for rule in job['relabel_configs']}
+    (kept,) = job['metric_relabel_configs']
+    assert kept == {
+        'source_labels': ['__name__'],
+        'regex': 'omi_go_batch_route_foreground_runnable',
+        'action': 'keep',
+    }
+    assert kept['regex'] in FOREGROUND_CLAIMABLE_RULE['metricsQuery']
+    collector = (CHARTS.parents[1] / 'backend-go/cmd/workerd/session_routes.go').read_text()
+    assert '"omi_go_batch_route_"+name' in collector and 'desc("foreground_runnable"' in collector
+    workerd = yaml.safe_load((CHARTS.parents[1] / 'backend-go/deploy/workerd/values-prod.yaml').read_text())
+    assert workerd['intake']['routeMetrics'] == 'true'
+
+
+def test_upgrade_accepts_the_python_only_backlog_and_census_floor_as_live():
+    live = _live_config()
+    live['externalRules'] += [
+        copy.deepcopy(FOREGROUND_CLAIMABLE_RULE_PYTHON),
+        copy.deepcopy(SCHEDULED_FLOOR_RULE_CENSUS),
+    ]
+    assert normalized_config(_values_config()) == expected_config(live)
 
 
 def test_foreground_claimable_upgrade_rejects_drift_and_rollback_keeps_consumed_rule():
@@ -852,14 +988,14 @@ def test_rollback_may_drop_the_gpu_stage_rule_only_while_no_live_hpa_reads_it():
 
 
 def test_scheduled_floor_rule_is_pinned_in_both_sources():
-    """SCA-5987: one pinned rule in both sources, anchored on the claimable sampler's
-    own series so a stale fleet reads unavailable (the HPA then holds), never zero."""
+    """SCA-5987: one pinned rule in both sources, anchored on scraped workers so an
+    unobserved fleet reads unavailable (the HPA then holds), never zero."""
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
     name = SCHEDULED_FLOOR_RULE['name']['as']
     for rules in (supplied['external'], _values_config()['externalRules']):
         assert [rule for rule in rules if rule['name']['as'] == name] == [SCHEDULED_FLOOR_RULE]
     query = SCHEDULED_FLOOR_RULE['metricsQuery']
-    assert query.startswith('max by (namespace, worker_release) (') and 'vector(' not in query
+    assert query.startswith('(\n  max by (namespace) (0 * up{') and 'vector(' not in query
     assert (SCHEDULED_FLOOR_OFF_PEAK, SCHEDULED_FLOOR_PEAK) == (6, 10)
 
 
@@ -889,7 +1025,7 @@ def test_scheduled_floor_promql_follows_the_weekday_window(tmp_path):
             'interval': '5m',
             'input_series': [{'series': anchor, 'values': '1+0x2400'}],
             'promql_expr_test': [
-                {'expr': expr, 'eval_time': at, 'exp_samples': [{'labels': '{' + scope + '}', 'value': floor}]}
+                {'expr': expr, 'eval_time': at, 'exp_samples': [{'labels': '{namespace="prod"}', 'value': floor}]}
                 for at, floor in expected.items()
             ],
         },
@@ -907,7 +1043,7 @@ def test_scheduled_floor_promql_follows_the_weekday_window(tmp_path):
                 {'series': 'omi:batch_gpu_auto_floor_replicas', 'values': '_x480 ' + '13 _ _ _ _ ' * 24 + '13'},
             ],
             'promql_expr_test': [
-                {'expr': expr, 'eval_time': at, 'exp_samples': [{'labels': '{' + scope + '}', 'value': floor}]}
+                {'expr': expr, 'eval_time': at, 'exp_samples': [{'labels': '{namespace="prod"}', 'value': floor}]}
                 for at, floor in {'9h4m59s': 13, '10h14m': 13, '10h16m': SCHEDULED_FLOOR_PEAK}.items()
             ],
         },
@@ -933,12 +1069,12 @@ def test_scheduled_floor_upgrade_rejects_drift_and_rollback_keeps_consumed_rule(
     assert any('live HPAs consume' in error for error in rollback_errors(target, live, deployment, apiservices, hpas))
 
 
-def test_auto_floor_upgrade_accepts_both_live_forms_and_rolls_back_to_the_static_rule():
-    """The live rule is #29349's static form until the upgrade; both pass the gate, and the
+def test_auto_floor_upgrade_accepts_every_live_form_and_rolls_back_to_the_static_rule():
+    """Every form that has been live passes the gate, and the
     prior revision stays a valid rollback while the HPA reads the metric."""
     name = SCHEDULED_FLOOR_RULE['name']['as']
     assert SCHEDULED_FLOOR_RULE != SCHEDULED_FLOOR_RULE_STATIC
-    for live_rule in (SCHEDULED_FLOOR_RULE_STATIC, SCHEDULED_FLOOR_RULE):
+    for live_rule in (SCHEDULED_FLOOR_RULE_STATIC, SCHEDULED_FLOOR_RULE_CENSUS, SCHEDULED_FLOOR_RULE):
         live = _live_config()
         live['externalRules'].append(copy.deepcopy(live_rule))
         assert normalized_config(_values_config()) == expected_config(live)

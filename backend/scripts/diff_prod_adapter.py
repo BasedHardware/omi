@@ -4,6 +4,7 @@ import argparse
 import copy
 import difflib
 import json
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -132,12 +133,43 @@ CLAIMABLE_RULE: dict[str, Any] = {
 # SCA-5987: the same rule over FRESH and RECENT only, a pinned addition. DEEP is
 # idle-only work the pump already keeps out of the chain metric; the batch HPA
 # reads this rule only when the chart sets autoscaling.claimableExcludesDeep.
-FOREGROUND_CLAIMABLE_RULE: dict[str, Any] = {
+FOREGROUND_CLAIMABLE_RULE_PYTHON: dict[str, Any] = {
     **CLAIMABLE_RULE,
     'name': {**CLAIMABLE_RULE['name'], 'as': 'omi_batch_pipeline_foreground_claimable_ready_units'},
     'metricsQuery': CLAIMABLE_RULE['metricsQuery']
     .replace('priority=~"fresh|recent|deep",<<', 'priority=~"fresh|recent",<<')
     .replace(') == 3', ') == 2'),
+}
+# Python plus Go Batch (SCA-4373). `up` is the series query because worker pods export it
+# whether or not the Python scheduler runs. Go's count carries no worker_release, so an HPA
+# that still selects on that label reads the Python backlog alone, as before.
+# Go counts beside a current Python sample, or alone once the scheduler is off: a worker
+# scrape is up and no pod exports the scheduler's heartbeat. While the scheduler runs, a
+# lost Python sample keeps the metric unavailable, so the HPA holds and never scales on half
+# the work. The Python sampler publishes every priority or none, so its clock stands for both.
+WORKER_UP = 'up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}'
+FOREGROUND_CLAIMABLE_RULE: dict[str, Any] = {
+    **FOREGROUND_CLAIMABLE_RULE_PYTHON,
+    'seriesQuery': 'up{namespace!="",job="batch-pipeline-worker-metrics"}',
+    'name': {**FOREGROUND_CLAIMABLE_RULE_PYTHON['name'], 'matches': '^up$'},
+    'metricsQuery': 'sum by (namespace) (\n  (\n'
+    + textwrap.indent(FOREGROUND_CLAIMABLE_RULE_PYTHON['metricsQuery'], '    ')
+    + f"""
+  )
+  or
+  (
+    max by (namespace) (
+      omi_go_batch_route_foreground_runnable{{<<.LabelMatchers>>,route="gpu"}}
+      and (time() - timestamp(omi_go_batch_route_foreground_runnable{{<<.LabelMatchers>>,route="gpu"}}) < 120)
+    )
+    and on (namespace)
+    (
+      (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{{<<.LabelMatchers>>}} < 120)
+      or
+      ({WORKER_UP} == 1 unless on (namespace) omi_batch_pipeline_sampler_observed_at_seconds{{<<.LabelMatchers>>}})
+    )
+  )
+)""",
 }
 ADMISSIBLE_QUERY_60 = """sum by (namespace, worker_release) (
   max by (namespace, worker_release, priority) (
@@ -328,13 +360,30 @@ SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
 # demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
 # is absent or its last sample is 15 m old, the static schedule above answers. A range is
 # needed for the age check: an instant read drops the 5 m series between evaluations.
-SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+SCHEDULED_FLOOR_RULE_CENSUS: dict[str, Any] = {
     **SCHEDULED_FLOOR_RULE_STATIC,
     'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
   max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
   or
   {SCHEDULED_FLOOR_STATIC}
 )""",
+}
+# The floor is a schedule, so it must not need the Python scheduler's census. Any scraped
+# worker anchors it. The census series stays for an HPA that still selects on worker_release,
+# which `up` does not carry.
+SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_CENSUS,
+    'seriesQuery': FOREGROUND_CLAIMABLE_RULE['seriesQuery'],
+    'name': {**SCHEDULED_FLOOR_RULE_CENSUS['name'], 'matches': '^up$'},
+    'metricsQuery': SCHEDULED_FLOOR_RULE_CENSUS['metricsQuery'].replace(
+        SCHEDULED_FLOOR_ANCHOR,
+        f"""(
+  max by (namespace) (0 * {WORKER_UP})
+  or
+  max by (namespace) (0 * omi_batch_pipeline_claimable_refreshed_at_seconds{{<<.LabelMatchers>>}})
+)
+""",
+    ),
 }
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
 # 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
@@ -408,12 +457,14 @@ def expected_config(live):
     foreground = [r for r in expected['externalRules'] if r['name']['as'] == FOREGROUND_CLAIMABLE_RULE['name']['as']]
     if not foreground:
         expected['externalRules'].append(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
+    elif foreground == [FOREGROUND_CLAIMABLE_RULE_PYTHON]:
+        foreground[0].update(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
     elif foreground != [FOREGROUND_CLAIMABLE_RULE]:
         raise ValueError('Unexpected live foreground claimable rule: reconcile and review first')
     floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
     if not floor:
         expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
-    elif floor == [SCHEDULED_FLOOR_RULE_STATIC]:
+    elif floor in ([SCHEDULED_FLOOR_RULE_STATIC], [SCHEDULED_FLOOR_RULE_CENSUS]):
         floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
     elif floor != [SCHEDULED_FLOOR_RULE]:
         raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
