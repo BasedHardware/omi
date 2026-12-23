@@ -228,7 +228,6 @@ Future<void> _reportBootCrash(
   String kind,
   Object error,
   StackTrace? stack, {
-  FlutterErrorDetails? details,
   bool fatal = true,
   String errorOrigin = 'boot',
 }) async {
@@ -247,14 +246,11 @@ Future<void> _reportBootCrash(
     } catch (_) {
       // A breadcrumb transport failure must not suppress the crash report.
     }
-    if (details != null) {
-      await crashlytics.recordFlutterError(details);
-    } else {
-      try {
-        await crashlytics.setCustomKey('error_origin', errorOrigin);
-      } catch (_) {}
-      await crashlytics.recordError(error, stack, fatal: fatal);
-    }
+    try {
+      await crashlytics.setCustomKey('error_origin', errorOrigin);
+    } catch (_) {}
+    // FlutterErrorDetails can include widget diagnostics and user input.
+    await crashlytics.recordError(error.runtimeType.toString(), stack, fatal: fatal);
   } catch (_) {
     // Reporting must not recursively fail startup or the global error handler.
   }
@@ -292,11 +288,13 @@ Future _init() async {
           );
           return;
         }
-        unawaited(_reportBootCrash('flutter_error', details.exception, details.stack, details: details));
+        unawaited(
+            _reportBootCrash('flutter_error', details.exception, details.stack, fatal: false, errorOrigin: 'flutter'));
         try {
           AnalyticsManager().recordProductError(ProductErrorKind.flutterFramework);
-          Logger.instance.talker.handle(details.exception, details.stack);
-          DebugLogManager.logError(details.exception, details.stack, 'FlutterError');
+          final errorType = details.exception.runtimeType.toString();
+          Logger.instance.talker.handle(errorType, details.stack);
+          DebugLogManager.logError(errorType, details.stack, 'FlutterError');
         } catch (_) {}
       },
       platformError: (error, stack) {
@@ -582,7 +580,7 @@ void main() {
       } else {
         _startupErrorRouter.handleZoneError(error, stack);
         try {
-          debugPrint('Uncaught error: $error\n$stack');
+          debugPrint('Uncaught error: ${error.runtimeType}\n$stack');
           AnalyticsManager().recordProductError(ProductErrorKind.uncaughtDart);
         } catch (_) {}
       }

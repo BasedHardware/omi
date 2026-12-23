@@ -40,6 +40,32 @@ void main() {
     expect(original.uri, uri);
   });
 
+  test('unknown failures cannot quote user content in a report', () async {
+    for (final error in [StateError('private phrase'), 'private phrase', const FormatException('private phrase')]) {
+      final writes = <Object>[];
+      await recordNonFatalFailure(
+        error,
+        StackTrace.current,
+        setAttribute: (_, __) async {},
+        record: (error, stack, {required fatal}) async => writes.add(error),
+      );
+      expect(writes.single.toString(), isNot(contains('private phrase')));
+    }
+  });
+
+  test('only the capture operation and type survive a detached failure', () async {
+    final writes = <Object>[];
+    for (final message in ['capture_process_now: StateError', 'capture_process_now: StateError: private phrase']) {
+      await recordNonFatalFailure(
+        message,
+        StackTrace.current,
+        setAttribute: (_, __) async {},
+        record: (error, stack, {required fatal}) async => writes.add(error),
+      );
+    }
+    expect(writes, ['capture_process_now: StateError', 'String']);
+  });
+
   test('a generic exception containing the abort text remains reportable', () async {
     final writes = <Object>[];
     await recordNonFatalFailure(
@@ -56,20 +82,17 @@ void main() {
     final attributes = <String, String>{};
     final error = Exception('Failed to fetch memories: 503 httpError');
     final stack = StackTrace.current;
-    var records = 0;
+    final records = <Object>[];
     await recordNonFatalFailure(
       error,
       stack,
       attributes: {'response_status_code': '503', 'failure_reason': 'httpError'},
       setAttribute: (key, value) async => attributes[key] = value,
       record: (recordedError, recordedStack, {required fatal}) async {
-        records++;
-        expect(recordedError, same(error));
-        expect(recordedStack, same(stack));
-        expect(fatal, isFalse);
+        records.addAll([recordedError, recordedStack, fatal]);
       },
     );
-    expect(records, 1);
+    expect(records, [error.runtimeType.toString(), stack, false]);
     expect(attributes, {'response_status_code': '503', 'failure_reason': 'httpError'});
   });
 

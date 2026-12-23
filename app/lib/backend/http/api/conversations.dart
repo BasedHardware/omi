@@ -595,7 +595,7 @@ Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String event
       wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
     );
   }
-  debugPrint('linkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('linkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -619,7 +619,7 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
     debugPrint('autoLinkCalendarEvent: No overlapping calendar event found');
     return null;
   }
-  debugPrint('autoLinkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('autoLinkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -663,7 +663,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     }
     return events;
   }
-  debugPrint('listGoogleCalendarEvents error: ${response.statusCode} - ${response.body}');
+  debugPrint('listGoogleCalendarEvents error: ${response.statusCode}');
   return [];
 }
 
