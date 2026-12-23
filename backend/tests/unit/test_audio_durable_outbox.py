@@ -118,7 +118,13 @@ class Bucket:
             raise NotFound('pinned generation missing')
         return blob
 
-    def copy_blob(self, source, bucket, name, *, if_generation_match, retry):
+    def get_blob(self, name, **kwargs):
+        blob = self.blobs.get(name)
+        return blob if blob is not None and blob.data is not None else None
+
+    def copy_blob(self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None):
+        if if_source_generation_match not in (None, source.generation):
+            raise PreconditionFailed('source generation changed')
         copy = bucket.blob(name)
         copy.metadata = dict(source.stored_metadata)
         copy.upload_from_string(source.data, if_generation_match=if_generation_match)

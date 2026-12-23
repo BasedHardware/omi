@@ -851,7 +851,7 @@ def _copy_audio_chunks_for_merge(
             target = buckets[name]
             source_blob = target.blob(chunk["path"])
             if not skip_existing:
-                _copy_chunk_with_backoff(uid, target, source_blob, new_path)
+                _copy_chunk_with_backoff(uid, target, source_blob, new_path, source_generation=chunk.get('generation'))
             else:
                 identity = _copied_source_identity(chunk)
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
@@ -905,18 +905,27 @@ def _copy_chunk_with_backoff(
     new_path: str,
     *,
     if_generation_match: Optional[int] = None,
+    source_generation: Optional[int] = None,
     bridge: bool = False,
 ) -> None:
-    """Copy one object, retrying only GCS 429 with bounded equal-jitter backoff."""
+    """Copy one object, retrying only GCS 429 with bounded equal-jitter backoff.
+
+    ``source_generation`` is the version the listing saw. A merge deletes the sources on the strength
+    of that version, so a source replaced since then fails the copy instead of being copied.
+    """
+    preconditions: Dict[str, Any] = {}
+    if if_generation_match is not None:
+        preconditions['if_generation_match'] = if_generation_match
+    if source_generation is not None:
+        preconditions['if_source_generation_match'] = int(source_generation)
+    if preconditions:
+        # retry=None: the library's conditional policy would otherwise
+        # retry 429 for up to two minutes, unbounded and uncounted.
+        preconditions['retry'] = None
     for attempt in range(1, _COPY_RATE_LIMIT_ATTEMPTS + 1):
         try:
             with owner_storage_write_gate(uid, bucket):
-                if if_generation_match is None:
-                    bucket.copy_blob(source_blob, bucket, new_path)
-                else:
-                    # retry=None: the library's conditional policy would otherwise
-                    # retry 429 for up to two minutes, unbounded and uncounted.
-                    bucket.copy_blob(source_blob, bucket, new_path, if_generation_match=if_generation_match, retry=None)
+                bucket.copy_blob(source_blob, bucket, new_path, **preconditions)
         except google_exceptions.TooManyRequests:
             if bridge:
                 OMI_SYNC_BRIDGE_AUDIO_COPY_TOTAL.labels(outcome='rate_limited').inc()
@@ -936,7 +945,7 @@ def _copied_source_identity(chunk: Dict) -> Dict:
     The copy reads the listed object in the bucket it was listed from, so the
     listing's own checksum describes exactly the copied bytes.
     """
-    return {'crc32c': chunk.get('crc32c'), 'size': chunk.get('size')}
+    return {'crc32c': chunk.get('crc32c'), 'size': chunk.get('size'), 'generation': chunk.get('generation')}
 
 
 def _same_object(blob: Any, identity: Dict) -> bool:
@@ -956,7 +965,15 @@ def _copy_bridge_chunk(uid: str, bucket: Any, source_blob: Any, new_path: str, i
         # A GCS listing always carries a generation; None (test doubles only) keeps
         # the pre-idempotency unconditional copy.
         generation = getattr(current, 'generation', None) if current is not None else 0
-        _copy_chunk_with_backoff(uid, bucket, source_blob, new_path, if_generation_match=generation, bridge=True)
+        _copy_chunk_with_backoff(
+            uid,
+            bucket,
+            source_blob,
+            new_path,
+            if_generation_match=generation,
+            source_generation=identity.get('generation'),
+            bridge=True,
+        )
     except google_exceptions.PreconditionFailed:
         winner = bucket.get_blob(new_path, retry=None)
         # Archive packs list no checksum; their capture-named object of the same size

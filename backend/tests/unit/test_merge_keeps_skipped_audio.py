@@ -364,6 +364,23 @@ def test_a_projection_read_that_times_out_is_retryable_and_not_missing_audio(wor
     chunk.download_as_bytes.assert_called_once()
 
 
+def test_a_projection_replaced_after_the_check_is_not_copied(world, caplog):
+    store_old_pusher_windows(world, [tone(1), tone(2)], [tone(1), tone(2)])
+    (chunk,) = world.list_blobs(f'chunks/{UID}/a/')
+    read = chunk.download_as_bytes
+
+    def replaced_after_read(**kwargs):
+        data = read(**kwargs)
+        chunk.data, chunk.generation = tone(1), chunk.generation + 1
+        return data
+
+    chunk.download_as_bytes = replaced_after_read
+    done, _ = run_merge(world, caplog)
+    assert done is False and 'exception_type=PreconditionFailed' in caplog.text
+    world.delete_source.assert_not_called()
+    world.release.assert_not_called()
+
+
 def test_a_failed_release_leaves_the_job_to_the_sweeper(world, caplog):
     damaged_manifest(world)
     world.release.side_effect = ConnectionError('unavailable')
