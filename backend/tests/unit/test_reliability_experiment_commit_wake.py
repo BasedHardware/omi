@@ -311,9 +311,11 @@ class WalkingService:
     def __init__(self, *walks):
         self.walks = list(walks)
         self.calls = []
+        self.claim_first = []
 
-    async def drain_settled_async(self, owner_id, *, origin, started):
+    async def drain_settled_async(self, owner_id, *, origin, started, claim_first=False):
         self.calls.append((owner_id, origin))
+        self.claim_first.append(claim_first)
         started()
         walk = self.walks.pop(0) if len(self.walks) > 1 else self.walks[0]
         if isinstance(walk, Exception):
@@ -473,7 +475,7 @@ def test_a_wake_after_the_last_try_started_still_gets_its_own_round(on, wake_cou
     calls = []
 
     class Service:
-        async def drain_settled_async(self, owner_id, *, origin, started):
+        async def drain_settled_async(self, owner_id, *, origin, started, claim_first=False):
             started()
             calls.append(owner_id)
             if len(calls) == 1:
@@ -489,7 +491,7 @@ def test_a_retrying_owner_holds_no_drain_slot_while_it_waits(on, wake_counts, mo
     order = []
 
     class Service:
-        async def drain_settled_async(self, owner_id, *, origin, started):
+        async def drain_settled_async(self, owner_id, *, origin, started, claim_first=False):
             started()
             order.append(owner_id)
             return BUSY if owner_id == 'owner-a' and order.count('owner-a') == 1 else WROTE
@@ -959,3 +961,133 @@ def test_the_new_series_pass_every_cloud_run_metrics_profile(profile):
         names += [f'omi_batch_pipeline_{histogram}_seconds_{suffix}' for suffix in ('bucket', 'count', 'sum')]
     for name in names:
         assert re.fullmatch(keep['regex'], name), name
+
+
+# --- SCA-10339: a retry checks the owner claim before the merge drain ---
+
+
+def test_only_a_retry_that_is_not_the_last_try_peeks_the_claim_first(on, wake_counts, monkeypatch):
+    service = WalkingService(BUSY)
+    run_wakes(monkeypatch, service, ['owner-a'])
+    tries = len(commit_wake.BUSY_RETRY_DELAYS) + 1
+    # A fresh wake drains first (no added latency); retries peek; the last try drains as before.
+    assert service.claim_first == [False] + [True] * (tries - 2) + [False]
+
+
+class Peeking(Projecting):
+    """A projector with a namespace, so the serving walk can peek the owner claim."""
+
+    def __init__(self, walk):
+        super().__init__(walk)
+
+        class Inner:
+            namespace = 'batch_test'
+
+        class Wrapper:
+            store = Inner()
+
+        self.store = Wrapper()
+
+
+@pytest.fixture
+def claim(monkeypatch):
+    """The advisory owner claim: ``held`` is what a peek answers, ``peeks`` what it was asked."""
+    from utils.batch_pipeline import serving as serving_module
+
+    state = type('Claim', (), {'held': False, 'peeks': [], 'on_peek': None})()
+
+    def peek(namespace, key):
+        state.peeks.append((namespace, key))
+        if state.on_peek:
+            state.on_peek()
+        return state.held
+
+    monkeypatch.setattr(serving_module, 'projection_claim_held', peek)
+    monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', 'true')
+    monkeypatch.delenv('BATCH_PIPELINE_OWNER_CHAIN_PROJECTION_ENABLED', raising=False)
+    return state
+
+
+def retry_walk(service, **options):
+    return asyncio.run(service.drain_settled_async('owner-a', origin='wake', claim_first=True, **options))
+
+
+def test_a_busy_owner_retry_returns_claim_busy_without_draining_or_walking(claim):
+    claim.held = True
+    projector = Peeking(WROTE)
+    service, order = serving_with(projector)
+    walk = retry_walk(service, started=lambda: order.append('started'))
+    assert walk.stop == 'claim_busy' and commit_wake._settle(walk) is True, 'still retried, then left to the sweep'
+    assert order == ['started'], 'no merge drain'
+    assert projector.walks == [] and claim.peeks == [('batch_test', service_owner_key())]
+
+
+def service_owner_key():
+    from utils.batch_pipeline.scheduler import owner_key
+
+    return owner_key('owner-a')
+
+
+def test_a_claim_released_during_the_check_is_drained_and_walked(claim):
+    # The peek answers after the holder finished: free, so the retry does all it did before.
+    claim.held = False
+    projector = Peeking(WROTE)
+    service, order = serving_with(projector)
+    walk = retry_walk(service)
+    assert order == ['commit'] and projector.walks == [('owner-a', 'wake')] and walk.advanced == ['segment-1']
+
+
+def test_a_wake_arriving_as_the_holder_finishes_still_writes_the_row(claim):
+    # Held at the peek of try one, released before try two: the second retry commits and walks.
+    answers = iter([True, False])
+    claim.on_peek = lambda: setattr(claim, 'held', next(answers))
+    projector = Peeking(WROTE)
+    service, order = serving_with(projector)
+    assert retry_walk(service).stop == 'claim_busy' and order == []
+    assert retry_walk(service).advanced == ['segment-1'] and order == ['commit']
+    assert projector.walks == [('owner-a', 'wake')]
+
+
+def test_a_claim_taken_after_the_peek_is_refused_by_the_walk_as_before(claim):
+    # Free at the peek, taken by a concurrent wake before the walk's own acquire: the drain ran (as it
+    # always did) and the walk's busy stop keeps the wake retrying.
+    projector = Peeking(BUSY)
+    service, order = serving_with(projector)
+    walk = retry_walk(service)
+    assert order == ['commit'] and walk.stop == 'claim_busy' and commit_wake._settle(walk) is True
+
+
+def test_a_first_try_never_peeks(claim):
+    claim.held = True
+    projector = Peeking(WROTE)
+    service, order = serving_with(projector)
+    walk = asyncio.run(service.drain_settled_async('owner-a', origin='wake'))
+    assert claim.peeks == [] and order == ['commit'] and walk.advanced == ['segment-1']
+
+
+def test_the_peek_is_skipped_when_the_claim_is_not_taken_by_the_walk(claim, monkeypatch):
+    # Owner drain off: the claim is per row, there is no owner claim to peek; and no projector: no claim.
+    claim.held = True
+    monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', 'false')
+    service, order = serving_with(Peeking(EMPTY))
+    retry_walk(service)
+    assert claim.peeks == [] and order == ['commit']
+
+
+def test_two_concurrent_wakes_for_one_owner_each_peek_and_only_the_unheld_one_drains(claim):
+    # One holds the claim (it is mid-walk); the other peeks it held and leaves without a drain. Order
+    # per owner is untouched: nothing here commits out of the owner's order, only fewer drains run.
+    service, order = serving_with(Peeking(WROTE))
+    claim.held = True
+    held = retry_walk(service)
+    claim.held = False
+    free = retry_walk(service)
+    assert [held.stop, free.stop] == ['claim_busy', 'end']
+    assert order == ['commit'], 'one drain for two wakes'
+
+
+def test_nothing_to_merge_on_a_free_claim_still_walks(claim):
+    projector = Peeking(EMPTY)
+    service, order = serving_with(projector, committed=0)
+    walk = retry_walk(service)
+    assert walk.stop == 'end' and order == ['commit'] and projector.walks == [('owner-a', 'wake')]
