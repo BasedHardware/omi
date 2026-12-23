@@ -45,7 +45,15 @@ void main() {
       expect(AccessoryCatalog.entryKeys, hasLength(AccessoryCatalog.entries.length));
       expect(
         AccessoryCatalog.entryKeys,
-        containsAll(['omi_service', 'limitless_service', 'limitless_name', 'plaud_service', 'plaud_company']),
+        containsAll([
+          'omi_service',
+          'limitless_service',
+          'limitless_name',
+          'plaud_service',
+          'plaud_company',
+          'bee_service',
+          'bee_service_short',
+        ]),
       );
     });
 
@@ -53,6 +61,8 @@ void main() {
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: '19B10000-E8F2-537E-4F6C-D104768A1214'), DeviceType.omi);
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: limitlessServiceUuid.toUpperCase()), DeviceType.limitless);
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: beeServiceUuid), DeviceType.bee);
+      // A factory-reset Bee advertises its 16-bit short service; it maps to the Bee too.
+      expect(AccessoryCatalog.deviceTypeFor(serviceUuid: beeAdvertisedServiceUuid), DeviceType.bee);
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: fieldyServiceUuid), DeviceType.fieldy);
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: friendPendantServiceUuid), DeviceType.friendPendant);
       // CoreBluetooth reports Bluetooth-base UUIDs in their 16-bit form.
