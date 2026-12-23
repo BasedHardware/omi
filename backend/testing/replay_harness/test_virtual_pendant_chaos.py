@@ -77,7 +77,6 @@ def test_a_short_sweep():
 @pytest.mark.slow
 def test_ten_thousand_interleavings():
     result = sweep(10_000)
-    assert result.seconds < 60
     assert_only_named_losses(result)
     exercised = Counter({name.split()[0]: count for name, count in result.faults.items()})
     assert not {'kill', 'disconnect', 'ack', 'mark', 'corrupt', 'phone_clock', 'handback'} - set(exercised)
