@@ -34,6 +34,8 @@ from utils.pusher_protocol import AudioBackpressure
 
 logger = logging.getLogger(__name__)
 
+MAX_COMMITS = 4  # Storage writes one session may run at once, first attempts and retries together.
+
 
 def _receipt_frame(row):
     source = row.get('source')
@@ -50,6 +52,7 @@ class LiveAudioArchive:
         self.packs: dict[int, CapturePack] = {}
         self.failed = False
         self.inflight: set[asyncio.Task] = set()
+        self._attempts: dict[int, asyncio.Task] = {}  # The held packs among them, by pack.
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
         # Keep refused packs and retry them, instead of ending the session (SCA-10543).
@@ -171,6 +174,7 @@ class LiveAudioArchive:
             self.shared_receipts = await self._negotiate_shared_receipts()
         if self.durable and not self.hold and (self.failed or any(key not in self.running for key in self.uncommitted)):
             await self._retry_pending()
+        unsettled = bool(self.uncommitted)
         pack = self.packs.get(channel)
         if pack is not None and (
             pack.boundary(conversation_id, timestamp, len(raw))
@@ -240,22 +244,23 @@ class LiveAudioArchive:
             and pack.end - pack.start >= seconds - 0.0001
         ):
             await self.flush(channel)
-        # A write that hangs raises nothing, so packs behind it count as well as refused ones.
-        # Without either, this session holds no more than its four running commits.
-        if self.hold and (self.failed or any(key not in self.running for key in self.uncommitted)):
-            self._check_hold()
+        # A write that hangs raises nothing, so running commits count like refused and queued ones.
+        if self.hold and self.uncommitted:
+            self._check_hold(unsettled)
 
-    def _check_hold(self) -> None:
+    def _check_hold(self, unsettled: bool) -> None:
         """Stop intake when waiting cannot help or memory is full.
 
         Every frame accepted so far, including the current one, is already in a pack.
         The receive loop closes the socket and `leave` keeps retrying those packs, while
         the client keeps the frames it has not sent and every frame without a receipt.
         """
-        self._ensure_settler()
+        if self.failed or any(key not in self.running for key in self.uncommitted):
+            self._ensure_settler()
         if self._refusal is not None:
             raise self._refusal
-        if hold.over_limit(sum(self._charged.values())):
+        # The backlog of other sessions does not refuse one whose earlier packs are all stored.
+        if sum(self._charged.values()) > hold.SESSION_HELD_BYTES or (unsettled and hold.process_full()):
             hold.HOLD_EVENTS.labels('limit').inc()
             raise AudioBackpressure('raw_held')
 
@@ -297,7 +302,7 @@ class LiveAudioArchive:
         if self.hold:
             self._queue(channel)
             return
-        if len(self.inflight) >= 4:
+        if len(self.inflight) >= MAX_COMMITS:
             if not self.durable:
                 self.packs.pop(channel, None)
                 self._disable('capacity_exhausted')
@@ -320,28 +325,37 @@ class LiveAudioArchive:
             return
         key = id(pack)
         self.uncommitted[key] = (pack, channel)
-        if self.failed or len(self.inflight) >= 4:
+        # Count the encoded copy before it exists, so no check can miss it.
+        self._charge(key, self._size(pack) + len(pack.data))
+        if self.failed or len(self.inflight) >= MAX_COMMITS:
             if not self.failed:
                 BACKPRESSURE.labels(stage='raw_capacity').inc()
             self._ensure_settler()
             return
+        self._launch(pack, channel)
+
+    def _launch(self, pack: CapturePack, channel: int) -> asyncio.Task:
         # Not host.spawn: the session's own drain must not cancel a commit.
+        key = id(pack)
         self.running.add(key)
         task = start_background_task(self._attempt(pack, channel), name='raw_capture_commit')
         self.inflight.add(task)
+        self._attempts[key] = task
 
         def finished(task):
             self.inflight.discard(task)
-            if task.cancelled():
+            if self._attempts.get(key) is task:
+                del self._attempts[key]
                 self.running.discard(key)
+            if task.cancelled():
                 self.failed = True
 
         task.add_done_callback(finished)
+        return task
 
     async def _attempt(self, pack: CapturePack, channel: int) -> str | None:
         """Try one pack through every storage fence. None means it is settled, not that it was stored."""
         key = id(pack)
-        self.running.add(key)
         kind = None
         try:
             await self._write(pack, channel)
@@ -365,8 +379,7 @@ class LiveAudioArchive:
                 self.failed = True
                 if kind == 'other':
                     self._refusal = error
-        finally:
-            self.running.discard(key)
+        self.running.discard(key)
         if kind is not None:
             self._ensure_settler()
             return kind
@@ -401,35 +414,64 @@ class LiveAudioArchive:
         delay = hold.RETRY_FIRST_SECONDS
         try:
             while self.uncommitted:
-                waiting = [item for key, item in self.uncommitted.items() if key not in self.running]
-                if not waiting:
-                    await asyncio.wait(tuple(self.inflight))
+                left = float('inf') if self._ends_at is None else self._ends_at - time.monotonic()
+                if left <= 0:
+                    self._expire(set(self.uncommitted))  # Also ends the wait on a write that still runs.
+                    break
+                if len(self.inflight) >= MAX_COMMITS or all(key in self.running for key in self.uncommitted):
+                    # Look again now and then: the session can end during this wait.
+                    timeout = min(left, hold.RETRY_MAX_SECONDS)
+                    if self.inflight:
+                        await asyncio.wait(tuple(self.inflight), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+                    else:
+                        await asyncio.sleep(0)
                     continue
                 if self.failed:
-                    left = float('inf') if self._ends_at is None else self._ends_at - time.monotonic()
-                    if left <= 0:
-                        self._expire({key for key in self.uncommitted if key not in self.running})
-                        continue
                     if await wait_for_event(self._retry_now, min(delay * random.uniform(0.8, 1.2), left)):
                         self._retry_now.clear()
                     delay = min(delay * 2, hold.RETRY_MAX_SECONDS)
-                    waiting = [item for key, item in self.uncommitted.items() if key not in self.running]
-                refused = False
-                for pack, channel in waiting:
-                    kind = await self._attempt(pack, channel)
-                    refused = refused or kind is not None
-                    if kind in ('gate', 'storage'):
-                        break  # Both are account-wide or worse; the next pack would fail too.
-                if self.failed and not refused:
-                    self.failed, self._refusal, delay = False, None, hold.RETRY_FIRST_SECONDS
-                    hold.HOLD_EVENTS.labels('recovered').inc()
-                    logger.info('event=live_audio_hold outcome=recovered')
+                if await self._retry_waiting() and self.failed:
+                    delay = hold.RETRY_FIRST_SECONDS
+                    self._recover()
+            if self.failed and not self._lost:
+                self._recover()  # A write that outlasted its round settled the last pack.
         finally:
             if self._ends_at is not None and not self.uncommitted:
                 self._report()
 
+    def _recover(self) -> None:
+        self.failed, self._refusal = False, None
+        hold.HOLD_EVENTS.labels('recovered').inc()
+        logger.info('event=live_audio_hold outcome=recovered')
+
+    async def _retry_waiting(self) -> bool:
+        """Retry the waiting packs one at a time. True when each was tried and none refused."""
+        refused = False
+        for key, (pack, channel) in list(self.uncommitted.items()):
+            if key not in self.uncommitted or key in self.running:
+                continue
+            if len(self.inflight) >= MAX_COMMITS:
+                return False
+            task = self._launch(pack, channel)
+            left = float('inf') if self._ends_at is None else self._ends_at - time.monotonic()
+            done, _ = await asyncio.wait({task}, timeout=max(0.0, min(left, hold.RETRY_MAX_SECONDS)))
+            # Every refusal but 'other' is account-wide or worse, so the next pack would fail too.
+            # A write that outlasts this wait keeps its place among the running commits.
+            if not done or task.cancelled() or task.result() in ('gate', 'storage'):
+                return False
+            refused = refused or task.result() is not None
+        return not refused
+
     def _expire(self, keys: set[int]) -> None:
-        """Give up on these packs. No receipt was sent for them, so none may be sent now."""
+        """Give up on these packs. No receipt was sent for them, so none may be sent now.
+
+        A storage thread cannot be stopped, but cancelling its attempt means that nothing
+        after the write runs: no receipt, no count and no metadata.
+        """
+        for key in keys:
+            if task := self._attempts.pop(key, None):
+                task.cancel()
+            self.running.discard(key)
         self._lost = True
         self.pending_acks.clear()
         query = getattr(self.host.request.websocket, 'query_params', {})
@@ -463,10 +505,14 @@ class LiveAudioArchive:
         """
         if not self.hold:
             return
-        if self._ends_at is None:
-            self._ends_at = time.monotonic() + hold.HOLD_SECONDS
         for channel in list(self.packs):
             self._queue(channel)
+        if self._ends_at is None:
+            # A full process keeps nothing beyond the short wait that teardown always had.
+            full = bool(self.uncommitted) and hold.process_full()
+            if full:
+                hold.HOLD_EVENTS.labels('limit').inc()
+            self._ends_at = time.monotonic() + (hold.SETTLE_WAIT_SECONDS if full else hold.HOLD_SECONDS)
         if not self.uncommitted:
             self._report()
         else:

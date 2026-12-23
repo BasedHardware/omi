@@ -437,7 +437,7 @@ async def test_outage_waits_but_a_permanent_refusal_ends_the_socket_without_losi
 @pytest.mark.asyncio
 @pytest.mark.parametrize('limit, accepted', [('SESSION_HELD_BYTES', 61), ('PROCESS_HELD_BYTES', 61)])
 async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, quick, limit, accepted):
-    quick(**{limit: 61 * 2 * RATE})
+    quick(**{limit: 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES) + 2 * RATE})
     account = Account()
     archive = LiveAudioArchive(host())
     gate_up(world, 'owner')
@@ -459,7 +459,7 @@ async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, qui
 @pytest.mark.parametrize('limit', ['SESSION_HELD_BYTES', 'PROCESS_HELD_BYTES'])
 async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(world, quick, monkeypatch, limit):
     pack = 60 * (2 * RATE + hold.FRAME_OVERHEAD_BYTES)
-    quick(**{limit: hold._held_bytes + 6 * pack})
+    quick(**{limit: hold._held_bytes + 12 * pack})  # Raw and encoded: six packs.
     release, commit = threading.Event(), live_audio_archive.commit_capture
 
     def hung(*args, **kwargs):
@@ -481,6 +481,125 @@ async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(worl
         await settled(archive)
     assert stored(world) == [float(index) for index in range(accepted)]
     assert account.delta() == {'received': accepted, 'committed': accepted}
+
+
+@pytest.fixture
+def stalled(monkeypatch):
+    """Storage writes that hang until the test sets ``release``. ``peak`` is the most at once."""
+    state = SimpleNamespace(release=threading.Event(), entered=0, running=0, peak=0)
+    commit, lock = live_audio_archive.commit_capture, threading.Lock()
+
+    def hung(*args, **kwargs):
+        with lock:
+            state.entered += 1
+            state.running += 1
+            state.peak = max(state.peak, state.running)
+        try:
+            state.release.wait(30)
+            return commit(*args, **kwargs)
+        finally:
+            with lock:
+                state.running -= 1
+
+    monkeypatch.setattr(live_audio_archive, 'commit_capture', hung)
+    yield state
+    state.release.set()
+
+
+async def until(condition, seconds=5):
+    async with asyncio.timeout(seconds):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit', ['SESSION_HELD_BYTES', 'PROCESS_HELD_BYTES'])
+async def test_running_writes_and_their_encoded_copies_count_toward_both_limits(world, quick, stalled, limit):
+    """Four hung writes used to hold half as much again as the limit, with no check at all."""
+    pack = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)  # Raw and encoded.
+    room = 9 * pack // 4
+    before = hold._held_bytes
+    quick(**{limit: room + (before if limit == 'PROCESS_HELD_BYTES' else 0)})
+    account, archive, accepted = Account(), LiveAudioArchive(host()), 0
+    with pytest.raises(AudioBackpressure):
+        for index in range(10 * 60):
+            accepted += 1
+            await speak(archive, index, 1)
+            if accepted % 60 == 0:
+                await until(lambda: stalled.entered == accepted // 60)  # Encoded and handed to storage.
+    assert accepted < 3 * 60 and len(archive.running) == 2
+    assert hold._held_bytes - before <= room + 2 * RATE + hold.FRAME_OVERHEAD_BYTES
+    stalled.release.set()
+    await archive.leave()
+    if archive.uncommitted:
+        await settled(archive)
+    assert stored(world) == [float(index) for index in range(accepted)]
+    assert account.delta() == {'received': accepted, 'committed': accepted}
+    assert hold._held_bytes == before
+
+
+@pytest.mark.asyncio
+async def test_sockets_that_close_while_the_process_is_full_are_not_held(world, quick, stalled):
+    second_held = 2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES
+    before = hold._held_bytes
+    limit = before + 5 * second_held // 2
+    quick(PROCESS_HELD_BYTES=limit, SETTLE_WAIT_SECONDS=0.1)
+    account, archives = Account(), [LiveAudioArchive(host()) for _ in range(6)]
+    for index, archive in enumerate(archives):
+        await speak(archive, index, 1)
+        await archive.leave()
+    await until(lambda: sum(bool(archive.uncommitted) for archive in archives) == 2)
+    assert hold._held_bytes <= limit
+    assert account.delta() == {'received': 4, 'hold_expired_client_copy': 4}
+    stalled.release.set()
+    await asyncio.gather(*(settled(archive) for archive in archives))
+    assert [len(acknowledged(archive.host)) for archive in archives] == [1, 1, 0, 0, 0, 0]
+    assert account.delta() == {'received': 6, 'committed': 2, 'hold_expired_client_copy': 4}
+    assert hold._held_bytes == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('by', ['deadline', 'drain'])
+async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by):
+    """The write returns after the session gave up: no receipt, and the counts stay as reported."""
+    before = hold._held_bytes
+    quick(SETTLE_WAIT_SECONDS=0.05)
+    if by == 'deadline':
+        quick(HOLD_SECONDS=0.2)
+    else:
+        quick(DRAIN_FLOOR_SECONDS=0.05, drain_elapsed=lambda: hold.DRAIN_SECONDS_AFTER_SIGTERM)
+    account, h = Account(), host()
+    archive = LiveAudioArchive(h)
+    await speak(archive, 0, 10)
+    await archive.leave()
+    await until(lambda: stalled.running == 1)
+    if by == 'drain':
+        await hold.drain_held_audio()
+    await asyncio.wait({archive._settler}, timeout=2)
+    reported = {'received': 10, 'hold_expired_client_copy': 10}
+    assert account.delta() == reported
+    assert not archive.uncommitted and not archive.running and hold._held_bytes == before
+    stalled.release.set()
+    await until(lambda: stalled.running == 0)
+    await asyncio.sleep(0.05)
+    assert h.events == [] and archive.audio.committed == 0
+    assert account.delta() == reported and hold._held_bytes == before
+
+
+@pytest.mark.asyncio
+async def test_retries_never_run_a_fifth_write(world, quick, stalled):
+    archive = LiveAudioArchive(host())
+    for index in range(6 * 60):
+        await speak(archive, index, 1)
+    archive.hand_over()
+    await until(lambda: stalled.running == 4)
+    archive.failed = True  # A refusal of any pack starts the retry rounds.
+    archive._retry_now.set()
+    await asyncio.sleep(0.2)
+    assert stalled.peak == 4 and len(archive.uncommitted) == 6
+    stalled.release.set()
+    await settled(archive)
+    assert stalled.peak == 4 and stored(world) == [float(index) for index in range(360)]
 
 
 @pytest.mark.asyncio

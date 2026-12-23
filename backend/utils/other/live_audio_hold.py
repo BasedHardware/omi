@@ -36,8 +36,9 @@ logger = logging.getLogger(__name__)
 # Most gates are released within seconds; the cap keeps a long one cheap to watch.
 RETRY_FIRST_SECONDS = 0.5
 RETRY_MAX_SECONDS = 5.0
-# How long a finished session's audio keeps retrying. A connected session has no time
-# limit, only the byte limits below. Process shutdown cuts this short (drain_held_audio).
+# How long a finished session's audio keeps retrying, including a write that never returns.
+# A connected session has no time limit, only the byte limits below. Process shutdown cuts
+# this short (drain_held_audio), and so does a full process (SETTLE_WAIT_SECONDS instead).
 HOLD_SECONDS = 300.0
 # How long a caller that needs proof of storage waits before it is told "still pending".
 SETTLE_WAIT_SECONDS = 15.0
@@ -169,8 +170,8 @@ def charge(size: int) -> None:
     HELD_BYTES.set(_held_bytes)
 
 
-def over_limit(session_bytes: int) -> bool:
-    return session_bytes > SESSION_HELD_BYTES or _held_bytes > PROCESS_HELD_BYTES
+def process_full() -> bool:
+    return _held_bytes > PROCESS_HELD_BYTES
 
 
 def track(task: asyncio.Task[None], *, on_timeout: Callable[[], None]) -> None:
