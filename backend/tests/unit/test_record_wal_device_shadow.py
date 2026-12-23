@@ -201,6 +201,8 @@ def test_a_stuck_comparison_cannot_hold_the_refusal_or_free_its_slot(phone, monk
 
     monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.5)
     monkeypatch.setattr(record_wal_packet_diff, 'verdict', stuck)
+    # Its own slot: the abandoned task may outlive this test's event loop.
+    monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
     started = time.monotonic()
     try:
         response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
@@ -220,17 +222,16 @@ def test_time_queued_for_a_worker_counts_against_the_limit(phone, monkeypatch):
 
     async def queued(executor, *args, **kwargs):
         if executor is shadow.sync_executor:
-            await shadow.asyncio.sleep(3)
+            await shadow.asyncio.sleep(1)
         return await run(executor, *args, **kwargs)
 
     monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.2)
     monkeypatch.setattr(record_wal_packet_diff, 'verdict', lambda *a, **kw: pytest.fail('compared after the limit'))
     monkeypatch.setattr(shadow, 'run_blocking', queued)
-    # Its own slot: the abandoned task may outlive this test's event loop.
     monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
     started = time.monotonic()
     response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
-    assert time.monotonic() - started < 2.5
+    assert time.monotonic() - started < 0.9
     refused_unchanged(phone, response, before)
     assert results == {('timed_out', '-'): 1} and not seconds
 
