@@ -13,9 +13,8 @@ cd "$ROOT"
 # shellcheck source=_resolve_python.sh
 source "$(dirname "$0")/_resolve_python.sh"
 
-# The pinned toolchain is declared in app/.fvmrc (read by fvm); keep in sync
-# with codemagic.yaml and the CI flutter-version values.
-FLUTTER_PIN="$(sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/app/.fvmrc" | head -1)"
+source "$ROOT/app/scripts/use_flutter.sh"
+use_app_flutter "$ROOT/app"
 CHEAP_PACKAGES="$ROOT/scripts/dev-harness/cheap-gate-python-packages.txt"
 HERMETIC_CHECK="$ROOT/app/scripts/check_hermetic_test_env.sh"
 
@@ -32,19 +31,7 @@ if [[ -z "$FLUTTER_PIN" ]]; then
   exit 1
 fi
 
-# Prefer the fvm-resolved SDK so a bare `flutter` is not required on PATH:
-# `fvm use` links app/.fvm/flutter_sdk, and the default fvm cache holds the
-# pinned release. PATH flutter remains the fallback.
-FLUTTER=""
-for candidate in "$ROOT/app/.fvm/flutter_sdk/bin/flutter" "$HOME/fvm/versions/$FLUTTER_PIN/bin/flutter"; do
-  if [[ -x "$candidate" ]]; then
-    FLUTTER="$candidate"
-    break
-  fi
-done
-if [[ -z "$FLUTTER" ]]; then
-  FLUTTER="$(command -v flutter 2>/dev/null || true)"
-fi
+FLUTTER="$(command -v flutter 2>/dev/null || true)"
 if [[ -z "$FLUTTER" ]]; then
   echo "FAIL: no Flutter SDK found. Install Flutter $FLUTTER_PIN (app/.fvmrc pin, not latest) with 'fvm install $FLUTTER_PIN && (cd app && fvm use)'." >&2
   exit 1

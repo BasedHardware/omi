@@ -25,12 +25,9 @@
 
 set -euo pipefail
 
-# Prefer the pinned SDK resolved by fvm (.fvmrc → .fvm/flutter_sdk) so setup
-# does not need a bare `flutter` on PATH; PATH flutter remains the fallback.
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -d "$APP_DIR/.fvm/flutter_sdk/bin" ]; then
-  export PATH="$APP_DIR/.fvm/flutter_sdk/bin:$PATH"
-fi
+source "$APP_DIR/scripts/use_flutter.sh"
+use_app_flutter "$APP_DIR"
 
 echo "👋 Yo folks! Welcome to the OMI Mobile Project - We're hiring! Join us on Discord: http://discord.omi.me"
 echo "Prerequisites (stable versions, use these or higher):"

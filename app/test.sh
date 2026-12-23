@@ -11,11 +11,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
-# Prefer the pinned SDK resolved by fvm (.fvmrc → .fvm/flutter_sdk) so tests
-# do not need a bare `flutter` on PATH; PATH flutter remains the fallback.
-if [ -d "$ROOT_DIR/.fvm/flutter_sdk/bin" ]; then
-  export PATH="$ROOT_DIR/.fvm/flutter_sdk/bin:$PATH"
-fi
+source "$ROOT_DIR/scripts/use_flutter.sh"
+use_app_flutter "$ROOT_DIR"
 
 # INV-PERF-1 / #23400: never test a stale copy of production app wrappers.
 python3 tool/perf_shell.py --check
