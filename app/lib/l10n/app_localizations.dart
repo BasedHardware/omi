@@ -30662,6 +30662,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore didn’t finish'**
   String get playRestoreUnavailableTitle;
+
+  /// App bar title for the Omi Pro annual trial reminder screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage your trial'**
+  String get trialReminderManageTitle;
+
+  /// Loading status while the app checks live annual and monthly trial terms.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading your plan…'**
+  String get trialReminderLoading;
+
+  /// Error when the read-only trial preview cannot load or the trial is no longer eligible.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t load your current plan. Refresh to check whether the trial has changed.'**
+  String get trialReminderLoadFailure;
+
+  /// Headline on the annual trial reminder screen. dateTime is the trial end in the account timezone.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro trial ends {dateTime}.'**
+  String trialReminderHeadline(String dateTime);
+
+  /// Label for the annual subscription terms card on the trial reminder screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Annual'**
+  String get trialReminderAnnualLabel;
+
+  /// Annual first-charge terms and billing date. terms includes the first year and later renewal amount; date is the trial end in the account timezone.
+  ///
+  /// In en, this message translates to:
+  /// **'{terms} on {date}.'**
+  String trialReminderAnnualTerms(String terms, String date);
+
+  /// Monthly subscription amount and the date it starts if the reader switches before the trial ends.
+  ///
+  /// In en, this message translates to:
+  /// **'{terms}, starting {date}.'**
+  String trialReminderMonthlyTerms(String terms, String date);
+
+  /// Reassurance that no charge happens today and trial access remains until dateTime.
+  ///
+  /// In en, this message translates to:
+  /// **'No charge today. Your current Omi Pro trial access continues through {dateTime}.'**
+  String trialReminderNoChargeToday(String dateTime);
+
+  /// Failure after switch or cancellation. The annual renewal may still be scheduled on date.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t confirm the change. Check your plan status or try again; the annual charge may still be scheduled for {date}.'**
+  String trialReminderActionFailed(String date);
+
+  /// Success after changing from annual to monthly; the new plan starts after the trial and access remains until dateTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through {dateTime}.'**
+  String trialReminderSwitched(String dateTime);
+
+  /// Success after canceling an annual trial; access remains until dateTime and the annual charge will not occur.
+  ///
+  /// In en, this message translates to:
+  /// **'Your trial is canceled. You won’t be charged for the annual plan, and your Omi Pro access continues through {dateTime}.'**
+  String trialReminderCancelled(String dateTime);
+
+  /// Accepted title for the trial-ending reminder notification and its in-app preview.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro trial ends in 2 days'**
+  String get trialReminderNotificationTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

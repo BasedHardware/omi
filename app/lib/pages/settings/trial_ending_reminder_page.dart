@@ -3,9 +3,9 @@ import 'dart:async';
 // This page presents the live terms for an annual trial ending soon.
 // Every plan action is bound to the exact trial end returned by the preview.
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/ui/ui.dart';
 
 enum TrialReminderScreenState {
@@ -73,7 +73,7 @@ class _TrialEndingReminderPageState extends State<TrialEndingReminderPage> {
   TrialReminderScreenState _state = TrialReminderScreenState.loading;
   TrialEndingReminderPreview? _preview;
 
-  String get _fallbackDate => DateFormat('MMM d, y').format(
+  String _fallbackDate(BuildContext context) => OmiDateFormat.of(context).date(
         DateTime.fromMillisecondsSinceEpoch(
           widget.expectedTrialEnd * 1000,
         ).toLocal(),
@@ -142,12 +142,12 @@ class _TrialEndingReminderPageState extends State<TrialEndingReminderPage> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
           leading: const OmiBackButton(),
-          title: const Text('Manage your trial'),
+          title: Text(context.l10n.trialReminderManageTitle),
         ),
         body: TrialEndingReminderScreen(
           state: _state,
           preview: _preview,
-          failureDate: _preview?.trialEndLocalDate ?? _fallbackDate,
+          failureDate: _preview?.trialEndLocalDate ?? _fallbackDate(context),
           onRetry: _load,
           onSwitchToMonthly: _switchToMonthly,
           onCancel: _cancelTrial,
@@ -177,14 +177,15 @@ class TrialEndingReminderScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     if (state == TrialReminderScreenState.loading) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Loading your plan…'),
+            const OmiSpinner(),
+            const SizedBox(height: OmiSpacing.md),
+            Text(l10n.trialReminderLoading),
           ],
         ),
       );
@@ -203,13 +204,13 @@ class TrialEndingReminderScreen extends StatelessWidget {
               ),
               const SizedBox(height: OmiSpacing.md),
               Text(
-                'We couldn’t load your current plan. Refresh to check whether the trial has changed.',
+                l10n.trialReminderLoadFailure,
                 textAlign: TextAlign.center,
                 style: OmiType.body.copyWith(color: OmiColors.textSecondary),
               ),
               const SizedBox(height: OmiSpacing.lg),
               OmiButton.secondary(
-                label: 'Try Again',
+                label: l10n.tryAgain,
                 onPressed: onRetry,
                 size: OmiButtonSize.compact,
               ),
@@ -232,18 +233,18 @@ class TrialEndingReminderScreen extends StatelessWidget {
       ),
       children: [
         Text(
-          'Your Omi Pro trial ends ${facts.trialEndLocalDateTime}.',
+          l10n.trialReminderHeadline(facts.trialEndLocalDateTime),
           style: OmiType.headline.copyWith(color: OmiColors.textPrimary),
         ),
         const SizedBox(height: OmiSpacing.lg),
         _TermsCard(
-          title: 'Annual',
-          detail: '${facts.annualFirstChargeTerms} on ${facts.trialEndLocalDate}.',
+          title: l10n.trialReminderAnnualLabel,
+          detail: l10n.trialReminderAnnualTerms(facts.annualFirstChargeTerms, facts.trialEndLocalDate),
         ),
         const SizedBox(height: OmiSpacing.md),
         _TermsCard(
-          title: 'Monthly',
-          detail: '${facts.monthlyTerms}, starting ${facts.trialEndLocalDate}.',
+          title: l10n.billingMonthly,
+          detail: l10n.trialReminderMonthlyTerms(facts.monthlyTerms, facts.trialEndLocalDate),
         ),
         const SizedBox(height: OmiSpacing.md),
         Container(
@@ -253,7 +254,7 @@ class TrialEndingReminderScreen extends StatelessWidget {
             borderRadius: OmiRadius.lgAll,
           ),
           child: Text(
-            'No charge today. Your current Omi Pro trial access continues through ${facts.trialEndLocalDateTime}.',
+            l10n.trialReminderNoChargeToday(facts.trialEndLocalDateTime),
             style: OmiType.subhead.copyWith(
               color: OmiColors.textSecondary,
               height: 1.4,
@@ -265,8 +266,7 @@ class TrialEndingReminderScreen extends StatelessWidget {
           _StatusMessage(
             icon: Icons.error_outline_rounded,
             color: OmiColors.danger,
-            text:
-                'We couldn’t confirm the change. Check your plan status or try again; the annual charge may still be scheduled for $failureDate.',
+            text: l10n.trialReminderActionFailed(failureDate),
           ),
         ],
         if (finished) ...[
@@ -275,21 +275,21 @@ class TrialEndingReminderScreen extends StatelessWidget {
             icon: Icons.check_circle_outline_rounded,
             color: OmiColors.success,
             text: state == TrialReminderScreenState.switched
-                ? 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through ${facts.trialEndLocalDateTime}.'
-                : 'Your trial is canceled. You won’t be charged for the annual plan, and your Omi Pro access continues through ${facts.trialEndLocalDateTime}.',
+                ? l10n.trialReminderSwitched(facts.trialEndLocalDateTime)
+                : l10n.trialReminderCancelled(facts.trialEndLocalDateTime),
           ),
         ],
         if (!finished) ...[
           const SizedBox(height: OmiSpacing.lg),
           OmiButton(
-            label: 'Switch to Monthly',
+            label: l10n.monthlySwitchTitle,
             onPressed: busy ? null : onSwitchToMonthly,
             isLoading: state == TrialReminderScreenState.switching,
             expand: true,
           ),
           const SizedBox(height: OmiSpacing.sm),
           OmiButton.secondary(
-            label: 'Cancel',
+            label: l10n.cancel,
             onPressed: busy ? null : onCancel,
             isLoading: state == TrialReminderScreenState.cancelling,
             expand: true,
@@ -340,7 +340,7 @@ class TrialEndingNotificationCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    'Your Omi Pro trial ends in 2 days',
+                    context.l10n.trialReminderNotificationTitle,
                     style: OmiType.subhead.copyWith(
                       color: OmiColors.textPrimary,
                       fontWeight: FontWeight.w600,
