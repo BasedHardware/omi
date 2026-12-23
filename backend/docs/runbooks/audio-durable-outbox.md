@@ -196,6 +196,56 @@ audio archive. This preserves bounded client retention without inventing an
 archive obligation. With storage consent, an empty archive cannot certify
 coverage; its accepted-frame checkpoint must have committed original audio.
 
+### Audio that waits for storage
+
+A deletion takes an account-wide gate, and `external_write_fence` refuses every storage write for that owner until
+the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen treats that refusal, and a transient
+storage or database error, as "wait":
+
+- The refused pack stays in memory, frames keep arriving, and one retry loop per session tries again after 0.5 s,
+  backing off to 5 s. No `audio_custody` or `capture_committed` event is sent until the pack is stored.
+- Every attempt passes the gate and tombstone fences again. If the owner deleted the recording, or an account
+  deletion can no longer be cancelled, its audio is dropped as `user_deleted`. An unreadable tombstone means wait.
+- A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
+- When the socket ends, the loop keeps the remaining packs for up to 300 s, outside the session's task supervisor.
+  `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
+- Memory: 32 MiB for a session and 256 MiB of queued packs for the process, including 512 bytes per frame. At a limit
+  the frame in hand is kept and the socket closes with 1011. The client keeps unsent and unacknowledged frames.
+- Any other refusal, such as a permission error or a replaced producer, also closes the socket with 1011. The
+  packs still get their retries.
+- Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 285 s of the 360 s grace,
+  so held audio may use the first 60 s after SIGTERM, with a floor of 8 s. What is left is then counted as expired.
+
+`omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
+`expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use. When a session settles,
+`omi_listen_session_audio_seconds_total{client_platform,outcome,reason}` reports `received`, `committed` and
+`discarded`; the first always equals the sum of the other two. Seconds are per channel. Discard reasons:
+
+| reason | meaning |
+| --- | --- |
+| `muted` | Always zero today: clients send nothing while muted, so the server never receives it |
+| `consent_off` | Cloud audio storage is off for the account |
+| `user_deleted` | The owner deleted the recording or the account |
+| `hold_expired_client_copy` | Not stored in time; the client negotiated receipts, got none, and keeps its copy |
+| `hold_expired` | Not stored in time, and the client has no receipt protocol: assume the audio is lost |
+| `storage_refused` | The switch is off and teardown's single retry failed |
+| `interrupted` | The session was cancelled before the frame entered a pack |
+
+Undecodable frames are stored but have no duration, so they do not appear in these seconds. Alert
+`omi-live-audio-not-stored` fires on any of the last four reasons. A pod in shutdown is no longer scraped, so its last
+counts never reach Prometheus. Every expiry also logs `event=live_audio_hold outcome=expired`, and the log metric and
+alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. An operator has to apply those two
+files; no workflow does. After a release, storage recoveries without loss
+look like this:
+
+```promql
+sum by (event) (increase(omi_listen_audio_hold_total{job="backend-listen-metrics"}[1h]))
+sum by (outcome, reason) (increase(omi_listen_session_audio_seconds_total{job="backend-listen-metrics"}[1h]))
+```
+
+Rollback: set `LIVE_AUDIO_HOLD_ENABLED=off` on backend-listen. New sockets then end on a second refusal, and teardown
+tries once, as before. Custody itself stays on.
+
 Pusher commits every incoming PCM run before trimming overlap or adding it to
 any derivative buffer. Its queue holds at most 20 generation-pinned receipts.
 The producer waits when it fills. Pending conversations hold bounded lists of
