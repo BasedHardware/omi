@@ -496,7 +496,9 @@ def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_iden
         'CONFIG_MAP_NAME_OVERRIDE="$PUSHER_CANARY_CONFIG" backend/scripts/deploy-backend-config.sh'
         in MANUAL[proposed:canary]
     )
-    assert 'if [[ "$CANARY_ONLY" == \'true\' ]]' in MANUAL[proposed:canary]
+    assert 'if [[ "$CANARY_ONLY" == \'true\' || "${PUSHER_ROLLBACK:-false}" == \'true\' ]]' in MANUAL[proposed:canary]
+    # Ordinary full deploy has both producer flags false; only canary-only and rollback copy live ConfigMap.
+    assert 'PUSHER_ROLLBACK: ${{ github.event.inputs.pusher_rollback_packet != \'\' }}' in MANUAL
     assert '--config-map-name "$PUSHER_CANARY_CONFIG"' in MANUAL[canary:shared]
     assert "--phase final" in MANUAL[final_verify:upload]
     assert "--final-deployment-receipt pusher-prod-deployment-receipt.json" in MANUAL[final_verify:upload]
@@ -735,6 +737,11 @@ def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_config
     worktree = MANUAL.index('git worktree add --detach "$RUNNER_TEMP/forward-src"')
     record_live = MANUAL.index('forward-src/backend/scripts/pusher_release_receipt.py')
     assert artifact_check < worktree < record_live
+    assert "Apply immutable workflow controls to rollback runtime checkout" in MANUAL
+    assert 'git worktree add --detach "$RUNNER_TEMP/control-src" "$WORKFLOW_CONTROL_SHA"' in MANUAL
+    assert 'git worktree add --detach "$RUNNER_TEMP/contract-src" "$DEPLOY_SHA"' in MANUAL
+    assert "--contract-root" in MANUAL
+    assert 'if [[ "$CANARY_ONLY" == \'true\' || "${PUSHER_ROLLBACK:-false}" == \'true\' ]]' in MANUAL
     for token in (
         "forward-config-sha",
         "forward-template-sha",

@@ -185,12 +185,15 @@ def _pusher_runtime_env_sha256(manifest_path: Path) -> str:
     return canonical_sha256(pusher_runtime_env_projection(manifest_path))
 
 
-def contract_fingerprint(manifest_path: Path = RUNTIME_ENV_MANIFEST) -> str:
+def contract_fingerprint(manifest_path: Path = RUNTIME_ENV_MANIFEST, *, root: Path = ROOT) -> str:
+    files = {}
+    for path in CONTRACT_FILES:
+        relative = path.relative_to(ROOT)
+        candidate = root / relative
+        files[str(relative)] = hashlib.sha256(candidate.read_bytes()).hexdigest()
     return canonical_sha256(
         {
-            "files": {
-                str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in CONTRACT_FILES
-            },
+            "files": files,
             "pusher_runtime_env": _pusher_runtime_env_sha256(manifest_path),
         }
     )
@@ -616,6 +619,7 @@ def validate(
     require_canary: bool = True,
     require_final: bool = False,
     checkout_repository: Path = ROOT,
+    contract_root: Path | None = None,
 ) -> list[str]:
     """Return every missing immutable-promotion proof without exposing secrets."""
 
@@ -758,7 +762,9 @@ def validate(
             )
         ):
             errors.append("deployment receipt does not prove a fully ready live candidate identity")
-    if evidence.get("contract_sha256") != contract_fingerprint():
+    historical_root = contract_root or ROOT
+    historical_manifest = historical_root / "backend/deploy/runtime_env.yaml"
+    if evidence.get("contract_sha256") != contract_fingerprint(historical_manifest, root=historical_root):
         errors.append(
             "qualification evidence contract does not match the current promotion contract; "
             "a promotion script, workflow, or the Pusher runtime env changed since the dev qualification, "
@@ -893,8 +899,6 @@ ROLLBACK_POLICY_EXPECTED = {
     "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
     "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
 }
-ROLLBACK_RESTORE_KEYS = tuple(ROLLBACK_POLICY_EXPECTED)
-ROLLBACK_CONFIG_MAP = "prod-omi-backend-config"
 PUSHER_WORKFLOW_PATH = ".github/workflows/gcp_backend_pusher.yml"
 FORWARD_MUTATION_STEPS = (
     "Admit checked-out production source and image identity",
@@ -1115,17 +1119,13 @@ def verify_forward_receipt(
     deployment: Any,
     service: Any,
     *,
-    expected_config_sha256: str | None = None,
     forward_config_sha256: str | None = None,
     forward_template_sha256: str | None = None,
     forward_generation: int | None = None,
     canary_receipt: Any = None,
-    after_config_changes: bool = False,
 ) -> list[str]:
     """Bind rollback to independently verified forward transition evidence and the re-recorded live state."""
     errors: list[str] = []
-    if after_config_changes and not expected_config_sha256:
-        errors.append("after-config check requires the exact expected config sha256")
     errors.extend(verify_forward_artifact(packet, run_json, jobs_json, receipt, canary_receipt))
     try:
         reference = receipt if isinstance(receipt, dict) else live_receipt
@@ -1210,13 +1210,9 @@ def verify_forward_receipt(
         # The shared ConfigMap is not mutated by the forward or rollback rollout; equality with the
         # recorded pre-roll hash is expected and still verified exactly, never treated as a skip.
         if forward_config != packet["prior_live_config_sha256"]:
-            # An authorized forward change to unrelated shared settings is allowed, but rollback
-            # must keep the forward ConfigMap; record exact forward hash for rechecks.
-            pass
+            errors.append("pre-roll ConfigMap hash does not match the authenticated forward shared ConfigMap")
         if config_hash != forward_config:
             errors.append("live ConfigMap drifted from the forward deployment evidence")
-        if expected_config_sha256 and config_hash != expected_config_sha256:
-            errors.append("live ConfigMap does not equal the exact expected rollback result")
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         errors.append(f"could not verify forward deployment evidence: {exc}")
     return errors
@@ -1317,12 +1313,10 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
     parser.add_argument("--live-receipt", type=Path, required=True)
     parser.add_argument("--deployment-json", type=Path, required=True)
     parser.add_argument("--service-json", type=Path, required=True)
-    parser.add_argument("--expected-config-sha256", default="")
     parser.add_argument("--forward-config-sha256", default="")
     parser.add_argument("--forward-template-sha256", default="")
     parser.add_argument("--forward-generation", type=int)
     parser.add_argument("--forward-canary-receipt", type=Path)
-    parser.add_argument("--after-config-changes", action="store_true")
     args = parser.parse_args(arguments)
     try:
         errors = verify_forward_receipt(
@@ -1333,12 +1327,10 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
             load_json(args.live_receipt),
             load_json(args.deployment_json),
             load_json(args.service_json),
-            expected_config_sha256=args.expected_config_sha256 or None,
             forward_config_sha256=args.forward_config_sha256 or None,
             forward_template_sha256=args.forward_template_sha256 or None,
             forward_generation=args.forward_generation,
             canary_receipt=(load_json(args.forward_canary_receipt) if args.forward_canary_receipt else None),
-            after_config_changes=args.after_config_changes,
         )
     except (OSError, EvidenceError) as exc:
         errors = [str(exc)]
@@ -1348,26 +1340,6 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
         return 1
     print("OK: rollback matches the verified forward transition evidence and live state.")
     return 0
-
-
-def verify_rollback_live(packet: Any, deployment: Any, service: Any) -> list[str]:
-    """Compatibility pre-check for live Deployment/Service identity before evidence verification."""
-    errors = []
-    try:
-        meta = deployment.get("metadata") or {}
-        template = (deployment.get("spec") or {}).get("template") or {}
-        containers = (template.get("spec") or {}).get("containers") or []
-        pusher = next(item for item in containers if item.get("name") == "pusher")
-        image = str(pusher.get("image") or "")
-        if meta.get("uid") != packet["forward_deployment_uid"]:
-            errors.append("live Deployment UID does not match the authorized forward transition")
-        if image.partition("@")[2] != packet["forward_digest"]:
-            errors.append("live Pusher image does not match the authorized forward digest")
-        if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
-            errors.append("live Pusher Service still sets trafficDistribution")
-    except (AttributeError, KeyError, StopIteration, TypeError) as exc:
-        errors.append(f"could not read live Pusher Deployment or Service state: {exc}")
-    return errors
 
 
 def _admit_rollback_main(arguments: list[str]) -> int:
@@ -1395,26 +1367,6 @@ def _admit_rollback_main(arguments: list[str]) -> int:
     return 0
 
 
-def _verify_rollback_live_main(arguments: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rollback-packet", type=Path, required=True)
-    parser.add_argument("--deployment-json", type=Path, required=True)
-    parser.add_argument("--service-json", type=Path, required=True)
-    args = parser.parse_args(arguments)
-    try:
-        errors = verify_rollback_live(
-            load_json(args.rollback_packet), load_json(args.deployment_json), load_json(args.service_json)
-        )
-    except (OSError, EvidenceError) as exc:
-        errors = [str(exc)]
-    if errors:
-        for failure in errors:
-            print(f"FAIL: {failure}")
-        return 1
-    print("OK: live state matches the authorized forward transition for rollback.")
-    return 0
-
-
 def _admit_source_main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=Path, default=Path("."))
@@ -1435,8 +1387,6 @@ def main() -> int:
         return _admit_source_main(sys.argv[2:])
     if sys.argv[1:2] == ["--admit-rollback"]:
         return _admit_rollback_main(sys.argv[2:])
-    if sys.argv[1:2] == ["--verify-rollback-live"]:
-        return _verify_rollback_live_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-rollback-evidence"]:
         return _verify_rollback_evidence_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-forward-artifact"]:
@@ -1469,6 +1419,7 @@ def main() -> int:
         "--expected-canary-workflow-sha", default="", help="trusted dispatch GITHUB_SHA, not runtime source"
     )
     parser.add_argument("--expected-qualification-source-sha", default="")
+    parser.add_argument("--contract-root", default="")
     args = parser.parse_args()
 
     try:
@@ -1499,6 +1450,7 @@ def main() -> int:
             expected_final_repository=args.expected_final_repository,
             require_canary=args.phase in {"canary", "final"},
             require_final=args.phase == "final",
+            contract_root=Path(args.contract_root) if args.contract_root else None,
         )
     except EvidenceError as exc:
         failures = [str(exc)]

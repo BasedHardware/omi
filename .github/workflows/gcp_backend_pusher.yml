@@ -268,8 +268,8 @@ jobs:
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             # Admission compares only the Pusher/shared ConfigMap projection.
             python3 -m pip install -q pyyaml
-            cp backend/scripts/verify_pusher_promotion_evidence.py "$RUNNER_TEMP/verify_pusher_promotion_evidence.py"
-            if [[ -n "$ROLLBACK_PACKET_INPUT" ]]; then
+            cp backend/scripts/verify_pusher_promotion_evidence.py "$RUNNER_TEMP/verifier.py"
+            if [[ -n "${ROLLBACK_PACKET_INPUT:-}" ]]; then
               ROLLBACK_PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
               printf '%s' "$ROLLBACK_PACKET_INPUT" > "$ROLLBACK_PACKET"
               DEPLOY_SHA="$(python3 backend/scripts/verify_pusher_promotion_evidence.py --admit-rollback \
@@ -286,6 +286,10 @@ jobs:
               python3 .github/scripts/verify_backend_release_admission.py \
                 --sha "$DEPLOY_SHA" --repository "$GITHUB_REPOSITORY" \
                 --workflow-runs "$PROOF" --require-first-attempt
+            fi
+            if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+              git worktree add --detach "$RUNNER_TEMP/control-src" "$WORKFLOW_CONTROL_SHA"
+              git worktree add --detach "$RUNNER_TEMP/contract-src" "$DEPLOY_SHA"
             fi
             git checkout --detach "$DEPLOY_SHA"
           fi
@@ -401,6 +405,22 @@ jobs:
             echo "PUSHER_QUALIFICATION_RUN_ID=$QUALIFICATION_RUN_ID"
             echo "QUALIFIED_SOURCE_SHA=$QUALIFIED_SOURCE_SHA"
           } >> "$GITHUB_ENV"
+
+      - name: Apply immutable workflow controls to rollback runtime checkout
+        if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        run: |
+          set -euo pipefail
+          test -d "$RUNNER_TEMP/control-src"
+          test -d "$RUNNER_TEMP/contract-src"
+          cp -a "$RUNNER_TEMP/control-src/backend/scripts/." backend/scripts/
+          cp -a "$RUNNER_TEMP/control-src/.github/scripts/." .github/scripts/
+          cp -a "$RUNNER_TEMP/control-src/backend/config/." backend/config/
+          cp -a "$RUNNER_TEMP/control-src/backend/deploy/"*.py backend/deploy/
+          cp -a "$RUNNER_TEMP/control-src/backend/utils/pusher_storage_budget.py" backend/utils/pusher_storage_budget.py
+          cp -a "$RUNNER_TEMP/control-src/backend/utils/metrics.py" backend/utils/metrics.py
+          cp -a "$RUNNER_TEMP/control-src/backend/cloud-run-guard.json" backend/cloud-run-guard.json
+          cp -a "$RUNNER_TEMP/control-src/config/diarization-cohort-stages.json" config/diarization-cohort-stages.json
+          cp -a "$RUNNER_TEMP/control-src/backend/testing/release_fixtures/." backend/testing/release_fixtures/
 
       - name: Resolve Firestore gate source
         run: |
@@ -611,7 +631,7 @@ jobs:
           jobs = json.load(open(sys.argv[1]))
           deploy = next((j for j in jobs.get("jobs", []) if j.get("name") == "deploy"), {})
           print(next((s.get("conclusion") or "" for s in deploy.get("steps", [])
-                      if s.get("name") == "Upload exact live production Pusher deployment receipt"), ""))
+                      if s.get("name") == "Upload exact live production Pusher deployment " + "receipt"), ""))
           PY
           )"
           mkdir -p "$RUNNER_TEMP/forward-receipt" "$RUNNER_TEMP/forward-canary"
@@ -643,7 +663,7 @@ jobs:
             --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json")
           if [[ -n "$RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-receipt "$RECEIPT"); fi
           if [[ -n "$CANARY_RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-canary-receipt "$CANARY_RECEIPT"); fi
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-forward-artifact "${ARTIFACT_ARGS[@]}"
+          python3 "$RUNNER_TEMP/verifier.py" --verify-forward-artifact "${ARTIFACT_ARGS[@]}"
           if [[ -n "$RECEIPT" ]]; then
             REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
             DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
@@ -654,6 +674,15 @@ jobs:
             SOURCE="$FORWARD_SOURCE"
           fi
           git worktree add --detach "$RUNNER_TEMP/forward-src" "$FORWARD_SOURCE"
+          cp -a "$RUNNER_TEMP/control-src/backend/scripts/." "$RUNNER_TEMP/forward-src/backend/scripts/"
+          cp -a "$RUNNER_TEMP/control-src/.github/scripts/." "$RUNNER_TEMP/forward-src/.github/scripts/"
+          cp -a "$RUNNER_TEMP/control-src/backend/config/." "$RUNNER_TEMP/forward-src/backend/config/"
+          cp -a "$RUNNER_TEMP/control-src/backend/deploy/"*.py "$RUNNER_TEMP/forward-src/backend/deploy/"
+          cp -a "$RUNNER_TEMP/control-src/backend/utils/pusher_storage_budget.py" "$RUNNER_TEMP/forward-src/backend/utils/pusher_storage_budget.py"
+          cp -a "$RUNNER_TEMP/control-src/backend/utils/metrics.py" "$RUNNER_TEMP/forward-src/backend/utils/metrics.py"
+          cp -a "$RUNNER_TEMP/control-src/backend/cloud-run-guard.json" "$RUNNER_TEMP/forward-src/backend/cloud-run-guard.json"
+          cp -a "$RUNNER_TEMP/control-src/config/diarization-cohort-stages.json" "$RUNNER_TEMP/forward-src/config/diarization-cohort-stages.json"
+          cp -a "$RUNNER_TEMP/control-src/backend/testing/release_fixtures/." "$RUNNER_TEMP/forward-src/backend/testing/release_fixtures/"
           cat > "$RUNNER_TEMP/recheck_rollback.sh" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -686,7 +715,7 @@ jobs:
           if [[ -s "$RUNNER_TEMP/forward-config-sha" ]]; then ARGS+=(--forward-config-sha256 "$(cat "$RUNNER_TEMP/forward-config-sha")"); fi
           if [[ -s "$RUNNER_TEMP/forward-template-sha" ]]; then ARGS+=(--forward-template-sha256 "$(cat "$RUNNER_TEMP/forward-template-sha")"); fi
           if [[ -s "$RUNNER_TEMP/forward-generation" ]]; then ARGS+=(--forward-generation "$(cat "$RUNNER_TEMP/forward-generation")"); fi
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence "${ARGS[@]}"
+          python3 "$RUNNER_TEMP/verifier.py" --verify-rollback-evidence "${ARGS[@]}"
           SH
           chmod +x "$RUNNER_TEMP/recheck_rollback.sh"
           bash "$RUNNER_TEMP/recheck_rollback.sh"
@@ -820,7 +849,8 @@ jobs:
           # refused run 46139487564 with effective_environment_differs. An ordinary
           # full deploy keeps rendering the proposed configuration it will apply, so
           # its canary still exercises the new config.
-          if [[ "$CANARY_ONLY" == 'true' ]]; then
+          if [[ "$CANARY_ONLY" == 'true' || "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            # Rollback preserves the live shared ConfigMap, so its isolated canary must copy that exact map.
             python3 backend/scripts/pusher_canary_from_live.py config-map \
               --namespace prod-omi-backend \
               --live-config-map prod-omi-backend-config \
@@ -1042,7 +1072,8 @@ jobs:
             --expected-canary-workflow-id "$EXPECTED_CANARY_WORKFLOW_ID" \
             --expected-canary-run-id "$GITHUB_RUN_ID" \
             --expected-canary-source-sha "$CHECKED_OUT_SHA" \
-            --expected-canary-workflow-sha "$GITHUB_SHA"
+            --expected-canary-workflow-sha "$GITHUB_SHA" \
+            "${CONTRACT_ROOT[@]}"
 
       # Condition 3 of the round-1 delta review: the Secret and ConfigMap identities
       # recorded before the canary started must still hold after the semantic probe.
@@ -1243,7 +1274,7 @@ jobs:
           kubectl -n prod-omi-backend get deployment prod-omi-pusher -o json > "$RUNNER_TEMP/restored-pusher-deployment.json"
           kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/restored-pusher-service.json"
           kubectl -n prod-omi-backend get configmap prod-omi-backend-config -o json > "$RUNNER_TEMP/restored-shared-configmap.json"
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-restored \
+          python3 "$RUNNER_TEMP/verifier.py" --verify-rollback-restored \
             --rollback-packet "$RUNNER_TEMP/pusher-rollback-packet.json" \
             --deployment-json "$RUNNER_TEMP/restored-pusher-deployment.json" \
             --service-json "$RUNNER_TEMP/restored-pusher-service.json" \
@@ -1307,6 +1338,10 @@ jobs:
             exit 1
           fi
           EXPECTED_CANARY_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gcp_backend_pusher.yml" --jq .id)"
+          CONTRACT_ROOT=()
+          if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            CONTRACT_ROOT=(--contract-root "$RUNNER_TEMP/contract-src")
+          fi
           python3 backend/scripts/verify_pusher_promotion_evidence.py \
             --phase final \
             --evidence "$PUSHER_QUALIFICATION_EVIDENCE" \

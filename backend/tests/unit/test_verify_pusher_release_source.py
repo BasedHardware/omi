@@ -467,7 +467,7 @@ def _rollback_fixture(tmp_path: Path):
 def _forward_evidence(packet, *, receipt=True, shared_data=None):
     config_map = {
         "metadata": {"name": "prod-omi-backend-config"},
-        "data": shared_data if shared_data is not None else {"UNRELATED_SETTING": "new-forward-value"},
+        "data": shared_data if shared_data is not None else {"UNRELATED_SETTING": "old"},
     }
     verifier = SimpleNamespace(**runpy.run_path(str(ROOT / SCRIPT_PATH)))
     config_sha = verifier.config_map_fingerprint(config_map)
@@ -651,7 +651,17 @@ def test_missing_receipt_requires_helm_mutation_step_and_exact_config_hash(tmp_p
     drifted = dict(live, config_sha256="sha256:" + "7" * 64)
     assert any(
         "ConfigMap drifted" in e
-        for e in f.verifier.verify_forward_receipt(f.packet, run, jobs, None, drifted, dep, svc)
+        for e in f.verifier.verify_forward_receipt(
+            f.packet,
+            run,
+            jobs,
+            None,
+            drifted,
+            dep,
+            svc,
+            canary_receipt=canary,
+            forward_config_sha256=live["config_sha256"],
+        )
     )
 
 
@@ -807,3 +817,34 @@ def test_forward_artifact_precheck_refuses_run_jobs_and_artifact_mismatches(tmp_
             f.packet, run, jobs, {**receipt, "image": {**receipt["image"], "digest": "sha256:" + "9" * 64}}, None
         )
     )
+
+
+def test_forward_evidence_refuses_unauthenticated_prior_shared_config_hash(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, canary = _forward_evidence(
+        f.packet, shared_data={"UNRELATED_SETTING": "new-forward-value"}
+    )
+    errors = f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc)
+    assert any("pre-roll ConfigMap hash" in e for e in errors)
+
+
+def test_historical_contract_root_separates_original_contract_from_current_control_code(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    historical = tmp_path / "historical-contract"
+    current = tmp_path / "current-controls"
+    for root in (historical, current):
+        manifest = root / "backend/deploy/runtime_env.yaml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_bytes(f.manifest.read_bytes())
+        for source in f.verifier.CONTRACT_FILES:
+            relative = source.relative_to(f.verifier.ROOT)
+            if relative.as_posix() == "backend/deploy/runtime_env.yaml":
+                continue
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"contract:{relative}\n")
+    original = f.verifier.contract_fingerprint(historical / "backend/deploy/runtime_env.yaml", root=historical)
+    changed_control = current / "backend/scripts/verify_pusher_promotion_evidence.py"
+    changed_control.write_text("# current verifier control code\n")
+    assert f.verifier.contract_fingerprint(current / "backend/deploy/runtime_env.yaml", root=current) != original
+    assert f.verifier.contract_fingerprint(historical / "backend/deploy/runtime_env.yaml", root=historical) == original
