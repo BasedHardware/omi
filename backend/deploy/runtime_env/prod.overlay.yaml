@@ -1343,6 +1343,9 @@ overlay:
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
           # #29267. One QA owner for signed retries only. Version 1 selects nobody.
+          RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
           RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
             secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
             version: '2'
