@@ -232,6 +232,7 @@ class TranscriptionService: @unchecked Sendable {
   private var tailOwnerId: String?
   /// The server closed with a policy violation, e.g. the conversation was deleted.
   private var tailRefused = false
+  private var tailClosed = false
   /// True while a replay is draining. Guarded by `audioBufferLock`, as is the task.
   private var replayPacerRunning = false
   private var replayPacerTask: Task<Void, Never>?
@@ -503,15 +504,12 @@ class TranscriptionService: @unchecked Sendable {
         log("TranscriptionService: audio_unsent_on_terminal_stop bytes=\(lost.count)")
       }
       disconnect()
+      tailClosed = true
     }
     tailDelivery = delivery
+    // Not a race against `delivery.value`: awaiting a task cannot be cut short.
     tailDrain = Task {
-      await withTaskGroup(of: Void.self) { group in
-        group.addTask { await delivery.value }
-        group.addTask { try? await Task.sleep(nanoseconds: UInt64(Self.tailDrainSeconds * 1_000_000_000)) }
-        await group.next()
-        group.cancelAll()
-      }
+      while !tailClosed, Date() < deadline { try? await Task.sleep(nanoseconds: 50_000_000) }
     }
     return true
   }
