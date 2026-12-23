@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:clock/clock.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
@@ -241,7 +241,7 @@ String beeNormalizePassphrase(String passphrase) =>
 /// background isolate and never blocks the UI thread.
 Future<Uint8List> beeMnemonicAesKey(String passphrase) {
   final normalized = beeNormalizePassphrase(passphrase);
-  return Isolate.run(() => _beeMnemonicAesKey(normalized));
+  return compute(_beeMnemonicAesKey, normalized);
 }
 
 Future<Uint8List> _beeMnemonicAesKey(String normalized) async {
@@ -264,7 +264,7 @@ Future<Uint8List> _beeMnemonicAesKey(String normalized) async {
 /// accounts' recovery data is sealed with this key. Runs in a background isolate.
 Future<Uint8List> beeLegacyMnemonicAesKey(String passphrase) {
   final normalized = beeNormalizePassphrase(passphrase);
-  return Isolate.run(() => _beeLegacyMnemonicAesKey(normalized));
+  return compute(_beeLegacyMnemonicAesKey, normalized);
 }
 
 Future<Uint8List> _beeLegacyMnemonicAesKey(String normalized) async {
