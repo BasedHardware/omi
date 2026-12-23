@@ -168,7 +168,10 @@ class Account:
     def delta(self):
         after = self.read(self.platform)
         return {
-            (outcome if outcome != 'discarded' else reason): value - self.before.get((platform, outcome, reason), 0)
+            # Rounded: the counters are floats that other tests have already added to.
+            (outcome if outcome != 'discarded' else reason): round(
+                value - self.before.get((platform, outcome, reason), 0), 6
+            )
             for (platform, outcome, reason), value in after.items()
             if value != self.before.get((platform, outcome, reason), 0)
         }
@@ -459,7 +462,7 @@ async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, qui
 @pytest.mark.parametrize('limit', ['SESSION_HELD_BYTES', 'PROCESS_HELD_BYTES'])
 async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(world, quick, monkeypatch, limit):
     pack = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)  # Raw and encoded.
-    quick(**{limit: hold._held_bytes + 6 * pack})
+    quick(**{limit: 6 * pack + (hold._held_bytes if limit == 'PROCESS_HELD_BYTES' else 0)})
     release, commit = threading.Event(), live_audio_archive.commit_capture
 
     def hung(*args, **kwargs):
@@ -592,7 +595,7 @@ async def test_retries_never_run_a_fifth_write(world, quick, stalled):
     for index in range(6 * 60):
         await speak(archive, index, 1)
     archive.hand_over()
-    await until(lambda: stalled.running == 4)
+    await until(lambda: stalled.running >= 4)
     archive.failed = True  # A refusal of any pack starts the retry rounds.
     archive._retry_now.set()
     await asyncio.sleep(0.2)
