@@ -337,7 +337,11 @@ void main() {
       'record_audio_closed': true,
       'external_data': {'recording_origin_id': 's', 'recording_session_id': 's'}
     });
-    await server!.conversation(phone.uid, 'd', nowSeconds - 3000, nowSeconds - 60);
+    await server!.control('doc_update', {
+      'path': 'users/${phone.uid}/recording_sessions/s',
+      'fields': {'lifecycle_phase': 'completed'}
+    });
+    await server.conversation(phone.uid, 'd', nowSeconds - 3000, nowSeconds - 60);
     final plain = await phone.record(conversationId: 'd', session: 'd');
     await account({'private_cloud_sync_enabled': false});
     final off = await phone.pass();
