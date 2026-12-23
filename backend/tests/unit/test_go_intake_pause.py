@@ -49,11 +49,19 @@ def serving(monkeypatch, clock, *, percent, intake):
 OPEN = {'schema_version': 1, 'environment': 'prod', 'open': True}
 
 
+def pinned(monkeypatch, read, finish=None):
+    """An external owner's stored pin: an ``EnginePin``, or a callable to see or fail the read."""
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    monkeypatch.setattr(go_session_intake, 'owner_pin', read if callable(read) else lambda uid, store=None: read)
+    if finish is not None:
+        monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+
+
 def test_production_values_keep_go_closed_for_enrolled_and_new_owners(monkeypatch, clock):
     """Percent 0 and no go-batch-intake document, as production is now."""
     serving(monkeypatch, clock, percent=0.0, intake=None)
     point_read = MagicMock(return_value=EnginePin('go', 4))
-    monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
+    pinned(monkeypatch, point_read)
     assert go_batch.external_intake_open() is False
     for established in (False, True):
         assert go_batch.external_session_cohort_contains(OWNER, established=established) is False
@@ -71,7 +79,7 @@ def test_percent_never_applies_to_an_established_owner_once_intake_is_open(monke
     assert go_batch.external_bucket_contains(OWNER) is False
     assert go_batch.external_session_cohort_contains(OWNER) is False  # a first move needs the bucket
     assert go_batch.external_session_cohort_contains(OWNER, established=True) is True
-    monkeypatch.setattr(go_session_intake, 'owner_pin', MagicMock(return_value=EnginePin('go', 4)))
+    pinned(monkeypatch, EnginePin('go', 4))
     assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
 
 
@@ -171,15 +179,13 @@ def test_an_unfinished_handback_finishes_on_retry_and_serving_never_starts_one(m
     """Rollout overlap: an old revision parked an owner. The new code only finishes that, at any percent."""
     serving(monkeypatch, clock, percent=percent, intake=OPEN)
     finish = MagicMock(return_value=EnginePin('python', 5))
-    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
-    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('to_python', 4))
+    pinned(monkeypatch, EnginePin('to_python', 4), finish)
     assert asyncio.run(go_session_intake.admission_pin(OWNER, store=object())) == EnginePin('python', 5)
     finish.assert_called_once()
     assert finish.call_args.args[2] == 4
     for engine in ('to_go', 'go'):
         finish.reset_mock()
-        monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None, engine=engine: EnginePin(engine, 4))
+        pinned(monkeypatch, EnginePin(engine, 4))
         assert asyncio.run(go_session_intake.admission_pin(OWNER, store=object())) == EnginePin(engine, 4)
         finish.assert_not_called()
 
@@ -211,8 +217,7 @@ def test_late_audio_on_a_go_owned_recording_is_stopped_by_the_pause_alone(monkey
 def test_a_record_upload_obeys_the_routing_decision(monkeypatch, clock, percent, engine, intake, result):
     """Record uploads skip the Python owner fence, so they read the pin: paused is a 503, never a Python pin."""
     serving(monkeypatch, clock, percent=percent, intake=intake)
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
-    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin(engine, 4))
+    pinned(monkeypatch, EnginePin(engine, 4))
     run = lambda: asyncio.run(go_session_intake.record_upload_pin(OWNER, store=object()))  # noqa: E731
     if result == 'paused':
         with pytest.raises(go_session_intake.GoIntakePaused):
@@ -225,22 +230,19 @@ def test_a_record_upload_obeys_the_routing_decision(monkeypatch, clock, percent,
 
 def test_a_record_upload_whose_pin_cannot_be_read_waits_instead_of_going_to_python(monkeypatch, clock):
     serving(monkeypatch, clock, percent=0.0, intake=OPEN)
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
 
     def unreadable(uid, store=None):
         raise RuntimeError('deadline')
 
-    monkeypatch.setattr(go_session_intake, 'owner_pin', unreadable)
+    pinned(monkeypatch, unreadable)
     with pytest.raises(go_session_intake.GoIntakePaused):
         asyncio.run(go_session_intake.record_upload_pin(OWNER, store=object()))
 
 
 def test_a_parked_record_owner_finishes_its_handback_at_any_intake_state(monkeypatch, clock):
     serving(monkeypatch, clock, percent=0.0, intake=None)  # paused
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
-    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('to_python', 4))
     finish = MagicMock(return_value=EnginePin('python', 5))
-    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    pinned(monkeypatch, EnginePin('to_python', 4), finish)
     assert asyncio.run(go_session_intake.record_upload_pin(OWNER, store=object())) == EnginePin('python', 5)
     finish.assert_called_once()
 

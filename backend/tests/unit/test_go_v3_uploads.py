@@ -44,7 +44,9 @@ def test_python_projection_stores_the_shared_row(batch_projection, monkeypatch, 
     # Python records only distrust: a trusted clock is an absent field.
     trust = 'untrusted' if case['capture_time_trust'] == 'untrusted' else None
     work = replace(lane.work, capture_time_trust=trust, requires_compute_admission=False)
-    lane.context['conversation_id'] = None
+    # A recording nothing else holds: no target, session or lineage to join.
+    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_ENABLED', 'false')
+    lane.context.update(conversation_id=None, recording_session_id=None)
     lane.client.rows[(f'{lane.namespace}_jobs', 'segment')].update(
         work.to_dict(), projection_binding=asdict(replace(lane.binding, target_conversation_id=None))
     )

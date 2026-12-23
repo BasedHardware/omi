@@ -42,7 +42,7 @@ PUBLISHES = Counter(
     ('outcome',),
 )
 PUBLISHED_SECONDS = Counter('omi_go_usage_publish_seconds_total', 'Speech seconds debited by the Go usage publisher')
-CURSOR = 'go_usage_cursor'
+USAGE_CURSOR = 'go_usage_cursor'
 START = 'start'  # beside the per-month cursors: present once the owner's starting point is recorded
 # Live capture plus a full backfill day, every day of the month, twice over. More is a wrong number.
 MAX_MONTH_SECONDS = 4 * 31 * 86400
@@ -144,7 +144,7 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
     client = client or get_data_plane_firestore_client()
     now = now or datetime.now(timezone.utc)
     owner = client.collection('users').document(uid)
-    cursors = owner.collection(CURSOR)
+    cursors = owner.collection(USAGE_CURSOR)
     if not kill_switch('BATCH_GO_USAGE_PUBLISH_ENABLED', log=False) or not cursors.document(START).get().to_dict():
         _follow(client, uid, cursors, readings, now)
         PUBLISHES.labels('followed').inc()

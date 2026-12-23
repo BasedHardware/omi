@@ -17,7 +17,7 @@ from database.batch_engine_pin import EnginePin
 from routers import sync as router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_go_pinned_record_guard import _pinned_router, _post  # pyright: ignore[reportPrivateUsage]
-from tests.unit.test_go_intake_pause import OPEN, clock, serving  # noqa: F401  (pytest fixture)
+from tests.unit.test_go_intake_pause import OPEN, clock, pinned, serving  # noqa: F401  (pytest fixture)
 from tests.unit.test_live_upload_external_replay_tail import (
     CID,
     GO_FENCE,
@@ -52,10 +52,8 @@ def _parked(monkeypatch, clock, intake, snapshot, finish, fence=None):
     monkeypatch.setattr(router, 'ramp_admission_policy', lambda uid, policy, **_: policy)
     monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *a: [])
     monkeypatch.setattr(router.legacy_dark, 'read_ledger_row', lambda uid, content_id: None)
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
-    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: PARKED)
+    pinned(monkeypatch, PARKED, finish)
     monkeypatch.setattr(go_session_intake, '_default_pin_store', object)
-    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
     monkeypatch.setattr(
         live_upload, '_external_replay', AsyncMock(side_effect=AssertionError('Go replay while parked'))
     )
@@ -108,10 +106,8 @@ def test_any_other_upload_still_waits_for_the_handback(client, monkeypatch, cloc
 @pytest.mark.parametrize('read', ['admission_pin', 'record_upload_pin'])
 def test_a_deleted_target_is_never_reported_as_parked(monkeypatch, clock, read):
     serving(monkeypatch, clock, percent=0.0, intake=OPEN)
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
-    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: PARKED)
     blocked = go_session_intake.BatchPrivacyBlocked('conversation_deleted')
-    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', MagicMock(side_effect=blocked))
+    pinned(monkeypatch, PARKED, MagicMock(side_effect=blocked))
     with pytest.raises(go_session_intake.BatchPrivacyBlocked):
         asyncio.run(getattr(go_session_intake, read)(UID, store=object(), record_owner='batch_live_v1'))
 

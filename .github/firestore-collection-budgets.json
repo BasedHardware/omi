@@ -348,6 +348,17 @@
       "source": "Code bound: each slice reads the hold and the gate to acquire and the gate to release (3 document reads), doubled for one transaction retry. The daily budget allows 100,000 slices. A held owner is retried hourly. One support hold placement adds one read. No queries.",
       "retention": "Deleted when the slice commits. A gate left by a crash expires after 20 s and is replaced and deleted by the owner's next cleanup, which stays queued until it finishes.",
       "reviewed": "2026-12-22"
+    },
+    {
+      "collection": "go_usage_cursor",
+      "owner": "Goal: Pipeline (SCA-7612 Go Batch usage)",
+      "unit": "one settlement delivery or v3 wake for one Go owner",
+      "reads_per_unit_budget": 8,
+      "reads_per_day_budget": 1600000,
+      "basis": "planning-bound",
+      "source": "Code bound for utils/batch_pipeline/go_usage.publish_owner: the start document and at most two month cursors, read once outside and once inside the transaction, plus one retry. The daily budget allows 200,000 deliveries. Point reads only, no queries.",
+      "retention": "One small document per owner per month plus one start document; erased with the owner.",
+      "reviewed": "2026-12-22"
     }
   ],
   "dynamic": [
