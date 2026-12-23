@@ -36,8 +36,8 @@ with `action_id` and `apply` added.
 | `GET /trace/{uid}?from=&to=` | trace projection | Window at most 7 days, at most 50 rows |
 | `GET /conversation/{uid}/{conversation_id}?customer_consent=true` | `database.conversations.get_conversation` | Refused with 403 without `customer_consent=true`. Reads and decrypts one conversation; returns metadata, the structured summary and up to 2000 transcript segments. The audit records `conversation show` with the conversation id and `customer_consent: true` |
 | `GET /holds[?all=true]`, `GET /holds/{uid}` | `hold list`, `hold status` | |
-| `POST /holds/{uid}/place` | `hold place` | Body `{"review_by": "YYYY-MM-DD", "apply": false}`; adds protection, so no approval is required. Also sets a GCS temporary hold on the account's batch staging objects (see below) |
-| `POST /holds/{uid}/release` | `hold release` | Body `{"apply": true, "approval_id": "..."}`; clears only the staging holds this hold set |
+| `POST /holds/{uid}/place` | `hold place` | Body `{"review_by": "YYYY-MM-DD", "apply": false}`; adds protection, so no approval is required. Also sets a GCS temporary hold on the account's playback, staging and temporary sync objects (see below) |
+| `POST /holds/{uid}/release` | `hold release` | Body `{"apply": true, "approval_id": "..."}`; clears only the object holds this hold set |
 | `GET /retention/{uid}?conversation=&month=` | `retention check` | One of the two filters is required |
 | `GET /credits/{uid}` | `transcription-credit status` | Needs `OMI_ENV_STAGE=prod` for the parked-batch scan |
 | `POST /credits/{uid}/grant` | `transcription-credit grant` | Body `{"hours"\|"seconds", "expires_days", "allow_partial", "apply", "approval_id"}` |
@@ -55,7 +55,7 @@ carries only `action_id`; the audit document has the error type).
 
 `gs://based-hardware-batch-pipeline-staging` no longer deletes the whole bucket
 at day 60: since 2026-12-09 objects move to COLDLINE at day 60 (STANDARD/REGIONAL,
-at least 128 KiB), but `session-staging/` keeps its 7-day Delete, and pipeline
+at least 128 KiB), but `session-staging/` has a separate Delete rule, and pipeline
 cleanup and erasure still delete objects
 (`deploy/storage-lifecycle/retention_contract.json`). Batch cleanup reads the
 active holds and skips a held account's objects and receipts (SCA-8001, re-dated a
@@ -73,12 +73,35 @@ account-wipe path already treats those markers as a protected legal hold.
 `hold release` clears only objects carrying this marker for this uid and restores
 an operational temporary hold that was there before.
 
+Both the private and configured regional derived buckets have a playback
+lifecycle. Place covers every listed generation under `playback/<uid>/` there
+and under the production session-staging owner prefix. The command reads only
+metadata. Each of these patches requires the listed generation and
+metageneration. Before setting a hold, the command creates a receipt in
+`legal_holds/<uid>/object_manifests/<digest>` containing the action ID, bucket,
+object-name digest, generation, expected metadata versions, prior hold state
+and digest of the five markers. Release requires a matching receipt and the
+account release audit. A different release ticket is allowed. A preexisting
+temporary hold remains set.
+
+- **Migration:** Drain old operator writers before enabling this revision.
+  Reconcile older markers against the original trusted placement manifests
+  and register matching receipts under the audited case before release.
+  Never create proof from the current listing alone. Missing or changed
+  evidence leaves that hold in place and fails the action. The dry run
+  counts candidate markers. Apply verifies the receipts.
+- **Concurrency:** Applied commands exclusively create the per-account
+  `object_manifests/operation` document. Daily writers must honor the same
+  lock. It renews during a run and can be reclaimed after five minutes by
+  comparing the last server update version. Restart the audited command
+  from the current hold state after a crash. Reconcile ambiguous writes
+  against the exact generation, metadata version and placement manifest.
 - **Backfill existing holds after the first deploy:** run `POST /holds/{uid}/place`
   with `apply: true` for each uid that `GET /holds` lists as active. It is
   idempotent: objects already held are skipped and the Firestore hold only gets
   its audit fields refreshed.
 - **New objects:** objects staged after a placement are not covered until `place`
-  runs again. Re-run it for each active hold before day 60 of any new staging.
+  runs again. Recheck active accounts daily, before the shortest lifecycle deadline.
 - A partial failure or a capped scan answers 409 after the account hold is
   written; re-run the same call. `release` can be re-run after the account hold
   is already released, to finish clearing staging markers.
@@ -103,6 +126,9 @@ operator CLI needs and nothing more:
   (`roles/storage.objectViewer` plus a custom role with only
   `storage.objects.update`): scanning owner staging and temporal sync prefixes
   and setting/clearing legal-hold temporary holds. No delete there.
+- Before deployment verify `storage.objects.update` restricted to the
+  `playback/` prefix in `omi-private-cloud-sync` and `omi-audio-derived-uc1`.
+  The hold path needs no object create, data download or delete.
 - Object delete (a custom role with only `storage.objects.delete`) on
   `omi-private-cloud-sync`: the held-upload cancel's eraser removes the fenced
   holds' audio under `chunks/{uid}/cap-held/` and the upload's unlinked

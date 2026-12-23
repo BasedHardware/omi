@@ -54,8 +54,8 @@ flight falls through to the normal delete.
 | Command | Effect |
 | --- | --- |
 | `hold status <uid>` | Hold document, deletion gate, account-deletion state, hold events, deletes made while held |
-| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold across the account's `syncing-local` and batch staging objects via paginated scans (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
-| `hold release <uid> --apply` | Releases; verifies deletion is permitted again; clears only the staging and `syncing-local` holds `place` set; reports follow-up |
+| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold across the account's `syncing-local`, batch staging and playback objects via paginated scans (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
+| `hold release <uid> --apply` | Releases; verifies deletion is permitted again; clears only the object holds `place` set; reports follow-up |
 | `hold list [--all]` | Active holds, with `review_overdue` and `missing_audit` flags |
 
 Placement contends on the same per-account gate as deletion: it is refused
@@ -94,9 +94,9 @@ cascade delete is answered `409 account_gate_busy`.
 - Firestore backups and point-in-time recovery expire on their own schedule
   (7-day PITR, 28-day weekly backups at the time of writing). A hold does not
   extend them.
-- GCS lifecycle rules (for example `playback/` deleted at 30 days in
-  `omi-private-cloud-sync`) are bucket-wide. To keep specific objects, take a
-  sealed copy (a GCS object `temporaryHold`) or a DSAR export.
+- Lifecycle rules still apply to objects added after placement. Recheck
+  active accounts daily. See the [manifest and release procedure](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)
+  before releasing a legacy hold or retrying a failed release.
 - Logs, third-party processors (STT, LLM, vector stores) and data the user
   holds on their own devices.
 
