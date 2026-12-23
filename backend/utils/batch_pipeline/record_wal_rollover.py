@@ -14,6 +14,7 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import (
     MERGE_PLAN_FIELD,
     ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
     RECEIPT_FIELD,
     SOURCE_FIELD,
     has_duplicate_custody,
@@ -141,6 +142,7 @@ def _closed(row, cid, source, device, origin, session):
         and row.get('record_audio_closed') is True
         and row['finished_at'].tzinfo is not None
         and RETAINED_AT not in row
+        and not receipts.original_blocked(row)
         and not has_duplicate_custody(row)
         and not any(
             row.get(k)
@@ -479,14 +481,24 @@ async def completed(
         ):
             budget.timeout(1)
             row = before.authority['conversations'][cid]
+            # The reservation, retry and commit each compare the entire live snapshot to this one.
+            if not receipts.original_in_target(before.authority['conversations'][first], row, files[0]):
+                return packets.PacketDiff('authority_refused'), None
 
             def authorized(view, reserved):
                 current = snapshot(view)
                 if current is None:
                     return False
                 if reserved:
-                    # Reservation changes just this field. All other evidence must still match.
+                    # Concurrent writers can reserve or publish. Do not ignore removal or reordering.
                     observed = current.authority['conversations'][cid]
+                    expected_ids = receipts.original_ids(row)
+                    current_ids = receipts.original_ids(observed)
+                    if current_ids[: len(expected_ids)] != expected_ids:
+                        return False
+                    observed.pop(ORIGINAL_IDS_FIELD, None)
+                    if ORIGINAL_IDS_FIELD in row:
+                        observed[ORIGINAL_IDS_FIELD] = expected_ids
                     count = observed.pop(ORIGINAL_FIELD, None)
                     if type(count) is not int or count <= 0:
                         return False
@@ -555,6 +567,8 @@ async def completed(
     if isinstance(status, Original):
         try:
             return await status.retain(store, paths[0]), 'stored'
+        except receipts.OriginalUnavailable:
+            return None, 'authority_refused'
         except BatchPrivacyBlocked:
             return None, 'privacy_blocked'
         except Exception:
