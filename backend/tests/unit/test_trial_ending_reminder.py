@@ -54,16 +54,23 @@ def _trial(**changes):
 def test_trialing_paid_plan_names_the_charge_and_when():
     body = trial_reminder.trial_ending_reminder_body('user-trial', _trial(), NOW)
     assert body == (
-        'It ends in 3 days, then your card is charged US$269.91 a year. '
-        'To pay nothing, cancel before then in Settings.'
+        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
+        'If you keep Annual, your card will be charged US$269.91 a year on Nov 9, 2026.'
     )
 
 
-def test_monthly_and_last_day_wording():
+def test_monthly_trial_is_not_eligible_for_the_annual_reminder():
     monthly = _trial(trial_end=NOW + DAY // 2)
     monthly['items']['data'][0]['price'].update({'unit_amount': 2999, 'recurring': {'interval': 'month'}})
-    body = trial_reminder.trial_ending_reminder_body('user-trial', monthly, NOW)
-    assert body.startswith('It ends tomorrow, then your card is charged US$29.99 a month.')
+    assert trial_reminder.trial_ending_reminder_body('user-trial', monthly, NOW) is None
+
+
+def test_reminder_uses_the_account_timezone_for_trial_end():
+    body = trial_reminder.trial_ending_reminder_body('user-trial', _trial(), NOW, timezone_name='America/Los_Angeles')
+    assert body == (
+        'Your Omi Pro trial ends Nov 9, 2026 at 1:20 PM PST. '
+        'If you keep Annual, your card will be charged US$269.91 a year on Nov 9, 2026.'
+    )
 
 
 @pytest.mark.parametrize(
@@ -101,18 +108,16 @@ def _discounted(coupon=ONCE_199, **changes):
 def test_one_time_fixed_coupon_names_the_discounted_first_charge_and_the_list_price_after():
     body = trial_reminder.trial_ending_reminder_body('user-trial', _discounted(), NOW)
     assert body == (
-        'It ends in 3 days, then your card is charged US$199 for the first year and US$269.91 a year after that. '
-        'To pay nothing, cancel before then in Settings.'
+        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
+        'If you keep Annual, your card will be charged US$199 for the first year and US$269.91 a year after that '
+        'on Nov 9, 2026.'
     )
 
 
 def test_one_time_fixed_coupon_on_a_monthly_price():
     sub = _discounted(coupon={**ONCE_199, 'amount_off': 1000})
     sub['items']['data'][0]['price'].update({'unit_amount': 2999, 'recurring': {'interval': 'month'}})
-    body = trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW)
-    assert body.startswith(
-        'It ends in 3 days, then your card is charged US$19.99 for the first month and US$29.99 a month'
-    )
+    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) is None
 
 
 def test_a_coupon_sent_as_an_id_is_read_from_stripe():
@@ -239,6 +244,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment, 'claim_trial_ending_notification', claim)
     monkeypatch.setattr(payment.time, 'time', lambda: NOW)
     monkeypatch.setattr(payment.trial_reminder_tasks, 'enabled', lambda: True)
+    monkeypatch.setattr(payment.notification_db, 'resolve_user_timezone', lambda _uid: 'UTC')
     monkeypatch.setattr(
         payment.trial_reminder_tasks,
         'schedule',
@@ -324,9 +330,12 @@ def test_a_discounted_trial_gets_its_first_charge_and_a_coupon_id_is_read_off_th
         == 'dispatched'
     )
     assert [n[2] for n in lane.notifications] == [
-        'It ends in 3 days, then your card is charged US$199 for the first year and US$269.91 a year after that. '
-        'To pay nothing, cancel before then in Settings.'
+        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
+        'If you keep Annual, your card will be charged US$199 for the first year and US$269.91 a year after that '
+        'on Nov 9, 2026.'
     ]
+    assert lane.notifications[0][1] == trial_reminder.TRIAL_ENDING_NOTIFICATION_TITLE
+    assert lane.notifications[0][3]['navigate_to'] == f'/settings/trial-ending?trial_end={NOW + 3 * DAY}'
 
 
 def test_a_trial_extended_gets_a_new_durable_task_key(lane, monkeypatch):
@@ -382,3 +391,75 @@ def test_link_preview_gets_cannot_mutate_plan_actions():
     client = TestClient(app)
     assert client.get('/v1/payments/upgrade-subscription').status_code == 405
     assert client.get('/v1/payments/subscription').status_code == 405
+
+
+def test_authenticated_trial_preview_returns_live_terms_without_mutating(monkeypatch):
+    app = FastAPI()
+    app.include_router(payment.router)
+    app.dependency_overrides[payment.auth.get_current_user_uid] = lambda: 'user-trial'
+    client = TestClient(app)
+
+    monkeypatch.setattr(
+        payment.users_db,
+        'get_user_subscription',
+        lambda _uid, **_kwargs: SimpleNamespace(stripe_subscription_id='sub-trial', provider='stripe'),
+    )
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'retrieve',
+        lambda _subscription_id: SimpleNamespace(to_dict=lambda: _trial()),
+    )
+    monkeypatch.setattr(payment.prepaid_code_config, 'is_prepaid_subscription', lambda _subscription: False)
+    monkeypatch.setattr(payment.notification_db, 'resolve_user_timezone', lambda _uid: 'America/Los_Angeles')
+    monkeypatch.setattr(payment.time, 'time', lambda: NOW)
+    monkeypatch.setattr(
+        payment,
+        'get_paid_plan_definitions',
+        lambda: [{'plan_type': PlanType.unlimited_v2, 'monthly_price_id': 'price_monthly'}],
+    )
+    monkeypatch.setattr(
+        payment.stripe.Price,
+        'retrieve',
+        lambda _price_id, **_kwargs: SimpleNamespace(
+            id='price_monthly',
+            currency='usd',
+            unit_amount=2999,
+            active=True,
+            livemode=False,
+            recurring=SimpleNamespace(interval='month', interval_count=1),
+        ),
+    )
+
+    response = client.get('/v1/payments/trial-ending-reminder/preview', params={'expected_trial_end': NOW + 3 * DAY})
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        'trial_end': NOW + 3 * DAY,
+        'trial_end_local_datetime': 'Nov 9, 2026 at 1:20 PM PST',
+        'trial_end_local_date': 'Nov 9, 2026',
+        'annual_first_charge_terms': 'US$269.91 a year',
+        'monthly_terms': 'US$29.99 a month',
+        'monthly_price_id': 'price_monthly',
+    }
+
+
+def test_authenticated_trial_preview_refuses_a_stale_trial(monkeypatch):
+    app = FastAPI()
+    app.include_router(payment.router)
+    app.dependency_overrides[payment.auth.get_current_user_uid] = lambda: 'user-trial'
+    client = TestClient(app)
+    monkeypatch.setattr(
+        payment.users_db,
+        'get_user_subscription',
+        lambda _uid, **_kwargs: SimpleNamespace(stripe_subscription_id='sub-trial', provider='stripe'),
+    )
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'retrieve',
+        lambda _subscription_id: SimpleNamespace(to_dict=lambda: _trial()),
+    )
+    monkeypatch.setattr(payment.prepaid_code_config, 'is_prepaid_subscription', lambda _subscription: False)
+    monkeypatch.setattr(payment.time, 'time', lambda: NOW)
+
+    response = client.get('/v1/payments/trial-ending-reminder/preview', params={'expected_trial_end': NOW + 4 * DAY})
+    assert response.status_code == 409
+    assert 'Refresh Plans & Billing' in response.json()['detail']

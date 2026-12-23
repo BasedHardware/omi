@@ -282,6 +282,15 @@ class PaymentUpgradeSubscriptionResponse(BaseModel):
     schedule_id: Optional[str] = None
 
 
+class TrialEndingReminderPreviewResponse(BaseModel):
+    trial_end: int
+    trial_end_local_datetime: str
+    trial_end_local_date: str
+    annual_first_charge_terms: str
+    monthly_terms: str
+    monthly_price_id: str
+
+
 class CustomerPortalSessionResponse(BaseModel):
     url: str
 
@@ -1718,6 +1727,82 @@ def _validate_trial_reminder_action(uid: str, stripe_sub: Mapping, expected_tria
     return interval
 
 
+@router.get(
+    '/v1/payments/trial-ending-reminder/preview',
+    response_model=TrialEndingReminderPreviewResponse,
+)
+@fresh_reader
+def trial_ending_reminder_preview(
+    expected_trial_end: int = Query(..., gt=0),
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Read current, owned annual-trial terms for the authenticated reminder destination."""
+    stored = users_db.get_user_subscription(uid, read_only=True)
+    subscription_id = getattr(stored, 'stripe_subscription_id', None)
+    if not subscription_id or getattr(stored, 'provider', None) == 'play':
+        raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
+    try:
+        stripe_sub = stripe.Subscription.retrieve(subscription_id).to_dict()
+    except stripe.error.InvalidRequestError as error:
+        if error.code == 'resource_missing' or error.http_status == 404:
+            raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL) from error
+        raise
+    if (
+        prepaid_code_config.is_prepaid_subscription(stripe_sub)
+        or stripe_sub.get('schedule')
+        or stripe_sub.get('pending_update')
+    ):
+        raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
+    if _validate_trial_reminder_action(uid, stripe_sub, expected_trial_end) != 'year':
+        raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
+
+    definition = next((row for row in get_paid_plan_definitions() if row['plan_type'] == PlanType.unlimited_v2), None)
+    monthly_price_id = definition.get('monthly_price_id') if definition else None
+    if not isinstance(monthly_price_id, str) or not monthly_price_id:
+        raise HTTPException(status_code=503, detail='Monthly plan pricing is unavailable. Please try again.')
+
+    timezone_name = notification_db.resolve_user_timezone(uid)
+    details = trial_reminder.trial_ending_reminder_details(
+        uid,
+        stripe_sub,
+        int(time.time()),
+        retrieve_price=lambda price_id: stripe.Price.retrieve(price_id, expand=['currency_options']),
+        retrieve_coupon=stripe.Coupon.retrieve,
+        timezone_name=timezone_name,
+    )
+    if details is None or details['trial_end'] != expected_trial_end:
+        raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
+
+    try:
+        monthly = stripe.Price.retrieve(monthly_price_id, expand=['currency_options'])
+        monthly = price_for_currency(monthly, details['currency'], allow_options=True)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Monthly plan pricing is unavailable. Please try again.') from error
+    recurring = getattr(monthly, 'recurring', None)
+    amount = getattr(monthly, 'unit_amount', None)
+    monthly_currency = getattr(monthly, 'currency', None)
+    resolved_id = getattr(monthly, 'id', None)
+    if (
+        getattr(recurring, 'interval', None) != 'month'
+        or not isinstance(amount, int)
+        or amount <= 0
+        or not isinstance(monthly_currency, str)
+        or not isinstance(resolved_id, str)
+    ):
+        raise HTTPException(status_code=503, detail='Monthly plan pricing is unavailable. Please try again.')
+
+    return TrialEndingReminderPreviewResponse(
+        trial_end=expected_trial_end,
+        trial_end_local_datetime=details['trial_end_local_datetime'],
+        trial_end_local_date=details['trial_end_local_date'],
+        annual_first_charge_terms=details['annual_first_charge_terms'],
+        monthly_terms=trial_reminder.recurring_terms(
+            amount * details['quantity'], monthly_currency, 'month', local_currency.display_money
+        ),
+        monthly_price_id=resolved_id,
+    )
+
+
 def _stop_plan_renewal(subscription_id: str, stripe_sub, *, before_write: Callable[[], None] | None = None):
     stripe_status = stripe_sub.get('status') or 'unknown'
     keep_until = prepaid_year.cancel_end(stripe_sub, int(time.time()))  # a Shopify prepaid year ends at its end
@@ -2054,6 +2139,7 @@ async def _deliver_trial_ending_notification(uid: str, subscription_id: str, exp
     if not trial_reminder_tasks.is_annual_trial(subscription):
         return 'ineligible'
 
+    timezone_name = await run_blocking(db_executor, notification_db.resolve_user_timezone, uid)
     items = (subscription.get('items') or {}).get('data') or []
     first_price = (items[0].get('price') or {}) if items else {}
     local_currency_trial = subscription.get('currency') and subscription.get('currency') != first_price.get('currency')
@@ -2066,13 +2152,16 @@ async def _deliver_trial_ending_notification(uid: str, subscription_id: str, exp
                 trial_reminder.trial_ending_reminder_body,
                 retrieve_price=stripe.Price.retrieve,
                 retrieve_coupon=stripe.Coupon.retrieve,
+                timezone_name=timezone_name,
             ),
             uid,
             subscription,
             int(time.time()),
         )
     else:
-        body = trial_reminder.trial_ending_reminder_body(uid, subscription, int(time.time()))
+        body = trial_reminder.trial_ending_reminder_body(
+            uid, subscription, int(time.time()), timezone_name=timezone_name
+        )
     if body is None:
         return 'ineligible'
 
@@ -2086,7 +2175,10 @@ async def _deliver_trial_ending_notification(uid: str, subscription_id: str, exp
             body=body,
             source='stripe_trial_end_minus_48h',
             kind=NotificationKind.TRIAL_ENDING,
-            data={'type': 'trial_ending', 'navigate_to': '/settings'},
+            data={
+                'type': 'trial_ending',
+                'navigate_to': f'/settings/trial-ending?trial_end={expected_trial_end}',
+            },
         )
     )
     return outcome.status.value

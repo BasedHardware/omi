@@ -657,11 +657,15 @@ def test_rollback_keeps_every_subscriber_surface_in_the_subscription_currency(en
 
     offer = retention_offer.evaluate(stripe.Subscription.construct_from(gbp_case.obj, 'k'), {})
     assert (offer.currency, offer.regular_amount) == ('gbp', 2299)
+    annual_trial = {
+        **gbp_case.obj,
+        'status': 'trialing',
+        'trial_end': int(time.time()) + 86400,
+        'items': {'data': [{'quantity': 1, 'price': dict(BASE[PRO_YEAR])}]},
+    }
     with patch.object(trial_reminder, 'get_plan_type_from_price_id', return_value=PlanType.unlimited_v2):
-        body = trial_reminder.trial_ending_reminder_body(
-            'fixture', {**gbp_case.obj, 'status': 'trialing', 'trial_end': int(time.time()) + 86400}, int(time.time())
-        )
-    assert body is not None and '£22.99 a month' in body
+        body = trial_reminder.trial_ending_reminder_body('fixture', annual_trial, int(time.time()))
+    assert body is not None and '£206.99 a year' in body
     promotion_redemption._check_eligible({}, {'valid': True, 'percent_off': 100}, gbp_case.obj)
 
     env.monkeypatch.setattr(storefront_route.redis_db, 'get_generic_cache', Mock(side_effect=RuntimeError('down')))
