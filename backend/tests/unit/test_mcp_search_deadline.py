@@ -8,6 +8,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def _isolate_memory_read_allowance(monkeypatch):
+    from utils.memory import read_resilience
+
+    # Earlier searches can exhaust the process-wide burst before the worker reaches the stage under test.
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
+
+
 @pytest.mark.parametrize('canonical_seconds, expected_timeout', [(15, 4), (20, None)])
 def test_mcp_keyword_scan_uses_remaining_request_time(monkeypatch, canonical_seconds, expected_timeout):
     from google.api_core.exceptions import DeadlineExceeded
