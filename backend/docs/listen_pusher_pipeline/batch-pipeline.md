@@ -71,7 +71,7 @@ public provenance uses `speaker_label_provenance.project_source`.
 
 A sufficiently covered AHC result containing exactly one evidenced voice skips
 pyannote and uses the same assignment/naming stage. Missing/partial evidence never
-qualifies for this shortcut. V1 comparisons remain in `transcription_shadow_results/v1`;
+qualifies for this shortcut. Old shadow V1 comparisons remain in `transcription_shadow_results/v1`;
 v2 scalar outcomes/comparisons are separate. No private text or vectors enter metrics.
 
 `TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` independently gates sync/WAL cutover.

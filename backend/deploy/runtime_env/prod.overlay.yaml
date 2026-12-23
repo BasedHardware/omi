@@ -198,7 +198,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -449,7 +449,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -482,21 +482,6 @@ overlay:
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
           value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'true'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '1200'
           category: rollout
         TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
           value: '150'
@@ -820,7 +805,7 @@ overlay:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
           GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
           # SCA-9435 / #29267 (David authorized live recovery 2026-12-20): enable verified external Record replay & sync WAL route (#29009).
-          # Rollback: set GO_BATCH_RECORD_WAL_ROUTE='off' first and drain Go-owned WALs before setting this 'false'; recompose runtime_env.yaml and re-render feature-flag-registry.md.
+          # Rollback: drain Go-owned WALs before setting this 'false'. Leave GO_BATCH_RECORD_WAL_ROUTE as is: the coalescing and drain pin checks no longer depend on it (SCA-10339). Recompose runtime_env.yaml and re-render feature-flag-registry.md.
           GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: &go_batch_external_record_settlement_enabled {value: 'true', category: rollout}
           GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
@@ -1028,7 +1013,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1059,18 +1044,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -1368,6 +1341,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # #29267. One QA owner for signed retries only. Version 1 selects nobody.
+          RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1639,7 +1616,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1673,18 +1650,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -2241,18 +2206,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -2823,7 +2776,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:

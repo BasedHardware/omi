@@ -43,7 +43,7 @@ a GCS Delete rule at age seven days for
 `batch-pipeline/<namespace>/session-staging/` across all versions, without
 other filters. Failed admission leaves deterministic generations intact
 because another request may share them. The lifecycle rule cleans up
-abandoned generations. Vendor routes use the
+abandoned generations and the source audio of settled chunks. Vendor routes use the
 configured managed Modulate or Soniox credential. Summary wakes reuse the
 sync enrichment handler and its full Cloud Tasks queue name, handler and
 invoker at `GO_BATCH_SESSION_SUMMARY_QUEUE`, `GO_BATCH_SESSION_SUMMARY_HANDLER`
@@ -55,6 +55,16 @@ acknowledged chunks retain their session. The first publication with the
 Platform session transaction uses the placeholder version as a precondition.
 A version conflict or an ambiguous commit reads the current conversation so
 a retry preserves intervening edits.
+
+A conversation can stop taking new speech while its session is open: it was
+merged into another conversation, or its owner shared, starred, renamed,
+foldered or corrected it. The publication transaction reads that state, so it
+cannot race the change. Chunks that conversation has not shown move to a
+successor session, which publishes a new private conversation. The first session
+is closed (`sessions.closed_at`) and takes no more chunks. Chunks that settle
+into it later move to the same successor. A live recording still receives the
+batch version of its own words. If the surviving conversation of a merge is
+gone, the session is deleted as before.
 
 ### Server-held backfill
 

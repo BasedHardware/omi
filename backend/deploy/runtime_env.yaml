@@ -92,6 +92,9 @@ environments:
           BATCH_HELD_DEAD_LETTER_ENABLED:
             value: 'true'
             category: ops_kill
+          BATCH_GO_USAGE_PUBLISH_ENABLED:
+            value: 'false'
+            category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
             category: ops_kill
@@ -472,11 +475,6 @@ environments:
             category: service_discovery
             value: http://nllb.omiapi.com
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
-          TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-          TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
-          TRANSCRIPTION_SHADOW_UID_ALLOWLIST: {value: '', category: rollout}
-          TRANSCRIPTION_SHADOW_PERCENT: {value: '0', category: rollout}
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '0', category: rollout}
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
           OMI_FIRESTORE_DATA_PLANE_PROJECT:
@@ -688,11 +686,6 @@ environments:
             value: '21600'
             category: config
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
-          TRANSCRIPTION_SHADOW_ENABLED: {value: 'true', category: rollout}
-          TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
-          TRANSCRIPTION_SHADOW_UID_ALLOWLIST: {value: omi-release-probe, category: rollout}
-          TRANSCRIPTION_SHADOW_PERCENT: {value: '0', category: rollout}
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1', category: rollout}
           OMI_LLM_GATEWAY_URL:
             value: http://dev-omi-llm-gateway.dev-omi-backend.svc.cluster.local:8080
             category: service_discovery
@@ -1125,6 +1118,9 @@ environments:
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1549,6 +1545,9 @@ environments:
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1865,10 +1864,6 @@ environments:
               value: '21600'
               category: config
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_PERCENT: {value: '0', category: rollout}
-            TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '0', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -1981,6 +1976,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -2388,6 +2386,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -3121,6 +3122,9 @@ environments:
           BATCH_HELD_DEAD_LETTER_ENABLED:
             value: 'true'
             category: ops_kill
+          BATCH_GO_USAGE_PUBLISH_ENABLED:
+            value: 'false'
+            category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3552,7 +3556,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           SONIOX_IDLE_CLOSE_SECONDS: {value: '20', category: rollout}
@@ -3893,7 +3897,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           HOSTED_DIARIZATION_API_URL:
@@ -3905,11 +3909,6 @@ environments:
           TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
           TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'false', category: rollout}
-          TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-          TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
-          TRANSCRIPTION_SHADOW_UID_ALLOWLIST: {value: '', category: rollout}
-          TRANSCRIPTION_SHADOW_PERCENT: {value: '0', category: rollout}
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS: {value: '15000', category: rollout}
           DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
@@ -4407,6 +4406,9 @@ environments:
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4893,7 +4895,7 @@ environments:
             MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -4904,10 +4906,6 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_PERCENT: {value: '0', category: rollout}
-            TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS: {value: '15000', category: rollout}
             OMI_MESSAGING_CHANNELS: {value: 'on', category: rollout}
@@ -5071,6 +5069,9 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
+              secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+              version: '2'
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -5155,6 +5156,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -5658,7 +5662,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -5669,10 +5673,6 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_PERCENT: {value: '0', category: rollout}
-            TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS: {value: '15000', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
@@ -5913,6 +5913,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -6378,10 +6381,6 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_PERCENT: {value: '0', category: rollout}
-            TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS: {value: '15000', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
@@ -6622,6 +6621,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -7140,7 +7142,7 @@ environments:
               category: ops_kill
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}

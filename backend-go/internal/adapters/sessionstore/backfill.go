@@ -130,7 +130,7 @@ func (s *Store) CheckClaim(ctx context.Context, a queue.Admitting, generation in
 }
 
 func unfundedBackfill(plan *AudioPlan, lane string, chunks []session.Chunk) bool {
-	if (plan != nil && plan.paid()) || lane != "backfill" {
+	if (plan != nil && (plan.paid() || plan.funded())) || lane != "backfill" {
 		return false
 	}
 	for _, c := range chunks {

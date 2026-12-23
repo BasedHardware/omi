@@ -105,9 +105,9 @@ CONTROL_PATHS = (
     "backend/utils/pusher_storage_budget.py",
     "backend/utils/metrics.py",
     "backend/charts/pusher",
-    "backend/charts/monitoring/alerts",
-    "backend/charts/monitoring/live-alert-gate.json",
-    "backend/charts/monitoring/mute-timings.json",
+    # Pusher mode reads only this export for the prepublish and postrollout
+    # checks. The other exports, fleet gate and mute timings belong to fleet/import mode.
+    "backend/charts/monitoring/alerts/pusher-finalization.json",
     "backend/charts/backend-listen/dev_omi_backend_listen_values.yaml",
     "backend/charts/backend-listen/prod_omi_backend_listen_values.yaml",
     "backend/charts/monitoring/kube-prometheus-stack/dev_omi_monitoring_values.yaml",

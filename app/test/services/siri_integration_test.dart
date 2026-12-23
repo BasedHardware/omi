@@ -628,29 +628,10 @@ void main() {
     expect(host.publications, 1);
   });
 
-  test('Siri listening requires a connected recording device', () async {
-    final siri = SiriIntegration.forTest(
-      RecordingSiriHost(),
-      'owner-device',
-      listeningCapture: (
-        start: () async => fail('capture started without a connected device'),
-        stop: () async => fail('capture stopped without a connected device'),
-        listening: () => false,
-        deviceConnected: () => false,
-      ),
-    );
-
-    await expectLater(
-      siri.setListening(true),
-      throwsA(isA<PlatformException>().having((error) => error.code, 'code', 'device_required')),
-    );
-  });
-
   test('Siri starts and stops device listening only when needed', () async {
     var listening = false;
     var starts = 0;
     var stops = 0;
-    var connected = true;
     final siri = SiriIntegration.forTest(
       RecordingSiriHost(),
       'owner-device',
@@ -664,14 +645,12 @@ void main() {
           stops++;
         },
         listening: () => listening,
-        deviceConnected: () => connected,
       ),
     );
 
     await siri.setListening(true);
     await siri.setListening(true);
     expect(starts, 1);
-    connected = false;
     await siri.setListening(false);
     await siri.setListening(false);
     expect(stops, 1);
@@ -685,7 +664,6 @@ void main() {
         start: () async {},
         stop: () async => fail('capture was already idle'),
         listening: () => false,
-        deviceConnected: () => true,
       ),
     );
 

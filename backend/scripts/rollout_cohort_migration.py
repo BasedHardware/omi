@@ -25,7 +25,6 @@ KEYS = {
     'stt-live-demand': 'STT_LIVE_DEMAND_UID_ALLOWLIST',
     'sync-lineage-resolve': 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST',
     'transcription-final-pass': 'TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST',
-    'transcription-shadow': 'TRANSCRIPTION_SHADOW_UID_ALLOWLIST',
 }
 CLOUD_RUN_HOSTS = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
 # A missing key on a participating host is a real empty cohort (lineage is

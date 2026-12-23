@@ -20,6 +20,7 @@ from contextvars import ContextVar
 from typing import Any, Callable, Iterator
 
 _DEADLINE: ContextVar[float | None] = ContextVar('rpc_deadline', default=None)
+_ROLLBACK_GRACE: ContextVar[bool] = ContextVar('rpc_rollback_grace', default=True)
 _MARK = '_omi_rpc_deadline_bound'
 # GAPIC methods of google.cloud.firestore_v1's FirestoreClient used by reads, queries and transactions.
 _FIRESTORE_METHODS = (
@@ -54,13 +55,15 @@ def remaining() -> float | None:
 
 
 @contextmanager
-def rpc_deadline(at: float) -> Iterator[None]:
+def rpc_deadline(at: float, *, allow_rollback_grace: bool = True) -> Iterator[None]:
     """Bound every RPC on bound clients in this context by monotonic time ``at`` (nested scopes only tighten)."""
     outer = _DEADLINE.get()
     token = _DEADLINE.set(at if outer is None else min(at, outer))
+    grace = _ROLLBACK_GRACE.set(allow_rollback_grace and _ROLLBACK_GRACE.get())
     try:
         yield
     finally:
+        _ROLLBACK_GRACE.reset(grace)
         _DEADLINE.reset(token)
 
 
@@ -82,7 +85,7 @@ def _left_or_raise(name: str) -> float | None:
     left = remaining()
     if left is None:
         return None
-    if name == 'rollback':
+    if name == 'rollback' and _ROLLBACK_GRACE.get():
         return max(left, ROLLBACK_GRACE_SECONDS)
     if left <= 0:
         raise RpcDeadlineExceeded(f'{name} not sent: unit deadline passed')
