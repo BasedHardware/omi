@@ -450,6 +450,32 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 	}
 }
 
+// The release commits between the resend's check and its write to the bucket.
+func TestAReleaseDuringAResendReadsTheNewCopy(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	var key session.IdempotencyKey
+	var old session.ObjectRef
+	if err := f.pool.QueryRow(t.Context(), `SELECT chunk_key,object_uri,object_generation FROM session_chunks LIMIT 1`).Scan(&key, &old.URI, &old.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.release("cover", fullCover, false); got.Reopened == 0 {
+		t.Fatalf("release = %+v", got)
+	}
+	fresh := session.ObjectRef{URI: old.URI, Generation: old.Generation + 1}
+	if err := f.queue.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+		return f.Replaced(t.Context(), sc.Admitting(), key, old, fresh)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	var generation int64
+	if err := f.pool.QueryRow(t.Context(), `SELECT state,object_generation FROM session_chunks WHERE chunk_key=$1`, key).Scan(&state, &generation); err != nil || state != "pending" || generation != fresh.Generation {
+		t.Fatalf("row = %s %d %v", state, generation, err)
+	}
+}
+
 // A phone's second upload replaces the copy of an expired chunk and keeps when its audio first arrived.
 func TestAReplacedCopyIsJudgedByItsOwnAge(t *testing.T) {
 	f := newCoverFixture(t)

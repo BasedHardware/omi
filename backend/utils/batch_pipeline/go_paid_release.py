@@ -59,6 +59,8 @@ REVIEW_TRIES = 5
 # most 8 h, so a day stays under 108 h: $13 if every hour went to the dearest vendor at $0.12.
 # Past it, or while Redis cannot say, releases wait; the audio stays held or stored meanwhile.
 DAILY_SECONDS = 100 * 3600
+# The review stops here, so its backlog cannot make someone who has just paid wait for the next day.
+REVIEW_DAILY_SECONDS = 70 * 3600
 
 
 def cover(uid: str) -> tuple | None:
@@ -85,8 +87,8 @@ def _released_key(now: float) -> str:
     return f'go_cover_released:{int(now // 86400)}'
 
 
-def _day_open(now: float) -> bool:
-    return int(redis_db.r.get(_released_key(now)) or 0) < DAILY_SECONDS
+def _day_open(now: float, bound: int) -> bool:
+    return int(redis_db.r.get(_released_key(now)) or 0) < bound
 
 
 def _repeated(reply: dict) -> bool:
@@ -144,7 +146,7 @@ def reconcile(limit: int = 4) -> int:
             store.finish(snapshot)
             continue
         try:
-            if not _day_open(now):
+            if not _day_open(now, DAILY_SECONDS):
                 store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
                 continue
             reply = _booked(now, partial(_answer_intent, uid, key))
@@ -201,7 +203,7 @@ def review(now: float) -> None:
     enabled = kill_switch(SWITCH, log=False)
     totals: Counter[str] = Counter(state['totals'])
     page = 0
-    while state['owners'] and page < REVIEW_PAGE and (not enabled or _day_open(now)):
+    while state['owners'] and page < REVIEW_PAGE and (not enabled or _day_open(now, REVIEW_DAILY_SECONDS)):
         page += 1
         uid = state['owners'].pop(0)
         totals['owners'] += 1

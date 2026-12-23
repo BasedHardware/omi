@@ -326,14 +326,16 @@ def test_a_walk_that_fails_goes_on_from_the_last_page(workerd, monkeypatch):
     assert asked == ['', 'a', 'a', 'b'] and [call[0] for call in workerd.calls] == ['a', 'b']
 
 
-def test_saves_and_the_review_share_one_daily_bound_and_wait_past_it(workerd, monkeypatch):
-    monkeypatch.setattr(go_paid_release, 'DAILY_SECONDS', 200)
+def test_saves_and_the_review_share_one_daily_bound_and_the_review_leaves_saves_their_part(workerd, monkeypatch):
+    monkeypatch.setattr(go_paid_release, 'REVIEW_DAILY_SECONDS', 200)
+    monkeypatch.setattr(go_paid_release, 'DAILY_SECONDS', 300)
     workerd.rows, workerd.due = [Snapshot('buyer')], ['a', 'b']
     go_paid_release.reconcile()
     assert workerd.calls == [('buyer', 'funded', False), ('a', 'funded', False)]
-    workerd.rows, workerd.settled = [Snapshot('next')], []
+    workerd.rows, workerd.settled = [Snapshot('next'), Snapshot('last')], []
     go_paid_release.reconcile()
-    assert workerd.settled == [('defer', 'next', go_paid_release.MAX_RETRY_WAIT_SECONDS)]
+    assert workerd.calls[2:] == [('next', 'funded', False)]
+    assert workerd.settled == [('finish', 'next'), ('defer', 'last', go_paid_release.MAX_RETRY_WAIT_SECONDS)]
     workerd.rows = []
     monkeypatch.setattr(go_paid_release, 'time', SimpleNamespace(time=lambda: NOW + DAY))
     go_paid_release.reconcile()
