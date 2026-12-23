@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Gestionar suscripción",
     "playBilledByGoogle": "Facturado por Google Play",
     "playPurchasePending": "Tu pago está pendiente. Omi Pro empezará cuando Google Play lo confirme.",
+    "playRestoreOtherSignIn": "Tu Omi Pro está en otra cuenta. Inicia sesión con la cuenta que usaste para comprarlo o contacta con soporte.",
+    "playRestoreUnavailable": "No pudimos verificar tu compra. Inténtalo de nuevo o contacta con soporte.",
+    "playRestoreSwitch": "Cambiar de cuenta",
+    "playRestoreSupport": "Contactar con soporte",
     "playPurchaseOtherAccount": "Esta compra de Google Play pertenece a otra cuenta de Omi.",
     "playPurchaseNotConfirmed": "Aún no pudimos confirmar tu compra. Lo intentaremos de nuevo automáticamente.",
     "playRenewalTerms": "Se renueva automáticamente al precio indicado hasta que lo canceles. Gestiónalo o cancélalo cuando quieras en Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Esta oferta ya no está disponible.",
     "shopifyClaimInvalid": "Este enlace no es válido. Revisa el correo de tu pedido para encontrar el enlace original.",
     "shopifyClaimFailed": "No se pudo canjear Omi Pro. Inténtalo de nuevo.",
-    "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}."
+    "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}.",
+    "playRestoreOtherSignInTitle": "Encontramos tu Omi Pro",
+    "playRestoreUnavailableTitle": "La restauración no se completó"
 }

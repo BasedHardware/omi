@@ -11,17 +11,25 @@ Measured under two keys. A trial that started before ``EDU_CUTOVER`` keeps
 after it is ``wear-trial-edu-v1``, 10% control by a hash of the uid alone (the Support email
 sequence uses the same rule, so the holdout gets neither channel). Control keeps the usual
 reminders and gets no lesson. The Omi rule ``wear-trial-morning-v1`` is the one switch for both.
+
+What it sends and when is read from that rule's payload every pass
+(utils/other/wear_sequence_config.py): the lessons and the tips after them (id, title, body, tap
+target, per-language text), the local send hour and how many days of a trial get a lesson. A field
+the payload leaves out keeps its built-in value; a payload that does not read is refused whole,
+the pass runs on the built-in values and counts a ``feature_flags`` fallback. The lessons a member
+was sent are kept by id, so an edited list never sends one of them again.
 """
 
 import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
-from typing import Any, Mapping, NamedTuple, Optional, cast
+from typing import Any, Collection, Mapping, NamedTuple, Optional, cast
 from uuid import NAMESPACE_URL, uuid5
 
 import pytz
 
+import utils.other.wear_sequence_config as config
 from database import silent_device_push_claims as claims
 from utils import omi_flags
 from utils.observability.fallback import record_fallback
@@ -41,11 +49,9 @@ ROSTER_MAX_AGE_SECONDS = 5400
 # Lessons taken per UTC day. The publisher refuses a roster of 3,000 members, and a member has
 # one 10:00 a day, so this only binds when something is wrong.
 MAX_LESSONS_PER_DAY = 4000
-# The sequence is for a new trial. A "trial" that runs for months (159 of the 652 on the roster
-# on 2026-12-17 ran 30 days, about 100 a year or more) stops getting a push every morning here
-# and is an ordinary account from then on.
-LESSON_WINDOW_SECONDS = 31 * 86400
-SEND_LOCAL_HOUR = 10
+# A trial that started before this (2026-12-23 00:00 UTC) got lessons before their ids were kept:
+# it is taken to have had the built-in lesson of each earlier trial day.
+IDS_KEPT_FROM = 1797984000
 
 
 class Lesson(NamedTuple):
@@ -56,70 +62,23 @@ class Lesson(NamedTuple):
     navigate_to: str
 
 
-# One per trial day. Each names a thing the shipped app does and opens the page it is on; none
-# carries anything the owner said.
-_LESSONS = (
-    (
-        'wear_all_day',
-        'Wear Omi all day',
-        'Put Omi on this morning and keep it on. It writes a summary of each conversation on its own.',
-        '/conversations',
-    ),
-    (
-        'ask_about_yesterday',
-        'Ask Omi about yesterday',
-        'Open chat and ask what you talked about yesterday. Omi answers from your conversations.',
-        '/chat',
-    ),
-    (
-        'tasks',
-        'Omi keeps your tasks',
-        'Omi picks out the tasks you mention. Open Tasks and check one off.',
-        '/action-items',
-    ),
-    (
-        'memories',
-        'Omi remembers for you',
-        'Omi saves facts about you from your conversations. Open Memories to see what it has learned.',
-        '/memories',
-    ),
-    (
-        'omi_for_mac',
-        'Omi for Mac',
-        'Get it at macos.omi.me and sign in with the same account. It records your calls on the computer.',
-        '/settings',
-    ),
-    (
-        'connect_ai',
-        'Use Omi in ChatGPT and Claude',
-        'Connect them in Settings. They can then answer from your conversations and memories.',
-        '/settings',
-    ),
-    (
-        'habit',
-        'Make it a habit',
-        'Charge Omi overnight and put it on in the morning. Each evening Omi sends a recap of your day.',
-        '/conversations',
-    ),
-    (
-        'search',
-        'Find anything you said',
-        'Search a name, a place or a topic. Omi shows the conversations where it came up.',
-        '/search',
-    ),
-)
-# Longer trials rotate these from the day after the last lesson. They open the device page.
-TIPS = (
-    ('What matters today?', 'Put on Omi and say your top priority out loud. Ask Omi about it tonight.'),
-    ('One idea worth keeping', 'Wear Omi on your walk. Say one idea aloud, then look for it in your notes.'),
-    ('A head start on tomorrow', 'Put on Omi and talk through the first step of a project you keep putting off.'),
-    ('What did you decide?', 'Wear Omi today. After a decision, say what you chose and why so you can find it later.'),
-    ('Try a voice note', 'Put on Omi and describe a problem in one minute. Read the summary for a fresh look.'),
-    ('Save a good recommendation', 'Wear Omi today. Say the name of a book or place you want to remember.'),
-    ('A question for tonight', 'Put on Omi. Say one thing you want to learn today, then ask Omi about it tonight.'),
-)
-TIP_NAVIGATE_TO = '/settings/device'
-LESSON_COUNT = len(_LESSONS)
+def plan() -> config.LessonPlan:
+    """What the sequence sends and when, from the Omi rule's payload; the built-in values when it
+    carries none or one that does not read."""
+    rule = omi_flags.snapshot().rules.get(MORNING_FLAG_KEY)
+    try:
+        return config.read_lessons(rule.payload if rule is not None else None)
+    except config.PayloadError as problem:
+        logger.error('wear_morning payload_refused field=%s', str(problem).split(':')[0])
+        record_fallback(
+            component='feature_flags',
+            from_mode='wear_trial_lessons_payload',
+            to_mode='wear_trial_lessons_built_in',
+            reason='other',
+            outcome='degraded',
+            log=logger,
+        )
+        return config.BUILT_IN_LESSONS
 
 
 def roster(now: datetime) -> Mapping[str, Any]:
@@ -172,9 +131,12 @@ class Morning:
     arm: str
     start: int
     end: int
+    # From the rule as the pass read it: days of the trial that get a lesson, and the local send hour.
+    window_days: int = config.BUILT_IN_LESSONS.window_days
+    send_hour: int = config.BUILT_IN_LESSONS.send_hour_local
 
     def in_trial(self, at: datetime) -> bool:
-        return self.start <= at.timestamp() < min(self.end, self.start + LESSON_WINDOW_SECONDS)
+        return self.start <= at.timestamp() < min(self.end, self.start + self.window_days * 86400)
 
     def record(self, uid: str, at: datetime, zone: str) -> bool:
         """The exposure, once per member and key, for both arms. False when PostHog did not take it."""
@@ -192,7 +154,7 @@ class Morning:
                 f'$feature/{self.key}': self.arm,
                 'starter_type': 'trial',
                 'assignment_day': at.astimezone(tz).date().isoformat(),
-                'trial_day': trial_day(self.start, at, tz),
+                'trial_day': trial_day(self.start, at, tz, self.send_hour),
                 '$insert_id': event_id,
             },
         ):
@@ -212,8 +174,14 @@ def edu_arm_for(uid: str) -> str:
     return CONTROL if bucket < EDU_CONTROL_PERCENT else TEST
 
 
-def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: datetime) -> Optional[Morning]:
-    """This account's trial on the roster while it lasts, for at most ``LESSON_WINDOW_SECONDS``;
+def member(
+    roster: Mapping[str, Any],
+    uid: str,
+    user: Mapping[str, Any],
+    at: datetime,
+    lessons: config.LessonPlan = config.BUILT_IN_LESSONS,
+) -> Optional[Morning]:
+    """This account's trial on the roster while it lasts, for at most ``lessons.window_days``;
     None before, after, or off the roster."""
     if not roster:
         return None
@@ -226,32 +194,54 @@ def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: dat
     if not interval or len(interval) != 2:
         return None
     start, end = interval
-    if not (0 < start <= at.timestamp() < min(end, start + LESSON_WINDOW_SECONDS)):
+    if not (0 < start <= at.timestamp() < min(end, start + lessons.window_days * 86400)):
         return None
     flag = omi_flags.resolve(MORNING_FLAG_KEY, uid)
     if not flag or not flag.enabled:
         return None
     if start < EDU_CUTOVER:
-        return Morning(MORNING_FLAG_KEY, arm_for(member_key), start, end)
-    return Morning(EDU_FLAG_KEY, edu_arm_for(uid), start, end)
+        return Morning(MORNING_FLAG_KEY, arm_for(member_key), start, end, lessons.window_days, lessons.send_hour_local)
+    return Morning(EDU_FLAG_KEY, edu_arm_for(uid), start, end, lessons.window_days, lessons.send_hour_local)
 
 
-def trial_day(start: int, at: datetime, zone: tzinfo) -> int:
-    """Which trial day ``at`` falls on: 1 on the first local day whose 10:00 hour begins at or
+def trial_day(start: int, at: datetime, zone: tzinfo, send_hour: int = config.BUILT_IN_LESSONS.send_hour_local) -> int:
+    """Which trial day ``at`` falls on: 1 on the first local day whose send hour begins at or
     after the trial started, then 2, 3, ... (0 on the day a trial starts after that hour began)."""
     began = datetime.fromtimestamp(start, tz=pytz.utc).astimezone(zone)
-    first = began.date() if began.hour < SEND_LOCAL_HOUR else began.date() + timedelta(days=1)
+    first = began.date() if began.hour < send_hour else began.date() + timedelta(days=1)
     return (at.astimezone(zone).date() - first).days + 1
 
 
-def lesson_for(start: int, at: datetime, zone: str) -> Optional[Lesson]:
-    """The lesson of this trial day; None on the day the trial started after the send hour began."""
-    day = trial_day(start, at, pytz.timezone(zone))
-    if day < 1:
+def lessons_had(uid: str, start: int, day: int) -> Collection[str]:
+    """Ids of the lessons this member was sent, on trial day ``day``."""
+    had = set(claims.lessons_had(uid))
+    if start < IDS_KEPT_FROM:
+        had.update(lesson.id for lesson in config.BUILT_IN_LESSONS.lessons[: max(day - 1, 0)])
+    return had
+
+
+def todays_lesson(
+    uid: str, trial: Morning, at: datetime, zone: str, lessons: config.LessonPlan, language: Any
+) -> Optional[Lesson]:
+    """Today's push for this member, never a lesson they were already sent."""
+    day = trial_day(trial.start, at, pytz.timezone(zone), lessons.send_hour_local)
+    return lesson_for(trial.start, at, zone, lessons, lessons_had(uid, trial.start, day), language)
+
+
+def lesson_for(
+    start: int,
+    at: datetime,
+    zone: str,
+    lessons: config.LessonPlan = config.BUILT_IN_LESSONS,
+    had: Collection[str] = (),
+    language: Any = None,
+) -> Optional[Lesson]:
+    """The push of this trial day for a member who had the lessons ``had``, in their language
+    when the rule carries it. None on the day the trial started after the send hour began, and
+    when the rule lists nothing left to send."""
+    day = trial_day(start, at, pytz.timezone(zone), lessons.send_hour_local)
+    message = lessons.pick(day, had)
+    if message is None:
         return None
-    if day <= LESSON_COUNT:
-        slug, title, body, navigate_to = _LESSONS[day - 1]
-        return Lesson(day, slug, title, body, navigate_to)
-    index = (day - LESSON_COUNT - 1) % len(TIPS)
-    title, body = TIPS[index]
-    return Lesson(day, f'tip_{index + 1}', title, body, TIP_NAVIGATE_TO)
+    title, body = message.text(language)
+    return Lesson(day, message.id, title, body, message.route)

@@ -45,6 +45,16 @@ KNOWN_RAW = {
         1,
         'Provisioning only for the synthetic Dream canary.',
     ),
+    ('database/flag_experiments.py', 'claim_arm.claim', 'users', 'set'): (
+        1,
+        'Existing profile only: the transaction reads the profile first and returns when it is gone, then '
+        'merge-sets one flag_experiments.<key> arm record; writes no privacy, entitlement or deletion field.',
+    ),
+    ('database/flag_experiments.py', 'mark_exposed.mark', 'users', 'set'): (
+        1,
+        'Existing profile and arm record only (read first in the transaction): merge-sets exposed_at on one '
+        'flag_experiments.<key> record; cannot provision a profile.',
+    ),
     ('database/google_calendar_preferences.py', 'save_selection', 'users', 'update'): (
         1,
         'Exists-only update of selected calendar account preference fields.',

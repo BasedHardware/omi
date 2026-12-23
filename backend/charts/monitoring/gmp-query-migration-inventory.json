@@ -586,7 +586,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(omi_batch_pipeline_census_registered_stocks or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
+      "expression": "(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -622,6 +622,19 @@
       ],
       "owner_title": "Batch delivered share sampler stale or missing",
       "owner_uid": "omi-batch-delivered-share-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (rate(omi_batch_pipeline_owner_wait_seconds_bucket{namespace=\"prod-omi-backend\",relet=\"false\",priority=\"fresh\"}[30m])))",
+      "file": "alerts/batch-gpu-capacity.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_owner_wait_seconds_bucket"
+      ],
+      "owner_title": "Fresh batch audio is waiting longer for a GPU worker",
+      "owner_uid": "omi-batch-gpu-fresh-wait-rising",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -2310,6 +2323,72 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_capture_finalization_failures_total{reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
+      "file": "alerts/pusher-finalization.json",
+      "issues": [],
+      "metrics": [
+        "omi_capture_finalization_failures_total"
+      ],
+      "owner_title": "Capture finalization - canonical memory admission failure",
+      "owner_uid": "omi-capture-finalization-memory-fence",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[30m]))",
+      "file": "alerts/pusher-finalization.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_accepted_total"
+      ],
+      "owner_title": "Capture finalization - success rate below paging floor",
+      "owner_uid": "omi-journey-capture-success-critical",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=~\"success|failure\"}[30m])), 1)",
+      "file": "alerts/pusher-finalization.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_terminal_total"
+      ],
+      "owner_title": "Capture finalization - success rate below paging floor",
+      "owner_uid": "omi-journey-capture-success-critical",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h]))",
+      "file": "alerts/pusher-finalization.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_accepted_total"
+      ],
+      "owner_title": "Capture finalization - accepted work is not settling",
+      "owner_uid": "omi-journey-capture-settle-gap",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h])) - sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\"}[1h]))",
+      "file": "alerts/pusher-finalization.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_accepted_total",
+        "omi_journey_terminal_total"
+      ],
+      "owner_title": "Capture finalization - accepted work is not settling",
+      "owner_uid": "omi-journey-capture-settle-gap",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
       "file": "alerts/pusher.json",
       "issues": [],
@@ -2562,45 +2641,6 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_capture_finalization_failures_total{reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
-      "file": "alerts/resilience.json",
-      "issues": [],
-      "metrics": [
-        "omi_capture_finalization_failures_total"
-      ],
-      "owner_title": "Capture finalization - canonical memory admission failure",
-      "owner_uid": "omi-capture-finalization-memory-fence",
-      "panel": null,
-      "pointer": "/data/0/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[30m]))",
-      "file": "alerts/resilience.json",
-      "issues": [],
-      "metrics": [
-        "omi_journey_accepted_total"
-      ],
-      "owner_title": "Capture finalization - success rate below paging floor",
-      "owner_uid": "omi-journey-capture-success-critical",
-      "panel": null,
-      "pointer": "/data/0/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=~\"success|failure\"}[30m])), 1)",
-      "file": "alerts/resilience.json",
-      "issues": [],
-      "metrics": [
-        "omi_journey_terminal_total"
-      ],
-      "owner_title": "Capture finalization - success rate below paging floor",
-      "owner_uid": "omi-journey-capture-success-critical",
-      "panel": null,
-      "pointer": "/data/1/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
       "expression": "sum(increase(omi_journey_accepted_total{journey=\"pusher_session\"}[30m]))",
       "file": "alerts/resilience.json",
       "issues": [],
@@ -2663,33 +2703,6 @@
       "owner_uid": "omi-journey-chat-success-critical",
       "panel": null,
       "pointer": "/data/4/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h]))",
-      "file": "alerts/resilience.json",
-      "issues": [],
-      "metrics": [
-        "omi_journey_accepted_total"
-      ],
-      "owner_title": "Capture finalization - accepted work is not settling",
-      "owner_uid": "omi-journey-capture-settle-gap",
-      "panel": null,
-      "pointer": "/data/0/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h])) - sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\"}[1h]))",
-      "file": "alerts/resilience.json",
-      "issues": [],
-      "metrics": [
-        "omi_journey_accepted_total",
-        "omi_journey_terminal_total"
-      ],
-      "owner_title": "Capture finalization - accepted work is not settling",
-      "owner_uid": "omi-journey-capture-settle-gap",
-      "panel": null,
-      "pointer": "/data/1/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7466,7 +7479,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 484
+    "query_consumers": 485
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

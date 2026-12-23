@@ -73,18 +73,84 @@ jobs:
       && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034
       && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)
     runs-on: ubuntu-slim
-    timeout-minutes: 3
+    # Admits the 5-minute checkout, its 5-minute recovery, the 5-minute
+    # candidate fetch and the diff, with runner overhead.
+    timeout-minutes: 20
     permissions:
       contents: read
     outputs:
       priority: ${{ steps.verify.outputs.priority }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage.
+        continue-on-error: true
+        timeout-minutes: 5
         with:
           ref: ${{ job.workflow_sha }}
+          filter: blob:none
           sparse-checkout: .github/workflows
+      - name: Recover checkout after a truncated fetch
+        # A shallow blobless checkout has no recovery inside actions/checkout,
+        # so a runner egress outage that outlasts its ~40s built-in retry reds
+        # a clean commit unless this step waits it out
+        # (FC-blobless-checkout-truncated-hydration).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          TARGET_SHA: ${{ job.workflow_sha }}
+          SPARSE_PATTERNS: .github/workflows
+        run: |
+          read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 240 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \
+                 --filter=blob:none --depth=1 origin "$TARGET_SHA" \
+               && git sparse-checkout init --cone \
+               && git sparse-checkout set "${sparse_paths[@]}" \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
       - name: Check immutable workflow and classifier revisions
         id: verify
+        timeout-minutes: 5
         env:
           WORKER_REF: ${{ job.workflow_ref }}
           CANDIDATE: ${{ github.sha }}
@@ -93,7 +159,36 @@ jobs:
           set -eu
           [[ "$WORKER_REF" == 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@refs/heads/main' ]] || exit 0
           [[ "$CANDIDATE" == "$CALLER" ]] || exit 0
-          git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"
+          # The candidate fetch is the step's only network call; retry it
+          # through a brief github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 240 ))
+          attempt=0
+          retry_delay=5
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::candidate fetch attempt ${attempt}"
+            if git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"; then
+              break
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::candidate fetch still fails after ${attempt} attempts in $(( SECONDS ))s"
+              exit 1
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::candidate fetch attempt ${attempt} failed; $(( remaining ))s left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 30 )); then
+              retry_delay=30
+            fi
+          done
           if git diff --quiet --no-renames HEAD "$CANDIDATE" -- .github/workflows/mobile-{pr,app}-checks.yml .github/actions .github/scripts scripts desktop/macos/scripts; then
             echo 'priority=true' >> "$GITHUB_OUTPUT"
           else
@@ -245,7 +340,8 @@ jobs:
       # Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
       - name: Stage 1 preflight (fast tier)
         if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
-        timeout-minutes: 3
+        # 240 s fetch-retry window in ci_preflight_fast.py plus 60 s for the fast checks.
+        timeout-minutes: 5
         env:
           DIFF_BASE: ${{ steps.changes.outputs.diff_base }}
         run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"

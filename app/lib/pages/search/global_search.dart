@@ -156,7 +156,17 @@ String _dayKey(DateTime day) =>
     '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
 
 class ApiGlobalSearchSource extends GlobalSearchSource {
-  const ApiGlobalSearchSource();
+  const ApiGlobalSearchSource({this.fetchScope = getConversationsResult});
+
+  final Future<({List<ServerConversation> items, bool ok, bool truncated})> Function({
+    int limit,
+    int offset,
+    String? cursor,
+    String? folderId,
+    bool? starred,
+    void Function(int)? onStorageCount,
+    void Function(ConversationPageHeaders)? onPageHeaders,
+  }) fetchScope;
 
   @override
   Future<ApiResult<SearchOverview>> overview() => getSearchOverview();
@@ -178,7 +188,7 @@ class ApiGlobalSearchSource extends GlobalSearchSource {
     const limit = 50;
     var count = 0;
     var page = const ConversationPageHeaders();
-    final result = await getConversationsResult(
+    final result = await fetchScope(
       cursor: cursor,
       onPageHeaders: (headers) => page = headers,
       limit: limit,
@@ -363,6 +373,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _debounce?.cancel();
     final parsed = parseConversationDateQuery(value);
     final query = value.trim();
+    // Whitespace leaves the scope visible, so its pending request still owns the result.
+    if (query.isEmpty && _scope != null) return;
     _generation++;
     if (_hasTasks || (query.isEmpty && _pickedStart == null)) {
       setState(() {
@@ -600,7 +612,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     });
     try {
       final page = await widget.source
-          .conversationsIn(folderId: scope.folderId, starred: scope.starred, offset: offset, cursor: _scopeCursor);
+          .conversationsIn(folderId: scope.folderId, starred: scope.starred, offset: offset, cursor: _scopeCursor)
+          .timeout(const Duration(seconds: 15));
       if (!mounted || generation != _generation) return;
       setState(() {
         _scopeConversations = [..._scopeConversations, ...page.items];

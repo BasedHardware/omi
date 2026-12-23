@@ -32,8 +32,15 @@ var publicationSchema string
 //go:embed migrations/007_publication_parked.sql
 var publicationParkedSchema string
 
+//go:embed migrations/008_purge_wait.sql
+var purgeWaitSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool *pgxpool.Pool
+	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
+	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
+}
 
 // New constructs a privacy store using the supplied pool.
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
@@ -44,8 +51,8 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema)
-		return err
+		// Every run replays all of this. Give up on a busy table instead of queueing uploads behind the lock.
+		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema)
 	})
 }
 
@@ -54,6 +61,14 @@ func (s Store) Ready(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
 		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks,
 		session_publication_targets(clock_timestamp(), 0) LIMIT 0`)
+	return err
+}
+
+// PurgeReady checks the columns that only the cleanup worker uses. Uploads do not need them.
+func (s Store) PurgeReady(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `SELECT p.wait_reason,c.staging_wait_reason,c.staging_wait_since,e.wait_reason,e.retry_at,
+		o.withheld_text,o.withheld_since,o.withheld_retry_at,o.withheld_wait_reason
+		FROM session_privacy_purges p,session_chunks c,session_external_parts e,session_owner_privacy o LIMIT 0`)
 	return err
 }
 
@@ -108,32 +123,47 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		if err != nil || result.RowsAffected() == 0 {
 			return err
 		}
+		if notice.Deleting {
+			// Fencing the chunks drops their leases, so record how long a worker can still
+			// upload a result before the owner's staging prefix is swept.
+			if _, err = tx.Exec(ctx, enqueueAccountPurge, notice.UID); err != nil {
+				return err
+			}
+		}
 		if notice.Refused {
 			if fenceErr := fenceChunks(ctx, tx, notice.UID, notice.PurgeStaging); fenceErr != nil {
 				return fenceErr
 			}
 		}
-		if notice.Deleting {
-			_, err = tx.Exec(ctx, enqueuePurge, notice.UID, "")
-		} else {
-			_, err = tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID)
-		}
-		if err == nil && !notice.Refused {
-			_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_if_refused_at=NULL
-				WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, notice.UID)
-		}
-		return err
+		return liftDuties(ctx, tx, notice)
 	})
+}
+
+// liftDuties drops the cleanup that only a refusal or a deletion owed.
+func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
+	if notice.Deleting {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID); err != nil || notice.Refused {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_if_refused_at=NULL
+		WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, notice.UID)
+	return err
 }
 
 func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) error {
 	// A policy refusal retires outstanding chunks while preserving upload
-	// receipts. A vendor transcript saved on a reservation was never published
-	// and is erased with it. Remember the lease of a paid reservation fenced by
-	// a notice that lacks the policy reason, so a later projection can safely
-	// schedule cleanup.
-	_, err := tx.Exec(ctx, `WITH fenced AS (
-		UPDATE session_chunks SET
+	// receipts. A vendor transcript saved on a reservation was never published,
+	// so it is withheld for the cleanup to erase. Remember the lease of a paid
+	// reservation fenced by a notice that lacks the policy reason, so a later
+	// projection can safely schedule cleanup.
+	// The owner is not metered: only a completed chunk counts.
+	_, err := tx.Exec(ctx, `WITH old AS (
+		SELECT uid,chunk_key,result FROM session_chunks
+		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending')) FOR UPDATE
+	), withheld AS (`+saveWithheldSQL+`)
+	UPDATE session_chunks c SET
 			state=CASE WHEN $2 OR authorized_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
 			lease_until=NULL,paid=(authorized_at IS NOT NULL),result=NULL,
 			settled_at=CASE WHEN $2 OR authorized_at IS NOT NULL THEN statement_timestamp() END,
@@ -145,34 +175,20 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 				GREATEST(statement_timestamp(), LEAST(lease_until,statement_timestamp()+interval '15 minutes')) END,
 			reservation=CASE WHEN authorized_at IS NOT NULL THEN reservation END,
 			reserved_at=CASE WHEN authorized_at IS NOT NULL THEN reserved_at END
-		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending'))
-		RETURNING uid,paid,COALESCE(metadata->>'funding'='byok',false) AS byok
-	)
-	-- BYOK chunks keep their paid mark but are not metered against the owner.
-	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid AND NOT byok GROUP BY uid
-	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, purgeStaging)
+		FROM old WHERE c.uid=old.uid AND c.chunk_key=old.chunk_key`, uid, purgeStaging)
 	if err == nil {
-		// A failed chunk is never published. Drop any text it still holds,
-		// including receipts fenced before the column was cleared above.
-		_, err = tx.Exec(ctx, `UPDATE session_chunks SET result=NULL
-			WHERE uid=$1 AND state='failed' AND result IS NOT NULL`, uid)
+		// Includes receipts on chunks that failed before this refusal.
+		_, err = tx.Exec(ctx, withholdSQL, uid, purgeStaging)
 	}
 	if err == nil && purgeStaging {
-		// An expired reservation may already be failed and accounted for.
+		// An expired reservation may already be failed and accounted for, and a
+		// transcribed chunk keeps its source audio.
 		// Schedule its cleanup without touching usage or an existing purge due time.
+		// It is never due before now, so its age counts from this refusal.
 		_, err = tx.Exec(ctx, `UPDATE session_chunks
-			SET staging_purge_at=COALESCE(staging_purge_if_refused_at,statement_timestamp()),
+			SET staging_purge_at=GREATEST(staging_purge_if_refused_at,statement_timestamp()),
 				staging_purge_if_refused_at=NULL
-			WHERE uid=$1 AND state='failed' AND object_uri IS NOT NULL AND staging_purge_at IS NULL`, uid)
-	}
-	if err == nil && purgeStaging {
-		// E2EE and sync-off forbid publishing text the session has not flushed.
-		// Settlement stamps the result with the session revision, even for
-		// the first chunk written before dirty_since. Keep flushed results
-		// for rebuild and leave deletion-grace results available for restore.
-		_, err = tx.Exec(ctx, `UPDATE session_chunks c SET result=NULL FROM sessions s
-			WHERE c.uid=$1 AND s.uid=c.uid AND s.session_id=c.session_id AND c.state='complete'
-			  AND c.result IS NOT NULL AND c.result_revision>s.flushed`, uid)
+			WHERE uid=$1 AND state IN ('failed','complete') AND object_uri IS NOT NULL AND staging_purge_at IS NULL`, uid)
 	}
 	return err
 }

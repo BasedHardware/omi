@@ -52,6 +52,10 @@ func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.
 	body, err := s.detailBody(ctx, call, q)
 	err = classify(err)
 	if r, ok := errors.AsType[refusal](err); ok {
+		// The snapshot has closed. Only Python can reacquire the enrichment lease.
+		if r.reason == reasonEnrichmentOwed && q.CanForwardDetail {
+			return nil, apix.ErrForwardDetail
+		}
 		s.list.metrics.refused(routeDetail, r)
 	}
 	return body, err

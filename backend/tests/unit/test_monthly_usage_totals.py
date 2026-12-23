@@ -52,9 +52,9 @@ def test_one_read_replaces_month_scan_with_identical_result(monkeypatch, start):
     assert reader(*args) == legacy
     assert store.reads == 1
     if start is None or start.month == 9 or start.day == 1 and start.month == 10:
-        assert legacy_reads == 744
+        assert legacy_reads == 744 + (start is not None)  # the allowance reader also asks for Go's published seconds
     elif start.month == 10:
-        assert legacy_reads == 9 * 24
+        assert legacy_reads == 9 * 24 + 1
 
 
 def test_disabled_or_bad_epoch_never_reads_projection(monkeypatch):
@@ -244,3 +244,63 @@ def test_ready_doc_under_another_epoch_is_a_missing_baseline_not_corruption(monk
     with pytest.raises(ValueError) as raised:
         totals.verified_transcription_seconds(doc, NOW)
     assert not isinstance(raised.value, totals.UsageBaselineNotReady)
+
+
+def go_left(monkeypatch, store, *, reserved, limit, credit=None, gate=False):
+    """What Go still admits: the seconds the edge signs, less everything Go has reserved."""
+    from types import SimpleNamespace
+
+    from utils.batch_pipeline import go_session_intake
+
+    usage = user_usage.get_monthly_usage_stats_since('u', NOW, datetime(2026, 9, 30))
+    if gate:
+        monkeypatch.setattr(subscription, 'cloud_admission_enabled', lambda *a: True)
+        monkeypatch.setattr(subscription, 'transcription_allowance_seconds', lambda plan: limit)
+        allowance = subscription.resolve_transcription_allowance(
+            'u',
+            subscription=SimpleNamespace(plan=PlanType.plus, status='active'),
+            usage=usage,
+            byok_active=False,
+        )
+    else:
+        allowance = subscription._monthly_allowance('u', limit, usage, credit)
+    assert allowance.managed
+    return go_session_intake.allowance_claim(allowance, '2026-10')[0] - reserved
+
+
+@pytest.mark.parametrize('case', ['month total', 'rebuilt', 'hourly fallback', 'cloud gate'])
+def test_go_published_seconds_come_off_once_whichever_way_usage_was_read(monkeypatch, case):
+    store = seeded_month()
+    used = sum(range(744))  # 6000 of them are Go's
+    row = store.docs['users/u/monthly_usage_totals/2026-10']
+    row['go_published_seconds'] = 6000
+    monkeypatch.setattr(user_usage, 'db', store)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}' if case == 'hourly fallback' else '{"usage_month_total":100}')
+    if case == 'rebuilt':
+        row['ready'] = False
+    left = go_left(monkeypatch, store, reserved=6000, limit=used + 12000, gate=case == 'cloud gate')
+    assert left == 12000
+    assert store.docs['users/u/monthly_usage_totals/2026-10']['go_published_seconds'] == 6000
+
+
+def test_support_credit_is_whole_after_go_spent_the_plan(monkeypatch):
+    from utils import support_credit
+
+    store = seeded_month()
+    store.docs['users/u/monthly_usage_totals/2026-10']['go_published_seconds'] = 6000
+    monkeypatch.setattr(user_usage, 'db', store)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
+    credit = subscription.TranscriptionAllowance('managed', 7200, support_credit.REASON, limit_seconds=18000)
+    monkeypatch.setattr(support_credit, 'after_plan', lambda *a, **k: credit)
+    assert go_left(monkeypatch, store, reserved=6000, limit=18000) == 7200
+
+
+def test_an_unreadable_go_count_is_unknown_never_zero(monkeypatch):
+    from utils.batch_pipeline import go_session_intake
+
+    stats = totals.with_go_published({'transcription_seconds': 10}, 'u', NOW, firestore_client=None)
+    assert stats['go_published_seconds'] is None and not user_usage._s4_valid_month_stats(stats)
+    allowance = subscription._monthly_allowance('u', 18000, stats, None)
+    assert allowance.managed and allowance.remaining_seconds == 17990  # live transcription is unaffected
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable):
+        go_session_intake.allowance_claim(allowance, '2026-10')

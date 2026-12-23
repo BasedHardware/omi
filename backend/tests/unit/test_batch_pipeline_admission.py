@@ -15,6 +15,7 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 from prometheus_client import CollectorRegistry
 import pytest
 
+from config.policy import resolve_batch_policy
 from database.batch_pipeline_intake import admit
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import admission
@@ -24,13 +25,18 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 
 
+def _spend_policy(binding: ProjectionBinding):
+    # Exercise spend authorization independently of the process-wide batch rollout.
+    return resolve_batch_policy(
+        binding.owner_id, flags={'BATCH_PIPELINE_ENABLED': 'true', 'BATCH_PIPELINE_PERCENT': '100'}
+    )
+
+
 def authorize(*args, **kwargs):
     return asyncio.run(admission.authorize(*args, **kwargs))
 
 
 def setup(monkeypatch, *, fresh=False, priority=None, lane=None):
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     store = MemoryStore()
     work = replace(
         item('segment', owner='synthetic-owner', priority=priority if priority is not None else 0 if fresh else 2),
@@ -44,6 +50,7 @@ def setup(monkeypatch, *, fresh=False, priority=None, lane=None):
         binding,
         0,
         namespace='batch_pipeline_test_spend',
+        policy=_spend_policy(binding),
         intake={
             'owner_id': work.owner_id,
             'total_audio_seconds': 3600,
@@ -729,8 +736,6 @@ def test_missing_intake_fresh_unit_without_a_duration_is_held_too(monkeypatch):
 def test_missing_intake_siblings_each_reserve_their_own_audio(monkeypatch):
     # The Redis guard charges a key once; two siblings under the shared content key would be
     # admitted while only the first one's length was reserved.
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     store = MemoryStore()
     units = [
         replace(
@@ -747,6 +752,7 @@ def test_missing_intake_siblings_each_reserve_their_own_audio(monkeypatch):
         binding,
         0,
         namespace='batch_pipeline_test_spend',
+        policy=_spend_policy(binding),
         intake={'owner_id': 'synthetic-owner', 'segment_ids': ['first', 'second'], 'total_audio_seconds': 65},
     )
     _drop_intake(store)
@@ -837,8 +843,6 @@ def test_surviving_unit_of_a_partially_purged_intake_passes_admission(monkeypatc
     """(c) After a conversation purge trims a shared intake, its other conversation's unit is admitted."""
     from database.batch_pipeline_purge import trimmed_intake
 
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     store = MemoryStore()
     units = [
         replace(
@@ -855,6 +859,7 @@ def test_surviving_unit_of_a_partially_purged_intake_passes_admission(monkeypatc
         binding,
         0,
         namespace='batch_pipeline_test_spend',
+        policy=_spend_policy(binding),
         intake={
             'owner_id': 'synthetic-owner',
             'segment_ids': ['purged', 'survivor'],
@@ -911,3 +916,20 @@ def test_fresh_policy_reads_overlap_but_both_precede_lease_seal(monkeypatch, out
     assert receipt['retry_after'] == ({} if outcome == 'allow' else {'segment': 123 if outcome == 'restricted' else 30})
     assert ('compute_admission_token' in store.rows['jobs', 'segment']) == (outcome == 'allow')
     reserve.assert_not_called()
+
+
+def test_retained_native_tag_after_policy_prevents_first_grant(monkeypatch):
+    store, _, lease, _ = setup(monkeypatch, fresh=True)
+    job = store.rows['jobs', 'segment']
+    job['projection_binding'].update(native_record=True, target_conversation_id='record')
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *_: True)
+
+    def tag(*args, **kwargs):
+        store.rows['conversations', 'synthetic-owner/record'] = {'retained_without_transcription_at': None}
+        return True, 'entitled'
+
+    monkeypatch.setattr(admission, 'batch_admission', tag)
+    receipt = authorize(store, tokens(lease), now=1)
+    assert receipt['allowed'] == []
+    assert receipt['held_reason'] == {'segment': 'retained_without_transcription'}
+    assert 'compute_admission_token' not in store.rows['jobs', 'segment']

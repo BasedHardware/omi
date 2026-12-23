@@ -1,0 +1,397 @@
+[
+  {
+    "uid": "omi-batch-gpu-ramp-pending",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch GPU capacity",
+    "title": "Batch GPU workers cannot get an L4 before the weekday peak",
+    "condition": "E",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(kube_pod_status_phase{namespace=\"prod-omi-backend\",phase=\"Pending\",pod=~\"prod-omi-batch-pipeline-worker-[0-9a-z]+-[0-9a-z]+\"}) * scalar(((day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8) * (hour() < bool 16)))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "E"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "D",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "E",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-22T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "At least one batch worker has been Pending for 30 minutes during the weekday ramp (08:00-16:00Z).",
+      "user_impact": "None yet. If the L4 stockout lasts into the US afternoon, batch transcripts may arrive late.",
+      "scope": "Primary prod batch-pipeline-worker pods, Mon-Fri 08:00-16:00Z. The Parakeet borrower and T4 fallback pods are excluded.",
+      "verification": "Read the Pending pod's events for FailedScheduling and the batch-pipeline-pool scale-up errors, then compare HPA desired with ready workers.",
+      "safe_next_action": "If GCE is out of L4s, tell Release now: 4 to 6 hours remain to use the capacity runbook's fallbacks before the peak. Do not roll the worker while a pod is Pending.",
+      "evaluated_bad": "ro-prod replay 2026-12-17 to 2026-12-22: one ramp firing, Mon 2026-12-21 08:35Z, when the floor stepped from 6 to 10.",
+      "evaluated_good": "Same replay: Thu 2026-12-17 and Fri 2026-12-18 ramps stayed quiet; weekend Pending runs are outside the ramp.",
+      "threshold": "$A > 0 for 30m",
+      "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-gpu-ramp-pending",
+      "component": "batch-pipeline",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-batch-gpu-fresh-wait-rising",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch GPU capacity",
+    "title": "Fresh batch audio is waiting longer for a GPU worker",
+    "condition": "E",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(omi_batch_pipeline_owner_wait_seconds_bucket{namespace=\"prod-omi-backend\",relet=\"false\",priority=\"fresh\"}[30m])))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 102",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "E"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "D",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "E",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-22T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "The 30-minute p95 wait for a fresh unit's first lease has been over 102 seconds for 15 minutes.",
+      "user_impact": "New recordings may be transcribed a few minutes late, and the delay is likely to grow if demand keeps rising.",
+      "scope": "First leases (relet=false) of fresh batch units on the prod workers. Retries and older backlog are excluded.",
+      "verification": "Compare ready workers with HPA desired, then read the fresh claimable count. Ready below desired is missing capacity; ready at desired is a burst.",
+      "safe_next_action": "If workers are Pending, follow the L4 stockout steps in the capacity runbook. If all are Ready, look for a burst or a slow GPU stage before adding capacity.",
+      "evaluated_bad": "ro-prod replay 2026-12-17 to 2026-12-22: eight firings, including Sat 2026-12-19 19:20Z in the L4 stockout.",
+      "evaluated_good": "Same replay: Fri 2026-12-18 US day peaked at 54 seconds and Mon 2026-12-21 at 48 seconds.",
+      "threshold": "$A > 102 for 15m",
+      "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-gpu-fresh-wait-rising",
+      "component": "batch-pipeline",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-batch-gpu-floor-at-cap",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch GPU capacity",
+    "title": "Batch GPU demand has reached the approved 14-GPU floor cap",
+    "condition": "E",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(last_over_time(omi:batch_gpu_auto_floor_peak[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A >= 14",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "E"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "D",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "E",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-22T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "2h",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "The measured weekday floor has been at its approved cap of 14 L4s for two hours.",
+      "user_impact": "None yet. If demand keeps growing, weekday batch transcripts may slow down within days.",
+      "scope": "The self-adjusting weekday floor (7-day p95 demand, clamped to 4-14). It cannot rise past 14 by itself.",
+      "verification": "Read omi:batch_gpu_demand_replicas_peak:5m for the last week, and check the live HPA maximum and node pool maximum. Workers above either never start.",
+      "safe_next_action": "Decide between a higher cap (cost) and GPU efficiency work. A higher cap needs the node pool maximum raised first, then the HPA maximum, then the clamp.",
+      "evaluated_bad": "Synthetic: a 7-day peak p95 demand above 13 L4s gives 14.",
+      "evaluated_good": "ro-prod replay ending 2026-12-22 05:05Z: peak p95 demand of 10.82 L4s gives 11.",
+      "threshold": "$A >= 14 for 2h",
+      "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-gpu-floor-at-cap",
+      "component": "batch-pipeline",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
+    },
+    "record": null
+  }
+]

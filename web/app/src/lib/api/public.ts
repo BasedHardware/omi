@@ -230,191 +230,30 @@ export interface V2AppsResponse {
   };
 }
 
-export interface V2SingleCapabilityResponse {
-  data: V2AppData[];
-  pagination: V2PaginationInfo;
-  capability: {
-    id: string;
-    title: string;
-  };
-}
-
-/**
- * Fetch apps from v2/apps endpoint (grouped by capability)
- * Returns paginated groups of apps (much smaller than v1)
- * @param includeReviews - Whether to include review data (default: false)
- */
-export async function getAppsV2(includeReviews = false): Promise<V2AppsResponse> {
-  try {
-    const url = `${publicApiBaseUrl()}/v2/apps${includeReviews ? '?include_reviews=true' : ''}`;
-    // Cache for 5 minutes
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      console.error('Failed to fetch v2 apps:', response.status);
-      return {
-        groups: [],
-        meta: { capabilities: [], groupCount: 0, limit: 20, offset: 0 },
-      };
-    }
-
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    console.error('Error fetching v2 apps:', error);
-    return {
-      groups: [],
-      meta: { capabilities: [], groupCount: 0, limit: 20, offset: 0 },
-    };
-  }
-}
-
-/**
- * Fetch apps for a specific capability from v2/apps endpoint
- * @param capability - The capability ID (e.g., 'chat', 'memories', 'external_integration')
- * @param offset - Pagination offset (default: 0)
- * @param limit - Number of items per page (default: 50, max: 50)
- * @param includeReviews - Whether to include review data (default: false)
- */
-export async function getAppsByCapability(
-  capability: string,
-  offset = 0,
-  limit = 50,
+// The API pages every group at the same offset. Use its maximum page size to
+// avoid repeating a full upstream catalog lookup for each capability.
+export async function getAppsV2(
   includeReviews = false,
-): Promise<V2SingleCapabilityResponse> {
-  try {
-    const params = new URLSearchParams({
-      capability,
-      offset: offset.toString(),
-      limit: limit.toString(),
-    });
+  offset = 0,
+  signal?: AbortSignal,
+): Promise<V2AppsResponse> {
+  const params = new URLSearchParams({ limit: '100', offset: String(offset) });
+  if (includeReviews) params.set('include_reviews', 'true');
+  const response = await fetch(`${publicApiBaseUrl()}/v2/apps?${params}`, { signal });
+  if (!response.ok) throw new Error(`Marketplace request failed (${response.status})`);
 
-    if (includeReviews) {
-      params.append('include_reviews', 'true');
-    }
-
-    const url = `${publicApiBaseUrl()}/v2/apps?${params.toString()}`;
-    // Cache for 5 minutes
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      console.error(
-        `Failed to fetch apps for capability ${capability}:`,
-        response.status,
-      );
-      return {
-        data: [],
-        pagination: {
-          total: 0,
-          count: 0,
-          offset: 0,
-          limit: limit,
-          hasNext: false,
-          hasPrevious: false,
-          links: { next: null, previous: null },
-        },
-        capability: { id: capability, title: capability },
-      };
-    }
-
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    console.error(`Error fetching apps for capability ${capability}:`, error);
-    return {
-      data: [],
-      pagination: {
-        total: 0,
-        count: 0,
-        offset: 0,
-        limit: limit,
-        hasNext: false,
-        hasPrevious: false,
-        links: { next: null, previous: null },
-      },
-      capability: { id: capability, title: capability },
-    };
+  const page: V2AppsResponse = await response.json();
+  if (
+    !Array.isArray(page.groups) ||
+    page.meta?.offset !== offset ||
+    !Number.isSafeInteger(page.meta.limit) ||
+    page.meta.limit <= 0 ||
+    page.groups.some(
+      (group) =>
+        !Array.isArray(group.data) || typeof group.pagination?.hasNext !== 'boolean',
+    )
+  ) {
+    throw new Error('Invalid marketplace page');
   }
-}
-
-/**
- * Fetch ALL apps from v2 by paginating through all capability groups
- * This should only be used during build time for SSG
- * Makes multiple requests but ensures all apps are available
- * @param includeReviews - Whether to include review/rating data (default: false)
- */
-export async function getAllAppsV2(includeReviews = false): Promise<V2AppData[]> {
-  try {
-    const allApps: V2AppData[] = [];
-    const { groups } = await getAppsV2(includeReviews);
-
-    console.log('Fetching all v2 apps with pagination...');
-
-    // For each capability group
-    for (const group of groups) {
-      console.log(
-        `- ${group.capability.id}: ${group.pagination.count} of ${group.pagination.total} apps`,
-      );
-
-      // Add first page apps
-      allApps.push(...group.data);
-
-      // If there are more pages, fetch them
-      if (group.pagination.hasNext) {
-        const totalPages = Math.ceil(group.pagination.total / group.pagination.limit);
-
-        // Fetch remaining pages
-        for (let page = 1; page < totalPages; page++) {
-          const offset = page * group.pagination.limit;
-          const response = await getAppsByCapability(
-            group.capability.id,
-            offset,
-            group.pagination.limit,
-            includeReviews,
-          );
-
-          console.log(
-            `  Fetched page ${page + 1}/${totalPages} (${response.data.length} apps)`,
-          );
-          allApps.push(...response.data);
-        }
-      }
-    }
-
-    console.log(`Total apps fetched: ${allApps.length}`);
-
-    // Deduplicate apps by ID (apps can appear in multiple capability groups)
-    const uniqueAppsMap = new Map<string, V2AppData>();
-    for (const app of allApps) {
-      if (!uniqueAppsMap.has(app.id)) {
-        uniqueAppsMap.set(app.id, app);
-      }
-    }
-
-    const uniqueApps = Array.from(uniqueAppsMap.values());
-    console.log(`Unique apps after deduplication: ${uniqueApps.length}`);
-
-    return uniqueApps;
-  } catch (error) {
-    console.error('Error fetching all v2 apps:', error);
-    return [];
-  }
-}
-
-/**
- * Find a specific app by ID from v2/apps response
- * Searches through ALL apps (paginated) to find the app
- * @param id - The app ID to search for
- */
-export async function findAppById(id: string): Promise<V2AppData | null> {
-  try {
-    // Use getAllAppsV2 to search through all 625 apps, not just first 85
-    // Include reviews to get rating data
-    const allApps = await getAllAppsV2(true);
-    const app = allApps.find((app) => app.id === id);
-    return app || null;
-  } catch (error) {
-    console.error(`Error finding app by ID ${id}:`, error);
-    return null;
-  }
+  return page;
 }

@@ -51,18 +51,18 @@ checks remain authoritative for already claimed audio. See
 
 ## Sync storage round trips
 
-Retained server-only `open_loop_extractions` never reach the conversation
-write codec as encoded blobs. When the row's protection level is unchanged,
-sync assignment carries the stored blob and its compression marker verbatim —
-no decrypt/decompress on any transaction replay. A protection-level change
-(strictly: migration, mixed-protection assignment and smart absorbs, or a
-processor racing a migration) decodes the retained extraction and re-protects
-it at the destination level; an unreadable blob then aborts the write before
-any transaction write rather than becoming empty content. Assignment and donor
-redirects still commit in one transaction. Client conversation models omit
-both the extraction and its compression marker. Persistence/finalize diagnostics
-emit only closed `value_error_reason` tokens: `open_loop_extractions_not_object`,
-`other_value_error`, or `none` for other exception types.
+The Python `FIRESTORE_READ_LEVERS` keys `sync_upload_transaction_reads` and `sync_status_transaction_reads` default to 100. Set either key to 0 to restore fresh reads for that route.
+At 100 with privacy shadow checks off, each batch transaction attempt shares full snapshots under `users/`.
+Retries, authority tokens and account deletion markers always use fresh reads.
+
+Retained server-only `open_loop_extractions` never reach the conversation write codec as encoded blobs. When the row's protection
+level is unchanged, sync assignment carries the stored blob and its compression marker verbatim — no decrypt/decompress on any
+transaction replay. A protection-level change (strictly: migration, mixed-protection assignment and smart absorbs, or a processor
+racing a migration) decodes the retained extraction and re-protects it at the destination level; an unreadable blob then aborts
+the write before any transaction write rather than becoming empty content. Assignment and donor redirects still commit in one
+transaction. Client conversation models omit both the extraction and its compression marker. Persistence/finalize diagnostics emit
+only closed `value_error_reason` tokens: `open_loop_extractions_not_object`, `other_value_error`, or `none` for other exception
+types.
 
 ## Desktop local segment upload
 
@@ -84,6 +84,10 @@ worker; processing jobs remain cancelled while the owning worker atomically reco
 and clears the boolean. This acknowledgement does not remove conversations already imported.
 A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
 settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
+
+## Signed phone original retention
+
+[`RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY`](changes/2026-12-22-signed-phone-original.md) defaults off.
 
 ## Legacy sync staging and batch cleanup custody
 
@@ -1482,3 +1486,11 @@ To stop, set `stopped=1` there (create if absent), then remove the override. Eac
 ## Held audio replay acknowledgement
 
 GET leaves custody unchanged. The optional [failure counts](changes/2026-12-19-held-replay.md) on manifest reads carry no identifiers. POST persists the conversation, then validates every job in one transaction before releasing holds. A competing settlement returns 409. Keep the exact request until success covers every ID. Replaying a fully linked set returns its original conversation.
+
+### V3 paid outline replay
+
+`OMI_V3_OUTLINE_REPLAY` defaults on for live `key` and `key_np`. After ordinary misses, match owner,
+source revisions, prompt, [language](changes/2026-12-09-v3-outline-output-language.md), policy and model contract.
+Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cache, first to evict.
+`off` skips replay and drops reserve rows on the next successful pass. Count hits separately from
+[model dispatches](changes/2026-12-10-v3-outline-call-attribution.md). A miss can still stop at admission.

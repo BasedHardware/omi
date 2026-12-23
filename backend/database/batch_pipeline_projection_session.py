@@ -13,6 +13,7 @@ from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from config.capture_retention import RETAINED_AT
 from config import historical_tier
 from config.batch_pipeline import (
     projection_source_deleted_enabled,
@@ -130,6 +131,20 @@ def _ready_followup_privacy_ids(segment, binding, job, entry):
 
 # Why a receipt is held (``hold_reason``) and, for an assignment conflict, its subtype.
 HOLD_FIELDS = ('hold_reason', 'hold_conflict_subtype')
+
+
+def check_retained_target(client, transaction, binding):
+    """A queued result may predate the marker. Do not publish it or enqueue follow-ups."""
+    if (binding.native_record or binding.record_origin) and binding.target_conversation_id:
+        ref = (
+            client.collection('users')
+            .document(binding.owner_id)
+            .collection('conversations')
+            .document(binding.target_conversation_id)
+        )
+        row = ref.get(transaction=transaction, field_paths=[RETAINED_AT]).to_dict() or {}
+        if RETAINED_AT in row:
+            raise ProjectionBlocked('retained without transcription')
 
 
 class ProjectionSession:
@@ -513,6 +528,7 @@ class ProjectionSession:
                 raise ProjectionBlocked('privacy refusal no longer applies')
         finally:
             self._privacy_fence_ids = None
+        check_retained_target(self.client, transaction, self.binding)
         if self.content_assignment:
             from utils.batch_pipeline.owner_cloud_sync import owner_cloud_sync
 

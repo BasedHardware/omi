@@ -37,6 +37,10 @@ func (s sessionHTTP) receipt(w http.ResponseWriter, r *http.Request, uid string)
 			if err != nil || handle == "" {
 				return err
 			}
+			// A miss sends the phone's retry to admission, which reopens it.
+			if reopen, lookupErr := s.store.ReopenableUpload(ctx, a, handle); reopen || lookupErr != nil {
+				return lookupErr
+			}
 			projection, err := s.store.Status(ctx, a, handle)
 			if err != nil {
 				return err

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-agent-card-payload.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent with a title from its rule payload, on day 2",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-home-mac-card-payload.png",
+      "platform": "mobile-ios",
+      "description": "Get Omi for Mac with a title and a second line from its rule payload, on day 3",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-home-tasks-card-payload.png",
+      "platform": "mobile-ios",
+      "description": "Unresolved tasks with payload text, a floor of 3 open tasks and its own day 5",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

@@ -145,6 +145,10 @@ class _User extends ChangeNotifier implements UserProvider {
   @override
   bool get privateCloudSyncEnabled => false;
   @override
+  bool get privateCloudSyncKnown => true;
+  @override
+  bool get privateCloudSyncSaving => false;
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -320,6 +324,29 @@ void main() {
   }
 
   const pages = {'multi-file card': AutoSyncPage(), 'classic card': SyncPage()};
+
+  for (final reason in RateLimitReason.values) {
+    for (final autoSync in [false, true]) {
+      testWidgets('Offline Sync pause: $reason, Auto-Sync=$autoSync', (tester) async {
+        SharedPreferencesUtil().autoSyncOfflineRecordings = autoSync;
+        await tester.runAsync(() async => _limiter.markLimited(retryAfterSeconds: 60, reason: reason));
+        final sync = _Sync([_phoneWal('audio_1790730000.bin')]);
+        addTearDown(sync.dispose);
+        for (final page in pages.values) {
+          await pumpCard(tester, page, sync);
+          final title = switch (reason) {
+            RateLimitReason.dispatchHold => autoSync ? l.syncCardUploadsPaused : l.syncCardBackendBusy,
+            RateLimitReason.fairUse => autoSync ? l.syncCardRateLimited : l.fairUseBannerStatus(l.syncCardBackendBusy),
+            RateLimitReason.backendBusy => l.syncCardBackendBusy,
+            RateLimitReason.edgeThrottle => null, // Both views intentionally hide short edge throttles.
+          };
+          if (title != null) expectReadable(tester, title);
+          expect(find.text(l.syncCardThrottlePaused), findsNothing);
+          expect(find.text(l.autoUploadOffAutoSync), autoSync ? findsNothing : findsOneWidget);
+        }
+      });
+    }
+  }
 
   testWidgets('repeated server pacing names the wait and retry policy until a success', (tester) async {
     final wal = _phoneWal('audio_repeat_1790730000.bin');

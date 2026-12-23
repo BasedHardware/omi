@@ -78,7 +78,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	if !slices.Equal(got, []string{"Speech"}) {
 		t.Fatalf("transcript: %v", got)
 	}
-	initReads, flushReads := 2, 0
+	initReads, flushReads := 4, 0
 	if _, budgeted := any(writer.Docs).(sessionTransaction); !budgeted {
 		initReads++
 		flushReads = 2
@@ -143,6 +143,61 @@ func TestTargetlessSessionRequiresMatchingDevice(t *testing.T) {
 	}
 }
 
+func TestUnreadableResultDoesNotHideTheRest(t *testing.T) {
+	ops := map[string]int{}
+	writer := SessionWriter{Count: func(path, op string, n int) { ops[path+"/"+op] += n }}
+	row := session.Session{UID: testSessionOwner, ID: "session", ConversationID: "session"}
+	bad := sessionResult(row, 100, "bad")
+	bad.Result = []byte(`{"audio_seconds":1,"speech_seconds":0.75,"words":[{"word":"bad","timestamp":[0.5,0.25]}]}`)
+	spans, err := writer.sessionSpans(row, []session.Chunk{bad, sessionResult(row, 101, "kept")})
+	if err != nil || len(spans) != 1 || spans[0].Scope != "final:batch:kept" || ops["flush/skipped_result"] != 1 {
+		t.Fatalf("one unreadable result: %+v %v %v", spans, ops, err)
+	}
+	bad.Metadata = []byte(`{"phone_retry":true}`)
+	if _, err = writer.sessionSpans(row, []session.Chunk{bad, sessionResult(row, 101, "kept")}); err == nil {
+		t.Fatal("unreadable phone retry would have been acknowledged with its sibling")
+	}
+	bad.Metadata = nil
+	// Publishing nothing would mark the words published, so the session waits.
+	if _, err = writer.sessionSpans(row, []session.Chunk{bad}); err == nil {
+		t.Fatal("a session with no readable result was published")
+	}
+	foreign := sessionResult(row, 102, "foreign")
+	foreign.UID = "someone-else"
+	if _, err = writer.sessionSpans(row, []session.Chunk{sessionResult(row, 101, "kept"), foreign}); !errors.Is(err, session.ErrInvalid) {
+		t.Fatalf("another owner's result: %v", err)
+	}
+}
+
+func TestStoredSpeechTotalIsRepairedFromTheWords(t *testing.T) {
+	row := session.Session{UID: testSessionOwner, ID: "session"}
+	for _, tc := range []struct {
+		name         string
+		speech       string
+		stored, want float64
+		spans        bool
+	}{
+		{"over the audio by rounding", "1.00005", 1.00005, 1, true},
+		{"zero", "0", 0, .75, false},
+		{"over the audio", "1.5", 1.5, .75, false},
+		{"different from the stored total", "0.5", .9, .75, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := sessionResult(row, 100, "word")
+			c.SpeechSeconds = tc.stored
+			c.Result = []byte(`{"audio_seconds":1,"speech_seconds":` + tc.speech + `,"recovery_version":1,
+				"words":[{"word":"word","timestamp":[0,0.75]}],"speech_spans":[{"start":0,"end":` + tc.speech + `}]}`)
+			media, err := decodeSpeech(c, session.Metadata{}, "session")
+			if err != nil || media.SpeechSeconds != tc.want || (media.SpeechSpans != nil) != tc.spans {
+				t.Fatalf("repaired speech: %+v %v", media, err)
+			}
+			if err = CheckResult(c); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	db := docstoretest.Open(t)
 	ctx := t.Context()
@@ -166,6 +221,11 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	row.Metadata.ClientDeviceID = "ios_01234567"
+	if _, err := writer.Initialize(ctx, a, row); !errors.Is(err, session.ErrInitializeRefused) {
+		t.Fatalf("bound a recording that was never saved: %v", err)
+	}
+	clear(ops)
+	row.DeviceTarget = new("live")
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != "live" || !target.Live {
 		t.Fatalf("live initialize: %+v %v", target, setupErr)
@@ -188,10 +248,17 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 		t.Fatal(setupErr)
 	}
 	segments := asSegments(logical[transcriptField])
-	if len(segments) != 1 {
+	if len(segments) != 2 {
 		t.Fatalf("transcript: %v", segments)
 	}
-	got := asMap(segments[0])
+	// The upload heard other words at the same time. They appear beside the owner's line.
+	got, heard := asMap(segments[0]), asMap(segments[1])
+	if got["id"] != "edited" {
+		got, heard = heard, got
+	}
+	if heard["text"] != "Machine" || heard["person_id"] != nil {
+		t.Fatalf("recovered line: %v", heard)
+	}
 	if got["id"] != "edited" || got["text"] != "edited by owner" || got["person_id"] != "named-speaker" {
 		t.Fatalf("live edit did not survive: %v", got)
 	}
@@ -199,8 +266,9 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	if _, budgeted := any(writer.Docs).(sessionTransaction); !budgeted {
 		reads++
 	}
-	if ops["initialize/read"] != reads || ops["flush/read"] != reads ||
-		ops["initialize/write"] != 1 || ops["flush/write"] != 1 {
+	// Initialize also reads two tombstones and the purge notice.
+	if ops["initialize/read"] != reads+3 || ops["flush/read"] != reads ||
+		ops["initialize/write"] != 2 || ops["flush/write"] != 2 {
 		t.Fatalf("live publication operations: %v", ops)
 	}
 	t.Logf("live session operations %v", ops)

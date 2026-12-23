@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import hashlib
+import json
 import logging
 import re
 from collections import Counter
@@ -20,6 +21,8 @@ import database.wear_reactivation as reactivation_db
 import utils.other.first_week_silence_push as first_week
 import utils.other.silent_device_push as old_push
 import utils.other.wear_reactivation as push
+import utils.other.wear_sequence_config as config
+import utils.other.wear_sequence_preview as preview
 from database.wear_reactivation import Account, PendantHistory
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
 from utils.omi_flags import FlagRule, Snapshot
@@ -114,8 +117,8 @@ class FakeRedis:
     def hgetall(self, key: str) -> Dict[str, str]:
         return dict(self.data[key]) if self._live(key) else {}
 
-    def hdel(self, key: str, field: str) -> int:
-        return int(self._live(key) and self.data[key].pop(field, None) is not None)
+    def hdel(self, key: str, *fields: str) -> int:
+        return sum(int(self._live(key) and self.data[key].pop(field, None) is not None) for field in fields)
 
     def _zset(self, key: str, create: bool = False) -> Dict[str, float]:
         if self._live(key):
@@ -144,10 +147,12 @@ class FakeRedis:
     def zcount(self, key: str, low: Any, high: Any) -> int:
         return sum(1 for score in self._zset(key).values() if self._bound(low) <= score <= self._bound(high))
 
-    def zrangebyscore(self, key: str, low: Any, high: Any, start: int = 0, num: Optional[int] = None) -> List[str]:
+    def zrangebyscore(
+        self, key: str, low: Any, high: Any, start: int = 0, num: Optional[int] = None, withscores: bool = False
+    ) -> List[Any]:
         rows = sorted((s, m) for m, s in self._zset(key).items() if self._bound(low) <= s <= self._bound(high))
         rows = rows[start:] if num is None else rows[start : start + num]
-        return [m for _s, m in rows]
+        return [(m, s) if withscores else m for s, m in rows]
 
     def zrem(self, key: str, member: str) -> int:
         return int(self._zset(key).pop(member, None) is not None)
@@ -322,19 +327,26 @@ def test_control_is_the_tenth_the_spec_names() -> None:
 
 
 def test_the_steps_and_their_days() -> None:
-    assert [push.step_for(n).slug for n in (1, 2, 3)] == ['whats_new', 'omi_for_mac', 'connect_ai']
-    later = [push.step_for(n).slug for n in range(4, 4 + 2 * len(push.ROTATION))]
-    assert later[: len(push.ROTATION)] == later[len(push.ROTATION) :] == [step.slug for step in push.ROTATION]
-    assert len(push.ROTATION) >= 6
-    assert [push.gap_after(n) for n in (1, 2, 3, 4, 9)] == [
-        timedelta(days=4),
-        timedelta(days=7),
-        timedelta(days=14),
-        timedelta(days=14),
-        timedelta(days=14),
-    ]
-    assert [push.step_label(n) for n in (1, 2, 3, 4, 20)] == ['r1', 'r2', 'r3', 'later', 'later']
-    assert push.SILENT_AFTER == timedelta(hours=72) and push.SEND_LOCAL_HOUR == 10
+    plan = config.BUILT_IN_REACTIVATION
+    assert [step.id for step in plan.steps] == ['whats_new', 'omi_for_mac', 'connect_ai']
+    place: Tuple[Tuple[str, ...], Tuple[str, ...]] = ((), ())
+    ids, waits, labels = [], [], []
+    for taken in range(3 + 2 * len(plan.rotation)):
+        # An owner known only by their count of steps is placed where one who took them all is.
+        assert plan.place_by_count(taken) == place
+        pick = plan.pick(*place)
+        assert pick is not None
+        ids.append(pick.message.id)
+        waits.append(plan.wait_hours(pick))
+        labels.append(push.step_label(plan, pick))
+        place = (pick.had, pick.round)
+    rotation = [entry.id for entry in plan.rotation]
+    assert ids[:3] == ['whats_new', 'omi_for_mac', 'connect_ai']
+    assert ids[3 : 3 + len(rotation)] == ids[3 + len(rotation) :] == rotation and len(rotation) >= 6
+    # Days after the step before: 4, 7, then every 14.
+    assert waits[1:6] == [4 * 24, 7 * 24, 14 * 24, 14 * 24, 14 * 24]
+    assert labels[:5] == ['r1', 'r2', 'r3', 'later', 'later'] and set(labels[3:]) == {'later'}
+    assert plan.entry_silent_hours == 72 and (plan.send_from_hour, plan.send_until_hour) == (10, 14)
     assert push.OLD_PUSH_GAP == old_push.MIN_GAP
     assert reactivation_db._PENDANT_SOURCES == notification_db.OMI_DEVICE_SOURCES
     assert reactivation_db._PHONE_APP_PLATFORMS == notification_db.PHONE_APP_PLATFORMS
@@ -345,42 +357,64 @@ def test_the_copy_is_plain_and_names_no_offer() -> None:
         r'\b(free|discount|price|offer|deal|sale|upgrade|plan|subscription|subscribe|trial|billing|pay|paid|\$|%)',
         re.IGNORECASE,
     )
-    for step in push.SEQUENCE + push.ROTATION:
+    for step in config.BUILT_IN_REACTIVATION.steps + config.BUILT_IN_REACTIVATION.rotation:
         text = f'{step.title} {step.body}'
         assert '\u2014' not in text and '\u2013' not in text and '!' not in text
         assert not banned.search(text), text
-        assert len(step.title) <= 40 and len(step.body) <= 110, step.slug
+        assert len(step.title) <= 40 and len(step.body) <= 110, step.id
 
 
 def test_every_tap_target_is_a_route_the_app_opens() -> None:
     routes = (Path(__file__).resolve().parents[3] / 'app/lib/pages/home/home_deep_links.dart').read_text()
-    for step in push.SEQUENCE + push.ROTATION:
-        alias = step.navigate_to.strip('/').split('/')[0]
-        assert f"'{alias}'" in routes, step.navigate_to
+    for route in sorted(config.ALLOWED_ROUTES):
+        assert f"'{route.strip('/').split('/')[0]}'" in routes, route
+    for step in config.BUILT_IN_REACTIVATION.steps + config.BUILT_IN_REACTIVATION.rotation:
+        assert step.route in config.ALLOWED_ROUTES, step.id
+
+
+def _mode_and_cap() -> Tuple[str, int]:
+    mode, plan = push.settings()
+    return mode, plan.daily_cap
 
 
 def test_the_rule_is_the_switch_and_carries_the_cap(world: World) -> None:
     world.rule = None
-    assert push.settings() == (push.MODE_OFF, 0)
+    assert push.settings()[0] == push.MODE_OFF
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=False, variant='on')
-    assert push.settings() == (push.MODE_OFF, 0)
+    assert push.settings()[0] == push.MODE_OFF
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True)
-    assert push.settings() == (push.MODE_DRY_RUN, push.DEFAULT_DAILY_CAP)
+    assert push.settings() == (push.MODE_DRY_RUN, config.BUILT_IN_REACTIVATION)
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='dry_run', payload='{"daily_cap": 500}')
-    assert push.settings() == (push.MODE_DRY_RUN, 500)
+    assert _mode_and_cap() == (push.MODE_DRY_RUN, 500)
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='on', payload='{"daily_cap": 10000}')
-    assert push.settings() == (push.MODE_ON, 10000)
+    assert _mode_and_cap() == (push.MODE_ON, 10000)
+    # The cap alone leaves every step and time as built in.
+    assert push.settings()[1].steps == config.BUILT_IN_REACTIVATION.steps
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='on', payload='{"daily_cap": 999999}')
-    assert push.settings() == (push.MODE_ON, push.MAX_DAILY_CAP)
-    assert push.DEFAULT_DAILY_CAP == 3000 and push.MAX_DAILY_CAP == 30000
+    assert _mode_and_cap() == (push.MODE_ON, config.MAX_DAILY_CAP)
+    assert config.DEFAULT_DAILY_CAP == 3000 and config.MAX_DAILY_CAP == 30000
 
 
-@pytest.mark.parametrize('payload', ['{', '[]', '{"daily_cap": "many"}', '{"daily_cap": true}', '{"daily_cap": -5}'])
-def test_an_unreadable_payload_keeps_the_launch_cap(world: World, payload: str, caplog) -> None:
+@pytest.mark.parametrize(
+    'payload, field',
+    [
+        ('{', 'payload'),
+        ('[]', 'payload'),
+        ('{"daily_cap": "many"}', 'daily_cap'),
+        ('{"daily_cap": true}', 'daily_cap'),
+        ('{"daily_cap": -5}', 'daily_cap'),
+        ('{"daily_cap": 20000, "cadence": 3}', 'payload'),
+        ('{"daily_cap": 20000, "entry_silent_hours": 2}', 'entry_silent_hours'),
+    ],
+)
+def test_a_payload_that_does_not_read_is_refused_whole(world: World, payload: str, field: str, caplog) -> None:
     world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='on', payload=payload)
-    with caplog.at_level(logging.ERROR):
-        assert push.settings() == (push.MODE_ON, push.DEFAULT_DAILY_CAP)
-    assert 'wear_reactivation payload_unreadable daily_cap=3000' in caplog.text
+    with caplog.at_level(logging.WARNING):
+        # The built-in steps and times, and the launch cap: never a higher one from a payload half read.
+        assert push.settings() == (push.MODE_ON, config.BUILT_IN_REACTIVATION)
+    assert f'wear_reactivation payload_refused field={field} daily_cap=3000' in caplog.text
+    # Counted as a fallback, as the contract asks of a fail-open branch.
+    assert 'wear_reactivation_payload' in caplog.text and 'wear_reactivation_built_in' in caplog.text
 
 
 def test_off_reads_nothing(world: World) -> None:
@@ -477,7 +511,8 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
     lapse = world.last_end[TEST_UID]
     assert world.run()['sent:r1'] == 1
     first = world.sent[0]
-    assert (first.title, first.body) == (push.SEQUENCE[0].title, push.SEQUENCE[0].body)
+    built_in = config.BUILT_IN_REACTIVATION
+    assert (first.title, first.body) == (built_in.steps[0].title, built_in.steps[0].body)
     assert first.kind == NotificationKind.SILENT_DEVICE and first.source == 'wear_reactivation'
     assert first.data == {'type': 'wear_reactivation', 'navigate_to': '/conversations', '_wear_morning': '1'}
     exposures = world.named('$feature_flag_called')
@@ -497,6 +532,7 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
         world.now = NOW + timedelta(hours=hours)
         assert not any(name.startswith('sent') for name in world.run())
     days = 0
+    expected = (*built_in.steps[1:], *built_in.rotation[:2])
     for number, gap in ((2, 4), (3, 7), (4, 14), (5, 14)):
         days += gap
         world.now = NOW + timedelta(days=days - 1)
@@ -504,8 +540,8 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
         assert world.step(TEST_UID) == number - 1
         world.now = NOW + timedelta(days=days)
         outcomes = world.run()
-        assert outcomes[f'sent:{push.step_label(number)}'] == 1, (number, outcomes)
-        assert world.sent[-1].title == push.step_for(number).title
+        assert outcomes[f'sent:r{number}' if number <= 3 else 'sent:later'] == 1, (number, outcomes)
+        assert world.sent[-1].title == expected[number - 2].title
     assert [e[1]['step_id'] for e in world.named(push.RESULT_EVENT)] == [
         'whats_new',
         'omi_for_mac',
@@ -860,6 +896,217 @@ def test_one_step_per_owner_per_local_day(world: World) -> None:
     world.now = NOW + timedelta(minutes=15)
     outcomes = world.run()
     assert outcomes['already_today'] == 1 and len(world.sent) == 1
+
+
+# ------------------------------------------------------------------ the rule's payload
+
+
+def _step(step_id: str, title: str, route: str = '/conversations', **more: Any) -> Dict[str, Any]:
+    return {'id': step_id, 'title': title, 'body': f'{title}, in a sentence.', 'route': route, **more}
+
+
+def _rule(**payload: Any) -> FlagRule:
+    return FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='on', payload=json.dumps(payload))
+
+
+def _step_ids(world: World) -> List[str]:
+    return [event[1]['step_id'] for event in world.named(push.RESULT_EVENT)]
+
+
+def test_the_payload_says_what_is_sent_and_when(world: World, caplog) -> None:
+    world.rule = _rule(
+        daily_cap=50,
+        entry_silent_hours=48,
+        send_hours_local=[9, 11],
+        repeat_every_days=5,
+        steps=[_step('hello', 'Hello again', '/chat'), _step('second', 'A second thing', after_days=2)],
+        rotation=[],
+    )
+    # 09:05 in Los Angeles, silent for 50 hours: too early and too soon for the built-in values.
+    world.now = NOW - timedelta(hours=1)
+    world.add(TEST_UID, silent_hours=50)
+    with caplog.at_level(logging.INFO):
+        assert world.run()['sent:r1'] == 1
+    assert (world.sent[0].title, world.sent[0].body) == ('Hello again', 'Hello again, in a sentence.')
+    assert world.sent[0].data['navigate_to'] == '/chat'
+    assert 'wear_reactivation config source=payload fingerprint=' in caplog.text
+    assert ' steps=2 rotation=0 entry_silent_hours=48 send_hours_local=9-11 repeat_every_days=5' in caplog.text
+    assert 'wear_reactivation pass mode=on daily_cap=50 ' in caplog.text
+    start = world.now
+    world.now = start + timedelta(days=1)
+    assert not any(name.startswith('sent') for name in world.run())
+    world.now = start + timedelta(days=2)
+    assert world.run()['sent:r2'] == 1 and world.sent[-1].title == 'A second thing'
+    # The list is over and there is no rotation: nothing more, and the owner is read again in a week.
+    for days in (9, 16):
+        world.now = start + timedelta(days=days)
+        assert world.run()['sequence_finished'] == 1
+    assert len(world.sent) == 2
+    # 11:05 is past the payload's hours.
+    world.add('uid-late', silent_hours=50)
+    world.now = start + timedelta(days=16, hours=2)
+    outcomes = world.run()
+    assert not any(name.startswith('sent') for name in outcomes) and len(world.sent) == 2
+
+
+def test_the_same_values_written_out_change_nothing(world: World, caplog) -> None:
+    """The built-in values as an explicit payload: the same steps on the same days."""
+    written = config.reactivation_payload(config.BUILT_IN_REACTIVATION)
+    world.rule = FlagRule(push.REACTIVATION_FLAG_KEY, active=True, variant='on', payload=json.dumps(written))
+    mode, plan = push.settings()
+    assert mode == push.MODE_ON and plan.source == config.PAYLOAD
+    built_in = config.BUILT_IN_REACTIVATION
+    assert (plan.steps, plan.rotation, plan.daily_cap) == (built_in.steps, built_in.rotation, built_in.daily_cap)
+    assert config.fingerprint(config.reactivation_payload(plan)) == config.fingerprint(written)
+    world.add(TEST_UID, silent_hours=80)
+    days = 0
+    for gap in (0, 4, 7, 14):
+        days += gap
+        world.now = NOW + timedelta(days=days)
+        world.run()
+    assert _step_ids(world) == ['whats_new', 'omi_for_mac', 'connect_ai', 'meeting']
+
+
+def test_an_edited_list_never_sends_a_step_again(world: World) -> None:
+    world.add(TEST_UID, silent_hours=80)
+    assert world.run()['sent:r1'] == 1
+    # A step is added after the one this owner had, and the copy of that one changes.
+    world.rule = _rule(
+        steps=[
+            _step('whats_new', 'New words for the first step'),
+            _step('new_thing', 'A new thing', after_days=4),
+            _step('omi_for_mac', 'Omi for Mac', after_days=2),
+        ]
+    )
+    world.now = NOW + timedelta(days=4)
+    assert world.run()['sent:r2'] == 1 and world.sent[-1].title == 'A new thing'
+    # Then the list is turned round: the steps this owner had come first again.
+    world.rule = _rule(
+        steps=[
+            _step('omi_for_mac', 'Omi for Mac'),
+            _step('new_thing', 'A new thing', after_days=1),
+            _step('whats_new', 'New words for the first step', after_days=1),
+            _step('last_thing', 'One last thing', after_days=2),
+        ],
+        rotation=[],
+    )
+    # A first step says no wait of its own: an owner already in the sequence gets it a repeat interval on.
+    world.now = NOW + timedelta(days=6)
+    assert world.run()['not_due_yet'] == 1
+    world.now = NOW + timedelta(days=18)
+    assert world.run()['sent:r1'] == 1 and world.sent[-1].title == 'Omi for Mac'
+    world.now = NOW + timedelta(days=20)
+    assert world.run()['sent:r4'] == 1 and world.sent[-1].title == 'One last thing'
+    for days in (22, 34, 60):
+        world.now = NOW + timedelta(days=days)
+        world.run()
+    assert _step_ids(world) == ['whats_new', 'new_thing', 'omi_for_mac', 'last_thing']
+    assert [result[1]['step'] for result in world.named(push.RESULT_EVENT)] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize('taken, then', [(1, 'omi_for_mac'), (3, 'meeting'), (5, 'whats_new'), (12, 'meeting')])
+def test_an_owner_whose_steps_predate_the_ids_keeps_their_place(world: World, taken: int, then: str) -> None:
+    """Steps taken before ids were stored: the owner had the built-in ones, in order."""
+    world.add(TEST_UID, silent_hours=80)
+    world.run()
+    state_key = f'wear_reactivation:state:{TEST_UID}'
+    world.redis.hset(state_key, mapping={'step': taken})
+    world.redis.hdel(state_key, 'had', 'round', 'sent')
+    world.now = NOW + timedelta(days=14)
+    world.run()
+    assert _step_ids(world)[-1] == then and world.step(TEST_UID) == taken + 1
+
+
+def test_a_longer_wait_holds_an_owner_already_waiting(world: World) -> None:
+    world.add(TEST_UID, silent_hours=80)
+    world.run()
+    steps = [_step('whats_new', 'First'), _step('omi_for_mac', 'Second', after_days=6)]
+    world.rule = _rule(steps=steps)
+    world.now = NOW + timedelta(days=4)
+    assert world.run()['not_due_yet'] == 1 and len(world.sent) == 1
+    world.now = NOW + timedelta(days=5)
+    assert not any(name.startswith('sent') for name in world.run())
+    world.now = NOW + timedelta(days=6)
+    assert world.run()['sent:r2'] == 1
+
+
+def test_a_shorter_wait_starts_with_the_next_step_taken(world: World) -> None:
+    """An owner already waiting keeps the day they were given, whatever moved it there."""
+    world.add(TEST_UID, silent_hours=80)
+    world.run()
+    world.rule = _rule(
+        steps=[
+            _step('whats_new', 'First'),
+            _step('omi_for_mac', 'Second', after_days=1),
+            _step('connect_ai', 'Third', after_days=1),
+        ]
+    )
+    for days in (1, 2, 3):
+        world.now = NOW + timedelta(days=days)
+        assert not any(name.startswith('sent') for name in world.run())
+    world.now = NOW + timedelta(days=4)
+    assert world.run()['sent:r2'] == 1
+    world.now = NOW + timedelta(days=5)
+    assert world.run()['sent:r3'] == 1
+
+
+def test_an_edited_list_sends_no_second_step_the_same_day(world: World) -> None:
+    world.add(TEST_UID, silent_hours=80)
+    assert world.run()['sent:r1'] == 1
+    # A new first step this owner never had, and the schedule says now.
+    world.rule = _rule(steps=[_step('brand_new', 'Brand new'), _step('whats_new', 'First', after_days=1)])
+    for minutes in (15, 60, 180):
+        world.redis.zadd('wear_reactivation:next', {TEST_UID: NOW.timestamp()})
+        world.now = NOW + timedelta(minutes=minutes)
+        assert world.run()['already_today'] == 1
+    assert len(world.sent) == 1
+
+
+def test_a_step_is_in_the_account_language_when_the_payload_has_it(world: World) -> None:
+    spanish = {'es': {'title': 'Novedades', 'body': 'Omi graba mejor. Ponlo hoy.'}}
+    world.rule = _rule(steps=[_step('whats_new', 'What is new', text=spanish)])
+    for uid, language in (('uid-es', 'es'), ('uid-mx', 'es-MX'), ('uid-fr', 'fr'), ('uid-none', None)):
+        test_uid = next(f'{uid}-{n}' for n in range(100) if push.arm_for(f'{uid}-{n}') == push.TEST)
+        world.add(test_uid, silent_hours=80)
+        world.users[test_uid]['language'] = language
+    world.run()
+    titles = sorted(intent.title for intent in world.sent)
+    assert titles == ['Novedades', 'Novedades', 'What is new', 'What is new']
+
+
+def test_a_refused_payload_runs_the_built_in_sequence(world: World, caplog) -> None:
+    world.rule = _rule(steps=[_step('whats_new', 'A page the app does not open', '/billing')])
+    world.add(TEST_UID, silent_hours=80)
+    with caplog.at_level(logging.INFO):
+        assert world.run()['sent:r1'] == 1
+    assert world.sent[0].title == config.BUILT_IN_REACTIVATION.steps[0].title
+    assert 'wear_reactivation payload_refused field=steps[0].route daily_cap=3000' in caplog.text
+    assert 'wear_reactivation config source=built_in' in caplog.text
+    assert 'A page the app does not open' not in caplog.text
+
+
+def test_the_operator_counts_owners_by_step_and_names_none(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('REDIS_DB_HOST', 'the-fake')
+    uids = [f'uid-{n}' for n in range(1000) if push.arm_for(f'uid-{n}') == push.TEST][:6]
+    for uid in uids[:4]:
+        world.add(uid, silent_hours=80)
+    world.run()
+    for uid in uids[4:]:
+        world.add(uid, silent_hours=30)
+    world.now = NOW + timedelta(minutes=15)
+    world.run()
+    proposed = json.dumps({'steps': [_step('whats_new', 'First'), _step('new_thing', 'New', after_days=4)]})
+    counts = preview.next_pass(push.REACTIVATION_FLAG_KEY, None, proposed, object(), int(world.now.timestamp()))
+    assert counts is not None and counts['owners_waiting'] == 6 and counts['owners_whose_next_step_changes'] == 4
+    assert [(g['steps_taken'], g['next_step_now'], g['next_step_proposed'], g['owners']) for g in counts['groups']] == [
+        (0, 'whats_new', 'whats_new', 2),
+        (1, 'omi_for_mac', 'new_thing', 4),
+    ]
+    assert not any(uid in json.dumps(counts) for uid in uids)
+    # Reading it wrote nothing.
+    before = {key: world.redis.data[key] for key in world.redis.keys()}
+    preview.next_pass(push.REACTIVATION_FLAG_KEY, None, proposed, object(), int(world.now.timestamp()))
+    assert before == {key: world.redis.data[key] for key in world.redis.keys()}
 
 
 # ------------------------------------------------------------------ the dry run

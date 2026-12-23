@@ -5,13 +5,8 @@ published workerd image's `/pushd` binary at `replicas: 0`, its KSA and a PodMon
 **no Service** by default. The release is `<env>-omi-pushd` in
 `<env>-omi-backend`.
 
-For an L5 shadow mirror, set `enabled: true`, pin `image.digest`, choose a positive
-`replicas` count and set `service.enabled: true`. This adds a ClusterIP Service at
-`<env>-omi-pushd.<env>-omi-backend:8080` targeting the pod's `http` port. The sender
-must still opt in to mirroring. Keep fixed settings and custody off.
-Independently, `sharedSecretName` can name an existing Secret in the release namespace.
-Its `PUSHER_SHARED_SECRET` key must be nonempty for pushd to verify `X-Pusher-Secret`
-on trigger streams. With the default empty name no shared secret is injected.
+For the private-cloud comparison use the [protected mirror dispatch](MIRROR.md).
+Fixed settings leave private cloud disabled. A Service alone cannot enable sampling.
 
 Defaults are the shadow load step of [the rollout](../../cmd/pushd/README.md#rollout):
 `PUSHD_MODE=shadow` (every port counts and drops; no egress),
@@ -65,7 +60,10 @@ does: host from `<env>-omi-backend-config`, port 13151, password from `redisSecr
 custody adds `BUCKET_PRIVATE_CLOUD_SYNC`, `ENCRYPTION_SECRET` (from `encryptionSecret`),
 `OMI_ENV_STAGE`, `RECORD_PRODUCER_PROOF_COVERAGE`, the `RECORD_TOKEN_LEASE_*` settings from the
 backend ConfigMap, and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED` (`regionalRawLive`). The overlay
-sets it true, matching Python, so live custody refuses to start until pushd ports regional raw-live.
+pairs it with `regionalRawLiveOptIn` to set `PUSHD_REGIONAL_RAW_LIVE=on` only for live custody.
+Check the canonical and derived buckets and the new-reservation percent against Python before serving.
+Set `regionalRawLivePercent=0` to stop new reservations while retaining reads of previous routes.
+Shadow and mirror pods receive no regional storage configuration.
 
 Run `bash deploy/pushd/test-render.sh` from `backend-go` to check default disablement, zero
 replicas, shadow mode, Service opt-in, live sizing, credential isolation, image pinning, drain and
@@ -89,3 +87,71 @@ matches the pod template or existing release pods. Both checks assume any
 `pod-template-hash` can match the template because the controller assigns it.
 Neither mode changes Listen mirroring.
 After rollout, record the running pod image ID and effective Helm values on the Release issue.
+
+## Serving and rollback (SCA-8182)
+
+The normal Listen release mounts the optional `prod-omi-pushd-route` ConfigMap as
+a directory. Nothing on merge creates it. An absent, invalid or `off` route
+keeps new sessions on Python. Only `serve:N` opens the stable cohort on the
+private `prod-omi-pushd-serve` Service. This requires shadow mode with the mirror
+at exactly zero, the shared secret, P1, Cloud Tasks and session-local BYOK.
+An explicit Listen mode of `off` vetoes it. Never use the legacy direct env
+serve path with this rollout. The mirror URL cannot resolve to a writer.
+
+**Before activation** complete [mirror readback and drain](MIRROR.md) and
+[finalization approval and readback](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-11-pushd-external-finalization.md).
+Verify both producer controllers are applying with the permanent proof floor
+and the rollback index ready. Keep Python at the measured full-load capacity.
+Confirm the writer identity, backend-sync app authorization, dedicated learning
+invoker and successful learning readback. The added peak integrations concurrency
+must fit half the measured free backend-sync capacity at the 24-hour peak.
+Arm automatic return to Python on capacity refusal, custody or delivery regression,
+unexpected legacy finalization, or the same-hour cost tripwire. Record evidence
+on the release issue. This dispatch grants no access and changes none of these gates.
+
+Release binds the evidence in the prod environment variable
+`PUSHD_SERVE_APPROVAL` as JSON, with these required fields. No credentials belong here.
+
+- `source` and `digest` match the admitted SHA and published workerd digest.
+  `listen_image` is the exact deployed image reference. `proof_images` maps
+  `record-seal-repair` and `record-seal-sweeper` to their exact image references.
+  Set `learning_invoker` to the approved service account email.
+- Supply integer `expires_unix`, `max_percent`, `python_min_ready` and measured
+  `c0_minutes` (≥120), `matched` (≥500), `opcode103` (≥50), `reconnects` (≥13),
+  `missing`, `mismatched` and `drops` (all zero).
+- Supply true only for verified `proof_floor`, `writer`, `app_authorization`,
+  `sync_headroom`, `learning_readback`, `finalization`, `mirror_drained`,
+  `python_headroom` and `rollback_armed`. Raising the cohort requires
+  `canary_readback` true. Expiry limits admission, not the lifetime of live sockets.
+
+Run once for 1% of new sessions. The workflow uses the existing release_version
+field for the percent. The first dispatch permits 1–5%. Later promotions recheck
+the same writer without rolling it.
+
+```sh
+gh workflow run gcp_backend.yml -R BasedHardware/omi --ref main -f environment=prod -f requested_by=SCA-8182 -f release_sha="$SHA" -f mode=pushd-serve -f pushd_digest="$DIGEST" -f release_version=1
+```
+
+Confirm the ready pod image IDs, HPA floor, one endpoint per ready writer and
+new-session traffic. Check trigger 403/1013s, seal refusals per thousand,
+unexpected 104s, integration failures, finalization success and cost. The
+ConfigMap readback only proves publication. Allow kubelet propagation and
+verify the actual destination of new connections before increasing the cohort.
+
+**Stop** with the admitted source, even if the Go image or credentials fail.
+
+```sh
+gh workflow run gcp_backend.yml -R BasedHardware/omi --ref main -f environment=prod -f requested_by=SCA-8182 -f release_sha="$SHA" -f mode=pushd-python
+```
+
+Verify `data.route=off` and new sessions on Python. Keep the writer, Service,
+F1/F2 and dual producer proof while latched sessions can reconnect. Each stop stamps a fresh route
+version, fencing any earlier promotion. After both Listen slots have converged
+on Python, verify no latched Go sessions remain and zero active Go sockets.
+Bind that evidence in a fresh `PUSHD_SERVE_APPROVAL` with `sessions_drained`
+true, `drained_route_version` equal to the off ConfigMap resourceVersion,
+`expires_unix`, `source` and `digest` matching the running writer. Only then
+dispatch `pushd-rollback` with that SHA and digest to remove the Service and
+HPA and restore zero shadow replicas. Verify no writer pods remain. Keep dual proof
+through the [zero-pod and zero-token readback](../../../backend/docs/listen_pusher_pipeline/record-admission.md)
+and never remove the permanent proof floor. No automatic Python scale-down.

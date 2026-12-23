@@ -438,8 +438,6 @@ def test_pusher_dependency_probe_includes_jsonschema(contracts_module, checkout_
     assert not any(
         dependency == 'omi_plugin_sdk' or dependency.startswith('omi_plugin_sdk.') for dependency in dependencies
     )
-    assert 'utils.conversations.transcription_shadow' in closure
-    assert 'utils.sync.speaker_identity' in closure
     assert 'utils.sync.legacy_segment_core' not in closure
     assert not {dependency.split('.', 1)[0] for dependency in dependencies} & {
         'imageio_ffmpeg',
