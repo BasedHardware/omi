@@ -465,8 +465,12 @@ existing releases:
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
-  gate. Each later hop requires at least 20 distinct Play Vitals users for
-  the staged build in either the daily or hourly window, regardless of stage age.
+  gate. Each later hop normally requires 20 distinct Play Vitals users in
+  either window. If both windows are thin, one step can use 20 non-test
+  Firebase installs of that build in 24h with zero fatal crashes or ANRs.
+  Both Firebase feeds and the latest non-test session must be at most 2h old.
+  Play reads must succeed with no issues or nonzero rates, and capture must
+  pass. Recheck all evidence at every step after its own observation window.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -527,7 +531,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Crashlytics or Play Vitals read error or fewer than 20 Play Vitals users on an Android hop (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or insufficient samples in both sources (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.

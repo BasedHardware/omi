@@ -353,7 +353,7 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
 
 def firebase_row(build="1700", **kwargs):
     return dict({"build": build, "installs": 100, "native_fatals": 0, "fatal_installs": 0,
-                 "anr_installs": 0, "age_minutes": 5}, **kwargs)
+                 "anr_installs": 0, "age_minutes": 5, "session_age_minutes": 5, "unattributed_errors": 0}, **kwargs)
 
 
 class AndroidNativeTests(unittest.TestCase):
@@ -363,6 +363,45 @@ class AndroidNativeTests(unittest.TestCase):
             vitals_client=client, posthog_runner=FakePostHog([], []),
             bq_query=lambda *_: [firebase_row(build)] if rows is None else rows,
         )
+
+    def test_quiet_thin_vitals_can_use_fresh_clean_installs_for_one_hop(self):
+        for users in (0, 10, 19):
+            rows = [_vitals_row("1783", "userPerceivedCrashRate", 0, users)] if users else []
+            client = FakePlayVitalsClient(hourly_crash_rows=rows)
+            with self.subTest(users=users):
+                verdict = self.evaluate(client, rows=[firebase_row("1783", installs=20, session_age_minutes=120)])
+                self.assertEqual(verdict.action, "proceed")
+                self.assertFalse(verdict.overridden)
+                self.assertIn(f"{users} users", verdict.summary)
+                self.assertIn("20 clean Firebase installs", verdict.summary)
+                self.assertNotIn("one hop", self.evaluate(client, stage="admit").summary)
+
+    def test_thin_vitals_needs_independent_clean_firebase_evidence(self):
+        for sample in (dict(installs=19), dict(age_minutes=121), dict(session_age_minutes=121),
+                       dict(anr_installs=1), dict(fatal_installs=1), dict(unattributed_errors=1)):
+            with self.subTest(sample=sample):
+                rows = [firebase_row("1783", **sample), firebase_row("1727")]
+                verdict = self.evaluate(FakePlayVitalsClient(), rows=rows)
+                self.assertTrue(verdict.should_hold)
+                self.assertTrue(train.hop_held(verdict, 48))
+        self.assertTrue(self.evaluate(FakePlayVitalsClient(), rows=[firebase_row("1783", native_fatals=1)]).should_halt)
+
+    def test_clean_firebase_cannot_replace_incomplete_play_reads(self):
+        client = FakePlayVitalsClient()
+        with patch.object(client, "metric_set", return_value={}):
+            self.assertTrue(self.evaluate(client).should_hold)
+        with patch.object(client, "query_metric_set", return_value={"nextPageToken": "more"}):
+            self.assertTrue(self.evaluate(client).should_hold)
+
+    def test_clean_firebase_never_masks_thin_play_errors(self):
+        for client in (
+            FakePlayVitalsClient(hourly_anr_rows=[_vitals_row("1783", "userPerceivedAnrRate", .001, 10)]),
+            FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1783", "userPerceivedCrashRate", .1, 5)]),
+            FakePlayVitalsClient(issues=[health.VitalsErrorIssue("CRASH", 1, 1, "", "Java")]),
+        ):
+            self.assertTrue(self.evaluate(client).should_hold)
+        signal = health.VitalsErrorIssue("CRASH", 1, 1, "", "SIGILL")
+        self.assertTrue(self.evaluate(FakePlayVitalsClient(issues=[signal])).should_halt)
 
     def sherpa_verdict(self, *, build="1795", stage="hop", client=None, sample=None, proof=None):
         incident = dict(installs="1", accounts="1", prior_accounts="1", prior_matches="173",
