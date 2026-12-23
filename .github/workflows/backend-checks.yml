@@ -14,6 +14,9 @@ on:
     branches: main
     # Superset of the detect-changes has_backend_runtime_env filter that gates
     # static-contracts; test_main_push_ci_economy.py checks it stays one.
+    # Two scripts are listed as `.*` because test_run_checks.py and
+    # check-deployment-concurrency.py read their literal .py path in a workflow
+    # as a step that runs them.
     paths:
       - 'backend/charts/backend-listen/**'
       - 'backend/config/__init__.py'
@@ -39,8 +42,6 @@ on:
       - 'backend/docs/runbooks/prod_hotfix_runbook.mdx'
       - 'backend/scripts/__init__.py'
       - 'backend/scripts/attach_cloud_run_gmp_sidecar.py'
-      # `.*`: test_run_checks.py reads a literal check_*.py path here as a check
-      # this workflow runs outside the manifest.
       - 'backend/scripts/check_mcp_oauth_deploy_contract.*'
       - 'backend/scripts/cloud_run_scope.py'
       - 'backend/scripts/cloud_run_traffic_snapshot.py'
@@ -64,7 +65,7 @@ on:
       - 'backend/scripts/validate_frame_request_bucket_contract.py'
       - 'backend/scripts/validate_object_lake_bucket_contract.py'
       - 'backend/scripts/validate_storage_lifecycle.py'
-      - 'backend/scripts/verify_backend_release_vector.py'
+      - 'backend/scripts/verify_backend_release_vector.*'
       - 'backend/scripts/verify_k8s_secret_keys.py'
       - 'backend/scripts/verify_pusher_cohost_env_diff.py'
       - 'backend/tests/fixtures/deploy_status/**'
