@@ -487,7 +487,9 @@ recording went on. Now the phone keeps the bytes and reads on:
 
 **Ownership and cleanup.** The marker belongs to the signed-in account, like any
 recording. After sign-out it stays on the phone, hidden from other accounts; account
-deletion removes it. It is never uploaded and never gets the audio proof automatic
+deletion removes it. That includes a file the app wrote but died before indexing, even one
+cut short: it names its owner ahead of the bytes, and account deletion (or, if interrupted,
+the next app start) looks for such files by owner. It is never uploaded and never gets the audio proof automatic
 retention and "Free up space" require, so only "Delete everything" removes it earlier.
 Nothing decodes the kept bytes yet.
 

@@ -132,6 +132,17 @@ extension _AudioDecodeFailedLookup on LocalWalSyncImpl {
   }
 }
 
+bool isRingMarkerName(String name) => name.startsWith('custody_empty_') && name.endsWith('.ring-empty');
+
+/// Whether a ring marker file belongs to one of [owners]. Matches the encoded field, not
+/// parsed JSON: the owner is written before the raw bytes, so a file cut short by a crash
+/// still names the owner of any bytes it holds. Quotes in other values are escaped, so
+/// none of them can look like this field.
+bool ringMarkerNamesOwner(List<int> bytes, Set<String> owners) {
+  final text = utf8.decode(bytes, allowMalformed: true);
+  return owners.any((owner) => text.contains('"owner":${jsonEncode(owner)}'));
+}
+
 /// All device drains use this transaction: admission, identical length-prefixed
 /// bytes, flushed file, indexed WAL, then proof of durability before device ACK.
 /// Naming callbacks preserve the producer's existing collision sequence.
@@ -159,7 +170,7 @@ extension DeviceChunkPersistence on LocalWalSync {
       'ring': ringId,
       'start': start,
       'end': end,
-      'owner': owner,
+      'owner': owner, // Before the raw bytes: see [ringMarkerNamesOwner].
       if (raw.isNotEmpty) 'raw': {for (final MapEntry(:key, :value) in raw.entries) '$key': base64Encode(value)},
     }));
     if (!await ensureStorageAdmission(bytes: data.length, admittedGeneration: admittedGeneration)) {

@@ -515,8 +515,9 @@ String uploadRejectionReasonForHttpException(SyncUploadHttpException error) {
   return token == WalUploadRejection.audioDecodeFailed ? WalUploadRejection.serverRefused : token;
 }
 
-/// Whether [Wal.timerStart] can be a real date. The server reads anything before
-/// 2024 as "now" (`is_early_capture_time`), so such a file is never too old for it.
+/// Whether [Wal.timerStart] can be a real date. The server refuses 0 as
+/// `invalid_capture_time` (400) and reads any other time before 2024 as "now"
+/// (`is_early_capture_time`), so it never means such a file by "too old".
 bool walCaptureTimeKnown(Wal wal) => wal.timerStart >= walMinPlausibleTimerStartSeconds;
 
 /// Capture-time refusals keep their original bytes and clocks for a later

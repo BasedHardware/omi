@@ -741,8 +741,8 @@ production admission window (`serverSyncLookbackSeconds`, mirroring
 server adopts 30–58-day orphans that the server then refuses; the row stays held
 as `outsideRecoveryWindow` and its audio is retained, so that mismatch only costs
 a refused request. One such refusal also retires every waiting row with an equal or
-earlier real start time. Rows dated before 2024 (0 = unknown) only look old, because
-the server reads those times as now (VP-04). A refused request that holds one is sent
+earlier real start time. Rows dated before 2024 (0 = unknown) only look old (VP-04): the
+server refuses 0 as `invalid_capture_time` and reads the other times as now. A refused request that holds one is sent
 again file by file. If the server refuses such a file on its own, it refused the clock:
 the file goes on the `invalid_capture_time` retry (daily for a week, then weekly) and
 sorts behind all dated audio. Older audio
