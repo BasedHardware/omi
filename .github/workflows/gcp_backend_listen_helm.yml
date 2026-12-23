@@ -49,6 +49,10 @@ on:
           - listend-edge-one
           - listend-edge-zero
           - listend-image
+      listend_guard:
+        description: 'LEP1 only. Armed Deployment pins for edge-one, original guard and forward run for edge-zero'
+        required: false
+        type: string
       listend_source_sha:
         description: 'Listend relay source SHA (dark apply also binds receiver)'
         required: false
@@ -75,7 +79,7 @@ on:
         default: ''
         type: string
       helm_revision:
-        description: 'Live listend requires the current revision. Otherwise revision to roll back to (blank = previous). See the Helm history step output.'
+        description: 'Listend image needs current revision, edge-one blank, edge-zero forward receipt revision. Otherwise revision to roll back to (blank = previous). See the Helm history step output.'
         required: false
         default: ''
       gateway_feature_mode:
@@ -1144,11 +1148,13 @@ jobs:
           location: us-central1
           project_id: based-hardware
       - name: Change only the live listend edge percentage or image
+        id: live-listend
         if: startsWith(inputs.mode, 'listend-edge-') || inputs.mode == 'listend-image'
         env:
           MODE: ${{ inputs.mode }}
           IMAGE: ${{ inputs.listend_image }}
           SOURCE_SHA: ${{ inputs.listend_source_sha }}
+          LISTEND_GUARD: ${{ inputs.listend_guard }}
           REVISION: ${{ inputs.helm_revision }}
         run: |
           set -euo pipefail
@@ -1166,3 +1172,10 @@ jobs:
           SOURCE_SHA: ${{ inputs.listend_source_sha }}
           INSTALL_RUN: ${{ inputs.listend_install_run }}
         run: bash .github/scripts/run-listend-dark-helm.sh "$MODE" "$IMAGE" "$RECEIVER" "$SOURCE_SHA" "$INSTALL_RUN"
+      - name: Publish verified LEP1 forward revision
+        if: inputs.mode == 'listend-edge-one'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.live-listend.outputs.receipt }}
+          path: ${{ runner.temp }}/lep1.txt
+          if-no-files-found: error
