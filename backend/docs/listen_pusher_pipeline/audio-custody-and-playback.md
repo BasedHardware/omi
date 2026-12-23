@@ -161,6 +161,8 @@ At conversation completion (`process_conversation`, and `_finalize_sync_audio_fi
 
 Staleness is fingerprint-driven: when late chunks change `audio_files` (pusher batch flush after completion, offline sync, conversation merge), the stamped fingerprint no longer matches and both the call sites and the `/v1/sync/audio/{id}/urls` poll re-enqueue a rebuild under a new task name (defeating the named-task tombstone). `/urls` returns the artifact as a top-level `conversation_audio` object alongside the per-part `audio_files` list, which remains for older app versions.
 
+A deletion gate only delays a sync chunk: its store retries for up to 24 h, rechecking deletion each time.
+
 ### Legacy transcript decoder recovery
 
 An explicit null or absent stored transcript field merges as empty. Other
