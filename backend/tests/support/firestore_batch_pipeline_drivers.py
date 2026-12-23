@@ -20,6 +20,12 @@ def _repair_age_orders(client):
     return patch.object(refactor_modes, 'record_seal_repair_age_order', side_effect=cycle((False, True)))
 
 
+def _fixed_random_row(client):
+    from database import batch_pipeline_projection_followup_clock
+
+    return patch.object(batch_pipeline_projection_followup_clock.secrets, 'token_hex', lambda size: '8' * (2 * size))
+
+
 def entries():
     namespaces = ['batch_pipeline_prod', 'batch_pipeline_dev']
     return (
@@ -471,6 +477,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_projection_followup_clock.random_open_commit',
             domains={'namespace': namespaces},
+            patchers=(_fixed_random_row,),
         ),
         DriverEntry(
             'database.batch_pipeline_store.projection_outbox_page',
