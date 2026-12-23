@@ -2491,8 +2491,8 @@ def test_a_failed_parked_settlement_changes_nothing(setup, monkeypatch):
     projector.complete_held.assert_called_once()
 
 
-def test_the_followup_precheck_lets_an_unstamped_parked_upload_through(setup, monkeypatch):
-    from database.batch_pipeline_projection_hold import completion_cannot_progress
+def test_the_followup_precheck_lets_an_unsettled_parked_upload_through(setup, monkeypatch):
+    from database.batch_pipeline_projection_hold import completion_cannot_progress, hold_fields
 
     client, _, binding, _, _, _ = setup
     park_bad(setup, monkeypatch)
@@ -2507,6 +2507,10 @@ def test_the_followup_precheck_lets_an_unstamped_parked_upload_through(setup, mo
         }
 
     assert completion_cannot_progress(client, binding, rows(), Mock(), 101) is False
+    # A ready row whose clocks are already current still owes the settlement.
+    row(client, 'results', 'good').update(hold_fields(row(client, 'results', 'good'), 101, async_projection=True))
+    assert hold_fields(row(client, 'results', 'good'), 102, async_projection=True) == {}
+    assert completion_cannot_progress(client, binding, rows(), Mock(), 102) is False
     parked_projector(setup).complete_content('good', binding)
     assert completion_cannot_progress(client, binding, rows(), Mock(), 102) is True
 
