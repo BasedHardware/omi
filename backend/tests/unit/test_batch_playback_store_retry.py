@@ -3,6 +3,7 @@ unfinished for the existing finish retry; anything else closes as before, and a 
 never overwrites different committed bytes."""
 
 import io
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,12 +13,13 @@ from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 from pydub import AudioSegment
 
 from database import conversations as conversations_db
-from database.legal_holds import LegalHoldAuthorityUnavailable
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from utils.batch_pipeline import projection, record_projection_rebuild
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.other import storage
 from utils.sync import merge_audio
 
+_REAL_UPLOAD = storage.upload_audio_chunk
 CAPTURE_AT = 1_790_000_000.0
 ITEM = WorkItem(
     segment_id='seg-1',
@@ -105,7 +107,7 @@ def world(monkeypatch):
     projector.clock = lambda: CAPTURE_AT + 100
     projector.playback = None
     projector.fetch_audio = lambda _item: _wav()
-    calls.user = user
+    calls.user, calls.row = user, row
     return projector, calls
 
 
@@ -296,3 +298,105 @@ def test_owner_who_turns_sync_off_during_the_audio_fetch_gets_no_playback_audio(
     project.assert_not_called()
     assert calls.uploads == [] and calls.projected == []
     assert row == transcript and calls.ready == ['seg-1']  # the transcript stays; the unit closes
+
+
+class _GcsBlob:
+    """One object of an in-memory bucket that honours the create-only precondition."""
+
+    def __init__(self, objects, path):
+        self.objects, self.path, self.metadata, self.generation = objects, path, {}, None
+
+    def upload_from_string(self, payload, content_type=None, **kwargs):
+        if kwargs.get('if_generation_match') == 0 and self.path in self.objects:
+            raise PreconditionFailed('exists')
+        self.objects.setdefault(self.path, []).append(payload)
+
+    def reload(self, **_kwargs):
+        self.generation = len(self.objects[self.path])
+
+    def download_as_bytes(self, **_kwargs):
+        return self.objects[self.path][-1]
+
+    def patch(self, **_kwargs):
+        pass
+
+
+@pytest.fixture
+def gated(world, monkeypatch):
+    """The real chunk upload behind an account write gate that refuses while ``gate.refusal`` is set."""
+    projector, calls = world
+    gate = SimpleNamespace(refusal=None, admits=0, checks=0, objects={})
+
+    @contextmanager
+    def write_gate(_uid, _bucket=None):
+        gate.checks += 1
+        if gate.refusal is not None and gate.checks > gate.admits:
+            raise DestructiveOperationInProgress(gate.refusal)
+        yield None
+
+    bucket = SimpleNamespace(blob=lambda path: _GcsBlob(gate.objects, path))
+    monkeypatch.setattr(storage, 'upload_audio_chunk', _REAL_UPLOAD)
+    monkeypatch.setattr(storage, 'owner_storage_write_gate', write_gate)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda _name: bucket))
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: pcm)
+    return projector, calls, gate
+
+
+@pytest.mark.parametrize('incoming, chunks', [(2, 1), (3, 2)], ids=['full', 'partial'])
+def test_deletion_gate_refusal_then_release_stores_the_audio_once(gated, incoming, chunks):
+    # SCA-10493: a deletion of another conversation holds the account gate for a while. The refused
+    # chunk must keep its receipt unfinished, not settle it without audio.
+    projector, calls, gate = gated
+    receipt = {**RECEIPT, 'incoming_segment_count': incoming}
+    gate.refusal = 'external data write blocked by destructive operation'
+
+    for _attempt in range(2):
+        with pytest.raises(DestructiveOperationInProgress) as raised:
+            _finish(projector, receipt)
+    assert not projection.head_holds_without_retry(raised.value, None)  # the owner walk waits too
+    assert gate.objects == {} and calls.projected == [] and calls.ready == []
+
+    gate.refusal = None
+    _finish(projector, receipt)
+    assert len(gate.objects) == chunks and calls.ready == ['seg-1']
+
+    _finish(projector, receipt)  # a replay after a lost reply writes nothing new
+    assert [len(versions) for versions in gate.objects.values()] == [1] * chunks
+
+
+def test_gate_that_closes_between_survivor_chunks_keeps_the_stored_one_and_adds_the_rest(gated):
+    projector, calls, gate = gated
+    receipt = {**RECEIPT, 'incoming_segment_count': 3}
+    gate.refusal, gate.admits = 'external data write blocked by destructive operation', 1
+
+    with pytest.raises(DestructiveOperationInProgress):
+        _finish(projector, receipt)
+    assert len(gate.objects) == 1 and calls.ready == []
+
+    gate.refusal = None
+    _finish(projector, receipt)
+    assert [len(versions) for versions in gate.objects.values()] == [1, 1] and calls.ready == ['seg-1']
+
+
+def test_conversation_deleted_behind_the_gate_is_never_stored(gated):
+    projector, calls, gate = gated
+    gate.refusal = 'external data write blocked by destructive operation'
+    with pytest.raises(DestructiveOperationInProgress):
+        _finish(projector)
+
+    gate.refusal = None  # the deletion finished, and it was this conversation's
+    checks = gate.checks
+    calls.row['deleted'] = True
+    with pytest.raises(projection.ProjectionBlocked, match='playback target deleted'):
+        _finish(projector)
+    assert gate.objects == {} and gate.checks == checks and calls.projected == []
+
+
+def test_account_deletion_refusal_never_stores(gated):
+    # The follow-up's own account fence blocks later attempts; this proves the write gate alone holds too.
+    projector, calls, gate = gated
+    gate.refusal = 'external data write blocked by account deletion'
+    for _attempt in range(3):
+        with pytest.raises(DestructiveOperationInProgress):
+            _finish(projector)
+    assert gate.objects == {} and calls.projected == [] and calls.ready == []

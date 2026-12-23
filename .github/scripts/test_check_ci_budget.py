@@ -484,6 +484,44 @@ jobs:
             " ".join(validate(self.root, self.base)),
         )
 
+    def test_emulator_proofs_gate_cancellation_guard_preserves_existing_run_forecast(self):
+        old_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"
+        cancel_guard_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        self.path = self.path.rename(self.path.with_name("backend-emulator-proofs.yml"))
+        job = "  test:\n    runs-on: ubuntu-latest\n"
+        old_workflow = MERGE_GROUP_WORKFLOW.replace(
+            job, f"  emulator-proofs-gate:\n    if: {old_if}\n    runs-on: ubuntu-latest\n"
+        )
+        self.path.write_text(old_workflow)
+        refresh(self.root)
+        base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "backend-emulator-proofs.yml/emulator-proofs-gate"
+        base["jobs"][key]["rationale"] = "Required gate runs once for each existing workflow event"
+        self.save(base)
+        self.base = copy.deepcopy(base)
+
+        guarded_workflow = old_workflow.replace(f"if: {old_if}", f"if: {cancel_guard_if}")
+        self.path.write_text(guarded_workflow)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = (
+            "Superseded pull-request runs leave the gate skipped without adding workflow runs"
+        )
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Keep the exception narrow: an unrelated always-on broadening still
+        # needs an explicit run or budget forecast.
+        self.path.write_text(guarded_workflow.replace(cancel_guard_if, "${{ always() }}"))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = "Unconditionally active gate"
+        self.save(data)
+        self.assertIn(
+            "expanded job needs explicit budget or expected-runs change",
+            " ".join(validate(self.root, self.base)),
+        )
+
     def test_fail_fast_merge_group_budget_exception_does_not_cover_other_jobs(self):
         old_if = "${{ !cancelled() }}"
         fail_fast_if = "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
