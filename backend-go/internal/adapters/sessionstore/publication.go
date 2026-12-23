@@ -304,7 +304,7 @@ func deviceNotice(ctx context.Context, tx pgx.Tx, row session.Session, target se
 		return err
 	}
 	var noticed, source bool
-	if readErr := tx.QueryRow(ctx, `SELECT count(*)>0,coalesce(bool_or(v3_source),false) FROM session_privacy_purges
+	if readErr := tx.QueryRow(ctx, `SELECT count(*)>0,coalesce(bool_or((to_jsonb(p)->>'v3_source')::boolean),false) FROM session_privacy_purges p
 		WHERE uid=$1 AND conversation_id=$2 AND NOT inferred`, row.UID, target.ID).Scan(&noticed, &source); readErr != nil {
 		return readErr
 	}

@@ -98,7 +98,9 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 	})
 }
 
-const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred,v3_source IS TRUE FROM session_privacy_purges
+// Existing workers can start on privacy schema 008. Read optional flags
+// by name from the matching row until 009 is installed and source writes begin.
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred,(to_jsonb(p)->>'v3_source')::boolean IS TRUE FROM session_privacy_purges p
 			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
 			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -346,7 +348,7 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	_, err = tx.Exec(ctx, `UPDATE session_external_receipts r SET cancelled=true
 		WHERE r.uid=$1 AND NOT r.committed AND EXISTS (
 			SELECT FROM session_external_parts part JOIN session_privacy_purges p USING(uid)
-			WHERE p.v3_source IS NOT TRUE AND part.uid=r.uid AND part.content_id=r.content_id AND part.epoch=r.epoch AND p.conversation_id=$2
+			WHERE (to_jsonb(p)->>'v3_source')::boolean IS NOT TRUE AND part.uid=r.uid AND part.content_id=r.content_id AND part.epoch=r.epoch AND p.conversation_id=$2
 			  AND (part.payload->'metadata'->>'conversation_id'=$2
 			    OR (COALESCE(part.payload->'metadata'->>'conversation_id','')=''
 			      AND (part.payload->>'capture_start')::double precision <= p.capture_end_s+120
@@ -375,7 +377,6 @@ const savePurgeReceiptSQL = `WITH part AS (
  FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.chunk_key=$2)
  UPDATE session_external_receipts r SET cancelled=true,
- v3_original_pending=CASE WHEN r.v3_original_pending AND ` + lastOriginalKeySQL + ` THEN NULL ELSE r.v3_original_pending END,
  purged_count=COALESCE(purged_count,0)+1,
  purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
  purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)

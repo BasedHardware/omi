@@ -69,9 +69,17 @@ func (s Store) Ready(ctx context.Context) error {
 
 // PurgeReady checks the columns that only the cleanup worker uses. Uploads do not need them.
 func (s Store) PurgeReady(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `SELECT p.v3_source,r.v3_original_pending,p.wait_reason,c.staging_wait_reason,c.staging_wait_since,e.wait_reason,e.retry_at,
+	_, err := s.pool.Exec(ctx, `SELECT p.wait_reason,c.staging_wait_reason,c.staging_wait_since,e.wait_reason,e.retry_at,
 		o.withheld_text,o.withheld_since,o.withheld_retry_at,o.withheld_wait_reason
-		FROM session_privacy_purges p,session_chunks c,session_external_parts e,session_owner_privacy o,session_external_receipts r LIMIT 0`)
+		FROM session_privacy_purges p,session_chunks c,session_external_parts e,session_owner_privacy o LIMIT 0`)
+	return err
+}
+
+// SourceReady is required only for builds accepting source notices. The
+// ordinary additive installer does not apply the privacy migration ledger.
+func (s Store) SourceReady(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `SELECT p.v3_source,r.v3_original_pending
+        FROM session_privacy_purges p,session_external_receipts r LIMIT 0`)
 	return err
 }
 

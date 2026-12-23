@@ -104,3 +104,44 @@ func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 		t.Fatalf("shared original gone=%v, neighbour alive=%v, quarantine=%v, erased chunk gone=%v", lost, alive, pending, gone)
 	}
 }
+
+// The automated installer migrates only queue and sessionstore. Prove a
+// disabled worker can still serve the old privacy schema until migrate-only.
+func TestV3SourceDisabledOnPrivacy008(t *testing.T) {
+	f, _ := lostDeviceBinding(t)
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, `ALTER TABLE session_privacy_purges DROP COLUMN v3_source;
+        ALTER TABLE session_external_receipts DROP COLUMN v3_original_pending`); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPrivacySchema(ctx, f.privacy, false); err != nil {
+		t.Fatalf("disabled startup: %v", err)
+	}
+	if err := checkPrivacySchema(ctx, f.privacy, true); err == nil {
+		t.Fatal("activation without migration")
+	}
+	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording"); err == nil {
+		t.Fatal("accepted a V3 source on old schema")
+	}
+	user := f.db.Raw.Collection("users").Doc(f.uid)
+	if _, err := user.Collection("conversations").Doc("recording").Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.privacy.EnqueueConversation(ctx, f.uid, "recording"); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(2)
+	if err := f.publishExternal(f.runtime.writer); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(2)
+	if f.count("SELECT count(*) FROM session_chunks") != 0 || f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NULL") != 0 {
+		t.Fatal("legacy deletion did not finish")
+	}
+	if err := f.privacy.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPrivacySchema(ctx, f.privacy, true); err != nil {
+		t.Fatalf("after migration: %v", err)
+	}
+}
