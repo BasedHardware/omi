@@ -550,7 +550,11 @@ class _DrainRow {
         seconds = wal.seconds,
         clock = walCaptureTimeClass(wal, now) {
     refused = clock != WalCaptureTimeClass.live && (refusedBefore?.call(wal) ?? false);
-    waitsBehind = refused && now - start < serverSyncLookbackSeconds - _refusedLastChanceSeconds;
+    final age = now - start;
+    final lastChance = clock == WalCaptureTimeClass.historical &&
+        age >= serverSyncLookbackSeconds - _refusedLastChanceSeconds &&
+        age <= serverSyncLookbackSeconds;
+    waitsBehind = refused && !lastChance;
   }
 
   final Wal wal;
@@ -566,8 +570,8 @@ class _DrainRow {
 
   /// Asking again about a refused file waits for all audio the server has not refused. Refused
   /// files come due every day and are often the oldest, so an interrupted pass would otherwise
-  /// spend itself on them and never send the rest. One close to the server's age limit does not
-  /// wait: this may be its last chance.
+  /// spend itself on them and never send the rest. One with a trusted capture time that is close
+  /// to the server's age limit, and not past it, does not wait: this may be its last chance.
   late final bool waitsBehind;
 
   bool retired = false;

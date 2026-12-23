@@ -88,8 +88,10 @@ void main() {
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
-  Future<Wal> recording(String conversation, {required int daysAgo, int hoursAgo = 0, int minute = 0}) async {
-    final start = now.subtract(Duration(days: daysAgo, hours: hoursAgo)).millisecondsSinceEpoch ~/ 1000 + minute * 60;
+  Future<Wal> recording(String conversation,
+      {int daysAgo = 0, int hoursAgo = 0, int minute = 0, int? timerStart}) async {
+    final start = timerStart ??
+        now.subtract(Duration(days: daysAgo, hours: hoursAgo)).millisecondsSinceEpoch ~/ 1000 + minute * 60;
     final name = 'audio_$start.bin';
     await File('${tempDir.path}/$name').writeAsBytes(List<int>.filled(64, 1));
     return Wal(
@@ -185,6 +187,21 @@ void main() {
     await nextDayShortPass(old, () async => unseen = await recording('never-sent', daysAgo: 5));
     expect(requests, [unseen.filePath]);
   });
+
+  final noLastChance = <String, Future<Wal> Function()>{
+    'with no capture time': () => recording('refused', timerStart: 0),
+    'dated 2020': () => recording('refused', timerStart: DateTime.utc(2020).millisecondsSinceEpoch ~/ 1000),
+    // 60 days 2 hours old at the second pass.
+    'past the server age limit': () => recording('refused', daysAgo: 59, hoursAgo: 1),
+  };
+  for (final entry in noLastChance.entries) {
+    test('a due refused file ${entry.key} goes after never-sent audio', () async {
+      final old = await entry.value();
+      late final Wal unseen;
+      await nextDayShortPass(old, () async => unseen = await recording('never-sent', daysAgo: 5));
+      expect(requests, [unseen.filePath]);
+    });
+  }
 
   test('a refused file near the age limit still does not share a request with never-sent audio', () async {
     final old = await recording('shared', daysAgo: 58, hoursAgo: 22);
