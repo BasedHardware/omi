@@ -77,9 +77,24 @@ def test_gate_keeps_gateway_headers_on_retry(monkeypatch, tmp_path):
         return httpx.Response(429 if len(seen) == 1 else 200, request=request, json=data)
 
     monkeypatch.setattr(gate.httpx, 'post', post)
-    gate.Chat(endpoint, 'gpt-6-luna').invoke([{'role': 'user', 'content': 'test'}])
+    budget = gateway.Budget(1, 1, 1)
+    client = gate.ReplayChat(endpoint, 'gpt-6-luna', budget, chat=gate.Chat(endpoint, 'gpt-6-luna'))
+    client.invoke([{'role': 'user', 'content': 'test'}])
+    assert budget.calls == 2 and budget.unpriced_calls == 1
     assert len(seen) == 2
     for request in seen:
         assert request.headers['X-Omi-Service-Caller'] == 'backend'
         assert request.headers['Authorization'] == 'Bearer synthetic'
         assert request.headers['Content-Type'] == 'application/json'
+
+
+def test_retry_cannot_exceed_the_replay_budget(monkeypatch):
+    endpoint = gateway.Endpoint('gateway', 'https://gateway.invalid', 'synthetic', {})
+    response = httpx.Response(503, request=httpx.Request('POST', endpoint.base_url))
+    post = Mock(return_value=response)
+    monkeypatch.setattr(gate.httpx, 'post', post)
+    budget = gateway.Budget(0.01, 1, 1)
+    client = gate.ReplayChat(endpoint, 'gpt-6-luna', budget, chat=gate.Chat(endpoint, 'gpt-6-luna'))
+    with pytest.raises(gateway.BudgetExceeded):
+        client.invoke([{'role': 'user', 'content': 'test'}])
+    post.assert_called_once()

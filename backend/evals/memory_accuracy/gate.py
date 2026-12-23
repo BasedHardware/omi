@@ -57,10 +57,7 @@ class Chat:
             'reasoning_effort': EFFORT,
         }
         headers = {'Authorization': f'Bearer {self.endpoint.api_key}', **self.endpoint.headers}
-        for attempt in range(3):
-            response = httpx.post(f'{self.endpoint.base_url}/chat/completions', headers=headers, json=body, timeout=180)
-            if response.status_code != 429 and response.status_code < 500:
-                break
+        response = httpx.post(f'{self.endpoint.base_url}/chat/completions', headers=headers, json=body, timeout=180)
         response.raise_for_status()
         data = response.json()
         usage = data['usage']
@@ -71,6 +68,19 @@ class Chat:
             content=data['choices'][0]['message']['content'],
             usage_metadata={'input_tokens': usage['prompt_tokens'], 'output_tokens': usage['completion_tokens']},
         )
+
+
+class ReplayChat(gateway.BudgetedChat):
+    """Reserve each attempt separately, including retries without usage receipts."""
+
+    def invoke(self, messages: Any) -> Any:
+        for attempt in range(3):
+            try:
+                return super().invoke(messages)
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if attempt == 2 or (status != 429 and status < 500):
+                    raise
 
 
 @contextmanager
@@ -291,8 +301,8 @@ def main(argv: list[str] | None = None) -> int:
     budget = gateway.budget_from_args(args, [args.model])
     endpoint = gateway.resolve_endpoint(args.provider, args.model, base_url=args.base_url, token_file=args.token_file)
     l1, judge_chat = Chat(endpoint, args.model), Chat(endpoint, args.model)
-    extractor = gateway.BudgetedChat(endpoint, args.model, budget, chat=l1)
-    judge = gateway.BudgetedChat(endpoint, args.model, budget, chat=judge_chat)
+    extractor = ReplayChat(endpoint, args.model, budget, chat=l1)
+    judge = ReplayChat(endpoint, args.model, budget, chat=judge_chat)
     days = load_days()
     with intake(extractor) as run:
         cases = run_cases(run, judge, json.loads(CASES.read_text(encoding='utf-8')), args.repeats, args.workers)
