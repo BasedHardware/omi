@@ -106,6 +106,11 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 			if err != nil || doc.Data()["has_content"] != true {
 				t.Fatalf("conversation is not published: %v", err)
 			}
+			// Released words owe their playable audio like any other publication.
+			if f.count(`SELECT count(*) FROM sessions s WHERE s.audio_retry_at IS NOT NULL AND EXISTS (
+				SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.audio_state IS NULL)`) != 1 {
+				t.Fatal("the released publication owes no audio save")
+			}
 		})
 	}
 }
