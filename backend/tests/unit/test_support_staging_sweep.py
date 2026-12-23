@@ -34,7 +34,7 @@ def _post(api):
 
 def test_daily_coverage_and_release(api, client, monkeypatch):
     original = client.docs[AUTHORITY].copy()
-    monkeypatch.setattr(holds, "_now", lambda: NOW + timedelta(days=1))
+    client.now = NOW + timedelta(days=1)
     monkeypatch.setattr(holds, "STAGING_PAGE_SIZE", 1)
     one = client.storage.add(SESSION, metadata={"existing": "keep"})
     two = client.storage.add(SESSION + "-2")
@@ -49,7 +49,7 @@ def test_daily_coverage_and_release(api, client, monkeypatch):
         guard.setattr(legal_holds, "place_legal_hold", lambda *a, **k: pytest.fail("must never refresh a hold"))
         assert _post(api).json() == {"held": 1, "newly_marked": 3, "failed": 0}
         assert _post(api).json() == {"held": 1, "newly_marked": 0, "failed": 0}
-    assert all(b.temporary_hold and holds._ours(b, UID) for b in (one, two, three))
+    assert all(b.temporary_hold and holds.owns_hold(b, UID) for b in (one, two, three))
     assert one.metadata["legal_hold_ticket"] == "ic-1"
     assert client.docs[AUTHORITY] == original
     assert len(client.storage.patches) == 3
@@ -198,7 +198,7 @@ def test_monitor_read_and_ticket_failures_are_visible(monkeypatch):
         monitor.monitor(NOW)
 
 
-def test_crash_after_patch_leaves_recoverable_intent(api, client, monkeypatch):
+def test_crash_after_patch_leaves_recoverable_intent(api, client):
     blob = client.storage.add(SESSION)
     assert _post(api).status_code == 200
     token = blob.metadata[holds.STAGING_SWEEP_KEY].split(":")[0]
@@ -207,7 +207,7 @@ def test_crash_after_patch_leaves_recoverable_intent(api, client, monkeypatch):
     client.docs[f"support_staging_pending/{token}"] = {"action": "interrupted", "started_at": NOW, "uid": UID}
     assert _post(api).status_code == 503
     assert blob.temporary_hold
-    monkeypatch.setattr(holds, "_now", lambda: NOW + timedelta(hours=3))
+    client.now = NOW + timedelta(hours=3)
     assert _post(api).status_code == 200
     assert not blob.temporary_hold and not blob.metadata
 
@@ -236,12 +236,14 @@ def test_missing_authority_fails_closed(api, client, monkeypatch):
 
 
 @pytest.mark.parametrize("cleanup", ["sweep", "release"])
-def test_placement_cannot_skip_a_mark_about_to_be_cleared(api, client, monkeypatch, cleanup):
+def test_placement_cannot_skip_a_mark_about_to_be_cleared(api, client, cleanup):
     blob = client.storage.add(SESSION)
-    clear = holds._patch_release_blob
     attempts = []
 
-    def place_before_clear(target):
+    def race_before_patch(target):
+        if target.temporary_hold:
+            client.docs[AUTHORITY]["active"] = False
+            return
         # The old mark is still visible to placement at the last possible moment.
         try:
             _run(holds.place, _ctx(apply=True, ticket="new"), review_by="2027-01-01")
@@ -249,23 +251,15 @@ def test_placement_cannot_skip_a_mark_about_to_be_cleared(api, client, monkeypat
             attempts.append("blocked")
         else:
             attempts.append("placed")
-        return clear(target)
 
-    monkeypatch.setattr(holds, "_patch_release_blob", place_before_clear)
-    if cleanup == "sweep":
-        patch = blob.patch
-
-        def release_during_mark(**kwargs):
-            if blob.temporary_hold:
-                client.docs[AUTHORITY]["active"] = False
-            patch(**kwargs)
-
-        with monkeypatch.context() as race:
-            race.setattr(blob, "patch", release_during_mark)
-            assert _post(api).status_code == 200
-    else:
+    if cleanup == "release":
         assert _post(api).status_code == 200
+    blob.before_patch = race_before_patch
+    if cleanup == "sweep":
+        assert _post(api).status_code == 200
+    else:
         _run(holds.release, _ctx(apply=True))
+    blob.before_patch = None
 
     assert attempts == ["blocked"]
     assert not client.docs[AUTHORITY]["active"] and not blob.temporary_hold

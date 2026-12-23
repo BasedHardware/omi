@@ -89,7 +89,12 @@ def _storage_client() -> Any:
     return client
 
 
-def _now() -> datetime:
+def hold_clients() -> tuple[Any, Any]:
+    """Return the support data-plane and storage clients for a hold operation."""
+    return _firestore_client(), _storage_client()
+
+
+def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
@@ -211,7 +216,7 @@ def _syncing_local_blob_owned(name: str, uid: str) -> bool:
     return False
 
 
-def _ours(blob: Any, uid: str) -> bool:
+def owns_hold(blob: Any, uid: str) -> bool:
     metadata = getattr(blob, "metadata", None) or {}
     return metadata.get(STAGING_MARKER_KEY) == STAGING_MARKER and metadata.get("legal_hold_uid") == uid
 
@@ -234,6 +239,12 @@ def _iter_blob_pages(client: Any, bucket: str, prefix: str, *, page_size: int) -
             batch = []
     if batch:
         yield batch
+
+
+def session_staging_pages(client: Any, uid: str) -> Iterator[list[Any]]:
+    """List only live session objects for this owner across both staging namespaces."""
+    for prefix in _session_staging_prefixes(uid):
+        yield from _iter_blob_pages(client, _staging_bucket(), prefix, page_size=STAGING_PAGE_SIZE)
 
 
 def _iter_limited_pages(
@@ -291,7 +302,7 @@ def _accumulate_counts(
         counts["objects"] += 1
         counts["bytes"] += int(getattr(blob, "size", 0) or 0)
         held = bool(getattr(blob, "temporary_hold", False))
-        if _ours(blob, uid):
+        if owns_hold(blob, uid):
             if held:
                 counts["legal_held"] += 1
             else:
@@ -331,7 +342,7 @@ def _scan_bucket_counts(
 def _patch_hold_blob(blob: Any, uid: str, ctx: ActionContext, now: datetime, *, sweep_id: str | None = None) -> bool:
     if blob.generation is None or blob.metageneration is None:
         return False
-    ours = _ours(blob, uid)
+    ours = owns_hold(blob, uid)
     metadata = getattr(blob, "metadata", None) or {}
     prior = metadata.get(STAGING_PRIOR_HOLD_KEY) if ours else str(bool(getattr(blob, "temporary_hold", False)))
     blob.metadata = {
@@ -383,10 +394,22 @@ def _run_patch_batch(
     return ok, failed_names
 
 
-def _patch_pool() -> Any:
+def patch_pool() -> Any:
     if STAGING_PATCH_WORKERS <= 1:
         return nullcontext(None)
     return ThreadPoolExecutor(max_workers=STAGING_PATCH_WORKERS)
+
+
+def mark_hold_batch(
+    blobs: list[Any],
+    uid: str,
+    ctx: ActionContext,
+    now: datetime,
+    pool: ThreadPoolExecutor | None,
+    *,
+    sweep_id: str | None = None,
+) -> tuple[int, list[str]]:
+    return _run_patch_batch(blobs, lambda b: _patch_hold_blob(b, uid, ctx, now, sweep_id=sweep_id), pool)
 
 
 def _hold_prefixes_into(
@@ -409,7 +432,7 @@ def _hold_prefixes_into(
     """Stream ``prefixes`` and patch unheld objects into mutable ``state``; returns ``(has_deferred, failed_names)``."""
     has_deferred = False
     failed_names_all: set[str] = set()
-    with _patch_pool() as pool:
+    with patch_pool() as pool:
         try:
             for page, capped in _iter_limited_pages(
                 client,
@@ -426,7 +449,7 @@ def _hold_prefixes_into(
                     for blob in page:
                         if skip_names and blob.name in skip_names:
                             continue
-                        if _ours(blob, uid) and getattr(blob, "temporary_hold", False):
+                        if owns_hold(blob, uid) and getattr(blob, "temporary_hold", False):
                             if count_scan:
                                 state["already_held"] += 1
                             continue
@@ -437,7 +460,7 @@ def _hold_prefixes_into(
                                 has_deferred = True
                         else:
                             to_patch.append(blob)
-                    ok, failed_names = _run_patch_batch(to_patch, lambda b: _patch_hold_blob(b, uid, ctx, now), pool)
+                    ok, failed_names = mark_hold_batch(to_patch, uid, ctx, now, pool)
                     state["held"] += ok
                     state["failed"] += len(failed_names)
                     if not count_scan:
@@ -455,7 +478,7 @@ def _hold_prefixes_into(
     return has_deferred, failed_names_all
 
 
-def _release_patch_batch(db: Any, uid: str, blobs: list[Any], pool: ThreadPoolExecutor | None) -> tuple[int, list[str]]:
+def release_patch_batch(db: Any, uid: str, blobs: list[Any], pool: ThreadPoolExecutor | None) -> tuple[int, list[str]]:
     if not blobs:
         return 0, []
     # Placement checks this same gate in its authority transaction. Keep it through
@@ -483,7 +506,7 @@ def _release_bucket_prefixes(
             "released": 0,
             "failed": 0,
         }
-    with _patch_pool() as pool:
+    with patch_pool() as pool:
         try:
             for page, capped in _iter_limited_pages(
                 client,
@@ -495,8 +518,8 @@ def _release_bucket_prefixes(
             ):
                 if page:
                     _accumulate_counts(state, uid, page, include_custom_time=include_custom_time)
-                    to_release = [blob for blob in page if _ours(blob, uid)]
-                    ok, failed_names = _release_patch_batch(firestore_client, uid, to_release, pool)
+                    to_release = [blob for blob in page if owns_hold(blob, uid)]
+                    ok, failed_names = release_patch_batch(firestore_client, uid, to_release, pool)
                     state["released"] += ok
                     state["failed"] += len(failed_names)
                 if capped:
@@ -513,8 +536,7 @@ def _audit(ctx: ActionContext, review_by: datetime | None) -> dict[str, Any]:
 
 
 def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    client = _firestore_client()
-    storage_client = _storage_client()
+    client, storage_client = hold_clients()
     state = _state(client, args.uid)
     hold = state["hold"] or {}
     staging = _scan_bucket_counts(storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid))
@@ -559,9 +581,8 @@ def _record_release_bucket_summary(record: ActionRecord, prefix: str, state: dic
 
 
 def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    client = _firestore_client()
-    storage_client = _storage_client()
-    now = _now()
+    client, storage_client = hold_clients()
+    now = utc_now()
     review_by = _review_by(args.review_by, now)
     before = _state(client, args.uid)
     record.before_digest = digest(before["hold"])
@@ -733,8 +754,7 @@ def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
 
 
 def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    client = _firestore_client()
-    storage_client = _storage_client()
+    client, storage_client = hold_clients()
     before = _state(client, args.uid)
     hold = before["hold"]
     active = bool(hold) and hold.get("active") is True
@@ -776,7 +796,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
     record.summary = {"was_active": active}
     if active:
         legal_holds.place_legal_hold(
-            args.uid, issuer=HOLD_ISSUER, active=False, firestore_client=client, now=_now(), audit=_audit(ctx, None)
+            args.uid, issuer=HOLD_ISSUER, active=False, firestore_client=client, now=utc_now(), audit=_audit(ctx, None)
         )
         record.summary["hold_written"] = True
         after = _state(client, args.uid)
@@ -874,7 +894,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
 
 def list_holds(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     client = _firestore_client()
-    now = _now()
+    now = utc_now()
     # Scan everything (bounded) and filter here, so a scan that hit the bound is reported.
     scanned = legal_holds.list_legal_holds(active_only=False, limit=_HOLD_SCAN_LIMIT, firestore_client=client)
     capped = len(scanned) >= _HOLD_SCAN_LIMIT

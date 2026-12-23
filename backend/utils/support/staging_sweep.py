@@ -20,11 +20,6 @@ def _documents(collection: Any) -> Iterator[Any]:
         query = collection.order_by("__name__").start_after(page[-1]).limit(200)
 
 
-def _pages(storage: Any, uid: str) -> Iterator[list[Any]]:
-    for prefix in holds._session_staging_prefixes(uid):
-        yield from holds._iter_blob_pages(storage, holds._staging_bucket(), prefix, page_size=holds.STAGING_PAGE_SIZE)
-
-
 def _active(db: Any, uid: str) -> bool:
     hold = legal_holds.read_legal_hold(uid, firestore_client=db)
     if hold is None:
@@ -38,21 +33,21 @@ def _settle(db: Any, storage: Any, uid: str, pending: Any, token: str) -> int:
     if not _active(db, uid):
         # Re-list, including writes whose PATCH response was lost. Normal release may already
         # have cleared some or all of them. Never clear another run's or generation's marks.
-        with holds._patch_pool() as pool:
-            for page in _pages(storage, uid):
+        with holds.patch_pool() as pool:
+            for page in holds.session_staging_pages(storage, uid):
                 ours = []
                 for blob in page:
                     marker = (blob.metadata or {}).get(holds.STAGING_SWEEP_KEY, "")
                     if not marker.startswith(f"{token}:"):
                         continue
-                    if not holds._ours(blob, uid) or marker != f"{token}:{blob.generation}":
+                    if not holds.owns_hold(blob, uid) or marker != f"{token}:{blob.generation}":
                         failed += 1
                         continue
                     ours.append(blob)
                 if not ours:
                     continue
                 try:
-                    _, errors = holds._release_patch_batch(db, uid, ours, pool)
+                    _, errors = holds.release_patch_batch(db, uid, ours, pool)
                 except legal_holds.LegalHoldActive:
                     # Placement won the transaction. The new hold still needs these marks.
                     break
@@ -66,26 +61,24 @@ def _sweep_owner(db: Any, storage: Any, uid: str, ctx: ActionContext, record: Ac
     counts = record.summary
     token = uuid4().hex
     pending = db.collection("support_staging_pending").document(token)
-    now = holds._now()
+    now = holds.utc_now()
     # A release can finish listing before our PATCH commits. Persist the recovery handle
     # first so that a crash, failed reread or failed rollback survives into the next run.
     pending.set({"uid": uid, "action": record.action_id, "started_at": now})
     try:
-        with holds._patch_pool() as pool:
-            for page in _pages(storage, uid):
+        with holds.patch_pool() as pool:
+            for page in holds.session_staging_pages(storage, uid):
                 targets = []
                 for blob in page:
                     if blob.temporary_hold:
                         continue
-                    if not holds._ours(blob, uid) and any(
+                    if not holds.owns_hold(blob, uid) and any(
                         k in (blob.metadata or {}) for k in holds.STAGING_METADATA_KEYS
                     ):
                         counts["failed"] += 1
                         continue
                     targets.append(blob)
-                ok, errors = holds._run_patch_batch(
-                    targets, lambda b: holds._patch_hold_blob(b, uid, ctx, now, sweep_id=token), pool
-                )
+                ok, errors = holds.mark_hold_batch(targets, uid, ctx, now, pool, sweep_id=token)
                 counts["newly_marked"] += ok
                 counts["failed"] += len(errors)
     finally:
@@ -99,7 +92,7 @@ def _recover(db: Any, storage: Any, counts: dict[str, Any]) -> None:
             row = snapshot.to_dict()
             action = db.document(f"support_actions/{row['action']}").get().to_dict() or {}
             # Do not retire a concurrent writer's recovery handle. The service deadline is one hour.
-            if action.get("outcome") == "started" and holds._now() - row["started_at"] < timedelta(hours=2):
+            if action.get("outcome") == "started" and holds.utc_now() - row["started_at"] < timedelta(hours=2):
                 counts["failed"] += 1
                 continue
             counts["failed"] += _settle(db, storage, row["uid"], pending.document(snapshot.id), snapshot.id)
@@ -120,8 +113,7 @@ def sweep(_args: Any, ctx: ActionContext, record: ActionRecord) -> dict[str, Any
     if not ctx.apply:
         raise holds.HoldCommandError("explicit apply required")
     try:
-        db = holds._firestore_client()
-        storage = holds._storage_client()
+        db, storage = holds.hold_clients()
         _recover(db, storage, counts)
         for snapshot in _documents(db.collection("legal_holds")):
             try:
