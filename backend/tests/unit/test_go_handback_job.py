@@ -192,7 +192,8 @@ def flow(task, monkeypatch):
     return task
 
 
-@pytest.mark.parametrize('n', [110, 4002])
+# Rechecking the full ledger on every page makes the largest case a stress test.
+@pytest.mark.parametrize('n', [110, 1002, pytest.param(4002, marks=pytest.mark.slow)])
 def test_all_receipts_and_independent_snapshot(flow, n):
     flow.source['receipts'] = rows(n)
     counts = (n, *flow.evidence.frozen_counts[1:])
