@@ -50,7 +50,10 @@ String shortLocalDate(int seconds, String locale) =>
 /// On a build that sells through Google Play neither action shows: one plain line says to update the card
 /// on omi.me, and nothing opens. Both actions re-check that gate when tapped.
 class PaymentIssueRow extends StatefulWidget {
-  const PaymentIssueRow({super.key, this.portalPage, this.applyMonthlySwitch});
+  const PaymentIssueRow({super.key, this.portalPage, this.applyMonthlySwitch, this.invoiceOnly = false});
+
+  /// The plans sheet resolves an existing invoice without enrolling another offer.
+  final bool invoiceOnly;
 
   /// The page that shows the portal URL; tests swap in a plain page. Defaults to the Stripe web view.
   final Widget Function(String url, VoidCallback onLoaded)? portalPage;
@@ -91,9 +94,9 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
       return const SizedBox.shrink();
     }
     // A build that sells through Google Play opens no Stripe page and offers no charged switch.
-    final offer = playBuild || !issue.offersMonthlySwitch ? null : issue.monthlySwitch;
+    final offer = playBuild || widget.invoiceOnly || !issue.offersMonthlySwitch ? null : issue.monthlySwitch;
     final trialCharge = issue.isTrialChargeDeclined ? 1 : null;
-    final test = issue.autoMonthly;
+    final test = widget.invoiceOnly ? null : issue.autoMonthly;
     if (_shownIssue != issue) {
       _shownIssue = issue;
       final monthlyShown = offer != null;
@@ -212,8 +215,9 @@ Future<void> openPaymentIssuePortal(
   const TypedEvents().emit(SubscriptionPaymentIssueUpdateTapped(trialChargeDeclined: trialChargeDeclined));
   final navigator = Navigator.of(context);
   final l10n = context.l10n;
+  final account = usage.accountSession;
   final url = (await usage.openCustomerPortal())?['url'];
-  if (usage.buysThroughPlay) return;
+  if (usage.accountSession != account || usage.buysThroughPlay) return;
   if (url == null || url.isEmpty) {
     if (context.mounted) OmiFeedback.error(context, l10n.couldNotOpenPaymentSettings);
     return;
@@ -228,5 +232,5 @@ Future<void> openPaymentIssuePortal(
           PaymentWebViewPage(checkoutUrl: url, title: l10n.managePaymentMethod, onLoaded: onLoaded),
     ),
   );
-  await usage.fetchSubscription(fresh: true);
+  if (usage.accountSession == account) await usage.fetchSubscription(fresh: true);
 }

@@ -33,8 +33,9 @@ import '../support/recording_analytics.dart';
 const _freeAllowance = TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'free_plan', remainingSeconds: 600);
 const _paidAllowance = TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'paid_plan');
 
-UserSubscriptionResponse _subscription(PlanType plan, TranscriptionAllowanceSnapshot allowance) {
+UserSubscriptionResponse _subscription(PlanType plan, TranscriptionAllowanceSnapshot allowance, {PaymentIssue? issue}) {
   return UserSubscriptionResponse(
+    paymentIssue: issue,
     subscription: Subscription(
       plan: plan,
       status: SubscriptionStatus.active,
@@ -71,6 +72,13 @@ class _Usage extends UsageProvider {
 
   Map<String, dynamic>? checkoutAnswer = {'url': 'https://checkout.stripe.com/session'};
   int checkoutRequests = 0;
+  int portalRequests = 0;
+
+  @override
+  Future<Map<String, String>?> openCustomerPortal() async {
+    portalRequests++;
+    return {'url': 'https://billing.stripe.com/test'};
+  }
 
   /// Holds the checkout request open until the test completes it.
   Completer<void>? checkoutGate;
@@ -434,6 +442,59 @@ void main() {
     expect(find.byKey(const ValueKey('plans_sheet_terms')), findsNothing);
     expect(find.byKey(const ValueKey('plans_sheet_privacy')), findsNothing);
   });
+
+  testWidgets('known declined charge opens only the portal and refreshes the plan after returning', (tester) async {
+    WebViewPlatform.instance = _WebView();
+    var response = _subscription(PlanType.basic, _freeAllowance,
+        issue:
+            const PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2, kind: PaymentIssue.trialChargeDeclined));
+    final usage = _Usage(subscriptionRequest: () async => response)..debugSetSubscription(response);
+    addTearDown(usage.dispose);
+    await _renderSheet(tester, usage, openedFrom: 'held_audio');
+    expect(find.byKey(const ValueKey('plans_sheet_upgrade_button')), findsNothing);
+    expect(find.text('Your Omi plan did not start. Update your card to turn it on.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('payment_issue_row')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(usage.portalRequests, 1);
+    expect(tester.widget<PaymentWebViewPage>(find.byType(PaymentWebViewPage)).checkoutUrl,
+        'https://billing.stripe.com/test');
+    response = _subscription(PlanType.unlimitedV2, _paidAllowance);
+    await tester.tap(find.byType(OmiBackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(usage.subscription?.subscription.plan, PlanType.unlimitedV2);
+    expect(find.byKey(const ValueKey('payment_issue_row')), findsNothing);
+    expect(usage.checkoutRequests, 0);
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
+    expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
+  });
+
+  for (final state in ['paid', 'unpaid', 'basic']) {
+    testWidgets('plans recheck a 400 and follow the confirmed $state state', (tester) async {
+      var reads = 0;
+      final usage = await _pumpSheet(
+        tester,
+        webView: _WebView(),
+        refreshedSubscription: state == 'paid'
+            ? _subscription(PlanType.unlimitedV2, _paidAllowance)
+            : _subscription(PlanType.basic, _freeAllowance,
+                issue: state == 'unpaid' ? const PaymentIssue(status: 'unpaid', plan: PlanType.unlimitedV2) : null),
+        onSubscriptionRequest: () => reads++,
+        openedFrom: 'usage_page',
+        checkoutAnswer: {'error': true, 'status_code': 400, 'detail': 'Try again'},
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(reads, 1);
+      expect(usage.checkoutRequests, 1);
+      expect(usage.portalRequests, 0);
+      expect(find.byType(PlansSheet), state == 'paid' ? findsNothing : findsOneWidget);
+      expect(find.byKey(const ValueKey('payment_issue_row')), state == 'unpaid' ? findsOneWidget : findsNothing);
+      expect(
+          find.byKey(const ValueKey('plans_sheet_upgrade_button')), state == 'basic' ? findsOneWidget : findsNothing);
+      expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
+    });
+  }
 
   for (final days in [7, 30]) {
     testWidgets('$days-day trial refusal closes the offer if the server now confirms Pro', (tester) async {

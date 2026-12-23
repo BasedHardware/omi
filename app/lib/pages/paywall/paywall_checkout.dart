@@ -102,9 +102,9 @@ abstract final class PaywallCheckout {
       if (session != null && session['error'] == true) {
         // Stripe may have completed the previous trial before the app saw its success redirect.
         // A 400 alone proves nothing about access. Never retry checkout or count a second sale.
-        if (session['status_code'] == 400 && (trialDays ?? 0) > 0 && session['code'] != useGooglePlayCode) {
+        if ((trialDays ?? 0) > 0 && shouldRecheckPlan(session)) {
           if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
-          final paid = await _refreshPaidPlan(provider);
+          final paid = await refreshPaidPlan(provider);
           if (!context.mounted || provider.accountSession != account) return PaywallCheckoutOutcome.failed;
           if (paid) return PaywallCheckoutOutcome.alreadyPaid;
         }
@@ -180,7 +180,13 @@ abstract final class PaywallCheckout {
     }
   }
 
-  static Future<bool> _refreshPaidPlan(UsageProvider provider) async {
+  /// Existing Stripe subscriptions can return an uncoded 400 or a trial refusal.
+  /// Google Play refusals have their own provider-specific handling.
+  static bool shouldRecheckPlan(Map<String, dynamic> refusal) =>
+      refusal['status_code'] == 400 && (refusal['code'] == null || refusal['code'] == 'trial_unavailable');
+
+  /// Reconcile a refused checkout with the server. A failed read can retain a cached plan.
+  static Future<bool> refreshPaidPlan(UsageProvider provider) async {
     try {
       await provider.fetchSubscription(fresh: true).timeout(const Duration(seconds: 4));
     } on TimeoutException {
@@ -188,6 +194,7 @@ abstract final class PaywallCheckout {
     }
     final current = provider.subscription?.subscription;
     return !provider.subscriptionStale &&
+        provider.subscription?.paymentIssue == null &&
         current != null &&
         current.status == SubscriptionStatus.active &&
         current.plan.isPaid;
