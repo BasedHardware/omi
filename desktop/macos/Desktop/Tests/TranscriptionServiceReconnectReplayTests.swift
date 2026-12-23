@@ -430,10 +430,21 @@ import XCTest
       XCTAssertEqual(old.bytes + new.bytes, chunks(0..<next))
     }
 
+    /// A started conversation service owned by a signed-in test user.
+    private func makeSignedInService(_ log: FrameLog) throws -> TranscriptionService {
+      let previous = UserDefaults.standard.object(forKey: .authUserId)
+      addTeardownBlock { UserDefaults.standard.set(previous, forKey: .authUserId) }
+      UserDefaults.standard.set("replay-owner", forKey: .authUserId)
+      let service = try makeConversationService(log)
+      service.start(
+        onSegments: { _ in XCTFail("no text after a stop") }, onEvent: { _ in },
+        onError: { _ in XCTFail("the recording is over") })
+      return service
+    }
+
     func testFinalStopDuringReplayKeepsTheSocketOpenUntilTheTailIsSent() async throws {
       let log = FrameLog()
-      let service = try makeConversationService(log)
-      service.start(onSegments: { _ in XCTFail("no text after a stop") }, onEvent: { _ in })
+      let service = try makeSignedInService(log)
       let next = capture(service, from: 0, seconds: 120)
       await MainActor.run { service.handleWebSocketOpen() }
       service.sendCompletionQueueForTesting.suspend()
@@ -445,21 +456,68 @@ import XCTest
       service.parseBackendResponse(#"[{"text":"hi","is_user":true,"start":0,"end":1}]"#)
 
       service.sendCompletionQueueForTesting.resume()
-      await service.tailDrain?.value
+      await service.tailDelivery?.value
+      XCTAssertFalse(service.isConnected)
+      XCTAssertFalse(service.shouldReconnect)
+    }
+
+    /// The 10 s that finalization waits run out with nothing confirmed as sent; the connection
+    /// then dies with every reconnect attempt already spent.
+    func testAudioUnsentWhenTheFinalStopTimesOutIsKeptAndSentAfterAReconnect() async throws {
+      let log = FrameLog()
+      let service = try makeSignedInService(log)
+      let next = capture(service, from: 0, seconds: 60)
+      await MainActor.run { service.handleWebSocketOpen() }
+      service.sendCompletionQueueForTesting.sync {}
+      let sentBeforeStop = log.bytes
+      service.reconnectAttempts = service.maxReconnectAttempts
+      service.sendCompletionQueueForTesting.suspend()
+      service.audioFrameSinkForTesting = { _ in false }
+      service.stop(drainsTail: true)
+      await service.tailDrain?.value  // finalization goes ahead
+      XCTAssertTrue(service.isConnected, "still trying")
+
+      service.sendCompletionQueueForTesting.resume()
+      service.sendCompletionQueueForTesting.sync {}
+      XCTAssertFalse(service.isConnected)
+      XCTAssertEqual(service.nextReconnectDelay, 600, "a stopped recording never runs out of attempts")
+
+      service.audioFrameSinkForTesting = acceptAll(log)
+      await MainActor.run { service.handleWebSocketOpen() }
+      service.sendCompletionQueueForTesting.sync {}
+      XCTAssertGreaterThan(log.bytes.count, sentBeforeStop.count)
+      while service.sendNextPacedReplay() { service.sendCompletionQueueForTesting.sync {} }
+      await service.tailDelivery?.value
+      XCTAssertEqual(log.bytes, chunks(0..<next), "everything arrives once, in order")
+      XCTAssertFalse(service.shouldReconnect)
+    }
+
+    func testFinalStopDuringAnOutageKeepsTheAudioForTheNextConnection() async throws {
+      let log = FrameLog()
+      let service = try makeSignedInService(log)
+      let next = capture(service, from: 0, seconds: 4)
+      XCTAssertEqual(service.stop(drainsTail: true), Data())
+      await MainActor.run { service.handleWebSocketOpen() }
+      await service.tailDelivery?.value
+      XCTAssertEqual(log.bytes, chunks(0..<next))
       XCTAssertFalse(service.isConnected)
     }
 
-    func testFinalStopWhoseSocketFailsEndsWithoutReconnectingOrReportingAnError() async throws {
-      let service = try makeConversationService(FrameLog())
-      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in XCTFail("the recording is over") })
-      _ = capture(service, from: 0, seconds: 60)
-      await MainActor.run { service.handleWebSocketOpen() }
-      service.reconnectAttempts = service.maxReconnectAttempts
-      service.audioFrameSinkForTesting = { _ in false }
-      service.stop(drainsTail: true)
-      await service.tailDrain?.value
-      XCTAssertFalse(service.isConnected)
-      XCTAssertFalse(service.shouldReconnect)
+    func testKeptAudioIsDroppedWhenTheUserChangesOrTheServerRefusesIt() async throws {
+      for drop in [
+        { (_: TranscriptionService) in UserDefaults.standard.set("someone-else", forKey: .authUserId) },
+        { (service: TranscriptionService) in service.noteCloseCode(.policyViolation) },
+      ] {
+        let log = FrameLog()
+        let service = try makeSignedInService(log)
+        _ = capture(service, from: 0, seconds: 4)
+        service.stop(drainsTail: true)
+        drop(service)
+        await service.tailDelivery?.value
+        await MainActor.run { service.handleWebSocketOpen() }
+        XCTAssertTrue(log.frames.isEmpty)
+        XCTAssertFalse(service.shouldReconnect)
+      }
     }
 
     func testFinalStopWhenCaughtUpClosesAtOnce() throws {

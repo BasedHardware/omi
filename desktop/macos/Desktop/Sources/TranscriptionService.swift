@@ -219,9 +219,19 @@ class TranscriptionService: @unchecked Sendable {
   /// would overrun the server's 90 s transcription replay window.
   static let replayBurstBytes = 160_000
   private static let replayTickSeconds: TimeInterval = 0.5
-  /// How long a final stop keeps the socket open to send the tail of a replay.
+  /// How long finalization waits for a stopped recording to send its last audio. Sending
+  /// goes on after that, see `startTailDrain`.
   static let tailDrainSeconds: TimeInterval = 10
   private(set) var tailDrain: Task<Void, Never>?
+  /// Finishes when the stopped session has nothing left to send and is closed.
+  private(set) var tailDelivery: Task<Void, Never>?
+  /// The signed-in user when this session started.
+  private var sessionOwnerId: String?
+  /// Set once the recording has stopped and only its tail is left to send. Only this user's
+  /// credentials may send it.
+  private var tailOwnerId: String?
+  /// The server closed with a policy violation, e.g. the conversation was deleted.
+  private var tailRefused = false
   /// True while a replay is draining. Guarded by `audioBufferLock`, as is the task.
   private var replayPacerRunning = false
   private var replayPacerTask: Task<Void, Never>?
@@ -363,6 +373,7 @@ class TranscriptionService: @unchecked Sendable {
     self.onDisconnected = onDisconnected
     self.shouldReconnect = true
     self.reconnectAttempts = 0
+    self.sessionOwnerId = Self.signedInUserId
 
     connect()
   }
@@ -373,8 +384,9 @@ class TranscriptionService: @unchecked Sendable {
   /// a replay this stop cuts short and frames still being sent. Empty when everything was
   /// sent or when `discardBufferedAudio` is set.
   ///
-  /// `drainsTail` is for a stop with no replacement session: a connected socket stays open
-  /// to send that tail, for up to `tailDrainSeconds`, and `tailDrain` finishes when it closes.
+  /// `drainsTail` is for a stop with no replacement session: this session keeps that tail and
+  /// sends it itself, reconnecting if it has to. `tailDrain` finishes when it is sent, or
+  /// after `tailDrainSeconds`.
   @discardableResult
   func stop(discardBufferedAudio: Bool = false, drainsTail: Bool = false) -> Data {
     if drainsTail, !discardBufferedAudio, startTailDrain() { return Data() }
@@ -450,53 +462,91 @@ class TranscriptionService: @unchecked Sendable {
     return unsent
   }
 
-  /// Keep a connected socket open until its unsent tail is sent, then disconnect. Returns
-  /// `false`, changing nothing, when there is no such tail or no socket to send it on.
+  private static var signedInUserId: String? {
+    let id = UserDefaults.standard.string(forKey: .authUserId)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return id?.isEmpty == false ? id : nil
+  }
+
+  /// Keep this session until its unsent tail is sent, then close it. The audio stays in
+  /// memory, so it survives an outage but not quitting the app. It rejoins its own
+  /// conversation, or a new one if the server has already finished that. Returns `false`,
+  /// changing nothing, when there is no tail or the user it belongs to is not signed in.
   private func startTailDrain() -> Bool {
+    guard longReconnectBuffer, let owner = sessionOwnerId, owner == Self.signedInUserId else { return false }
     audioBufferLock.lock()
-    let needed = longReconnectBuffer && isConnected && hasUnsentTailLocked
+    let needed = hasUnsentTailLocked
+    if needed { queuePartialChunkLocked() }
     audioBufferLock.unlock()
     guard needed else { return false }
-    // The recording is over: this session must not reconnect, report errors or add text.
-    // Before the send below, whose failure can report back at once.
-    shouldReconnect = false
+    // The recording is over: this session must not report errors or add text. Before the
+    // send below, whose failure can report back at once.
+    tailOwnerId = owner
+    shouldReconnect = true
     onBackendSegments = nil
     onListenEvent = nil
     onError = nil
-    watchdogTask?.cancel()
-    watchdogTask = nil
+    if isConnected {
+      sendWholeTail()
+    } else if webSocketTask == nil {
+      scheduleReconnect(after: 2)  // the last attempt may already have been spent
+    }
     let deadline = Date(timeIntervalSinceNow: Self.tailDrainSeconds)
-    _ = sendTail()
-    tailDrain = Task {  // holds this service until the tail is sent
-      while Date() < deadline, sendTail() {
-        try? await Task.sleep(nanoseconds: 50_000_000)
+    let delivery = Task {  // holds this service until the tail is sent
+      while tailCanBeSent {
+        try? await Task.sleep(nanoseconds: Date() < deadline ? 50_000_000 : 1_000_000_000)
       }
+      shouldReconnect = false
+      reconnectTask?.cancel()
+      reconnectTask = nil
       let lost = flushOrTakePendingAudio()
       if !lost.isEmpty {
         log("TranscriptionService: audio_unsent_on_terminal_stop bytes=\(lost.count)")
       }
       disconnect()
     }
+    tailDelivery = delivery
+    tailDrain = Task {
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await delivery.value }
+        group.addTask { try? await Task.sleep(nanoseconds: UInt64(Self.tailDrainSeconds * 1_000_000_000)) }
+        await group.next()
+        group.cancelAll()
+      }
+    }
     return true
   }
 
-  /// Send everything still queued, once an older socket's sends have settled. Returns whether
-  /// this socket still has something to finish.
-  private func sendTail() -> Bool {
+  /// There is still audio to send, and it may still be sent.
+  private var tailCanBeSent: Bool {
+    guard !tailRefused, tailOwnerId == Self.signedInUserId else { return false }
     audioBufferLock.lock()
-    guard isConnected, hasUnsentTailLocked else {
+    defer { audioBufferLock.unlock() }
+    return hasUnsentTailLocked
+  }
+
+  /// Hand the socket everything at once. While an older socket's sends settle it stays
+  /// queued, and the ordinary paced replay sends it.
+  private func sendWholeTail() {
+    audioBufferLock.lock()
+    guard !awaitingStaleReplayLocked else {
       audioBufferLock.unlock()
-      return false
+      return
     }
-    let onlySending = pendingAudio.isEmpty && audioBuffer.isEmpty
-    let sendFailed = (unsettledReplayBatch?.restoredCount ?? 0) > 0
-    if awaitingStaleReplayLocked || onlySending || sendFailed {
-      audioBufferLock.unlock()
-      return true
-    }
-    queuePartialChunkLocked()
     flushPendingAudioLocked(maxBytes: .max)  // releases audioBufferLock
-    return true
+  }
+
+  /// Delay before the next reconnect, or `nil` when this session has no attempt left. A live
+  /// session gives up after `maxReconnectAttempts` so its caller can fall back; a stopped one
+  /// has no fallback and keeps trying, at most 10 minutes apart. Internal for unit tests.
+  var nextReconnectDelay: TimeInterval? {
+    guard shouldReconnect else { return nil }
+    let backoff = pow(2.0, Double(reconnectAttempts + 1))
+    if tailOwnerId != nil { return min(backoff, 600) }
+    return reconnectAttempts < maxReconnectAttempts ? min(backoff, 32) : nil
+  }
+
+  func noteCloseCode(_ code: URLSessionWebSocketTask.CloseCode) {
+    if tailOwnerId != nil, code == .policyViolation { tailRefused = true }
   }
 
   /// Queue PCM from a previous session ahead of this one's audio; it is sent first on
@@ -905,10 +955,20 @@ class TranscriptionService: @unchecked Sendable {
       guard let self = self else { return }
       do {
         let authService = await MainActor.run { AuthService.shared }
-        let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+        let refresh = self.reconnectAttempts > 0
+        let authHeader =
+          if let owner = self.tailOwnerId {
+            try await authService.getAuthHeader(forceRefresh: refresh, expectedUserId: owner)
+          } else {
+            try await authService.getAuthHeader(forceRefresh: refresh)
+          }
         self.connectToBackend(authHeader: authHeader)
       } catch {
         logError("TranscriptionService: Failed to get auth token", error: error)
+        if self.tailOwnerId != nil {
+          self.cleanupAndReconnect()  // offline, most likely
+          return
+        }
         self.onError?(TranscriptionError.connectionFailed(error))
       }
     }
@@ -1045,6 +1105,7 @@ class TranscriptionService: @unchecked Sendable {
         WebSocketConnectionAttempt.matches(task, current: self.webSocketTask)
       else { return }
       log("TranscriptionService: WebSocket closed with code \(closeCode.rawValue)")
+      self.noteCloseCode(closeCode)
       if self.isConnected {
         self.handleDisconnection()
       } else if self.shouldReconnect {
@@ -1180,9 +1241,8 @@ class TranscriptionService: @unchecked Sendable {
     connectedAt = nil
 
     // Attempt reconnection if enabled
-    if shouldReconnect && reconnectAttempts < maxReconnectAttempts {
+    if let delay = nextReconnectDelay {
       reconnectAttempts += 1
-      let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)  // Exponential backoff, max 32s
       log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts))")
 
       scheduleReconnect(after: delay)
@@ -1208,7 +1268,7 @@ class TranscriptionService: @unchecked Sendable {
     urlSession = nil
     webSocketDelegate = nil
 
-    guard shouldReconnect, reconnectAttempts < maxReconnectAttempts else {
+    guard let delay = nextReconnectDelay else {
       if reconnectAttempts >= maxReconnectAttempts {
         log(
           "TranscriptionService: Max reconnect attempts reached (pre-connect) "
@@ -1223,7 +1283,6 @@ class TranscriptionService: @unchecked Sendable {
     }
 
     reconnectAttempts += 1
-    let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)
     log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts), pre-connect failure)")
 
     scheduleReconnect(after: delay)
@@ -1245,6 +1304,7 @@ class TranscriptionService: @unchecked Sendable {
         // says *why* the socket went away; `handleDisconnection` drops the task
         // and its delegate, so it has to be read here or not at all.
         let task = self.webSocketTask
+        if let task { self.noteCloseCode(task.closeCode) }
         let reason = task?.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         logError(
           "TranscriptionService: Receive error (closeCode=\(task?.closeCode.rawValue ?? -1)"
