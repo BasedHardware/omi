@@ -1078,7 +1078,7 @@ async def accept_upload(
             lane,
             mode,
         )
-        record_owner, sync_wal = go_session_intake.moved_owner_route(
+        record_owner, moved_wal = go_session_intake.moved_owner_route(
             (record_owner, sync_wal),
             pin,
             target,
@@ -1147,7 +1147,8 @@ async def accept_upload(
                 vendor_table=vendor_table,
                 record_owned=bool(record_owner),
                 record_cause=target_cause(target) if record_owner else None,
-                wal_target=sync_wal,
+                wal_target=moved_wal,
+                wal_contained=moved_wal is not sync_wal,
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
                 content_id=content_id,

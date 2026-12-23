@@ -1,7 +1,8 @@
 """A moved owner's upload is not refused only because an earlier sync upload marked the conversation."""
 
 import json
-from datetime import timedelta
+import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi.responses import JSONResponse
@@ -10,6 +11,7 @@ import pytest
 
 from database import batch_engine_pin as pins
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
+from routers import sync as sync_router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_go_record_wal import (
     CID,
@@ -21,6 +23,11 @@ from tests.unit.test_go_record_wal import (
     UNIT,
     _install_store,  # pyright: ignore[reportPrivateUsage]
     enabled,  # pyright: ignore[reportUnusedImport]
+    reads,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+)
+from tests.unit.test_sync_capture_time_skew import (  # noqa: F401  (pytest fixtures)
+    _default_skew,  # pyright: ignore[reportPrivateUsage, reportUnusedImport]
+    client,  # pyright: ignore[reportUnusedImport]
 )
 from utils.batch_pipeline import go_session, go_session_intake, intake
 from utils.batch_pipeline.audio import audio_unit
@@ -32,6 +39,8 @@ CONTENT = 'a' * 64
 LEDGER = ('users', UID, 'sync_content_ledger_dev', CONTENT)
 ROW = ('users', UID, 'conversations', CID)
 SNAPSHOT = {'sync_record_snapshot': True}
+FINISH = TARGET['started_at'] + timedelta(seconds=60)
+REAL_AUTHORIZE = intake.batch_artifact_authorize
 pytestmark = pytest.mark.usefixtures('enabled')
 
 # Each was refused on its own although it says nothing about whose audio this is.
@@ -115,7 +124,7 @@ class Upload:
 
     def __init__(self, monkeypatch, target, units=(UNIT,)):
         monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-        self.monkeypatch, self.target = monkeypatch, {**TARGET, **target}
+        self.monkeypatch, self.target = monkeypatch, {**TARGET, 'finished_at': FINISH, **target}
         self.client = StrictFirestore(
             {
                 ('batch_pipeline_dev_owners', privacy_owner_key(UID)): OWNER,
@@ -142,6 +151,9 @@ class Upload:
     async def router(self, **kwargs):
         self.record.append(kwargs)
         return JSONResponse({'code': 'record_capture_pending'}, status_code=503)
+
+    async def router_observed(self, *args, **kwargs):
+        return await self.router(**kwargs)
 
     async def send(self, *, context=None, **changes) -> JSONResponse:
         response = await intake.accept_upload(
@@ -234,6 +246,38 @@ async def test_one_unit_outside_the_conversation_holds_the_whole_file(monkeypatc
     cause = 'untrusted_clock' if hasattr(unit, 'recovery_id') and unit.recovery_id else 'outside_time'
     response = await refused(cause, upload.send(lane='backfill'))
     assert attribute(response)[2] == 'go_record_target' and not upload.wire
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'offset,finish,joins',
+    [
+        (-0.5, FINISH, False),
+        (59.5, FINISH, False),
+        (0, FINISH, True),
+        (59, FINISH, True),
+        (0, None, False),
+    ],
+    ids=['straddles_start', 'straddles_end', 'first_second', 'last_second', 'no_end'],
+)
+async def test_every_unit_lies_inside_the_conversation(monkeypatch, offset, finish, joins):
+    unit = audio_unit(UNIT.capture_at + offset, bytes(32000))
+    upload = Upload(monkeypatch, {'finished_at': finish}, units=(unit,))
+    sent = upload.send(lane='backfill')
+    if joins:
+        assert (await sent).status_code == 202 and len(upload.wire) == 1
+        return
+    assert attribute(await refused('outside_time', sent))[2] == 'go_record_target' and not upload.wire
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('switch', [None, 'narrow'])
+@pytest.mark.parametrize('offset', [-0.5, 59.5], ids=['start', 'end'])
+async def test_fresh_upload_the_earlier_route_took_is_not_newly_refused(monkeypatch, offset, switch):
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    upload = Upload(monkeypatch, {}, units=(audio_unit(UNIT.capture_at + offset, bytes(32000)),))
+    assert (await upload.send()).status_code == 202 and len(upload.wire) == 1
 
 
 @pytest.mark.asyncio
@@ -345,3 +389,124 @@ def test_router_proof_and_custody_gates_stay_required(missing):
         )
         == refused
     )
+
+
+PHONE_DEVICE = 'ios_01234567'
+HOUR = 3600
+
+
+class Phone:
+    """One multipart upload with no capture manifest, through the real router and the real intake."""
+
+    def __init__(self, monkeypatch, client, age=HOUR, target=None, unit_offset=0.0):
+        self.capture = int(time.time() - age)
+        start = datetime.fromtimestamp(self.capture, timezone.utc)
+        self.upload = Upload(
+            monkeypatch,
+            {
+                'started_at': start,
+                'finished_at': start + timedelta(seconds=60),
+                'client_device_id': PHONE_DEVICE,
+                **(target or {}),
+            },
+            units=(audio_unit(self.capture + unit_offset, bytes(32000)),),
+        )
+        self.client = client
+        client.app.dependency_overrides[sync_router.auth.get_current_user_uid] = lambda: UID
+        monkeypatch.setattr(intake, 'batch_artifact_authorize', REAL_AUTHORIZE)
+        monkeypatch.setattr('database.conversations.get_firestore_client', lambda: self.upload.client)
+        monkeypatch.setattr(sync_router, 'compute_sync_content_id', lambda *args: CONTENT)
+        monkeypatch.setattr(sync_router, 'resolve_batch_policy', lambda uid: POLICY)
+        monkeypatch.setattr(sync_router, 'observe_upload', self.upload.router_observed)
+        monkeypatch.setattr(
+            sync_router, 'resolve_transcription_allowance', lambda *a, **kw: SimpleNamespace(managed=True)
+        )
+        monkeypatch.setattr(sync_router.upload_entitlement, 'classify', lambda uid: 'unknown')
+
+        async def pin(uid, *args):
+            return PIN
+
+        monkeypatch.setattr(go_session_intake, 'admission_pin', pin)
+
+    def post(self, files=1, headers=None, **params):
+        names = [f'audio_omi_opus_16000_1_fs160_{self.capture + index}.bin' for index in range(files)]
+        return self.client.post(
+            '/v2/sync-local-files',
+            params={'conversation_id': CID, **params},
+            headers={'X-App-Platform': 'ios', 'X-Device-Id-Hash': '01234567', **(headers or {})},
+            files=[('files', (name, bytes(32), 'application/octet-stream')) for name in names],
+        )
+
+
+# What the phone sends without a manifest: (age, files, headers).
+NO_MANIFEST = {
+    'historical': (48 * HOUR, 1, {}),
+    'partial_batch': (HOUR, 2, {}),
+    'recovery': (HOUR, 1, {'X-Omi-Upload-Recovered': '1'}),
+}
+
+
+@pytest.mark.parametrize('case', NO_MANIFEST)
+def test_router_admits_a_marked_conversation_without_a_manifest(client, monkeypatch, reads, case):
+    age, files, headers = NO_MANIFEST[case]
+    phone = Phone(monkeypatch, client, age)
+    response = phone.post(files, headers)
+    assert response.status_code == 202, response.text
+    [wire] = phone.upload.wire
+    meta = wire['chunks'][0]['meta']
+    assert (meta['conversation_id'], meta['engine_epoch']) == (CID, 3) and not phone.upload.record
+    assert wire['lane'] == 'backfill'  # The snapshot never promotes an unproven upload to fresh.
+    # The router's read, intake's authorization, then the recheck after decoding.
+    assert reads[0] == ROW and reads.count(ROW) == 3 and len(reads) == 14
+
+
+@pytest.mark.parametrize('offset', [-0.5, 59.5], ids=['start', 'end'])
+def test_router_refuses_a_straddling_unit_without_a_manifest(client, monkeypatch, offset):
+    phone = Phone(monkeypatch, client, unit_offset=offset)
+    before = go_session_intake.TARGET_REFUSED.labels('outside_time')._value.get()
+    response = phone.post()
+    assert response.status_code == 503 and not phone.upload.wire
+    assert go_session_intake.TARGET_REFUSED.labels('outside_time')._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    'target',
+    [
+        {'client_device_id': 'foreign'},
+        {'record_lane_owner': 'batch_live_v1'},
+        {'record_lane_owner': 'legacy_final_pass_v1'},
+        {'private_cloud_sync_enabled': False},
+        {'deleted': True},
+        {'source': 'phone'},
+        {'is_locked': True},
+    ],
+    ids=['device', 'live_record', 'final_pass', 'cloud_sync_off', 'deleted', 'source', 'locked'],
+)
+def test_router_still_refuses_what_does_not_belong_without_a_manifest(client, monkeypatch, target):
+    phone = Phone(monkeypatch, client, target=target)
+    response = phone.post()
+    assert response.status_code in (409, 503), response.text
+    assert not phone.upload.wire
+
+
+@pytest.mark.parametrize('case', ['narrow', 'off', 'python', 'no_target', 'no_device'])
+def test_router_reads_only_for_a_moved_owner_naming_a_conversation(client, monkeypatch, reads, case):
+    phone = Phone(monkeypatch, client)
+    if case in ('narrow', 'off'):
+        monkeypatch.setenv(SWITCH, case)
+    accepted = []
+
+    async def accept(**kwargs):
+        accepted.append(kwargs['intake_context'])
+        return JSONResponse({'job_id': 'job'}, status_code=202)
+
+    monkeypatch.setattr(sync_router, 'accept_batch_upload', accept)
+    if case == 'python':
+
+        async def pin(uid, *args):
+            return pins.EnginePin('python', 3)
+
+        monkeypatch.setattr(go_session_intake, 'admission_pin', pin)
+    changes = {'conversation_id': None} if case == 'no_target' else {}
+    phone.post(headers={'X-Device-Id-Hash': ''} if case == 'no_device' else {}, **changes)
+    assert reads == [] and not any('sync_record_snapshot' in context for context in accepted)

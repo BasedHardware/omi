@@ -8,8 +8,16 @@ language and free of progress flags. The same conversation without the marker ha
 For an owner already on Go, the marker, lane, language and progress flags no longer refuse an upload. These still do:
 
 - a deleted, merged or discarded conversation, cloud sync turned off, custom speech-to-text or a held Record WAL;
-- a different source, device, recording session or lock state, or any unit outside the conversation's time;
+- a different source, device, recording session or lock state, or any audio unit not wholly inside `started_at`..`finished_at`;
 - desktop replacement, an end checkpoint, a repair, or an isolated or untrusted capture clock.
+
+A unit that straddles either end is refused, not trimmed, and a conversation without `finished_at` takes nothing on
+this wider route. Fresh uploads the earlier route already took keep its overlap check.
+
+Phones send no capture manifest for historical, partial-batch and recovery uploads, so for an owner on Go the router
+reads the named conversation itself: one extra two-field Firestore read per such upload, marked or not. It must be this
+owner's and this device's. The read never makes an upload fresh, and intake still authorizes privacy before decoding.
+An accepted upload also pays the existing seven-document recheck after decoding.
 
 The recheck after decoding still reads the pin, the content ledger, privacy and the conversation. A file Python or
 Go already accepted returns its job's status instead of a Record wait. A file whose audio is already covered gets the

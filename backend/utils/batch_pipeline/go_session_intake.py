@@ -461,6 +461,7 @@ async def admit_session_upload(
     wal_target=None,
     byok=False,
     record_cause=None,
+    wal_contained=False,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -512,9 +513,9 @@ async def admit_session_upload(
                 if capture is None:
                     capture = unit.capture_at
                 if wal_target is not None:
-                    from utils.batch_pipeline.go_record_wal import overlaps_target
+                    from utils.batch_pipeline.go_record_wal import contains_unit, overlaps_target
 
-                    if not overlaps_target(wal_target, unit, capture):
+                    if not (contains_unit if wal_contained else overlaps_target)(wal_target, unit, capture):
                         return target_refusal(
                             'untrusted_clock' if getattr(unit, 'recovery_id', None) else 'outside_time'
                         )

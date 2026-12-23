@@ -165,6 +165,7 @@ class StrictFirestoreDocument:
                     'record_audio_closed',
                     'record_audio_partial',
                 ],
+                ['client_device_id', 'record_lane_owner'],
                 ['processing_tier'],
                 ['deleted'],
                 ['subscription'],

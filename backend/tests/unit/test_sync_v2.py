@@ -54,6 +54,7 @@ import gc
 # Keep additive batch imports real before legacy fixtures replace package roots.
 from utils.sync import cap_hold_redrive as _cap_hold_redrive  # noqa: F401
 from utils.batch_pipeline import intake as _batch_intake  # noqa: F401
+from utils.batch_pipeline import go_target_snapshot as _go_target_snapshot  # noqa: F401
 from utils.batch_pipeline import live_projection as _batch_live_projection  # noqa: F401
 from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401

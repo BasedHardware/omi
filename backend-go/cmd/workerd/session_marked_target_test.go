@@ -135,8 +135,9 @@ func publishMarked(t *testing.T, stored []map[string]any, uploads ...markedUploa
 		t.Fatal(err)
 	}
 	var transcript []struct {
-		Text       string
-		Start, End float64
+		Text  string  `json:"text"`
+		Start float64 `json:"start"`
+		End   float64 `json:"end"`
 	}
 	if err = json.Unmarshal(encoded, &transcript); err != nil {
 		t.Fatal(err)

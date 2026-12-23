@@ -47,6 +47,7 @@ from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
 from utils.batch_pipeline import go_session_intake
+from utils.batch_pipeline.go_target_snapshot import marked_target_snapshot
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -1496,6 +1497,15 @@ async def sync_local_files_v2(
                 else None
             ),
         )
+        if session_pin and manifest_claims is None and repair_identity is None:
+            record_snapshot = await run_blocking(
+                db_executor,
+                marked_target_snapshot,
+                uid,
+                conversation_id,
+                client_device_context.client_device_id,
+                batch_policy,
+            )
         owner = record_snapshot.get('record_lane_owner')
         # Repair was bound to an original Python job before archive. Recheck it in intake.
         wal_route = bool(session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy))

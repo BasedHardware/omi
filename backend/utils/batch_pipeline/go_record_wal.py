@@ -1,6 +1,6 @@
 """Proofs for new Record WALs. Native recordings never enter ordinary sync admission."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from config.batch_pipeline_language import batch_admission_language
 from config.go_batch import sync_target_parity_enabled
@@ -72,7 +72,7 @@ def sync_target_refusal(target, source, device, locked, context) -> str | None:
 
     The marker only records who served an earlier upload; Go already takes the same conversation
     unmarked. So lane, language and progress flags are not asked. What stays is the proof that this
-    audio belongs here: source, device, session, lock state and a start time (``overlaps_target``
+    audio belongs here: source, device, session, lock state and a start time (``contains_unit``
     then checks each unit), and the targets that need another writer or must not receive audio.
     """
     session = context.get('recording_session_id')
@@ -103,6 +103,22 @@ def overlaps_target(target, unit, capture):
         not getattr(unit, 'recovery_id', None)
         and target['started_at'].timestamp() <= capture + unit.duration_seconds
         and (finish is None or finish.timestamp() >= capture)
+    )
+
+
+def contains_unit(target, unit, capture):
+    """Whether every sample lies in the conversation's time. A conversation with no end proves nothing.
+
+    Compared as datetimes, so an exact boundary survives float seconds at the stored precision.
+    """
+    start, finish = target.get('started_at'), target.get('finished_at')
+    first, last = (datetime.fromtimestamp(at, timezone.utc) for at in (capture, capture + unit.duration_seconds))
+    return (
+        not getattr(unit, 'recovery_id', None)
+        and isinstance(start, datetime)
+        and isinstance(finish, datetime)
+        and start <= first
+        and last <= finish
     )
 
 
