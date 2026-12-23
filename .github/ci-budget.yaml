@@ -115,7 +115,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day-plus-unfiltered-check-forecast",
       "expected_runs_per_day": 150,
-      "if": "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
+      "if": "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -123,7 +123,7 @@
         "emulator-proofs"
       ],
       "owner": "CI maintainers",
-      "rationale": "SCA-9202 (2026-12-18, David-approved merge-queue plan): the required \"Backend emulator proofs\" check (ruleset 28966904) moves to this ubuntu-slim gate, which reads the scope result and the three proof shards and fails closed. It reports wherever the scope job runs (150 PR runs/day including the nightly call, 60 merge groups/day) at a half-minute p50.",
+      "rationale": "SCA-9202 (2026-12-18, David-approved merge-queue plan): the required \"Backend emulator proofs\" check (ruleset 28966904) moves to this ubuntu-slim gate, which reads the scope result and the three proof shards and fails closed. It reports wherever the scope job runs (150 PR runs/day including the nightly call, 60 merge groups/day) at a half-minute p50. SCA-10515 (2026-12-22): the gate is skipped on a superseded pull-request run, matching the Backend Unit Tests, Backend Go and Backend Hermetic gates, so a concurrency-cancelled run (emulator proof scope job did not succeed: cancelled, run 51128496844 attempt 1) no longer leaves the required check red; merge-group cancellations still fail closed. No forecast or budget change.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {

@@ -455,6 +455,54 @@ class EmulatorWorkflow(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertIn(f"applies={expected}\n", output.read_text(), files)
 
+    def test_superseded_pull_request_run_leaves_the_gate_skipped(self):
+        document = yaml.safe_load(EMULATOR)
+        gate = document["jobs"]["emulator-proofs-gate"]
+        condition = gate["if"]
+        self.assertIn("always()", condition)
+        self.assertIn("github.event_name != 'pull_request' || !github.event.pull_request.draft", condition)
+        self.assertIn("github.event_name == 'merge_group' || !cancelled()", condition)
+        self.assertIn("EVENT_NAME", gate["steps"][0]["env"])
+
+    def test_gate_defers_cancelled_work_only_outside_merge_groups(self):
+        document = yaml.safe_load(EMULATOR)
+        run = document["jobs"]["emulator-proofs-gate"]["steps"][0]["run"]
+
+        def run_gate(event_name, scope_result, applies, proofs_result):
+            return subprocess.run(
+                ["bash", "-e", "-c", run],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "EVENT_NAME": event_name,
+                    "SCOPE_RESULT": scope_result,
+                    "APPLIES": applies,
+                    "PROOFS_RESULT": proofs_result,
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        for event, scope_result, proofs_result in (
+            ("pull_request", "cancelled", "cancelled"),
+            ("pull_request", "success", "cancelled"),
+            ("workflow_call", "cancelled", "cancelled"),
+        ):
+            with self.subTest(event=event, scope=scope_result, proofs=proofs_result):
+                result = run_gate(event, scope_result, "", proofs_result)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("deferring to that run's gate", result.stdout)
+
+        # A cancelled merge group must still fail closed.
+        result = run_gate("merge_group", "cancelled", "", "cancelled")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("emulator proof scope job did not succeed: cancelled", result.stdout)
+
+        # Real failures remain failures on pull requests.
+        self.assertEqual(run_gate("pull_request", "failure", "", "skipped").returncode, 1)
+        self.assertEqual(run_gate("pull_request", "success", "true", "failure").returncode, 1)
+        self.assertEqual(run_gate("pull_request", "success", "false", "skipped").returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
