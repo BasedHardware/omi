@@ -12,7 +12,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.conversations_v3 import multipart_backfill_bound, multipart_transcript_write_enabled
+from config.conversations_v3 import closed_multipart_pilot, multipart_backfill_bound, multipart_transcript_write_enabled
 from database import transcript_multipart
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -140,7 +140,9 @@ def plan_replacement(
     old = prior.get('transcript_segments')
     if not transcript_multipart.is_multipart(old) or 'transcript_segments' not in payload:
         return None
-    enabled = multipart_transcript_write_enabled(uid)
+    enabled = multipart_transcript_write_enabled(uid) or (
+        closed_multipart_pilot(uid) and transcript_multipart.closed_card(prior)
+    )
     if multipart_backfill_bound(prior) or not (enabled or preserve_unchanged):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     previous = live_ids(old, cid=card.id)

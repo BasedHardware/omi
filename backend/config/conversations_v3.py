@@ -117,7 +117,23 @@ def conversation_headroom_enabled() -> bool:
     return default_off('CONVERSATION_HEADROOM_WRITES')
 
 
+def _closed_multipart_mode() -> bool:
+    return os.getenv('CONVERSATIONS_V3_MULTIPART_WRITES', '').strip().lower() == 'closed'
+
+
+def closed_multipart_pilot(uid: str) -> bool:
+    """One explicitly selected owner. Older servers treat this opt-in mode as disabled."""
+    if not _closed_multipart_mode():
+        return False
+    cohort = os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', '').strip()
+    admitted = valid_uid(uid) and ',' not in uid and cohort == f'uid:{uid}' and transcript_size_cap_enabled()
+    record_evaluation('CONVERSATIONS_V3_MULTIPART_WRITES', admitted)
+    return admitted
+
+
 def multipart_transcript_write_enabled(uid: str) -> bool:
+    if _closed_multipart_mode():
+        return False
     return default_off('CONVERSATIONS_V3_MULTIPART_WRITES') and cohort_admits(
         uid, os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT')
     )
@@ -127,7 +143,8 @@ def multipart_transcript_reclamation_enabled() -> bool:
     """Requires explicit activation after bounded readers are serving and drained."""
     cohort = parse_cohort(os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'))
     return (
-        bool(cohort and (cohort[0] or cohort[1]))
+        not _closed_multipart_mode()
+        and bool(cohort and (cohort[0] or cohort[1]))
         and default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
         and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
     )

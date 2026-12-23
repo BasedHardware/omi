@@ -53,8 +53,11 @@ from database.conversations_v3_row_codec import (
     decode_row,
     encode_row,
     guard_patch,
-    guard_sizes,
+    multipart_budget,
     guard_staged,
+    closed_candidate,
+    closed_source,
+    stage_multipart,
     report_written,
 )
 from database import conversations_v3_commit_cost as commit_cost
@@ -98,6 +101,7 @@ from config.conversations_v3 import (
     deleted_target_groups_enabled,
     head_set_aside_enabled,
     head_set_aside_filters,
+    closed_multipart_pilot,
     multipart_backfill_bound,
     multipart_transcript_write_enabled,
     new_row_photo_marker_enabled,
@@ -2541,13 +2545,8 @@ def commit_projection(
     }
 
     multipart_writes = key == 'builder' and multipart_transcript_write_enabled(uid)
-
-    def multipart_budget(row):
-        # Preserve the original size quarantine when a locked inline row cannot split or its tail is too big.
-        if sizes := row.get(transcript_multipart.DOCUMENT_OVERFLOW):
-            field, document = sizes
-            guard_sizes(field, document, f"users/{uid}/conversations/{row['id']}")
-        return Conflict('v3_multipart_budget')
+    closed_ids = set()
+    closed_pilot = key == 'builder' and not (remove or retire or all_absorbed) and closed_multipart_pilot(uid)
 
     def prepare(row):
         if _DEFERRED_PARTS in (existing.get(row['id']) or {}):
@@ -2559,7 +2558,9 @@ def commit_projection(
         retired_or_live_parts = stored_multipart is not None or prior.get('transcript_parts_present')
         if backfill_bound and retired_or_live_parts and not row.get('deleted'):
             raise Conflict('v3_multipart_budget')
-        admit_parts = multipart_writes and not backfill_bound
+        admit_parts = not backfill_bound and (
+            multipart_writes or (closed_pilot and closed_candidate(row, prior, recordings))
+        )
         # Reuse the precise payload validated by the planner on the inline path.
         checked = row.get(CHECKED_ENCODING)
         if checked is not None:
@@ -2574,28 +2575,9 @@ def commit_projection(
         if tracked is not None:
             encoded[transcript_part_retirement.TRACKED_FIELD] = tracked
         if admit_parts and not row.get('deleted'):
-            try:
-                previous_live = transcript_part_retirement.live_ids(stored_multipart, cid=row['id'])
-                if retired_or_live_parts and tracked != transcript_part_retirement.live_fingerprint(previous_live):
-                    raise Conflict('v3_multipart_budget')
-                candidate = transcript_multipart.prepare_write(uid, row, prior, encoded)
-                following = candidate['manifest'] if candidate is not None else encoded.get('transcript_segments')
-                next_live = (
-                    transcript_part_retirement.live_ids(following, cid=row['id'])
-                    if candidate or tracked
-                    else frozenset()
-                )
-            except transcript_multipart.InvalidMultipartTranscript as error:
-                raise multipart_budget(row) from error
-            if candidate is not None:
-                encoded[transcript_multipart.STAGED_FIELD] = candidate
-            if candidate is not None or tracked:
-                encoded[transcript_part_retirement.TRACKED_FIELD] = transcript_part_retirement.live_fingerprint(
-                    next_live
-                )
-            retiring = previous_live - next_live
-            if retiring:
-                encoded[transcript_part_retirement.PLANNED_FIELD] = sorted(retiring)
+            tracks_parts = stage_multipart(uid, row, prior, encoded)
+            if closed_pilot and tracks_parts:
+                closed_ids.update(row['v3_recording_ids'])
         elif stored_multipart is not None and not row.get('deleted'):
             if row.get('transcript_segments') != prior.get('transcript_segments') or encoded.get(
                 'data_protection_level', 'standard'
@@ -2655,7 +2637,9 @@ def commit_projection(
             row = inputs[rid]
             current = snapshot.to_dict() or {} if snapshot.exists else None
             watch.saw(rid, snapshot, current)
-            if rid in locking_sync and sync_landing_changed(row, current or {}):
+            if (rid in locking_sync and sync_landing_changed(row, current or {})) or (
+                rid in closed_ids and (not closed_source(current) or snapshot.update_time != row['_v3_revision'])
+            ):
                 watch.raced(rid, row, snapshot, current)
                 raise Conflict('source_changed')
             if not snapshot.exists or snapshot.update_time != row['_v3_revision']:
@@ -2864,7 +2848,7 @@ def commit_projection(
                 prepared_row['transcript_parts_present'] = True
                 card_ref = coll.document(cid)
                 if estimate_firestore_document_bytes(row, card_ref.path) > 900 * 1024:
-                    raise multipart_budget(raw)
+                    raise multipart_budget(uid, raw)
                 parts_ref = card_ref.collection(transcript_multipart.COLLECTION)
                 for part_id, payload in candidate['writes'].items():
                     # A digest names immutable encoded bytes. Repeating the same
@@ -3071,7 +3055,7 @@ def commit_projection(
     fixed_writes = len(recordings) + 2 * len(remove) + absorption_writes + len(retire) + len(retired) + len(settle) + 1
 
     def partition(prepared_rows):
-        return partition_rows(
+        batches = partition_rows(
             rows,
             prepared_rows,
             fixed=fixed,
@@ -3085,6 +3069,11 @@ def commit_projection(
             replacing_claimants=replacing_claimants,
             neighbours=neighbours,
         )
+        # Between batches the normal builder accepts its own source changes. The closed
+        # pilot needs the exact original snapshot until its final claim and pending writes.
+        if closed_ids and len(batches) > 1:
+            raise Conflict('v3_multipart_budget')
+        return batches
 
     heavy = _past_origin_bound(uid, existing, key=key)
     executions = [0]

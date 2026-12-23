@@ -215,15 +215,22 @@ def test_every_member_must_be_a_seed_without_competing_roots(pair, budget_group)
         assert service._quarantine_park(error, 32, page) == {}
 
 
+@pytest.mark.parametrize('size_on', [False, True])
 @pytest.mark.parametrize('budget_on', [False, True])
 @pytest.mark.parametrize('deleted_on', [False, True])
 @pytest.mark.parametrize('reason', [DELETED, SOURCES])
-def test_overlapping_groups_require_their_own_switch(pair, budget_group, monkeypatch, budget_on, deleted_on, reason):
+def test_overlapping_groups_require_their_own_switch(
+    pair, budget_group, monkeypatch, budget_on, deleted_on, reason, size_on
+):
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'closed' if size_on else 'off')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'uid:u')
     if not deleted_on:
         monkeypatch.delenv(FLAG)
     monkeypatch.setattr(
         rollout_cohorts, '_membership_resolver', lambda uid, name, **kw: budget_on and name == 'v3-budget-groups'
     )
+    assert store.closed_multipart_pilot('u') is size_on
+    assert not store.multipart_transcript_write_enabled('u')
     # The second source ends after the first. The budget path must prove the extended window.
     lease = pair.rows[LEASE]
     if reason == SOURCES:

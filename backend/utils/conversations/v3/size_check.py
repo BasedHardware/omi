@@ -13,6 +13,7 @@ import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from config.conversations_v3 import closed_multipart_pilot
 from database import conversations, transcript_multipart
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
@@ -218,6 +219,23 @@ def check(uid, rows, existing, *, multipart=False):
             row[CHECKED_ENCODING] = encoded
             row[SUPPRESSED] = seen.suppressed if seen else []
         elif encoded is not None and not storable(field, document):
+            # Preserve planning and inline compaction. Only a still-refused, verified closed card
+            # can reach the pilot. Commit rechecks eligibility and owns the original size refusal.
+            if (
+                not multipart
+                and locked
+                and not chosen
+                and kept
+                and not failed
+                and document > HARD_DOCUMENT_LIMIT
+                and closed_multipart_pilot(uid)
+                and transcript_multipart.closed_card(prior)
+                and transcript_multipart.closed_card(row)
+                and not transcript_multipart.has_recurring_links(row)
+                and isinstance(encoded.get('transcript_segments'), (str, bytes))
+            ):
+                row[transcript_multipart.DOCUMENT_OVERFLOW] = (field, document)
+                row[CHECKED_ENCODING] = encoded
             hard.add(row['id'])  # even with a readback fault: the commit's guard refuses these bytes
         # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
         # past the soft limits replans the stretch.

@@ -1632,3 +1632,139 @@ async def test_cold_builder_replay_multipart_document_operations(store, monkeypa
     assert multipart['reads'] == inline['reads']
     assert multipart['writes'] == inline['writes']
     print({'inline': inline, 'multipart': multipart, 'multipart_child_reads': len(multipart_children)})
+
+
+@pytest.mark.parametrize(
+    ('mode', 'block'),
+    [
+        ('standard', None),
+        ('enhanced', None),
+        ('standard', 'target_deleted'),
+        ('standard', 'owner_changed'),
+        ('standard', 'two_batches'),
+        ('standard', 'partly_deleted'),
+        ('standard', 'disabled'),
+        ('standard', {'status': 'in_progress'}),
+        ('standard', {'pre_pairing_quarantined': True}),
+        ('standard', {'home_hidden_reason': 'pre_account_untrusted_capture'}),
+        ('standard', {'v3_audio_purge_pending': True}),
+        ('standard', {'record_audio_removal_pending': True}),
+        ('standard', {'home_hidden': True}),
+        ('standard', {'is_locked': True}),
+        ('standard', {'visibility': 'public'}),
+        ('standard', {'v3_backfill_run': 'later'}),
+        ('enhanced', {'sync_content_revision': 2}),
+    ],
+)
+def test_closed_pilot_publication_and_legacy_detail(store, monkeypatch, mode, block):
+    from database._client import delete_collection_recursive
+    from database import user_data_deletion
+    from utils.conversations.v3 import Conflict
+    from database import (
+        conversations,
+        conversations_v3,
+        conversations_v3_leases,
+        transcript_multipart,
+        transcript_pointer,
+    )
+    from models.conversation import Conversation
+    from utils.conversations.v3 import size_check
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    coll = conversations_v3.user_conversations(client, uid)
+    source, card = coll.document('closed-source'), coll.document('closed-card')
+    started = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    times = {'started_at': started, 'finished_at': started + timedelta(seconds=192)}
+    claims = [{'conversation_id': card.id, 'start': started, 'end': times['finished_at']}]
+    prior = dict(
+        times,
+        id=card.id,
+        created_at=started,
+        status='completed',
+        v3_derived=True,
+        structured={},
+        v3_recording_ids=[source.id],
+        data_protection_level=mode,
+        transcript_segments=[],
+    )
+    card.set(prior)
+    source.set(dict(times, status='completed', recording=True, v3_pending=True, claims=claims))
+    noise = 3500 if mode == 'standard' else 1750
+    speech = [
+        dict(id=str(i), start=i, end=i + 1, text=random.Random(i).randbytes(noise).hex(), is_user=False)
+        for i in range(192)
+    ]
+    row = dict(prior, transcript_segments=speech, metadata='m' * (370 * 1024))
+    existing = {card.id: conversations_v3.decode_row(uid, card.get())}
+    recordings = {source.id: conversations_v3.recording_input(uid, source.get())}
+    token = conversations_v3_leases.acquire(uid, 'builder', firestore_client=client)
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', f'uid:{uid}')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'closed')
+    size_check.check(uid, [row], existing)
+    assert transcript_multipart.DOCUMENT_OVERFLOW in row
+
+    rows = [row]
+
+    def commit():
+        return conversations_v3.commit_projection(uid, token, recordings, existing, rows, [], firestore_client=client)
+
+    if block:
+        before = card.get().update_time
+        conflict = None
+        if isinstance(block, dict):
+            conflict = 'source_changed'
+            # Change the real source after planning, without refreshing the builder snapshot.
+            source.update(block)
+        elif block == 'two_batches':
+            conflict = 'v3_multipart_budget'
+            rows.append(dict(prior, id='second-card'))
+            monkeypatch.setattr(conversations_v3, 'BATCH_ROW_BYTES', 1)
+        elif block == 'target_deleted':
+            conflict = 'target_deleted'
+            coll.parent.collection('deleted_conversations').document(card.id).set({'deleted': True})
+        elif block == 'owner_changed':
+            row['_v3_claims'] = {source.id: [{'start': started, 'end': started + timedelta(seconds=20)}]}
+        elif block == 'partly_deleted':
+            source.update({'deleted_spans': [{'start': started, 'end': started + timedelta(seconds=20)}]})
+            recordings[source.id] = conversations_v3.recording_input(uid, source.get())
+        else:
+            monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
+        source_before = source.get().update_time
+        with pytest.raises(Conflict if conflict else InvalidArgument, match=conflict or 'maximum allowed size'):
+            commit()
+        assert source.get().update_time == source_before
+        assert card.get().update_time == before
+        assert not coll.document('second-card').get().exists
+        assert source.get().get('claims') == claims and source.get().get('v3_pending')
+        assert list(card.collection(transcript_multipart.COLLECTION).stream()) == []
+        return
+    assert commit() == set()
+    raw = card.get().to_dict()
+    assert transcript_multipart.Manifest.parse(raw['transcript_segments']).parts
+    assert source.get().get('claims') == claims
+    assert source.get().get('v3_pending') is False
+    changed = [{**speech[0], 'person_id': 'assigned'}, *speech[1:]]
+    assert conversations.update_conversation_segments(
+        uid, card.id, changed, segment_update_fields=('person_id',), firestore_client=client
+    )
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
+    transcript_pointer.clear_memo()
+    detail = conversations.get_conversation(uid, card.id, firestore_client=client)
+    assert detail is not None
+    wire = Conversation(**detail).model_dump(mode='json')
+    assert [segment['text'] for segment in wire['transcript_segments']] == [segment['text'] for segment in speech]
+    assert wire['transcript_segments'][0]['person_id'] == 'assigned'
+    assert 'transcript_parts_present' not in wire
+    assert source.get().get('claims') == claims
+
+    # Rootless erasure retries must cover both live and retired generations.
+    parts = card.collection(transcript_multipart.COLLECTION)
+    assert list(parts.list_documents())
+    card.delete()
+    user_data_deletion._sweep_speaker_evidence(  # pyright: ignore[reportPrivateUsage]
+        uid, client, delete_collection_recursive
+    )
+    assert list(parts.list_documents()) == []
+    assert source.get().exists

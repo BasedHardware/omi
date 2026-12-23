@@ -26,6 +26,8 @@ The per-account `end_lock_priority` rule defaults off and applies to manual End 
 
 ## Recording-derived conversations v3
 
+[Oversized closed cards](changes/2026-12-23-closed-size-pilot.md)
+
 `CONVERSATIONS_V3_STAGE` defaults to `beta` (`cohort`, `beta`, `all`);
 `CONVERSATIONS_V3=off` stops marking new pendant captures. Admission is per owner
 and needs the 14-day `conversations_v3:client_capable:{uid}` marker, refreshed by any
