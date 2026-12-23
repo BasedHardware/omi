@@ -1726,6 +1726,12 @@ def _wrapped_transient():
     return error
 
 
+def _gate_refusal():
+    from database.legal_holds import DestructiveOperationInProgress
+
+    return DestructiveOperationInProgress('external data write blocked by destructive operation')
+
+
 def _exhausted_sdk_retry():
     from google.api_core.exceptions import RetryError, ServiceUnavailable
 
@@ -1740,6 +1746,8 @@ def _exhausted_sdk_retry():
         (23, lambda: TimeoutError('transient'), False),
         (None, _wrapped_transient, False),
         (None, _exhausted_sdk_retry, False),
+        (None, _gate_refusal, False),
+        (25, _gate_refusal, True),
         (25, lambda: TimeoutError('transient'), True),
         (25, _wrapped_transient, True),
         (None, lambda: RuntimeError('poison'), True),
@@ -1749,6 +1757,8 @@ def _exhausted_sdk_retry():
         'inside_bound_retries',
         'wrapped_transient_retries',
         'exhausted_sdk_retry_retries',
+        'deletion_gate_refusal_retries',
+        'deletion_gate_refusal_past_bound_closes',
         'past_24h_bound_closes',
         'wrapped_past_bound_closes',
         'non_transient_closes',
@@ -1784,6 +1794,31 @@ async def test_async_playback_failure_takes_the_head_retry_bound(followup, caplo
         with pytest.raises(type(error)):
             await finish
         f.projector.store.note_head_blocked.assert_called_once_with('head', now, projection.error_type(error))
+        f.projector.store.mark_enrichment.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('persisted_hours, closes', [(1, False), (25, True)])
+async def test_stale_assignment_stamp_does_not_spend_the_playback_bound(followup, persisted_hours, closes):
+    # An assignment failure stamped the row 48 h ago; the text was written later and the stamp stayed.
+    from dataclasses import replace
+
+    f = followup
+    now = 1_800_000_000.0
+    f.projector.clock = lambda: now
+    f.projector.store.note_head_blocked = Mock()
+    f.projector.playback = Mock(side_effect=_gate_refusal())
+    binding = replace(f.binding, native_record=False, record_origin=True)
+    receipt = {**f.receipts['head'], 'audio_required': True, 'persisted_at': now - persisted_hours * 3600}
+    entry = {'projection': receipt, projection.PROJECTION_HEAD_BLOCKED_SINCE: now - 48 * 3600}
+    item = WorkItem(**{k: v for k, v in f.jobs['head'].items() if k in WorkItem.__dataclass_fields__})
+    finish = f.runner.finish_part(item, binding, receipt, None, head=(f.jobs['head'], entry))
+    if closes:
+        await finish
+        f.projector.store.mark_enrichment.assert_called_once()
+    else:
+        with pytest.raises(type(_gate_refusal())):
+            await finish
         f.projector.store.mark_enrichment.assert_not_called()
 
 
