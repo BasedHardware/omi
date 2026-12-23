@@ -1,0 +1,55 @@
+# Serve step of the pushd cutover (margin-50 row 22E), layered on values-prod.yaml:
+#   -f values-prod.yaml -f values-prod-serve.yaml --set-string image.digest=sha256:...
+# Dark by construction: it renders nothing until the approvals below are true, and Listen
+# stays on Python until the protected route is opened. Roll back with pushd-python.
+# Never scale the writer to zero while latched sessions can reconnect.
+enabled: true
+mode: serve
+sharedSecretName: prod-omi-backend-secrets
+settings: live
+custody: live
+devWebhooks: live
+fcm: live
+redisSecret: prod-omi-backend-secrets
+privateCloudBucket: omi-private-cloud-sync
+encryptionSecret: prod-omi-backend-secrets
+# Set to "pusher,pushd" only after record seal repair lists pushd pods (C0 SERVING, its approved C0
+# readback and the permanent floor); live custody refuses to render before then.
+recordProducerProofCoverage: "pusher"
+# Serve-only parity with backend/charts/pusher/prod_omi_pusher_values.yaml.
+# A zero percent stops new reservations but must still read earlier routes.
+regionalRawLive: true
+regionalRawLiveOptIn: true
+regionalBucket: omi-audio-canonical-uc1
+derivedBucket: omi-audio-derived-uc1
+regionalRawLivePercent: 0
+service:
+  enabled: true
+appIntegrations:
+  mode: live
+  url: https://backend-sync-hhibjajaja-uc.a.run.app/internal/pushd/realtime-integrations
+  audience: https://backend-sync-hhibjajaja-uc.a.run.app
+  # Needs the dedicated PUSHD_APP_INTEGRATIONS_INVOKER_SA (David, R-20261022-01).
+  authorizationApproved: false
+  # Needs backend-sync's 24 h peak concurrency at most 50% of measured free capacity.
+  headroomApproved: false
+speakerLearning:
+  mode: live
+  # "approved" after backend-sync's learning readback; the handler and dedicated invoker
+  # are bound with it (SCA-8613).
+  readback: ""
+  handlerUrl: ""
+  invokerServiceAccount: ""
+# 140 sockets × (20 MiB custody + 8 MiB optional audio) + 128 MiB reserve = 4048 MiB of 4 GiB.
+# The request equals the limit so a node never overcommits worst-case custody buffers.
+maxSessions: 140
+resources:
+  requests: {cpu: 500m, memory: 4Gi}
+  limits: {memory: 4Gi}
+# Python's pusher peaks near 1,033 sockets on 37 pods. CPU may not rise with idle sockets, so
+# the floor alone carries the peak plus a reconnect burst: 10 × 140 = 1,400; the cap 12 × 140 = 1,680.
+autoscaling:
+  enabled: true
+  minReplicas: 10
+  maxReplicas: 12
+  targetCPUUtilizationPercentage: 70

@@ -27,6 +27,13 @@ Two memory guards live beside it, each default on with its own kill switch:
   segment of at least three seconds.
 - ``MEMORY_CLAIM_DEDUPE_ENABLED``: a candidate that restates, or changes only the
   number in, a claim already in the owner's recent memories is dropped.
+
+``MEMORY_BIOGRAPHY_GUARD_ENABLED`` (default on) widens the first guard: a
+biographical claim about the owner (the facts above plus education, vehicle or
+property, company and personal insurance) heard in one segment that is not the
+owner's is dropped at any length. It also adds the joke, self-introduction and
+insurance rules to the L1 prompt, writes learned company and product spellings
+over misheard ones, and compares "last did X N years ago" claims.
 """
 
 from __future__ import annotations
@@ -56,6 +63,7 @@ def noise_skip_enabled() -> bool:
 
 MEMORY_SOURCE_GUARD_ENV = 'MEMORY_SOURCE_GUARD_ENABLED'
 MEMORY_CLAIM_DEDUPE_ENV = 'MEMORY_CLAIM_DEDUPE_ENABLED'
+MEMORY_BIOGRAPHY_GUARD_ENV = 'MEMORY_BIOGRAPHY_GUARD_ENABLED'
 
 
 def memory_source_guard_enabled() -> bool:
@@ -66,3 +74,8 @@ def memory_source_guard_enabled() -> bool:
 def memory_claim_dedupe_enabled() -> bool:
     """Kill switch: drop restated or number-changed claims of recent memories. On unless explicitly false."""
     return default_on(MEMORY_CLAIM_DEDUPE_ENV)
+
+
+def memory_biography_guard_enabled() -> bool:
+    """Kill switch: owner evidence for biographical claims and the L1 fidelity rules. On unless explicitly false."""
+    return default_on(MEMORY_BIOGRAPHY_GUARD_ENV)

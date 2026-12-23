@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch, call
 
 import pytest
+from pydantic import ValidationError
 
 import database.redis_db as redis_db
 import routers.action_items as action_items_router
@@ -403,19 +404,13 @@ class TestShareTasksRequestValidation:
 
     def test_over_20_task_ids_rejected(self):
         """More than 20 task IDs should be rejected by Pydantic."""
-        try:
+        with pytest.raises(ValidationError):
             ShareTasksRequest(task_ids=[f"t{i}" for i in range(21)])
-            assert False, "Should have raised validation error"
-        except Exception:
-            pass  # Pydantic ValidationError expected
 
     def test_empty_task_ids_rejected(self):
         """Empty task_ids list should be rejected (min_length=1)."""
-        try:
+        with pytest.raises(ValidationError):
             ShareTasksRequest(task_ids=[])
-            assert False, "Should have raised validation error"
-        except Exception:
-            pass  # Pydantic ValidationError expected
 
 
 class TestTaskShareTTL:

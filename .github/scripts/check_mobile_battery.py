@@ -81,10 +81,14 @@ UI_PATH = re.compile(r"^app/lib/(?:(?:pages|widgets|providers|ui|services/wals|s
 SQLITE_IMPORT = re.compile(r"^\s*import\s+['\"]package:sqlite3/", re.M)
 PROXY_ALLOWANCE = re.compile(r"omi-perf-allow:[^\n]*\bproxy-hook-notify\b")
 SYNC_CALL = re.compile(rf"\.(?:{SYNC_IO_METHODS}|typeSync|isDirectorySync|isFileSync|isLinkSync|resolveSymbolicLinksSync)\s*\(")
+# Three levels deep. Each item is one plain character or one shorter list, so no
+# text has two parses and a list that never closes costs linear time, not a
+# backtrack over every split of a long run.
+TYPE_ARGS = r"<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>"
 ISOLATE_CALL = re.compile(
-    r"(?<![\w.])(?P<name>offUiIsolate|Isolate\.run|compute|_sqliteIsolate)\s*(?:<[^>()]*(?:<[^>()]*>[^>()]*)*>)?\s*\("
+    rf"(?<![\w.])(?P<name>offUiIsolate|Isolate\.run|compute|_sqliteIsolate)\s*(?:{TYPE_ARGS})?\s*\("
 )
-REQUEST_CALL = re.compile(r"\.request\s*(?:<[^>()]*(?:<[^>()]*>[^>()]*)*>)?\s*\(")
+REQUEST_CALL = re.compile(rf"\.request\s*(?:{TYPE_ARGS})?\s*\(")
 FUNCTION_LITERAL = re.compile(r"(?:^|[(,\[{:]\s*)(?:\w+\s+)?\([^()]*\)\s*(?:async\s*\*?\s*)?(?:=>|\{)")
 PERIODIC = re.compile(r"(?<![\w.])(?:Timer|Stream)\.periodic\s*(?:<[^>()]*>)?\s*\(")
 HOT_PATH = re.compile(r"@hotPath\b")

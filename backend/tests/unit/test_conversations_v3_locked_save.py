@@ -106,7 +106,9 @@ def test_a_save_that_stops_after_batch_eight_stores_whole_conversations_and_the_
     assert placed(closure) == NEW  # none lost, none twice
     assert closure.rows[path('r')]['v3_pending'] is False
     for cid, row in halfway.items():  # what was shown in between did not change
-        row.pop('terminal_family_at')  # the planner carries this stamp over; the bare rows planned here do not
+        # The planner carries these creation stamps over (**existing); the bare rows planned here do not.
+        row.pop('terminal_family_at')
+        row.pop('has_photos')
         assert row == closure.rows[path(cid)]
 
 

@@ -465,12 +465,12 @@ def test_external_batch_grant_ends_at_expiry_of_the_firestore_read(monkeypatch, 
         monkeypatch.setattr(rp, 'ramp_snapshot', lambda: snapshot)
         snapshot = replace(snapshot, expires=clock[0] + 1e-6)
         assert rp.runtime_percent(GO, env_default=-1) == percent
-        assert go_batch.external_session_cohort_contains('synthetic-owner') is granted
+        assert go_batch.external_bucket_contains('synthetic-owner') is granted
         assert go_batch.external_batch_rollback_active() is rollback
         for expires in (clock[0], clock[0] - 30.0):
             snapshot = replace(snapshot, expires=expires)
             assert rp.runtime_percent(GO, env_default=-1) == -1
-            assert go_batch.external_session_cohort_contains('synthetic-owner') is False
+            assert go_batch.external_bucket_contains('synthetic-owner') is False
             assert go_batch.external_batch_rollback_active() is False
 
 
@@ -486,15 +486,15 @@ def test_refresh_in_flight_past_expiry_serves_env_default_for_external_batch(mon
     submitted.pop()()  # the first read completes at t=1000
     assert rp.runtime_percent(GO, env_default=-1) == 100.0
     clock[0] += rp.TTL_SECONDS - 1e-3
-    assert go_batch.external_session_cohort_contains('synthetic-owner') is True
+    assert go_batch.external_bucket_contains('synthetic-owner') is True
     assert not submitted  # still fresh: no read scheduled
     clock[0] += 1e-3
-    assert go_batch.external_session_cohort_contains('synthetic-owner') is False
+    assert go_batch.external_bucket_contains('synthetic-owner') is False
     assert len(submitted) == 1  # the refresh is scheduled and still in flight
     assert rp.ramp_snapshot().source == 'firestore'
     clock[0] += 600.0  # a refresh that never finishes never re-grants
     assert rp.runtime_percent(GO, env_default=-1) == -1
-    assert go_batch.external_session_cohort_contains('synthetic-owner') is False
+    assert go_batch.external_bucket_contains('synthetic-owner') is False
     assert go_batch.external_batch_rollback_active() is False
     submitted.pop()()
     assert rp.runtime_percent(GO, env_default=-1) == 100.0
@@ -507,6 +507,24 @@ def held_reader(monkeypatch, read):
     monkeypatch.setattr(rp, '_background_submitter', submitted.append)
     monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
     return submitted
+
+
+def test_idle_scrape_reports_last_go_control_without_extending_admission(monkeypatch, clock):
+    submitted = held_reader(monkeypatch, lambda: store.normalize_ramp_document(ramp_doc(percents={GO: 1.0})))
+    monkeypatch.setenv('K_REVISION', 'idle-scrape')
+    rp._cache.start_refresh()
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=0) == 1.0
+
+    clock[0] += 60
+    samples = [sample for metric in rp.RuntimePercentCollector().collect() for sample in metric.samples]
+    assert [s.value for s in samples if s.labels.get('name') == GO and s.labels['revision_name'] == 'idle-scrape'] == [
+        1.0
+    ]
+    assert len(submitted) == 1
+    assert rp.runtime_percent(GO, env_default=0) == 0
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=0) == 1.0
 
 
 def test_a_positive_read_held_across_the_zero_write_never_outlives_its_start(monkeypatch, clock):
@@ -527,7 +545,7 @@ def test_a_positive_read_held_across_the_zero_write_never_outlives_its_start(mon
     submitted.pop()()
     assert rp._cache.expires == started + rp.TTL_SECONDS < clock[0]
     assert rp.runtime_percent(GO, env_default=-1) == -1
-    assert go_batch.external_session_cohort_contains('synthetic-owner') is False
+    assert go_batch.external_bucket_contains('synthetic-owner') is False
     assert go_batch.external_batch_rollback_active() is False
     submitted.pop()()  # the next read sees the zero
     assert go_batch.external_batch_rollback_active() is True

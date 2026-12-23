@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import Request
 from google.api_core.exceptions import ServiceUnavailable
+from prometheus_client import REGISTRY
 
 from database import conversations_v3_leases as leases
 from routers import conversations_v3_tasks as route
@@ -94,10 +95,10 @@ def is_retry(response):
     return getattr(response, 'status_code', None) == 409 and b'policy_defer' in response.body
 
 
-def deliveries(outcome, name_class='minute'):
+def deliveries(outcome, name_class='minute', cohort='unknown'):
     """Deliveries counted with this outcome, whatever the write probe measured."""
     return sum(
-        wake_attribution.DELIVERIES.labels(name_class, outcome, writes)._value.get()
+        wake_attribution.DELIVERIES.labels(name_class, outcome, writes, cohort)._value.get()
         for writes in wake_attribution.DELIVERY_WRITES
     )
 
@@ -143,6 +144,26 @@ async def test_the_continuation_keeps_the_body_and_the_queue_that_delivered_it(m
     (task,) = tasks.created
     assert task.queue == queue
     assert route.ReconcileRequest(**task.payload) == request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cohort', ['on', 'passes'])
+async def test_a_continuation_counts_in_the_same_cohort_without_another_write_wake(monkeypatch, tasks, cohort):
+    settles_then_yields(monkeypatch)
+    request = route.ReconcileRequest(uid=UID, c1_cohort=cohort, c1_wake_ms=123)
+    wake_count = 'omi_conversations_v3_c1_wake_seconds_count'
+    labels = {'c1_cohort': cohort}
+    before = REGISTRY.get_sample_value(wake_count, labels) or 0
+    assert await route.reconcile(request, delivery(), _retry=0) == {'outcome': 'continued'}
+    (task,) = tasks.created
+    assert task.payload == {'uid': UID, 'c1_cohort': cohort}
+
+    monkeypatch.setattr(service, 'reconcile', AsyncMock(return_value='committed'))
+    count = deliveries('committed', 'continue', cohort)
+    response = await route.reconcile(route.ReconcileRequest(**task.payload), delivery(task.name), _retry=0)
+    assert response == {'outcome': 'committed'}
+    assert deliveries('committed', 'continue', cohort) == count + 1
+    assert REGISTRY.get_sample_value(wake_count, labels) == before + 1
 
 
 @pytest.mark.asyncio

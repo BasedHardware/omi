@@ -71,12 +71,6 @@ def get_grant(grant_id: str, *, firestore_client: Any | None = None) -> Optional
     return snapshot.to_dict() if snapshot.exists else None
 
 
-def set_email_status(grant_id: str, status: str, *, firestore_client: Any | None = None) -> None:
-    _grants(_client(firestore_client)).document(grant_id).update(
-        {'email_status': status, 'email_status_at': datetime.now(timezone.utc)}
-    )
-
-
 def rotate_claim_token(grant_id: str, token_hash: str, *, firestore_client: Any | None = None) -> bool:
     """Replace an unsent claim token. False when the grant is gone, shadow, no longer unclaimed or already emailed."""
     client = _client(firestore_client)
@@ -97,6 +91,33 @@ def rotate_claim_token(grant_id: str, token_hash: str, *, firestore_client: Any 
         return True
 
     return run_transactional(client, _rotate)
+
+
+def set_email_status_if_token(
+    grant_id: str, status: str, token_hash: str, *, firestore_client: Any | None = None
+) -> bool:
+    """Record the email outcome for the token that email carried.
+
+    False, writing nothing, when the grant is gone, no longer unclaimed, or a concurrent redelivery has already
+    rotated its token: a 'sent' mark must only ever describe the token the grant still stores.
+    """
+    client = _client(firestore_client)
+    grant_ref = _grants(client).document(grant_id)
+
+    @transactional
+    def _set(transaction) -> bool:
+        snapshot = grant_ref.get(transaction=transaction)
+        grant = snapshot.to_dict() if snapshot.exists else None
+        if (
+            not grant
+            or grant.get('status') != grant_config.STATUS_UNCLAIMED
+            or grant.get('claim_token_hash') != token_hash
+        ):
+            return False
+        transaction.update(grant_ref, {'email_status': status, 'email_status_at': datetime.now(timezone.utc)})
+        return True
+
+    return run_transactional(client, _set)
 
 
 def _query(field: str, value: str, limit: int, firestore_client: Any | None) -> list[tuple[str, dict]]:
@@ -120,14 +141,16 @@ def grant_for_token_hash(token_hash: str, *, firestore_client: Any | None = None
 
 
 def claim_auto_check_slot(uid: str, *, seconds: int = AUTO_CHECK_SECONDS) -> bool:
-    """At most one automatic grant lookup per user per window. Redis errors admit the lookup (fail open)."""
+    """At most one automatic grant lookup per user per window: one Redis SET NX EX per basic user's
+    subscription read. Redis errors skip the lookup (fail closed), so an outage never turns into a
+    Firebase Auth and Firestore lookup on every subscription read; the link and code still claim."""
     try:
         return bool(
             redis_db.request_deadline_redis_client().set(f'shopify_grant_auto_check:{uid}', '1', ex=seconds, nx=True)
         )
     except Exception as error:
         logger.warning('shopify grant auto-check throttle unavailable uid=%s: %s', uid, type(error).__name__)
-        return True
+        return False
 
 
 def claim_grant(

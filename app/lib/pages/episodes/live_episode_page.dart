@@ -598,7 +598,11 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                   children: [
                     const _V3LiveTitle(padded: false),
                     const SizedBox(height: 14),
-                    _liveTag(context),
+                    if (paused)
+                      ConversationDetailChip.liveStatus(context,
+                          key: const Key('live_conversation_shell_live_tag'), paused: true)
+                    else
+                      _liveTag(context),
                     _previewSetupRow(context),
                   ],
                 ),
@@ -734,19 +738,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     );
   }
 
-  Widget _liveTagChip(BuildContext context, String length) {
-    final l10n = context.l10n;
-    final label = [l10n.live, if (length.isNotEmpty) length].join(' · ');
-    return Semantics(
-      label: label,
-      excludeSemantics: true,
-      child: ConversationDetailChip(
-        key: const Key('live_conversation_shell_live_tag'),
-        icon: const OmiBreathingDot(),
-        label: label,
-      ),
-    );
-  }
+  Widget _liveTagChip(BuildContext context, String length) => ConversationDetailChip.liveStatus(context,
+      key: const Key('live_conversation_shell_live_tag'), paused: false, length: length);
 
   // --------------------------------------------------------------------------- episodes on
 
@@ -879,7 +872,9 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
             episode?.startedAt ?? now.subtract(EpisodePresentation.elapsed(null, provider, now, anchor: anchor));
         // Named from the transcript's own speaker resolution, so the header and the lines agree.
         final participants = _participantsMemo(provider, people);
-        final title = (episode?.title ?? '').trim().isEmpty ? l10n.episodeListeningNow : episode!.title;
+        final state = context.select<CaptureProvider, CaptureDisplayState>(EpisodePresentation.displayState);
+        final fallback = state == CaptureDisplayState.paused ? l10n.conversationTab : l10n.episodeListeningNow;
+        final title = (episode?.title ?? '').trim().isEmpty ? fallback : episode!.title;
         final namesOthers = participants.length > (provider.segments.any((s) => s.isUser) ? 1 : 0);
         final meta = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
         final names = namesOthers ? participants.join(', ') : '';
@@ -893,33 +888,32 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               const SizedBox(height: OmiSpacing.xs),
               // One calm line, "Listening · 1h 36m · since 9:21 AM", ellipsized rather than wrapped.
               CaptureStateAnnouncement(
-                message: listening
-                    ? l10n.episodeListeningNow
-                    : captureStateLabel(l10n, EpisodePresentation.displayState(provider)),
+                message: listening ? l10n.episodeListeningNow : captureStateLabel(l10n, state),
                 child: Row(
                   children: [
                     Flexible(
-                      child: LiveEpisodeClock(
-                        clock: context.read<EpisodeProvider>().now,
-                        builder: (context, time) {
-                          final length = EpisodePresentation.runningLength(
-                            EpisodePresentation.elapsed(episode, provider, time, anchor: anchor),
-                            l10n,
-                          );
-                          return Text(
-                            listening
-                                ? '${l10n.listening} · $length'
-                                : captureStateLabel(l10n, EpisodePresentation.displayState(provider)),
-                            key: const Key('live_episode_status'),
-                            semanticsLabel: listening
-                                ? (episode == null ? l10n.episodeCaptureFor : l10n.episodeLiveFor)(length)
-                                : null,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: meta.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                          );
-                        },
-                      ),
+                      child: listening
+                          ? LiveEpisodeClock(
+                              clock: context.read<EpisodeProvider>().now,
+                              builder: (context, time) {
+                                final length = EpisodePresentation.runningLength(
+                                    EpisodePresentation.elapsed(episode, provider, time, anchor: anchor), l10n);
+                                return Text(
+                                  '${l10n.listening} · $length',
+                                  key: const Key('live_episode_status'),
+                                  semanticsLabel:
+                                      (episode == null ? l10n.episodeCaptureFor : l10n.episodeLiveFor)(length),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: meta.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                                );
+                              },
+                            )
+                          : Text(captureStateLabel(l10n, state),
+                              key: const Key('live_episode_status'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: meta),
                     ),
                     if (rest.isNotEmpty) ...[
                       const SizedBox(width: 4),
@@ -1150,11 +1144,12 @@ class _V3LiveTitle extends StatelessWidget {
       return (p?.v3 ?? false, live == null ? '' : presentableConversationTitle(live));
     });
     if (!v3) return const SizedBox.shrink();
+    final paused = context.select<CaptureProvider, bool>(LiveConversationPauseButton.readerPaused);
     return Padding(
       key: const Key('live_page_v3_title'),
       padding: padded ? const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8) : EdgeInsets.zero,
       child: Text(
-        title.isEmpty ? context.l10n.listening : title,
+        title.isEmpty ? (paused ? context.l10n.conversationTab : context.l10n.listening) : title,
         // In the conversation layout "Listening" stands in for a title, in the ink the conversation
         // page gives its empty title field, so the word does not change colour at the hand-over.
         style: OmiType.title1.copyWith(

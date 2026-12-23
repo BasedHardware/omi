@@ -14,7 +14,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
+from config.selfheal_pilot import PILOT_ID_HEADER
+from utils.llm.idempotency_request import NOTES_V2_ROUTE
 from database.firestore_tier_context import FirestoreTierMiddleware
+from llm_gateway.gateway import flex_admission
 from llm_gateway.gateway.request_context import REQUEST_ID_HEADER, request_id_for, resolve_request_id
 from llm_gateway.gateway.vertex_diagnostics import request_id_context
 from llm_gateway.gateway.metrics import observe_gateway_config_identity
@@ -34,9 +37,12 @@ async def lifespan(app: FastAPI):
         get_gateway_config(),
         build_identity=os.getenv('OMI_LLM_GATEWAY_BUILD_IDENTITY', ''),
     )
+    refresh = asyncio.create_task(flex_admission.refresh())
     try:
         yield
     finally:
+        refresh.cancel()
+        await asyncio.gather(refresh, return_exceptions=True)
         await asyncio.gather(
             _run_shutdown_cleanup('accounting_persistence', drain_accounting_persistence_tasks),
             _run_shutdown_cleanup('image_generation_client', openai_compatible.close_image_generation_client),
@@ -75,6 +81,20 @@ async def request_correlation(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    if (
+        request.method == 'POST'
+        and PILOT_ID_HEADER in request.headers
+        and request.url.path
+        not in {
+            '/v1/chat/completions',
+            '/v1/chat/completions/operations',
+            NOTES_V2_ROUTE,
+            '/v1/messages',
+            '/v1/embeddings',
+            '/v1/systemone',
+        }
+    ):
+        return JSONResponse(status_code=400, content={'detail': 'unmetered pilot route'})
     request_id = resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
     request.state.request_id = request_id
     token = request_id_context.set(request_id)

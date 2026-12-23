@@ -6,7 +6,8 @@ notification timing. Runtime IDs and update timestamps are not configuration.
 
 ``--scope`` narrows a production dispatch to one reviewed subset from
 ``backend/charts/monitoring/provisioning-scopes.json``. The census scope also
-backs up and pauses its reviewed historical age UIDs after replacement readback.
+backs up and reconciles only its selected rules; historical age rules remain
+outside its write scope.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ if __package__ in (None, ''):
 from scripts import census_age_retirement  # noqa: E402
 from scripts.redis_pager_route import (  # noqa: E402
     CONTACT_POINTS_PATH,
-    CENSUS_INFO_UID,
     POLICIES_PATH,
     REDIS_PAGER_UID,
     REDIS_CONTACT_UID,
@@ -40,7 +40,6 @@ from scripts.redis_pager_route import (  # noqa: E402
     QUEUE_PUBLISH_PATH,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
-    census_info_contact_error,
     queue_contact_error,
     TELEGRAM_RECEIVER as RECEIVER,
     redis_contact_error,
@@ -555,6 +554,28 @@ def load_soniox_snapshot(path: Path, expected_sha: str, expected_run_id: str) ->
     return snapshot
 
 
+def validate_device_signal_routes(desired: dict[str, dict], live: dict[str, dict]) -> None:
+    # A full-definition PUT must never overwrite independent edits or
+    # create a missing alert. The reviewed export sets the direction, including
+    # rollback. Both live and desired must be one of the two exact routes.
+    if set(desired) != set(monitoring_scope.DEVICE_SIGNAL_SHADOWS):
+        raise ValueError('device-signals requires exactly the two reviewed shadows')
+    for uid, rule in desired.items():
+        target = comparable(rule)
+        if target.get('isPaused') is not False or not target.get('labels') or not target.get('notification_settings'):
+            raise ValueError(f'{uid}: expected an active shadow with routing')
+        page = copy.deepcopy(target)
+        page['labels'].update(tier='page', audience='human')
+        page['notification_settings'].pop('mute_time_intervals', None)
+        silent = copy.deepcopy(target)
+        silent['labels'].update(tier='agent', audience='agent')
+        silent['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+        if target not in (page, silent):
+            raise ValueError(f'{uid}: unapproved shadow route')
+        if uid not in live or comparable(live[uid]) not in (page, silent):
+            raise ValueError(f'{uid}: missing shadow or drift outside the approved routing change')
+
+
 def reconcile(
     api: Grafana,
     desired: dict[str, dict],
@@ -570,22 +591,17 @@ def reconcile(
         raise ValueError('Soniox writes require prepare, artifact upload, and single-rule apply steps')
     scoped = scope is not None
     live = api.rules()
+    if scope == 'device-signals' and backup is not None:
+        validate_device_signal_routes(desired, live)
     # The Redis phone cutover has its own approval and readback scope.
     bulk_desired = {uid: rule for uid, rule in desired.items() if uid != REDIS_PAGER_UID}
-    retired = census_age_retirement.inspect_rules(live, comparable) if scope == 'census' else {}
     if backup is None:
         observed = (
             {uid: rule for uid, rule in live.items() if uid in bulk_desired}
             if soniox_alert_only
             else {uid: rule for uid, rule in live.items() if uid != REDIS_PAGER_UID}
         )
-        return drift(bulk_desired, observed, report_out_of_scope=not scoped) + census_age_retirement.active_rules(
-            retired
-        )
-    if retired:
-        replacements = monitoring_scope.select_uids(monitoring_scope.resolve('census'))
-        if not replacements or any(uid not in bulk_desired or bulk_desired[uid]['isPaused'] for uid in replacements):
-            raise ValueError('census retirement requires every committed replacement rule active')
+        return drift(bulk_desired, observed, report_out_of_scope=not scoped)
     needs_canaries = any(rule.get('execErrState') == 'KeepLast' for rule in bulk_desired.values())
     canary_source = canary_rules if canary_rules is not None else desired
     canaries = {uid: canary_source[uid] for uid in CANARY_UIDS if uid in canary_source}
@@ -607,9 +623,6 @@ def reconcile(
         if isinstance(point, dict)
     ):
         raise ValueError('Telegram receiver is missing or resolve notifications disabled')
-    if CENSUS_INFO_UID in bulk_desired:
-        if error := census_info_contact_error(contacts):
-            raise ValueError(error)
     queue_uids = bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys())
     desired_phone_uids = {
         uid
@@ -701,7 +714,6 @@ def reconcile(
         snapshot_rules = [live[uid] for uid in bulk_desired if uid in live]
     elif scoped:
         snapshot_rules = [live[uid] for uid in sorted(bulk_desired) if uid in live]
-        snapshot_rules.extend(rule for rule in retired.values() if not rule['isPaused'])
     else:
         snapshot_rules = list(live.values())
     fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -749,23 +761,12 @@ def reconcile(
                 return failures
     apply_rules(item for item in planned if item[0] not in canaries)
     current = api.rules()
-    if census_age_retirement.active_rules(retired):
-        differences = drift(bulk_desired, current, report_out_of_scope=False)
-        if differences:
-            return differences
-        census_age_retirement.pause(api, API, retired, definition, comparable)
-        current = api.rules()
-    retirement_drift = (
-        census_age_retirement.active_rules(census_age_retirement.inspect_rules(current, comparable))
-        if scope == 'census'
-        else []
-    )
     bulk_live = (
         {uid: current[uid] for uid in bulk_desired if uid in current}
         if soniox_alert_only
         else {uid: rule for uid, rule in current.items() if uid != REDIS_PAGER_UID and uid not in deferred}
     )
-    differences = drift(bulk_desired, bulk_live, report_out_of_scope=not scoped) + retirement_drift
+    differences = drift(bulk_desired, bulk_live, report_out_of_scope=not scoped)
     if not scoped and not differences:
         print(f'Verified {len(bulk_desired)} bulk-managed alert definitions; no drift')
     return differences

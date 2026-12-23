@@ -984,6 +984,87 @@ class TestSseAcceptAndAudiences:
         assert "event: message" in response.text
         assert "data: " in response.text
 
+    def test_sse_sets_content_length_without_connection_header(self, client, authed):
+        response = _post(client, "/v1/mcp", _msg("ping"), accept="text/event-stream")
+        assert response.status_code == 200
+        assert response.headers.get("content-type", "").startswith("text/event-stream")
+        assert int(response.headers["content-length"]) == len(response.content)
+        assert response.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in response.headers
+        assert response.headers.get("cache-control") == "no-cache"
+        assert response.headers.get("x-accel-buffering") == "no"
+        assert response.content.endswith(b"\n\n")
+
+    @pytest.mark.parametrize("accept_encoding", ["identity", "gzip"])
+    def test_large_sse_payload_through_gzip_middleware(self, authed, accept_encoding):
+        from utils.other.response_gzip import GatedGZipMiddleware
+
+        app = FastAPI()
+        app.add_middleware(GatedGZipMiddleware)
+        app.include_router(mcp_sse.router)
+        gzip_client = TestClient(app)
+
+        items = [
+            {
+                "id": f"item-{i}",
+                "description": f"Follow up #{i} " + ("a" * 700),
+                "completed": i % 2 == 0,
+            }
+            for i in range(30)
+        ]
+        with patch.object(mcp_transport, "execute_tool", return_value={"action_items": items}):
+            response = _post(
+                gzip_client,
+                "/v1/mcp",
+                _tool_call("get_action_items", {"limit": 50}),
+                accept="text/event-stream",
+                **{"accept-encoding": accept_encoding},
+            )
+        assert response.status_code == 200
+        assert response.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in response.headers
+        content_length = int(response.headers["content-length"])
+        if response.headers.get("content-encoding") == "gzip":
+            assert accept_encoding == "gzip"
+            assert 0 < content_length < len(response.content)
+        else:
+            assert content_length == len(response.content)
+        assert len(response.content) > 20_000
+        assert response.text.startswith("event: message\ndata: ")
+        assert response.text.endswith("\n\n")
+        frame = next(line for line in response.text.splitlines() if line.startswith("data: "))
+        parsed = json.loads(frame[len("data: ") :])
+        assert parsed["result"]["structuredContent"]["action_items"] == items
+
+    def test_sse_batch_and_error_set_content_length(self, client, authed):
+        batch = _post(
+            client,
+            "/v1/mcp",
+            [_msg("ping", 1), _msg("ping", 2)],
+            accept="text/event-stream",
+            **{"mcp-protocol-version": "2025-03-26"},
+        )
+        assert batch.status_code == 200
+        assert int(batch.headers["content-length"]) == len(batch.content)
+        assert batch.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in batch.headers
+        batch_frames = [line for line in batch.text.splitlines() if line.startswith("data: ")]
+        assert [json.loads(line[len("data: ") :])["id"] for line in batch_frames] == [1, 2]
+
+        error_resp = _post(
+            client,
+            "/v1/mcp",
+            [_msg("ping", 1)],
+            accept="text/event-stream",
+            **{"mcp-protocol-version": "2026-07-28"},
+        )
+        assert error_resp.status_code == 200
+        assert int(error_resp.headers["content-length"]) == len(error_resp.content)
+        assert error_resp.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in error_resp.headers
+        error_frame = next(line for line in error_resp.text.splitlines() if line.startswith("data: "))
+        assert "error" in json.loads(error_frame[len("data: ") :])
+
     def test_json_default_when_no_sse_accept(self, client, authed):
         response = _post(client, "/v1/mcp", _msg("ping"))
         assert "application/json" in response.headers["content-type"]
@@ -1378,6 +1459,19 @@ class TestRestRegistrySharing:
 
 
 class TestProfileAndScreenOutputVariants:
+    def test_profile_provenance_is_optional_for_older_profiles(self):
+        from utils.mcp_server.handlers import profile
+
+        spec = next(s for s in TOOL_SPECS if s.name == "get_user_profile")
+        row = {"profile_text": "p", "source_memory_ids": ["mem_a", "mem_b"], "private": True}
+        with patch.object(profile.users_db, "get_ai_user_profile", return_value=row):
+            result = profile.get_user_profile("u1", {})
+            assert result["source_memory_ids"] == ["mem_a", "mem_b"]
+            assert "private" not in result
+            Draft202012Validator(spec.output_schema).validate(result)
+            del row["source_memory_ids"]
+            assert profile.get_user_profile("u1", {})["source_memory_ids"] == []
+
     def test_profile_success_variants_validate(self):
         spec = next(s for s in TOOL_SPECS if s.name == "get_user_profile")
         validator = Draft202012Validator(spec.output_schema)

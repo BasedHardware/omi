@@ -1,0 +1,54 @@
+# Storage retention registry (Footgun Class 7).
+# Enforced by .github/scripts/check_storage_retention_registry.py on every NEW
+# Firestore collection literal added in backend/database/ and every NEW GCS
+# prefix added in backend/deploy/storage-lifecycle/.
+#
+# Valid retention_class values:
+#   - user_data         : retained until explicit user/account privacy erasure
+#   - internal_ttl:<Nd> : bounded internal bookkeeping/cache TTL (e.g. internal_ttl:30d)
+#   - coldline:<Nd>     : transitions to Coldline after Nd (e.g. coldline:60d)
+schema_version: 1
+
+firestore_collections:
+  users: {"retention_class": "user_data", "notes": "Canonical user accounts"}
+  conversations: {"retention_class": "user_data", "notes": "User conversations"}
+  people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}
+  messages: {"retention_class": "user_data", "notes": "User chat messages"}
+  chat_sessions: {"retention_class": "user_data", "notes": "User chat sessions"}
+  action_items: {"retention_class": "user_data", "notes": "User action items"}
+  memories: {"retention_class": "user_data", "notes": "Legacy user memories"}
+  memory_items: {"retention_class": "user_data", "notes": "Canonical user memory items"}
+  folders: {"retention_class": "user_data", "notes": "User conversation folders"}
+  photos: {"retention_class": "user_data", "notes": "User conversation photos"}
+  files: {"retention_class": "user_data", "notes": "User attached files"}
+  fcm_tokens: {"retention_class": "user_data", "notes": "User push notification tokens"}
+  deleted_conversations: {"retention_class": "internal_ttl:30d", "notes": "Soft-deleted conversation tombstones"}
+  account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts"}
+  go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover"}
+  recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
+  import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state"}
+  conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping"}
+  processing_retry_claims: {"retention_class": "internal_ttl:7d", "notes": "Retry claim leases"}
+  processing_attention_items: {"retention_class": "internal_ttl:30d", "notes": "Attention queue bookkeeping"}
+  hourly_usage: {"retention_class": "internal_ttl:90d", "notes": "Hourly usage counters"}
+  play_restore_totals: {"retention_class": "internal_ttl:90d", "notes": "Daily aggregate Play restore counters, expires_at 90 days after the last increment"}
+  llm_usage: {"retention_class": "internal_ttl:90d", "notes": "LLM usage metering"}
+  mcp_oauth_grants: {"retention_class": "user_data", "notes": "User OAuth grants"}
+  mcp_oauth_authorization_codes: {"retention_class": "internal_ttl:1d", "notes": "Short-lived OAuth auth codes"}
+  dream_runs: {"retention_class": "internal_ttl:30d", "notes": "Dream agent run logs"}
+  dream_due: {"retention_class": "internal_ttl:14d", "notes": "Dream scheduling queue"}
+
+gcs_prefixes:
+  merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}
+  playback/: {"retention_class": "internal_ttl:30d", "notes": "Derived playback audio cache (prod.json Delete 30d)"}
+  chunks/: {"retention_class": "coldline:30d", "notes": "Capture audio chunks (Coldline 30d; retained until user erasure)"}
+  record-wal/: {"retention_class": "user_data", "notes": "Canonical audio WAL retained until user erasure"}
+  raw-live/: {"retention_class": "user_data", "notes": "Raw live capture audio retained until user erasure"}
+  audio-outbox/: {"retention_class": "user_data", "notes": "Outbox audio retained until user erasure"}
+  syncing/: {"retention_class": "user_data", "notes": "Accepted sync staging held until durable custody"}
+  session-staging/: {"retention_class": "internal_ttl:7d", "notes": "Batch session staging scratch (Delete 7d)"}
+  v1/spaces/: {"retention_class": "user_data", "notes": "Space lake content retained until explicit erasure"}
+  staging-20261015-v1/: {"retention_class": "internal_ttl:1d", "notes": "Forward cache staging (Delete 1d)"}
+  merged-20261015-v1/: {"retention_class": "internal_ttl:3d", "notes": "Forward merged cache (Delete 3d)"}
+  playback-20261015-v1/: {"retention_class": "internal_ttl:30d", "notes": "Forward playback cache (Delete 30d)"}
+  canonical-packs-20261015-v1/: {"retention_class": "coldline:30d", "notes": "Forward canonical packs (Coldline 30d)"}

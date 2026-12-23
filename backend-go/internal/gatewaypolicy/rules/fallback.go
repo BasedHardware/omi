@@ -197,11 +197,3 @@ func UnsupportedProvider(provider string, mode CredentialMode) *Rejection {
 	}
 	return invalidRouteConfig("provider is not supported for this route: "+provider, "")
 }
-
-// MissingBYOKKeyRejection is the rejection for a BYOK request with no key for the provider.
-func MissingBYOKKeyRejection(provider string) *Rejection {
-	return &Rejection{
-		Code: CodeKeyFailure, FailureClass: MissingBYOKKey, Param: "credentials",
-		Message: "BYOK key is required for provider " + provider,
-	}
-}

@@ -28,6 +28,8 @@ from config.subscription_promo import promo_subscription_payload
 
 ENV = 'SHOPIFY_PREPAID_GRANT_MODE'
 SECRET_ENV = 'SHOPIFY_WEBHOOK_SECRET'
+# The shared Resend key under a grant-only name, so giving it to a service turns on no other sender.
+RESEND_KEY_ENV = 'SHOPIFY_GRANT_RESEND_API_KEY'
 MODES = ('off', 'shadow', 'pilot', 'on')
 LIVE_MODES = ('pilot', 'on')
 

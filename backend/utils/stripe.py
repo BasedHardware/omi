@@ -2,7 +2,7 @@ import os
 import re
 import time
 from collections.abc import Mapping
-from typing import Any, Dict, Optional, cast
+from typing import Any, Callable, Dict, Optional, cast
 from urllib.parse import urljoin
 
 import pycountry
@@ -10,7 +10,7 @@ import stripe
 
 from config import prepaid_year
 from database import redis_db
-from utils import local_currency
+from utils import local_currency, subscription_schedule_discounts
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -378,13 +378,200 @@ def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) 
     return subscription
 
 
+def _schedule_id(schedule) -> str:
+    return schedule if isinstance(schedule, str) else schedule['id']
+
+
+def _extract_discount_coupon_id(discount: Mapping) -> Optional[str]:
+    reference = discount.get('discount')
+    if reference:
+        # Stripe can return an unexpanded di_* ID. Never discard a phase of unknown value.
+        coupon_id = (
+            subscription_schedule_discounts.discount_coupon_id(reference) if isinstance(reference, Mapping) else None
+        )
+        if not coupon_id:
+            raise CancellationUnconfirmed
+        return coupon_id
+    promo = discount.get('promotion_code')
+    return subscription_schedule_discounts.discount_coupon_id(discount) or (
+        subscription_schedule_discounts.discount_coupon_id(promo) if isinstance(promo, Mapping) else None
+    )
+
+
+def _prepaid_year_targets(phase: Mapping) -> set[Optional[str]]:
+    """Return the prepaid item price IDs, with None for a phase-wide coupon."""
+    targets: set[Optional[str]] = set()
+    if subscription_schedule_discounts.discount_coupon_id(phase) in prepaid_year.COUPON_IDS:
+        targets.add(None)
+    for target in (phase, *(phase.get('items') or [])):
+        for discount in target.get('discounts') or []:
+            if isinstance(discount, Mapping) and _extract_discount_coupon_id(discount) in prepaid_year.COUPON_IDS:
+                price = target.get('price')
+                targets.add(price.get('id') if isinstance(price, Mapping) else price)
+                break
+    return targets
+
+
+_SCHEDULE_EXPAND = [
+    'phases.discounts.coupon',
+    'phases.discounts.promotion_code.coupon',
+    'phases.discounts.discount',
+    'phases.items.discounts.coupon',
+    # Stripe limits expansions to four levels. The promotion code carries the coupon ID.
+    'phases.items.discounts.promotion_code',
+    'phases.items.discounts.discount',
+]
+
+
+def _read_schedule(schedule_id: str) -> Mapping:
+    return stripe.SubscriptionSchedule.retrieve(schedule_id, expand=_SCHEDULE_EXPAND)
+
+
+def has_prepaid_year(subscription: Mapping, now: int) -> bool:
+    """Check for paid time before checkout can immediately cancel a replaced subscription."""
+    if (prepaid_year.year_end(subscription) or 0) > now:
+        return True
+    schedule = subscription.get('schedule')
+    if not schedule:
+        return False
+    attached = _read_schedule(_schedule_id(schedule))
+    phases = subscription_schedule_discounts.active_schedule_phases(attached)
+    if not phases:
+        raise CancellationUnconfirmed
+    return any(phase['end_date'] > now and _prepaid_year_targets(phase) for phase in phases)
+
+
+def _cancel_schedule(
+    schedule_id: str,
+    schedule: Mapping,
+    subscription: Mapping,
+    keep_until: Optional[int],
+    now: int,
+    *,
+    before_write: Callable[[], None] | None = None,
+) -> tuple[Optional[str], Optional[int]]:
+    """Set the final phase and cancellation together so a lost response never detaches a renewing plan."""
+    phases = subscription_schedule_discounts.active_schedule_phases(schedule)
+    if not phases or phases[0]['start_date'] > now:
+        raise CancellationUnconfirmed
+
+    # Skip billable phases. A later purchase starts immediately after the preceding entitlement.
+    retained = phases[:1]
+    current_prepaid = _prepaid_year_targets(phases[0])
+    if len(phases) == 1 or not _prepaid_year_targets(phases[1]):
+        # Subscription discounts can be bare IDs even while the schedule proves a paid year.
+        if keep_until is not None or not current_prepaid:
+            retained[0]['end_date'] = keep_until or subscription['current_period_end']
+    removed = []
+    for phase in phases[1:]:
+        if not _prepaid_year_targets(phase):
+            removed.append(phase)
+            continue
+        if removed:
+            start = retained[-1]['end_date']
+            # The coupon covers 12 calendar months, including any leap day in the new interval.
+            end_date = prepaid_year.anniversary(start)
+            if phase.get('trial_end') == phase['end_date']:
+                phase['trial_end'] = end_date
+            elif phase.get('trial_end'):
+                phase['trial_end'] += start - phase['start_date']
+            phase['start_date'] = start
+            phase['end_date'] = end_date
+        retained.append(phase)
+    end = retained[-1].get('end_date')
+    if not end or end <= now or (keep_until is not None and end < keep_until):
+        raise CancellationUnconfirmed
+
+    params: Dict[str, Any] = {'end_behavior': 'cancel'}
+    prepaid_phases = retained if current_prepaid else retained[1:]
+    if prepaid_phases:
+        params['expand'] = _SCHEDULE_EXPAND
+    if removed or end != schedule['phases'][-1].get('end_date'):
+        params['proration_behavior'] = 'none'
+        params['phases'] = [
+            subscription_schedule_discounts.serialize_schedule_phase(phase, is_first=i == 0, now=now)
+            for i, phase in enumerate(retained)
+        ]
+    if before_write:
+        before_write()
+    try:
+        updated = stripe.SubscriptionSchedule.modify(schedule_id, **params)
+    except stripe.InvalidRequestError:
+        raise
+    except stripe.StripeError:
+        # A lost response may still mean success. Only acknowledge a confirmed cancellation.
+        try:
+            updated = _read_schedule(schedule_id)
+        except stripe.StripeError as error:
+            raise CancellationUnconfirmed from error
+
+    result = updated.get('phases') or []
+    if updated.get('end_behavior') != 'cancel' or not result or result[-1].get('end_date') != end:
+        raise CancellationUnconfirmed
+    for phase in prepaid_phases:
+        expected = _prepaid_year_targets(phase)
+        if not any(
+            p.get('start_date') == phase['start_date']
+            and p.get('end_date') == phase['end_date']
+            and expected <= _prepaid_year_targets(p)
+            for p in result
+        ):
+            raise CancellationUnconfirmed
+    forfeited = (
+        schedule_id if any(subscription_schedule_discounts.phase_has_discount(phase) for phase in removed) else None
+    )
+    return forfeited, end if prepaid_phases or keep_until is not None else None
+
+
+def cancel_scheduled_subscription(
+    subscription_id: str,
+    subscription: Mapping,
+    keep_until: Optional[int],
+    now: int,
+    *,
+    before_write: Callable[[], None] | None = None,
+) -> tuple[Mapping, Optional[str], Optional[int]]:
+    """Return the subscription, any forfeited promotion's schedule ID and the verified prepaid end."""
+    schedule_id = _schedule_id(subscription['schedule'])
+    # Releasing an unread schedule can forfeit a prepaid year. Keeping it can bill a paid phase.
+    try:
+        attached = _read_schedule(schedule_id)
+    except stripe.StripeError:
+        try:
+            attached = _read_schedule(schedule_id)
+        except stripe.StripeError as error:
+            raise CancellationUnconfirmed from error
+
+    try:
+        forfeited, prepaid_end = _cancel_schedule(
+            schedule_id, attached, subscription, keep_until, now, before_write=before_write
+        )
+    except stripe.InvalidRequestError:
+        live = stripe.Subscription.retrieve(subscription_id)
+        if live.get('status') in TERMINAL_SUBSCRIPTION_STATUSES:
+            return live, None, None
+        raise
+    return subscription, forfeited, prepaid_end
+
+
 def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Optional[Dict[str, Any]]:
-    """Move a period-end cancel made outside the app (customer portal, Support, Dashboard) of a prepaid year to the
-    year's end. Reads Stripe first, so a late event never reschedules a subscription that changed since. None when
-    there is nothing to move; a cancel that ends the subscription now, or a schedule's plan, is never touched."""
+    """Recheck external period-end cancellations before preserving a 100%-off prepaid year schedule or year."""
     live = stripe.Subscription.retrieve(subscription_id)
     now = int(time.time()) if now is None else now
-    if not prepaid_year.cut_short(live, now) or live.get('schedule'):
+    if live.get('schedule'):
+        if not prepaid_year.scheduled_cancel(live):
+            return None
+        schedule_id = _schedule_id(live['schedule'])
+        attached = _read_schedule(schedule_id)
+        if not any(
+            _prepaid_year_targets(phase)
+            for phase in subscription_schedule_discounts.active_schedule_phases(attached)
+            if phase['start_date'] > now or phase['end_date'] > (live.get('current_period_end') or now)
+        ):
+            return None
+        _cancel_schedule(schedule_id, attached, live, prepaid_year.cancel_end(live, now), now)
+        return stripe.Subscription.retrieve(subscription_id)
+    if not prepaid_year.cut_short(live, now):
         return None
     kept = cancel_subscription(subscription_id, keep_until=prepaid_year.cancel_end(live, now))
     logger.info(f"Prepaid year cancel moved to the year's end: {subscription_id}")
@@ -466,7 +653,25 @@ def find_billable_subscription_ids(uid: str) -> list[str]:
 
 
 # incomplete/paused never billed and may reject cancel_at_period_end, so they are not cancel targets.
-CANCELABLE_APP_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+CANCELABLE_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+
+
+def plan_cancellation_ids(uid: str, customer_ids: set[str]) -> tuple[set[str], bool]:
+    """Keep IDs from successful pages even when another page or source fails."""
+    ids: set[str] = set()
+    complete = True
+    for customer in [None, *sorted(customer_ids)]:
+        try:
+            if customer is None:
+                page = stripe.Subscription.search(query=f"metadata['uid']:'{_search_escape(uid)}'", limit=100)
+            else:
+                page = stripe.Subscription.list(customer=customer, status='all', limit=100)
+            for sub in page.auto_paging_iter():
+                if sub.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES:
+                    ids.add(sub['id'])
+        except stripe.StripeError:
+            complete = False
+    return ids, complete
 
 
 def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
@@ -477,7 +682,7 @@ def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
     return [
         subscription.id
         for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
-        if subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+        if subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
     ]
 
 
@@ -489,7 +694,7 @@ def app_subscription_is_cancelable(subscription_id: str) -> bool:
         if error.code == 'resource_missing' or error.http_status == 404:
             return False
         raise
-    return subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+    return subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
 
 
 def _search_escape(value: str) -> str:

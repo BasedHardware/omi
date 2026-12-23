@@ -2357,7 +2357,13 @@ enum PendantVoiceQuestionDroppedReason {
   sendInFlight("send_in_flight"),
   audioSaveFailed("audio_save_failed"),
   autoEndGrace("auto_end_grace"),
-  codecLookupFailed("codec_lookup_failed");
+  codecLookupFailed("codec_lookup_failed"),
+  tutorialConsumed("tutorial_consumed"),
+  chatQuota("chat_quota"),
+  sendFailed("send_failed"),
+  unknownButtonState("unknown_button_state"),
+  noFlutterEngine("no_flutter_engine"),
+  noButtonListener("no_button_listener");
   const PendantVoiceQuestionDroppedReason(this.wireName);
   final String wireName;
 }
@@ -4860,6 +4866,33 @@ final class HomeTasksCardDismissed extends RegisteredEvent {
   String get wireName => "Home Tasks Card Dismissed";
   @override
   Map<String, Object> get properties => {};
+}
+
+final class HomeRemoteCardShown extends RegisteredEvent {
+  const HomeRemoteCardShown({required this.cardId});
+  final int cardId;
+  @override
+  String get wireName => "Home Remote Card Shown";
+  @override
+  Map<String, Object> get properties => {"card_id": cardId};
+}
+
+final class HomeRemoteCardTapped extends RegisteredEvent {
+  const HomeRemoteCardTapped({required this.cardId});
+  final int cardId;
+  @override
+  String get wireName => "Home Remote Card Tapped";
+  @override
+  Map<String, Object> get properties => {"card_id": cardId};
+}
+
+final class HomeRemoteCardDismissed extends RegisteredEvent {
+  const HomeRemoteCardDismissed({required this.cardId});
+  final int cardId;
+  @override
+  String get wireName => "Home Remote Card Dismissed";
+  @override
+  Map<String, Object> get properties => {"card_id": cardId};
 }
 
 final class SettingsGetMacTapped extends RegisteredEvent {

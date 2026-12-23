@@ -113,6 +113,14 @@ func Truthy(v any) bool {
 // Deleted reports whether the row is soft-deleted.
 func (f Fields) Deleted() bool { return Truthy(f[FieldDeleted]) }
 
+// Hidden reports whether the row is withheld from product reads. With Deleted it is
+// _is_hidden_action_item (backend/database/action_items.py:204-210): a flag counts
+// only when it is exactly the boolean true.
+func (f Fields) Hidden() bool {
+	return f["pre_pairing_quarantined"] == true || f["home_hidden_reason"] == "pre_account_untrusted_capture" ||
+		f["hidden"] == true || f["suppressed"] == true
+}
+
 // Locked reports whether the row needs a paid plan.
 func (f Fields) Locked() bool { return Truthy(f[FieldIsLocked]) }
 

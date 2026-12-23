@@ -646,12 +646,16 @@ class MobileBatchBuffer {
   /// Only an exact, owner-stamped batch journal authorizes removing its sibling files.
   /// Remove the journal last so an interrupted purge can retry with the same proof.
   static Future<int> purgeDeletedJournals(Directory directory, Set<String> owners,
-      {required bool Function(String) mayDelete, required Future<Set<String>> Function() protectedNames}) async {
-    if (owners.isEmpty || !await directory.exists()) return 0;
+      {required bool Function(String) mayDelete,
+      required Future<Set<String>> Function() protectedNames,
+      List<String>? journals}) async {
+    if (owners.isEmpty || (journals == null && !await directory.exists())) return 0;
     var removed = 0;
     Set<String>? reserved;
     const suffix = '.batch-journal';
-    await for (final entry in directory.list(followLinks: false)) {
+    final entries =
+        journals == null ? directory.list(followLinks: false) : Stream<File>.fromIterable(journals.map(File.new));
+    await for (final entry in entries) {
       if (entry is! File || !entry.path.endsWith(suffix)) continue;
       final basename = entry.uri.pathSegments.last;
       final name = basename.substring(0, basename.length - suffix.length);

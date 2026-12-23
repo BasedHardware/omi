@@ -510,62 +510,123 @@ class CaptureStallSnapshotBuilder<T> {
   final double? Function(T) _downloadFractionOf;
 
   final _phoneInput = <String, _PhoneInput>{};
+  // Each phone item's id as last recorded, so a delta can drop an id the item no longer has.
+  final _idByItem = HashMap<T, String>.identity();
+  // Each phone id's item, or [_shared] when two or more items carry it. A shared id resolves by
+  // list order, which only a full [build] sees, so a delta touching one falls back; a delta
+  // elsewhere in the queue does not.
+  final _itemsById = <String, Object?>{};
+  static const _shared = Object();
   var _phoneStates = _PhoneStates.empty();
   int _revision = 0;
   @visibleForTesting
   int entriesCopiedForTesting = 0;
+  @visibleForTesting
+  int phoneRebuildsForTesting = 0;
 
   void clear() {
     _phoneInput.clear();
+    _idByItem.clear();
+    _itemsById.clear();
     _phoneStates = _PhoneStates.empty();
+  }
+
+  List<Map<String, String>>? _next;
+  Map<String, String> _writable(String id) {
+    final previous = _phoneStates.buckets;
+    final buckets = _next ??= List.of(previous);
+    final i = _PhoneStates.index(id);
+    if (identical(buckets[i], previous[i])) {
+      entriesCopiedForTesting += previous[i].length;
+      buckets[i] = Map.of(previous[i]);
+    }
+    return buckets[i];
+  }
+
+  void _put(T item, String id) {
+    final status = _statusOf(item);
+    final retry = _retryCountOf(item);
+    final input = _phoneInput[id];
+    if (input == null || input.status != status || input.retry != retry) {
+      _writable(id)[id] = CaptureStallSnapshot.walStateToken(_statusNameOf(item), retry);
+      _phoneInput[id] = _PhoneInput(status, retry)..seen = _revision;
+    } else {
+      input.seen = _revision;
+    }
+  }
+
+  Map<String, String> _publish() {
+    if (_next != null) _phoneStates = _PhoneStates(_next!, _phoneInput.length);
+    _next = null;
+    return _phoneStates;
   }
 
   Map<String, String> _buildPhoneStates(List<T> items) {
     entriesCopiedForTesting = 0;
-    final previous = _phoneStates.buckets;
-    List<Map<String, String>>? next;
-    Map<String, String> writable(String id) {
-      final buckets = next ??= List.of(previous);
-      final i = _PhoneStates.index(id);
-      if (identical(buckets[i], previous[i])) {
-        entriesCopiedForTesting += previous[i].length;
-        buckets[i] = Map.of(previous[i]);
-      }
-      return buckets[i];
-    }
-
+    phoneRebuildsForTesting++;
     _revision++;
-    var distinct = 0;
+    _idByItem.clear();
+    _itemsById.clear();
     for (final item in items) {
       final id = _idOf(item);
-      final status = _statusOf(item);
-      final retry = _retryCountOf(item);
-      var input = _phoneInput[id];
-      if (input?.seen != _revision) distinct++;
-      if (input == null || input.status != status || input.retry != retry) {
-        writable(id)[id] = CaptureStallSnapshot.walStateToken(_statusNameOf(item), retry);
-        input = _phoneInput[id] = _PhoneInput(status, retry);
-      }
-      input.seen = _revision;
+      _put(item, id);
+      _idByItem[item] = id;
+      _itemsById[id] = _itemsById.containsKey(id) ? _shared : item;
     }
-    if (distinct != _phoneInput.length) {
+    if (_itemsById.length != _phoneInput.length) {
       _phoneInput.removeWhere((id, input) {
         if (input.seen == _revision) return false;
-        writable(id).remove(id);
+        _writable(id).remove(id);
         return true;
       });
     }
-    if (next != null) _phoneStates = _PhoneStates(next!, distinct);
-    return _phoneStates;
+    return _publish();
   }
 
+  /// Updates the phone states for [changed] items only: each is kept if [isPhoneItem] holds and
+  /// dropped otherwise. Equals a full [build] over the resulting item set, or returns false without
+  /// changing anything when it cannot (a changed item leaving or taking an id another item holds or
+  /// shares): pass `phoneItems` to [build] then. Ids shared by unchanged items do not matter.
+  bool applyPhoneDelta(Iterable<T> changed, bool Function(T) isPhoneItem) {
+    final claimed = <String>{};
+    for (final item in changed) {
+      final old = _idByItem[item];
+      if (old != null && !identical(_itemsById[old], item)) return false;
+      if (!isPhoneItem(item)) continue;
+      final id = _idOf(item);
+      final owner = _itemsById[id];
+      if ((owner != null && !identical(owner, item)) || !claimed.add(id)) return false;
+    }
+    entriesCopiedForTesting = 0;
+    _revision++;
+    for (final item in changed) {
+      final id = isPhoneItem(item) ? _idOf(item) : null;
+      final old = _idByItem[item];
+      if (old != null && old != id) {
+        _idByItem.remove(item);
+        _itemsById.remove(old);
+        _phoneInput.remove(old);
+        _writable(old).remove(old);
+      }
+      if (id == null) continue;
+      _put(item, id);
+      _idByItem[item] = id;
+      _itemsById[id] = item;
+    }
+    _publish();
+    return true;
+  }
+
+  /// [phoneItems] null keeps the phone states of the last [build] or [applyPhoneDelta].
+  /// [missingItems] need only include on-device items: the rest are skipped.
   CaptureStallSnapshot build({
-    required List<T> phoneItems,
+    List<T>? phoneItems,
     required int phonePendingSeconds,
     required bool hasNetwork,
     required String? connectedDeviceId,
     required Iterable<T> missingItems,
   }) {
+    if (phoneItems != null) _buildPhoneStates(phoneItems);
     var devicePendingSeconds = 0;
     Map<String, int>? deviceOffsets;
     Map<String, double>? deviceDownloadFractions;
@@ -582,7 +643,7 @@ class CaptureStallSnapshotBuilder<T> {
     }
     return CaptureStallSnapshot._owned(
       phonePendingSeconds: phonePendingSeconds,
-      phoneWalStates: _buildPhoneStates(phoneItems),
+      phoneWalStates: _phoneStates,
       hasNetwork: hasNetwork,
       connectedDeviceId: connectedDeviceId,
       devicePendingSeconds: devicePendingSeconds,

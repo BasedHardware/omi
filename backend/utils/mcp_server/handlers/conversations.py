@@ -291,6 +291,7 @@ def fetch_conversation_for_detail(
     *,
     extra_field_paths: Optional[List[str]] = None,
     expected_transcript_revision: Optional[str] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Optional[Dict[str, Any]]:
     """Shared bounded detail read (card+transcript projection, no photos)."""
     if not is_safe_conversation_id(conversation_id):
@@ -300,14 +301,17 @@ def fetch_conversation_for_detail(
         if expected_transcript_revision is not None
         else {}
     )
-    conversations = conversations_db.get_mcp_conversations_by_id(
-        uid,
-        [str(conversation_id)],
-        include_transcript=True,
-        include_discarded=False,
-        extra_field_paths=extra_field_paths,
-        **revision_options,
-    )
+    budget_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
+    with transcript_multipart.use_document_budget(budget):
+        conversations = conversations_db.get_mcp_conversations_by_id(
+            uid,
+            [str(conversation_id)],
+            include_transcript=True,
+            include_discarded=False,
+            extra_field_paths=extra_field_paths,
+            **revision_options,
+            **budget_options,
+        )
     return transcribing_hold.project(conversations[0]) if conversations else None
 
 
@@ -662,7 +666,7 @@ def get_conversation_by_id(
         uid,
         conversation_id,
         extra_field_paths=['structured.sections'] if view == 'outline' else None,
-        **({'expected_transcript_revision': revision or ''} if has_cursor else {}),
+        expected_transcript_revision=(revision or '') if has_cursor else None,
     )
     if conversation is None:
         raise ToolExecutionError(
@@ -931,7 +935,7 @@ def get_conversations_by_ids(
                     'message': 'A paid plan is required to access this conversation.',
                 },
             }
-        item = {
+        item: Dict[str, Any] = {
             'id': cid,
             **_conversation_detail_page(
                 uid,
@@ -942,6 +946,11 @@ def get_conversations_by_ids(
             ),
             'truncated_fields': [],
         }
+        conv_card = item.get('conversation')
+        if isinstance(conv_card, dict) and (
+            detail_filters['fields'] is None or 'transcript_truncated' in detail_filters['fields']
+        ):
+            conv_card['transcript_truncated'] = item['truncated']
         return localize_timestamps(item, zone) if zone is not None else item
 
     def envelope(items: List[Dict[str, Any]]) -> Dict[str, Any]:

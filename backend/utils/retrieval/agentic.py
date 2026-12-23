@@ -1608,7 +1608,7 @@ async def execute_agentic_chat_stream(
             type(error).__name__,
         )
         if callback_data is not None:
-            callback_data['error'] = type(error).__name__
+            callback_data['error'] = f'setup_{type(error).__name__}'
             callback_data['answer'] = AGENT_STREAM_FAILURE_MESSAGE
         yield f'error: {AGENT_STREAM_FAILURE_MESSAGE}'
         yield None
@@ -1937,7 +1937,7 @@ user chose not to send; acknowledge that rather than retrying.
         )
         await cancel_stream_task(task)
         if callback_data is not None:
-            callback_data['error'] = type(error).__name__
+            callback_data['error'] = f'stream_{type(error).__name__}'
         if keep_streamed_answer():
             yield None
             return

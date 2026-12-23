@@ -28,6 +28,8 @@ from typing import (
 )
 from uuid import UUID
 
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined
+
 from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter, transactional
 from pydantic import ValidationError
@@ -905,6 +907,8 @@ class HistoricalMemoryAdapter:
         memory_id = raw.get("id")
         if not isinstance(memory_id, str) or not memory_id.strip():
             return None
+        if is_pre_pairing_quarantined(raw) or raw.get("hidden") is True or raw.get("suppressed") is True:
+            return None
         try:
             memory = cls._historical_memory(raw, include_locked_content=include_locked_content, uid=uid)
         except ValidationError as exc:
@@ -956,6 +960,8 @@ class HistoricalMemoryAdapter:
     def _stub_from_index(self, uid: str, raw: Dict[str, Any]) -> Optional[HistoricalMemoryRecord]:
         memory_id = raw.get("id")
         if not isinstance(memory_id, str) or not memory_id.strip():
+            return None
+        if is_pre_pairing_quarantined(raw) or raw.get("hidden") is True or raw.get("suppressed") is True:
             return None
 
         def _as_datetime(value: Any) -> Optional[datetime]:
@@ -2907,6 +2913,7 @@ class MemoryService:
         include_archive: bool = False,
         now: Optional[datetime] = None,
         budget: Optional[ListReadBudget] = None,
+        max_scan_rows: Optional[int] = None,
         view: str = 'released',
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
@@ -2923,6 +2930,8 @@ class MemoryService:
             as_of=as_of,
             authoritative=authoritative,
         )
+        if budget is not None and max_scan_rows is not None:
+            budget.enable_scan_cap(max_scan_rows)
         if reuse_compatibility_reads:
             # Allocated inside the resilience attempt: a whole-operation retry
             # gets fresh evidence and every call drops it on return.
@@ -3002,6 +3011,9 @@ class MemoryService:
             logger.warning("canonical list keyset unavailable; merging historical rows only")
             canonical_unavailable = exc
             canonical = []
+        if authoritative and budget is not None and budget.scan_cap_reached:
+            MEMORY_UNIVERSAL_READ_ORIGIN_TOTAL.labels(origin="canonical").inc(len(canonical))
+            return canonical[bounded_offset : bounded_offset + bounded_limit]
         canonical_ids = {memory.id for memory in canonical}
         # Adaptive historical scan: a suppressed newest-first prefix must not
         # hide later visible historical rows that belong in this merged page.
@@ -3022,15 +3034,33 @@ class MemoryService:
         kept_stub_ids: Set[str] = set()
         try:
             while True:
-                historical = self.history.read(
-                    uid,
-                    limit=historical_limit,
-                    offset=0,
-                    device_scope_request=device_scope_request,
-                    hydrate=False,
-                    budget=budget,
-                    **({"index_state": read_state.index} if read_state is not None else {}),
-                )
+                if authoritative and budget is not None and budget.scan_cap_enabled:
+                    remaining_scan_rows = budget.remaining_scan_rows or 0
+                    # The historical index has two ordered windows. Reserve
+                    # three reads per candidate for status (item + override)
+                    # and later hydration, then let the index spend the rest.
+                    # This keeps both windows complete for pages that fit
+                    # under the aggregate cap without a fixed stage fraction.
+                    candidate_capacity = min(bounded_limit, remaining_scan_rows // 5)
+                    index_allowance = min(remaining_scan_rows, candidate_capacity * 2)
+                    budget.reserve_scan_rows(remaining_scan_rows - index_allowance)
+                try:
+                    historical = self.history.read(
+                        uid,
+                        limit=historical_limit,
+                        offset=0,
+                        device_scope_request=device_scope_request,
+                        hydrate=False,
+                        budget=budget,
+                        **({"index_state": read_state.index} if read_state is not None else {}),
+                    )
+                finally:
+                    if budget is not None and budget.scan_cap_enabled:
+                        budget.reserve_scan_rows(0)
+                if authoritative and budget is not None and budget.scan_cap_reached:
+                    merged = list(canonical)
+                    truncated = True
+                    break
                 if authoritative and budget is not None:
                     budget.check()
                 merged = list(canonical)
@@ -3043,12 +3073,32 @@ class MemoryService:
                     for record in historical
                     if record.memory.id and record.memory.id not in status_ids_read
                 ]
-                if unread_ids:
-                    statuses.update(self.canonical_statuses(uid, unread_ids, budget=budget))
-                    status_ids_read.update(unread_ids)
+                status_read_ids = unread_ids
+                if authoritative and budget is not None and budget.scan_cap_enabled:
+                    # The supported get_all path checks each id in at most two
+                    # collections (canonical item, then override when missing).
+                    # Spend the actual post-index allowance on those checks;
+                    # hydration uses whatever remains after status verification.
+                    status_allowance = budget.available_scan_rows or 0
+                    status_read_ids = unread_ids[: status_allowance // 2]
+                    if len(status_read_ids) < len(unread_ids):
+                        budget.mark_scan_truncated()
+                try:
+                    if status_read_ids:
+                        statuses.update(self.canonical_statuses(uid, status_read_ids, budget=budget))
+                        status_ids_read.update(status_read_ids)
+                finally:
+                    if budget is not None and budget.scan_cap_enabled:
+                        budget.reserve_scan_rows(0)
+                if authoritative and budget is not None and budget.scan_cap_reached:
+                    merged = list(canonical)
+                    truncated = True
+                    break
                 for record in historical:
                     if record.memory.id in canonical_ids:
                         identity_suppressed += 1
+                        continue
+                    if record.memory.id not in status_ids_read:
                         continue
                     if statuses.get(record.memory.id) in {
                         MemoryItemStatus.active,
@@ -3088,12 +3138,15 @@ class MemoryService:
                     historical_limit,
                     step=max(bounded_limit, window),
                 )
-        except ListReadBudgetExhausted:
-            if authoritative:
+        except ListReadBudgetExhausted as exc:
+            if authoritative and exc.reason != 'scan_cap':
                 raise
-            # The shared request budget ended this read mid-merge. ``merged``
-            # holds the last fully assembled round; keep the merged view from
-            # the last completed round so the page stays an honest prefix.
+            # Keep only rows whose authority was fully established. In an
+            # authoritative search, an exhausted scan cap may interrupt a
+            # status lookup, so legacy rows without a completed status check
+            # cannot join the page.
+            if authoritative:
+                merged = list(canonical)
             truncated = True
 
         if canonical_unavailable is not None and historical_kept == 0 and not canonical:
@@ -3935,6 +3988,7 @@ class MemoryService:
         view: str = 'released',
         as_of: Optional[datetime] = None,
         budget: Optional[ListReadBudget] = None,
+        max_scan_rows: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Return one default-memory product view across both physical origins.
 
@@ -3973,6 +4027,8 @@ class MemoryService:
         if budget is not None:
             budget.check()
             read_kwargs["budget"] = budget
+        if max_scan_rows is not None:
+            read_kwargs["max_scan_rows"] = max_scan_rows
         # Search keeps the authoritative collection read. List reads are the
         # path that must not stream ``memory_items``.
         rows = self.read(uid, authoritative=True, **read_kwargs)
@@ -4110,6 +4166,27 @@ class MemoryService:
         # states represented honestly on the released wire shape.
         return item.status == MemoryItemStatus.hidden or row.invalid_at is not None or row.superseded_by is not None
 
+    @staticmethod
+    def _is_quarantined_or_suppressed_item(item: MemoryItem) -> bool:
+        promotion = getattr(item, 'promotion', None) or {}
+        return (
+            promotion.get(QUARANTINE_FIELD) is True
+            or promotion.get('home_hidden_reason') == QUARANTINE_REASON
+            or promotion.get('suppressed') is True
+            or promotion.get('hidden') is True
+        )
+
+    @staticmethod
+    def _is_quarantined_or_suppressed_memory(row: Any) -> bool:
+        if is_pre_pairing_quarantined(row):
+            return True
+        if getattr(row, 'suppressed', None) is True or getattr(row, 'hidden', None) is True:
+            return True
+        extra = getattr(row, 'model_extra', None)
+        if isinstance(extra, dict):
+            return is_pre_pairing_quarantined(extra) or extra.get('suppressed') is True or extra.get('hidden') is True
+        return False
+
     def _iter_export_memories(
         self,
         uid: str,
@@ -4141,9 +4218,13 @@ class MemoryService:
                 canonical_ids.add(item.memory_id)
                 if item.source_state in {SourceState.tombstoned, SourceState.purged}:
                     continue
+                if self._is_quarantined_or_suppressed_item(item):
+                    continue
                 if item.tier == MemoryTier.archive and not archive_explicit:
                     continue
                 row = memory_item_to_memorydb(item)
+                if self._is_quarantined_or_suppressed_memory(row):
+                    continue
                 if item.status == MemoryItemStatus.active:
                     if not include_ledger_history and ledger_row_is_rejected(item):
                         continue
@@ -4184,6 +4265,8 @@ class MemoryService:
             # canonical item itself has already been physically cleaned up.
             if historical_statuses.get(record.memory.id) is not None:
                 MEMORY_HISTORICAL_SUPPRESSION_TOTAL.labels(reason="canonical_state").inc()
+                continue
+            if self._is_quarantined_or_suppressed_memory(record.memory):
                 continue
             yield record.memory
 

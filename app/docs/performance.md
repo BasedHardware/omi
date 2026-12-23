@@ -61,6 +61,7 @@ the UI isolate (`MobileBatchBuffer`, a durability trade).
 | Guard | What it catches | Runs |
 |---|---|---|
 | `.github/scripts/check_mobile_ui_isolate.py` | New sync I/O, provider JSON, JSON outside `offUiIsolate` in the WAL index / live transcript / conversation list / preferences modules, fast timers, blur, unsized images, shrinkWrap lists in changed files (no-increase ratchet); any proxy hook that notifies without an `identical`/`==` early return, or whose declaration it cannot read | `mobile-ui-isolate` in `.github/checks-manifest.yaml` |
+| `swift-userdefaults-write-on-main`, `swift-sync-json-on-main`, `swift-sync-disk-space-on-main` in the same ratchet | In changed `app/ios/Runner/**/*.swift`: `UserDefaults.standard.set` / `defaults.set` / `SafeDefaults.store` / `SafeDefaults.setPlistRecords`, `SafeJSON.data` / `JSONSerialization.data` / `JSONSerialization.jsonObject` / `JSONEncoder().encode` / `JSONDecoder().decode`, and `volumeAvailableCapacity*Key` / `attributesOfFileSystem` outside an explicit background-queue closure. Off main means the innermost enclosing closure is `<queue>.async`/`.asyncAfter` on a non-`main` queue or `Task.detached` (without `@MainActor`); `DispatchQueue.main.*`, `MainActor.run`, `Task { @MainActor`, `Task(priority:) { @MainActor`, and `<queue>.sync` (blocks its caller) count. Plain `Task {` inherits its caller. Same per-file merge-base ratchet and `// omi-perf-allow: <rule> -- <reason>` hatch. | `mobile-ui-isolate` |
 | `wal-index-sha256` in the same ratchet | Direct SHA-256 conversion in the WAL index worker (#27165). The worker runs off the UI isolate but its CPU use grows with capture history. | `mobile-ui-isolate` |
 | `test/unit/wal_index_worker_reuse_test.dart` | A one-row change to the worker's own snapshot must preserve untouched rows without encoding them again. | `bash test.sh` |
 | `test/perf/notify_amplification_test.dart` | Proxy hooks re-notifying; capture notifies walking the transcript | `bash test.sh` |
@@ -79,6 +80,7 @@ Run the ratchet on your files before pushing:
 
 ```bash
 python3 .github/scripts/check_mobile_ui_isolate.py --report app/lib/pages/foo.dart
+python3 .github/scripts/check_mobile_ui_isolate.py --report app/ios/Runner/Ble/OmiBleManager.swift
 python3 .github/scripts/check_mobile_ui_isolate.py --graph
 ```
 

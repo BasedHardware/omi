@@ -1,5 +1,6 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
 import { useState, useEffect, useRef } from 'react';
@@ -61,7 +62,6 @@ import {
   getCustomVocabulary,
   updateCustomVocabulary,
   getAvailablePlans,
-  createCheckoutSession,
   upgradeSubscription,
   cancelSubscription,
   getCustomerPortal,
@@ -938,6 +938,7 @@ export function UsageSectionContent({
   // Paid status chooses billing actions, never the size of the listening allowance.
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
   const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
+  const checkout = useCheckoutCode(isLoading);
   const isUnknownPlan = planIdentity?.kind === 'unknown';
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
@@ -1000,7 +1001,7 @@ export function UsageSectionContent({
         }
       } else {
         purchaseRoute = 'checkout';
-        const result = await createCheckoutSession(selectedPriceId);
+        const result = await checkout.startCheckout(selectedPriceId);
         if (result?.url) {
           if (!openCheckoutWindow(result.url)) {
             setError(CHECKOUT_POPUP_BLOCKED);
@@ -1260,6 +1261,8 @@ export function UsageSectionContent({
                     </div>
                   )}
 
+                  <div className="mb-4">{checkout.field}</div>
+
                   {/* Error Message */}
                   {error && (
                     <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3">
@@ -1450,6 +1453,8 @@ export function UsageSectionContent({
                   <p className="text-sm text-red-400">{error}</p>
                 </div>
               )}
+
+              {!hasStripeSubscription && !isCancelingSubscription && checkout.field}
 
               {/* Primary Action Button */}
               <button

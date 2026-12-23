@@ -164,7 +164,8 @@ const MAX_STALE = 24 * 60 * 60_000;
 /** The warm route answers within this; Scheduler's attempt deadline is 30 min. */
 export const WARM_BUDGET_MS = 20 * 60_000;
 const DAYS_PER_MONTH = 365.25 / 12;
-/** 60% blended margin goal: cost may be at most 40% of revenue per MAU. */
+/** Unit-economics diagnostic, not Margin 50 (David Zhang 2026-12-19: Margin 50 is the trial-adjusted gross
+ * margin on profit basis 2026-12-18.1): a 60% blended margin, cost at most 40% of revenue per MAU. */
 export const MARGIN_GOAL = 0.6;
 export const PLAN_KEYS = [
   "unlimited",
@@ -906,7 +907,8 @@ function mrrTotal(day: Record<string, number> | undefined) {
   return day ? Object.values(day).reduce((s, v) => s + v, 0) : null;
 }
 /** FinOps book snapshotted on a day (by `snapshot_date`, as the MRR chart and
- * margin read it). A day without a snapshot is a gap, never a neighbour's book. */
+ * margin read it). A day without a snapshot is a gap, except a short failed-run
+ * gap the history bridged with the book before it (`carryBookGaps`). */
 function finopsMrr(f: FinopsHistory | undefined, day: Date) {
   return mrrTotal(f?.mrr[isoDay(day)]);
 }
@@ -927,6 +929,9 @@ export function revenueFrames(
     const row: Row = { source: "FinOps book" };
     for (const k of PLAN_KEYS) row[k] = round(plans[k] ?? 0, 0);
     row.total = round(mrrTotal(plans), 0);
+    // A carried day names the snapshot it repeats (tooltip "Carried from").
+    const from = legs.finops?.carriedFrom?.[day];
+    if (from) row.carriedFrom = Date.parse(ts(from));
     mrrPoints.set(day, row);
   }
   if (liveFallback) {
@@ -1901,8 +1906,9 @@ interface LegEntry {
 type Doc = LegDoc<LegEntry>;
 /** Bump a leg's version when its rows change shape, so a deploy refills it
  * that day instead of serving the old rows until the next UTC day.
- * growth 2: FG_DAYS_ROW_PREFIX rows for Power users. */
-const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2 };
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users.
+ * finops 2: carried book days and `carriedFrom` (carryBookGaps). */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;

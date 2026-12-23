@@ -1,8 +1,11 @@
 # Pre-registration: a push on each of the first 3 silent days after an owner stops wearing Omi (`skip-day-silence-push`)
 
-**Status: built, not enabled.** `SKIP_DAY_SILENCE_PUSH_MODE` is `dry_run` in prod (it keeps its
-wearer index and the Redis keys beside it, logs and sends nothing; its only other write is its own
-de-dup key) and the Omi flag store rule is absent (nobody enrolled). Asked for by Nik on 2026-12-13 for the wear goal (all-owners
+**Status: mode on, nobody enrolled.** `SKIP_DAY_SILENCE_PUSH_MODE` is `on` in prod since
+2026-12-21 (`dry_run` from 2026-12-13). Nobody is enrolled until the Omi flag store rule
+`skip-day-silence-push` is set; until then nothing is sent. Dry run read 2026-12-21: 598, 740 and
+967 due accounts on UTC days 2026-12-18, 19 and 20 (control 316, 396, 482; test 282, 344, 485), no
+failed account, no ceiling cut; 3 of 285 passes ran out of their 60 seconds in the first tick of a
+large 10:00 hour and the next tick read the accounts left. Asked for by Nik on 2026-12-13 for the wear goal (all-owners
 hours worn per week from about 4.6 to 10): only 1,228 of 3,338 wearers on 2026-12-07..09 wore the
 pendant on all three days, and after a day of 2 hours or more 22% do not wear it the next day.
 Today a silent owner gets one push, only on a paid plan, after 24 to 72 hours of silence, at most once
@@ -165,5 +168,11 @@ keeps every account), then set the mode to `on` and the rule active at the chose
 **Kill switch.** Set the rule inactive (`backend/scripts/omi_flags.py --project based-hardware
 --database omi-flags set skip-day-silence-push --inactive --reason "<why>" --yes`) or set
 `SKIP_DAY_SILENCE_PUSH_MODE` to `off` and redeploy the job. Nothing is sent from the next pass.
+
+**Copy without a deploy.** The rule's payload can replace the push's title, body, tap target and
+daily cap and add text in other languages (`backend/docs/runbooks/wear-sequences.md`). The send
+hour, the days and the split are the design above and stay in code. A payload that does not read
+is refused whole: the push keeps the text above and the job counts a `feature_flags` fallback.
+Changing the text mid-test changes the treatment; note the date in the readout.
 
 **Owner.** MUX / Nik. Created 2026-12-13. Review by 2027-02-13.

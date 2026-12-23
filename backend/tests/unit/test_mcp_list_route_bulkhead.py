@@ -180,7 +180,7 @@ def test_bulkhead_wait_is_bounded_by_the_budget_not_the_middleware(client_factor
         route='mcp_conversations',
     )
     with pytest.raises(rest.ListReadBudgetExhausted):
-        asyncio.run(rest._list_page_within_budget(lambda: ([], None), budget))
+        asyncio.run(rest._read_within_budget(lambda: ([], None), budget))
     assert budget.truncated is True
     assert budget.exhaustion_reason == 'deadline'
 

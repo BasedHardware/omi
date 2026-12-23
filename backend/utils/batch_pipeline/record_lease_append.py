@@ -8,6 +8,7 @@ import math
 from datetime import datetime
 
 from database._client import run_transactional
+from database.record_recovery_gate import target_allows_recovery
 from config.record_audio import record_identity
 from config.record_partial import MAX_SOURCES
 from config.record_gap_fill import MAX_FILL_SECONDS, PIECE_SECONDS, FINISH_SLACK_SECONDS
@@ -104,6 +105,8 @@ def wake_partial(store, uid, cid, now):
 
     @firestore.transactional
     def commit(tx):
+        if not target_allows_recovery(store.client, tx, uid, cid):
+            return
         refs = [
             store.client.collection(store.namespace + '_jobs').document(key)
             for key in (original, recovery_segment(uid, cid))

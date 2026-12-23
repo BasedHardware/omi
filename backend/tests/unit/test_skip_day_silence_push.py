@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import fnmatch
 import logging
 from datetime import datetime, timedelta, timezone
@@ -18,7 +19,19 @@ import utils.other.skip_day_silence_push as push
 from database.notifications import DatedConversation, NewestConversation, SeenConversation
 from database.skip_day_silence_push import PendantRow
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
-from utils.omi_flags import Resolved
+from utils.omi_flags import FlagRule, Resolved, Snapshot
+
+
+def _write_rule(
+    monkeypatch: pytest.MonkeyPatch, active: bool = True, variant: Optional[str] = None, **payload: Any
+) -> None:
+    """Write this push's Omi rule, its payload carrying the given fields."""
+    key = push.FLAG_KEY
+    rule = FlagRule(
+        key, active=active, rollout_percentage=100.0, variant=variant, payload=json.dumps(payload) if payload else None
+    )
+    monkeypatch.setattr(push.push_rule.omi_flags, 'snapshot', lambda: Snapshot(rules={key: rule}))
+
 
 LA = pytz.timezone('America/Los_Angeles')
 # 10:05 in Los Angeles (PST, UTC-8): the first tick of the send hour.
@@ -785,7 +798,7 @@ def test_a_pass_past_its_cutoff_takes_nothing(world: World, monkeypatch: pytest.
 
 def test_the_daily_cap_counts_both_arms_and_stops_the_pass(world: World, monkeypatch: pytest.MonkeyPatch):
     world.add(CONTROL_UID)
-    monkeypatch.setattr(push, 'MAX_DUE_PER_DAY', 1)
+    _write_rule(monkeypatch, daily_cap=1)
     outcomes = world.run()
     assert outcomes[push.SENT] + outcomes[push.CONTROL_DUE] == 1 and outcomes[push.DAILY_CAP] == 1
     assert len(world.exposures()) == 1
@@ -1133,3 +1146,73 @@ def test_a_failed_capture_read_sends_nothing(world: World, monkeypatch: pytest.M
     monkeypatch.setattr(push.notification_db, 'capture_since', broken)
     assert world.run()['error'] == 1
     assert world.sent == [] and world.events == []
+
+
+# ------------------------------------------------------------------ the rule's payload
+
+_BUILT_IN_FINGERPRINT = push.push_config.fingerprint_of(push.FLAG_KEY, push.BUILT_IN)
+
+
+def test_with_no_payload_the_pass_says_it_ran_on_the_built_in_values(world: World, caplog):
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert (
+        f'skip_day_silence_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} daily_cap=2000 languages=0'
+        in caplog.text
+    )
+
+
+def test_the_built_in_values_written_as_a_payload_send_the_same_push(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog
+):
+    _write_rule(monkeypatch, **push.push_config.silence_payload(push.BUILT_IN))
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    (intent,) = world.sent
+    assert (intent.title, intent.body) == (
+        'Omi heard nothing yesterday',
+        "Put it on today. Tap to check it's connected.",
+    )
+    assert dict(intent.data) == push.PUSH_DATA
+    assert f'skip_day_silence_push config source=payload fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+
+
+def test_the_payload_sets_what_the_push_says_and_where_it_opens(world: World, monkeypatch: pytest.MonkeyPatch):
+    _write_rule(
+        monkeypatch,
+        title='A quiet day',
+        body='Wear it today.',
+        route='/conversations',
+        text={'es': {'title': 'Un día en silencio', 'body': 'Póntelo hoy.'}},
+    )
+    world.run()
+    (intent,) = world.sent
+    assert (intent.title, intent.body) == ('A quiet day', 'Wear it today.')
+    assert dict(intent.data) == {'type': 'silent_device', 'navigate_to': '/conversations'}
+    # The experiment is as it was: the same account, the same arm, one exposure.
+    assert world.exposures() == [(TEST_UID, 'test')]
+
+
+def test_an_account_gets_the_push_in_its_language_when_the_payload_has_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    _write_rule(monkeypatch, text={'es': {'title': 'Un día en silencio', 'body': 'Póntelo hoy.'}})
+    world.users[TEST_UID]['language'] = 'es'
+    world.run()
+    (intent,) = world.sent
+    assert (intent.title, intent.body) == ('Un día en silencio', 'Póntelo hoy.')
+
+
+def test_a_payload_that_does_not_read_leaves_the_push_as_it_was(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
+    fallbacks: List[Dict[str, Any]] = []
+    monkeypatch.setattr(push.push_rule, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    # One field reads and one does not: none of it is used. The send hour is not the payload's to set.
+    _write_rule(monkeypatch, title='A quiet day', send_hour_local=9)
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert world.sent[0].title == 'Omi heard nothing yesterday'
+    assert 'skip_day_silence_push payload_refused field=payload' in caplog.text
+    assert f'skip_day_silence_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+    assert [(f['component'], f['from_mode'], f['to_mode'], f['outcome']) for f in fallbacks] == [
+        ('feature_flags', 'skip_day_silence_push_payload', 'skip_day_silence_push_built_in', 'degraded')
+    ]

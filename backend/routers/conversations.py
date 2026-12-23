@@ -10,12 +10,14 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import asyncio
 import contextvars
 import hashlib
+import json
 import os
 import time
 from concurrent.futures import Future, wait
 from contextlib import ExitStack, nullcontext
 from threading import Lock
 
+from cachetools import TTLCache
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
@@ -49,6 +51,7 @@ from database.firestore_read_metrics import FirestoreReadSite
 from utils.conversations import end_checkpoint
 from utils.conversations import speaker_budget
 from config import historical_tier
+from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
 from config import play_billing as play_billing_config
 from utils.conversations import historical_projection, home_step, transcribing_hold
@@ -146,7 +149,7 @@ from utils.executors import (
     submit_with_context,
 )
 from utils.memory.memory_service import MemoryService
-from utils.metrics import record_lazy_desktop_deferral
+from utils.metrics import OMI_CONVERSATION_LIST_PAGES_TOTAL, record_lazy_desktop_deferral
 from utils.memory.retraction_scope import retraction_can_be_skipped
 from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
 from utils import byok
@@ -188,15 +191,20 @@ from utils.product_metrics import extract_app_build, record_product_event
 from utils.product_telemetry import emit_product_event
 from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
 from utils.other.list_budget import (
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
+    LIST_READ_SERIALIZATION_HEADROOM_SECONDS,
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
+    REQUEST_STARTED_MONOTONIC_STATE_KEY,
     finish_list_budget,
     indexed_list_reads_enabled,
     list_read_budget_for_request,
+    resolve_list_read_max_documents,
     resolve_list_read_budget_seconds,
 )
+from utils.other.raise_site import raise_site_of, serialized_detail_bytes, tag_raise_site
 from utils.conversations.calendar_linking import (
     get_overlapping_calendar_event,
     write_conversation_link_to_calendar_event,
@@ -213,6 +221,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+CONVERSATION_SEARCH_503_EVENT = 'conversation_search_503'
+CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
+CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'
+
 from config.llm_spend import background_outline_flex_enabled, pinecone_enabled, v3_summary_first_open_gating_enabled
 from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
@@ -227,7 +239,7 @@ from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
-from utils.conversations.v3 import first_open as v3_first_open
+from utils.conversations.v3 import first_open as v3_first_open, unopened as v3_unopened
 from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
@@ -1200,8 +1212,9 @@ def reprocess_conversation(
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
-    if transcribing_hold.retry_pending(conversation):
-        pending = transcribing_hold.retry_wire(conversation)
+    awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
+    if awaiting_end_transcript or transcribing_hold.retry_pending(conversation):
+        pending = None if awaiting_end_transcript else transcribing_hold.retry_wire(conversation)
         if pending is None:
             raise HTTPException(
                 status_code=409,
@@ -1521,6 +1534,10 @@ def get_conversations(
     wall_budget = wall_budget and budget is not None
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
+    day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
+    day_cursor_enabled = day_cursor_opt_in and lever_enabled('conversation_day_list_cursor', uid)
+    if day_cursor_opt_in and not day_cursor_enabled:
+        cursor = None
     page: Dict[str, Any] = {}
     reveal = include_discarded or sources or folder_id or starred is not None or statuses != 'processing,completed'
     default_home = not (reveal or start_date or end_date)
@@ -1728,6 +1745,8 @@ def get_conversations(
         if requested_mode in {'auto', 'legacy', 'indexed'}:
             response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
         list_page_headers.apply(response, page_result)
+        if day_cursor_enabled:
+            response.headers['X-Omi-Day-Cursor'] = '1'
 
     preserve_unknown = accepts_compact and indexed_list_reads_enabled()
     for row in conversations:
@@ -1739,6 +1758,8 @@ def get_conversations(
     if budget.truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
     budget.observe('truncated' if budget.truncated else 'complete')
+    paging = 'cursor_requested' if cursor is not None else 'offset' if offset else 'first'
+    OMI_CONVERSATION_LIST_PAGES_TOTAL.labels(paging, str(include_discarded).lower()).inc()
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
     logger.info(
         'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
@@ -1795,6 +1816,43 @@ def get_hidden_noise_counts(
     return {'tz': tz, 'start_date': start_date, 'end_date': end_date, **counts}
 
 
+_count_cache = TTLCache(maxsize=1024, ttl=30)
+_count_inflight: dict[tuple, Future[int]] = {}
+_count_lock = Lock()
+
+
+def _read_conversations_count(read, uid: str, **filters) -> int:
+    if os.getenv('CONVERSATION_COUNT_COALESCE_ENABLED', 'on').strip().lower() in {'off', 'false', '0'}:
+        return read(uid, **filters)
+
+    # Key the exact database arguments, including derived visibility switches.
+    # Only the integer is shared. The response echoes each caller's source order.
+    key = (uid, frozenset((k, frozenset(v) if isinstance(v, list) else v) for k, v in filters.items()))
+    with _count_lock:
+        cached = _count_cache.get(key)
+        if cached is not None:
+            return cached
+        flight = _count_inflight.get(key)
+        leader = flight is None
+        if flight is None:
+            flight = _count_inflight[key] = Future()
+
+    if not leader:
+        return flight.result()
+    try:
+        count = read(uid, **filters)
+        with _count_lock:
+            _count_cache[key] = count
+        flight.set_result(count)
+        return count
+    except BaseException as exc:
+        flight.set_exception(exc)
+        raise
+    finally:
+        with _count_lock:
+            del _count_inflight[key]
+
+
 @router.get('/v1/conversations/count', tags=['conversations'], response_model=ConversationsCountResponse)
 def get_conversations_count(
     statuses: Optional[str] = Query(None, description="Comma-separated status filter (e.g. processing,completed)"),
@@ -1817,7 +1875,8 @@ def get_conversations_count(
     reject_oversized_filter(source_list, "sources")
     if len(source_list) > 1 and len(status_list) > 1:
         raise HTTPException(status_code=400, detail='multiple sources cannot be combined with multiple statuses')
-    count = conversations_db.get_conversations_count(
+    count = _read_conversations_count(
+        conversations_db.get_conversations_count,
         uid,
         include_discarded=include_discarded,
         statuses=status_list,
@@ -1908,6 +1967,13 @@ def get_conversation_by_id(
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
+    if conversation.get('v3_unopened') and not polling and v3_unopened.opened_by(request):
+        if background_tasks is not None:
+            background_tasks.add_task(v3_unopened.promote, uid, conversation)
+        else:
+            v3_unopened.promote(uid, conversation)
+        # The V3 detail widget starts its foreground stream on writing, even for completed cards.
+        conversation = {**conversation, 'tile_state': 'writing'}
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         enrichment_owed_log.note(explicit_open)
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
@@ -2291,13 +2357,6 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
-    except (
-        DestructiveGateTakeover,
-        DestructiveOperationInProgress,
-        LegalHoldActive,
-        LegalHoldAuthorityUnavailable,
-    ) as error:
-        raise account_gate_busy_http_exception() from error
 
 
 # Same-account deletes queue behind each other; stays under the released app's 30 s read timeout.
@@ -2860,11 +2919,6 @@ def _assign_manual_speaker(
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
         )
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
-        # The write fence stays exclusive; while a destructive operation owns the
-        # account gate the edit is retryable, not a server fault (#SCA-4074).
-        # Released clients map every 409 from this legacy route to stale speaker data.
-        raise account_gate_busy_http_exception(status_code=503) from error
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:
@@ -3306,6 +3360,7 @@ async def _search_exact_conversation_reference(
     end_timestamp: Optional[int],
     *,
     read_budget: ListReadBudget | None = None,
+    candidates_only: bool = False,
 ) -> Dict[str, Any]:
     read_options = {"read_budget": read_budget} if read_budget is not None else {}
     exact_page, exact_per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)
@@ -3317,7 +3372,7 @@ async def _search_exact_conversation_reference(
         include_discarded=bool(search_request.include_discarded),
         **read_options,
     )
-    if read_budget is None:
+    if not candidates_only:
         await run_blocking(db_executor, _heal_locked_conversations_if_eligible, uid, conversations)
         conversations = [conversation for conversation in conversations if not conversation.get('is_locked')]
     conversations = [
@@ -3328,7 +3383,7 @@ async def _search_exact_conversation_reference(
     ]
     if exact_page != 1:
         conversations = []
-    if read_budget is None:
+    if not candidates_only:
         conversations = [transcribing_hold.project(row) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
@@ -3346,6 +3401,7 @@ async def _browse_speaker_conversations(
     end_timestamp: Optional[int],
     request: Request | None,
     response: Response | None,
+    budget: ListReadBudget | None = None,
 ) -> Dict[str, Any]:
     # Browsing one speaker's conversations: Typesense cannot filter by speaker, so walk Firestore
     # (a post-filter over Typesense's first page only ever found the latest 20 conversations).
@@ -3353,9 +3409,10 @@ async def _browse_speaker_conversations(
     include_discarded = bool(search_request.include_discarded)
     start_dt = datetime.fromtimestamp(start_timestamp, tz=timezone.utc) if start_timestamp is not None else None
     end_dt = datetime.fromtimestamp(end_timestamp, tz=timezone.utc) if end_timestamp is not None else None
-    budget = await run_blocking(
-        db_executor, conversation_scan_db.conversation_scan_budget, request, route='speaker-browse'
-    )
+    if budget is None:
+        budget = await run_blocking(
+            db_executor, conversation_scan_db.conversation_scan_budget, request, route='speaker-browse'
+        )
     # Admit recoverable matches before the helper drops locked rows, but persist
     # only this response page, not skipped pages or the scan's lookahead.
     recovery = paid_lock_recovery.PaidLockRecovery(uid)
@@ -3392,7 +3449,55 @@ async def search_conversations_endpoint(
     request: Request = None,  # type: ignore[assignment]
     response: Response = None,  # type: ignore[assignment]
 ):
-    return await _search_conversation_page(search_request, uid, request, response)
+    request_state = getattr(request, 'state', None)
+    started = getattr(request_state, REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic())
+    speaker_browse = bool(search_request.speaker_id and not (search_request.query or '').strip())
+    max_documents = None
+    if speaker_browse:
+        max_documents = min(
+            conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS,
+            resolve_list_read_max_documents(owner_uid=uid),
+        )
+    budget = list_read_budget_for_request(
+        request,
+        route='conversation-search',
+        seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+        max_documents=max_documents,
+    )
+    timeout_seconds = budget.remaining_seconds
+    if speaker_browse:
+        timeout_seconds += LIST_READ_SERIALIZATION_HEADROOM_SECONDS
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
+    except (TimeoutError, ListReadBudgetExhausted) as exc:
+        error = tag_raise_site(
+            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
+        )
+        _log_conversation_search_503(error, started)
+        raise error from exc
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            _log_conversation_search_503(exc, started)
+        raise
+
+
+def _log_conversation_search_503(error: HTTPException, started: float) -> None:
+    fields = {
+        'event': CONVERSATION_SEARCH_503_EVENT,
+        'route': '/v1/conversations/search',
+        'http_status': 503,
+        'raise_site': raise_site_of(error),
+        'body_bytes': serialized_detail_bytes(error.detail),
+        'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+    }
+    logger.warning(
+        '%s %s',
+        CONVERSATION_SEARCH_503_EVENT,
+        json.dumps(fields, sort_keys=True),
+        extra=fields,
+    )
 
 
 async def search_task_conversation_candidates(
@@ -3409,10 +3514,14 @@ async def _search_conversation_page(
     response: Response | None,
     *,
     candidate_budget: ListReadBudget | None = None,
+    request_budget: ListReadBudget | None = None,
 ) -> Dict[str, Any]:
     candidates_only = candidate_budget is not None
+    read_budget = candidate_budget or request_budget
     if search_request.speaker_id and search_request.speaker_id != 'user':
-        person = await run_blocking(db_executor, users_db.get_person, uid, search_request.speaker_id)
+        person = await run_blocking(
+            db_executor, users_db.get_person, uid, search_request.speaker_id, budget=read_budget
+        )
         if person is None:
             raise HTTPException(status_code=404, detail="Speaker not found")
 
@@ -3429,12 +3538,13 @@ async def _search_conversation_page(
             uid,
             start_timestamp,
             end_timestamp,
-            read_budget=candidate_budget,
+            read_budget=read_budget,
+            candidates_only=candidates_only,
         )
 
     if not candidates_only and search_request.speaker_id and not (search_request.query or '').strip():
         return await _browse_speaker_conversations(
-            search_request, uid, start_timestamp, end_timestamp, request, response
+            search_request, uid, start_timestamp, end_timestamp, request, response, budget=read_budget
         )
 
     effective_page, effective_per_page = clamp_conversation_search_pagination(
@@ -3454,6 +3564,7 @@ async def _search_conversation_page(
             end_date=end_timestamp,
             speaker_id=search_request.speaker_id,
             include_locked=True,
+            read_budget=read_budget,
         )
         return search_results
 
@@ -3463,6 +3574,7 @@ async def _search_conversation_page(
     # Page 2 starts at the next Typesense page, so the per_page cut below keeps every hit of this one.
     merge_chunks = effective_page == 1 and bool((search_request.query or '').strip())
     merge_cap = min(effective_per_page * 2, 250) if merge_chunks else effective_per_page
+    typesense_unavailable = False
     try:
         async with asyncio.TaskGroup() as tg:
             tasks = [tg.create_task(run_blocking(db_executor, _typesense_page))]
@@ -3477,11 +3589,17 @@ async def _search_conversation_page(
                             ends_at=end_timestamp,
                             search_transcript_chunks=vector_db.search_transcript_chunks,
                             embed_query=vector_db.embeddings.aembed_query,
+                            budget=read_budget,
                         )
                     )
                 )
     except* ConversationSearchUnavailableError:
-        raise HTTPException(status_code=503, detail="Search temporarily unavailable")
+        typesense_unavailable = True
+    if typesense_unavailable:
+        raise tag_raise_site(
+            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            CONVERSATION_SEARCH_503_RAISE_SITE,
+        )
     search_results = tasks[0].result()
     transcript_ids: List[str] = tasks[1].result() if len(tasks) > 1 else []
     typesense_ids = [item.get('id') for item in search_results.get('items', []) if item.get('id')]
@@ -3493,7 +3611,7 @@ async def _search_conversation_page(
         page=effective_page,
         per_page=merge_cap,
     )
-    read_options = {"read_budget": candidate_budget} if candidate_budget is not None else {}
+    read_options = {"read_budget": read_budget} if read_budget is not None else {}
     conversations = await run_blocking(
         db_executor,
         lambda: conversations_db.get_conversations_by_id_without_photos(
@@ -3758,11 +3876,16 @@ async def conversation_summary_stream(
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    gated = conversation.get('v3_unopened') is True
+    if gated and detail_intent is None and v3_unopened.opened_by(request):
+        detail_intent = '1'
+    if gated and request is not None and getattr(request, 'query_params', {}).get('status_poll') == '1':
+        detail_intent = '0'
     if detail_intent == '1':
         v3_first_open.note(uid, conversation)
     first_open_gating = v3_summary_first_open_gating_enabled()
-    promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
-    allow_generation = not first_open_gating or detail_intent != '0'
+    promote_llm = detail_intent == '1' and (gated or first_open_gating or background_outline_flex_enabled())
+    allow_generation = detail_intent == '1' if gated else not first_open_gating or detail_intent != '0'
     if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
         retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
         reconcile_pending = True
@@ -3789,6 +3912,12 @@ async def conversation_summary_stream(
             # on the fallback could clear the failure marker before the builder publishes.
             allow_generation = False
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
+    if gated and promote_llm:
+        # Claim the foreground writer first. The queued task reuses its notes and handles memories.
+        if not await run_blocking(db_executor, v3_unopened.promote, uid, conversation):
+            if token:
+                await run_blocking(db_executor, v3_summary.leases.release, uid, 'summary-' + conversation['id'], token)
+            raise HTTPException(409, 'summary_promotion_failed')
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),
         media_type='text/event-stream',

@@ -61,6 +61,8 @@ GEMINI_URL = (
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}"
 )
 OPENAI_URL = "wss://api.openai.com/v1/realtime?model={model}"
+# Same idle bound as the pusher socket: no client frame for this long ends the session.
+WS_RECEIVE_TIMEOUT = 300.0  # seconds
 MANAGED_REALTIME_MODELS = {
     "openai": frozenset({DEFAULT_REALTIME_MODELS["openai"]}),
     "gemini": frozenset({DEFAULT_REALTIME_MODELS["gemini"], "gemini-2.5-flash-native-audio-preview-12-2025"}),
@@ -443,7 +445,13 @@ async def _relay_session(
                     # Gemini selects its model in the mandatory first setup frame, not the URL.
                     needs_setup = provider == "gemini" and payer == "omi"
                     while True:
-                        msg = await websocket.receive()
+                        try:
+                            msg = await asyncio.wait_for(websocket.receive(), timeout=WS_RECEIVE_TIMEOUT)
+                        except asyncio.TimeoutError:
+                            # A silent client must not pin the relay slot and the
+                            # upstream provider socket forever; it reconnects.
+                            logger.info(f"omni relay client idle timeout uid={uid}")
+                            return
                         if msg.get("type") == "websocket.disconnect":
                             return
                         frame = msg.get("text")

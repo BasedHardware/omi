@@ -82,6 +82,8 @@ def buckets(monkeypatch):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
     for key in (LIST_SWITCH, DERIVED_SWITCH, METADATA_SWITCH):
         monkeypatch.delenv(key, raising=False)
+    # These tests cover derived discovery, which is now the rollback mode (SCA-6215).
+    monkeypatch.setenv('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED', 'false')
     return private, derived
 
 
@@ -320,6 +322,7 @@ def test_discovery_fields_across_sdk_pages_buckets_and_rollback(monkeypatch):
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', PRIVATE)
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
+    monkeypatch.setenv('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED', 'false')
     monkeypatch.delenv('PRIVATE_SYNC_LIST_FIELDS_ENABLED', raising=False)
     calls = []
     mask = 'nextPageToken,prefixes,items(name,bucket,generation,metageneration,size,metadata,timeCreated,md5Hash,crc32c,storageClass)'

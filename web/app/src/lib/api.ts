@@ -1,3 +1,5 @@
+import type { AudioUrlsResponse } from './omiApi.generated';
+import { playbackFiles, type PlaybackFile } from './conversationPlayback';
 import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
@@ -8,6 +10,7 @@ import {
 } from './planStorefront';
 import {
   invalidateCache,
+  setCache,
   invalidationPatterns,
   fetchWithCache,
   cacheKeys,
@@ -28,7 +31,6 @@ import type {
   MessageChunk,
   MessageChunkType,
   MessageFile,
-  AudioFileUrlInfo,
 } from '@/types/conversation';
 // Generated REST response envelopes (backend OpenAPI authority).
 import type {
@@ -271,7 +273,21 @@ export async function getConversations(
  * Get a single conversation by ID
  * Uses centralized cache with request deduplication
  */
-export async function getConversation(id: string): Promise<Conversation> {
+export async function getConversation(
+  id: string,
+  mode: 'read' | 'open' | 'poll' = 'read',
+): Promise<Conversation> {
+  // Neither an auto-selected outline in cache nor an in-flight prefetch can satisfy a click.
+  if (mode !== 'read') {
+    const row = await fetchWithAuth<Conversation>(
+      `/v1/conversations/${encodeURIComponent(id)}${
+        mode === 'poll' ? '?status_poll=1' : ''
+      }`,
+      mode === 'open' ? { headers: { 'X-Omi-Recording-Detail': '1' } } : {},
+    );
+    setCache(cacheKeys.conversation(id), row, CACHE_TTL.SHORT);
+    return row;
+  }
   return fetchWithCache<Conversation>(
     cacheKeys.conversation(id),
     () => fetchWithAuth<Conversation>(`/v1/conversations/${id}`),
@@ -2073,13 +2089,17 @@ export async function getStorefront(params: {
  */
 export async function createCheckoutSession(
   priceId: string,
+  promotionCode?: string,
 ): Promise<CheckoutSessionResponse | null> {
   try {
     const response = await fetchWithAuth<CheckoutSessionResponse>(
       '/v1/payments/checkout-session',
       {
         method: 'POST',
-        body: JSON.stringify({ price_id: priceId }),
+        body: JSON.stringify({
+          price_id: priceId,
+          promotion_code: promotionCode?.trim() || undefined,
+        }),
       },
     );
     return response;
@@ -2790,13 +2810,13 @@ export function getAudioStreamUrl(
 export async function getConversationAudioUrls(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<AudioFileUrlInfo[]> {
+): Promise<PlaybackFile[]> {
   try {
-    const response = await fetchWithAuth<{ audio_files: AudioFileUrlInfo[] }>(
+    const response = await fetchWithAuth<AudioUrlsResponse>(
       `/v1/sync/audio/${conversationId}/urls`,
       { signal },
     );
-    return response.audio_files || [];
+    return playbackFiles(response);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       return []; // Silently return empty for aborted requests
@@ -2814,14 +2834,14 @@ export async function getConversationAudioUrls(
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: AudioFileUrlInfo[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null }> {
   try {
-    const response = await fetchWithAuth<{
-      audio_files: AudioFileUrlInfo[];
-      poll_after_ms?: number | null;
-    }>(`/v1/sync/audio/${conversationId}/urls`, { signal });
+    const response = await fetchWithAuth<AudioUrlsResponse>(
+      `/v1/sync/audio/${conversationId}/urls`,
+      { signal },
+    );
     return {
-      files: response.audio_files || [],
+      files: playbackFiles(response),
       pollAfterMs: response.poll_after_ms ?? null,
     };
   } catch (error) {

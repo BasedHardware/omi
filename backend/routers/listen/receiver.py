@@ -2651,6 +2651,11 @@ class ListenReceiver(ReplayFilterMixin):
         await self.raw_archive.finish_recording(conversation_id)
         return boundary.ready(conversation_id)
 
+    def _archive_empty_frame_time(self, arrival: float) -> float:
+        """Archive clock for a zero-sample frame: the capture timeline when this session has one."""
+        timeline = self.capture_timeline
+        return arrival if timeline is None else timeline.empty_frame_wall(arrival)
+
     async def receive_data(self) -> None:
         request = self.host.request
         buffer = bytearray()
@@ -2799,7 +2804,9 @@ class ListenReceiver(ReplayFilterMixin):
                                             if frame is not None
                                             else self.host.state.current_conversation_id
                                         ),
-                                        edge_frame.receipt if edge_frame is not None else time.time(),
+                                        self._archive_empty_frame_time(
+                                            edge_frame.receipt if edge_frame is not None else time.time()
+                                        ),
                                         0,
                                     )
                                 continue
@@ -2848,7 +2855,7 @@ class ListenReceiver(ReplayFilterMixin):
                                         if frame is not None
                                         else self.host.state.current_conversation_id
                                     ),
-                                    now,
+                                    self._archive_empty_frame_time(now),
                                     0,
                                 )
                                 self._record_decode_failure(request.codec, error, len(data))
@@ -2863,7 +2870,7 @@ class ListenReceiver(ReplayFilterMixin):
                                         if frame is not None
                                         else self.host.state.current_conversation_id
                                     ),
-                                    now,
+                                    self._archive_empty_frame_time(now),
                                     0,
                                 )
                                 continue

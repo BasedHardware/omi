@@ -55,7 +55,9 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 			now := time.Now().Add(time.Hour)
 			check := func(result summaryResult, terminal bool) {
 				t.Helper()
-				err := q.Tenant(ctx, uid, func(sc *queue.Scope) error { return s.Summarize(ctx, sc.Admitting(), "sid", now, result) })
+				err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+					return s.Summarize(ctx, sc.Admitting(), SummaryTarget{UID: uid, ID: "sid", Revision: 1}, now, result)
+				})
 				if !errors.Is(err, result.err) {
 					t.Fatalf("summarize: %v", err)
 				}
@@ -92,7 +94,7 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().Add(time.Hour)
-	targets := func(at time.Time) []PublicationTarget {
+	targets := func(at time.Time) []SummaryTarget {
 		t.Helper()
 		rows, err := s.SummaryTargets(ctx, at, 32)
 		if err != nil {
@@ -111,7 +113,7 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 			dispatchErr = context.Canceled
 		}
 		if err := q.Tenant(work, "owner", func(sc *queue.Scope) error {
-			return s.Summarize(work, sc.Admitting(), id, now, out)
+			return s.Summarize(work, sc.Admitting(), SummaryTarget{UID: "owner", ID: id, Revision: 1}, now, out)
 		}); !errors.Is(err, dispatchErr) {
 			t.Fatal(err)
 		}

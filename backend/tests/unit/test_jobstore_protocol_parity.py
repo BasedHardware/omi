@@ -131,6 +131,7 @@ def test_every_serving_read_is_in_the_executable_parity_census():
         'run',
         'acquire_pull_claim',
         'quarantine_fenced',
+        'retire_deleted_head',
         'cancel_fenced_recovery',
         'defer_privacy_blocked_record',
         'defer_privacy_blocked_overflow',

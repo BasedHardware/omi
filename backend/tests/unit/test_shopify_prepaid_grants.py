@@ -94,6 +94,18 @@ class GrantStore(StrictFirestore):
         return {path[-1]: data for path, data in self.rows.items() if path[0] == grants_db.COLLECTION}
 
 
+_REAL_AUTO_CHECK_SLOT = grants_db.claim_auto_check_slot
+
+
+def test_auto_check_throttle_fails_closed_when_redis_errors(monkeypatch):
+    class Down:
+        def set(self, *args, **kwargs):
+            raise ConnectionError('redis down')
+
+    monkeypatch.setattr(grants_db.redis_db, 'request_deadline_redis_client', lambda: Down())
+    assert _REAL_AUTO_CHECK_SLOT(UID) is False
+
+
 @pytest.fixture
 def env(monkeypatch):
     store = GrantStore({('users', UID): {'subscription': {'plan': 'basic', 'status': 'active'}}})
@@ -113,7 +125,8 @@ def env(monkeypatch):
         return SimpleNamespace(status_code=resend.status_code, text='{}')
 
     monkeypatch.setattr(grants.httpx, 'post', post)
-    monkeypatch.setenv('RESEND_API_KEY', 're_test')
+    monkeypatch.setenv(grant_config.RESEND_KEY_ENV, 're_test')
+    monkeypatch.delenv('RESEND_API_KEY', raising=False)
     monkeypatch.setenv(grant_config.SECRET_ENV, SECRET)
     monkeypatch.setenv(grant_config.ENV, 'pilot')
     users = {UID: {'email': EMAIL.strip(), 'email_verified': True}}
@@ -283,6 +296,44 @@ def test_email_failure_keeps_grant_and_marks_it(monkeypatch, env):
     assert grants.claim_with_token(UID, fresh_token)['status'] == 'claimed'
 
 
+def test_overlapping_deliveries_never_mark_a_dead_token_sent(monkeypatch, env):
+    payload = order(item('omi-q4-free-month', 1))
+    real_send = grants.send_claim_email
+    sends = []
+
+    def send(grant_id, to_email, raw_token):
+        sends.append(raw_token)
+        if len(sends) == 1:
+            # Delivery 1's send is in flight; delivery 2 rotates to token B and its send fails.
+            env.resend.status_code = 500
+            with pytest.raises(grants.WebhookError):
+                paid(payload)
+            env.resend.status_code = 200
+        return real_send(grant_id, to_email, raw_token)
+
+    monkeypatch.setattr(grants, 'send_claim_email', send)
+    with pytest.raises(grants.WebhookError) as error:
+        paid(payload)
+    assert error.value.status_code == 502  # delivery 1's email carried a token B already replaced
+    token_a, token_b = sends
+    [(grant_id, grant)] = env.store.grants().items()
+    assert grant['claim_token_hash'] == grant_config.token_hash(token_b)
+    assert grant['email_status'] == 'failed'
+    with pytest.raises(grants.ClaimError):
+        grants.claim_with_token(UID, token_a)
+
+    # The next redelivery rotates again and mails a token the grant stores.
+    assert paid(payload) == {'status': 'recorded', 'grants': 0}
+    token_c = sends[-1]
+    grant = env.store.grants()[grant_id]
+    assert grant['email_status'] == 'sent'
+    assert grant['claim_token_hash'] == grant_config.token_hash(token_c)
+    for stale in (token_a, token_b):
+        with pytest.raises(grants.ClaimError):
+            grants.claim_with_token(UID, stale)
+    assert grants.claim_with_token(UID, token_c)['status'] == 'claimed'
+
+
 def test_redelivery_never_rotates_a_claimed_grant(monkeypatch, env):
     env.resend.status_code = 500
     payload = order(item('omi-q4-free-month', 1))
@@ -318,9 +369,10 @@ def test_claim_token_has_60_random_bits():
 
 def test_token_claim_success_and_same_user_retry(env):
     token, grant_id = _one_grant(env)
+    claimed_at = datetime.now(timezone.utc)
     result = grants.claim_with_token(UID, token)
     assert result['status'] == 'claimed' and result['plan'] == 'Omi Pro' and result['months'] == 1
-    assert abs(result['ends_at'] - (NOW + timedelta(days=30)).timestamp()) < 120
+    assert abs(result['ends_at'] - (claimed_at + timedelta(days=30)).timestamp()) < 120
     grant = env.store.grants()[grant_id]
     assert grant['status'] == 'claimed' and grant['claimed_by_uid'] == UID and grant['claim_method'] == 'token'
     promo = env.store.rows[('users', UID)]['subscription_promo']

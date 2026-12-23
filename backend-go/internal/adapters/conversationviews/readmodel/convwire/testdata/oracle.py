@@ -20,6 +20,7 @@ here so the oracle runs the models production runs.
 
 import base64
 import builtins
+import copy
 import datetime as dt
 import enum
 import json
@@ -42,6 +43,7 @@ builtins.__import__ = _block_sdk
 import annotated_types  # noqa: E402
 import pydantic  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
@@ -49,7 +51,7 @@ from pydantic.fields import FieldInfo  # noqa: E402
 from pydantic_core import PydanticUndefined, to_json  # noqa: E402
 
 from models import structured as structured_module  # noqa: E402
-from models.conversation import Conversation  # noqa: E402
+from models.conversation import Conversation, ConversationListRow  # noqa: E402
 from models.conversation_emoji import CATEGORY_EMOJI, DEFAULT_EMOJI, NEUTRAL_EMOJI  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -306,6 +308,20 @@ def _list():
     return CURRENT['rows']
 
 
+@app.get('/compact-list')
+def _compact_list():
+    # get_conversations with preserve_unknown (X-Omi-Home-List-Transcript: 1 and
+    # OMI_INDEXED_LIST_READS_ENABLED on), routers/conversations.py: its marking loop, then its
+    # JSONResponse of ConversationListRow dumps. Keep in step with that loop.
+    rows = copy.deepcopy(CURRENT['rows'])
+    for row in rows:
+        if row.get('is_locked'):
+            row.pop('home_list_transcript_evidence', None)
+        elif 'transcript_segments' not in row:
+            row['omit_unloaded_transcript'] = True
+    return JSONResponse([ConversationListRow(**row).model_dump(mode='json') for row in rows])
+
+
 client = TestClient(app)
 
 
@@ -343,7 +359,7 @@ def main():
         encoded = [encode(row) for row in rows]
         result = serve(kind, rows)
         entry = {'name': name, 'kind': kind, 'rows': encoded, **result}
-        if 'wire' in result:
+        if 'wire' in result and kind != 'compact-list':
             entry['model_dump_agrees'] = model_dump_agrees(kind, rows, result['wire'])
         if name in refused():
             entry['go_refuses'] = refused()[name]

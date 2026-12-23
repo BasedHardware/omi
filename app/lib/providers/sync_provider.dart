@@ -450,17 +450,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // Computed properties for backward compatibility
   List<Wal> get missingWals => derivedWals.missing;
 
-  int _missingRevision = -1;
-  int _missingSeconds = 0;
-
   /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
   int get missingWalsInSeconds {
-    final views = derivedWals;
-    if (_missingRevision != views.missingRevision) {
-      _missingSeconds = views.missingMembers.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
-      _missingRevision = views.missingRevision;
-    }
-    return _missingSeconds;
+    return derivedWals.missingNonConversationSeconds;
   }
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
@@ -575,7 +567,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _allWals = [];
     _derived?.dispose();
     _derived = null;
-    _missingRevision = -1;
     _isLoadingWals = false;
     _syncState = const SyncState();
     _trackedServerJobWalIds.clear();
@@ -881,14 +872,33 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// SCA-6567: the in-memory slice the capture-stall detector judges, built from the inventory this
   /// refresh already loaded. No BLE read, no request: device state is what the drains last listed.
-  CaptureStallSnapshot _captureStallSnapshot(List<Wal> uploadEligible, int pendingSeconds) =>
-      _stallSnapshotBuilder.build(
-        phoneItems: uploadEligible,
-        phonePendingSeconds: pendingSeconds,
-        hasNetwork: ConnectivityService().isConnected,
-        connectedDeviceId: _deviceSyncs?.attachedDeviceId,
-        missingItems: derivedWals.missingMembers,
-      );
+  /// Rows of the missing set visited by refreshes: changed rows only, unless a full rescan is due.
+  @visibleForTesting
+  int refreshRowsVisitedForTesting = 0;
+
+  /// Upload-stall candidates in [missingMembers] order: the full rescan, needed only when
+  /// [WalDerivedViews.takeMissingChanges] gives no change set.
+  List<Wal> _uploadEligible(WalDerivedViews views) {
+    refreshRowsVisitedForTesting += views.missingCount;
+    return [
+      for (final wal in views.missingMembers)
+        if (_isUploadStallCandidate(wal)) wal
+    ];
+  }
+
+  /// SCA-6567: the in-memory slice the capture-stall detector judges, built from the inventory this
+  /// refresh already loaded. No BLE read, no request: device state is what the drains last listed.
+  CaptureStallSnapshot _captureStallSnapshot(WalDerivedViews views, Set<Wal>? changes, List<Wal>? eligible) {
+    bool isEligible(Wal w) => views.isMissing(w) && _isUploadStallCandidate(w);
+    final delta = eligible == null && _stallSnapshotBuilder.applyPhoneDelta(changes!, isEligible);
+    return _stallSnapshotBuilder.build(
+      phoneItems: delta ? null : eligible ?? _uploadEligible(views),
+      phonePendingSeconds: _backlog.seconds,
+      hasNetwork: ConnectivityService().isConnected,
+      connectedDeviceId: _deviceSyncs?.attachedDeviceId,
+      missingItems: views.missingOnDeviceMembers,
+    );
+  }
 
   Future<void> _refreshWals(int generation) async {
     if (!_isCurrent(generation)) return;
@@ -919,23 +929,23 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       _walViewsDeferred = false;
       final views = derivedWals;
       Logger.debug('SyncProvider: Loaded ${_allWals.length} WALs (${views.missingCount} missing)');
-      // Count recordings, but sum the kept seconds of every eligible fragment.
-      final uploadEligible = <Wal>[];
-      int? oldest;
-      var pendingSeconds = 0;
-      for (final wal in views.missingMembers) {
-        if (!_isUploadStallCandidate(wal)) continue;
-        uploadEligible.add(wal);
-        if (oldest == null || wal.timerStart < oldest) oldest = wal.timerStart;
-        if (wal.seconds > 0) pendingSeconds += wal.seconds;
+      // Count recordings, but sum the kept seconds of every eligible fragment. A 1 s upload tick
+      // changes a row or two of a backlog that can hold thousands: update only those.
+      final changes = views.takeMissingChanges();
+      final eligible = changes == null ? _uploadEligible(views) : null;
+      if (eligible != null) {
+        _backlog.update(eligible);
+      } else {
+        refreshRowsVisitedForTesting += changes!.length;
+        _backlog.applyDelta(changes, (w) => views.isMissing(w) && _isUploadStallCandidate(w));
       }
-      final oldestPendingAt = oldest == null ? null : DateTime.fromMillisecondsSinceEpoch(oldest * 1000);
+      final oldest = _backlog.oldest;
       _captureWedgeMonitor.observeWalBacklog(
-        pendingCount: _backlog.update(uploadEligible),
-        oldestPendingAt: oldestPendingAt,
-        pendingSeconds: pendingSeconds,
+        pendingCount: _backlog.count,
+        oldestPendingAt: oldest == null ? null : DateTime.fromMillisecondsSinceEpoch(oldest * 1000),
+        pendingSeconds: _backlog.seconds,
       );
-      unawaited(_captureWedgeMonitor.observeCaptureStall(_captureStallSnapshot(uploadEligible, pendingSeconds)));
+      unawaited(_captureWedgeMonitor.observeCaptureStall(_captureStallSnapshot(views, changes, eligible)));
       try {
         final risk = _walService.getSyncs().phone.retentionRisk as WalRetentionRisk?;
         if (risk != null) {
@@ -1942,20 +1952,43 @@ class _BacklogBlocks {
     final time = a.start.compareTo(b.start);
     return time != 0 ? time : a.sequence.compareTo(b.sequence);
   });
-  int _sequence = 0, _revision = 0, _count = 0;
+  // Start time -> fragments starting then, for the oldest pending start.
+  final _starts = SplayTreeMap<int, int>();
+  int _sequence = 0, _revision = 0, _count = 0, _seconds = 0;
   int changes = 0;
+  int get count => _count;
 
-  int update(List<Wal> rows) {
+  /// Sum of the fragments' positive seconds.
+  int get seconds => _seconds;
+  int? get oldest => _starts.isEmpty ? null : _starts.firstKey();
+
+  _Fragment _upsert(Wal wal) {
+    var row = _rows[wal];
+    if (row == null || row.start != wal.timerStart || row.seconds != wal.seconds || row.device != wal.device) {
+      if (row != null) _change(row, false);
+      row = _rows[wal] = _Fragment(wal, _sequence++);
+      _change(row, true);
+    }
+    return row;
+  }
+
+  /// [update] over the current rows, given only those that may have changed since.
+  void applyDelta(Iterable<Wal> changed, bool Function(Wal) included) {
+    changes = 0;
+    for (final wal in changed) {
+      if (included(wal)) {
+        _upsert(wal);
+      } else if (_rows.remove(wal) case final row?) {
+        _change(row, false);
+      }
+    }
+  }
+
+  void update(List<Wal> rows) {
     changes = 0;
     _revision++;
     for (final wal in rows) {
-      var row = _rows[wal];
-      if (row == null || row.start != wal.timerStart || row.seconds != wal.seconds || row.device != wal.device) {
-        if (row != null) _change(row, false);
-        row = _rows[wal] = _Fragment(wal, _sequence++);
-        _change(row, true);
-      }
-      row.seen = _revision;
+      _upsert(wal).seen = _revision;
     }
     if (_rows.length != rows.length) {
       _rows.removeWhere((_, row) {
@@ -1964,7 +1997,6 @@ class _BacklogBlocks {
         return true;
       });
     }
-    return _count;
   }
 
   static int _boundary(_Fragment? older, _Fragment? newer) {
@@ -1981,13 +2013,16 @@ class _BacklogBlocks {
     final older = _ordered.lastKeyBefore(row);
     final newer = _ordered.firstKeyAfter(row);
     final delta = _boundary(older, row) + _boundary(row, newer) - _boundary(older, newer);
+    final sign = insert ? 1 : -1;
     if (insert) {
       _ordered[row] = true;
-      _count += delta;
     } else {
       _ordered.remove(row);
-      _count -= delta;
     }
+    _count += sign * delta;
+    if (row.seconds > 0) _seconds += sign * row.seconds;
+    final starts = _starts.update(row.start, (n) => n + sign, ifAbsent: () => sign);
+    if (starts == 0) _starts.remove(row.start);
   }
 }
 

@@ -47,6 +47,8 @@ type adapterConfig struct {
 	firestore               docstore.Config
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
+	regionalBucket   string
+	regionalPercent  float64
 	encryptionSecret string
 	// record is the C2 producer-token configuration, read only when PUSHD_CUSTODY=live.
 	record recordSettings
@@ -284,7 +286,7 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err := crypt.Check(a.encryptionSecret); err != nil {
 		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
 	}
-	if err := checkCustodyGates(lookup); err != nil {
+	if err := a.checkCustodyGates(lookup); err != nil {
 		return err
 	}
 	record, err := readRecordSettings(lookup)

@@ -15,7 +15,7 @@ from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from database import record_projection_rebuild
 from utils.other.live_privacy_socket import SocketLease
-from utils.other.audio_frame_table import FRAME_SCHEMA
+from utils.other.audio_frame_table import FRAME_SCHEMA, monotonic_frame_start
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
 from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import AudioCustodyEvent
@@ -158,6 +158,8 @@ class LiveAudioArchive:
             pack = CapturePack(request.codec, request.sample_rate, 1)
             self.packs[channel] = pack
         previous_end = pack.end
+        if self.durable:
+            timestamp = monotonic_frame_start(timestamp, previous_end)
         offset = len(pack.data)
         pack.append(raw, conversation_id, timestamp, samples, decoded)
         if self.durable:

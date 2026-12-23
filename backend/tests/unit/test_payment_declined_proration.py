@@ -25,6 +25,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from models.users import PlanType as PlanTypeForDefinitions
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("subscription_locks")
 
 PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / "routers" / "payment.py"
 _MISSING = object()
@@ -59,6 +62,7 @@ def _install_stub_modules() -> None:
         "database.fsr_read_cache",
         "database.redis_db",
         "database.locked_content",
+        "database.stripe_checkout",
         "database.users",
         "database.conversations",
         "database.memories",
@@ -96,6 +100,8 @@ def _install_stub_modules() -> None:
     db_mod.conversations = _shared_mock()
     db_mod.memories = _shared_mock()
     db_mod.action_items = _shared_mock()
+    db_mod.promotion_redemptions = _shared_mock()
+    db_mod.promotion_redemptions.get.return_value = None
 
     redis_mod = sys.modules["database.redis_db"]
     redis_mod.bounded_redis = nullcontext
@@ -173,6 +179,9 @@ def _install_stub_modules() -> None:
     overage_mod.build_explainer_text = _shared_mock()
     overage_mod.get_user_overage = _shared_mock()
     overage_mod.is_overage_plan = _shared_mock()
+
+    # The onboarding paywall test compares app versions through database.announcements.
+    sys.modules["database._client"].db = _shared_mock()
 
     # The paid-plan Go release (F6): its real import chain reaches the stubbed
     # database._client and utils.executors.

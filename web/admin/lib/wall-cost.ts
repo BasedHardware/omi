@@ -625,8 +625,10 @@ export function allInCost(
  * Out of scope by the same ruling: marketing, hardware, SaaS tooling, non-GCP
  * infra, the Anthropic API leg and Deepgram. The all-in stack keeps counting
  * and labelling all of those; the margin never silently re-adds them. */
-/** The board's one goal setting, shared with grafana/build_wall_dashboard.py
- * (threshold, dashed line, descriptions); change it there, rebuild the board. */
+/** The board's 50% margin threshold, shared with grafana/build_wall_dashboard.py
+ * (threshold, dashed line, descriptions); change it there, rebuild the board.
+ * Margin 50 itself is the trial-adjusted gross margin on profit basis 2026-12-18.1
+ * (David Zhang 2026-12-19); here it only drives the legacy rollback's variable-margin tile. */
 export const VARIABLE_MARGIN_TARGET = goals.variableMarginTargetPct / 100;
 /** The contract's exact month factor (David 2026-10-23): the run rate scales
  * by 30.44/7, not the calendar 365.25/12 the all-in daily constants use. */

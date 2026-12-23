@@ -1,3 +1,0 @@
-{
-  "change": "Recording now recovers when the microphone disappears or system audio stops after a sleep or audio route change, instead of silently capturing nothing for the rest of the meeting"
-}

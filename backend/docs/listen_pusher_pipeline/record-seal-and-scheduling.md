@@ -177,6 +177,9 @@ unit, finish and tail checks remain required; tail tolerance stays 0.1 seconds.
 `RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` restores byte-equality refusal. A short
 singleton last-object precheck defers to the full walk for multi-object rows,
 because a contained final object need not reach the union end.
+[Fixed slices](changes/2026-12-18-record-read-cost.md) can prove a short
+tail before download. Possible successes still require
+[verified reads](changes/2026-12-15-listed-gcs-reads.md).
 Chunk starts are quantized once to the first capture's 16 kHz sample grid;
 overlap trimming and manifest placement use that same boundary, including
 half-frame ties.
@@ -288,21 +291,18 @@ roll back CPU admission. Environment-only revisions can retain the same image.
 trimming whitespace and lowercasing disables it; unset and other values keep
 it enabled. The capacity control lives in `config/record_drain.py`.
 
-A full record-drain page continues immediately only when a selected row left
-`record_pending` for a non-dead state and the pass was not privacy-blocked.
-Pages containing only deferred, failed, barrier-blocked, or dead-lettered rows
-keep the serving loop's idle wait (currently 20 seconds). Partial pages always
-idle. A partial-record coordinator that admits child units but remains
-`record_pending` also keeps the idle wait; child admission alone is not counted
-as parent-row progress. An unchanged inventory poll therefore cannot trigger
-an immediate rescan.
+A full page continues immediately only if a row left `record_pending` for
+a non-dead state and privacy blocked no rows. Otherwise wait 20 seconds,
+as for partial pages. Admitting a child while its parent stays pending
+does not count as progress. `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off` restores
+the old full-page behavior. Privacy blocking, partial-page waits and
+`RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (default 900) remain independent.
+See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
 
-Set `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off` to restore the previous full-page
-continuation behavior. This does not disable privacy blocking or make partial
-pages continue immediately. `RECORD_DRAIN_PRIVACY_DEFER_SECONDS` remains a
-separate control, with its existing default of 900 seconds.
-
-[Change and verification](changes/2026-11-14-record-drain-pacing.md).
+[Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
+60s, 5m at 10m, daily past 1h. `RECORD_DRAIN_INVENTORY_BACKOFF=off` restores
+60s; rows already deferred stay 24h unless `available_at` resets. Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)
+with [retained reads](changes/2026-12-16-retained-gcs-fragments.md).
 
 ### Held staging input expiry
 
@@ -554,6 +554,10 @@ Before the strict path's decoded-PCM comparison (`_covered`) on a fresh check of
 It runs before the PCM check because that check's decode removes the staged upload files; a diff placed after it would read nothing. In `shadow` mode, only local staged WAL packet reads run before `_covered`; the network Firestore/parallel-GCS diff runs detached on `storage_executor` after `_covered` with zero HTTP wait.
 
 `RECORD_WAL_PACKET_DIFF_MODE` (`off` | `shadow` | `enforce`; code default `shadow`, any other value `off`; backend-sync only) and `RECORD_WAL_PACKET_DIFF_PERCENT` (uid cohort 0-100, code default 10, any other value 0) select it. `shadow` counts the verdict and changes no answer: the PCM check runs as today. `enforce` answers a `matched` verdict exactly like proven coverage (content alias, durable status) without fetching or decoding the record, after re-reading the generations of the live objects it matched against; every other verdict falls through to the PCM check, so enforce only adds releases. Its coverage memo key carries a `packet_diff_v1:` prefix and its coverage-wait ticket a separate version, so a miss recorded before enforcement never answers without the diff, and a miss that follows `skipped_busy`, `timed_out` or `check_failed` is not memoized or ticketed at all. A copy that only its source-position proof may release is out of scope. `off` does no packet work. One verdict runs per process at a time (a busy slot counts `skipped_busy`), within 5 s, 48 MiB downloaded manifest bytes, 512 listed objects, 128 Opus packs, 128 committed jobs and 600 GCS objects. Metrics: `omi_record_wal_handoff_packet_diff_total{mode,state}`, `..._pcm_total{state,pcm}` (what the PCM check answered beside each verdict), `..._audio_seconds_total{mode,outcome}`, `..._seconds_total`, `..._fetch_bytes_total`, `..._duration_seconds` and `..._manifest_bytes` (kept by the backend-sync scrape's `record_wal_handoff_.*` rule). See the [change note](changes/2026-12-09-record-wal-packet-diff.md), [unblock note](changes/2026-12-14-record-wal-packet-diff-unblock.md), and [shadow windows note](changes/2026-12-14-record-wal-packet-diff-shadow-windows.md).
+
+`RECORD_WAL_ROLLOVER_S1_OWNER_KEY` ([signed](changes/2026-12-22-s1-rollover-owner.md))
+and `RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY` ([unsigned](changes/2026-12-22-unsigned-rollover-replay.md))
+default empty. Each takes one SHA-256 owner key.
 
 ### Mobile server-batch reconnect grace
 

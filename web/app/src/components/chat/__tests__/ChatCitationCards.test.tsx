@@ -4,8 +4,13 @@ import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatCitationCards } from '@/components/chat/ChatCitationCards';
 import { ChatTranscript } from '@/components/chat/ChatTranscript';
-import { parseStreamLine } from '@/lib/api';
+import { getConversation, parseStreamLine } from '@/lib/api';
 import { normalizeChatCitations } from '@/lib/chatCitationLinks';
+
+vi.mock('@/lib/api', async (load) => ({
+  ...(await load<typeof import('@/lib/api')>()),
+  getConversation: vi.fn(async () => ({})),
+}));
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('@tschk/moonshine-next/navigation', () => ({ useRouter: () => ({ push }) }));
@@ -114,7 +119,9 @@ describe('ChatCitationCards', () => {
     expect(preventDefaultSpy).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
 
+    expect(getConversation).not.toHaveBeenCalled();
     fireEvent.click(links[0]);
+    expect(getConversation).toHaveBeenCalledWith('conversation-1', 'open');
     expect(push).toHaveBeenCalledWith('/conversations?id=conversation-1');
   });
 

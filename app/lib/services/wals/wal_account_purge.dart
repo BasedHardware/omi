@@ -27,6 +27,24 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     return inList(_wals) || inList(_retiredWals) || inList(_foreignWals);
   }
 
+  /// A journal can name four files. Reuse one snapshot for the pass rather
+  /// than copying every bucket before each unlink. If membership changes,
+  /// leave the rest for the next tombstone retry.
+  Future<int> _purgeBatchJournals(Set<String> owners, int generation) {
+    final revision = _retentionRevision;
+    late final reserved = {
+      for (final wal in _ledgerRows)
+        if (!owners.contains(wal.ownerUid)) walStoredFileKey(wal.fileBasename),
+    };
+    return WalFileManager.purgeDeletedBatchJournals(owners,
+        worker: _workerCleanup,
+        mayDelete: (name) =>
+            _isCurrent(generation) &&
+            revision == _retentionRevision &&
+            !_liveWalWrites.contains(name) &&
+            !reserved.contains(walStoredFileKey(name)));
+  }
+
   /// Foreign-owner records left by accounts deleted from this phone are removed at
   /// load instead of parked forever: the user asked for that data to go, and a parked
   /// backlog of a dead account would otherwise be rewritten into the index on every
@@ -45,20 +63,14 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       // A deletion can be interrupted after the tombstone, even with no WAL rows left.
       for (final uid in deleted.toList()) {
         if (!_isCurrent(generation)) break;
+        await HeldReplayQueue.purge(uid);
         await _purgeCoverageWaits(uid);
       }
       if (!_isCurrent(generation)) {
         if (!_walReady.isCompleted) _walReady.complete();
         return false;
       }
-      await WalFileManager.purgeDeletedBatchJournals(
-        deleted,
-        mayDelete: (name) =>
-            _isCurrent(generation) &&
-            ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
-                !deleted.contains(wal.ownerUid) &&
-                sameStoredFile((wal.filePath ?? wal.getFileName()).split('/').last, name)),
-      );
+      await _purgeBatchJournals(deleted, generation);
     }
     if (deleted.isNotEmpty && _coldBefore != null) {
       await _hydrateCold(WalColdQuery(owners: deleted.toList()));
@@ -68,13 +80,10 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       }
     }
     final doomed = deleted.isEmpty ? const <Wal>[] : _foreignWals.where((w) => deleted.contains(w.ownerUid)).toList();
-    if (_coldBefore != null) await _prefetchColdReferences(doomed.map(_WalWorkingSet._fileNameOf));
     final removed = <String, int>{};
-    for (final wal in doomed) {
-      if (!_isCurrent(generation)) break;
-      if (await _deleteWal(wal, generation: generation)) {
-        removed.update(wal.ownerUid!, (n) => n + 1, ifAbsent: () => 1);
-      }
+    final gone = await _purgeRows(doomed, generation, (wal) => deleted.contains(wal.ownerUid));
+    for (final wal in gone) {
+      removed.update(wal.ownerUid!, (n) => n + 1, ifAbsent: () => 1);
     }
     if (removed.isNotEmpty && _isCurrent(generation)) await _saveWalsToFile(generation);
     for (final entry in removed.entries) {
@@ -122,7 +131,6 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       if (!_isCurrent(generation)) return 0;
     }
     final doomed = [..._wals, ..._retiredWals, ..._foreignWals].where(owned).toList();
-    if (_coldBefore != null) await _prefetchColdReferences(doomed.map(_WalWorkingSet._fileNameOf));
     final unindexedPurge = await _purgeUnindexedAccountWals({uid}, generation);
     final unindexedRemoved = unindexedPurge.removed;
     var referenceScanIncomplete = unindexedPurge.referenceScanIncomplete;
@@ -136,18 +144,13 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     } else {
       purgeSnapshot = null;
     }
-    var removed = 0;
-    for (final wal in doomed) {
-      if (!_isCurrent(generation)) break;
-      if (await _deleteWal(wal, generation: generation, accountPurge: true, liveWalPurgeSnapshot: purgeSnapshot)) {
-        removed++;
-      }
-    }
+    final removed = (await _purgeRows(doomed, generation, owned, accountPurge: true, snapshot: purgeSnapshot)).length;
     referenceScanIncomplete = referenceScanIncomplete || purgeSnapshot?.refreshFailed == true;
     if (removed > 0 && _isCurrent(generation)) {
       await _saveWalsToFile(generation);
       _notifyUpdated(generation);
     }
+    await HeldReplayQueue.purge(uid);
     await _purgeCoverageWaits(uid);
     if (_isCurrent(generation)) _evictCold();
     DebugLogManager.logEvent('wal_orphan_purge', {
@@ -161,6 +164,24 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     return removed + unindexedRemoved;
   }
 
+  Future<Set<Wal>> _purgeRows(List<Wal> doomed, int generation, bool Function(Wal) owned,
+      {bool accountPurge = false, LiveWalPurgeSnapshot? snapshot}) async {
+    if (doomed.isEmpty) return const {};
+    if (_workerCleanup) {
+      return _cleanupRows(doomed, generation,
+          eligible: owned, purge: true, checkPending: accountPurge, snapshot: snapshot);
+    }
+    if (_coldBefore != null) await _prefetchColdReferences(doomed.map(_WalWorkingSet._fileNameOf));
+    final gone = HashSet<Wal>.identity();
+    for (final wal in doomed) {
+      if (!_isCurrent(generation)) break;
+      if (await _deleteWal(wal, generation: generation, accountPurge: accountPurge, liveWalPurgeSnapshot: snapshot)) {
+        gone.add(wal);
+      }
+    }
+    return gone;
+  }
+
   Future<LiveWalReceiptPurgeResult> _purgeUnindexedAccountWals(
     Set<String> owners,
     int generation, {
@@ -170,21 +191,18 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     if (owners.isEmpty || !_isCurrent(generation)) {
       return (removed: 0, referenceScanIncomplete: false);
     }
-    var removed = await WalFileManager.purgeDeletedBatchJournals(
-      owners,
-      mayDelete: (name) =>
-          _isCurrent(generation) &&
-          ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
-              !owners.contains(wal.ownerUid) &&
-              sameStoredFile((wal.filePath ?? wal.getFileName()).split('/').last, name)),
-    );
+    var removed = await _purgeBatchJournals(owners, generation);
     if (!LiveWalReceipt.purgeEnabled || !_isCurrent(generation)) {
       return (removed: removed, referenceScanIncomplete: false);
     }
+    final revision = _referenceRevision;
     final receipts = await WalFileManager.purgeUnindexedLiveWalReceipts(
       owners: owners,
       reservedNames: _liveWalReservedNames(),
-      mayDelete: (name) => _isCurrent(generation) && !_liveWalReservedNames().contains(name.toLowerCase()),
+      mayDelete: (name) =>
+          _isCurrent(generation) &&
+          revision == _referenceRevision &&
+          !_liveWalWrites.any((writer) => writer.toLowerCase() == name.toLowerCase()),
       initialReferenceSnapshot: initialReferenceSnapshot,
       initialReferenceScanComplete: initialReferenceScanComplete,
       shouldContinue: () => _isCurrent(generation),

@@ -517,19 +517,6 @@ def test_query_memory_vector_candidates_archive_mode(monkeypatch):
     assert {"memory_layer": {"$eq": "archive"}} in fake_index.queries[0]["filter"]["$and"]
 
 
-def test_legacy_upsert_memory_vector_unchanged(monkeypatch):
-    vector_db, fake_index = _install_recording_vector_db(monkeypatch)
-
-    vector_db.upsert_memory_vector("legacy-uid", "legacy-mem-1", "hello legacy", "system")
-
-    payload = fake_index.upserts[0]["vectors"][0]
-    assert payload["id"] == "legacy-uid-legacy-mem-1"
-    assert payload["metadata"]["uid"] == "legacy-uid"
-    assert payload["metadata"]["memory_id"] == "legacy-mem-1"
-    assert "memory_schema_version" not in payload["metadata"]
-    assert "memory_schema_version" not in payload["metadata"]
-
-
 def test_canonical_write_search_round_trip_short_term_and_long_term(monkeypatch):
     vector_db, fake_index = _install_recording_vector_db(monkeypatch)
 

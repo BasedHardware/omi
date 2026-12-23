@@ -921,7 +921,7 @@ def refresh_survivor(
             raise SmartMergeIncomplete('refresh_lease_busy')
         return
     try:
-        _refresh_claimed(uid, survivor_id, claimed, owner=owner, skip_processing=skip_processing)
+        _refresh_claimed(uid, survivor_id, claimed, owner=owner, settled=settled, skip_processing=skip_processing)
     except Exception as error:
         if isinstance(error, V3Conflict) and str(error) == 'account_deletion':
             if settled:
@@ -946,7 +946,9 @@ def refresh_survivor(
         raise
 
 
-def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, skip_processing: bool = False) -> None:
+def _refresh_claimed(
+    uid: str, survivor_id: str, claimed: int, *, owner: str, settled: bool, skip_processing: bool = False
+) -> None:
     row = conversations_db.get_conversation(uid, survivor_id, read_site=FirestoreReadSite.SMART_MERGE)
     if not row or row.get('deleted') or revision(row) != claimed:
         if row and not row.get('deleted'):
@@ -1007,6 +1009,11 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
             # Deleted, or a sync append moved the transcript on; the next decision
             # against this survivor pays the refresh it still owes.
             record_conversation_smart_merge_refresh('fenced')
+            if settled:
+                # The outbox replay rechecks deletion, redirects and the latest sync revision.
+                raise processing_hold.ProcessingDeferred(
+                    'refresh_not_persisted', time.time() + enrichment_outbox.LIVE_DEFER_SECONDS
+                )
             raise SmartMergeIncomplete('refresh_not_persisted')
         if not smart_merge_db.checkpoint_survivor_processing(
             uid, survivor_id, owner=owner, revision=claimed, sync_revision=row.get('sync_content_revision')

@@ -167,6 +167,7 @@ def test_plan_digest_binds_source_generations_and_refuses_stale_approval(source,
     [
         {'record_upload_failed': True},
         {'record_upload_sessions': {'p': True}},
+        {'retained_without_transcription_at': None},
         {'finished_at': datetime.fromtimestamp(105, timezone.utc)},
     ],
 )
@@ -680,3 +681,14 @@ def test_reseal_keeps_original_sealed_deadline_but_recovers_failed_stage(source,
         after = client.rows[ledger_path]
         assert after['stage'] == 'sealed' and after['revision'] == 3 and not after['terminal']
         assert after['deadline_at'] == after['entered_at'] + 3600
+
+
+def test_paused_repair_seals_once_despite_metric_failure(source, monkeypatch):
+    from database import record_pause_custody as custody
+
+    store, client, _ = source
+    client.rows[PATH][custody.EXPOSED] = True
+    result = plan(source)
+    monkeypatch.setattr(custody.SEALS, 'inc', Mock(side_effect=TimeoutError))
+    assert repair.apply_seals(store, result, result['plan_sha256']) == {'sealed': 1}
+    assert client.rows[PATH][custody.SEALED]
