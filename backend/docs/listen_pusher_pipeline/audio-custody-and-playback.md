@@ -131,6 +131,8 @@ receipt-based WAL release remains per part, with both immutable generations
 and plaintext digests. Readers continue walking old framed objects at percent 0.
 See [custody, recovery, metrics and acceptance](../runbooks/audio-durable-outbox.md).
 
+For [regional raw-live rollback](changes/2026-12-23-regional-raw-live.md), keep both buckets and discovery enabled.
+
 ## 5. Private Cloud Sync (Audio Upload)
 
 When `private_cloud_sync_enabled` is set for the user.
