@@ -114,7 +114,9 @@ class Upload:
     def bind_capture(self, facts):
         """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
         encoded = _json_bytes(facts)
-        self._capture = encoded if len(encoded) <= MAX_CAPTURE_BYTES else None
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
+            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        self._capture = encoded
 
     def _facts(self):
         return {'capture': self._capture} if self._capture else {}

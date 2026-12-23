@@ -510,7 +510,13 @@ async def admit_session_upload(
                 return sync_unavailable_response('go_record_target')
         if not upload:
             return covered_response()
-        if facts := await capture_facts(intake_context, client_platform):
+        facts = await capture_facts(intake_context, client_platform)
+        from utils.conversations.v3 import triggers as v3_triggers
+
+        # Same v3 admission as Python's projection, or admitted owners get legacy duplicates.
+        if await run_blocking(db_executor, v3_triggers.admits_new, uid, {'source': source or 'omi'}):
+            facts['v3'] = True
+        if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid):
             return sync_unavailable_response('go_cohort_closed')

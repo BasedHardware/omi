@@ -136,6 +136,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	outbox.Observe = registerBatchCandidates(registry)
+	writer.WakeV3 = v3Waker(outbox, steps)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
 		closeRuntime()
@@ -185,7 +186,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	}
 	steps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
 		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
-	for _, phase := range []string{"publish", "summarize", "promote"} {
+	for _, phase := range []string{"publish", "summarize", "promote", "v3_wake"} {
 		for _, outcome := range []string{"ok", "error"} {
 			steps.WithLabelValues(phase, outcome)
 		}
@@ -251,6 +252,21 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	}
 	store.NativeDocs = docs
 	return store, privacy, docs, closeRuntime, nil
+}
+
+// v3Waker bounds the wake: a publication holds its session while it runs, and Python's
+// sweep covers a wake that fails.
+func v3Waker(outbox batchfollow.SessionOutbox, steps *prometheus.CounterVec) func(context.Context, queue.Admitting, session.Session) {
+	return func(ctx context.Context, a queue.Admitting, row session.Session) {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		outcome := "ok"
+		if err := outbox.WakeV3(ctx, a, row); err != nil {
+			outcome = "error"
+			slog.WarnContext(ctx, "go_batch_v3_wake", "cause", sessionFailureCause(err))
+		}
+		steps.WithLabelValues("v3_wake", outcome).Inc()
+	}
 }
 
 func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter, opts ...option.ClientOption) (batchfollow.SessionOutbox, error) {

@@ -14,6 +14,7 @@ const sessionCaptureHeader = "X-Omi-Session-Capture"
 type captureFacts struct {
 	ClientPlatform string               `json:"client_platform"`
 	Geolocation    *session.Geolocation `json:"geolocation"`
+	V3             bool                 `json:"v3"`
 }
 
 // captureHeader reads facts that a worker built before them ignores. The strict
@@ -38,10 +39,10 @@ func stampCapture(r *http.Request, chunks []sessionAudioWire) error {
 	facts, err := captureHeader(r)
 	for i := range chunks {
 		m := &chunks[i].Meta
-		if m.ClientPlatform != "" || m.Geolocation != nil {
+		if m.ClientPlatform != "" || m.Geolocation != nil || m.V3 {
 			return session.ErrInvalid
 		}
-		m.ClientPlatform, m.Geolocation = facts.ClientPlatform, facts.Geolocation
+		m.ClientPlatform, m.Geolocation, m.V3 = facts.ClientPlatform, facts.Geolocation, facts.V3
 	}
 	return err
 }
