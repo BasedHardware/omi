@@ -9,6 +9,7 @@ owns a second time. The device keeps its WAL until durable custody is proven.
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -25,7 +26,7 @@ from tests.unit.test_sync_capture_time_skew import (  # noqa: F401  (pytest fixt
     client,  # pyright: ignore[reportUnusedImport]
 )
 from routers import sync as router
-from utils.batch_pipeline import go_session_intake, intake
+from utils.batch_pipeline import go_session_intake, intake, vendor_route_contracts as contracts
 from utils.sync.upload_response_attribution import RESPONSES, attribute
 
 OWNER = 'synthetic'
@@ -43,6 +44,7 @@ def _pinned_intake(
     intake_context=None,
     replay=None,
     previous=None,
+    user=None,
 ):
     store = MemoryStore()
     if previous:
@@ -69,7 +71,7 @@ def _pinned_intake(
 
     def authorize(store, seed, *, snapshots):
         # The privacy walk loads the target row; the guard reads nothing more.
-        snapshots['user'] = {'private_cloud_sync_enabled': True}
+        snapshots['user'] = {'private_cloud_sync_enabled': True, **(user or {})}
         snapshots['conversations'] = {seed.conversation_id: target} if seed.conversation_id else {}
         return SimpleNamespace(generation=0)
 
@@ -80,7 +82,9 @@ def _pinned_intake(
         admitted.append(kwargs['record_owned'])
         if unsupported or kwargs['record_owned']:
             return await real_admit(*args, unsupported=unsupported, **kwargs)
-        return JSONResponse(status_code=202, content={'job_id': 'bp_go_handle', 'status': 'queued'})
+        return JSONResponse(
+            status_code=202, content={'job_id': 'bp_go_handle', 'status': 'queued', 'language': args[7]}
+        )
 
     monkeypatch.setattr(intake, 'admit_session_upload', admit)
 
@@ -365,3 +369,62 @@ def test_external_sync_record_reaches_fenced_intake(client, monkeypatch, repair)
     assert len(calls) == 1 and calls[0]['routing_pin'] == EnginePin('go', 1)
     assert calls[0]['intake_context']['sync_record_snapshot']
     assert calls[0]['repair_job_id'] == ('bp_original' if repair else None)
+
+
+# Two recent live sessions mostly in Japanese: evidence that a supported pin is only the app language.
+SPEAKS_JAPANESE = {'live_stt_language_sessions_v2': [{'en': 4, 'ja': 21}, {'ja': 33}]}
+
+
+@pytest.mark.parametrize(
+    'target, user, expected',
+    [
+        # A bilingual user with English set: Go's GPU worker must not transcribe the audio as English.
+        ({}, {'language': 'en', **SPEAKS_JAPANESE}, 'multi'),
+        ({'language': 'en'}, {'language': 'en', **SPEAKS_JAPANESE}, 'multi'),
+        ({'language': 'de'}, {'language': 'ja', **SPEAKS_JAPANESE}, 'multi'),
+        # Single-language mode is an explicit choice, and a profile without such speech is no evidence.
+        (
+            {},
+            {'language': 'en', 'transcription_preferences': {'single_language_mode': True}, **SPEAKS_JAPANESE},
+            'en',
+        ),
+        ({}, {'language': 'en', 'live_stt_language_sessions_v2': [{'en': 90, 'de': 30}] * 3}, 'en'),
+        ({}, {'language': 'en-US'}, 'en-US'),
+        # A declared language Parakeet cannot serve keeps its vendor route, profile or not.
+        *(
+            case
+            for code in ('ja', 'hi', 'ar', 'he', 'zh-TW')
+            for case in (({}, {'language': code}, code), ({}, {'language': code, **SPEAKS_JAPANESE}, code))
+        ),
+        ({'language': 'ja'}, {'language': 'en', **SPEAKS_JAPANESE}, 'ja'),
+        # Nothing declared.
+        ({}, {}, 'multi'),
+        ({}, SPEAKS_JAPANESE, 'multi'),
+    ],
+)
+def test_the_language_an_upload_carries_into_go(monkeypatch, target, user, expected):
+    admitted, reads = [], []
+    baseline, baseline_reads = [], []
+    _pinned_intake(monkeypatch, target, baseline, baseline_reads)
+    response = _pinned_intake(monkeypatch, target, admitted, reads, user=user)
+    assert response is not None and response.status_code == 202
+    assert json.loads(bytes(response.body))['language'] == expected
+    assert reads == baseline_reads  # decided from the documents authorization already loaded
+
+
+@pytest.mark.parametrize(
+    'switch', ['BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED']
+)
+def test_the_profile_kill_switches_restore_the_declared_language_for_go(monkeypatch, switch):
+    monkeypatch.setenv(switch, 'false')
+    response = _pinned_intake(monkeypatch, {}, [], [], user={'language': 'en', **SPEAKS_JAPANESE})
+    assert response is not None
+    assert json.loads(bytes(response.body))['language'] == 'en'
+
+
+def test_an_undeclared_go_upload_starts_on_the_gpu_so_a_failed_one_is_handed_over():
+    # Only a chunk that starts on the GPU gets the worker's refusal and then both vendors
+    # (backend-go sessionstore/handover.go). A vendor-routed 'multi' would have no second transcriber.
+    path = Path(__file__).parents[2] / 'deploy/batch-pipeline/vendor_route_table.prod.json'
+    table = contracts.RouteTable.from_dict(json.loads(path.read_text()))
+    assert [option.route for option in contracts.capable_options(table, 'multi')] == ['gpu']
