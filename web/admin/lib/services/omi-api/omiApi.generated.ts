@@ -4508,6 +4508,21 @@ export interface PersonRef {
   person_id: string;
 }
 
+export interface PersonaSources {
+  answered: boolean;
+  id: string;
+  name: string;
+  private: boolean;
+  private_sources?: "allowed" | "public_only" | null;
+  prompt_locked?: boolean;
+  prompt_locked_if_public?: boolean;
+  rebuilding: boolean;
+}
+
+export interface PersonaSourcesUpdate {
+  private_sources: "allowed" | "public_only";
+}
+
 export interface PhoneCallQuota {
   allowed_countries?: Array<string>;
   has_access: boolean;
@@ -7748,6 +7763,8 @@ export interface OmiApiSchemas {
   "PersonConfidence": PersonConfidence;
   "PersonConfidenceReason": PersonConfidenceReason;
   "PersonRef": PersonRef;
+  "PersonaSources": PersonaSources;
+  "PersonaSourcesUpdate": PersonaSourcesUpdate;
   "PhoneCallQuota": PhoneCallQuota;
   "PhoneInterval": PhoneInterval;
   "PhoneMutationResponse": PhoneMutationResponse;
@@ -8593,6 +8610,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/apps/persona-sources": {
+    get: {
+      operationId: "get_persona_sources_v1_apps_persona_sources_get";
+      responses: {
+        "200": Array<PersonaSources>;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/apps/popular": {
     get: {
       operationId: "get_popular_apps_endpoint_v1_apps_popular_get";
@@ -8756,6 +8783,16 @@ export interface OmiApiPaths {
       operationId: "refresh_mcp_tools_v1_apps__app_id__mcp_refresh_post";
       responses: {
         "200": McpRefreshToolsResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/apps/{app_id}/persona-sources": {
+    put: {
+      operationId: "set_persona_sources_v1_apps__app_id__persona_sources_put";
+      responses: {
+        "200": PersonaSources;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -14955,6 +14992,25 @@ export async function migrate_app_owner_v1_apps_migrate_owner_post(query: { old_
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_persona_sources_v1_apps_persona_sources_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<PersonaSources>> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/apps/persona-sources`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_popular_apps_endpoint_v1_apps_popular_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<AppBaseModel>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/apps/popular`;
@@ -15164,7 +15220,7 @@ export async function approve_app_v1_apps__app_id__approve_post(path: { app_id: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function change_app_visibility_v1_apps__app_id__change_visibility_patch(path: { app_id: string }, query: { private: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<AppMutationResponse> {
+export async function change_app_visibility_v1_apps__app_id__change_visibility_patch(path: { app_id: string }, query: { private: boolean, private_sources?: "allowed" | "public_only" | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<AppMutationResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/apps/${path.app_id}/change-visibility`;
   const _params = query ? Object.entries(query)
@@ -15276,6 +15332,27 @@ export async function refresh_mcp_tools_v1_apps__app_id__mcp_refresh_post(path: 
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function set_persona_sources_v1_apps__app_id__persona_sources_put(path: { app_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: PersonaSourcesUpdate, init?: OmiApiClientInit): Promise<PersonaSources> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/apps/${path.app_id}/persona-sources`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "PUT",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
