@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from models.chat import Message
 from tests.unit.test_chat_stream_error_fallback import _cleanup, _make_client
 
 
@@ -67,6 +68,8 @@ def test_pendant_prompt_is_saved_and_handed_off_without_the_llm(voice):
 
     assert [name for name, _ in frames] == ['message', 'routed']
     message, routed = (_decode(payload) for _, payload in frames)
+    parsed_message = Message.model_validate(message)
+    assert parsed_message.routed_to_agent_key_id == 'key-1'
     assert message['text'] == 'hello agent'
     assert (message['routed_to_agent_key_id'], message['routed_to_agent_name']) == ('key-1', 'Hermes')
     assert (message['delivery_status'], message.get('delivered_at')) == ('pending', None)
