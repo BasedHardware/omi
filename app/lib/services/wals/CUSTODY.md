@@ -451,12 +451,16 @@ on repeated refusals up to 24 hours. The signed-in account's waits survive
 restart. A typed 409 privacy or BYOK refusal parks the file immediately. A new
 409 `record_capture_conflict` instead allows one retry of the submitted file
 after 24 hours. The server checks ownership and coverage again on every attempt.
-A fresh 503 at least 72 hours after the first refusal parks only the submitted
-file, except for `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`,
-which also allows one retry after 24 hours. Any subsequent 503 keeps that
-daily delay. A request consisting entirely of daily probes does not extend
-the recording-wide wait for unsent files. Earlier parks have no stored
-reason and remain parked. The phone keeps the audio on disk.
+Only those explicit 409 refusals park a file. A 503 is temporary: at least 72
+hours after the first refusal it moves the submitted file to one retry every 24
+hours, and any subsequent 503 keeps that daily delay. The switch
+`mobile-wal-temporary-503-retry-off=true` restores the earlier rule, where that
+503 parked the file unless it was `record_capture_pending` with
+`X-Omi-Record-Retry: missing-jobs-v1`. `Recording Upload Held` counts the files
+by `hold` (`parked` or `daily_retry`) and `reason`. A request consisting
+entirely of daily probes does not extend the recording-wide wait for unsent files. Earlier parks have no stored
+reason and remain parked: a privacy refusal that followed a 503 wait left the
+same row as a park made by a 503. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
