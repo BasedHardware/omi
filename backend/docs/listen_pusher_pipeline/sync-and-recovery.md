@@ -85,19 +85,16 @@ and clears the boolean. This acknowledgement does not remove conversations alrea
 A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
 settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
 
-## Signed phone original retention
+## Phone originals
 
-[`RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY`](changes/2026-12-22-signed-phone-original.md) defaults off.
-For an [older recording completed by Python](changes/2026-12-23-python-record-owner.md),
-a separate default-off owner selector permits retention after a route change.
-Both sessions must still prove Python ownership. A Go session is never eligible.
+[Signed](changes/2026-12-22-signed-phone-original.md) and [prior Python](changes/2026-12-23-python-record-owner.md) retention default off.
 
 ## Legacy sync staging and batch cleanup custody
 
 Legacy sync no longer schedules staging deletion when it creates a signed URL.
-Routine deletion requires an owner-fenced completed content-ledger result with
-all segments successful and a `staging_custody` receipt. The receipt binds original
-bytes to their content-addressed raw archives and records staging checksums.
+Routine deletion requires an owner-fenced completed ledger, all segments successful
+and a `staging_custody` receipt binding original bytes to content-addressed raw
+archives and staging checksums.
 Cleanup verifies that every original archive still exists with matching SHA-256
 metadata, checks the staged object's MD5 and deletes only its observed generation.
 Failures, retries, missing archives or proof, and uncertain legacy admissions
