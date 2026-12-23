@@ -23,7 +23,7 @@ CHART = re.compile(
 )
 NONPROD = re.compile(r'(?:^|[/_.-])(?:dev|development|staging|test|rollback)(?:$|[/_.-])')
 ACTION = '.github/actions/deploy-backend-stack/action.yml'
-GCP_WORKFLOWS = ('.github/workflows/gcp_*.yml', '.github/workflows/gcp_*.yaml')
+WORKFLOWS = ('.github/workflows/*.yml', '.github/workflows/*.yaml')
 UNITS = {
     '': 1,
     'm': Decimal('0.001'),
@@ -103,12 +103,19 @@ def cloud_run_flags(doc):
     """Read deploy action flags and literal gcloud run service/job commands in workflows."""
     jobs = mapping(doc.get('jobs'))
     for job, config in [('', doc.get('runs')), *jobs.items()]:
+        environment = mapping(config).get('environment')
+        if isinstance(environment, dict):
+            environment = environment.get('name')
+        if environment in ('dev', 'development', 'staging', 'test'):
+            continue
         for index, step in enumerate(mapping(config).get('steps') or []):
             if not isinstance(step, dict):
                 continue
             key = (str(job), str(step.get('id') or step.get('name') or index))
             flags = mapping(step.get('with')).get('flags')
-            if isinstance(flags, str):
+            if isinstance(flags, str) and (
+                not job or step.get('uses', '').startswith('google-github-actions/deploy-cloudrun@')
+            ):
                 yield key, flags
             script = step.get('run')
             if not isinstance(script, str):
@@ -331,7 +338,7 @@ def rendered(ref, chart):
 def check(base, head, today):
     charts = set()
     for path, before, after in changed(
-        base, head, 'backend/deploy', 'backend/charts', 'backend-go/deploy', ACTION, *GCP_WORKFLOWS
+        base, head, 'backend/deploy', 'backend/charts', 'backend-go/deploy', ACTION, *WORKFLOWS
     ):
         chart = CHART.match(path)
         if chart:

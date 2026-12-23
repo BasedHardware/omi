@@ -36,13 +36,50 @@ class ResourceRaisesTest(unittest.TestCase):
         self.assertEqual(len(self.diff(old, old.replace("'3'", "'4'"))), 1)
         self.assertFalse(self.diff(old, old.replace("'0'", "'1'")))
 
-    def test_finops_workflow_triggers_and_checks_cloud_run_flags(self):
+    def assert_workflow_raise(self, path, old, new):
         from run_checks import load_manifest, trigger_matches
 
-        path = '.github/workflows/gcp_finops_unit_cost_job.yml'
         manifest = load_manifest(guard.ROOT / '.github/checks-manifest.yaml')
         check = next(check for check in manifest.checks if check.id == 'prod-resource-raises')
         self.assertTrue(any(trigger_matches(pattern, path) for pattern in check.triggers))
+        with patch.object(guard, 'changed', return_value=[(path, old, new)]) as changes:
+            errors = list(guard.check('base', 'head', TODAY))
+        self.assertTrue(any(trigger_matches(pattern, path) for pattern in changes.call_args.args[2:]))
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(any('cpu 2 -> 4' in error for error in errors))
+        self.assertTrue(any('memory ' in error for error in errors))
+
+    def test_desktop_production_cloud_run_flags(self):
+        path = '.github/workflows/desktop_backend_prod.yml'
+        workflow = yaml.safe_load((guard.ROOT / path).read_text())
+        deploy = next(step for step in workflow['jobs']['deploy']['steps'] if step.get('id') == 'deploy-candidate')
+        # Exercise the real folded flags without relying on the current live sizing.
+        flags = deploy['with']['flags']
+        deploy['with']['flags'] = flags + ' --cpu=2 --memory=2Gi'
+        old = yaml.safe_dump(workflow)
+        deploy['with']['flags'] = flags + ' --cpu=4 --memory=4Gi'
+        new = yaml.safe_dump(workflow)
+        self.assert_workflow_raise(path, old, new)
+        with patch.object(
+            guard, 'changed', return_value=[('.github/workflows/desktop_backend_auto_dev.yml', old, new)]
+        ):
+            self.assertFalse(list(guard.check('base', 'head', TODAY)))
+
+    def test_workflow_ignores_nonprod_jobs_and_unrelated_action_flags(self):
+        old = """jobs:
+  deploy:
+    environment: {name: development}
+    steps:
+      - uses: google-github-actions/deploy-cloudrun@v3
+        with: {flags: '--cpu=2'}
+  build:
+    steps:
+      - uses: example/build@v1
+        with: {flags: '--memory=2Gi'}
+"""
+        self.assertFalse(self.diff(old, old.replace('=2', '=4')))
+
+    def test_finops_workflow_triggers_and_checks_cloud_run_flags(self):
         # Match the FinOps multiline job command without pinning live sizing.
         old = r"""jobs:
   deploy:
@@ -55,12 +92,7 @@ class ResourceRaisesTest(unittest.TestCase):
             --quiet
 """
         new = old.replace('--cpu=2', '--cpu=4').replace('--memory=2Gi', '--memory=4Gi')
-        with patch.object(guard, 'changed', return_value=[(path, old, new)]) as changes:
-            errors = list(guard.check('base', 'head', TODAY))
-        self.assertTrue(any(trigger_matches(pattern, path) for pattern in changes.call_args.args[2:]))
-        self.assertEqual(len(errors), 2)
-        self.assertTrue(any('cpu 2 -> 4' in error for error in errors))
-        self.assertTrue(any('memory ' in error for error in errors))
+        self.assert_workflow_raise('.github/workflows/gcp_finops_unit_cost_job.yml', old, new)
 
     def test_workflow_service_flags_ignore_other_commands_and_artifact_retention(self):
         old = """jobs:

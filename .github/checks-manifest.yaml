@@ -36,7 +36,7 @@ checks:
     reason: "SCA-7488: verify dedicated workload credentials and direct LangChain submodule detection"
   - id: prod-resource-raises
     command: ["python3", ".github/scripts/check_prod_resource_raises.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
-    triggers: ["backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/actions/deploy-backend-stack/action.yml", ".github/workflows/gcp_*.yml", ".github/workflows/gcp_*.yaml", ".github/scripts/check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/actions/deploy-backend-stack/action.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/scripts/check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     requires_pr_body: true
     reason: "Require a dated cost declaration for production capacity or retention raises, including controller ceilings and rendered HPAs"
