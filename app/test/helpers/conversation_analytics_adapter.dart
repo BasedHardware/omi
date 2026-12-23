@@ -5,7 +5,7 @@ class ConversationAnalyticsAdapter implements AnalyticsAdapter {
   Future<List<Map<String, Object>>> deleteConfirmations() async {
     await AnalyticsManager.flushPending(force: true);
     return events
-        .where((e) => e.$1 == 'Conversation Delete Confirmed')
+        .where((e) => e.$1 == 'Conversation Action' && e.$2['action'] == 'delete')
         .map((e) => Map<String, Object>.fromEntries(
             e.$2.entries.where((p) => !p.key.startsWith('app_') && p.key != 'platform' && p.key != 'trigger')))
         .toList();

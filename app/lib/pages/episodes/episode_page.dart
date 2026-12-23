@@ -139,7 +139,7 @@ class EpisodePage extends StatelessWidget {
       // exactly these latest records, never the pre-confirmation snapshot.
       targets = current;
     }
-    trackConversationDeleteConfirmed(ConversationDeleteConfirmedSurface.episode, targets.length);
+    trackConversationDeleteConfirmed(ConversationActionSurface.episode, targets.length);
     final listContext = Navigator.of(context).context;
     Navigator.pop(context);
     unawaited(deleteConversationsWithUndo(listContext, targets));

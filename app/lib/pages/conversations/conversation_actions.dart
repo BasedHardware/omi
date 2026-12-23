@@ -152,7 +152,7 @@ Future<void> confirmAndDeleteSelectedConversations(BuildContext context) async {
     destructive: true,
   );
   if (!confirmed || !context.mounted) return;
-  trackConversationDeleteConfirmed(ConversationDeleteConfirmedSurface.selectionToolbar, selected.length);
+  trackConversationDeleteConfirmed(ConversationActionSurface.selectionToolbar, selected.length);
   provider.exitSelectionMode();
   await deleteConversationsWithUndo(context, selected);
 }

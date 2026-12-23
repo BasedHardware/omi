@@ -4,20 +4,16 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 
 export 'package:omi/utils/analytics/registry/events.g.dart'
-    show
-        ConversationActionAction,
-        ConversationActionSurface,
-        ConversationAskOpenedConversationState,
-        ConversationDeleteConfirmedSurface;
+    show ConversationActionAction, ConversationActionSurface, ConversationAskOpenedConversationState;
 
 /// Records one tap on a conversation action (David, 2026-09-24: learn which actions earn their
 /// place). Only the action and the surface it came from — never ids, titles or content.
 void trackConversationAction(ConversationActionAction action, ConversationActionSurface surface) =>
     const TypedEvents().emit(ConversationAction(action: action, surface: surface));
 
-/// One confirmation per selection, before Undo or any server response.
-void trackConversationDeleteConfirmed(ConversationDeleteConfirmedSurface surface, int count) =>
-    const TypedEvents().emit(ConversationDeleteConfirmed(surface: surface, count: count));
+/// Count confirmed targets once, before Undo or a server response.
+void trackConversationDeleteConfirmed(ConversationActionSurface surface, int count) => const TypedEvents()
+    .emit(ConversationAction(action: ConversationActionAction.delete, surface: surface, count: count));
 
 /// Where a conversation is when Ask is opened on its page: still going, ended but still being
 /// transcribed or summarised, or finished. [v3] is the account's v3 answer, which gates every

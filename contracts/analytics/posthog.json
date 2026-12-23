@@ -1395,13 +1395,6 @@
     "web/admin/lib/qualified-activity.ts"
    ]
   },
-  "Conversation Delete Confirmed": {
-   "identified": true,
-   "purpose": "product",
-   "reader": [
-    "contracts/analytics/consumers/mobile-conversation-actions.sql"
-   ]
-  },
   "Conversation Deleted": {
    "est_events_per_day": 11,
    "identified": true

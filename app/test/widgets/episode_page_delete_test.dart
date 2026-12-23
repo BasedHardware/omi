@@ -252,7 +252,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         expect(calls, undo ? isEmpty : ['pending']);
         expect(await tester.runAsync(adapter.deleteConfirmations), [
-          {'surface': 'episode', 'count': 1}
+          {'action': 'delete', 'surface': 'episode', 'count': 1}
         ]);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
@@ -403,7 +403,7 @@ void main() {
           outcome == 'cancel'
               ? isEmpty
               : [
-                  {'surface': 'episode', 'count': 3}
+                  {'action': 'delete', 'surface': 'episode', 'count': 3}
                 ]);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

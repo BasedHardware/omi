@@ -5,8 +5,7 @@
   "question": "Which conversation actions do people tap on each surface, and how many conversations do they confirm for deletion from the selection toolbar or an episode? Each confirmation counts once before Undo.",
   "query": "contracts/analytics/consumers/mobile-conversation-actions.sql",
   "events": [
-    "conversationAction",
-    "conversationDeleteConfirmed"
+    "conversationAction"
   ],
   "namespace_property": "$app_namespace",
   "dimensions": [

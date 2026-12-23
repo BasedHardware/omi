@@ -1,5 +1,4 @@
-/// Every conversation action records one `Conversation Action` event with only its action and the
-/// surface it came from (David, 2026-09-24: learn which actions earn their place).
+/// Conversation Action taps carry action and surface. Confirmed group deletes add a count.
 library;
 
 import 'package:flutter/foundation.dart';
@@ -264,7 +263,7 @@ void main() {
             await tester.runAsync(adapter.deleteConfirmations),
             confirmed
                 ? [
-                    {'surface': 'selection_toolbar', 'count': 2}
+                    {'action': 'delete', 'surface': 'selection_toolbar', 'count': 2}
                   ]
                 : isEmpty);
       });

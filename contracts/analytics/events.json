@@ -2957,34 +2957,15 @@
             "overflow",
             "detail_body",
             "row_long_press",
-            "row_swipe"
-          ]
-        }
-      },
-      "consumers": [
-        "mobile-conversation-actions"
-      ],
-      "correlation": null
-    },
-    {
-      "id": "conversationDeleteConfirmed",
-      "wire_name": "Conversation Delete Confirmed",
-      "status": "active",
-      "replaced_by": null,
-      "phase": "point",
-      "intent": null,
-      "properties": {
-        "surface": {
-          "type": "enum",
-          "wire_name": "surface",
-          "values": [
+            "row_swipe",
             "selection_toolbar",
             "episode"
           ]
         },
         "count": {
           "type": "int",
-          "wire_name": "count"
+          "wire_name": "count",
+          "optional": true
         }
       },
       "consumers": [
