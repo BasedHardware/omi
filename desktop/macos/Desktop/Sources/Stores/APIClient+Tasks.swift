@@ -286,26 +286,6 @@ extension APIClient {
     )
   }
 
-  func batchUpdateScores(
-    _ scores: [(id: String, score: Int)],
-    expectedOwnerId: String? = nil,
-    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
-  ) async throws {
-    struct ScoreUpdate: Encodable {
-      let id: String
-      let relevance_score: Int
-    }
-    struct BatchRequest: Encodable { let scores: [ScoreUpdate] }
-    struct StatusResponse: Decodable { let status: String }
-    let request = BatchRequest(
-      scores: scores.map { ScoreUpdate(id: $0.id, relevance_score: $0.score) })
-    let _: StatusResponse = try await patch(
-      "v1/action-items/batch-scores",
-      body: request,
-      expectedOwnerId: expectedOwnerId,
-      authorizationSnapshot: authorizationSnapshot)
-  }
-
   func batchUpdateSortOrders(
     _ updates: [(id: String, sortOrder: Int, indentLevel: Int)],
     expectedOwnerId: String? = nil,

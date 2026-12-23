@@ -843,6 +843,7 @@ async def test_empty_sealed_projection_repairs_on_first_http_open(monkeypatch, r
             assert response.json() == {
                 'audio_files': [],
                 'conversation_audio': None,
+                'original_file_ids': [],
                 'poll_after_ms': 5000 if enabled else None,
             }
             deletion.assert_not_called()

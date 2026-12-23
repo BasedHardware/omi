@@ -71,28 +71,35 @@ Future<void> showPhoneMicSheet(
 }
 
 /// Starts the phone mic, closes the sheet, and on failure says why where the reader is: a denied
-/// microphone with Open Settings (ux-contract §17.8), anything else with Try Again.
-Future<void> startPhoneMicFrom(BuildContext page, {VoidCallback? close}) async {
+/// microphone with Open Settings (ux-contract §17.8), anything else with Try Again. Returns that
+/// failure for a caller that also has to say it (the Siri shortcut).
+Future<Object?> startPhoneMicFrom(BuildContext page, {VoidCallback? close}) async {
   // Home went with its account while the sheet was open.
-  if (!page.mounted) return close?.call();
+  if (!page.mounted) {
+    close?.call();
+    return null;
+  }
   final capture = page.read<CaptureProvider>();
-  if (!capture.canStartPhoneMic) return;
+  if (!capture.canStartPhoneMic) return null;
   OmiHaptics.medium();
   try {
     await capture.startPhoneMic();
     close?.call();
-  } on MicrophonePermissionDenied {
+    return null;
+  } on MicrophonePermissionDenied catch (error) {
     close?.call();
     if (page.mounted) {
       OmiFeedback.error(page, page.l10n.micBlockedCannotRecord,
           actionLabel: page.l10n.openSettings, onAction: () => unawaited(openAppSettings()));
     }
-  } catch (_) {
+    return error;
+  } catch (error) {
     close?.call();
     if (page.mounted) {
       OmiFeedback.error(page, page.l10n.somethingWentWrong,
           actionLabel: page.l10n.retry, onAction: () => unawaited(startPhoneMicFrom(page)));
     }
+    return error;
   }
 }
 
