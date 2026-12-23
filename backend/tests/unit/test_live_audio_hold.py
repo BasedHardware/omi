@@ -586,6 +586,41 @@ async def test_cancelled_session_still_hands_its_audio_over(world, quick):
 
 
 @pytest.mark.asyncio
+async def test_batch_close_retries_after_disconnect_cancels_commit_and_settler(world, quick, monkeypatch):
+    before = hold._held_bytes
+    account, h = Account(), host()
+    h.server_batch_only = True
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    linked = MagicMock(return_value=True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', linked)
+    entered = asyncio.Event()
+    run = live_audio_archive.run_blocking
+
+    async def interrupt_link(executor, fn, *args, **kwargs):
+        if fn is linked and not entered.is_set():
+            entered.set()
+            await asyncio.Event().wait()
+        return await run(executor, fn, *args, **kwargs)
+
+    monkeypatch.setattr(live_audio_archive, 'run_blocking', interrupt_link)
+    await speak(archive, 0, 1)
+    archive.hand_over()
+    await asyncio.wait_for(entered.wait(), 2)
+    tasks = [archive._settler, *archive.inflight]
+    for task in tasks:
+        task.cancel()
+    await asyncio.wait(tasks, timeout=2)
+    assert all(task.cancelled() for task in tasks)
+    assert not h.events and not archive.audio.settled
+    await archive.close()
+    linked.assert_called_once_with('owner', 'recording', 1000, 1001)
+    assert stored(world) == acknowledged(h) == [0]
+    assert account.delta() == {'received': 1, 'committed': 1}
+    assert hold._held_bytes == before
+
+
+@pytest.mark.asyncio
 async def test_recording_close_waits_for_its_own_audio_only(world, quick):
     quick(SETTLE_WAIT_SECONDS=0.2)
     archive = LiveAudioArchive(host())
