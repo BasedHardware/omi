@@ -349,3 +349,23 @@ def test_memories_alias_is_memory_items_and_unknown_collections_stay_invalid():
     with pytest.raises(ValidationError) as caught:
         Search(collections=['folders'])
     assert rejection(caught.value)['reason'] == 'schema' and rejection(caught.value)['retryable'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'switch, query, page, more',
+    [
+        ('true', 'Synthetic', 9, True),
+        ('true', 'Synthetic', 10, False),
+        ('true', 'what did we do about it', 10, True),  # no searchable word: the unranked search still pages
+        ('false', 'Synthetic', 10, True),
+    ],
+)
+async def test_no_next_page_past_the_ranked_pool(monkeypatch, switch, query, page, more):
+    monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', switch)
+    rows = {f'c{index}': {'content': 'Synthetic fact'} for index in range(10)}
+    monkeypatch.setattr(search, 'keyword_search_conversation_ids', lambda **kwargs: list(rows))
+    source = _bind(monkeypatch, rows, lambda *args, **kwargs: [])
+    request = Search(query=query, mode='lexical', collections=['conversations'], limit=10, cursor=f'lexical:{page}')
+    result = await source.search(request)
+    assert result['cursors'] == ({'conversations': f'lexical:{page + 1}'} if more else {})
