@@ -22,6 +22,8 @@ from utils.observability.batch_rollout import RefusalCause
 
 EXTERNAL_PIN = 'go_batch_external'
 HANDBACK_LEASE = 'go_batch_handback_lease'
+JOB_OWNER_FIELDS = ['batch_engine', 'batch_engine_epoch', EXTERNAL_PIN, 'go_batch_handback_cursor', HANDBACK_LEASE]
+JOB_RECEIPT_FIELDS = ['engine', 'engine_epoch', 'job_id', 'status']
 
 Engine = Literal['python', 'to_go', 'go', 'to_python']
 
@@ -225,7 +227,12 @@ def _expired_lease(owner, read_time):
 
 
 def require_handback_reclaim(owner, read_time, cursor):
-    if not cursor or owner.get('go_batch_handback_cursor') != cursor or not _expired_lease(owner, read_time):
+    if (
+        not cursor
+        or owner.get('go_batch_handback_cursor') != cursor
+        or not _expired_lease(owner, read_time)
+        or 'seal_only' in owner[HANDBACK_LEASE]
+    ):
         raise GoCohortRefused('cannot reclaim handback lease')
 
 
@@ -238,7 +245,7 @@ def _check_handback_writer(owner, read_time, token):
     if _expired_lease(owner, read_time):
         # A later privacy purge can change cancellations behind the cursor.
         # Only a fresh full-ledger comparison can restart such an import.
-        if token is None and 'go_batch_handback_cursor' not in owner:
+        if token is None and 'go_batch_handback_cursor' not in owner and 'seal_only' not in owner[HANDBACK_LEASE]:
             return
         raise GoCohortRefused('interrupted handback requires reconciliation')
     if token != owner[HANDBACK_LEASE]['token']:
@@ -271,6 +278,8 @@ def finish_external_go_handback(
     snap = owner_reference(store, uid).get(timeout=2, retry=None)
     owner = snap.to_dict() or {}
     _check_handback_writer(owner, snap.read_time, operator_token)
+    if 'seal_only' in owner.get(HANDBACK_LEASE, {}):
+        raise GoCohortRefused('dedicated handback requires private reconciliation')
     pin = read_pin(owner)
     if operator_check is None and before_release is None and pin == EnginePin('python', sealed_epoch + 1):
         return pin
@@ -291,7 +300,65 @@ def finish_external_go_handback(
     )
 
 
-def _project_external_receipts(store, uid, expected, after, receipts, *, operator_check=None, operator_token=None):
+def read_seal_only_authority(client, tx, uid):
+    """Use the live privacy walk, with only the account policy and deletion metadata."""
+    from database.batch_pipeline_privacy import live_walk, privacy_owner_key
+
+    key = privacy_owner_key(uid)
+    masks = {
+        'users': ['uid', 'data_protection_level', 'migration_status', 'private_cloud_sync_enabled'],
+        'account_deletions': ['wipe_status'],
+        PRIVACY_COLLECTION: [
+            'generation',
+            GO_BATCH_CUSTODY,
+            'blocked',
+            'purging',
+            'go_deleting',
+            'go_deletion_refused',
+            'go_user_refused',
+        ],
+    }
+
+    def read(doc, *, token=False):
+        return doc.get(field_paths=masks[doc.parent.id], transaction=tx, timeout=2, retry=None)
+
+    snapshot = read(client.collection(PRIVACY_COLLECTION).document(key))
+    privacy = snapshot.to_dict() or {}
+    generation = privacy.get('generation', 0)
+    if (
+        type(generation) is not int
+        or generation < 0
+        or privacy.get(GO_BATCH_CUSTODY) is not True
+        or any(privacy.get(field, False) is not False for field in masks[PRIVACY_COLLECTION][2:])
+    ):
+        raise GoCohortRefused('Go privacy admission unavailable')
+    snapshots = {}
+    live_walk(
+        client,
+        tx,
+        uid,
+        key,
+        read,
+        conversation_ids=(),
+        expected_generation=generation,
+        snapshots=snapshots,
+        live_conversations_out=None,
+        live_user_out=None,
+        deletion_snapshot=None,
+        privacy_snapshot=snapshot,
+        walk_out=None,
+        verified_out=None,
+        live_version_out=None,
+    )
+    user = snapshots.get('user')
+    if not user or user.get('uid', uid) != uid or user.get('private_cloud_sync_enabled', True) is not True:
+        raise GoCohortRefused('Go account unavailable')
+    return generation
+
+
+def _project_external_receipts(
+    store, uid, expected, after, receipts, *, operator_check=None, operator_token=None, seal_only=False
+):
     from google.cloud import firestore
 
     from database.batch_pipeline_privacy import assert_batch_write_allowed
@@ -303,20 +370,35 @@ def _project_external_receipts(store, uid, expected, after, receipts, *, operato
 
     @firestore.transactional
     def project(tx):
-        snap = ref.get(transaction=tx)
+        snap = (
+            ref.get(transaction=tx, field_paths=JOB_OWNER_FIELDS, timeout=2, retry=None)
+            if seal_only
+            else ref.get(transaction=tx)
+        )
         owner = snap.to_dict() or {}
         _check_handback_writer(owner, snap.read_time, operator_token)
+        if seal_only and (
+            not operator_token or not operator_check or owner[HANDBACK_LEASE].get('seal_only') is not True
+        ):
+            raise GoCohortRefused('dedicated handback requires reconciliation')
         if operator_check is not None:
             operator_check(tx, owner, receipts)
         if read_pin(owner) != expected:
             raise GoCustodyConflict('Go Batch handback epoch changed')
         if owner.get('go_batch_handback_cursor', '') != after:
             return  # another retry already committed this page
-        assert_batch_write_allowed(client, tx, uid)
+        if seal_only:
+            read_seal_only_authority(client, tx, uid)
+        else:
+            assert_batch_write_allowed(client, tx, uid)
         writes = []
         for content_id, handle, cancelled in receipts:
             target = sync_content_document(client, uid, content_id)
-            current = target.get(transaction=tx)
+            current = (
+                target.get(transaction=tx, field_paths=JOB_RECEIPT_FIELDS, timeout=2, retry=None)
+                if seal_only
+                else target.get(transaction=tx)
+            )
             if not current.exists:
                 writes.append((target, handle, cancelled))
             elif (current.to_dict().get('engine'), current.to_dict().get('job_id')) != ('go', handle):
@@ -337,7 +419,44 @@ def _project_external_receipts(store, uid, expected, after, receipts, *, operato
             updates[HANDBACK_LEASE] = firestore.DELETE_FIELD
         tx.update(ref, updates)
 
-    project(client.transaction())
+    project(client.transaction(max_attempts=1) if seal_only else client.transaction())
+
+
+def advance_seal_only_handback(store, uid, epoch, after, page, *, token, guard, proof=None, reclaim_after=None):
+    """Advance the dedicated import with SQL already fenced by the trusted caller.
+
+    None parks the owner. Only a verified empty terminal page releases it.
+    This path never invokes the ordinary seal.
+    """
+    if not token or not callable(guard) or step0_session_cohort_contains(uid):
+        raise GoCohortRefused('invalid dedicated import')
+    if page is None:
+        return _transition_handback(
+            store,
+            uid,
+            sealed_epoch=None,
+            operator_token=token,
+            operator_proof=proof,
+            operator_check=guard,
+            reclaim_after=reclaim_after,
+            seal_only=True,
+        )
+    if page:
+        return _project_external_receipts(
+            store,
+            uid,
+            EnginePin('to_python', epoch),
+            after,
+            page,
+            operator_token=token,
+            operator_check=guard,
+            seal_only=True,
+        )
+    if page != []:
+        raise GoCohortRefused('missing dedicated receipts')
+    return _transition_handback(
+        store, uid, sealed_epoch=epoch, operator_token=token, operator_check=guard, seal_only=True
+    )
 
 
 def _transition_handback(
@@ -349,6 +468,7 @@ def _transition_handback(
     operator_token=None,
     operator_proof=None,
     reclaim_after=None,
+    seal_only=False,
 ) -> EnginePin:
     from google.cloud import firestore
 
@@ -356,14 +476,27 @@ def _transition_handback(
 
     @firestore.transactional
     def transition(tx):
-        snap = ref.get(transaction=tx)
+        snap = (
+            ref.get(transaction=tx, field_paths=JOB_OWNER_FIELDS, timeout=2, retry=None)
+            if seal_only
+            else ref.get(transaction=tx)
+        )
         owner = snap.to_dict() or {}
         pin = read_pin(owner)
         lease_update = {}
         if sealed_epoch is None and operator_token is not None:
             if not operator_token or operator_check is None or not operator_proof:
                 raise GoCohortRefused('missing operator proof')
-            if reclaim_after is not None:
+            if seal_only and reclaim_after is not None:
+                lease = owner[HANDBACK_LEASE]
+                if (
+                    not _expired_lease(owner, snap.read_time)
+                    or lease.get('seal_only') is not True
+                    or lease.get('proof') != operator_proof
+                    or owner.get('go_batch_handback_cursor', '') != reclaim_after
+                ):
+                    raise GoCohortRefused('dedicated handback changed')
+            elif reclaim_after is not None:
                 require_handback_reclaim(owner, snap.read_time, reclaim_after)
                 if owner[HANDBACK_LEASE].get('proof') != operator_proof:
                     raise GoCohortRefused('handback receipts or privacy generation changed')
@@ -372,12 +505,15 @@ def _transition_handback(
             lease_update[HANDBACK_LEASE] = {
                 'token': operator_token,
                 'proof': operator_proof,
+                **({'seal_only': True} if seal_only else {}),
                 'epoch': pin.epoch,
                 # Longer than the private child's ten minute lifetime, no renewal.
                 'until': snap.read_time + timedelta(minutes=15),
             }
         else:
             _check_handback_writer(owner, snap.read_time, operator_token)
+            if seal_only and owner[HANDBACK_LEASE].get('seal_only') is not True:
+                raise GoCohortRefused('foreign handback lease')
             if HANDBACK_LEASE in owner:
                 lease_update[HANDBACK_LEASE] = firestore.DELETE_FIELD
         if operator_check is not None:
@@ -411,4 +547,4 @@ def _transition_handback(
             )
         return following
 
-    return transition(store.client.transaction())
+    return transition(store.client.transaction(max_attempts=1) if seal_only else store.client.transaction())

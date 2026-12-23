@@ -153,6 +153,25 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                [
+                    'batch_engine',
+                    'batch_engine_epoch',
+                    'go_batch_external',
+                    'go_batch_handback_cursor',
+                    'go_batch_handback_lease',
+                ],
+                ['engine', 'engine_epoch', 'job_id', 'status'],
+                ['uid', 'data_protection_level', 'migration_status', 'private_cloud_sync_enabled'],
+                ['wipe_status'],
+                [
+                    'generation',
+                    'go_batch_custody',
+                    'blocked',
+                    'purging',
+                    'go_deleting',
+                    'go_deletion_refused',
+                    'go_user_refused',
+                ],
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
                 ['subscription', 'stripe_checkout_state'],
@@ -718,6 +737,7 @@ class StrictFirestore:
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
         # pending-marker masks (a non-transactional read of one or two fields) are modelled.
         if field_paths is not None and field_paths not in (
+            ['engine', 'engine_epoch', 'job_id', 'status'],
             ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],
