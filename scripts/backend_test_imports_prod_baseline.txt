@@ -367,7 +367,6 @@ test_record_seal_sweeper_deploy.py
 test_record_seal_target_patch.py
 test_record_seal_worker_deploy.py
 test_record_token_lease_ci.py
-test_record_wal_handoff_prod_pin.py
 test_recovered_release_sim.py
 test_registry_cleanup_dry_run.py
 test_relevance_metric_is_scraped.py
