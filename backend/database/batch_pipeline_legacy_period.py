@@ -87,7 +87,11 @@ def late_period(job: Any, now: float) -> str | None:
 
 
 def bill_late(late: dict[str, float], already_intake: float) -> dict[str, float]:
-    """Late units' months, leaving speech a partial already billed under ``intake`` where it is."""
+    """Late units' months, less any ``intake`` speech already billed that no on-time unit accounts for.
+
+    Only a partial that did not record its segments, or whose billed speech was erased since, leaves such a gap.
+    It is taken from the earliest months, so the total never changes and nothing is charged twice.
+    """
     result = dict(late)
     for period in sorted(period for period in late if period != 'intake'):
         moved = min(result[period], max(0.0, already_intake - result.get('intake', 0.0)))

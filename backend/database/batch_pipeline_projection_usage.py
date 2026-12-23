@@ -5,6 +5,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 _USAGE_PERIOD = re.compile(r'(\d{4})-(\d{2})')
+# Segments a partial billed as on-time speech. A later close bills each of them the same way, however old it is by
+# then. Separate from the per-period totals, where an older worker would reject a key it does not know.
+ON_TIME_SEGMENTS = 'usage_committed_on_time_segments'
 
 
 def usage_stamp(now: datetime, usage_period: Any) -> datetime:
@@ -120,6 +123,7 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
                 if 'nonidle_periods' in accounting
                 else {}
             ),
+            **({ON_TIME_SEGMENTS: accounting['on_time_segments']} if 'on_time_segments' in accounting else {}),
             'usage_steps': steps,
             'usage_step_times': times,
             'allowance_billed_seconds': billed,

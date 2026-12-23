@@ -76,6 +76,7 @@ from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
 from database import native_finish_transcript
 from database.batch_pipeline_projection_usage import (
+    ON_TIME_SEGMENTS,
     charge_chain,
     commit_usage,
     extend_chain,
@@ -775,6 +776,7 @@ class ProjectionStore:
         nonidle_seconds: dict[str, float] = {}
         idle_execution_seconds = 0.0
         late_seconds: dict[str, float] = {}
+        units: list[tuple[str, dict, float]] = []
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -800,9 +802,18 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
+            units.append((sid, job, value))
+            if len(binding.segment_ids) > 1:
+                sibling_jobs.append(job)
+            if job.get('admitted_priority', job.get('priority')) == 0:
+                source = 'sync_fresh'
+        ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
+        paid_on_time = ledger.get(ON_TIME_SEGMENTS) or () if ledger.get('status') == BATCH_PARTIAL_STATUS else ()
+        on_time: list[str] = []
+        for sid, job, value in units:
             marker = job.get('idle_backlog')
             period = stamped_period(job)
-            late = late_period(job, now)
+            late = None if sid in paid_on_time else late_period(job, now)
             if marker or late:  # Not speech spoken now: stays out of the live fair-use windows.
                 idle_execution_seconds += value
             if marker and period is None:
@@ -813,14 +824,11 @@ class ProjectionStore:
             else:
                 # Older unmarked admissions may predate legacy stamps. The empty key uses intake attribution.
                 period = period or legacy_period(job)
+                if not period and not late:
+                    on_time.append(sid)
                 months = nonidle_seconds if period else late_seconds
                 period = period or late or 'intake'
                 months[period] = months.get(period, 0.0) + value
-            if len(binding.segment_ids) > 1:
-                sibling_jobs.append(job)
-            if job.get('admitted_priority', job.get('priority')) == 0:
-                source = 'sync_fresh'
-        ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
         if held and not batch_projection_ledger_owner_matches(
             ledger, binding.job_id, binding.run_token, binding.run_epoch
         ):
@@ -911,7 +919,7 @@ class ProjectionStore:
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
-            **({'nonidle_periods': nonidle_seconds} if held else {}),
+            **({'nonidle_periods': nonidle_seconds, 'on_time_segments': on_time} if held else {}),
             'fair_use_seconds': seconds - idle_execution_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
