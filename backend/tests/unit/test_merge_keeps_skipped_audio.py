@@ -6,6 +6,8 @@ deletion itself are stand-ins.
 
 import logging
 import struct
+from contextlib import nullcontext
+from dataclasses import asdict
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -16,6 +18,7 @@ from tests.unit.test_audio_custody_frames import frame
 from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
 from utils.conversations import merge_conversations as merge
 from utils.other import audio_outbox, storage
+from utils.other.audio_framed_projection import upload_projection
 
 UID, RATE, START = 'owner', 16000, 1000.0
 PCM = struct.pack('<h', 7) * RATE  # one second
@@ -148,7 +151,9 @@ def test_disabled_gapped_packs_stop_the_merge(world, monkeypatch, caplog):
     assert_stopped(world, run_merge(world, caplog), 'disabled')
 
 
-@pytest.mark.parametrize('values', [{'capture_end': 'nan'}, {'capture_end': '999.0'}])
+@pytest.mark.parametrize(
+    'values', [{'capture_end': 'nan'}, {'capture_end': '999.0'}, {'capture_start': 'inf', 'capture_end': 'inf'}]
+)
 def test_a_pack_without_valid_times_stops_the_merge_even_beside_a_chunk(world, caplog, values):
     set_metadata(store_pack(world)[0], **values)
     store_chunk(world, START - 1, 3)
@@ -200,18 +205,60 @@ def test_encoded_audio_the_listing_cannot_place_stops_the_merge(world, caplog):
     assert_stopped(world, run_merge(world, caplog), 'name')
 
 
-def test_a_projection_with_a_damaged_receipt_stops_the_merge(world, caplog):
-    chunk = store_chunk(world, START, 1)
-    set_metadata(chunk, framed_receipt='damaged')
+def store_damaged_projection(bucket):
+    """A projection exactly as Pusher writes it, whose receipt metadata is then damaged."""
+    receipt = audio_outbox.commit_pcm_window(
+        UID, PCM, 'a', START, RATE, 'root', 0, [frame(PCM, START)], data_protection_level='standard', framed=True
+    )
+    chunk = {'data': PCM, 'custody_receipt': asdict(receipt)}
+    (path,) = upload_projection(bucket, bucket, UID, 'a', [chunk], 'standard', RATE, lambda *a: nullcontext())
+    set_metadata(bucket.blob(path), framed_receipt='damaged')
+    return receipt
+
+
+def test_a_damaged_projection_stops_the_merge_when_its_pack_is_gone(world, caplog):
+    receipt = store_damaged_projection(world)
+    world.blob(receipt.path).data = world.blob(receipt.manifest_path).data = None
     assert_stopped(world, run_merge(world, caplog), 'projection')
 
 
-def test_raw_audio_keeps_its_source_while_archive_reads_are_off(world, monkeypatch, caplog):
+def test_a_damaged_projection_is_covered_by_its_readable_pack(world, caplog):
+    store_damaged_projection(world)
+    done, (line,) = run_merge(world, caplog)
+    assert done is True
+    assert 'outcome=covered attempt=1 objects=1 seconds=1.0 uncovered_seconds=0.0' in line
+
+
+def test_a_tiny_pack_still_needs_another_copy(world, caplog):
+    set_metadata(store_pack(world)[0], codec='unknown', capture_end=repr(START + 0.05))
+    assert_stopped(world, run_merge(world, caplog), 'codec')
+
+
+def test_a_hole_inside_a_skipped_pack_stops_the_merge(world, caplog):
+    damaged_manifest(world)
+    store_chunk(world, START, 0.5)
+    store_chunk(world, START + 0.55, 0.45)
+    assert_stopped(world, run_merge(world, caplog), 'invalid')
+
+
+def test_the_other_source_does_not_count_as_cover(world, caplog):
+    damaged_manifest(world)
+    store_chunk(world, START - 1, 3, 'b')
+    assert_stopped(world, run_merge(world, caplog), 'invalid')
+
+
+@pytest.mark.parametrize('covered', [False, True])
+def test_raw_audio_keeps_its_source_while_archive_reads_are_off(world, monkeypatch, caplog, covered):
+    """The switch still stops every raw read: only chunks are copied, and raw audio without one stays."""
     monkeypatch.setattr(storage.audio_archive, 'admitted', lambda uid, phase: False)
+    monkeypatch.setattr(storage, 'read_pack', MagicMock(side_effect=AssertionError('raw audio was read')))
     store_pack(world)
+    if covered:
+        store_chunk(world, START, 1)
     done, _ = run_merge(world, caplog)
-    assert done is False
-    world.delete_source.assert_not_called()
+    assert done is covered
+    assert bool(world.delete_source.call_count) is covered
+    storage.read_pack.assert_not_called()
 
 
 def test_an_ordinary_merge_logs_nothing(world, caplog):
