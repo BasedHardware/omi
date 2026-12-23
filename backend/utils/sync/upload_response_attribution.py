@@ -202,7 +202,14 @@ def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> str 
     if status == '409' and branch == 'session_mismatch':
         if not isinstance(outcome, str) or outcome not in _ROLLOVER_REFUSALS:
             outcome = UNKNOWN
-    elif status != '202' or outcome != 'replayed' or json.loads(answer.body).get('status') != 'completed':
+    elif (
+        status != '202'
+        or (
+            outcome != 'replayed'
+            and not (outcome == 'stored' and s1 and (not unsigned or route == '/v2/sync-local-files'))
+        )
+        or json.loads(answer.body).get('status') != 'completed'
+    ):
         return None
     if unsigned:
         outcome = f'unsigned_{outcome}'
@@ -274,7 +281,7 @@ _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     intake_error go_router_ineligible go_status_missing repaired_clock_batch_declined go_intake_ineligible go_byok
     go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
     go_handback_unavailable go_pin_unavailable go_record_target go_unsupported_target go_session_closed
-    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot
+    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot go_intake_paused
     """.split())
 
 

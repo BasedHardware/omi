@@ -18,8 +18,7 @@ from utils.other.gcs_read_reuse import (
 )
 from utils.observability.sync_phases import sync_phase
 import datetime
-import base64
-import google_crc32c
+from utils.other.record_wal_readback import verified_original
 import hashlib
 import io
 import json
@@ -2824,34 +2823,7 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         data_protection_level=protection,
         bucket=bucket,
     )
-    blob = bucket.blob(path)
-    blob.reload(timeout=10, retry=None)
-    generation = int(blob.generation or 0)
-    if generation <= 0 or not blob.size or not blob.crc32c:
-        raise ValueError('original requires generation size and checksum')
-    if any((blob.metadata or {}).get(key) != value for key, value in expected.items()):
-        raise ValueError('original metadata conflict')
-    stored = blob.download_as_bytes(if_generation_match=generation, timeout=10, retry=None)
-    checksum = base64.b64encode(google_crc32c.value(stored).to_bytes(4, 'big')).decode()
-    if len(stored) != int(blob.size) or checksum != blob.crc32c:
-        raise ValueError('original stored checksum mismatch')
-    plaintext = stored
-    if protection == 'enhanced':
-        plaintext, consumed = encryption.decrypt_audio_chunk(stored, uid)
-        if consumed != len(stored):
-            raise ValueError('original ciphertext framing mismatch')
-    if len(plaintext) != entry['size'] or hashlib.sha256(plaintext).hexdigest() != entry['sha256']:
-        raise ValueError('original plaintext identity mismatch')
-    return {
-        'file_id': entry['file_id'],
-        'name': entry['name'],
-        'size': len(plaintext),
-        'sha256': entry['sha256'],
-        'generation': str(generation),
-        'stored_size': len(stored),
-        'crc32c': checksum,
-        'uri': f'gs://{destination or private_cloud_sync_bucket}/{path}#{generation}',
-    }
+    return verified_original(bucket, path, uid, entry, expected, protection, None)
 
 
 def delete_record_wal_original(uid, receipt):

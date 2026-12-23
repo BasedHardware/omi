@@ -35,7 +35,7 @@ func testStore(t *testing.T) (*Store, *queue.Store) {
 	if err := s.Ready(t.Context()); err == nil || !strings.Contains(err.Error(), "sessionprivacy.Migrate") {
 		t.Fatalf("missing publication dependency: %v", err)
 	}
-	for _, file := range []string{"002_privacy.sql", "004_purge.sql"} {
+	for _, file := range []string{"002_privacy.sql", "004_purge.sql", "008_purge_wait.sql"} {
 		raw, err := os.ReadFile("../sessionprivacy/migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

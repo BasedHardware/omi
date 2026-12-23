@@ -820,12 +820,16 @@ server-batch recording with no jobs. From the one-hour deadline until 29
 days after server creation, a private-sync recording in this state returns
 503 `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`
 and a one-hour retry hint. The current session, device and source must
-match. A retry rechecks custody. The hint is never a receipt or permission
-to start another pipeline. Released clients can ignore the header.
+match. A retry rechecks custody. The hint neither confirms receipt nor authorizes another pipeline. Released clients can ignore the header.
+All upload 503s with `record_capture_pending` carry it. Affected builds get [other temporary 503s in that form for old files](changes/2026-12-23-upload-retry-mark.md).
 No path creates a legacy twin. Desktop uploads targeting an existing
 from-segments row use the same projection contract and atomically reserve
 `batch_sync_v1`; sync upload metering remains on the existing sync path. Native
 live record projection does not charge the same live speech a second time.
+
+For a closed job backed only by processed chunks, [signed phone original retention](changes/2026-12-22-signed-phone-original.md)
+can keep a verified separate copy without proving transcript coverage. Failed writes can reserve capacity and delay merges.
+Accepted originals have no automatic expiry. Conversation or account erasure covers every generation in both buckets.
 
 Record projection is transactional against the original conversation ID. It waits
 for finalize, replaces unannotated provisional segments within the capture unit,
