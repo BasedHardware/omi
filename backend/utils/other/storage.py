@@ -1387,6 +1387,11 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
 
 
+def delete_conversation_chunks(uid: str, conversation_id: str) -> None:
+    """Erase the audio chunks stored under one conversation and nothing else. The caller holds the account gate."""
+    _delete_owner_bucket_prefix(get_private_cloud_sync_bucket(), f'chunks/{uid}/{conversation_id}/')
+
+
 @object_get_reader(Reader.PLAYBACK_MEDIA)
 def download_and_decode_chunk_blob(
     bucket: Any,

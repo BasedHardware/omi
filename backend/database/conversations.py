@@ -4133,10 +4133,10 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
 
 
-def delete_conversation(uid, conversation_id, *, merged_into=None):
+def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False):
     """Delete a conversation and every subcollection underneath it.
 
-    ``merged_into`` names the row a merge moved the words to; see ``delete_document``.
+    ``merged_into`` names the row a merge moved the words to. For it and ``erase_later`` see ``delete_document``.
 
     Firestore does not cascade, and a conversation owns more than ``photos``: the per-provider
     post-processing transcripts (verbatim segment text), the Hume emotion predictions, and the
@@ -4157,7 +4157,7 @@ def delete_conversation(uid, conversation_id, *, merged_into=None):
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        delete_document(db, conversation_ref, uid, conversation_id, merged_into)
+        delete_document(db, conversation_ref, uid, conversation_id, merged_into, erase_later=erase_later)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

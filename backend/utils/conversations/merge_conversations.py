@@ -50,7 +50,7 @@ from utils.conversations.projection_payload import omit_null_processing_state
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
-from utils.cloud_tasks import is_audio_merge_dispatch_enabled
+from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -1031,9 +1031,14 @@ def _go_bound(uid: str, conversation_id: str) -> bool:
     return bool(row and row.get(GO_SESSION_BINDING))
 
 
+def _erase_later() -> Dict[str, bool]:
+    """A merge's own removals owe later audio erasures, as a delete does, where those tasks are dispatched."""
+    return {'erase_later': True} if is_conversation_batch_purge_dispatch_configured() is True else {}
+
+
 def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str]) -> None:
     if merged_into:
-        conversations_db.delete_conversation(uid, conversation_id, merged_into=merged_into)
+        conversations_db.delete_conversation(uid, conversation_id, merged_into=merged_into, **_erase_later())
     else:
         conversations_db.delete_conversation(uid, conversation_id)
 
@@ -1251,7 +1256,7 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
     except Exception as e:
         logger.error(f"Error deleting merged conversation vector for {merged_conversation_id}: {e}")
     try:
-        conversations_db.delete_conversation(uid, merged_conversation_id)
+        conversations_db.delete_conversation(uid, merged_conversation_id, **_erase_later())
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
     return True

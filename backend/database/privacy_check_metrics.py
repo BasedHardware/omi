@@ -13,6 +13,7 @@ import threading
 import time
 
 from google.api_core import exceptions as google_errors
+from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Counter, Gauge, Histogram
 from config.plan_catalog import PlanType
 from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
@@ -133,6 +134,25 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
     'omi_batch_pipeline_privacy_post_window_census_observed_at_seconds',
     'Unix time of the last successful late-sweep census by this replica',
 )
+
+
+SESSION_AUDIO_PURGE_PASSES = Counter(
+    'omi_go_session_audio_purge_passes_total',
+    'Dispatcher passes over the audio erasures owed by deletes and Go playable-audio saves, by whether one was overdue',
+    ['result'],
+)
+for _result in ('clear', 'overdue', 'error'):
+    SESSION_AUDIO_PURGE_PASSES.labels(_result)
+
+
+def observe_session_audio_overdue(collection, now) -> None:
+    result = 'error'
+    try:
+        late = collection.where(filter=FieldFilter('overdue_at', '<=', now)).limit(1)
+        result = 'overdue' if list(late.stream(timeout=5, retry=None)) else 'clear'
+    except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
+        logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
+    SESSION_AUDIO_PURGE_PASSES.labels(result).inc()
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:

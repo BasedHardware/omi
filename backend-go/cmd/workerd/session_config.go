@@ -21,6 +21,7 @@ type sessionConfig struct {
 	routeMetrics                      bool
 	secondTranscriber                 bool
 	keepStagedAudio                   bool
+	saveAudio                         bool
 	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
 	// The deployment has no native batch profile binding yet.
@@ -73,6 +74,10 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.keepStagedAudio, err = sessionSwitch(lookup, "GO_BATCH_KEEP_STAGED_AUDIO")
+	if err != nil {
+		return err
+	}
+	s.saveAudio, err = sessionSwitch(lookup, "GO_BATCH_SAVE_SESSION_AUDIO")
 	if err != nil {
 		return err
 	}
