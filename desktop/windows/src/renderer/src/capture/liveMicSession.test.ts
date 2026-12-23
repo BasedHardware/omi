@@ -36,6 +36,11 @@ vi.mock('../lib/transcriptionClient', async (importOriginal) => {
   }
 })
 
+const flag = vi.hoisted(() => ({ longBuffer: true }))
+vi.mock('../lib/longReconnectBuffer', () => ({
+  longReconnectBufferEnabled: () => flag.longBuffer
+}))
+
 vi.mock('../lib/liveConversation', () => ({
   isConversationBoundary: () => false,
   onFinalizeRequest: () => () => {}
@@ -95,6 +100,7 @@ beforeEach(() => {
   // Reconnect delay now carries decorrelating jitter (rand()*1s). Pin rand to 0 so
   // the delay equals the exact exponential base these timing assertions advance by.
   vi.spyOn(Math, 'random').mockReturnValue(0)
+  flag.longBuffer = true
   calls.length = 0
   storeSegments.length = 0
   stop.mockClear()
@@ -300,6 +306,45 @@ describe('startLiveMicSession in-place reconnect', () => {
     // The reconnected socket reports the backend on the first call's callbacks.
     latest().cb.onBackend('omi')
     expect(getLiveMicSessionHealth()).toBe('ready')
+    ctrl.stop()
+  })
+
+  const speak = (): void =>
+    latest().cb.onLine({ id: 's1', speaker: 'You', text: 'one two three four five six' })
+
+  it('an outage longer than the silence timeout does not end the session holding its audio', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    speak()
+    latest().cb.onError(closed())
+    // 180s down: every reopen fails, and no text can arrive.
+    for (let s = 0; s < 180; s++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      if (reconnect.mock.calls.length > 0) {
+        reconnect.mockClear()
+        latest().cb.onError(closed())
+      }
+    }
+    expect(stop).not.toHaveBeenCalled()
+    // Back up: the replay gets a full silence window to produce text, then it ends as usual.
+    latest().cb.onBackend('omi')
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(stop).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(stop).toHaveBeenCalledOnce()
+    ctrl.stop()
+  })
+
+  it('kill switch: silence during an outage ends the session as before', async () => {
+    flag.longBuffer = false
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    speak()
+    latest().cb.onError(closed())
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(stop).toHaveBeenCalledOnce()
     ctrl.stop()
   })
 
