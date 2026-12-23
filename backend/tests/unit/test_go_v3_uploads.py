@@ -39,7 +39,9 @@ def test_python_projection_stores_the_shared_row(batch_projection, monkeypatch, 
     monkeypatch.setattr(triggers, 'v3_intake_held_out', lambda uid: False)
     monkeypatch.setattr(triggers, 'changed', Mock())
     lane.projector.clock = lambda: lane.work.capture_at + case['age_seconds']
-    work = replace(lane.work, capture_time_trust=case['capture_time_trust'], requires_compute_admission=False)
+    # Python records only distrust: a trusted clock is an absent field.
+    trust = 'untrusted' if case['capture_time_trust'] == 'untrusted' else None
+    work = replace(lane.work, capture_time_trust=trust, requires_compute_admission=False)
     lane.context['conversation_id'] = None
     lane.client.rows[(f'{lane.namespace}_jobs', 'segment')].update(
         work.to_dict(), projection_binding=asdict(replace(lane.binding, target_conversation_id=None))
@@ -77,15 +79,30 @@ def _go_row(name, started, *lines, **extra):
     }
 
 
+def _python_row(row):
+    """The same upload as Python stores it: the shared row without Go's binding."""
+    return {key: value for key, value in row.items() if key != 'sync_batch_session_id'}
+
+
+def _seen(cards):
+    """What an owner can tell apart about a list of cards."""
+    keys = ('id', 'v3_recording_ids', 'status', 'home_hidden', 'recording', 'v3_process_pending')
+    return [{**{key: card.get(key) for key in keys}, 'text': _text(card)} for card in cards]
+
+
+def _text(card):
+    return ' '.join(segment['text'] for segment in card['transcript_segments'])
+
+
 @pytest.mark.asyncio
-async def test_an_upload_beside_a_live_recording_gives_one_card(passes):  # noqa: F811
-    run, prompts, _ = passes
+async def test_an_upload_beside_a_live_recording_gives_the_card_python_gives(passes):  # noqa: F811
+    run, _, _ = passes
     started = datetime.now(timezone.utc) - timedelta(hours=2)
     live = source(
         'live',
-        started_at=started,
+        started_at=started - timedelta(seconds=3),
         finished_at=started + timedelta(seconds=6),
-        transcript_segments=[{'text': LIVE_LINE, 'start': 0, 'end': 6, 'speaker_id_scope': 'socket:0'}],
+        transcript_segments=[{'text': LIVE_LINE, 'start': 0, 'end': 9, 'speaker_id_scope': 'socket:0'}],
     )
     upload = _go_row(
         'fresh',
@@ -93,31 +110,32 @@ async def test_an_upload_beside_a_live_recording_gives_one_card(passes):  # noqa
         (0.2, 6.1, LIVE_LINE, 'final:batch:a'),
         (20, 26, 'Can you call the caterer before lunch and confirm the number of guests?', 'final:batch:b'),
     )
-    (card,) = (await run({'live': live, 'go': upload}))[4]
-    assert sorted(card['v3_recording_ids']) == ['go', 'live'] and card['v3_derived']
-    text = ' '.join(segment['text'] for segment in card['transcript_segments'])
-    assert text.count('planning meeting') == 1 and 'call the caterer' in text
-    assert len(prompts) == 1 and card['v3_process_pending']
+    cards = (await run({'live': live, 'go': upload}))[4]
+    (card,) = cards
+    assert sorted(card['v3_recording_ids']) == ['go', 'live'] and card['v3_derived'] and card['v3_process_pending']
+    assert _text(card).count('planning meeting') == 1 and 'call the caterer' in _text(card)
     # The source stays off Home. Its card is what the owner sees.
-    assert not card.get('recording') and not card.get('home_hidden')
-    assert home_step.classify(card) != home_step.NOISE
+    assert not card.get('recording') and home_step.classify(card) != home_step.NOISE
+    assert _seen(cards) == _seen((await run({'live': live, 'go': _python_row(upload)}))[4])
 
 
 @pytest.mark.asyncio
-async def test_late_words_refresh_the_notes_and_a_repeated_publish_does_not(passes):  # noqa: F811
+async def test_late_words_reach_the_cards_python_gives_and_a_repeated_publish_changes_nothing(passes):  # noqa: F811
     run, prompts, _ = passes
     started = datetime.now(timezone.utc) - timedelta(hours=2)
     first = (0, 60, 'first planning words ' * 40, 'final:batch:a')
-    (card,) = (await run({'go': _go_row('fresh', started, first)}))[4]
-    written = {**card, 'v3_process_pending': False, 'v3_notes_written': True}
-    existing = {card['id']: written}
+    upload = _go_row('fresh', started, first)
+    (card,) = (await run({'go': upload}))[4]
+    existing = {card['id']: {**card, 'v3_process_pending': False, 'v3_notes_written': True}}
 
-    (repeated,) = (await run({'go': _go_row('fresh', started, first)}, existing=existing))[4]
+    (repeated,) = (await run({'go': upload}, existing=existing))[4]
     assert repeated['id'] == card['id'] and not repeated.get('v3_process_pending') and len(prompts) == 1
 
     late = _go_row('fresh', started, first, (70, 130, 'late words about the budget ' * 30, 'final:batch:b'))
-    (refreshed,) = (await run({'go': late}, existing=existing))[4]
-    assert refreshed['id'] == card['id'] and refreshed['v3_process_pending'] and 'budget' in str(refreshed)
+    cards = (await run({'go': late}, existing=existing))[4]
+    (landed,) = [row for row in cards if 'budget' in _text(row)]
+    assert landed['v3_process_pending'] and card['id'] in {row['id'] for row in cards}
+    assert _seen(cards) == _seen((await run({'go': _python_row(late)}, existing=existing))[4])
 
 
 @pytest.mark.asyncio
