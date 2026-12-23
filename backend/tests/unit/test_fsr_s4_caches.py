@@ -650,7 +650,7 @@ def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkey
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('enabled,expected', [(False, 8), (True, 2)])
@@ -799,7 +799,7 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
     monkeypatch.setattr(cache, '_redis', lambda: real)
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert users.get_user_subscription('u').plan == PlanType.operator
-    assert len(env[0].reads) == 3
+    assert len(env[0].reads) == 4  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('dedupe', [False, True])
@@ -1018,7 +1018,7 @@ def test_fresh_entitlement_refresh_discards_auth_memo_but_dedupes(env, monkeypat
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('delay', [5, 31])
