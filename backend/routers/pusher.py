@@ -371,15 +371,9 @@ async def _commit_durable_audio_window(
 ) -> Optional[AudioReceipt]:
     """Commit one immutable media+manifest pair for a buffered audio window.
 
-    The per-message path this replaces wrote a custody pair per opcode-101
-    frame; at the ~0.5-1 s message cadence that was ~15-18M GCS writes/day
-    fleet-wide. Windows ride the same flush boundaries the batched .batch.enc
-    path always used (60 s of audio, conversation switch, discontinuity,
-    process request, shutdown), so a receipt still exists only after both
-    immutable objects commit and nothing acknowledged is ever uncommitted.
-    An audio ACK still requires both remote objects; a failed commit leaves
-    the producer unacknowledged. Returns None when there is no window to
-    commit.
+    Windows close at 60 seconds, conversation switches, discontinuities,
+    process requests or shutdown. Only acknowledge after both objects commit.
+    Empty windows and admission refusals return None without transferring custody.
     """
     if not frames or start is None:
         return None
@@ -1458,9 +1452,7 @@ async def _run_websocket_util_trigger(
         durable_tail_has_receipt = False
         durable_commit_unresolved = False
         discarded: LiveAudioWindow | None = None
-        # The socket's one terminal disposition for a durable window whose
-        # commit outcome is unknown. Set together with the fence; later flushes
-        # and the teardown tail observe it instead of attempting storage again.
+        # Later flushes and shutdown share this terminal disposition.
         durable_commit_disposition: Optional[str] = None
         pcm_admission_cancelled = False
         # Audio-timeline v2 continuity for this socket: the projected end of
@@ -1471,17 +1463,8 @@ async def _run_websocket_util_trigger(
         def settle_durable_commit_unresolved(exc: BaseException, *, stage: str) -> None:
             """Close the producer fence with exactly one recorded disposition.
 
-            An unknown storage outcome is never rerun, so the retained window
-            stays unacknowledged for client WAL replay and its producer token
-            stays held. The fence and its disposition are set once: every later
-            flush or tail on this socket observes them instead of raising, so a
-            single failed or unknown commit produces one record, not one per
-            tail. Telemetry faults never change the socket outcome.
-
-            Failure-counter ownership stays with the storage helper, which
-            records the dispatch failure before re-raising; this settlement
-            adds only the pre-durability loss signal, so one disposition can
-            never increment the same failure series twice.
+            Hold the token for client WAL replay. The storage helper already
+            counts dispatch failures, so only record the prevented drop here.
             """
             nonlocal durable_commit_unresolved, durable_commit_disposition
             durable_commit_unresolved = True
@@ -1542,10 +1525,7 @@ async def _run_websocket_util_trigger(
                         tail=tail,
                     )
             except BaseException as exc:
-                # A failed/cancelled dispatch can have committed remotely. The
-                # shutdown tail must never rerun that unknown storage operation:
-                # close the fence with one disposition and let the socket end
-                # once instead of raising again on every later tail.
+                # A cancelled dispatch may have committed remotely. Never retry it at shutdown.
                 if not durable_tail_has_receipt:
                     window.observation.failed(exc)
                     settle_durable_commit_unresolved(exc, stage='window_tail' if tail else 'commit')
@@ -1565,10 +1545,7 @@ async def _run_websocket_util_trigger(
                     return
             if durable_audio:
                 if durable_commit_unresolved:
-                    # The outcome is unknown and its one disposition is already
-                    # recorded. Later flushes and the teardown tail must never
-                    # rerun that storage operation or raise: the retained window
-                    # and its producer token stay fenced for client WAL replay.
+                    # Keep the original window and token fenced for client WAL replay.
                     return
                 if private_cloud_sync_enabled and private_cloud_sync_buffer:
                     # Move the originals, without copying or releasing their
@@ -1680,22 +1657,14 @@ async def _run_websocket_util_trigger(
         async def finish_receive() -> None:
             nonlocal inline_finish_conversation, websocket_active, websocket_close_code
             nonlocal application_failed, durable_tail_has_receipt
-            # Flush any remaining private cloud sync buffer before shutdown.
-            # The durable window tail is the last-chance custody commit: if it
-            # fails, the producer stays unacknowledged (never a false receipt)
-            # and the tail is replayable by the client — count it, never mask
-            # the close path with the commit failure.
+            # Shutdown is the final commit opportunity. The client can replay an unacknowledged tail.
             if len(private_cloud_sync_buffer) > 0:
                 logger.info(f"Flushed final private cloud buffer: {len(private_cloud_sync_buffer)} bytes {uid}")
             tail_committed = False
             durable_tail_has_receipt = False
             try:
-                # Cancelling admission leaves the unacknowledged window for
-                # WAL replay. Never start storage (or ACK a departed peer) in
-                # this cancellation cleanup, which must not wait on GCS retries.
-                # A settled unknown outcome is equally untouchable: its one
-                # disposition already holds the fence, so retrying here would
-                # rerun storage and turn one failure into a raise per tail.
+                # Cancellation must not start storage or ACK a departed peer.
+                # An unresolved dispatch already holds the fence and cannot be rerun.
                 if not pcm_admission_cancelled and not durable_commit_unresolved:
                     await _queue_private_cloud_chunk(tail=True)
                     tail_committed = durable_audio and not refused_windows
