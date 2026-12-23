@@ -115,6 +115,33 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(git("show", f"{tree}:{doc}"), b"store documentation\n")
         self.assertEqual(git("show", f"{tree}:app/lib/services/wals/CUSTODY.dart"), b"added\n")
 
+    def test_omits_the_records_a_flagged_fix_must_change(self):
+        records = (
+            "backend/docs/feature-flag-registry.md",
+            "config/feature-flags.yaml",
+            "web/admin/docs/posthog-events.md",
+        )
+
+        def write(path, text):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text(text)
+            git("add", path)
+
+        for path in records:
+            write(path, "store copy")
+        base = self.commit("app/lib/base.dart")
+        for path in records:
+            write(path, "new row")
+        fix = self.commit("app/lib/flagged.dart")
+        tree = prepare(base, [fix])["tree"]
+        self.assertEqual(git("diff", "--name-only", base, tree, "--", "app", *records), b"app/lib/flagged.dart\n")
+        for lookalike in ("config/feature-flags.yml", "config/other.yaml", "app/config/feature-flags.yaml"):
+            with self.subTest(lookalike=lookalike):
+                write(lookalike, "unsupported")
+                mixed = self.commit("app/lib/start.dart", lookalike)
+                with self.assertRaisesRegex(ValueError, "unsupported path"):
+                    prepare(base, [mixed])
+
     def test_rejects_lookalikes_even_with_a_dart_fix(self):
         for name in ("CUSTODY.swift", "CUSTODY.md.kt", "CUSTODY.png", "OTHER.md"):
             with self.subTest(name=name):

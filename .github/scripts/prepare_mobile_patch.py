@@ -20,6 +20,14 @@ def git(*args: str, index: str | None = None, data: bytes | None = None) -> byte
 
 
 CUSTODY_DOC = "app/lib/services/wals/CUSTODY.md"
+# Repository records that CI makes a flagged Dart fix change in the same PR. None is an
+# app build input, so the candidate keeps the store source's copy of each.
+RECORDS = (
+    CUSTODY_DOC,
+    "backend/docs/feature-flag-registry.md",
+    "config/feature-flags.yaml",
+    "web/admin/docs/posthog-events.md",
+)
 
 
 # Codemagic runs the candidate's own workflow and patch tooling, so a candidate
@@ -65,7 +73,7 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 before, after = header.lstrip(b":").split()[:2]
                 if {before, after} - {b"100644", b"000000"}:
                     raise ValueError(f"Unexpected file mode for {path!r}")
-                if path == CUSTODY_DOC.encode():
+                if path in {record.encode() for record in RECORDS}:
                     continue
                 if path.startswith(b"app/lib/") and path.endswith(b".dart"):
                     has_code = True
