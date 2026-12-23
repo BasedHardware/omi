@@ -458,33 +458,6 @@ async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, qui
     assert not archive._charged
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('limit', ['SESSION_HELD_BYTES', 'PROCESS_HELD_BYTES'])
-async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(world, quick, monkeypatch, limit):
-    pack = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)  # Raw and encoded.
-    quick(**{limit: 6 * pack + (hold._held_bytes if limit == 'PROCESS_HELD_BYTES' else 0)})
-    release, commit = threading.Event(), live_audio_archive.commit_capture
-
-    def hung(*args, **kwargs):
-        release.wait(30)
-        return commit(*args, **kwargs)
-
-    monkeypatch.setattr(live_audio_archive, 'commit_capture', hung)
-    account, archive, accepted = Account(), LiveAudioArchive(host()), 0
-    try:
-        with pytest.raises(AudioBackpressure):
-            for index in range(10 * 60):
-                accepted += 1  # The frame that reaches the limit is kept too.
-                await speak(archive, index, 1)
-        assert not archive.failed and accepted <= 6 * 60 + 1
-    finally:
-        release.set()
-    await archive.leave()
-    await settled(archive)  # It reports the totals.
-    assert stored(world) == [float(index) for index in range(accepted)]
-    assert account.delta() == {'received': accepted, 'committed': accepted}
-
-
 @pytest.fixture
 def stalled(monkeypatch):
     """Storage writes that hang until the test sets ``release``. ``peak`` is the most at once."""
@@ -506,6 +479,24 @@ def stalled(monkeypatch):
     monkeypatch.setattr(live_audio_archive, 'commit_capture', hung)
     yield state
     state.release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit', ['SESSION_HELD_BYTES', 'PROCESS_HELD_BYTES'])
+async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(world, quick, stalled, limit):
+    pack = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)  # Raw and encoded.
+    quick(**{limit: 6 * pack + (hold._held_bytes if limit == 'PROCESS_HELD_BYTES' else 0)})
+    account, archive, accepted = Account(), LiveAudioArchive(host()), 0
+    with pytest.raises(AudioBackpressure):
+        for index in range(10 * 60):
+            accepted += 1  # The frame that reaches the limit is kept too.
+            await speak(archive, index, 1)
+    assert not archive.failed and accepted <= 6 * 60 + 1
+    stalled.release.set()
+    await archive.leave()
+    await settled(archive)  # It reports the totals.
+    assert stored(world) == [float(index) for index in range(accepted)]
+    assert account.delta() == {'received': accepted, 'committed': accepted}
 
 
 async def until(condition, seconds=5):
