@@ -35,7 +35,7 @@ def test_upload_facts_reach_the_new_conversation_and_never_cost_the_audio(monkey
         upload = go_session.Upload(UID)
         upload.bind_capture(bound)
         with pytest.raises(Exception):
-            go_session._submit(UID, b'{}', 'handle', **upload._facts())
+            go_session._submit(UID, b'{}', 'handle', capture=upload._capture)
         upload.close()
     assert json.loads(sent[0]) == facts and sent[1] is None
 

@@ -23,7 +23,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_reliability_experiment_outline_keep_stored import passes  # noqa: F401
-from utils.batch_pipeline import go_session
+from utils.batch_pipeline import go_session, go_usage
 from utils.conversations import home_step
 from utils.conversations.v3 import service, triggers
 
@@ -146,7 +146,7 @@ def test_only_owners_python_admits_send_the_verdict(monkeypatch, enabled, held_o
 def test_an_oversized_place_never_costs_the_verdict():
     upload = go_session.Upload(UID)
     upload.bind_capture({'v3': True, 'geolocation': {'address': 'x' * 5000}})
-    assert json.loads(upload._facts()['capture']) == {'v3': True}
+    assert json.loads(upload._capture) == {'v3': True}
     upload.close()
 
 
@@ -180,7 +180,10 @@ def wake(monkeypatch):
     app.dependency_overrides[enrichment_route.verify_enrichment_task] = lambda: 0
     changed = Mock()
     monkeypatch.setattr(triggers, 'changed', changed)
-    return SimpleNamespace(client=TestClient(app), changed=changed, monkeypatch=monkeypatch)
+    monkeypatch.setattr(enrichment_route.reprocess, 'owns_runtime', lambda: True)
+    publish = Mock()
+    monkeypatch.setattr(go_usage, 'publish_owner', publish)
+    return SimpleNamespace(client=TestClient(app), changed=changed, publish=publish, monkeypatch=monkeypatch)
 
 
 def test_go_wake_runs_the_builder_trigger_python_uses(wake):
@@ -188,6 +191,7 @@ def test_go_wake_runs_the_builder_trigger_python_uses(wake):
     response = wake.client.post('/v2/enrichment/run', json=body)
     assert (response.status_code, response.json()) == (200, {'status': 'woken'})
     assert wake.changed.call_args.args == (UID, 'go')
+    wake.publish.assert_called_once_with(UID)  # no summary delivery follows to settle the usage
     for bad in ({**body, 'uid': None}, {**body, 'conversation_id': 'a/b'}, {'kind': 'v3_wake'}):
         assert wake.client.post('/v2/enrichment/run', json=bad).status_code == 400
     wake.monkeypatch.setattr(enrichment_route.reprocess, 'owns_runtime', lambda: False)
