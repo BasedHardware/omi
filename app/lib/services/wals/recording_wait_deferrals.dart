@@ -272,6 +272,8 @@ class RecordingWaitDeferrals {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
       if (decoded.containsKey('owner') ? decoded['owner'] != owner : decoded['ownerHash'] != _storageKey(owner)) return;
+      final failedHolds = decoded['failedHolds'];
+      if (failedHolds is List) _failedHolds.addAll(failedHolds.whereType<String>());
       final waits = decoded['waits'];
       if (waits is! Map<String, dynamic>) return;
       final now = _now().millisecondsSinceEpoch;
@@ -301,8 +303,6 @@ class RecordingWaitDeferrals {
           }
         }
       }
-      final failedHolds = decoded['failedHolds'];
-      if (failedHolds is List) _failedHolds.addAll(failedHolds.whereType<String>());
       final daily = decoded['daily'];
       if (daily is List) _daily.addAll(daily.whereType<String>().where(_waits.containsKey));
     } on FormatException {
@@ -320,7 +320,6 @@ class RecordingWaitDeferrals {
         jsonEncode({
           if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
           if (_daily.isNotEmpty) 'daily': _daily.toList(),
-          if (_failedHolds.isNotEmpty) 'failedHolds': _failedHolds.toList(),
           if (_accountHolds.isNotEmpty)
             'accountDisabled': {
               for (final entry in _accountHolds.entries) entry.key: [entry.value.fingerprint, entry.value.nextMs],
@@ -329,6 +328,7 @@ class RecordingWaitDeferrals {
             for (final entry in _waits.entries)
               entry.key: [entry.value.deadlineMs, entry.value.baseSeconds, entry.value.firstMs]
           },
+          if (_failedHolds.isNotEmpty) 'failedHolds': _failedHolds.toList(),
         }),
       );
     } catch (_) {

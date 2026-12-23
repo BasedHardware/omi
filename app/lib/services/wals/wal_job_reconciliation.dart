@@ -248,10 +248,10 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
                 w.audioEvidence = WalAudioEvidence.serverAudio;
-                unawaited(_uploadGate.settleFailedHold(w.filePath));
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
+                unawaited(_uploadGate.settleFailedHold(w.filePath));
                 if (_isCurrent(generation)) listener.onWalSynced(w);
               }
             } else {

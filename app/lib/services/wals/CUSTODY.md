@@ -457,10 +457,10 @@ which also allows one retry after 24 hours. Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend
 the recording-wide wait for unsent files. Earlier parks have no stored
 reason and remain parked. The phone keeps the audio on disk.
-A job that fails after the server held its file for the monthly allowance (`failedHold`) puts the file on
-the same daily delay, because the answer does not say whether the hold only expired.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
+A job that fails after the server held its file for the monthly allowance (`failedHold`) puts the file on
+the same daily delay, because the answer does not say whether the hold only expired.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
 or `sync_batch_privacy_blocked` and `X-Omi-Sync-Disabled: account` can mark an account
 opt-out. The phone retains the park plus a separate fingerprint of the owner, file

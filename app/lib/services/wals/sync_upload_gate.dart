@@ -163,6 +163,11 @@ class SyncUploadGate {
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
+    if (!_recordingWaits.hasActiveWaits) return false;
+    return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  }
+
   /// The server failed a job for a file it had held for the monthly allowance. The hold may only
   /// have expired, and the answer does not say, so the file is tried again once a day.
   bool failedHold(String? filePath) => _recordingWaits.failedHold(RecordingWaitDeferrals.key(filePath: filePath));
@@ -170,11 +175,6 @@ class SyncUploadGate {
       _recordingWaits.deferFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
   Future<void> settleFailedHold(String? filePath) =>
       _recordingWaits.settleFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
-
-  bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
-    if (!_recordingWaits.hasActiveWaits) return false;
-    return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
-  }
 
   static String _defaultAttemptId() => const Uuid().v4();
 
