@@ -64,9 +64,9 @@ MEMORY_PATH = '/v1/conversations-v3/memory'
 STAGE_NAME_SLOT_SECONDS = 3600
 
 
-def mark_new(uid, row, *, continuation=False):
+def admits_new(uid, row, *, continuation=False):
     """``continuation``: a v3 rotation successor of a recording row, the same capture, not new intake."""
-    if (
+    return (
         getattr(row.get('source'), 'value', row.get('source')) in {'omi', 'phone'}
         and not row.get('imported')
         and not row.get('v3_derived')
@@ -75,7 +75,12 @@ def mark_new(uid, row, *, continuation=False):
         # Holdout (SCA-2918): a held-out owner's new rows stay legacy; stored v3 rows keep draining,
         # and so does a capture in flight, whose rotation successor stays v3.
         and (continuation or not v3_intake_held_out(uid))
-    ):
+    )
+
+
+def mark_new(uid, row, *, continuation=False):
+    """Go Batch stamps the same row when its upload carries the ``admits_new`` verdict (batchconv)."""
+    if admits_new(uid, row, continuation=continuation):
         _mark_resolved(uid, row)
 
 
