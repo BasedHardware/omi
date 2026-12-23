@@ -432,8 +432,7 @@ class AuthService {
       throw AuthError.invalidResponse
     }
     guard httpResponse.statusCode == 200 else {
-      let errorBody = String(data: data, encoding: .utf8) ?? "unknown"
-      log("OMI AUTH LOCAL: emulator REST error \(httpResponse.statusCode): \(errorBody)")
+      log("OMI AUTH LOCAL: emulator REST error \(httpResponse.statusCode): \(Self.authErrorCodeForLog(data))")
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -1566,8 +1565,7 @@ class AuthService {
     NSLog("OMI AUTH: Token exchange response status: %d", httpResponse.statusCode)
 
     guard httpResponse.statusCode == 200 else {
-      let responseBody = String(data: data, encoding: .utf8) ?? "unknown"
-      NSLog("OMI AUTH: Token exchange failed: %@", responseBody)
+      NSLog("OMI AUTH: Token exchange failed: %@", Self.authErrorCodeForLog(data))
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -2160,6 +2158,18 @@ class AuthService {
     return "missing=\(missing.isEmpty ? "none" : missing.joined(separator: ","))"
   }
 
+  /// The provider's error code from a failed auth response, for a log line that never carries the body.
+  /// Only a single-case word made of letters and underscores passes, so a token, email or message cannot.
+  nonisolated static func authErrorCodeForLog(_ data: Data) -> String {
+    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "not_json" }
+    let message = (json["error"] as? [String: Any])?["message"] as? String ?? json["error"] as? String
+    // Firebase appends free text after the code: "INVALID_IDP_RESPONSE : <detail>".
+    guard let code = message?.split(separator: " ").first,
+      code.range(of: "^([A-Z_]{1,48}|[a-z_]{1,48})$", options: .regularExpression) != nil
+    else { return "unrecognized" }
+    return String(code)
+  }
+
   nonisolated static func decodeFirebaseTokenResult(
     from data: Data,
     requireLocalId: Bool = false
@@ -2217,8 +2227,8 @@ class AuthService {
     }
 
     guard httpResponse.statusCode == 200 else {
-      let errorBody = String(data: data, encoding: .utf8) ?? "unknown"
-      NSLog("OMI AUTH: Firebase REST API error: %@", errorBody)
+      NSLog(
+        "OMI AUTH: Firebase REST API error (HTTP %d): %@", httpResponse.statusCode, Self.authErrorCodeForLog(data))
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -2284,7 +2294,7 @@ class AuthService {
 
     guard httpResponse.statusCode == 200 else {
       let errorBody = String(data: data, encoding: .utf8) ?? "unknown"
-      NSLog("OMI AUTH: Token refresh error (HTTP %d): %@", httpResponse.statusCode, errorBody)
+      NSLog("OMI AUTH: Token refresh error (HTTP %d): %@", httpResponse.statusCode, Self.authErrorCodeForLog(data))
       // Only clear tokens for definitive auth failures (invalid/revoked refresh token).
       // Transient errors (network issues, 500s) should not destroy the session.
       let isDefinitiveAuthFailure = AuthDefinitiveDeathClassifier.isDefinitiveRefreshFailure(
@@ -2732,8 +2742,9 @@ class AuthService {
     }
 
     guard httpResponse.statusCode == 200 else {
-      let errorBody = String(data: data, encoding: .utf8) ?? "unknown"
-      NSLog("OMI AUTH: Firebase signInWithIdp error: %@", errorBody)
+      NSLog(
+        "OMI AUTH: Firebase signInWithIdp error (HTTP %d): %@", httpResponse.statusCode,
+        Self.authErrorCodeForLog(data))
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -2747,7 +2758,7 @@ class AuthService {
       tokens = try Self.decodeFirebaseTokenResult(from: data)
     } catch {
       NSLog(
-        "OMI AUTH: Failed to parse Firebase signInWithIdp response: %@", String(data: data, encoding: .utf8) ?? "nil")
+        "OMI AUTH: Failed to parse Firebase signInWithIdp response: %@", Self.firebaseParseFailureSummary(data))
       throw error
     }
 

@@ -42,6 +42,21 @@ final class AuthSecretHygieneTests: XCTestCase {
     XCTAssertEqual(AuthService.firebaseParseFailureSummary(Data("not json".utf8)), "not_json bytes=8")
   }
 
+  func testAuthErrorLogKeepsOnlyTheProviderCode() throws {
+    let cases: [(Any, String)] = [
+      (["error": ["code": 400, "message": "TOKEN_EXPIRED"]], "TOKEN_EXPIRED"),
+      (["error": ["message": "INVALID_IDP_RESPONSE : id_token eyJ.secret.token for a@b.co"]], "INVALID_IDP_RESPONSE"),
+      (["error": "invalid_grant", "error_description": "eyJ.secret.token"], "invalid_grant"),
+      (["error": ["message": "eyJhbGciOiJSUzI1NiJ9"]], "unrecognized"),
+      (["error": "a@b.co"], "unrecognized"),
+      (["detail": "code 4/0secret", "idToken": "eyJ.secret.token"], "unrecognized"),
+    ]
+    for (body, expected) in cases {
+      XCTAssertEqual(AuthService.authErrorCodeForLog(try JSONSerialization.data(withJSONObject: body)), expected)
+    }
+    XCTAssertEqual(AuthService.authErrorCodeForLog(Data("eyJ.secret.token".utf8)), "not_json")
+  }
+
   func testSignOutClearsTheMachineWideNotionGrant() throws {
     let stored = NotionMCPConnector.StoredAuth(
       accessToken: "notion-access", refreshToken: "notion-refresh",
