@@ -2184,10 +2184,12 @@ extension OmiBleManager: CBCentralManagerDelegate {
         ringReadDiagnostics.connected(uuid)
         NSLog("[OmiBle] didConnect: \(peripheral.name ?? "<nil>"), uuid=\(uuid)")
 
-        let hadConnection = hasEverConnected(uuid)
         let connectionStartedAt = CheckedIntegerConversion.epochMs()
         healthStore.diagnosticsQueue.async { [self] in
             guard healthStore.enabled else { return }
+            // Evaluate the reconnect state after any queued policy retirement.
+            // A main-thread snapshot can outlive the identity whose state it read.
+            let hadConnection = healthStore.connectedBefore(uuid)
             if hadConnection {
                 let defaults = UserDefaults.standard
                 let key = OmiBleManager.reconnectKey(uuid)

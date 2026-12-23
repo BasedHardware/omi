@@ -28,6 +28,11 @@ class DeviceHealthStoreTest < Minitest::Test
       .split('func centralManager(_ central: CBCentralManager, didFailToConnect').first
     transaction = did_connect.split('healthStore.diagnosticsQueue.async { [self] in').last
     refute_nil transaction
+    assert_includes transaction, 'let hadConnection = healthStore.connectedBefore(uuid)'
+    assert_operator transaction.index('let hadConnection = healthStore.connectedBefore(uuid)'), :<,
+      transaction.index('if hadConnection')
+    refute_includes did_connect.split('healthStore.diagnosticsQueue.async { [self] in').first,
+      'let hadConnection = hasEverConnected(uuid)'
     assert_operator transaction.index('backfillTimeToReconnectOnDiagnosticsQueue'), :<,
       transaction.index('healthStore.recordConnected(uuid)')
     assert_operator transaction.index('healthStore.recordConnected(uuid)'), :<,
