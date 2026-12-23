@@ -288,6 +288,7 @@ class NativeRecordingIntake {
       final frames = exists ? await countBatchRecordingFrames(file.path) : 0;
       if (size == 0 && !jobs.containsKey(name)) continue;
       final duration = frames * info.frameSize / info.sampleRate;
+      var reviewWatchCopy = false;
       bool off = true;
       if (info.isWatch && owner == uid && !jobs.containsKey(name)) {
         try {
@@ -299,12 +300,10 @@ class NativeRecordingIntake {
                 await ledger.watchLiveCoversPastLookback(
                     owner, info.timerStart.toDouble(), info.timerStart + duration))) {
           if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
-          // The native receipt is deliberately retained: retransmission stays acknowledged.
-          await file.delete();
-          nativeCustodyObserved(NativeCustodyObservedOutcome.watchDeleted);
-          continue;
-        }
-        if (!off &&
+          // The live audio may differ even on an exact clock match. Let the owner decide
+          // without sending a possible duplicate or removing the recovery original.
+          reviewWatchCopy = true;
+        } else if (!off &&
             frames > 0 &&
             await coverage.covers(owner, info.timerStart.toDouble(), info.timerStart + duration,
                 serverReachable: false)) {
@@ -334,7 +333,7 @@ class NativeRecordingIntake {
           filePath: name,
           device: info.marker,
           ownerUid: owner,
-          holdForUser: info.holdForUser,
+          holdForUser: info.holdForUser || reviewWatchCopy,
           jobId: job,
           geolocation: await readNativeBatchGeolocation(file.path))
         ..frameSize = info.frameSize;

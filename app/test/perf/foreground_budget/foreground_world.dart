@@ -70,6 +70,7 @@ import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../../integration_test/visual_audit/fakes.dart';
 import '../../helpers/render_shells.dart';
+import '../../support/wal_audio_proof.dart';
 import '../support/counting_io.dart';
 
 /// One scenario at one history size: [counters] over the scripted window, [facts] that size the budgets.
@@ -599,6 +600,8 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
     );
     SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    const audio = [1];
+    final digest = confirmedDigest(audio);
     Wal row(double daysAgo, int offset) {
       final end = now - (daysAgo * _day).round() + offset;
       return Wal(
@@ -607,6 +610,8 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
         seconds: 60,
         status: WalStatus.synced,
         storage: WalStorage.disk,
+        audioEvidence: WalAudioEvidence.serverAudio,
+        custodyDigest: digest,
         filePath: 'retention_${end}_$offset.bin',
         syncedAt: now - (daysAgo * _day).round(),
         ownerUid: 'owner',
@@ -620,7 +625,7 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
       wal
         ..filePath = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${wal.timerStart}_$i.bin', id)
         ..liveFileWriteId = id;
-      await File('${documents.path}/${wal.filePath}').writeAsBytes([1]);
+      await File('${documents.path}/${wal.filePath}').writeAsBytes(audio);
       expired.add(wal);
     }
     final kept = [for (var i = 0; i < recordings - doomed; i++) row(1 + i / 10000, 10000 + i)];
