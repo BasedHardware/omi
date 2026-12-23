@@ -196,9 +196,10 @@ def test_a_chunk_without_a_recorded_length_does_not_prove_coverage(world, caplog
     assert_stopped(world, run_merge(world, caplog), 'invalid')
 
 
+@pytest.mark.parametrize('framed', [True, False])
 @pytest.mark.parametrize('held', [True, False])
-def test_a_readable_pack_left_out_for_an_unmeasured_chunk_needs_the_same_audio_in_it(world, caplog, held):
-    store_pack(world)
+def test_a_readable_pack_left_out_for_an_unmeasured_chunk_needs_the_same_audio_in_it(world, caplog, framed, held):
+    store_pack(world, framed=framed)
     chunk = store_chunk(world, START, 1, measured=False)
     if held:
         chunk.data = PCM
@@ -206,6 +207,23 @@ def test_a_readable_pack_left_out_for_an_unmeasured_chunk_needs_the_same_audio_i
         assert done is True and 'outcome=covered' in line and line.endswith('reasons=unmeasured_chunk')
     else:
         assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
+
+
+@pytest.mark.parametrize('framed', [True, False])
+@pytest.mark.parametrize('held', [True, False])
+def test_a_readable_pack_with_a_gap_stops_beside_an_unmeasured_chunk(world, caplog, framed, held):
+    """Its digest spans both sides of the gap, so it can't prove one side even when the chunk has both."""
+    parts = [tone(1), tone(2)]
+    frames = [frame(parts[0], START), frame(parts[1], START + 5, 1, len(parts[0]), gap=True)]
+    receipt = audio_outbox.commit_pcm_window(
+        UID, b''.join(parts), 'a', START, RATE, 'root', 0, frames, data_protection_level='standard', framed=framed
+    )
+    if not framed:
+        set_metadata(world.blob(receipt.path), gap_count='1')
+    chunk = store_chunk(world, START, 2, measured=False)
+    if held:
+        chunk.data = b''.join(parts)
+    assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
 
 
 def test_a_readable_pack_covers_a_damaged_copy_of_the_same_second(world, caplog):
