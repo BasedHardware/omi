@@ -322,9 +322,12 @@ def test_meter_spends_one_token_with_the_result_and_preserves_fresh_chain(h, mon
     spent = h.store.run(lambda tx: tx.get('backlog_release', 'gate'))
     assert spent == {**control, 'tokens_used': 1}
     assert merge.commit_next(h.uid('owner'), heartbeat) is None
-    admit(h, 'fresh', capture=CAPTURE + 10)
-    settle(h, 'fresh')
-    fresh = merge.commit_next(h.uid('owner'), heartbeat)
+    # A five-second capture during the drain arrives after the default 60s upload lag.
+    admitted = admit(h, 'fresh', capture=heartbeat + 10)
+    assert admitted['enqueued_at'] > heartbeat and admitted['fresh_capture'] is True
+    settled_at = admitted['enqueued_at'] + 1
+    settle(h, 'fresh', now=settled_at)
+    fresh = merge.commit_next(h.uid('owner'), settled_at)
     assert fresh['segment_id'] == 'fresh' and 'backlog_release' not in fresh
     assert fresh['previous_segment_id'] == 'old-0'
     assert h.store.run(lambda tx: tx.get('backlog_release', 'gate')) == spent

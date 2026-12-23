@@ -1,0 +1,15 @@
+# Paid backlog release and fresh uploads
+
+[Historical batch projection](../sync-and-recovery.md#historical-batch-projection) uses the
+owner's first metered commit time as the cutoff. Only earlier enqueues can receive the release
+mark. Trusted captures must exceed the historical age. Untrusted captures must have been
+non-fresh at admission. Marked speech stays out of live fair-use windows and still counts toward
+monthly usage. A token alone does not guarantee transcript-only processing.
+
+Merge reads the stored subscription and promotion together. It caches the decision per process
+for up to five minutes. Free, trial, unknown and failed lookups stay held. The worker uses the
+plan catalog without importing CPU intake. The gate stays closed. Before activation, exclude or
+age out recent held pieces and verify transcript-only processing on every committer.
+
+The provider merge proof covers fresh uploads during a drain on all three stores.
+`test_batch_backlog_release.py` covers eligibility, cache expiry and the cutoff.
