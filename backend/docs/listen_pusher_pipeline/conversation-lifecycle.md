@@ -1380,6 +1380,25 @@ floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
 
+### Abandoned conversation audio purges
+
+A running `audio_conversation_deletion` gate refuses the account's audio writes and legal holds. Purges of
+replayable GCS prefixes set `audio_recover_at` on the gate, 90 seconds after acquisition, handoff or the last
+delete mark or clear. The conversation erasure reconciler checks four due accounts per tick (60 seconds by
+default), so an abandoned purge clears within about 150 seconds plus settlement when there is no backlog. The
+due time only schedules recovery. It never permits a write past a live gate.
+
+Non-cascade and developer deletes hand the running gate to a recoverable token for the prefix sweep, then take
+it back before deleting frames. Neither handoff admits writes or holds.
+
+Each delete records its bucket, path, generation and metageneration first, then runs with a 10-second timeout
+and no SDK retry. A timeout does not prove the server stopped, so recovery rotates the token and repeats that
+exact version. Success, absence or a failed precondition settles it. Otherwise the gate stays closed and a
+later tick retries. A late worker cannot clear the mark, delete another object or commit a route deletion.
+
+Unmarked gates, broader outer operations and canonical pack rewrites keep the six-hour bound. Before rolling
+back past the last recovery-capable worker, drain marked requests: older workers cannot settle a remote mark.
+
 ### Live conversation transcript and recap
 
 The authenticated live conversation row may include `v3_recording_ids`. The phone matches those source IDs against its active capture before showing on-device transcript lines in the detail. When the server transcript covers a line's time interval, it replaces that local line.
