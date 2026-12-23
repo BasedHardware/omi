@@ -67,6 +67,17 @@ class CandidateTest(unittest.TestCase):
             [b"app/lib/start.dart", b"app/scripts/shorebird_patch_args.sh", b"codemagic.yaml"],
         )
 
+    def test_engine_pin_test_stays_with_the_store_release_script(self):
+        paths = ("app/scripts/shorebird_release.sh", "app/scripts/shorebird_release_test.py")
+        for path in paths:
+            base = self.commit(path, "store pin")
+        fix = self.commit("app/lib/start.dart", "another fix")
+        for path in paths:
+            self.commit(path, "next release pin")
+        tree = prepare(base, [fix])["tree"]
+        for path in paths:
+            self.assertEqual(git("show", f"{tree}:{path}"), b"store pin\n")
+
     def test_replaces_stale_release_contracts_on_store_base(self):
         contracts = (
             ".github/scripts/fixtures/codemagic_workflow_contract/v1.json",
