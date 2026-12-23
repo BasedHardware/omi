@@ -4,10 +4,13 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -168,6 +171,173 @@ void main() {
     clock.advanceTo(clock.now().add(const Duration(days: 1)));
     await ledger.syncAll();
     await check(WalStatus.outsideRecoveryWindow, 1);
+  });
+
+  group('one too-old answer (VP-04)', () {
+    final sent = <String>[];
+    setUp(sent.clear);
+
+    // classify_sync_lane: a time before 2024 reads as "now" (unless the server switches that off),
+    // then the oldest file decides for the whole request.
+    Future<Map<String, Wal>> drain(Map<String, int> starts, {bool clampsEarly = true, String? tapped}) async {
+      final now = clock.now().millisecondsSinceEpoch ~/ 1000;
+      final rows = {
+        for (final MapEntry(key: name, value: start) in starts.entries)
+          name: Wal(
+            timerStart: start,
+            codec: BleAudioCodec.opus,
+            seconds: 1,
+            totalFrames: 1,
+            storage: WalStorage.disk,
+            status: WalStatus.miss,
+            ownerUid: 'owner',
+            device: 'omi',
+            filePath: '$name.bin',
+          ),
+      };
+      ledger = await custodyLedger(
+        now: clock.now,
+        gate: SyncUploadGate(
+          clock: clock.now,
+          limiter: SyncRateLimiter.instance,
+          fairUseStatusLoader: () async => null,
+          uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async {
+            posts.add(const []);
+            for (final upload in files) {
+              sent.add(upload.path.split('/').last.split('.').first);
+            }
+            for (final upload in files) {
+              final start = starts[upload.path.split('/').last.split('.').first]!;
+              final early = start < DateTime.utc(2024).millisecondsSinceEpoch ~/ 1000;
+              if (!(early && clampsEarly) && now - start > serverSyncLookbackSeconds) {
+                throw const SyncRecoveryWindowExceededException();
+              }
+            }
+            return UploadFilesResult.queued('job');
+          },
+        ),
+      );
+      for (final row in rows.values) {
+        await writeWal(dir, row);
+      }
+      ledger.testWals = rows.values.toList();
+      tapped == null ? await ledger.syncAll() : await ledger.syncWal(wal: rows[tapped]!);
+      return rows;
+    }
+
+    int daysAgo(int days) => clock.now().subtract(Duration(days: days)).millisecondsSinceEpoch ~/ 1000;
+    final phoneIn2001 = DateTime.utc(2001).millisecondsSinceEpoch ~/ 1000;
+
+    test('in a drain retires the old file, never one whose time is unknown', () async {
+      final rows = await drain({'old': daysAgo(90), 'unknown': 0, 'early': phoneIn2001});
+      expect(rows['old']!.status, WalStatus.outsideRecoveryWindow);
+      expect(rows['unknown']!.status, WalStatus.uploaded);
+      expect(rows['early']!.status, WalStatus.uploaded);
+    });
+
+    test('on a tapped recording leaves files of unknown time waiting', () async {
+      final rows =
+          await drain({'old': daysAgo(90), 'older': daysAgo(91), 'unknown': 0, 'early': phoneIn2001}, tapped: 'old');
+      expect(posts, hasLength(1));
+      expect(rows['old']!.status, WalStatus.outsideRecoveryWindow);
+      expect(rows['older']!.status, WalStatus.outsideRecoveryWindow);
+      expect(rows['unknown']!.status, WalStatus.miss);
+      expect(rows['early']!.status, WalStatus.miss);
+    });
+
+    test('about files of unknown time puts them on the daily retry, behind new audio', () async {
+      final starts = {'recent': daysAgo(3), 'unknown': 0, 'early': phoneIn2001};
+      final rows = await drain(starts, clampsEarly: false);
+      expect(rows['recent']!.status, WalStatus.uploaded);
+      for (final name in ['unknown', 'early']) {
+        expect(rows[name]!.status, WalStatus.uploadRejected);
+        expect(File('${dir.path}/$name.bin').existsSync(), isTrue);
+      }
+      expect(posts.length, lessThanOrEqualTo(4));
+
+      // Nothing is asked again within the day, however often a drain runs.
+      sent.clear();
+      for (var hour = 1; hour < 24; hour++) {
+        clock.advanceTo(clock.now().add(const Duration(hours: 1)));
+        await ledger.syncAll();
+      }
+      expect(sent, isEmpty);
+
+      // Due again: newer and older dated audio goes first.
+      clock.advanceTo(clock.now().add(const Duration(hours: 1)));
+      final fresh = {'new': daysAgo(0) - 60, 'backlog': daysAgo(20)};
+      starts.addAll(fresh);
+      for (final MapEntry(key: name, value: start) in fresh.entries) {
+        final row = Wal(
+          timerStart: start,
+          codec: BleAudioCodec.opus,
+          seconds: 1,
+          totalFrames: 1,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          ownerUid: 'owner',
+          device: 'omi',
+          filePath: '$name.bin',
+        );
+        await writeWal(dir, row);
+        ledger.testWals = [...ledger.testWals, row];
+      }
+      await ledger.syncAll();
+      expect(sent.take(2), ['new', 'backlog']);
+      expect(sent.skip(2), unorderedEquals(['unknown', 'early']));
+
+      // Daily for the first week, then weekly: never a hot loop.
+      sent.clear();
+      for (var day = 0; day < 28; day++) {
+        clock.advanceTo(clock.now().add(const Duration(days: 1)));
+        await ledger.syncAll();
+        await ledger.syncAll();
+      }
+      expect(sent.where((name) => name == 'unknown').length, inInclusiveRange(7, 10));
+      expect(sent.where((name) => name == 'early').length, inInclusiveRange(7, 10));
+      expect(rows['unknown']!.status, WalStatus.uploadRejected);
+    });
+
+    test('on a tapped recording of unknown time is a daily retry too', () async {
+      final rows = await drain({'unknown': 0, 'recent': daysAgo(3)}, clampsEarly: false, tapped: 'unknown');
+      expect(rows['unknown']!.status, WalStatus.uploadRejected);
+      expect(rows['recent']!.status, WalStatus.miss);
+    });
+  });
+
+  test('a raw pendant record outlives every cleanup and sign-out, and goes with the account', () async {
+    final source = Wal(timerStart: 1000, codec: BleAudioCodec.opusFS320, seconds: 1, device: 'omi');
+    final marker = await ledger.persistEmptyRingRecords(
+        source: source,
+        ringId: 7,
+        start: 5,
+        end: 6,
+        admittedGeneration: ledger.sessionGeneration,
+        raw: {5: Uint8List.fromList(List.filled(444, 9))});
+    final stored = File('${dir.path}/${marker.filePath}');
+    expect(marker.ownerUid, 'owner');
+    clock.advanceTo(clock.now().add(const Duration(days: 400)));
+    await restart();
+    expect(await ledger.applySyncedCopyRetention(), 0);
+    expect(storageClearTargets(ledger.testWals, StorageClearScope.uploaded), isEmpty);
+    expect(stored.existsSync(), isTrue);
+    await ledger.syncAll();
+    expect(posts, isEmpty, reason: 'never uploaded');
+
+    SharedPreferencesUtil().uid = 'someone-else';
+    await restart();
+    expect(ledger.testWals, isEmpty, reason: 'another account never sees it');
+    expect(stored.existsSync(), isTrue);
+    expect(await ledger.purgeAccountWals('owner'), 1);
+    expect(stored.existsSync(), isFalse);
   });
 
   test('duplicate suffix and transcript leave a one-frame hole until durable replay', () async {
