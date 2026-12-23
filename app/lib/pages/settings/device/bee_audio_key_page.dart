@@ -12,7 +12,6 @@ import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/logger.dart';
 
 /// Import, replace or remove one Bee bracelet's audio key.
 ///
@@ -125,10 +124,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
       if (connection is BeeDeviceConnection) {
         try {
           await connection.installKeyOnLiveLink();
-          // omi-ux-allow: silent-catch -- the key is already saved and the next connect installs it
-        } catch (e) {
-          Logger.debug('Bee live-link key install failed: ${e.runtimeType}');
-        }
+        } catch (_) {} // omi-ux-allow: silent-catch -- key is saved; the next connect installs it
       }
       _sessionToken.clear();
       _passphrase.clear();
@@ -228,8 +224,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     // clipboard back to compare would make iOS show a paste prompt.
     // OmiClipboard.copy ignores empty text, so the clear writes the clipboard directly.
     unawaited(Future<void>.delayed(clipboardClearDelay, () {
-      // omi-ux-allow: raw-clipboard -- clears the exported Bee audio key from the clipboard after 60s
-      return Clipboard.setData(const ClipboardData(text: ''));
+      return Clipboard.setData(const ClipboardData(text: '')); // omi-ux-allow: raw-clipboard -- 60s key clear
     }));
   }
 
