@@ -228,6 +228,15 @@ def test_past_months_are_never_put_into_the_meter(ledger, meter):
     assert meter == []
 
 
+@pytest.mark.parametrize('wrong', [1_797_984_000, 1e12])  # a Unix time; Go's stand-in for "no limit"
+def test_a_total_no_month_can_hold_is_refused_and_logged_without_the_owner(ledger, meter, caplog, wrong):
+    refused = go_usage.PUBLISHES.labels('refused')._value.get()
+    assert publish(ledger, {'2026-11': 100, '2026-12': wrong}, uid='secret-owner') == 100  # the sane month still counts
+    assert seconds_on(ledger, uid='secret-owner') == 0 and meter == []
+    assert go_usage.PUBLISHES.labels('refused')._value.get() == refused + 1
+    assert 'reason=impossible_total' in caplog.text and 'secret-owner' not in caplog.text
+
+
 def test_publishes_are_counted_by_outcome(ledger, meter):
     def count(outcome):
         return go_usage.PUBLISHES.labels(outcome)._value.get()

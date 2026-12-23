@@ -37,6 +37,8 @@ PUBLISHES = Counter(
 )
 PUBLISHED_SECONDS = Counter('omi_go_usage_publish_seconds_total', 'Speech seconds debited by the Go usage publisher')
 CURSOR = 'go_usage_cursor'
+# Live capture plus a full backfill day, every day of the month, twice over. More is a wrong number.
+MAX_MONTH_SECONDS = 4 * 31 * 86400
 _PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
 
 
@@ -89,6 +91,10 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
     plan_read = False
     for period, raw in sorted(periods.items()):
         if not _PERIOD.fullmatch(period) or type(raw) not in (int, float) or not math.isfinite(raw) or raw < 0:
+            continue
+        if raw > MAX_MONTH_SECONDS:
+            PUBLISHES.labels('refused').inc()
+            logger.error('event=go_usage_publish outcome=refused reason=impossible_total period=%s', period)
             continue
         cumulative = int(raw)
         cursor_ref = owner.collection(CURSOR).document(period)

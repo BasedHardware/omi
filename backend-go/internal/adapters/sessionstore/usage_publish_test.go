@@ -163,3 +163,23 @@ func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
 		t.Fatalf("published all %v fresh %v tagged %v: %v", all, fresh, tagged, err)
 	}
 }
+
+// A funded owner's decision is stored as a huge stand-in, and a later engine may
+// store rows this one does not know. None of them is speech.
+func TestOnlyTheThreeReceiptsAreEverSpeech(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}})
+	s.Plans.Clock = clock.System{}
+	admitWithMetadata(t, s, "o", 1000, 100, `{}`, funded)
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ('o','later:'||$1::text,$1,'none',999)`, thisMonth()); err != nil {
+		t.Fatal(err)
+	}
+	if all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "o"); err != nil || len(all)+len(fresh)+len(tagged) != 0 {
+		t.Fatalf("nothing is transcribed: all %v fresh %v tagged %v: %v", all, fresh, tagged, err)
+	}
+	settleNext(t, s, "o", session.Result{SpeechSeconds: 50, Payload: []byte(`{"speech_seconds":1}`)})
+	admitWithMetadata(t, s, "o", 9000, 100, `{}`, funded)
+	if got := speechOf(t, s, "o"); got != 50 {
+		t.Fatalf("speech = %v, want 50", got)
+	}
+}

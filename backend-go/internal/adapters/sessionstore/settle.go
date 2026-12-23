@@ -216,7 +216,7 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 			fresh[period] = seconds
 		case strings.HasPrefix(key, meteredKey):
 			metered[period] = seconds
-		default:
+		case strings.HasPrefix(key, speechKey):
 			all[period] = seconds
 		}
 	}
