@@ -995,7 +995,14 @@ final class QuickActionsIconPatcher: NSObject {
     OmiBluetoothLaunchDiagnostics.record("memory_warning")
   }
 
+  func detachBleFromFlutter() {
+    guard watchRecoveryFlutterAPI != nil else { return }
+    OmiBleManager.shared.detachFlutterApi()
+    watchRecoveryFlutterAPI = nil
+  }
+
   override func applicationWillTerminate(_ application: UIApplication) {
+    detachBleFromFlutter()
     OmiBluetoothLaunchDiagnostics.record("terminate")
     QuickActionsIconPatcher.shared.stopObserving()
     OmiBleManager.shared.disconnectAllPeripherals()
