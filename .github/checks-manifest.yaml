@@ -25,15 +25,36 @@ checks:
     lanes: ["local", "ci"]
     reason: "event:ev-23cc5cb9c1750350fd06: the pre-push one-owner-per-PR guard refuses queued, frozen and foreign-owned PR branches, takes only a reasoned override and fails open without GitHub"
   - id: openai-gateway-boundary
-    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
-    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py", "--base", "{base}"]
+    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/actions/deploy-backend-stack/action.yml", "backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/scripts/economic_diff.py", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-7488: reject new backend OpenAI SDK access and direct API URLs outside the gateway"
+    reason: "SCA-7488: reject new direct vendor SDK access, API URLs and credential bindings outside the gateway"
   - id: openai-gateway-boundary-tests
     command: ["python3", ".github/scripts/test_check_openai_gateway_boundary.py"]
     triggers: ["backend/scripts/rag/_shared.py", "backend/scripts/stt/h_brainstorming.py", "backend/scripts/smoke-llm-gateway-openai-schemas.py", "backend/tests/eval/test_proactive_tools_eval.py", ".github/scripts/check_openai_gateway_boundary.py", ".github/scripts/test_check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-7488: verify dedicated workload credentials and direct LangChain submodule detection"
+  - id: prod-resource-raises
+    command: ["python3", ".github/scripts/check_prod_resource_raises.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/actions/deploy-backend-stack/action.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/scripts/check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    requires_pr_body: true
+    reason: "Require a dated cost declaration for production capacity or retention raises, including controller ceilings and rendered HPAs"
+  - id: prod-resource-raises-tests
+    command: ["python3", ".github/scripts/test_check_prod_resource_raises.py"]
+    triggers: [".github/scripts/check_prod_resource_raises.py", ".github/scripts/test_check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Exercise production overlays, quantity normalization, removed retention bounds and the 14-day lease"
+  - id: flag-budget-deadlines
+    command: ["python3", ".github/scripts/check_flag_budget_deadlines.py", "--base", "{base}"]
+    triggers: ["backend/config/flag_budget.json", "backend/tests/unit/test_flag_budget.py", ".github/scripts/check_flag_budget_deadlines.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "ADR 0009: block added or edited overdue rows without making existing debt break unrelated PRs"
+  - id: hot-path-cost-budget
+    command: ["python3", "backend/tests/unit/test_hot_path_cost_budget.py"]
+    triggers: ["backend/database/**/*.py", "backend/tests/unit/test_hot_path_cost_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Bound Firestore RPCs, payload bytes and retries on full pages and contention. Backend pytest adds the #26512 expiry scan"
   - id: notifications-job-image-only-tests
     command: ["python3", ".github/scripts/test_notifications_job_image_only.py"]
     triggers: ["backend/scripts/notifications_job_image_only*.py", "backend/scripts/render_backend_runtime_env.py", "backend/scripts/verify-llm-gateway-serving.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/**", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
