@@ -28,6 +28,22 @@ def arm(writer, client, uid, conversation_id, row):
     _arm(writer, client, uid, conversation_id, 'go_notice_due_at')
 
 
+def fresh_sources(tx, tombstones, recordings, card_id, cascade):
+    # A new card may retain a link to an earlier independent deletion.
+    # Leave those sources on their existing path. All reads precede writes.
+    return {
+        rid
+        for rid, recording in recordings.items()
+        if cascade
+        and recording.get('recording')
+        and not recording.get('deleted')
+        and not recording.get('v3_audio_erased')
+        and recording.get('claims')
+        and all(c['conversation_id'] == card_id for c in recording['claims'])
+        and not tombstones.document(rid).get(transaction=tx).exists
+    }
+
+
 def release_fields(recording, card_id, remaining, cascade):
     # A stale link does not own the source. Persist a real last release
     # even if processing must complete before the purge.

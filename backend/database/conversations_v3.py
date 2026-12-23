@@ -3156,19 +3156,7 @@ def release_claims(uid, row, *, firestore_client=None):
         }
         recordings = {rid: coll.document(rid).get(transaction=tx).to_dict() or {} for rid in ids}
         cascade = (intent.to_dict() or {}).get('v3_source_cascade') is True and not current.get('sync_merged_into')
-        # A new card may retain a link to an earlier independent deletion.
-        # Leave those sources on their existing path. All reads precede writes.
-        fresh = {
-            rid
-            for rid, recording in recordings.items()
-            if cascade
-            and recording.get('recording')
-            and not recording.get('deleted')
-            and not recording.get('v3_audio_erased')
-            and recording.get('claims')
-            and all(c['conversation_id'] == row['id'] for c in recording['claims'])
-            and not tombstones.document(rid).get(transaction=tx).exists
-        }
+        fresh = go_conversation_purge.fresh_sources(tx, tombstones, recordings, row['id'], cascade)
         for rid, recording in recordings.items():
             if not recording.get('recording'):
                 continue
