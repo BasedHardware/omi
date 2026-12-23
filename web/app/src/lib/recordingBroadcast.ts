@@ -24,6 +24,7 @@ export type RecordingBroadcastMessage =
       micLevel: number;
       systemLevel: number;
       isBatchSession?: boolean;
+      isReconnecting?: boolean;
     }
   | { type: 'segments-update'; segments: TranscriptSegment[] }
   | { type: 'command'; command: 'pause' | 'resume' | 'stop' }
@@ -51,6 +52,7 @@ export function broadcastStateUpdate(
   micLevel: number,
   systemLevel: number,
   isBatchSession: boolean,
+  isReconnecting = false,
 ): void {
   const message: RecordingBroadcastMessage = {
     type: 'state-update',
@@ -60,6 +62,7 @@ export function broadcastStateUpdate(
     micLevel,
     systemLevel,
     isBatchSession,
+    isReconnecting,
   };
   channel.postMessage(message);
 }
