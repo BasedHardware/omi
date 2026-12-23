@@ -3629,7 +3629,12 @@ def _read_export_conversation(doc, uid, deadline):
 
 
 def iter_all_conversations(
-    uid: str, batch_size: int = 400, include_discarded: bool = True, *, include_recordings: bool = False
+    uid: str,
+    batch_size: int = 400,
+    include_discarded: bool = True,
+    *,
+    include_recordings: bool = False,
+    on_read: Callable[[Mapping[str, Any]], None] | None = None,
 ):
     """Yield all conversations for a user, decrypted, in batches. Used for streaming data export."""
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
@@ -3643,8 +3648,23 @@ def iter_all_conversations(
             batch_ref = batch_ref.start_after(cursor)
         deadline = transcript_multipart.ReadDeadline.start()
         snapshots = list(iter_portability_guarded(batch_ref.stream()))
+        # Account export observes even hidden cards. A pending deletion can
+        # precede any change to the card itself. Read only marker existence.
+        markers: dict[str, bool] = {}
+        if on_read is not None and snapshots:
+            collection = db.collection('users').document(uid).collection('deleted_conversations')
+            refs = [collection.document(doc.id) for doc in snapshots]
+            markers = {snap.id: snap.exists for snap in db.get_all(refs, field_paths=['id'])}
+            if markers.keys() != {doc.id for doc in snapshots}:
+                raise RuntimeError('Incomplete export deletion check')
         for doc in snapshots:
             check_portability_read()
+            if on_read is not None:
+                metadata = {**(doc.to_dict() or {}), 'id': doc.id}
+                if markers[doc.id]:
+                    on_read({**metadata, 'deleted': True})
+                    continue
+                on_read(metadata)
             conv = _read_export_conversation(doc, uid, deadline)
             if conv is None:
                 continue
