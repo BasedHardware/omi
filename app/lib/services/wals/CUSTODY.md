@@ -461,8 +461,9 @@ is confirmed on, a full sync pass asks the privacy check below about each such
 recording once, oldest first: at most 10 every 15 minutes and 100 in 24 hours per
 signed-in session, saved before the first request. Allowed files join the daily
 retry. Refused files stay parked and are not asked about again. No answer ends the
-batch and waits at least an hour. An account that never chose a cloud sync setting is
-refused as a whole: its files stay parked, unanswered, and one check runs a day later. Files without a conversation and session, or past
+batch and waits at least an hour. These requests say the park has no stored reason, so the
+server reads a cloud sync setting the account never chose as on. A park with a known privacy reason
+never sends that. Files without a conversation and session, or past
 the server's 60-day limit, are not asked about. `mobile-parked-recording-recheck-off=true`
 stops the checks. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery

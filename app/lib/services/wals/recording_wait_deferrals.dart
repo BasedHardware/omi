@@ -27,7 +27,7 @@ class RecordingWaitDeferrals {
   static const parkChecksPerDay = 100;
   static const parkCheckGap = Duration(minutes: 15);
   static const parkCheckErrorGap = Duration(hours: 1);
-  static const parkCheckDay = Duration(hours: 24);
+  static const _parkCheckDay = Duration(hours: 24);
 
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
@@ -128,11 +128,11 @@ class RecordingWaitDeferrals {
     if (!_hasParked || _enabledOwner == null || _enabledOwner != _owner) return 0;
     final now = _now().millisecondsSinceEpoch;
     // A stored time further ahead than any gap comes from a clock that has since moved back.
-    if (now < _parkChecks.nextMs && _parkChecks.nextMs - now <= parkCheckDay.inMilliseconds) return 0;
+    if (now < _parkChecks.nextMs && _parkChecks.nextMs - now <= _parkCheckDay.inMilliseconds) return 0;
     return min(parkChecksPerBatch, parkChecksPerDay - (_parkCheckDayOpen(now) ? _parkChecks.count : 0));
   }
 
-  bool _parkCheckDayOpen(int now) => now >= _parkChecks.dayMs && now - _parkChecks.dayMs < parkCheckDay.inMilliseconds;
+  bool _parkCheckDayOpen(int now) => now >= _parkChecks.dayMs && now - _parkChecks.dayMs < _parkCheckDay.inMilliseconds;
 
   /// Spend the allowance before the first request, so an app killed midway cannot ask without limit.
   /// Zero [recordings] means nothing is left to ask about: look again tomorrow.
@@ -143,7 +143,7 @@ class RecordingWaitDeferrals {
     _parkChecks = (
       dayMs: open ? _parkChecks.dayMs : now,
       count: (open ? _parkChecks.count : 0) + recordings,
-      nextMs: now + (recordings == 0 ? parkCheckDay : parkCheckGap).inMilliseconds,
+      nextMs: now + (recordings == 0 ? _parkCheckDay : parkCheckGap).inMilliseconds,
     );
     await _save();
   }
@@ -166,13 +166,12 @@ class RecordingWaitDeferrals {
     return files;
   }
 
-  /// [pause] replaces the usual gap when the batch ended without an answer.
-  Future<void> finishParkChecks({Duration? pause}) async {
-    if (pause != null) {
+  Future<void> finishParkChecks({required bool failed}) async {
+    if (failed) {
       _parkChecks = (
         dayMs: _parkChecks.dayMs,
         count: _parkChecks.count,
-        nextMs: _now().add(pause).millisecondsSinceEpoch,
+        nextMs: _now().add(parkCheckErrorGap).millisecondsSinceEpoch,
       );
     }
     _recomputeMaxDeadline();

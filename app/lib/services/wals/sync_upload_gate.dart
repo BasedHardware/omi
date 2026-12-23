@@ -86,7 +86,7 @@ class SyncUploadGate {
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
     Future<bool> Function(String, String, bool Function()) privacyCheck = checkSyncPrivacy,
-    Future<SyncPrivacyAnswer> Function(String, String, bool Function()) parkCheck = askSyncPrivacy,
+    Future<SyncPrivacyAnswer> Function(String, String, bool Function()) parkCheck = askUnexplainedPark,
     bool Function()? dispatchHeld,
   })  : _limiter = limiter,
         _dispatchHeld = dispatchHeld,
@@ -215,7 +215,7 @@ class SyncUploadGate {
     }
     await _recordingWaits.reserveParkChecks(recordings.length);
     if (recordings.isEmpty) return;
-    Duration? pause;
+    var failed = false;
     try {
       for (final MapEntry(key: (conversation, recording), value: keys) in recordings.entries) {
         if (!valid()) return;
@@ -229,10 +229,8 @@ class SyncUploadGate {
             // No answer: the file stays parked and is asked about later.
           }
           if (!valid()) return;
-          if (answer == SyncPrivacyAnswer.none || answer == SyncPrivacyAnswer.unset) {
-            pause = answer == SyncPrivacyAnswer.unset
-                ? RecordingWaitDeferrals.parkCheckDay
-                : RecordingWaitDeferrals.parkCheckErrorGap;
+          if (answer == SyncPrivacyAnswer.none) {
+            failed = true;
             return;
           }
           final allowed = answer == SyncPrivacyAnswer.allowed;
@@ -250,7 +248,7 @@ class SyncUploadGate {
     } finally {
       // Another account's ledger is loaded after a switch. Its own checks start from its own row.
       if (session == prefs.accountSession && owner == prefs.uid) {
-        await _recordingWaits.finishParkChecks(pause: pause);
+        await _recordingWaits.finishParkChecks(failed: failed);
       }
     }
   }

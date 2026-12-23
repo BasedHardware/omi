@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_privacy_check.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/sign_out.dart';
@@ -169,22 +170,6 @@ void main() {
     expect([parked('a'), parked('b')], [false, false]);
   });
 
-  test('an unset cloud sync choice: one check a day, and no file loses its turn', () async {
-    await parkedByOldBuild(['a', 'b']);
-    restart();
-    answer = (_) async => SyncPrivacyAnswer.unset;
-    await recheck([file('a'), file('b')]);
-    now = now.add(const Duration(hours: 23, minutes: 59));
-    restart();
-    await recheck([file('a'), file('b')]);
-    expect(asked, ['a/s']);
-    expect([parked('a'), parked('b')], [true, true]);
-    now = now.add(const Duration(minutes: 1));
-    answer = (_) async => SyncPrivacyAnswer.allowed;
-    await recheck([file('a'), file('b')]);
-    expect([parked('a'), parked('b')], [false, false]);
-  });
-
   test('app killed while waiting for an answer: still parked, and the allowance is already spent', () async {
     await parkedByOldBuild(['a']);
     restart();
@@ -311,12 +296,43 @@ void main() {
     expect([scans, asked.length], [2, 0]);
   });
 
+  test('only a park without a reason says so, and an older server that rejects the field is no answer', () async {
+    final bodies = <Object?>[];
+    Future<http.Response> olderServer(ApiRequest request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      bodies.add(body);
+      return http.Response(body.containsKey('no_stored_reason') ? '{"detail":[]}' : '{"allowed":false}',
+          body.containsKey('no_stored_reason') ? 422 : 200);
+    }
+
+    expect(await askUnexplainedPark('c', 's', () => true, send: olderServer), SyncPrivacyAnswer.none);
+    expect(await checkSyncPrivacy('c', 's', () => true, send: olderServer), isFalse);
+    expect(bodies, [
+      {'conversation_id': 'c', 'recording_session_id': 's', 'no_stored_reason': true},
+      {'conversation_id': 'c', 'recording_session_id': 's'},
+    ]);
+  });
+
+  test('cloud sync turned off after a file was reopened: the upload is refused and the file parks again', () async {
+    await parkedByOldBuild(['a']);
+    restart();
+    await recheck([file('a')]);
+    expect(parked('a'), isFalse);
+    refusal = SyncUploadHttpException.refused(http.Response(jsonEncode({'code': 'record_capture_privacy_blocked'}), 409,
+        headers: {'x-omi-sync-disabled': 'account'}));
+    await expectLater(upload('a'), throwsA(isA<SyncUploadHttpException>()));
+    expect([parked('a'), waits.isUnexplainedPark('wal:a')], [true, false]);
+    now = now.add(const Duration(days: 2));
+    restart();
+    await recheck([file('a')]);
+    expect([posts, asked.length, File(path('a')).existsSync()], [1, 1, true]);
+  });
+
   test('only an exact reply is an answer', () async {
     Future<SyncPrivacyAnswer> ask(int status, String body) =>
-        askSyncPrivacy('c', 's', () => true, send: (_) async => http.Response(body, status));
+        askUnexplainedPark('c', 's', () => true, send: (_) async => http.Response(body, status));
     expect(await ask(200, '{"allowed":true}'), SyncPrivacyAnswer.allowed);
     expect(await ask(200, ' { "allowed" : false }\n'), SyncPrivacyAnswer.refused);
-    expect(await ask(200, '{"allowed":false,"unset":true}'), SyncPrivacyAnswer.unset);
     for (final (status, body) in [
       (200, ''),
       (200, '{}'),

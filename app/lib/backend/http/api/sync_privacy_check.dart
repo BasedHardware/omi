@@ -8,15 +8,21 @@ import 'package:omi/env/env.dart';
 
 /// True only for an explicit yes. A refusal and an unusable reply both keep the hold.
 Future<bool> checkSyncPrivacy(String conversation, String session, bool Function() current, {ApiSend? send}) async =>
-    await askSyncPrivacy(conversation, session, current, send: send) == SyncPrivacyAnswer.allowed;
+    await _ask(conversation, session, current, noStoredReason: false, send: send) == SyncPrivacyAnswer.allowed;
 
-/// [unset]: the account never chose a cloud sync setting, so the server refuses every recording for now.
-/// [none]: no usable reply. Neither says anything final about one recording.
-enum SyncPrivacyAnswer { allowed, refused, unset, none }
+/// [none]: no usable reply, including from a server that does not know the question. Ask again later.
+enum SyncPrivacyAnswer { allowed, refused, none }
+
+/// Only for a file parked by a build that kept no reason. The server then reads a cloud sync setting the
+/// account never chose as on, like an ordinary upload. Never use it for a known privacy refusal.
+
+Future<SyncPrivacyAnswer> askUnexplainedPark(String conversation, String session, bool Function() current,
+        {ApiSend? send}) =>
+    _ask(conversation, session, current, noStoredReason: true, send: send);
 
 /// A permission check, never a receipt. Only the normal upload can transfer custody.
-Future<SyncPrivacyAnswer> askSyncPrivacy(String conversation, String session, bool Function() current,
-    {ApiSend? send}) async {
+Future<SyncPrivacyAnswer> _ask(String conversation, String session, bool Function() current,
+    {required bool noStoredReason, ApiSend? send}) async {
   const deadline = Duration(seconds: 5);
   final elapsed = Stopwatch()..start();
   bool valid() => elapsed.elapsed < deadline && current();
@@ -26,7 +32,11 @@ Future<SyncPrivacyAnswer> askSyncPrivacy(String conversation, String session, bo
       url: '${Env.apiBaseUrl}v2/sync-local-files/privacy-check',
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'conversation_id': conversation, 'recording_session_id': session}),
+      body: jsonEncode({
+        'conversation_id': conversation,
+        'recording_session_id': session,
+        if (noStoredReason) 'no_stored_reason': true
+      }),
     ),
     canSend: valid,
     send: (request) async {
@@ -50,7 +60,6 @@ Future<SyncPrivacyAnswer> askSyncPrivacy(String conversation, String session, bo
     decode: (body) => switch (_reply.firstMatch(body.replaceAll(_space, ''))?.group(1)) {
       '"allowed":true' => SyncPrivacyAnswer.allowed,
       '"allowed":false' => SyncPrivacyAnswer.refused,
-      '"allowed":false,"unset":true' => SyncPrivacyAnswer.unset,
       _ => SyncPrivacyAnswer.none,
     },
   ).timeout(deadline, onTimeout: () => const ApiFailure(ApiProblem(ApiProblemKind.transport)));
