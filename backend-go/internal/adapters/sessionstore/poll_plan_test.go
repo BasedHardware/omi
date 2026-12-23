@@ -76,7 +76,7 @@ func TestSessionPollPlans(t *testing.T) {
 	}
 	pgtest.CheckPlan(t, s.pool, "vendor", claimSQL(false, 1, 0), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
 	pgtest.CheckPlan(t, s.pool, "agedVendor", claimSQL(false, 1, agedClassCount), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
-	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts)
+	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts, runnableCap)
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
