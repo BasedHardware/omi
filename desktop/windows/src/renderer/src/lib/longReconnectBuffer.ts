@@ -4,7 +4,7 @@ import type { ClientFlagsResponse } from './omiApi.generated'
 
 /** Kill switch in Omi's flag store (config/feature-flags.yaml). Unset, off or
  *  unreachable keeps the long reconnect buffer on; true restores the 5s one. */
-export const LONG_RECONNECT_BUFFER_KILL = 'desktop_long_reconnect_buffer_kill'
+export const killSwitchFlag = 'desktop_long_reconnect_buffer_kill'
 const REFRESH_MS = 30 * 60_000
 
 let killedForUid: string | null = null
@@ -30,7 +30,7 @@ export async function refreshLongReconnectBuffer(): Promise<void> {
     const config = { params: { surface: 'windows' }, __noRetry: true }
     const { data } = await omiApi.get<ClientFlagsResponse>('/v1/flags', config)
     if (auth.currentUser?.uid !== uid) return
-    const killed = data.flags.some((f) => f.key === LONG_RECONNECT_BUFFER_KILL && f.enabled)
+    const killed = data.flags.some((f) => f.key === killSwitchFlag && f.enabled)
     killedForUid = killed ? uid : null
   } catch {
     if (refreshedUid === uid) refreshedAt = 0
