@@ -393,6 +393,71 @@ def test_late_completion_bills_only_the_units_a_partial_did_not(monkeypatch, job
     assert store.client.rows[ledger_ref.path]['usage_committed_seconds'] == 60
 
 
+BILLED_AT = NOV_UNIT['enqueued_at'] + 3600
+EARLY, AFTER = BILLED_AT - 60, BILLED_AT + 86400
+
+
+@pytest.mark.parametrize(
+    'paid,written,rest',
+    [
+        # The piece written before the bill paid; the one held then and written later did not.
+        ('nov', {'nov': EARLY, 'dec': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': EARLY, 'nov': AFTER}, {'2026-11-30-23': 30}),
+        # A multipart piece is as late as its last written part: its summary keeps the older stamp.
+        ('dec', {'dec': EARLY, 'nov': (EARLY, AFTER)}, {'2026-11-30-23': 30}),
+        # Stamps that cannot name exactly the seconds billed keep the estimate (earliest month paid first).
+        ('dec', {'dec': BILLED_AT, 'nov': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': None, 'nov': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': AFTER, 'nov': AFTER}, {'2026-12-31-23': 30}),
+        ('dec', {'dec': EARLY, 'nov': EARLY}, {'2026-12-31-23': 30}),
+    ],
+)
+def test_partial_without_a_segment_record_uses_when_each_piece_was_written(monkeypatch, paid, written, rest):
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection({'nov': NOV_UNIT, 'dec': DEC_UNIT})
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    ledger = store.client.rows[ledger_ref.path]
+    ledger.update(job_id=binding.job_id)
+
+    # The upload's other piece is held without recovery, so it is outside the first bill.
+    held = 'nov' if paid == 'dec' else 'dec'
+    results = {sid: store.client.rows['batch_pipeline_dev_results', sid] for sid in ('nov', 'dec')}
+    ready = results[held].pop('projection')
+    results[held]['projection'] = {'state': 'quarantined', 'speech_seconds': 0.0}
+    store.client.rows['batch_pipeline_dev_jobs', held]['recovery_state'] = 'held'
+    first = store.prepare_accounting(binding, BILLED_AT, held=True)
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger, binding, first, 30, BILLED_AT)
+    # As written before partials recorded their segments.
+    saved = {key: value for key, value in tx.update.call_args.args[1].items() if 'on_time' not in key}
+    ledger.update(saved, status=BATCH_PARTIAL_STATUS)
+    assert ledger['usage_committed_nonidle_periods'] == {'intake': 30}
+
+    results[held]['projection'] = ready
+    for sid, stamp in written.items():
+        if isinstance(stamp, tuple):
+            stamp, late_part = stamp
+            results[sid]['projection_parts'] = {
+                '0': {'state': 'ready', 'persisted_at': late_part},
+                '1': {'state': 'ready', 'persisted_at': stamp},
+            }
+        if stamp is not None:
+            results[sid]['projection']['persisted_at'] = stamp
+
+    for attempt in range(2):  # An attempt that never committed prepares the same charge again.
+        final = store.prepare_accounting(binding, LATE_NOW)
+        billed = {hour: doc['transcription_seconds'].value for hour, doc in final['billing_hours'].items()}
+        assert billed == rest
+    assert final['billing_delta'] + first['billing_delta'] == 60
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger, binding, final, 60, LATE_NOW)
+    ledger.update(tx.update.call_args.args[1], status='completed')
+    assert store.prepare_accounting(binding, LATE_NOW + 60)['billing_hours'] == {}
+
+
 def test_projection_splits_a_mixed_month_binding_by_capture_month(monkeypatch):
     """Panel F1: each unit bills its own month; nothing is pulled into the earliest month."""
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
