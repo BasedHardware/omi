@@ -70,31 +70,55 @@ def _recheck(inventory, budget):
     sample.recheck_manifest_inventory(inventory.versions, budget)
 
 
-def _qualify(matches, wal, claim, data, source_counts):
+def _rejected(proof, reason: str) -> None:
+    if proof is not None:
+        proof.reason = reason
+
+
+def _qualify(matches, wal, claim, data, source_counts, *, proof=None):
     if len(matches) != len(wal) or not wal:
-        return None
+        return _rejected(proof, 'missing_placements')
     positions = [matches[i] for i in range(len(wal))]
     root, epoch, first = (claim[key] for key in ('capture_root', 'clock_epoch', 'source_frame_start'))
     previous = None
     for offset, (run, pos) in enumerate(positions):
         packet = data.runs[run][pos]
         source = (root, epoch, first + offset)
-        if (
-            (run, pos) not in data.covered
-            or packet.source != source
-            or source_counts[source] != 1
-            or packet.identity != wal[offset].identity
-            or previous
-            and abs(packet.start - (previous.start + previous.ticks)) > 96
-        ):
-            return None
+        if (run, pos) not in data.covered:
+            return _rejected(proof, 'not_covered')
+        if packet.source != source:
+            return _rejected(proof, 'source_mismatch')
+        if source_counts[source] != 1:
+            return _rejected(proof, 'nonunique_source')
+        if packet.identity != wal[offset].identity:
+            return _rejected(proof, 'packet_mismatch')
+        if previous and abs(packet.start - (previous.start + previous.ticks)) > 96:
+            return _rejected(proof, 'timing_gap')
         previous = packet
     packs = sorted({run for run, _ in positions})
     sessions = {data.capture_sessions[run] for run in packs}
     if len(sessions) != 1 or not next(iter(sessions)):
-        return None
+        return _rejected(proof, 'ambiguous_session')
     versions = [data.fingerprints[run] for run in packs] if data.fingerprints else []
     return identity([root, epoch, first, len(wal), versions])
+
+
+def rollover_qualifier(claims, runs, covered, versions, budget, *, proof=None):
+    """Validate the packet diff's own anchors against the same generation-pinned inventory."""
+    sessions = tuple((obj.metadata or {}).get('capture_session_id') for obj, _, _ in versions)
+    data = Inventory(runs, covered, versions, sessions)
+    counts = Counter()
+    for run in runs:
+        for i, packet in enumerate(run):
+            if i % 128 == 0:
+                budget.timeout(2)
+            if packet.source is not None:
+                counts[packet.source] += 1
+
+    def qualify(name, wal, matches):
+        return _qualify(matches, wal, claims[name], data, counts, proof=proof) is not None
+
+    return qualify
 
 
 def _oracle(wal, claim, data, full_positions, source_counts, budget):

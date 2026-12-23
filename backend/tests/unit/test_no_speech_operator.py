@@ -23,18 +23,6 @@ ROW_PATH = storage_tests.ROW_PATH
 original_row = storage_tests.original_row
 
 
-@pytest.fixture(autouse=True)
-def _stage_left_as_found():
-    """The operator CLI sets OMI_ENV_STAGE=prod for its own run. Left set, it made the next test file in the same
-    process read a production runtime (test_llm_gateway_client_config failed on it in CI)."""
-    before = os.environ.get('OMI_ENV_STAGE')
-    yield
-    if before is None:
-        os.environ.pop('OMI_ENV_STAGE', None)
-    else:
-        os.environ['OMI_ENV_STAGE'] = before
-
-
 @pytest.mark.parametrize(
     'speech,expected',
     [(0.0, 'no_speech'), (9.999, 'no_speech'), (10.0, 'has_speech'), (10.001, 'has_speech')],

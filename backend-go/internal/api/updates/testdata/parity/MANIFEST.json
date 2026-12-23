@@ -3,15 +3,23 @@
     {
       "id": "updates-releases-failed-refresh-no-lkg-serves-what-it-read",
       "sha256": "98a8f3e7aea13a360c04630f7010171afd9390f9e383ab8df86bb903362d788f"
+    },
+    {
+      "id": "updates-releases-latest-higher-version-beats-later-backport",
+      "sha256": "fc8bee90a6057b3a0ca80f5ecb36131d4f7c84d3e1e6ff68c7decd708d63986e"
+    },
+    {
+      "id": "updates-releases-stable-higher-version-beats-later-backport",
+      "sha256": "56537c24a42700b74e272981a5d17579d29c074719e4af8abe5af02c18544ff5"
     }
   ],
   "python": {
-    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "commit": "ed0b9d039b6b40347f0cb2dba17215193d904ee7",
     "recorder": "port-goldens/1"
   },
   "python_sources": {
-    "backend/routers/firmware.py": "d84bbc87419371b3197549866785938d8500cbfb85bf67f692ddd00d9e36612c",
-    "backend/utils/github_releases.py": "7fcd133ab3b6518518872a1e9d04c8535df43d3af6efb87ab668058a35715c1f"
+    "backend/routers/firmware.py": "60ab335b5bebbd380f6535366c83d6f9ff6e723a2a62866a5bd6c41e209f33c7",
+    "backend/utils/github_releases.py": "d1aa560c69892c54f2fa85e53f693ed2812810901fc4c60534c84bb9f1297707"
   },
   "schema": "parity-manifest/v1",
   "unit": "updates-releases"

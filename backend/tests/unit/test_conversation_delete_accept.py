@@ -40,6 +40,7 @@ from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixt
 )
 from tests.unit.test_owner_storage_purge_and_gate import _Blob, _Bucket, _Client
 from tests.unit.test_support_holds import _Client as HoldSupportClient
+from utils.other.account_gate_app import register_account_gate_handlers
 
 ERASURES = purge_jobs.ERASURE_COLLECTION
 
@@ -173,6 +174,7 @@ def cascade(monkeypatch, plane):
         ),
     )
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     state.app = app

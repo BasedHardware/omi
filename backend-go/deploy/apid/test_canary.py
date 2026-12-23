@@ -17,6 +17,12 @@ sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch):
+    """Plans below walk the canary's stage mechanics; the graduated tests restore the marker."""
+    monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
 DIGEST = "sha256:" + "a" * 64
 REVISION = "a" * 40
 ENABLED = [
@@ -348,6 +354,14 @@ def test_full_stage_compares_against_the_carried_baseline():
     assert canary.gate(slow, REVISION, 100)["decision"] == "ROLLBACK"
 
 
+def test_full_stage_leftover_incumbent_requests_do_not_replace_the_baseline():
+    # 2026-12-22T14:31Z: 23 leftover Python requests at 403.2 ms rolled back a healthy wave on p99.
+    obs = observation(100, canary__requests=1808, canary__p99_ms=590.8,
+                      incumbent={"requests": 23, "status_5xx": 0, "p99_ms": 403.2},
+                      baseline={"requests": 2306, "status_5xx": 0, "p99_ms": 1382.1})
+    assert canary.gate(obs, REVISION, 100) == {"decision": "SERVING", "to_weight": 100, "reasons": []}
+
+
 def test_full_stage_without_a_baseline_holds_but_absolute_limits_still_roll_back():
     assert canary.gate(observation(100, incumbent=EMPTY), REVISION, 100) == {"decision": "HOLD", "to_weight": 100, "reasons": ["baseline"]}
     for change in ({"canary__p99_ms": 1500}, {"canary__status_5xx": 5}):
@@ -415,16 +429,24 @@ def test_cli_plan_and_gate(tmp_path):
     (tmp_path / "map.json").write_text(json.dumps(snapshot()))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     run = lambda *a: json.loads(subprocess.check_output([sys.executable, HERE / "canary.py", *a]))
-    assert canary.current_weight(apply(snapshot(), run("plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "1"))) == 1
+    refused = subprocess.run([sys.executable, HERE / "canary.py", "plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "1"],
+                             capture_output=True, text=True)
+    assert refused.returncode == 2 and "cannot go below 100%" in refused.stderr
     assert run("gate", tmp_path / "obs.json", "--revision", REVISION, "--weight", "1")["decision"] == "ADVANCE"
     assert subprocess.run([sys.executable, HERE / "canary.py", "plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "10"],
                           capture_output=True).returncode == 2
 
 
-def test_contract_names_the_python_handler_it_replaces():
+@pytest.mark.parametrize(("frm", "to"), [(100, 0), (0, 0), (0, 1), (10, 50)])
+def test_the_real_contract_never_plans_update_policy_below_100(monkeypatch, frm, to):
+    monkeypatch.setitem(canary.CONTRACT, "graduated", True)
+    with pytest.raises(ValueError, match="cannot go below 100%"):
+        canary.plan(snapshot(), frm, to)
+
+
+def test_contract_graduated_with_its_python_handler_deleted():
     contract = json.loads((HERE / "canary.json").read_text())
     assert contract["method"] == "GET" and contract["inverseWeight"] == 0 and contract["stages"][0] == 0
+    assert contract["graduated"]
     router = (HERE.parents[2] / "backend/routers/updates.py").read_text()
-    assert '@router.get("/v2/desktop/update-policy", response_model=DesktopUpdatePolicyResponse)' in router
-    assert "def get_desktop_update_policy_endpoint(" in router
-    assert "get_desktop_update_policy_endpoint" in (HERE / "README.md").read_text()
+    assert '"/v2/desktop/update-policy"' not in router

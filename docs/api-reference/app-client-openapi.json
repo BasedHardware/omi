@@ -4994,6 +4994,14 @@
               }
             ]
           },
+          "original_file_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Original File Ids",
+            "type": "array"
+          },
           "poll_after_ms": {
             "anyOf": [
               {
@@ -32343,6 +32351,25 @@
           }
         },
         "title": "RestoreLegacyConversationItemsResponse",
+        "type": "object"
+      },
+      "ResumeCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "recording_session_id": {
+            "title": "Recording Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "recording_session_id"
+        ],
+        "title": "ResumeCheck",
         "type": "object"
       },
       "RetentionOfferResponse": {
@@ -94721,6 +94748,94 @@
         "tags": [
           "v2"
         ]
+      }
+    },
+    "/v2/sync-local-files/privacy-check": {
+      "post": {
+        "operationId": "check_sync_resume_v2_sync_local_files_privacy_check_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Check Sync Resume V2 Sync Local Files Privacy Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Check Sync Resume"
       }
     },
     "/v2/sync-local-files/{job_id}": {

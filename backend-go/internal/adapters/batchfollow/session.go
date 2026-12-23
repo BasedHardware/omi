@@ -66,9 +66,14 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	err = s.Docs.Fenced(ctx, a, row.UID, func(tx *docstore.Tx) error {
 		task = nil
 		settled = session.SummaryDeferred
-		current, old, readErr := s.summaryInputs(tx, conversation, ref, row.ID)
+		current, old, readErr := s.summaryInputs(tx, conversation, ref, row)
 		if readErr != nil {
 			return readErr
+		}
+		if cid == row.ID && current["recording"] == true && current["v3_speech_landed_at"] != nil {
+			// The session's own v3 row. Publishing it already woke the builder, which owns the notes.
+			settled = session.SummaryAlreadyAccepted
+			return nil
 		}
 		replay = sameSummary(old, row)
 		if disposition, stop := summaryDisposition(row.Kind, current, old, replay); stop {
@@ -86,7 +91,15 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		s.count("read") // The deletion marker blocked the callback.
+		// Account deletion can be cancelled. ErrDeleted would permanently
+		// retire this upload session and refuse subsequent audio.
+		if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload {
+			return session.SummaryDeferred, err
+		}
 		return session.SummaryDeferred, session.ErrDeleted
+	}
+	if errors.As(err, &session.ClosedError{}) {
+		return session.SummaryParked, nil
 	}
 	if err != nil {
 		warnSummary(ctx, err)
@@ -254,7 +267,7 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 }
 
 // Account separately for reads that recheck an existing obligation.
-func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore.Ref, id string) (document, document, error) {
+func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore.Ref, row session.Session) (document, document, error) {
 	var current, old document
 	path, reads := "summary", 2 // Deletion fence and conversation.
 	if s.Count != nil {
@@ -264,6 +277,16 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 	if err != nil {
 		return nil, nil, err
 	}
+	if found && current["deleted"] == true && field[string](current, "sync_merged_into") != "" {
+		// The row that absorbed this one owns the summary.
+		gone, goneErr := tx.ConversationDeleted(row.UID, row.ConversationID)
+		if goneErr != nil {
+			return nil, nil, goneErr
+		}
+		if !gone {
+			return nil, nil, session.ClosedError{}
+		}
+	}
 	if !found || current["deleted"] == true {
 		return nil, nil, session.ErrDeleted
 	}
@@ -271,10 +294,20 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 	if _, err = tx.Get(ref, &old); err != nil {
 		return nil, nil, err
 	}
-	if old["go_session_summary"] == id {
+	if old["go_session_summary"] == row.ID {
 		path = "summary_replay"
 	}
 	return current, old, nil
+}
+
+// WakeV3 asks Python for a v3 builder pass after a publication committed its pending mark.
+// It travels on the enrichment queue, the one queue the session worker may create tasks on.
+func (s SessionOutbox) WakeV3(ctx context.Context, a queue.Admitting, row session.Session) error {
+	if s.Tasks == nil || !s.Policy.Default.valid() {
+		return ErrConfiguration
+	}
+	name := "v3-" + digest(row.UID + "\x00" + row.ID)[:32] + "-" + strconv.FormatInt(row.Revision, 10)
+	return s.Tasks.send(ctx, a, s.Policy.Default, name, time.Time{}, taskPayload{Kind: "v3_wake", UID: row.UID, Conversation: row.ConversationID})
 }
 
 // SendSessionWake sends a post-commit hint through the existing trusted

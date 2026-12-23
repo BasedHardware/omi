@@ -19,8 +19,6 @@ flowchart LR
   R[REST POST /v1/conversations/id/finalize] -->|require_cloud_tasks| CT[backend: routers/conversation_finalization.py]
   PU --> FZ[finalizer.finalize_persisted_conversation]
   CT --> FZ
-  FZ -->|TRANSCRIPTION_SHADOW_*| SH[transcription_shadow.maybe_start_shadow]
-  SH -->|TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE| DZ[diarizer-batch]
   S -->|TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED| SF[final_pass_sync.run_sync_final_pass]
   SF --> DZ
   S --> PC[process_conversation]
@@ -37,12 +35,9 @@ Three facts that the code does not make obvious:
    finalize endpoint, which rejects BYOK requests.
 2. **Sync does not use the finalizer.** The sync pipeline calls
    `process_conversation` directly (`utils/sync/pipeline.py:1107`) and runs its
-   own final pass. Conversations that arrive only through sync never reach the
-   transcription shadow.
-3. **The final pass has two gate families.** `TRANSCRIPTION_SHADOW_*` admits a
-   conversation to the shadow job. `TRANSCRIPTION_FINAL_PASS_*` selects the
-   diarizer and decides whether a result is authoritative (live) or runs at all
-   (sync). Both must agree for one cohort.
+   own final pass.
+3. **The final pass is gated by `TRANSCRIPTION_FINAL_PASS_*`.** It selects the
+   diarizer and decides whether sync runs it.
 
 ## Entry points
 
@@ -50,8 +45,8 @@ Three facts that the code does not make obvious:
 |---|---|---|
 | Live STT | `utils/stt/live_chain.py` (`RejectedStream` :98, paid admission :395-436); `utils/stt/live_session.py` (window vs RNNT selection :118-135); `live_router.py`; `live_rollout.py`; `live_health.py`; `recovery_state.py`; `language_policy.py`; `config/live_demand.py`; `routers/listen/demand_routing.py`; `utils/stt/demand_presence.py`, `demand_consumers.py` | `STT_SERVICE_MODELS=parakeet-window,modulate-velma-2,soniox,dg-nova-3`; `STT_ROUTING_MODE=on`, `STT_ROUTING_ON_PERCENT=100`; `STT_FAILOVER_RECOVERY_ENABLED`, `STT_NO_TEXT_RESCUE_ENABLED`, `STT_LEARNED_LANGUAGE_PROFILE` true; `STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT=100`; `PARAKEET_WINDOW_ALLOCATION_PERCENT=100`; `STT_LIVE_DEMAND_ENABLED=false` |
 | Finalization | `utils/conversations/lifecycle.py:861` (`request_finalization`); listen caller `routers/listen/conversations.py:295`; REST finalize `routers/conversations.py:617`; reprocess `routers/conversations.py:747`; pusher worker `utils/pusher_finalization.py:203`; Cloud Tasks worker `routers/conversation_finalization.py:104`; shared `utils/conversations/finalizer.py:111` | `LISTEN_FINALIZATION_DISPATCH_MODE=cloud_tasks` on Cloud Run only; `LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS=5`. Both workers count retries in `LISTEN_FINALIZATION_RETRIES_TOTAL` |
-| Final pass | policy `config/transcription_final_pass.py:7-21`; finalizer pre-gate `finalizer.py:57-69` (called at :230); shadow gate `utils/conversations/transcription_shadow.py:101-115`, admission :118, 7200 s audio cap :295, authoritative commit :498; sync `utils/sync/pipeline.py:1386-1411` → `utils/conversations/final_pass_sync.py`; shared assignment `final_pass_assignment.py` | cohort stages in `config/diarization-cohort-stages.json`, applied through the `&batch_cohort` anchor in `deploy/runtime_env/prod.overlay.yaml:288`. At this SHA: stage A, single-uid allowlist, `AUTHORITATIVE=false`, `SYNC_ENABLED=false`, `TRANSCRIPTION_SHADOW_ENABLED=true` |
-| Speaker ID | live `routers/listen/speakers.py` + `utils/stt/speaker_match.py` (threshold :27, margin :33, near-miss :98); sync `utils/sync/speaker_identity.py:119` (also used by the shadow, `transcription_shadow.py:323`); finished-conversation AHC `utils/stt/conversation_speakers.py:50,52` via `utils/conversations/speaker_resolution.py`; final-pass assignment `final_pass_assignment.py`; owner late retry `utils/conversations/speaker_identity_retry.py`; `utils/conversations/speaker_grouping_shadow.py`; manual `assign_segments_bulk` (`routers/conversations.py:1666`) → `utils/speaker_identification.py:788` | Span resolution is unconditional (DEC-PRD-004); `SPEAKER_GROUPING_SHADOW=cohort`, `SPEAKER_GROUPING_MODE=incumbent`; `OWNER_IDENTITY_RETRY_COALESCE_ENABLED=true` (pusher) |
+| Final pass | policy `config/transcription_final_pass.py:7-21`; sync `utils/sync/pipeline.py:1386-1411` → `utils/conversations/final_pass_sync.py`; shared assignment `final_pass_assignment.py` | cohort stages in `config/diarization-cohort-stages.json`, applied through the `&batch_cohort` anchor in `deploy/runtime_env/prod.overlay.yaml:288`. At this SHA: stage A, single-uid allowlist, `AUTHORITATIVE=false`, `SYNC_ENABLED=false` |
+| Speaker ID | live `routers/listen/speakers.py` + `utils/stt/speaker_match.py` (threshold :27, margin :33, near-miss :98); sync `utils/sync/speaker_identity.py:119`; finished-conversation AHC `utils/stt/conversation_speakers.py:50,52` via `utils/conversations/speaker_resolution.py`; final-pass assignment `final_pass_assignment.py`; owner late retry `utils/conversations/speaker_identity_retry.py`; `utils/conversations/speaker_grouping_shadow.py`; manual `assign_segments_bulk` (`routers/conversations.py:1666`) → `utils/speaker_identification.py:788` | Span resolution is unconditional (DEC-PRD-004); `SPEAKER_GROUPING_SHADOW=cohort`, `SPEAKER_GROUPING_MODE=incumbent`; `OWNER_IDENTITY_RETRY_COALESCE_ENABLED=true` (pusher) |
 | Storage | `utils/other/storage.py` (span reconcile :657-700, chunk merge :1028, merged-audio cache :1247-1348); sync `pipeline._store_sync_audio_chunk` :1719 | see `utils/other/storage.py` and the sync docs |
 
 ### Live STT concepts

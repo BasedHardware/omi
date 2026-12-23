@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Conversation } from '@/types/conversation';
+import type { Conversation, ConversationSearchResponse } from '@/types/conversation';
 import { useSearchConversations } from '../useSearchConversations';
 import { searchConversations } from '@/lib/api';
 import { useActivityFailures } from '@/hooks/useActivityFailures';
@@ -93,5 +93,58 @@ describe('search retry response replacement', () => {
     expect(result.current.results).toEqual([completed]);
     act(() => result.current.replaceConversation({ ...completed, id: 'other-query' }));
     expect(result.current.results).toEqual([completed]);
+  });
+});
+
+describe('search ownership', () => {
+  const page = (id: string): ConversationSearchResponse => ({
+    items: [{ id } as Conversation],
+    current_page: 1,
+    total_pages: 2,
+  });
+  function pending() {
+    let finish!: (result: ConversationSearchResponse) => void;
+    let fail!: (error: Error) => void;
+    vi.mocked(searchConversations).mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      }),
+    );
+    return { finish, fail };
+  }
+
+  it('keeps newer results when an older response arrives last', async () => {
+    const first = pending();
+    const { result } = renderHook(useSearchConversations);
+    act(() => {
+      void result.current.search('old');
+    });
+    vi.mocked(searchConversations).mockResolvedValueOnce(page('new'));
+    await act(async () => result.current.search('new'));
+    await act(async () => first.finish(page('old')));
+    expect(result.current.results).toEqual([{ id: 'new' }]);
+  });
+
+  it('ignores obsolete page failures during a new query and late results after clear', async () => {
+    const { result } = renderHook(useSearchConversations);
+    vi.mocked(searchConversations).mockResolvedValueOnce(page('old'));
+    await act(async () => result.current.search('old'));
+    const more = pending();
+    act(() => {
+      void result.current.loadMore();
+    });
+    const second = pending();
+    act(() => {
+      void result.current.search('new');
+    });
+    await act(async () => more.fail(new Error('reset')));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.results).toEqual([{ id: 'old' }]);
+    expect(result.current.error).toBeNull();
+    act(() => result.current.clear());
+    expect(result.current.loading).toBe(false);
+    await act(async () => second.finish(page('new')));
+    expect(result.current.results).toEqual([]);
   });
 });

@@ -13,7 +13,8 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
-/// PostHog mobile session replay, off unless the `mobile-session-replay` flag turns it on.
+/// PostHog mobile session replay. Disabled in this build. When enabled in a build,
+/// recording still requires the `mobile-session-replay` flag.
 ///
 /// Setup never records: `PostHogConfig.sessionReplay` stays false because project 302298 has
 /// "Record user sessions" on, so that switch would record every user from launch. Recording starts
@@ -28,6 +29,7 @@ class SessionReplay {
     Future<bool> Function(String key)? readFlag,
     bool Function()? sandboxInstall,
     bool? forceFlag,
+    bool? hardDisabledForTesting,
     Future<void> Function()? start,
     Future<void> Function()? stop,
     Future<bool> Function()? isRecording,
@@ -38,11 +40,13 @@ class SessionReplay {
         _readFlag = readFlag ?? AnalyticsManager().refreshBooleanFeatureFlag,
         _sandboxInstall = sandboxInstall ?? (() => Env.isTestFlight),
         _forceFlag = forceFlag ?? SessionReplayGate.debugOverrideActive,
+        _hardDisabled = hardDisabledForTesting ?? hardDisabled,
         _start = start ?? (() => Posthog().startSessionRecording(resumeCurrent: true)),
         _stop = stop ?? Posthog().stopSessionRecording,
         _isRecording = isRecording ?? Posthog().isSessionReplayActive,
         _requestFrame = requestFrame ?? (() => SchedulerBinding.instance.scheduleFrame());
 
+  static const hardDisabled = true;
   static final SessionReplay instance = SessionReplay();
 
   /// At most one screenshot every 2 s (the SDK default is 1 s). Each capture walks the
@@ -71,6 +75,7 @@ class SessionReplay {
   final Future<bool> Function(String key) _readFlag;
   final bool Function() _sandboxInstall;
   final bool _forceFlag;
+  final bool _hardDisabled;
   final Future<void> Function() _start;
   final Future<void> Function() _stop;
   final Future<bool> Function() _isRecording;
@@ -151,7 +156,8 @@ class SessionReplay {
   }
 
   void _apply() {
-    final allowed = _attached &&
+    final allowed = !_hardDisabled &&
+        _attached &&
         _foreground &&
         SessionReplayGate.allowed(
           trackingEnabled: _consent.value,
