@@ -209,9 +209,9 @@ storage or database error, as "wait":
 - A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
 - When the socket ends, the loop keeps the remaining packs for up to 300 s, outside the session's task supervisor.
   `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
-- Memory: 32 MiB for a session and 256 MiB for the process, counting open, waiting and running packs, their encoded
+- Memory: 32 MiB for a session and 512 MiB for the process, counting open, waiting and running packs, their encoded
   copy and 512 bytes per frame. Every frame checks both while its session has a closed pack that is not stored yet, so
-  a session can pass a limit by the pack it is closing, and no more. That adds up across sessions, so 256 MiB is
+  a session can pass a limit by the pack it is closing, and no more. That adds up across sessions, so 512 MiB is
   where intake stops, not a hard ceiling. At a limit the frame in hand is kept and the socket closes with 1011. The client keeps unsent and unacknowledged frames.
 - A socket that ends while the process is over its limit gets 15 s instead of 300 s.
 - A session runs at most four writes at once. When its time is up, a write that is still running is given up too: a
@@ -223,7 +223,8 @@ storage or database error, as "wait":
   rest of the first 60 s after SIGTERM, but at least 8 s. What is left is then counted as expired.
 
 `omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
-`expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use. When a session settles,
+`expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
+A `limit` event while storage is healthy means the process limit is too low. When a session settles,
 `omi_listen_session_audio_seconds_total{client_platform,outcome,reason}` reports `received`, `committed` and
 `discarded`; the first always equals the sum of the other two. Seconds are per channel. Discard reasons:
 

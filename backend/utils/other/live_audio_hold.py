@@ -45,7 +45,8 @@ SETTLE_WAIT_SECONDS = 15.0
 # One session may already have four MAX_PACK_BYTES commits in memory; waiting uses half of that.
 SESSION_HELD_BYTES = 2 * MAX_PACK_BYTES
 # Shared by every session in the process, so a storage outage cannot exhaust the pod.
-PROCESS_HELD_BYTES = 256 * 1024 * 1024
+# Open packs count too, so it must stay well above what a crowded pod holds with healthy storage.
+PROCESS_HELD_BYTES = 512 * 1024 * 1024
 # Python objects kept beside each frame. Small Opus frames cost more here than in payload.
 FRAME_OVERHEAD_BYTES = 512
 # The listen chart allows 360 s from the start of preStop. Its drain ends within 285 s
