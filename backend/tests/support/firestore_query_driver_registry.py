@@ -194,6 +194,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
+    'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
+    'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
     'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
@@ -211,7 +214,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': '00575f5010e97b60669bf18b777c9c84ac688f2457136650fceef8f9198e194c',
+    'database.conversations_v3.record_blocked': '8c6178f67df430c398adec5cad7a92beec8200e8d906f7663bd6b4f92c92c9d9',
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
@@ -319,7 +322,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
-    'database.user_data_deletion.purge_user_subtree': '982a4601b193390eda6cfd39f9145901fa26231dd15f074ac707aa8d701740d5',
+    'database.user_data_deletion.purge_user_subtree': '34804ce72c73bf93c372f6ef19537a8d654d06a5775f35e314fb0969aa109fab',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -485,6 +488,15 @@ _add(
             'rows': [('conv-1', {'transcript_parts_present': True})],
         },
         neutrals={'limit': _LIMIT},
+    )
+)
+
+_add(DriverEntry('database.audio_purge.reconcile', base={'storage_client': None, 'buckets': []}))
+_add(
+    CoveredByEntry(
+        'database.audio_purge.due',
+        ('database.audio_purge.reconcile',),
+        'One bounded audio gate recovery page per erasure tick.',
     )
 )
 
@@ -759,6 +771,36 @@ _add(
         'database.user_data_deletion._purge_outbox_matches',
         base={'collection': ref_collection('sync_reprocess_outbox'), 'value': UID},
         domains={'field': ['uid', 'receipt_owner_key']},
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.owner_data_registry._matches',
+        covered_by=('database.user_data_deletion._purge_outbox_matches',),
+        reason='one single-field owner equality with a limit, over the collections the storage registry declares',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.owner_data_registry._matches'],
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.owner_data_registry.erase_owner_records',
+        covered_by=('database.user_data_deletion._purge_outbox_matches',),
+        reason='walks the declared owner stores by account id or through _matches',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.owner_data_registry.erase_owner_records'],
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.owner_data_registry.remaining_owner_records',
+        covered_by=('database.user_data_deletion._purge_outbox_matches',),
+        reason='walks the declared owner stores by account id or through _matches',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.owner_data_registry.remaining_owner_records'],
     )
 )
 
@@ -1957,7 +1999,11 @@ _add(
         'database.conversations.iter_all_conversations',
         base={'uid': UID},
         domains={'include_discarded': [True, False]},
-        neutrals={'batch_size': _PAGE, 'include_recordings': (False, 'post-read visibility only')},
+        neutrals={
+            'batch_size': _PAGE,
+            'include_recordings': (False, 'post-read visibility only'),
+            'on_read': (None, 'post-read links only'),
+        },
     )
 )
 _add(
@@ -2511,6 +2557,9 @@ for _fn in (
     _entry = DriverEntry(f'database.knowledge_graph.{_fn}', base={'uid': UID})
     if _fn in ('get_knowledge_edges', 'get_knowledge_nodes'):
         _entry.neutrals['limit'] = (100, 'graph bound; fixed, not filter-affecting')
+        _entry.neutrals['budget'] = _BUDGET
+    if _fn == 'get_knowledge_nodes':
+        _entry.neutrals['node_cache'] = (None, 'output cache only')
     _add(_entry)
 _add(DriverEntry('database.knowledge_graph.find_node_by_label_or_alias', base={'uid': UID, 'label': 'shape-label'}))
 _add(
@@ -2857,7 +2906,13 @@ _add(
 )
 _add(DriverEntry('database.memories.get_memories_to_migrate', base={'uid': UID, 'target_level': 'level-2'}))
 _add(DriverEntry('database.memories.get_memory_ids', base={'uid': UID}))
-_add(DriverEntry('database.memories.get_memory_ids_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.memories.get_memory_ids_for_conversation',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        neutrals={'budget': _BUDGET, 'limit': (101, 'citation count only, same filters')},
+    )
+)
 _add(
     DriverEntry(
         'database.memories.linked_conversation_ids',
@@ -3355,6 +3410,11 @@ _add(
 _add(
     DriverEntry(
         'database.staged_tasks.batch_update_staged_scores', base={'uid': UID, 'scores': [{'id': 'task-1', 'score': 1}]}
+    )
+)
+_add(
+    DriverEntry(
+        'database.staged_tasks.clear_page', base={'uid': UID, 'collection': 'staged_tasks', 'after': 'a', 'limit': 25}
     )
 )
 _add(DriverEntry('database.staged_tasks.clear_staged_tasks', base={'uid': UID}))
@@ -4050,8 +4110,10 @@ for entry in (
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
         'of the listed ids. Re-reviewed for #29267 and SCA-9374. A due head checks isolation with one '
         'bounded pending query before the transaction. Size holds require isolation. Deleted targets can '
-        'take completed peers. Derived-budget groups also fence revisions with one masked BatchGet '
-        'of up to 32 sources in the lease transaction. Direct size parks read one attention '
+        'take completed peers. A cached point membership check for a due budget head varies only '
+        'the upper timestamp of that same query. '
+        'Both source and derived groups fence revisions with one masked BatchGet of up to 32 sources '
+        'in the lease transaction. Direct size parks read one attention '
         'document by deterministic id per newly held source '
         'before writing it. No additional query or index.',
         expect_observed=False,

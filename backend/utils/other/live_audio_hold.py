@@ -1,0 +1,204 @@
+"""Limits, error policy and accounting for live audio that waits for storage.
+
+A deletion takes an account-wide gate that refuses every storage write for the
+owner, usually for seconds. The refusal says nothing about the audio itself, so
+``LiveAudioArchive`` keeps the pack and retries. This module decides which
+errors are worth waiting for, how much may wait, and for how long, and it
+accounts for every received second when a session settles.
+"""
+
+import asyncio
+import logging
+import time
+from collections import Counter as Tally
+from collections.abc import Callable
+
+from prometheus_client import Counter, Gauge
+
+from database.account_deletion_marker import get_user_deletion_wipe_status
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_INVALID_STATUS,
+    account_deletion_blocks_access,
+    account_deletion_restorable,
+)
+from database import conversation_tombstones
+from database._client import is_retryable_firestore_transaction_error
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
+from utils.executors import db_executor, run_blocking
+from utils.observability.transcription import bounded_client_platform
+from utils.other.audio_packs import CaptureDeleted
+from utils.other.raw_audio import MAX_PACK_BYTES
+from utils.stt.pod_drain import drain_elapsed
+from utils.sync.live_cap_upload import transient
+
+logger = logging.getLogger(__name__)
+
+# Most gates are released within seconds; the cap keeps a long one cheap to watch.
+RETRY_FIRST_SECONDS = 0.5
+RETRY_MAX_SECONDS = 5.0
+# How long a finished session's audio keeps retrying, including a write that never returns.
+# A connected session has no time limit, only the byte limits below. Process shutdown cuts
+# this short (drain_held_audio), and so does a full process (SETTLE_WAIT_SECONDS instead).
+HOLD_SECONDS = 300.0
+# How long a caller that needs proof of storage waits before it is told "still pending".
+SETTLE_WAIT_SECONDS = 15.0
+# One session may already have four MAX_PACK_BYTES commits in memory; waiting uses half of that.
+SESSION_HELD_BYTES = 2 * MAX_PACK_BYTES
+# Shared by every session in the process, so a storage outage cannot exhaust the pod.
+# Open packs count too, so it must stay well above what a crowded pod holds with healthy storage.
+PROCESS_HELD_BYTES = 512 * 1024 * 1024
+# Python objects kept beside each frame. Small Opus frames cost more here than in payload.
+FRAME_OVERHEAD_BYTES = 512
+# The listen chart allows 360 s from the start of preStop. Its drain ends within 285 s
+# (20 s deregister + 240 s jitter + 25 s acknowledgement), which leaves 75 s after SIGTERM.
+# Held audio keeps retrying through uvicorn's graceful shutdown, which can use its whole
+# 60 s before the shutdown hook runs. The hook then gets what is left of these 60 s, or
+# the floor: one last real attempt that still leaves time for the remaining steps.
+DRAIN_SECONDS_AFTER_SIGTERM = 60.0
+DRAIN_FLOOR_SECONDS = 8.0
+
+# 'muted' is always zero here: clients stop sending while muted, so that audio is never
+# received. The label exists so a future server-side mute cannot be reported as loss.
+DISCARD_REASONS = (
+    'muted',
+    'consent_off',
+    'user_deleted',
+    'hold_expired',  # The client has no receipt protocol: assume this audio is lost.
+    'hold_expired_client_copy',  # The client got no receipt, so it still keeps its copy.
+    'storage_refused',  # LIVE_AUDIO_HOLD_ENABLED is off and teardown's one retry failed.
+    'interrupted',  # The session was cancelled before the frame entered a pack.
+)
+_PLATFORMS = ('android', 'desktop', 'ios', 'linux', 'macos', 'mobile', 'web', 'windows', 'unknown')
+
+SESSION_SECONDS = Counter(
+    'omi_listen_session_audio_seconds_total',
+    'Live audio seconds of settled sessions; received equals committed plus discarded',
+    ['client_platform', 'outcome', 'reason'],
+)
+HOLD_EVENTS = Counter(
+    'omi_listen_audio_hold_total',
+    'Live audio packs that waited for storage, by event',
+    ['event'],
+)
+HELD_BYTES = Gauge('omi_listen_audio_held_bytes', 'Uncommitted live audio kept in memory, with frame overhead')
+
+for _platform in _PLATFORMS:
+    for _outcome in ('received', 'committed'):
+        SESSION_SECONDS.labels(_platform, _outcome, 'none').inc(0)
+    for _reason in DISCARD_REASONS:
+        SESSION_SECONDS.labels(_platform, 'discarded', _reason).inc(0)
+for _event in ('refused_gate', 'refused_storage', 'refused_other', 'recovered', 'deleted', 'expired', 'limit'):
+    HOLD_EVENTS.labels(_event).inc(0)
+
+
+def refusal_kind(error: BaseException) -> str:
+    """'gate' and 'storage' pass by themselves; 'other' needs a new connection or a fix."""
+    if isinstance(error, DestructiveOperationInProgress):
+        return 'gate'
+    if (
+        isinstance(error, (LegalHoldAuthorityUnavailable, TimeoutError, ConnectionError))
+        or transient(error)
+        or is_retryable_firestore_transaction_error(error)
+    ):
+        return 'storage'
+    return 'other'
+
+
+def _authority_says_deleted(uid: str, conversation_id: str | None, gated: bool) -> bool:
+    if conversation_id and conversation_tombstones.is_deleted(uid, conversation_id):
+        return True
+    if not gated:
+        return False
+    status = get_user_deletion_wipe_status(uid, fresh=True)
+    # The owner can still cancel a deletion in its grace window, so that audio waits.
+    return (
+        account_deletion_blocks_access(status)
+        and status != ACCOUNT_DELETION_INVALID_STATUS
+        and not account_deletion_restorable(status)
+    )
+
+
+async def deleted_by_user(uid: str, conversation_id: str | None, error: BaseException) -> bool:
+    """Whether a refused pack belongs to data its owner deleted, read after the refusal.
+
+    An unreadable authority is never proof of deletion: the audio keeps waiting and
+    the next attempt goes through the storage fences again.
+    """
+    if isinstance(error, CaptureDeleted):
+        return True
+    gated = isinstance(error, DestructiveOperationInProgress)
+    try:
+        return await run_blocking(db_executor, _authority_says_deleted, uid, conversation_id, gated)
+    except Exception as failure:
+        logger.warning('event=live_audio_hold outcome=deletion_unreadable type=%s', type(failure).__name__)
+        return False
+
+
+class SessionAudio:
+    """Samples of one listen session. ``settle`` reports once, and always balances."""
+
+    def __init__(self):
+        self.received = 0
+        self.committed = 0
+        self.discarded: Tally[str] = Tally()
+        self.settled = False
+
+    def discard(self, samples: int, reason: str) -> None:
+        self.discarded[reason] += samples
+
+    def settle(self, sample_rate: int, platform: str | None) -> None:
+        if self.settled:
+            return
+        self.settled = True
+        if not self.received:
+            return
+        # A frame cancelled on its way into a pack is neither stored nor held.
+        self.discard(self.received - self.committed - sum(self.discarded.values()), 'interrupted')
+        platform = bounded_client_platform(platform)
+        SESSION_SECONDS.labels(platform, 'received', 'none').inc(self.received / sample_rate)
+        SESSION_SECONDS.labels(platform, 'committed', 'none').inc(self.committed / sample_rate)
+        for reason, samples in self.discarded.items():
+            SESSION_SECONDS.labels(platform, 'discarded', reason).inc(max(0, samples) / sample_rate)
+
+
+_held_bytes = 0
+_holding: dict[asyncio.Task[None], Callable[[], None]] = {}
+
+
+def charge(size: int) -> None:
+    global _held_bytes
+    _held_bytes += size
+    HELD_BYTES.set(_held_bytes)
+
+
+def process_full() -> bool:
+    return _held_bytes > PROCESS_HELD_BYTES
+
+
+def track(task: asyncio.Task[None], *, on_timeout: Callable[[], None]) -> None:
+    """Make process shutdown wait for this session's held audio."""
+    _holding[task] = on_timeout
+    task.add_done_callback(_holding.pop)
+
+
+async def drain_held_audio() -> None:
+    """Give held audio its last attempts before executors and clients close.
+
+    Account for each straggler's remaining audio before cancelling it.
+    """
+    if not _holding:
+        return
+    timeout = max(DRAIN_FLOOR_SECONDS, DRAIN_SECONDS_AFTER_SIGTERM - drain_elapsed())
+    started = time.monotonic()
+    done, late = await asyncio.wait(tuple(_holding), timeout=timeout)
+    for task in late:
+        _holding[task]()
+        task.cancel()
+    if late:
+        await asyncio.wait(late, timeout=1.0)
+    logger.info(
+        'event=live_audio_hold outcome=process_drain settled=%d cut=%d seconds=%.1f',
+        len(done),
+        len(late),
+        time.monotonic() - started,
+    )

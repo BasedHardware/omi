@@ -15,7 +15,7 @@ on:
     # main push that cannot wake the agent-runtime job skips the workflow
     # entirely. desktop-swift-ci.yml must NOT copy this: release planning
     # needs its exact-SHA push evidence on every main commit.
-    paths:
+    paths: &component_paths
       - 'desktop/macos/agent/**'
       - 'desktop/macos/pi-mono-extension/**'
       - 'desktop/macos/run.sh'
@@ -32,6 +32,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: main
+    paths: *component_paths
 
 concurrency:
   group: desktop-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
@@ -55,6 +56,7 @@ env:
 jobs:
   changes:
     name: Detect Changes
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}

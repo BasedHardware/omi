@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[1]
 CHECKER_PATH = SCRIPT_DIR / "check_release_eligibility.py"
@@ -30,6 +32,77 @@ VERIFIER = load_module("verify_release_eligibility", VERIFIER_PATH)
 
 SHA = "a" * 40
 BASE_SHA = "b" * 40
+RELEASE_ELIGIBILITY_RECOVERY_DEADLINE_SECONDS = 480
+
+
+def release_eligibility_checkout_recovery_gaps(text: str) -> list[str]:
+    """Reasons the Release Eligibility full-history checkout can red a clean commit during an outage."""
+    gaps: list[str] = []
+    document = yaml.safe_load(text)
+    jobs = document.get("jobs", {}) if isinstance(document, dict) else {}
+    job = jobs.get("release-eligibility")
+    if not isinstance(job, dict):
+        return ["release-eligibility has no release-eligibility job"]
+    ceiling = job.get("timeout-minutes")
+    if not isinstance(ceiling, int) or ceiling < 30:
+        gaps.append("release-eligibility job ceiling cannot admit checkout, recovery and checks")
+    steps = job.get("steps", [])
+    checkouts = [
+        index
+        for index, step in enumerate(steps)
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    if len(checkouts) != 1:
+        return gaps + ["release-eligibility must have exactly one checkout"]
+    index = checkouts[0]
+    checkout = steps[index]
+    options = checkout.get("with", {})
+    if str(options.get("fetch-depth")) != "0":
+        gaps.append("checkout no longer fetches the full history the release proof needs")
+    if checkout.get("id") != "checkout":
+        gaps.append("checkout has no id for the recovery to test")
+    if checkout.get("continue-on-error") is not True:
+        gaps.append("checkout aborts the job before the recovery can run")
+    if checkout.get("timeout-minutes") != 10:
+        gaps.append("checkout lacks the bounded 10-minute ceiling")
+    recovery = steps[index + 1] if index + 1 < len(steps) else {}
+    if not isinstance(recovery, dict) or recovery.get("name") != "Recover checkout after a truncated fetch":
+        return gaps + ["checkout is not followed by a recovery step"]
+    if recovery.get("if") != "steps.checkout.outcome == 'failure'":
+        gaps.append("recovery is not gated on the failed checkout")
+    if recovery.get("shell") != "bash":
+        gaps.append("recovery must run in bash")
+    if recovery.get("timeout-minutes") != 10:
+        gaps.append("recovery lacks its bounded 10-minute ceiling")
+    env = recovery.get("env", {})
+    expected_ref = options.get("ref", "${{ github.sha }}")
+    if env.get("TARGET_SHA") != expected_ref:
+        gaps.append("recovery fetches a different commit than the checkout")
+    script = str(recovery.get("run", ""))
+    for needed, reason in (
+        (
+            f"retry_deadline=$(( SECONDS + {RELEASE_ELIGIBILITY_RECOVERY_DEADLINE_SECONDS} ))",
+            "has no wall-clock retry deadline",
+        ),
+        ("while :; do", "does not loop until the deadline"),
+        ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline"),
+        ("sleep_for=$(( remaining / 2 ))", "can sleep its remaining budget away"),
+        (
+            "'+refs/heads/*:refs/remotes/origin/*'",
+            "does not restore the branch heads the release proof needs",
+        ),
+        ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
+        ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
+    ):
+        if needed not in script:
+            gaps.append(f"recovery {reason}")
+    if "--depth=1" in script:
+        gaps.append("full-history recovery re-fetches at depth 1")
+    if ("--filter=blob:none" in script) != (options.get("filter") == "blob:none"):
+        gaps.append("recovery and checkout disagree on the blobless filter")
+    if not script.strip() or script.strip().splitlines()[-1].strip() != "exit 1":
+        gaps.append("recovery does not fail the job when exhausted")
+    return gaps
 
 
 class ReleaseIdentityTests(unittest.TestCase):
@@ -84,6 +157,43 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_current_workflow_and_action_are_valid(self) -> None:
         self.assertEqual(CHECKER.validate(), [])
+
+    def test_full_history_checkout_retries_through_a_github_outage(self) -> None:
+        """SCA-10538: Release Eligibility run 50374238266 attempt 1 died in its full-history checkout.
+
+        The fetch failed with `RPC failed; curl 92 HTTP/2 stream 5 was not
+        closed cleanly: CANCEL` and then two `RPC failed; curl 56 GnuTLS recv
+        error (-110)` / `fatal: protocol error: bad pack header` errors, while
+        attempt 2 of the same commit passed. actions/checkout's three built-in
+        attempts span only ~40s, and the fetch-depth 0 checkout had no recovery
+        step, so a brief github.com outage redded a clean commit. The recovery
+        must restore full branch history for the merge-base range instead of
+        retrying at a shallow depth.
+        """
+        text = (ROOT / ".github/workflows/release-eligibility.yml").read_text(encoding="utf-8")
+        self.assertEqual(release_eligibility_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("fetch-depth: 0", "fetch-depth: 1"),
+            ("TARGET_SHA: ${{ github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            (
+                "retry_deadline=$(( SECONDS + 480 ))",
+                "retry_deadline=$(( SECONDS + 60 ))",
+            ),
+            ("while :; do", "for attempt in 1 2 3; do"),
+            ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
+            ("git checkout --progress --force", "git checkout"),
+            ("git diff --quiet HEAD --", "true"),
+            ("exit 1", "exit 0"),
+            (" --filter=blob:none", ""),
+            ("timeout-minutes: 30", "timeout-minutes: 10"),
+        ):
+            self.assertIn(tamper, text)
+            self.assertTrue(
+                release_eligibility_checkout_recovery_gaps(text.replace(tamper, replacement)),
+                tamper,
+            )
 
     def test_non_main_push_trigger_is_rejected(self) -> None:
         root = self.fixture_root()

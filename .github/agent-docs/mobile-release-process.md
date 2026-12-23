@@ -50,8 +50,12 @@ Use positive whole hours. Removing overrides restores the defaults.
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. The exact build supersedes
-an unfinished phase on Apple approval (`AFTER_APPROVAL`, no new phase).
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
+the submission receipt can hide the paywall after the urgent precheck. The
+approved build needs normal soak, health, phase and paywall admission.
+On a paywall hold, Release checks the exact ASC version/build against
+`omi-uc1` before release and again at first live observation. Preserve active
+review hides. Clear only a confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 

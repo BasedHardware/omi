@@ -346,6 +346,12 @@ def _force_legacy_memory_paths(module):
 class TestSyncAudioLockEnforcement:
     """H2-H4: Audio sync endpoints must return 402 for locked conversations."""
 
+    @pytest.fixture(autouse=True)
+    def no_deletion_marker(self, monkeypatch):
+        from database import conversation_tombstones
+
+        monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     def test_precache_rejects_locked(self):
         """H4: precache_conversation_audio_endpoint must raise 402 for locked."""
         import database.conversations as conversations_db

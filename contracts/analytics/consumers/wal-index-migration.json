@@ -1,0 +1,13 @@
+{
+  "id": "wal-index-migration",
+  "kind": "question",
+  "owner": "mobile-custody",
+  "events": [
+    "walIndexMigration"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How many WAL rows does SQLite commit at upgrade, and how often are reads deferred?",
+  "zero_policy": "Missing counts are unknown. Only a successful index read reports an input count. Duplicate row keys collapse on import.",
+  "query": "contracts/analytics/consumers/wal-index-migration.sql",
+  "posthog_query": "SELECT properties['result'], count(), sum(toInt(properties['before_rows'])), sum(toInt(properties['after_rows'])) FROM events WHERE event = 'WAL Index Migration' AND properties['$app_namespace'] = '{app_namespace}' AND properties['build_number'] = '{build_number}' GROUP BY properties['result']"
+}

@@ -85,8 +85,14 @@ class _FakeExportDb:
                         class _Sub:
                             def document(self, cid: str):
                                 class _Doc:
+                                    id = cid
+                                    path = f'users/{uid}/{sub}/{cid}'
+
                                     def get(self, *args, **kwargs):
-                                        return _Snap(cid, outer.conversations.get(cid))
+                                        doc = outer.conversations.get(cid) if sub == 'conversations' else None
+                                        snap = _Snap(cid, doc)
+                                        snap.reference = self
+                                        return snap
 
                                     def collection(self, sub_name: str):
                                         class _EmptySub:
@@ -129,17 +135,17 @@ def export_env(monkeypatch):
         monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
         monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda uid, cid: [])
         monkeypatch.setattr(conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
-        monkeypatch.setattr(
-            conversations_db,
-            'iter_all_conversations',
-            lambda uid, include_discarded=True, include_recordings=True: (
-                row
-                for row in iter_rows
+
+        def iter_conversations(uid, include_discarded=True, include_recordings=True, on_read=None):
+            for row in iter_rows:
+                if on_read:
+                    on_read(row)
                 if conversations_db.is_visible_conversation(
                     row, include_discarded=include_discarded, include_recordings=include_recordings
-                )
-            ),
-        )
+                ):
+                    yield row
+
+        monkeypatch.setattr(conversations_db, 'iter_all_conversations', iter_conversations)
         return db
 
     return _configure
@@ -330,7 +336,7 @@ def _rows_about(cid: str, words: str) -> dict[str, dict]:
 
 
 @pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
-@pytest.mark.parametrize('case', ['interval deleted', 'conversation deleted'])
+@pytest.mark.parametrize('case', ['interval deleted', 'source interval deleted', 'conversation deleted'])
 def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, path, case):
     start = datetime(2026, 12, 18, tzinfo=timezone.utc)
     whole = _doc('whole', started_at=start, quarantined=False)
@@ -344,7 +350,15 @@ def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, pat
     )
     if case == 'conversation deleted':
         cut['deleted'] = True
-    export_env(start - timedelta(days=1), {}, [whole, cut])
+    rows = [whole, cut]
+    if case == 'source interval deleted':
+        # The card itself records no deletion; only the recording it was made from does.
+        source = dict(cut, id='source', recording=True, v3_derived=False)
+        source['claims'] = [dict(conversation_id='cut', start=start, end=cut['finished_at'])]
+        cut.update(v3_recording_ids=['source'], deleted_spans=[])
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+        rows.append(source)
+    export_env(start - timedelta(days=1), {row['id']: row for row in rows}, rows)
     stored: dict[str, list[dict]] = {}
     for cid, words in (('cut', 'erased sentence'), ('whole', 'intact sentence')):
         for name, row in _rows_about(cid, words).items():
@@ -372,8 +386,8 @@ def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, pat
     result = json.loads(body)
 
     assert 'erased' not in body
-    assert ('surviving sentence' in body) == (case == 'interval deleted')
-    assert ('recording_redactions' in result) == (case == 'interval deleted')
+    assert ('surviving sentence' in body) == (case != 'conversation deleted')
+    assert ('recording_redactions' in result) == (case != 'conversation deleted')
     assert 'export_manifest' in result
     for name in _rows_about('whole', 'intact sentence'):
         assert 'intact sentence' in json.dumps(result['other_data'][name]), name
@@ -381,3 +395,159 @@ def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, pat
     assert len(result['other_data']['review_proposals']) == len(result['other_data']['review_changes']) == 2
     assert {'item': {'title': 'plain answer'}} in result['other_data']['review_answers']
     assert [row['text'] for row in result['nested_records']] == ['intact sentence']
+
+
+def test_archive_requires_whole_visible_source_before_any_audio_read(export_env, tmp_path, monkeypatch):
+    import zipfile
+    from unittest.mock import MagicMock
+    from tests.unit.test_support_dsar_export import FakeBlob, FakeClient
+
+    now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    uid = 'owner-synth'
+    hidden = _doc('hidden', started_at=now, quarantined=True, recording=True)
+    allowed = _doc('allowed', started_at=now, quarantined=False)
+    mixed = dict(allowed, id='mixed', v3_recording_ids=['hidden'])
+    denied = dict(allowed, id='denied', private_cloud_sync_enabled=False)
+    hidden['v3_recording_ids'] = ['oneway']
+    hidden['claims'] = None
+    oneway = dict(allowed, id='oneway')
+    export_env(now, {}, [hidden, allowed, mixed, denied, oneway])
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'regional')
+    monkeypatch.setattr(dsar_export, 'private_archive_bucket', lambda: 'private')
+    monkeypatch.setattr(dsar_export, '_account_metadata', lambda *_: {})
+    client = FakeClient(
+        {},
+        bucket_objects={
+            'private': {
+                f'chunks/{uid}/hidden/1.bin': b'private',
+                f'playback/{uid}/hidden/1.mp3': b'private',
+                f'raw-live/{uid}/hidden/1.bin': b'private',
+                f'audio-outbox/{uid}/mixed/1.bin': b'private',
+                f'playback/{uid}/allowed/live.mp3': b'live',
+                f'playback/{uid}/oneway/1.mp3': b'private',
+                f'playback/{uid}/denied/1.mp3': b'private',
+            },
+            'regional': {f'audio-outbox/{uid}/hidden/2.bin': b'private'},
+            'memories-recordings': {f'{uid}/hidden.wav': b'private'},
+            'speech-profiles': {f'{uid}/other.wav': b'private'},
+        },
+    )
+    blocked = FakeBlob(None, 'hidden.enc', b'private')
+
+    def staged(*args, **kwargs):
+        return {
+            'staging_items': [
+                {'blob': blocked, 'job': {'conversation_id': 'allowed'}, 'artifact': {'conversation_ids': ['hidden']}},
+                {'blob': blocked, 'job': {'conversation_id': 'allowed', 'state': 'quarantined'}},
+            ],
+            'session_staging_items': [{'blob': blocked}],
+        }
+
+    monkeypatch.setattr(dsar_export, '_staging_audio_selection', staged)
+    monkeypatch.setattr(dsar_export, '_speech_profile_blobs', lambda *_: [blocked])
+    monkeypatch.setattr(FakeBlob, 'download_as_bytes', lambda *_: pytest.fail('read restricted object'))
+
+    def download(self, writer):
+        assert self.data == b'live'
+        writer.write(self.data)
+
+    monkeypatch.setattr(FakeBlob, 'download_to_file', download)
+    path = tmp_path / 'synthetic.zip'
+    result = dsar_export._build_zip(
+        uid,
+        str(path),
+        include_audio=True,
+        include_staging_audio=True,
+        include_speech_profile=True,
+        client=client,
+        firestore_client=MagicMock(),
+    )
+    assert result['audio_omitted'] == 12
+    with zipfile.ZipFile(path) as archive:
+        assert 'hidden' not in [row['id'] for row in json.loads(archive.read('export.json'))['conversations']]
+        assert sorted(n for n in archive.namelist() if n.startswith('audio/')) == [
+            'audio/audio_manifest.json',
+            'audio/playback/allowed/live.mp3',
+        ]
+        assert archive.read('audio/playback/allowed/live.mp3') == b'live'
+
+
+@pytest.mark.parametrize('quarantined', [False, True])
+@pytest.mark.parametrize(
+    'edges',
+    [
+        dict(v3_recording_ids=['source']),
+        dict(claims=None, v3_recording_ids=['source']),
+        dict(v3_recording_ids=None, claims=[{'conversation_id': 'source'}]),
+    ],
+)
+def test_one_way_hidden_card_blocks_source_on_dry_run(export_env, monkeypatch, quarantined, edges):
+    from tests.unit.test_support_dsar_export import FakeClient, _data_plane_clients, _args, _ctx, ActionRecord
+
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    source = _doc('source', started_at=start, recording=True, quarantined=False)
+    source['capture_time_trust'] = 'trusted'
+    hidden = _doc('card', started_at=start, quarantined=quarantined)
+    hidden.update(hidden=True, **edges)
+    export_env(start, {}, [source, hidden])
+    client = FakeClient({'chunks/owner-synth/source/1.bin': b'private'})
+    monkeypatch.setattr(dsar_export, '_storage_client', lambda: client)
+    monkeypatch.setattr(dsar_export, '_resolve_customer_data_plane', lambda: ({}, _data_plane_clients()['data_plane']))
+    result = dsar_export.export(_args(uid='owner-synth'), _ctx(apply=False), ActionRecord(action_id='hidden-card'))
+    assert result['audio_omitted'] == 1
+    assert result['audio_objects'] == 0
+
+
+@pytest.mark.parametrize('case', ['merged', 'deleted', 'missing', 'wrong_lineage', 'cut', 'gap', 'plain'])
+def test_account_and_audio_follow_the_same_card_links(export_env, monkeypatch, case):
+    from services.users.export_audio import ExportAudio
+
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    card = _doc('card', started_at=start, quarantined=False)
+    end = card['finished_at']
+    card.update(
+        v3_recording_ids=['source'],
+        transcript_segments=[dict(start=0, end=1, text='first'), dict(start=65, end=66, text='last')],
+    )
+    source = dict(
+        card,
+        id='source',
+        recording=True,
+        v3_recording_ids=[],
+        v3_derived=False,
+        claims=[dict(conversation_id='card', start=start, end=end)],
+    )
+    rows = [card, source]
+    if case in ('merged', 'wrong_lineage'):
+        donor = dict(source, id='old', deleted=True, sync_merged_into='source')
+        card['v3_recording_ids'] = ['old', 'source']
+        source['sync_merged_from'] = ['old'] if case == 'merged' else ['other']
+        rows.append(donor)
+    elif case == 'deleted':
+        source['deleted'] = True
+    elif case == 'missing':
+        rows.pop()
+    elif case == 'cut':
+        source['deleted_spans'] = [dict(start=start, end=start + timedelta(seconds=2))]
+    elif case == 'gap':
+        source['claims'][0]['start'] = start + timedelta(seconds=5)
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    export_env(start - timedelta(days=1), {r['id']: r for r in rows}, rows)
+    audio = ExportAudio()
+    app = json.loads(''.join(data_export.iter_user_data_export('owner-synth')))
+    support = json.loads(''.join(dsar_export._export_chunks('owner-synth', audio=audio)))
+    assert app['conversations'] == support['conversations']
+    cards = [row for row in app['conversations'] if row['id'] == 'card']
+    if case in ('plain', 'merged'):
+        assert cards == [json.loads(data_export._dumps_record(card))]
+        assert audio.allowed() == {'card', 'source'}
+    else:
+        assert not audio.allowed()
+        if case in ('cut', 'gap'):
+            assert [s['text'] for s in cards[0]['transcript_segments']] == ['last']
+            assert not cards[0]['structured']['overview']
+        else:
+            assert not cards
+    current = ExportAudio()
+    list(dsar_export._export_chunks('owner-synth', audio=current, recheck=True))
+    assert current.allowed() == audio.allowed() and current.complete == audio.complete
