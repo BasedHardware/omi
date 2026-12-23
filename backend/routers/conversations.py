@@ -1340,7 +1340,11 @@ def _prepare_reprocess(
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)
     input_generation = attention_db.generation(conversation)
-    preserve_title = conversation.get('title_locked') or conversation.get('user_title')
+    preserve_title = bool(
+        conversation.get('title_locked')
+        or conversation.get('user_title')
+        or (conversation.get('v3_unlocked') and (conversation.get('structured') or {}).get('title'))
+    )
     was_discarded = bool(conversation.get('discarded'))
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.

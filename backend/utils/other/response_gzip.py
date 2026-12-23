@@ -44,8 +44,9 @@ _EXEMPT_PREFIXES = (
 )
 
 
-# Per-conversation streams: /v1/conversations/{id}/summary/stream (v3 on-open summary, chat SSE).
-_EXEMPT_CONVERSATION_SUFFIXES = ('/summary/stream', '/summary/live-catchup/stream')
+# Per-conversation streams: /v1/conversations/{id}/summary/stream (v3 on-open summary, chat SSE)
+# and /v1/conversations/{id}/reprocess/stream (manual Generate SSE).
+_EXEMPT_CONVERSATION_SUFFIXES = ('/summary/stream', '/summary/live-catchup/stream', '/reprocess/stream')
 
 
 def _is_exempt(path: str) -> bool:
