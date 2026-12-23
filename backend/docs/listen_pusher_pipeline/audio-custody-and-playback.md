@@ -112,7 +112,7 @@ generation-pinned frame manifest before relinquishing custody. Listen gates
 transcript commits and pusher sends on its archive barrier. Pusher queues
 bounded durable references; overflow applies backpressure or flushes an older
 projection, keeping its archived bytes. Raw capacity/upload failures
-retain and retry packs (`LIVE_AUDIO_HOLD_ENABLED`). `audio_custody` events (and opt-in pusher opcode 203)
+retain and retry packs. `audio_custody` events (and opt-in pusher opcode 203)
 are audio receipts. On opted-in mono Listen sockets, `capture_committed.audio_custody`
 can carry the matching subset of a committed manifest's frames, with the original and
 manifest pins. A bare transcript range releases no audio. If available,
