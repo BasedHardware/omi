@@ -209,6 +209,11 @@ def record_seal_repair_age_order() -> bool:
     return default_on('RECORD_SEAL_REPAIR_AGE_ORDER')
 
 
+def raw_pack_fragment_cut_enabled() -> bool:
+    """Read only the uncovered samples of a continuous raw pack that earlier coverage partly owns."""
+    return default_on('RAW_PACK_FRAGMENT_CUT_ENABLED')
+
+
 def raw_live_gapped_packs_enabled() -> bool:
     """Read gapped, unframed raw-live packs through their custody manifest.
 
