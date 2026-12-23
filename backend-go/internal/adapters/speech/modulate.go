@@ -116,6 +116,9 @@ type Request struct {
 	// Modulate route uses the managed credential even for enrolled BYOK owners.
 	UseOwnerKey bool
 	OwnerKey    string
+	// Job resumes a Soniox job this chunk already paid for. ChunkKey and Reservation
+	// name the grant a new job is saved under, so that a lost worker's can be resumed.
+	Job, ChunkKey, Reservation string
 }
 
 // Transcript is the vendor-normalized result in memory.
