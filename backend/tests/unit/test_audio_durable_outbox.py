@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -76,6 +77,20 @@ class Blob:
         self.stored_metadata = dict(self.metadata)
         self.generation = 17
 
+    def exists(self, **kwargs):
+        return self.data is not None
+
+    def open(self, mode, *, if_generation_match, **kwargs):
+        blob = self
+
+        class Writer(io.BytesIO):
+            def close(self):
+                if not self.closed:
+                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match)
+                super().close()
+
+        return Writer()
+
     def reload(self, **kwargs):
         if self.data is None:
             raise NotFound('missing')
@@ -102,6 +117,11 @@ class Bucket:
         if generation is not None and blob.generation != generation:
             raise NotFound('pinned generation missing')
         return blob
+
+    def copy_blob(self, source, bucket, name, *, if_generation_match, retry):
+        copy = bucket.blob(name)
+        copy.metadata = dict(source.stored_metadata)
+        copy.upload_from_string(source.data, if_generation_match=if_generation_match)
 
     def list_blobs(self, prefix, **kwargs):
         return [blob for name, blob in self.blobs.items() if name.startswith(prefix) and blob.data is not None]
