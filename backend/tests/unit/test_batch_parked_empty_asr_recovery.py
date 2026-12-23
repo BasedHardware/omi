@@ -1,6 +1,7 @@
 """#28410: bounded, default-off recovery of parked never-attempted non-language empty_asr units."""
 
 from copy import deepcopy
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -25,6 +26,7 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (
     row,
     setup,  # noqa: F401  # pyright: ignore[reportUnusedImport]
 )
+from utils import play_billing
 from utils.batch_pipeline import quarantine_recovery as module
 from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.contracts import vad_receipt
@@ -898,6 +900,42 @@ def test_only_a_paid_owner_is_retried_and_others_stay_untouched_at_no_hourly_cos
     control = parked.client.rows[CONTROL]
     assert control['hour_count'] == 1 and control['after'] == 'u-02'
     assert [c.args[0] for c in classify.call_args_list] == [parked.owner, 'paid-owner']
+
+
+@pytest.mark.parametrize('phase,outcome', [('freeTrial', 'unpaid'), ('basePrice', 'queued')])
+def test_a_live_play_trial_is_not_a_paid_owner(parked, monkeypatch, phase, outcome):
+    """The row Play billing stores, through the real classifier: active paid plan, trial named only by its end."""
+    parked_empty_job(row(parked.client))
+    before = deepcopy(row(parked.client))
+    now = int(time.time())
+    state = play_billing.PlayState(
+        state=play_billing.STATE_ACTIVE,
+        product_id='omi_pro',
+        base_plan_id='monthly',
+        offer_id='trial',
+        expiry=now + 3 * 86400,
+        start=now - 86400,
+        auto_renewing=True,
+        acknowledged=True,
+        obfuscated_account_id=None,
+        linked_token=None,
+        test_purchase=False,
+        offer_phase=phase,
+    )
+    stored = Mock(return_value=play_billing.play_subscription(state, now))
+    _, policy = upload_entitlement.subscription_policy()
+    monkeypatch.setattr(upload_entitlement, 'classify', REAL_CLASSIFY)
+    monkeypatch.setattr(
+        upload_entitlement,
+        'subscription_policy',
+        lambda: (SimpleNamespace(get_user_valid_subscription=stored), policy),
+    )
+    switch_on(monkeypatch, owners='*')
+
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {outcome: 1}
+    if outcome == 'unpaid':
+        assert row(parked.client) == before
+        assert parked.client.rows[CONTROL].get('hour_count') is None
 
 
 def test_plan_lookup_error_leaves_the_row_parked_and_moves_the_cursor_past_it(parked, monkeypatch):
