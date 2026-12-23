@@ -37,43 +37,6 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 	})
 }
 
-// EnqueueV3Source is only for a closed recording whose last claim was
-// released. Never split an unfinished upload or infer ownership by time.
-func (s Store) EnqueueV3Source(ctx context.Context, uid, conversation string) error {
-	if !ValidID(uid) || !ValidID(conversation) {
-		return errors.New("invalid source purge identity")
-	}
-	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+ownerLockKey+")", uid); err != nil {
-			return err
-		}
-		var partial bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_external_receipts WHERE uid=$1 AND NOT committed)`, uid).Scan(&partial); err != nil {
-			return err
-		}
-		if partial {
-			return errors.New("source cleanup waiting for multipart settlement")
-		}
-		inserted, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,v3_source) VALUES ($1,$2,true)
-            ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,v3_source=true,retry_at=clock_timestamp(),wait_reason=NULL
-            WHERE session_privacy_purges.finished_at IS NULL AND session_privacy_purges.v3_source IS NOT TRUE`, uid, conversation)
-		if err != nil || inserted.RowsAffected() == 0 {
-			return err
-		}
-		// A shared original is one indivisible object. Refuse replay immediately,
-		// keeping a durable obligation while any neighbouring key is still live.
-		_, err = tx.Exec(ctx, `WITH target AS (`+sourceKeysSQL+`)
-            UPDATE session_external_receipts r SET cancelled=true,v3_original_pending=true
-            WHERE uid=$1 AND committed AND EXISTS (SELECT FROM target t WHERE t.chunk_key=ANY(r.keys))`, uid, conversation)
-		if err != nil {
-			return err
-		}
-		// Commit a scoped fence before another upload can observe the
-		// notice. With no session this blocks only explicit reuse of the ID.
-		return fencePurge(ctx, tx, uid, conversation)
-	})
-}
-
 // A purge excludes in-progress uploads for the same owner, including GCS
 // staging before the SQL chunk exists. It does not lock any other owner.
 const ownerLockKey = pg.SessionPrivacyLockKey
@@ -126,16 +89,7 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		}
 		found = true
 		if conversation != "" && !source && e.AwaitSource != nil {
-			pending, err := e.AwaitSource(ctx, uid, conversation)
-			if err != nil {
-				return err
-			}
-			if pending {
-				// The explicit source notice wakes this row immediately.
-				_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp()+interval '30 seconds',
-                    capture_start_s=(SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`),
-                    capture_end_s=(SELECT max(capture_end_s) FROM sessions WHERE `+matchesPurge+`)
-                    WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
+			if pending, err := awaitSource(ctx, tx, e, uid, conversation); pending || err != nil {
 				return err
 			}
 		}
@@ -368,23 +322,6 @@ const sourceKeysSQL = `SELECT chunk_key FROM (
 
 const purgeChunksSQL = sourceKeysSQL + ` ORDER BY chunk_key LIMIT $3`
 
-// Save the debit in the same transaction that removes its only evidence.
-// The session is already fenced, so use its last flushed revision here.
-const savePurgeReceiptSQL = `WITH part AS (
- SELECT c.metadata,c.speech_seconds,c.upload_ids,
- c.state='silent' OR (c.state='complete' AND (c.result IS NULL OR
- (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
- FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
- WHERE c.uid=$1 AND c.chunk_key=$2)
- UPDATE session_external_receipts r SET cancelled=true,
- purged_count=COALESCE(purged_count,0)+1,
- purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
- purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
- AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
- purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
- AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
- FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
-
 // A chunk row is the only evidence of what its month's reservation holds for it
 // (sessionstore's settleReservedSQL), so the row that goes gives back what it did
 // not use: all of it when nothing was transcribed. The amount is
@@ -410,15 +347,7 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, sour
 		return false, err
 	}
 	if source && len(keys) > 0 {
-		// An authorized compute heartbeat can extend a lease after fencing.
-		// Lock this page until deletion commits so a new heartbeat either
-		// wins first (we defer) or sees that the row is gone.
-		deferred, err := tx.Exec(ctx, `WITH locked AS (
-            SELECT lease_until FROM session_chunks WHERE uid=$1 AND chunk_key=ANY($3::text[]) ORDER BY chunk_key FOR UPDATE
-        ), active AS (SELECT max(lease_until) AS until_at FROM locked)
-        UPDATE session_privacy_purges SET retry_at=active.until_at FROM active
-        WHERE uid=$1 AND conversation_id=$2 AND active.until_at>clock_timestamp()`, uid, conversation, keys)
-		if err != nil || deferred.RowsAffected() > 0 {
+		if pending, err := deferLeasedPage(ctx, tx, uid, conversation, keys); pending || err != nil {
 			return false, err
 		}
 	}

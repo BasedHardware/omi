@@ -77,3 +77,20 @@ func purgeOriginals(ctx context.Context, tx pgx.Tx, uid, key string, remove func
 	}
 	return err
 }
+
+// Save the debit in the same transaction that removes its only evidence.
+// The session is already fenced, so use its last flushed revision here.
+const savePurgeReceiptSQL = `WITH part AS (
+ SELECT c.metadata,c.speech_seconds,c.upload_ids,
+ c.state='silent' OR (c.state='complete' AND (c.result IS NULL OR
+ (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
+ FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
+ WHERE c.uid=$1 AND c.chunk_key=$2)
+ UPDATE session_external_receipts r SET cancelled=true,
+ purged_count=COALESCE(purged_count,0)+1,
+ purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
+ purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
+ purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
+ FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
