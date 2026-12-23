@@ -13,7 +13,9 @@
     ".github/scripts/test_desktop_swift_ci_contract.py",
     "scripts/ci/test_nightly_main_workflow.py",
     ".github/workflows/pr-metadata.yml",
-    ".github/scripts/test_pr_preflight.py"
+    ".github/scripts/test_pr_preflight.py",
+    ".github/workflows/release-eligibility.yml",
+    ".github/scripts/test_check_release_eligibility.py"
   ],
   "evidence_prs": [],
   "scope_hints": [
