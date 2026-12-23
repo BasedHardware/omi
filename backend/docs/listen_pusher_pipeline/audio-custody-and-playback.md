@@ -123,6 +123,7 @@ enables optional lossless FLAC for new mono PCM16 custody writes. Other values
 retain PCM. Both formats retain the same decoded samples and frame positions;
 media hashes pin stored plaintext, while `pcm_sha256` pins original samples.
 Existing FLAC readers remain available with this writer switch off.
+`AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT` (default `0`) gzips new manifests; digests cover plain JSON.
 `AUDIO_CUSTODY_FRAMED_PERCENT` defaults to `0`, independently of archive percent.
 Admitted v2 16 kHz pusher windows retain frame starts, sample counts and gap
 markers across send pauses. The 60 s / 16 MiB and 4096-frame bounds still

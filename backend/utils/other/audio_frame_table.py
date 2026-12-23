@@ -22,6 +22,7 @@ from prometheus_client import Counter
 
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from config.refactor_modes import default_off, default_on, inventory_manifest_body_cache_enabled
+from utils.other.audio_manifest_codec import MAX_MANIFEST_BYTES, decode_manifest
 from utils.other.audio_raw_read_metrics import CoverageMismatch
 from utils.other.gcs_read_reuse import (
     REPLACEMENT_CALLS,
@@ -34,7 +35,6 @@ from utils.pusher_audio_window import AUDIO_TIMELINE_CONTINUITY_TOLERANCE
 
 FRAME_SCHEMA = 'audio_frames_v1'
 MAX_FRAMES = 4096
-MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 
 
 def _inventory_body_size(body: bytes) -> int:
@@ -347,6 +347,7 @@ def _manifest(
         raise ValueError('frame manifest exceeds read bound')
     if manifest_metadata.get('encrypted') == 'true':
         raw = import_module('utils.encryption').decrypt_audio_file(raw, uid)
+    raw = decode_manifest(raw, manifest_metadata, MAX_MANIFEST_BYTES)
     if hashlib.sha256(raw).hexdigest() != (digest or manifest_metadata.get('sha256')):
         raise ValueError('frame manifest checksum mismatch')
     manifest = json.loads(raw)

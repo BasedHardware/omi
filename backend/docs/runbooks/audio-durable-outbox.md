@@ -176,6 +176,33 @@ entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
 per-pause writer while readers retain support for existing framed objects.
 
+`AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT` defaults to 0. For admitted owners the
+manifest JSON is gzipped before encryption, and object metadata carries
+`manifest_encoding=gzip`. `Content-Encoding` is never set, so storage cannot
+transcode the object. The metadata digest and the receipt's `manifest_sha256`
+still cover the plain JSON. Readers accept both forms and refuse more than 4 MiB
+stored or 4 MiB decompressed. A retry that crosses a switch change reuses the
+object already stored.
+
+Raise the percentage only after every reader serves this code: listen, pusher,
+backend, backend-sync and its workers, record seal and batch workers, the support
+export tool, and Go `audiomerged` if it is serving. An older reader fails the
+digest check on a gzip manifest, so do not roll a reader back past this change
+once the percentage has been above 0. Set 0 to store plain manifests again; no
+stored object needs rewriting. Go pushd and listend keep writing the plain form.
+See the [change note](../listen_pusher_pipeline/changes/2026-12-23-gzip-custody-manifests.md).
+
+Proof after release, on listen and pusher:
+
+```promql
+sum by (encoding) (increase(omi_audio_custody_manifests_total[1h]))
+sum(increase(omi_audio_custody_manifest_bytes_total{encoding="gzip",form="stored"}[1h]))
+  / sum(increase(omi_audio_custody_manifest_bytes_total{encoding="gzip",form="plain"}[1h]))
+sum(increase(omi_fallback_total{component="audio_custody",from_mode="gzip_manifest"}[1h]))
+```
+
+The fallback counts a manifest over the 4 MiB bound, which is stored plain.
+
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
 before removing its active pack. LISTEN commits at the pack's own 60-second,

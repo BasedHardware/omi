@@ -21,7 +21,10 @@ separate `AUDIO_MERGE_AAC_ADTS_ENABLED` option accepts explicit `aac-adts`
 only. Framed projections and raw packs use the custody manifest. Gapped
 unframed packs require a unique matching outbox manifest unless disabled by
 `RAW_LIVE_GAPPED_PACKS_ENABLED=false`. A zero-sample packet is verified but
-contributes no PCM. The PCM budget is 256 MiB per timeline.
+contributes no PCM. The PCM budget is 256 MiB per timeline. A manifest is plain
+JSON or, when its metadata has `manifest_encoding=gzip`, gzipped JSON. Stored and
+decompressed sizes are each bounded to 4 MiB. `testdata/manifests.json` is shared
+with the Python readers; `testdata/generate_manifests.py` regenerates it.
 
 With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` the worker also reads
 published owner routes for the recording. It validates the bucket against

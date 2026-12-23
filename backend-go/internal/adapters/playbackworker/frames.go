@@ -1,10 +1,13 @@
 package playbackworker
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -16,6 +19,9 @@ import (
 )
 
 const frameSchema = "audio_frames_v1"
+
+// maxManifest bounds the stored object and, separately, its decompressed JSON.
+const maxManifest = 4 << 20
 
 type mediaRef struct {
 	Bucket     string `json:"bucket"`
@@ -77,6 +83,28 @@ func (s Chunks) object(ctx context.Context, bucket, path string, gen int64) (*gc
 	return o, nil
 }
 
+// plainManifest undoes the encoding the writer named in object metadata. Digests cover the plain JSON.
+func plainManifest(data []byte, metadata map[string]string) ([]byte, error) {
+	encoding, encoded := metadata["manifest_encoding"]
+	if !encoded {
+		return data, nil
+	}
+	if encoding != "gzip" {
+		return nil, pb.ErrInvalid
+	}
+	source := bytes.NewReader(data)
+	stream, err := gzip.NewReader(source)
+	if err != nil {
+		return nil, pb.ErrInvalid
+	}
+	stream.Multistream(false)
+	plain, err := io.ReadAll(io.LimitReader(stream, maxManifest+1))
+	if err != nil || len(plain) > maxManifest || source.Len() != 0 {
+		return nil, pb.ErrInvalid
+	}
+	return plain, nil
+}
+
 func (s Chunks) table(ctx context.Context, uid, rid string, r receipt, listed *gcs.Object, framed bool) ([]frame, error) {
 	if !strings.HasPrefix(r.Manifest, "audio-outbox/"+uid+"/"+rid+"/") || !strings.HasPrefix(r.Path, "raw-live/"+uid+"/"+rid+"/") || r.Rate <= 0 || r.Rate > 384000 {
 		return nil, pb.ErrInvalid
@@ -96,11 +124,14 @@ func (s Chunks) table(ctx context.Context, uid, rid string, r receipt, listed *g
 		}
 		listed = o
 	}
-	if listed.Name != r.Manifest || listed.Size > 4<<20 || listed.Generation <= 0 {
+	if listed.Name != r.Manifest || listed.Size > maxManifest || listed.Generation <= 0 {
 		return nil, pb.ErrInvalid
 	}
-	data, err := s.payload(ctx, uid, chunk{obj: listed, bucket: r.Bucket}, 4<<20)
+	data, err := s.payload(ctx, uid, chunk{obj: listed, bucket: r.Bucket}, maxManifest)
 	if err != nil {
+		return nil, err
+	}
+	if data, err = plainManifest(data, listed.Metadata); err != nil {
 		return nil, err
 	}
 	digest := checksum(data)
