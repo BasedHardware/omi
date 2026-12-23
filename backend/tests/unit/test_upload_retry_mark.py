@@ -312,6 +312,8 @@ def test_later_builds_without_the_app_fix_are_affected(platform, build, monkeypa
         pytest.param([0.1, 71], True, id='mixed'),
         pytest.param([-1], True, id='future_clock'),
         pytest.param(['a_1e1000005.bin'], True, id='overflowing_time'),
+        pytest.param(['audio_253402300800000.bin'], True, id='outside_datetime_range'),
+        pytest.param(['audio_1e9999999999.bin'], True, id='large_exponent'),
         pytest.param([], True, id='no_names'),
     ],
 )
