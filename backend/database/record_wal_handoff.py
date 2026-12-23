@@ -600,7 +600,7 @@ def original_in_target(first, target, entry):
     # Receipt names repeat the capture time after the unique file ID.
     # The decoder reads the first clock and staging reads the last one.
     name = entry.get('name')
-    if not isinstance(name, str):
+    if not isinstance(name, str) or (type(capture) is not int and type(capture) is not float):
         return False
     try:
         if parse_sync_filename_timestamp(name, enforce_window=False) != capture:
@@ -608,8 +608,7 @@ def original_in_target(first, target, entry):
     except (ValueError, ArithmeticError):
         return False
     return (
-        type(capture) in (int, float)
-        and type(samples) is int
+        type(samples) is int
         and samples > 0
         and entry.get('sample_rate') == 16000
         and 0 < first_start <= first_end <= start <= capture
