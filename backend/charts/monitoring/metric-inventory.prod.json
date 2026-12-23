@@ -2314,6 +2314,7 @@
     "omi_batch_held_expired_total",
     "omi_batch_held_expired_units",
     "omi_batch_held_oldest_age_seconds",
+    "omi_batch_orphaned_receipts_total",
     "omi_batch_pipeline_delivered_share_admitted_units",
     "omi_batch_pipeline_delivered_share_ratio",
     "omi_batch_pipeline_delivered_share_sample_age_seconds",

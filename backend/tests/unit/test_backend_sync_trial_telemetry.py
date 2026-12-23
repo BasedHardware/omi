@@ -12,7 +12,7 @@ import pytest
 import yaml
 from prometheus_client import REGISTRY
 
-from database.batch_pipeline_upload_metrics import FULL_COMPLETIONS, observe_full_completion
+from database.batch_pipeline_upload_metrics import FULL_COMPLETIONS, ORPHANED_RECEIPTS, observe_full_completion
 from utils.batch_pipeline import live_upload
 from utils.conversations.v3 import metrics as v3_metrics
 from utils.conversations.v3 import service as v3_service
@@ -91,6 +91,16 @@ def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
     assert name in inventory['declared_metrics']
     assert _kept(name, _relabels(TRIAL_PROFILE))
     assert _kept(name, _relabels(SYNC_PROFILE))
+
+
+def test_orphaned_receipt_counter_reaches_sync_monitoring():
+    name = 'omi_batch_orphaned_receipts_total'
+    ORPHANED_RECEIPTS.labels(outcome='erased')
+    assert REGISTRY.get_sample_value(name, {'outcome': 'erased'}) is not None
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['declared_metrics']
+    for profile in (TRIAL_PROFILE, SYNC_PROFILE):
+        assert _kept(name, _relabels(profile))
 
 
 def test_the_other_sync_services_keep_the_unchanged_profile():

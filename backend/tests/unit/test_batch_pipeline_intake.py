@@ -1,9 +1,11 @@
 """Admission protocol fencing and rollback with synthetic content identities."""
 
 import asyncio
+from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import threading
 from types import SimpleNamespace
@@ -20,7 +22,7 @@ from database.batch_pipeline_store import FirestoreStore, Store
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_staging import artifact_id
-from database.batch_pipeline_upload_metrics import INTAKE_SILENCE_DROPS
+from database.batch_pipeline_upload_metrics import INTAKE_SILENCE_DROPS, ORPHANED_RECEIPTS
 from utils.batch_pipeline import go_session, go_session_intake, intake, intake_silence
 from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
 from utils.batch_pipeline.audio import audio_unit
@@ -729,15 +731,81 @@ async def test_reupload_of_deleted_legacy_receipt_acks_synchronously(cohort, mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'case,outcome',
+    [
+        ('second_unit', 'erased'),
+        ('completed_erased', 'erased'),
+        ('wrong_owner', 'unconfirmed'),
+        ('wrong_content', 'unconfirmed'),
+        ('wrong_segment', 'unconfirmed'),
+        ('wrong_namespace', 'invalid_route'),
+        ('missing', 'unconfirmed'),
+        ('completed', 'completed'),
+        ('read_error', 'read_error'),
+    ],
+)
+async def test_orphaned_batch_receipt_requires_owned_erasure(cohort, monkeypatch, case, outcome):
+    store = MemoryStore()
+    monkeypatch.setattr(store, 'namespace', NAMESPACE, raising=False)
+    snapshot = Mock(wraps=store.run)
+    monkeypatch.setattr(store, 'run_read_only', snapshot, raising=False)
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store)
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
+    completed_receipt(store)
+    receipt = store.rows['content', 'synthetic-owner/content']
+    if case not in ('completed', 'completed_erased'):
+        receipt.pop('result')
+        receipt['status'] = 'processing'
+    first = hashlib.sha256(b'content:0').hexdigest()
+    second = hashlib.sha256(b'other:1' if case == 'wrong_content' else b'content:1').hexdigest()
+    receipt.update(
+        dispatch_protocol='batch_v1',
+        job_id='bp_first',
+        batch_pipeline={
+            'namespace': 'other' if case == 'wrong_namespace' else NAMESPACE,
+            'protocol_version': 1,
+            'segment_ids': [first, second],
+        },
+    )
+    if case == 'completed':
+        store.rows['jobs', first] = {'state': 'committed'}
+    if case not in ('missing', 'completed'):
+        store.rows['results', second] = {
+            'owner_key': owner_key('other' if case == 'wrong_owner' else 'synthetic-owner'),
+            'segment_id': first if case == 'wrong_segment' else second,
+            'projection_state': 'erased',
+        }
+    if case == 'read_error':
+        snapshot.side_effect = TimeoutError()
+    before = deepcopy(store.rows)
+    counter = ORPHANED_RECEIPTS.labels(outcome=outcome)
+    count = counter._value.get()
+    response = await intake.accept_upload(**upload_arguments())
+    assert response is not None and response.status_code == 409
+    expected = (
+        intake.privacy_blocked_response()
+        if outcome == 'erased'
+        else intake.sync_content_in_progress_response('bp_first')
+    )
+    assert response.body == expected.body and response.headers == expected.headers
+    assert counter._value.get() == count + 1
+    assert store.rows == before
+
+
+@pytest.mark.asyncio
 async def test_reupload_of_held_batch_upload_keeps_original_owner_and_custody(cohort, monkeypatch):
     import json
     from utils.batch_pipeline import intake
 
     store = MemoryStore()
     held_upload(store)
+    snapshot = Mock()
+    monkeypatch.setattr(store, 'run_read_only', snapshot, raising=False)
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *a, **kw: store)
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     response = await intake.accept_upload(**upload_arguments())
+    snapshot.assert_not_called()
     assert response is not None and response.status_code == 202
     body = json.loads(response.body)
     assert body['status'] == 'processing' and body['job_id'] == 'bp_first' and body['poll_after_ms'] == 300000

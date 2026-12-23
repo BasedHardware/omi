@@ -637,11 +637,10 @@ The global query cursor and rotating allowlisted cohorts keep later work discove
 Set the batch size to 1 to restore the former all-admitted dispatch rate. `RecoveryStore.start` still fences paid intent
 and ordered merge controls per-owner result order.
 
-A quarantined unit with recovery state `held`, `prepared`, or `running` polls
-as `processing` with `poll_after_ms: 3000`, including during admission rollback.
-Terminal quarantine states such as `failed_held` still report `failed`.
-Privacy-blocked polling returns HTTP 409 with `sync_batch_privacy_blocked`,
-using the same response as upload.
+Even during admission rollback, `held`, `prepared` and `running` quarantine units
+poll as `processing` with `poll_after_ms: 3000`. Terminal states such as `failed_held`
+report `failed`. Privacy blocks return `409 sync_batch_privacy_blocked` on polls
+and uploads, including [erased upload retries](changes/2026-12-23-erased-upload-retries.md).
 
 `BATCH_PIPELINE_RECOVERY_TASKS_ENABLED` defaults to `true`. The 20-second
 serving reconciliation loop prepares the existing fenced recovery intent and

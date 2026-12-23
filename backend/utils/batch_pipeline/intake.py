@@ -53,6 +53,7 @@ from database.privacy_check_metrics import STATUS_SKIP
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
+from database.batch_pipeline_upload_metrics import ORPHANED_RECEIPTS
 from database.sync_record_wait_cache import cached_decode_failure, remember_decode_failure
 from database.sync_ledger import (
     BATCH_PARTIAL_STATUS,
@@ -135,6 +136,7 @@ from utils.sync.deleted_conversation import (
 
 logger = logging.getLogger(__name__)
 JOB_PREFIX = 'bp_'
+MAX_UPLOAD_UNITS = 128
 # Every failed unit settled its one paid recovery without words and waits for a
 # reviewed operator decision server-side. Released apps ACK `completed`.
 HELD_REASON_CODE = 'batch_unit_held'
@@ -1040,7 +1042,7 @@ async def accept_upload(
         # BYOK uploads are admitted like every other upload (David, 10-19); the
         # stage never needs request-scoped keys and enrichment runs on Omi's keys.
         seed = WorkItem(
-            hashlib.sha256(f'{content_id}:0'.encode()).hexdigest(),
+            _upload_segment_id(content_id, 0),
             uid,
             0,
             'intake:pending',
@@ -1373,7 +1375,7 @@ async def accept_upload(
         def unit_work_item(unit, index):
             return replace(
                 seed,
-                segment_id=hashlib.sha256(f'{content_id}:{index}'.encode()).hexdigest(),
+                segment_id=_upload_segment_id(content_id, index),
                 capture_at=(
                     unit.stored_capture_at if getattr(unit, 'stored_capture_at', None) is not None else unit.capture_at
                 ),
@@ -1515,7 +1517,7 @@ async def accept_upload(
         while unit := (
             queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, next_unit, iterator)
         ):
-            if len(items) >= 128:
+            if len(items) >= MAX_UPLOAD_UNITS:
                 raise ValueError('capture bundle exceeds bounded conversation-unit limit')
             item = unit_item(unit, len(items))
             if overlap is not None:
@@ -1748,6 +1750,44 @@ async def accept_upload(
             await run_blocking(sync_executor, shutil.rmtree, sample_directory, True)
 
 
+def _upload_segment_id(content_id: str, index: int) -> str:
+    return hashlib.sha256(f'{content_id}:{index}'.encode()).hexdigest()
+
+
+def _orphaned_receipt_outcome(store, previous: dict, uid: str, content_id: str) -> str:
+    """A purge strips the result down to its ordering edge. Verify both identities before refusing."""
+    route = previous.get('batch_pipeline') or {}
+    segments = route.get('segment_ids') if isinstance(route, dict) else None
+    if (
+        not isinstance(segments, list)
+        or not 1 <= len(segments) <= MAX_UPLOAD_UNITS
+        or route.get('namespace') != store.namespace
+        or route.get('protocol_version') != 1
+    ):
+        return 'invalid_route'
+    candidates = [sid for index, sid in enumerate(segments) if sid == _upload_segment_id(content_id, index)]
+    if not candidates:
+        return 'invalid_route'
+    owner = owner_key(uid)
+
+    def read(tx):
+        prefetch = getattr(tx, '_prefetch', None)
+        if prefetch:
+            prefetch('results', candidates)
+        for sid in candidates:
+            result = tx.get('results', sid)
+            if (
+                result.get('projection_state') == 'erased'
+                and result.get('owner_key') == owner
+                and result.get('segment_id') == sid
+            ):
+                return 'erased'
+        # Even a completed ledger alone cannot prove the server still has the audio.
+        return 'completed' if previous.get('status') == 'completed' else 'unconfirmed'
+
+    return store.run_read_only(read)
+
+
 async def _existing_upload_response(
     store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
 ) -> JSONResponse | None:
@@ -1763,6 +1803,21 @@ async def _existing_upload_response(
         return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
     if previous.get('dispatch_protocol') == 'batch_v1':
         status = await run_blocking(db_executor, durable_status, store, uid, previous['job_id'])
+        if status is None:
+            try:
+                outcome = await run_blocking(db_executor, _orphaned_receipt_outcome, store, previous, uid, content_id)
+            except Exception as error:
+                logger.warning(
+                    'event=batch_orphaned_receipt outcome=read_error exception_type=%s', type(error).__name__
+                )
+                outcome = 'read_error'
+            ORPHANED_RECEIPTS.labels(outcome=outcome).inc()
+            if outcome == 'erased':
+                logger.info(
+                    'event=batch_orphaned_receipt outcome=erased job_sha256=%s',
+                    hashlib.sha256(previous['job_id'].encode()).hexdigest(),
+                )
+                raise BatchPrivacyBlocked('recording_privacy_changed')
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
         return start_response(status) if status else sync_content_in_progress_response(previous['job_id'])
     if previous.get('status') == 'completed':

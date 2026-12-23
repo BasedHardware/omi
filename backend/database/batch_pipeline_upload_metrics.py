@@ -16,6 +16,11 @@ from config.request_clock import (
 )
 
 CREATED = Counter('omi_batch_pipeline_created_units_total', 'First durable unit admissions', ['entitlement'])
+ORPHANED_RECEIPTS = Counter(
+    'omi_batch_orphaned_receipts_total',
+    'Repeat batch uploads with no durable intake, by erasure check outcome',
+    ['outcome'],
+)
 INTAKE_SILENCE_DROPS = Counter(
     'omi_batch_pipeline_intake_silence_drops_total',
     'New batch units settled as strict silence at intake without provider or GPU admission',
@@ -59,6 +64,7 @@ FULL_COMPLETIONS = Counter(
 )
 COLLECTORS = (
     CREATED,
+    ORPHANED_RECEIPTS,
     INTAKE_SILENCE_DROPS,
     DELIVERED,
     FRESH_JOURNAL_DELIVERED,
