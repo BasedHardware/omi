@@ -1015,7 +1015,7 @@ def chunk_source_bucket(name: Optional[str]) -> Any:
     return _get_storage_client().bucket(name or private_cloud_sync_bucket)
 
 
-def _chunk_bucket_names(primary: str) -> List[str]:
+def chunk_bucket_names(primary: str) -> List[str]:
     """``primary`` first, then every other bucket a chunk path can live in."""
     others = (private_cloud_sync_bucket, audio_archive.derived_chunk_bucket())
     return [primary, *dict.fromkeys(name for name in others if name and name != primary)]
@@ -1157,7 +1157,7 @@ def upload_audio_chunks_batch(
                     # bucket (a replay across a regional ramp step): readers
                     # resolve one object per path, so check every bucket.
                     committed = False
-                    for candidate in _chunk_bucket_names(bucket_name):
+                    for candidate in chunk_bucket_names(bucket_name):
                         probe = blob if candidate == bucket_name else _get_storage_client().bucket(candidate).blob(path)
                         try:
                             exists = probe.exists()
