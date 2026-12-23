@@ -11,6 +11,7 @@ from database import (
     conversations_v3_collisions as collisions,
     home_visibility_index,
     transcript_multipart,
+    transcript_part_retirement,
 )
 from utils.conversations.v3 import Conflict
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
@@ -163,3 +164,75 @@ def guard_patch(stored, patch, path):
     if field <= HARD_FIELD_LIMIT and document <= HARD_DOCUMENT_LIMIT:
         guard_staged(merged, path)
     return True
+
+
+def multipart_budget(uid, row):
+    # Preserve the original size quarantine when a locked inline row cannot split or its tail is too big.
+    if sizes := row.get(transcript_multipart.DOCUMENT_OVERFLOW):
+        field, document = sizes
+        guard_sizes(field, document, f"users/{uid}/conversations/{row['id']}")
+    return Conflict('v3_multipart_budget')
+
+
+def closed_candidate(row, prior, recordings):
+    """Restrict the closed pilot to the same existing sources and exact claimed spans."""
+    if (
+        not transcript_multipart.closed_card(row)
+        or not transcript_multipart.closed_card(prior)
+        or transcript_multipart.has_recurring_links(row)
+    ):
+        return False
+    if prior.get(transcript_multipart.PRIOR_FIELD) is None and (
+        prior.get('transcript_parts_present')
+        or not row.get(transcript_multipart.DOCUMENT_OVERFLOW)
+        or row.get(CHECKED_ENCODING) is None
+    ):
+        return False
+    sources = row.get('v3_recording_ids')
+    if not sources or sources != prior.get('v3_recording_ids'):
+        return False
+    for rid in sources:
+        source = recordings.get(rid) or {}
+        if not closed_source(source):
+            return False
+        old = [claim for claim in source.get('claims') or () if claim.get('conversation_id') == row['id']]
+        spans = row.get('_v3_claims', {}).get(rid, [{'start': row.get('started_at'), 'end': row.get('finished_at')}])
+        if not old or old != [{'conversation_id': row['id'], **span} for span in spans]:
+            return False
+    return True
+
+
+def closed_source(source):
+    return bool(
+        source
+        and source.get('recording') is True
+        and not source.get('_v3_unreadable')
+        and not source.get('_v3_size_held')
+        and transcript_multipart.closed_private(source)
+    )
+
+
+def stage_multipart(uid, row, prior, encoded):
+    """Stage immutable transcript writes and report whether this publication tracks parts."""
+    stored_multipart = prior.get(transcript_multipart.PRIOR_FIELD)
+    tracked = prior.get(transcript_part_retirement.TRACKED_FIELD)
+    retired_or_live_parts = stored_multipart is not None or prior.get('transcript_parts_present')
+    try:
+        previous_live = transcript_part_retirement.live_ids(stored_multipart, cid=row['id'])
+        if retired_or_live_parts and tracked != transcript_part_retirement.live_fingerprint(previous_live):
+            raise Conflict('v3_multipart_budget')
+        candidate = transcript_multipart.prepare_write(uid, row, prior, encoded)
+        following = candidate['manifest'] if candidate is not None else encoded.get('transcript_segments')
+        next_live = (
+            transcript_part_retirement.live_ids(following, cid=row['id']) if candidate or tracked else frozenset()
+        )
+    except transcript_multipart.InvalidMultipartTranscript as error:
+        raise multipart_budget(uid, row) from error
+    if candidate is not None:
+        encoded[transcript_multipart.STAGED_FIELD] = candidate
+    if candidate is not None or tracked:
+        encoded[transcript_part_retirement.TRACKED_FIELD] = transcript_part_retirement.live_fingerprint(next_live)
+    retiring = previous_live - next_live
+    if retiring:
+        encoded[transcript_part_retirement.PLANNED_FIELD] = sorted(retiring)
+    return candidate is not None or bool(tracked)

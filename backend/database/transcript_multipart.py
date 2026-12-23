@@ -24,8 +24,9 @@ from typing import Any, Callable, Mapping, ParamSpec, TypedDict, TypeVar
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.api_core.exceptions import DeadlineExceeded
-from config.conversations_v3 import conversation_headroom_enabled
+from config.conversations_v3 import conversation_headroom_enabled, multipart_backfill_bound
 from database._client import get_data_plane_firestore_client
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 FORMAT = 'omi_transcript_parts_v1'
@@ -334,6 +335,38 @@ def has_recurring_links(row):
         isinstance(segment, dict) and 'recurring_voice_id' in segment
         for segment in row.get('transcript_segments') or []
     )
+
+
+def closed_private(row):
+    """The closed pilot requires both ends of the claim to remain eligible."""
+    return (
+        row.get('status') == 'completed'
+        and row.get('visibility', 'private') == 'private'
+        and row.get('data_protection_level') != 'private'
+        and not multipart_backfill_bound(row)
+        and not is_pre_pairing_quarantined(row)
+        and not any(
+            row.get(k)
+            for k in (
+                'home_hidden',
+                'v3_audio_purge_pending',
+                'record_audio_removal_pending',
+                'pre_pairing_quarantine_hold',
+                'deleted_spans',
+                'deleted_at',
+                'v3_unlocked',
+                'is_locked',
+                'deleted',
+                'discarded',
+                'sync_merged_into',
+                '_v3_absorbed',
+            )
+        )
+    )
+
+
+def closed_card(row):
+    return row.get('v3_derived') is True and not row.get('recording') and closed_private(row)
 
 
 def should_partition(row, prior, encoded):

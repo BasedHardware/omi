@@ -97,3 +97,83 @@ def test_unusable_first_conversion_preserves_size_quarantine(strict, monkeypatch
     assert service._quarantine_park(caught.value, 1, page) == {'quarantine': ('source',)}
     assert strict.rows[path('card')] == prior
     assert strict.rows[path('source')]['v3_pending']
+
+
+def test_closed_pilot_requires_one_explicit_uid_without_general_writes(monkeypatch):
+    from config import conversations_v3 as config
+
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_RECLAIM', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'closed')
+    for cohort in (
+        '',
+        'all',
+        'pct:100',
+        'uid:other',
+        'uid:synthetic,pct:0',
+        'uid:synthetic,uid:other',
+        'uid:synthetic,bad',
+    ):
+        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', cohort)
+        assert not config.closed_multipart_pilot(UID)
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', f'uid:{UID}')
+    assert config.closed_multipart_pilot(UID)
+    assert not config.multipart_transcript_write_enabled(UID)
+    assert not config.multipart_transcript_reclamation_enabled()
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'off')
+    assert not config.closed_multipart_pilot(UID)
+    monkeypatch.delenv('CONVERSATIONS_V3_MULTIPART_WRITES')
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    assert not config.closed_multipart_pilot(UID)
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'status': 'in_progress'},
+        {'v3_unlocked': True},
+        {'visibility': 'public'},
+        {'visibility': 'shared'},
+        {'backfilled': True},
+        {'v3_derived': False},
+        {'is_locked': True},
+        {'deleted': True},
+        {'pre_pairing_quarantined': True},
+        {'transcript_segments': [{'recurring_voice_id': 'link'}]},
+        {'_v3_absorbed': ['other']},
+    ],
+)
+def test_closed_pilot_refuses_other_cards(monkeypatch, change):
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'closed')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', f'uid:{UID}')
+    prior = dict(id='card', status='completed', v3_derived=True)
+    row = {**prior, **change}
+    monkeypatch.setattr(
+        size_check,
+        'prepare',
+        lambda *_: ({'transcript_segments': b'inline'}, 500, HARD_DOCUMENT_LIMIT + 1, True, False, None),
+    )
+    size_check.check(UID, [row], {'card': prior})
+    assert transcript_multipart.DOCUMENT_OVERFLOW not in row and CHECKED_ENCODING not in row
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'status': 'in_progress'},
+        {'pre_pairing_quarantined': True},
+        {'pre_pairing_quarantine_hold': True},
+        {'home_hidden_reason': 'pre_account_untrusted_capture'},
+        {'home_hidden': True},
+        {'v3_audio_purge_pending': True},
+        {'record_audio_removal_pending': True},
+        {'visibility': 'public'},
+        {'is_locked': True},
+        {'backfilled': True},
+        {'v3_backfill_prior': 'old'},
+    ],
+)
+def test_closed_pilot_excludes_ineligible_source_and_card(change):
+    from database.conversations_v3_row_codec import closed_source
+
+    assert not closed_source({'status': 'completed', 'recording': True, **change})
+    assert not transcript_multipart.closed_card({'status': 'completed', 'v3_derived': True, **change})
