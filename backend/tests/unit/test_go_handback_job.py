@@ -192,7 +192,7 @@ def flow(task, monkeypatch):
     return task
 
 
-# Rechecking the full ledger on every page makes the largest case a stress test.
+# CI checks the full 41-page ledger in the slow guardrail lane.
 @pytest.mark.parametrize('n', [110, 1002, pytest.param(4002, marks=pytest.mark.slow)])
 def test_all_receipts_and_independent_snapshot(flow, n):
     flow.source['receipts'] = rows(n)
@@ -209,13 +209,25 @@ def test_all_receipts_and_independent_snapshot(flow, n):
         frozen_counts=counts,
         approved_counts_pin=flow.ticket.counts_pin,
     )
+
+    def ledger_entries():
+        return {
+            path[-1]: (doc['job_id'], doc['status'])
+            for path, doc in flow.fire.rows.items()
+            if path[:3] == ('users', ROW[0], 'sync_content_ledger')
+        }
+
+    expected = ledger_entries()
+    expected.update(
+        {key: (handle, 'owner_cancelled' if cancelled else 'go_session_receipt') for key, handle, cancelled in rows(n)}
+    )
     assert flow.execute() == 'verified'
     assert len(flow.confirmations) == 1
     assert flow.events == ['backup', 'seal'] + ['frozen'] * ((n + 99) // 100 + 1)
     old = json.loads(flow.saved[flow.ticket.attempt])
     assert old['seal'] is None and old['engine'] == 'to_go' and not old['cursor'] and not old['existing']
     assert old['evidence']['receipts'] == rows(n)
-    assert old['evidence']['chunks_by_status'] == flow.source['chunks_by_status']
+    assert ledger_entries() == expected
     assert flow.fire.rows[OWNER] == {'batch_engine': 'python', 'batch_engine_epoch': 8}
     flow.fire.seal.assert_not_called()
 

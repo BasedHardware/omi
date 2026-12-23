@@ -63,3 +63,6 @@ tests/unit/test_live_shadow_replay.py
 
 # Whole-run stop/resume replays sit just over the 1.0 s fast-unit CPU guard.
 tests/unit/test_missing_target_release.py
+
+# Exact receipt and cancellation membership across all 41 pages of the incident handback.
+tests/unit/test_go_handback_job.py
