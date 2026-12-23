@@ -142,6 +142,18 @@ func TestV3SourceWaitsForLeaseAndErasesLateResult(t *testing.T) {
 	if done, err := s.Purge(ctx, erase); err != nil || done || len(removed) != 0 {
 		t.Fatalf("premature cleanup %t %v %v", done, err, removed)
 	}
+	// The first deadline has elapsed, but the worker renewed its lease.
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET lease_until=clock_timestamp()+interval '2 minutes' WHERE chunk_key='late';
+        UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE conversation_id='source'`); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.Purge(ctx, erase); err != nil || !done || len(removed) != 0 {
+		t.Fatalf("erased during extended lease %t %v %v", done, err, removed)
+	}
+	var waiting bool
+	if err := s.pool.QueryRow(ctx, `SELECT retry_at>=lease_until FROM session_privacy_purges JOIN session_chunks USING(uid) WHERE conversation_id='source'`).Scan(&waiting); err != nil || !waiting {
+		t.Fatalf("did not wait for renewal: %v", err)
+	}
 	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete',result='{"late":true}',settled_at=clock_timestamp(),lease_until=NULL WHERE chunk_key='late';
 	    UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE conversation_id='source'`); err != nil {
 		t.Fatal(err)

@@ -145,7 +145,7 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 			}
 		}
 		// A failure after some chunks are gone keeps that progress.
-		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, work)
+		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, source, work)
 		return err
 	})
 	work.end(ctx, err)
@@ -247,7 +247,7 @@ func tryOwner(ctx context.Context, tx pgx.Tx, uid string) (locked bool, err erro
 }
 
 // runPurge returns wait for an erase that stopped with the transaction still usable.
-func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, work *slice) (wait, err error) {
+func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced, source bool, work *slice) (wait, err error) {
 	locked, err := tryOwner(ctx, tx, uid)
 	if err != nil {
 		return nil, err
@@ -263,7 +263,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
 	}
-	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
+	done, err := purgeObjects(ctx, tx, uid, conversation, source, work.remove)
 	if errors.Is(err, ErrStorage) {
 		return err, nil
 	}
@@ -272,7 +272,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	}
 	if !done {
 		// Let the rows that came due meanwhile go first.
-		_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
+		_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=GREATEST(retry_at,clock_timestamp()) WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 		return nil, err
 	}
 	if conversation != "" {
@@ -394,7 +394,7 @@ const returnReservedSQL = `UPDATE session_audio_reservations r
 			FROM removed WHERE r.uid=$1 AND r.request_key='monthly:'||(removed.metadata->>'free_period')
 			AND NOT removed.metadata ? 'free_settled'`
 
-func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
+func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, source bool, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
@@ -407,6 +407,19 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return false, err
+	}
+	if source && len(keys) > 0 {
+		// An authorized compute heartbeat can extend a lease after fencing.
+		// Lock this page until deletion commits so a new heartbeat either
+		// wins first (we defer) or sees that the row is gone.
+		deferred, err := tx.Exec(ctx, `WITH locked AS (
+            SELECT lease_until FROM session_chunks WHERE uid=$1 AND chunk_key=ANY($3::text[]) ORDER BY chunk_key FOR UPDATE
+        ), active AS (SELECT max(lease_until) AS until_at FROM locked)
+        UPDATE session_privacy_purges SET retry_at=active.until_at FROM active
+        WHERE uid=$1 AND conversation_id=$2 AND active.until_at>clock_timestamp()`, uid, conversation, keys)
+		if err != nil || deferred.RowsAffected() > 0 {
+			return false, err
+		}
 	}
 	for i, key := range keys {
 		if i > 0 && SliceSpent(ctx) {
