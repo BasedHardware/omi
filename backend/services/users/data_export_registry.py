@@ -44,7 +44,13 @@ def _review(uid: str, row: Row) -> Row:
 def _loop(uid: str, row: Row) -> Row:
     decoded = dict(row)
     if 'data' in decoded:
-        decoded['data'] = reveal_open_loop(decoded['data'], uid)
+        # A loop's evidence and title are replaced by updates that may name no conversation, so the
+        # conversations it lists do not vouch for them.
+        loop = {
+            k: v for k, v in reveal_open_loop(decoded['data'], uid).items() if k not in ('evidence', 'source_title')
+        }
+        loop['history'] = [{k: v for k, v in e.items() if k != 'evidence'} for e in loop.get('history') or ()]
+        decoded['data'] = loop
         decoded.pop('data_compressed', None)
     return decoded
 
@@ -103,6 +109,8 @@ def decode_row(uid: str, entry: Export, row: Mapping[str, Any]) -> Row:
 
 _CONVERSATION_PATH = re.compile(r'(?:conversations|transcript_corrections)/([^/#\s]+)')
 _QUOTES = ('quote', 'snippet', 'evidence', 'context')
+# The field that says "this is a conversation", and the field that then holds its id.
+_TYPED_REFS = (('type', 'id'), ('kind', 'id'), ('source_kind', 'source_id'), ('source_type', 'source_id'))
 
 
 def _conversation_refs(value: Any) -> Iterator[Any]:
@@ -111,10 +119,10 @@ def _conversation_refs(value: Any) -> Iterator[Any]:
         if match := _CONVERSATION_PATH.match(value):
             yield match[1]
     elif isinstance(value, Mapping):
-        if value.get('type') == 'conversation':
-            yield value.get('id')
-        if value.get('source_kind') == 'conversation':
-            yield value.get('source_id')
+        for marker, field in _TYPED_REFS:
+            if value.get(marker) == 'conversation':
+                # Neither id present yields None, which no exported conversation matches.
+                yield value.get(field) or value.get('conversation_id')
         if value.get('collection') in ('conversations', 'transcript_corrections'):
             yield value.get('document_id')
         for key, item in value.items():
@@ -243,7 +251,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'knowledge_edges': _OTHER,
     'memory_graph_assertions': _OTHER,
     'entity_pages': _OTHER,
-    'short_term': _OTHER,
+    'short_term': _DERIVED,  # retired shadow of memory_items
     'files': _OTHER,
     'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
     'daily_summaries': Export(decode=_daily_summary, speech='row'),
