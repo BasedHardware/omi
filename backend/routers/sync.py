@@ -8,7 +8,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 """
 
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import audio_allowed
 from utils import backfill_hours_cap
 from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
@@ -72,9 +72,9 @@ from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
-from utils.sync import capture_end
+from utils.sync import capture_end, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import pipeline_ledger
+from database import pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -427,7 +427,7 @@ async def check_sync_retry(
             uid, device.client_device_id, payload.conversation_id, recording_session_id, claims
         )
     if isinstance(coverage_ticket, str):
-        if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled():
+        if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled() and not retry_mark.must_upload(claims):
             proof = verify_coverage_ticket(
                 coverage_ticket, uid, device.client_device_id, payload.conversation_id, claims
             )
@@ -446,7 +446,7 @@ async def check_sync_retry(
         return Response(status_code=204)
     if valid_retry_handle(retry_handle, uid, device.client_device_id, payload.conversation_id, claims):
         try:
-            wait = await memoized_record_wait(uid, payload.conversation_id)
+            wait = None if retry_mark.must_upload(claims) else await memoized_record_wait(uid, payload.conversation_id)
         except Exception:
             wait = None
         if wait is not None and valid_retry_handle(
@@ -602,7 +602,7 @@ def precache_conversation_audio_endpoint(
     Returns immediately - caching happens in background.
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
+    if not conversation or not audio_allowed(uid, conversation_id, conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -633,14 +633,21 @@ def get_audio_signed_urls_endpoint(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.SYNC_AUDIO_URLS_POLL
     )
-    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
+    if not conversation or not audio_allowed(uid, conversation_id, conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
-    return sync_playback.get_audio_signed_urls(
+    result = sync_playback.get_audio_signed_urls(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
     )
+    try:
+        ids = record_wal_handoff.published_ids(conversation)
+    except record_wal_handoff.HandoffConflict:
+        return result
+    if ids:
+        return {**result, 'original_file_ids': ids}
+    return result
 
 
 # **********************************************
@@ -699,10 +706,24 @@ def download_audio_file_endpoint(
     """
     # Verify user owns the conversation
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
+    if not conversation or not audio_allowed(uid, conversation_id, conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+
+    # An archived phone file is separate from the live playback timeline.
+    if audio_file_id.startswith(record_wal_handoff.JOB_PREFIX):
+        try:
+            if audio_file_id in record_wal_handoff.published_ids(conversation):
+                store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
+                pcm = record_wal_handoff.read_original_audio(
+                    store.client, store.namespace, uid, conversation_id, audio_file_id
+                )
+                if pcm:
+                    return sync_playback.original_audio_response(pcm, request, format)
+        except (BatchPrivacyBlocked, record_wal_handoff.HandoffConflict):
+            pass
+        raise HTTPException(status_code=404, detail="Audio file not found in conversation")
 
     # Find the audio file in the conversation
     audio_files = conversation.get('audio_files', [])
@@ -1079,6 +1100,9 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
+    # The edge's one allowance decision, set below once the upload is admitted; Go admission obeys it.
+    claim_allowance = None
+    claim_period = datetime.now(timezone.utc).strftime('%Y-%m')  # before any allowance read
     if cloud_admission_enabled():
         should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
@@ -1100,6 +1124,7 @@ async def sync_local_files_v2(
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
                 },
             )
+        claim_allowance = allowance
     else:
         # A lookup failure must not durably lock: unlike gating the live listen socket, nothing
         # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
@@ -1123,6 +1148,7 @@ async def sync_local_files_v2(
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
             )
+        claim_allowance = allowance
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
     # historical upload is refused retryably before any audio is consumed, so the
@@ -1361,8 +1387,11 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
+        owner = record_snapshot.get('record_lane_owner')
+        # A repair replays its original Python job through ordinary intake, so it waits for the handback.
+        record_owner = owner if repair_identity is None else None
         try:
-            routing_pin = await go_session_intake.admission_pin(uid)
+            routing_pin = await go_session_intake.admission_pin(uid, record_owner=record_owner)
         except go_session_intake.GoAdmissionUnavailable as error:
             return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
@@ -1496,14 +1525,26 @@ async def sync_local_files_v2(
                 else None
             ),
         )
-        owner = record_snapshot.get('record_lane_owner')
+        if owner and routing_pin.engine == 'python':
+            # A Record upload skips the Python owner fence: route a Go-custody owner by the same decision.
+            try:
+                recorded = await go_session_intake.record_upload_pin(uid, record_owner=record_owner)
+            except go_session_intake.GoAdmissionUnavailable as error:
+                return go_session_intake.pin_unavailable_response(error)
+            if recorded.engine != 'python':
+                routing_pin, session_pin = recorded, recorded if recorded.admits_go else None
         # Repair was bound to an original Python job before archive. Recheck it in intake.
-        wal_route = bool(session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy))
+        wal_route = bool(
+            session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy, established=True)
+        )
         if (
             session_pin
             and owner
             and not wal_route
-            and (repair_identity is not None or not go_session_intake.external_record_enabled(uid, batch_policy))
+            and (
+                repair_identity is not None
+                or not go_session_intake.external_record_enabled(uid, batch_policy, established=True)
+            )
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if repair_identity is not None or (session_pin and not owner) or (wal_route and owner == 'batch_sync_v1'):
@@ -1570,7 +1611,7 @@ async def sync_local_files_v2(
                 rollover_s1=rollover_s1,
                 rollover_unsigned=unsigned if rollover_s1 else None,
                 evidence=intake_evidence,
-                **({'replay_pin': session_pin} if session_pin else {}),
+                **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
             )
             if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
                 upload_response_attribution.mark_capture_skip(
@@ -1580,7 +1621,7 @@ async def sync_local_files_v2(
                     bound=has_server_capture_proof,
                     parsed=bool(capture_claims),
                 )
-            if session_pin and not isinstance(record_response, JSONResponse):
+            if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
                 return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
@@ -1671,6 +1712,7 @@ async def sync_local_files_v2(
                 client_device_id=client_device_context.client_device_id,
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
+                allowance_claim=partial(go_session_intake.allowance_claim, claim_allowance, claim_period),
                 intake_context={
                     **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),
@@ -1907,7 +1949,7 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:
-        if not is_transaction_retry_failure(error):
+        if not isinstance(error, record_wal_handoff.HandoffConflict) and not is_transaction_retry_failure(error):
             raise
         raise sync_finalization_retrying() from error
     if durable is not None:

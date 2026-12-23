@@ -1431,7 +1431,6 @@ tests/unit/test_memories_batch.py	2.0
 tests/unit/test_memories_error_sanitization.py	2.0
 tests/unit/test_memory_temporal_brain.py	2.0
 tests/unit/test_new_usage_tracking_gaps.py	2.0
-tests/unit/test_nllb_service_metrics.py	2.0
 tests/unit/test_non_active_route_admin_endpoint.py	2.0
 tests/unit/test_notification_text.py	2.0
 tests/unit/test_oauth_callback_uid_guard.py	2.0

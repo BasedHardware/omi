@@ -81,7 +81,9 @@ func (p planNode) check(t *testing.T, tx pgx.Tx) {
 			t.Fatal(err)
 		}
 		// Exceptions must name one poll and relation and justify the scan.
-		allowed := map[string]string{}
+		allowed := map[string]string{
+			"TestPrivacyPollPlans/refresh/queue_tenants": "one narrow row per owner, read once every ten minutes",
+		}
 		if rows > 10000 && allowed[t.Name()+"/"+p.Relation] == "" {
 			t.Errorf("%s on %s (%d rows)", p.Type, p.Relation, rows)
 		}

@@ -13,6 +13,8 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/wal_audio_proof.dart';
+
 class _Listener implements IWalSyncListener {
   @override
   void onWalUpdated() {}
@@ -205,6 +207,8 @@ void main() {
     old.storage = WalStorage.flashPage;
     old.status = WalStatus.synced;
     old.syncedAt = 1;
+    old.audioEvidence = WalAudioEvidence.serverAudio;
+    old.custodyDigest = confirmedDigest();
     await WalFileManager.saveWals([old]);
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final timers = <_TestTimer>[];

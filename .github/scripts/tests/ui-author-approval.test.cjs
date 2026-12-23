@@ -2023,7 +2023,8 @@ test('the request job concludes inline when no PR needs approval, and dispatches
 
 test('a newer request during the inline check keeps the inline success from overwriting it', async () => {
   const f = filesFixture([{filename:'backend/main.py'}]);
-  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('no worker needed')};
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs)};
   const compare = f.github.rest.repos.compareCommitsWithBasehead;
   f.github.rest.repos.compareCommitsWithBasehead = async args => {
     // Another request (a /reject-ui, a new review) supersedes this one mid-check.
@@ -2034,6 +2035,30 @@ test('a newer request during the inline check keeps the inline success from over
   await run.requestEvaluation(f);
   assert.ok(!f.statuses.some(s => s.state === 'success'));
   assert.equal(f.statuses.at(-1).description,'Checking account-scoped UI approval');
+  // The worker then judges the evidence the newer request brought.
+  f.github.rest.repos.compareCommitsWithBasehead = compare;
+  await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:dispatched[0]}}});
+  assert.notEqual(f.statuses.at(-1).state,'pending');
+});
+
+test('a status read that lags its write still ends in a decision, not a pending status', async () => {
+  const f = filesFixture([{filename:'backend/main.py'}]);
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs)};
+  await f.github.rest.repos.createCommitStatus({...f.context.repo,sha:f.p.head.sha,state:'success',
+    context:'UI author approval',description:'an earlier decision'});
+  const iterator = f.github.paginate.iterator;
+  let reads = 0;
+  f.github.paginate.iterator = (method,args) => {
+    if (method !== f.github.rest.repos.listCommitStatusesForRef || reads++) return iterator(method,args);
+    // The first read misses the pending status written just before it.
+    return (async function* () { yield {data:f.statuses.slice(0,1)}; })();
+  };
+  await run.requestEvaluation(f);
+  assert.equal(dispatched.length,1);
+  await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:dispatched[0]}}});
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.notEqual(f.statuses.at(-1).description,'an earlier decision');
 });
 
 test('same-head PRs come from the commit index when it lists the trigger, else from every open PR', async () => {
