@@ -757,6 +757,32 @@ def test_a_form_sending_the_stand_in_back_still_gets_a_rebuilt_description(world
     assert row['description'] == f'Ada: {PUBLIC}'
 
 
+@pytest.mark.parametrize('save', [_edit, _app_edit])
+def test_a_form_opened_before_the_rebuild_keeps_the_rebuilt_description(world, save):
+    row = _seed(world)
+    _answer('public_only')
+    opened_with = row['description']
+    _run_jobs(world)
+    save(name='Ada L.', description=opened_with)
+    _run_jobs(world)
+    assert row['name'] == 'Ada L.' and row['description'] == f'Ada: {PUBLIC}'
+
+
+def test_publishing_a_persona_uses_the_source_choice_limit(world, monkeypatch):
+    row = _seed(world, private=True)
+    checked = []
+
+    def refuse(key, policy):
+        checked.append((key, policy))
+        raise HTTPException(status_code=429)
+
+    monkeypatch.setattr(apps.auth, 'check_rate_limit_inline', refuse)
+    with pytest.raises(HTTPException) as error:
+        apps.change_app_visibility('p', False, uid='owner', private_sources='public_only')
+    assert error.value.status_code == 429 and checked == [('owner', 'apps:persona_sources')]
+    assert row['private'] is True and 'private_sources' not in row
+
+
 def test_edit_after_x_sign_up_keeps_the_public_only_prompt(world, monkeypatch):
     row = _seed(world, private=True, connected_accounts=['twitter'])
     _x_sign_up(world, monkeypatch)

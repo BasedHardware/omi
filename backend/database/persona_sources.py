@@ -40,7 +40,8 @@ def _save(
             return None
         old = current.get('description') or ''
         changed = text_key(updates.get('description', old)) != text_key(old)
-        if description_may_be_private(current):
+        # A description awaiting a rebuild is temporary. Once replaced, a form opened earlier must not restore it.
+        if description_may_be_private(current) or 'description' in (current.get('persona_rebuild') or []):
             retired: List[str] = current.get('retired_descriptions') or []
             if changed and text_key(old) not in retired:
                 updates['retired_descriptions'] = [*retired, text_key(old)]

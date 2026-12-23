@@ -1865,6 +1865,7 @@ def change_app_visibility(
     if app.uid != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     if app_data and is_persona(app_data) and not private:
+        auth.check_rate_limit_inline(uid, 'apps:persona_sources')  # publishing can start a rebuild
         review = _PUBLICATION_REVIEW if has_mcp_integration(app_data) and app.private else None
         edit = {**(review or {}), 'private': False}
         persona = save_persona_edit(app_id, uid, edit, requested=private_sources, asked_at=asked_at)
