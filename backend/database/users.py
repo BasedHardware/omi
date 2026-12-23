@@ -15,6 +15,7 @@ from utils.speakers.person_pool import (
     retract_profile,
     remove_sample,
     PersonVoiceQualityError,
+    SPEAKER_EMBEDDING_MODEL,
     shadow_profile,
     voiceprint_fields,
 )
@@ -1574,7 +1575,13 @@ def remove_person_speech_sample(uid: str, person_id: str, sample_path: str) -> b
 def set_user_speaker_embedding(uid: str, embedding: list) -> bool:
     """Store speaker embedding for the user's own voice on their user document."""
     user_ref = db.collection('users').document(uid)
-    user_ref.update({**voiceprint_fields(embedding), 'speaker_embedding_updated_at': datetime.now(timezone.utc)})
+    user_ref.update(
+        {
+            'speaker_embedding': embedding,
+            'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL,
+            'speaker_embedding_updated_at': datetime.now(timezone.utc),
+        }
+    )
     return True
 
 
