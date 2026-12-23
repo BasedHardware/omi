@@ -303,10 +303,15 @@ func deviceNotice(ctx context.Context, tx pgx.Tx, row session.Session, target se
 		target.ID == "" || (err != nil && !errors.Is(err, session.ErrMissingBinding)) {
 		return err
 	}
-	var noticed bool
-	if readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_privacy_purges
-		WHERE uid=$1 AND conversation_id=$2 AND NOT inferred)`, row.UID, target.ID).Scan(&noticed); readErr != nil {
+	var noticed, source bool
+	if readErr := tx.QueryRow(ctx, `SELECT count(*)>0,coalesce(bool_or(v3_source),false) FROM session_privacy_purges
+		WHERE uid=$1 AND conversation_id=$2 AND NOT inferred`, row.UID, target.ID).Scan(&noticed, &source); readErr != nil {
 		return readErr
+	}
+	if source {
+		if guardErr := protectSourceAlias(ctx, tx, row); guardErr != nil {
+			return guardErr
+		}
 	}
 	if noticed {
 		return session.InitializationDeletionError{ID: row.ID}

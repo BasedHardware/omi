@@ -7,6 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func TestV3SourceRetryAcknowledgesOnlyCommittedNotice(t *testing.T) {
@@ -44,5 +47,60 @@ func TestV3SourceLateInitializationNoticeIsDeferred(t *testing.T) {
 		if err != nil || pending != source {
 			t.Fatalf("source %t pending %t: %v", source, pending, err)
 		}
+	}
+}
+
+// A lost initialize can leave the source ID only in Firestore. Recovery
+// must quarantine the shared original before purging the SQL alias.
+func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
+	f, _ := lostDeviceBinding(t)
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, "INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ($1,'n','neighbour',1,2)", f.uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,result) VALUES ($1,'other-key','n',1,2,'complete','{"preserve":true}')`, f.uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed) SELECT $1,repeat('a',64),3,'shared',ARRAY[chunk_key,'other-key'],true FROM session_chunks WHERE session_id=$2`, f.uid, f.sid); err != nil {
+		t.Fatal(err)
+	}
+	user := f.db.Raw.Collection("users").Doc(f.uid)
+	if _, err := user.Collection("deleted_conversations").Doc("recording").Set(ctx, map[string]any{"v3_source_notice": true}); err != nil {
+		t.Fatal(err)
+	}
+	data := f.recording()
+	data["deleted"] = true
+	if _, err := user.Collection("conversations").Doc("recording").Set(ctx, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.privacy.EnqueueV3Source(ctx, f.uid, "recording"); err != nil {
+		t.Fatal(err)
+	}
+	p := sessionPurger{queue: f.queue, docs: f.db.Store}
+	shared := string(session.OriginalKey(strings.Repeat("a", 64), 3))
+	lost := false
+	erase := sessionprivacy.Eraser{Begin: noHold, AwaitSource: p.awaitSource, Verify: p.verify, Remove: func(_ context.Context, uid, key string) error {
+		if key == shared {
+			lost = true
+		}
+		return nil
+	}}
+	if _, err := f.privacy.Purge(ctx, erase); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.publishExternal(f.runtime.writer); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := f.privacy.Purge(ctx, erase); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var alive, pending, gone bool
+	if err := f.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_chunks WHERE chunk_key='other-key'), coalesce(v3_original_pending,false), NOT EXISTS(SELECT FROM session_chunks WHERE session_id=$1) FROM session_external_receipts WHERE handle='shared'`, f.sid).Scan(&alive, &pending, &gone); err != nil {
+		t.Fatal(err)
+	}
+	if lost || !alive || !pending || !gone {
+		t.Fatalf("shared original gone=%v, neighbour alive=%v, quarantine=%v, erased chunk gone=%v", lost, alive, pending, gone)
 	}
 }
