@@ -194,19 +194,28 @@ def test_child_rejects_wrong_revision(capsys, monkeypatch):
         meta.assert_not_called()
 
 
-def test_no_conflicting_operator(start):
+@pytest.fixture
+def connection():
+    """Dedicated synthetic session, including real lock and cleanup flow."""
+
     conn = Mock(autocommit=True, read_only=True)
     conn.__enter__ = Mock(return_value=conn)
     conn.__exit__ = Mock(return_value=False)
-    conn.execute.return_value.fetchone.return_value = (False,)
-    with patch.object(parent, 'screen') as screen, pytest.raises(ValueError):
-        parent.start_one(conn, 'backend-sync-test', groups(), ROW[0])
-    screen.assert_not_called()
+    conn.execute.return_value.fetchone.return_value = (True,)
+    with patch.object(parent, 'checked_store'):
+        yield conn
     conn.__exit__.assert_called_once()
 
 
+def test_no_conflicting_operator(connection):
+    connection.execute.return_value.fetchone.return_value = (False,)
+    with patch.object(parent, 'screen') as screen, pytest.raises(ValueError):
+        parent.start_one(connection, 'backend-sync-test', groups(), ROW[0])
+    screen.assert_not_called()
+
+
 @pytest.mark.parametrize('mode', ['dry', 'lost', 'canary', 'again', 'changed', 'unapproved'])
-def test_parent_order(mode):
+def test_parent_order(mode, connection):
     data = rows(101)
     calls = []
 
@@ -226,7 +235,7 @@ def test_parent_order(mode):
 
     def run():
         return parent.start_one(
-            None,
+            connection,
             'backend-sync-test',
             groups(),
             ROW[0],
@@ -234,9 +243,7 @@ def test_parent_order(mode):
             canary_uid='canary' if mode == 'again' else None,
         )
 
-    with patch.object(parent, 'checked_store'), patch.object(parent, 'exclusive'), patch.object(
-        parent, 'screen', sample
-    ), patch.object(parent, '_invoke', invoke):
+    with patch.object(parent, 'screen', sample), patch.object(parent, '_invoke', invoke):
         if mode in ('lost', 'changed', 'unapproved'):
             with pytest.raises((TimeoutError, ValueError)):
                 run()
@@ -253,7 +260,7 @@ def test_parent_order(mode):
 @pytest.mark.parametrize(
     'case', ['changed_epoch', 'unexpected_state', 'cursor', 'external', 'missing', 'duplicate', 'previous', 'same']
 )
-def test_unapproved_members_never_reach_sql(case):
+def test_unapproved_members_never_reach_sql(case, connection):
     selected = groups()
     uid = ROW[0]
     row = selected['new'][uid]
@@ -271,11 +278,9 @@ def test_unapproved_members_never_reach_sql(case):
         selected['previous'][uid] = selected['previous'].pop('old-0')
     if case == 'previous':
         uid = 'old-1'
-    with patch.object(parent, 'checked_store'), patch.object(parent, 'exclusive'), patch.object(
-        parent, 'screen'
-    ) as read:
+    with patch.object(parent, 'screen') as read:
         with pytest.raises(ValueError):
-            parent.start_one(None, 'backend-sync-demo', selected, uid, canary_uid=uid if case == 'same' else None)
+            parent.start_one(connection, 'backend-sync-demo', selected, uid, canary_uid=uid if case == 'same' else None)
         read.assert_not_called()
 
 
@@ -556,14 +561,14 @@ def test_reclaim_rechecks_imported_ledger_in_lease_transaction(start, monkeypatc
     assert start.seal.call_count == 1
 
 
-def test_reclaim_demands_new_approval_scoped_to_cursor_and_alerts_on_failure():
+def test_reclaim_demands_new_approval_scoped_to_cursor_and_alerts_on_failure(connection):
     data = rows(101)
     cursor = data[99][0]
     claim = Mock(return_value=True)
-    with patch.object(parent, 'checked_store'), patch.object(parent, 'exclusive'), patch.object(
-        parent, 'screen', return_value=confirmed(data)
-    ), patch.object(parent, '_invoke', side_effect=[None, TimeoutError]) as invoke:
+    with patch.object(parent, 'screen', return_value=confirmed(data)), patch.object(
+        parent, '_invoke', side_effect=[None, TimeoutError]
+    ) as invoke:
         with pytest.raises(parent.ReconciliationRequired, match='reconcile receipts'):
-            parent.start_one(None, 'backend-sync-test', groups(), ROW[0], claim=claim, reclaim_after=cursor)
+            parent.start_one(connection, 'backend-sync-test', groups(), ROW[0], claim=claim, reclaim_after=cursor)
         assert [c.args[2] for c in invoke.call_args_list] == [('--verify-reclaim',), ('--reclaim-one',)]
     claim.assert_called_once_with(tuple(ROW[:2]), None, cursor)
