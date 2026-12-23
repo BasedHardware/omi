@@ -42,7 +42,8 @@ type Store struct {
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
-	// lets a new upload reopen such a chunk.
+	// lets a new upload reopen such a chunk, or one whose allowance hold ran
+	// out. apid leaves it off: its login may not write what reopening changes.
 	SecondTranscriber bool
 	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
 	// deletes it at settlement.

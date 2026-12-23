@@ -23,15 +23,6 @@ const CoverReleaseSeconds = 8 * 3600.0
 // bounds a release to a few rounds of small reads, inside the route's five seconds.
 const copyChecks = 512
 
-// expiredHold is a chunk that failed only because its allowance hold ran out. A
-// claim clears the deadline, so a row that still has one was never sent. Work
-// stopped before its deadline failed for another reason. A privacy refusal leaves
-// the staged copy due for cleanup, or already gone, whenever it came. Journal and
-// held-backfill audio has its own handback.
-const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AND c.authorized_at IS NULL AND c.result IS NULL
- AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
- AND NOT COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content','hold_content'],false))`
-
 // expiredFence keeps an expired chunk closed when its stored copy is about to be
 // deleted by age, when an owner privacy purge began after its upload, or once a
 // handback to Python could have finished. A sealed epoch is still Go's while one
