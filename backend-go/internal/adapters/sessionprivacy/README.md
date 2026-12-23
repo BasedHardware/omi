@@ -35,6 +35,7 @@
 | A tombstone, or a purge notice before or after delivery, stops a retry from creating a deleted conversation again, whenever it lands. This covers standalone, named and device-matched uploads. | `TestExpiredInitializeNeverRestoresADeletion` in workerd |
 | A session closed as empty never hides a chunk's text, and one that lost its recording waits when the owner has deleted anything since. | `TestHiddenTextReachesOneConversation`, `TestHiddenLiveTextWaitsForAnyDeletion` and `TestResultReopensAnEmptySession` in workerd, `TestEmptyCloseNeverHidesAJoiningChunk` in sessionstore |
 | A pre-commit refusal allows initialization to start over at once. | `TestExternalInitializePolicyRefusal` in workerd |
+| An inferred purge follows a merged conversation: a live survivor erases nothing and keeps the row waiting, and deleting the survivor or the account still erases it | `TestMergedConversationIsNotPurged` and `TestInferredPurgeErasesRealDeletions` in workerd |
 | A standalone purge blocks replay of every admitted chunk before, during and after removal. The existing time window applies to targetless captures. | `TestNamedStandaloneReplayAfterLostReply` in workerd |
 
 Cleanup waits have a reason, saved on the row for the backlog

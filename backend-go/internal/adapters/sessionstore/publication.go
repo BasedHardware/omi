@@ -362,7 +362,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return err
 	}
 	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,COALESCE(c.result_revision,0),
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
@@ -375,7 +375,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	for results.Next() {
 		var c session.Chunk
 		var ids []string
-		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &c.ResultRevision, &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
 		}
@@ -389,6 +389,13 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	}
 	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
+	var closed session.ClosedError
+	if errors.As(err, &closed) {
+		if err = closeSession(ctx, tx, row, closed); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
 	if errors.Is(err, session.ErrDeleted) {
 		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
 			return err

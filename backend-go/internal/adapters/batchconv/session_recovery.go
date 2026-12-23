@@ -12,7 +12,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const recoveryPath = "initialize_recover"
+const (
+	recoveryPath = "initialize_recover"
+	mergedInto   = "sync_merged_into"
+)
 
 func deviceRef(uid, id string) (docstore.Ref, error) {
 	return docstore.Doc("users", uid, "sync_device_bindings", id)
@@ -94,10 +97,11 @@ func (s SessionWriter) recoverDevice(tx *docstore.Tx, row session.Session, targe
 	if err != nil {
 		return err
 	}
-	if fields["deleted"] == true {
+	if fields["deleted"] == true && !merged(fields) {
 		return session.InitializationDeletionError{ID: row.ID}
 	}
-	if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
+	// The next flush follows a merged row. Deleting the row it names tombstones this one.
+	if !found || (truthy(fields["deleted"]) && !merged(fields)) || fields[sessionBinding] != row.ID {
 		return session.ErrMissingBinding
 	}
 	target.Protection = value[string](fields, "data_protection_level")
@@ -244,7 +248,7 @@ func (s SessionWriter) recoverTarget(tx *docstore.Tx, user docstore.Ref, row ses
 
 func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row session.Session) (session.Conversation, error) {
 	var target session.Conversation
-	query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
+	query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", mergedInto, "data_protection_level"},
 		Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
 	rows, queryErr := s.scan(tx, recoveryPath, user, query)
 	if queryErr != nil {
@@ -260,7 +264,7 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		return target, session.ErrInitializeAbsent
 	}
 	id := relativeConversation(rows[0].Path)
-	if rows[0].Fields["deleted"] == true {
+	if rows[0].Fields["deleted"] == true && !merged(rows[0].Fields) {
 		// Older device matches have no separate witness. The binding
 		// query itself proves the deleted row belonged to this session.
 		if row.MatchesDevice() {
@@ -268,7 +272,7 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		}
 		return target, session.InitializationDeletionError{ID: id}
 	}
-	if truthy(rows[0].Fields["deleted"]) {
+	if truthy(rows[0].Fields["deleted"]) && !merged(rows[0].Fields) {
 		return target, session.ErrMissingBinding
 	}
 	target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}

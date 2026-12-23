@@ -66,7 +66,7 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	err = s.Docs.Fenced(ctx, a, row.UID, func(tx *docstore.Tx) error {
 		task = nil
 		settled = session.SummaryDeferred
-		current, old, readErr := s.summaryInputs(tx, conversation, ref, row.ID)
+		current, old, readErr := s.summaryInputs(tx, conversation, ref, row)
 		if readErr != nil {
 			return readErr
 		}
@@ -92,6 +92,9 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 			return session.SummaryDeferred, err
 		}
 		return session.SummaryDeferred, session.ErrDeleted
+	}
+	if errors.As(err, &session.ClosedError{}) {
+		return session.SummaryParked, nil
 	}
 	if err != nil {
 		warnSummary(ctx, err)
@@ -259,7 +262,7 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 }
 
 // Account separately for reads that recheck an existing obligation.
-func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore.Ref, id string) (document, document, error) {
+func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore.Ref, row session.Session) (document, document, error) {
 	var current, old document
 	path, reads := "summary", 2 // Deletion fence and conversation.
 	if s.Count != nil {
@@ -269,6 +272,16 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 	if err != nil {
 		return nil, nil, err
 	}
+	if found && current["deleted"] == true && field[string](current, "sync_merged_into") != "" {
+		// The row that absorbed this one owns the summary.
+		gone, goneErr := tx.ConversationDeleted(row.UID, row.ConversationID)
+		if goneErr != nil {
+			return nil, nil, goneErr
+		}
+		if !gone {
+			return nil, nil, session.ClosedError{}
+		}
+	}
 	if !found || current["deleted"] == true {
 		return nil, nil, session.ErrDeleted
 	}
@@ -276,7 +289,7 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 	if _, err = tx.Get(ref, &old); err != nil {
 		return nil, nil, err
 	}
-	if old["go_session_summary"] == id {
+	if old["go_session_summary"] == row.ID {
 		path = "summary_replay"
 	}
 	return current, old, nil

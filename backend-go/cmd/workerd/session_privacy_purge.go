@@ -120,21 +120,13 @@ func eraseGate(docs *docstore.Store) func(context.Context, string) (bool, func(c
 	}
 }
 
-// verify reads the document behind an inferred purge.
+// verify checks an inferred purge. A merged conversation counts as deleted only when its survivor is.
 func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionprivacy.Verdict, error) {
-	ref, err := docstore.Doc("users", uid, "conversations", id)
-	if err != nil {
-		return sessionprivacy.VerdictUnknown, err
-	}
-	var data struct {
-		Deleted bool `firestore:"deleted"`
-	}
-	var exists bool
-	err = p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
-		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
-			var readErr error
-			exists, readErr = tx.Get(ref, &data)
-			return readErr
+	var deleted bool
+	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) (err error) {
+			deleted, err = tx.ConversationDeleted(uid, id)
+			return err
 		})
 	})
 	switch {
@@ -145,7 +137,7 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 		return sessionprivacy.VerdictDeleted, nil
 	case err != nil:
 		return sessionprivacy.VerdictUnknown, err
-	case !exists || data.Deleted:
+	case deleted:
 		return sessionprivacy.VerdictDeleted, nil
 	}
 	return sessionprivacy.VerdictLive, nil

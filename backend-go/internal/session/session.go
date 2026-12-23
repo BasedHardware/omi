@@ -29,6 +29,12 @@ func Key(uid string, captureStart float64, content [sha256.Size]byte) Idempotenc
 // SessionID is the standalone ID when this chunk starts a session.
 func (k IdempotencyKey) SessionID() string { return "bss_" + string(k) }
 
+// SuccessorID names the session that takes a closed session's later speech.
+func SuccessorID(id string) string {
+	sum := sha256.Sum256([]byte("session-successor\x00" + id))
+	return "bss_" + hex.EncodeToString(sum[:])
+}
+
 // ReplayFence identifies a purged chunk that joined another chunk's session.
 // A slash keeps these local fences disjoint from Firestore conversation IDs.
 func (k IdempotencyKey) ReplayFence() string { return "chunk/" + string(k) }
@@ -102,6 +108,8 @@ type Chunk struct {
 	SpeechSeconds float64
 	Paid          bool
 	Kind          Kind
+	// ResultRevision is the session revision that added the result, zero when unknown.
+	ResultRevision int64
 }
 
 // Session tracks the publication state of a group of captured chunks.
@@ -179,6 +187,16 @@ type InitializationDeletionError struct{ ID string }
 
 func (InitializationDeletionError) Error() string { return ErrDeleted.Error() }
 func (InitializationDeletionError) Unwrap() error { return ErrDeleted }
+
+// ClosedError means a conversation takes no more speech: it was merged into another one, or its
+// owner shared or edited it. Nothing was written.
+type ClosedError struct {
+	Keys      []IdempotencyKey // Chunks the conversation refused.
+	Rest      bool             // Other chunks may still be published.
+	Untouched bool             // The conversation has never shown any speech.
+}
+
+func (ClosedError) Error() string { return "session: conversation takes no more speech" }
 
 var (
 	// ErrInvalid indicates invalid session input.
