@@ -252,60 +252,72 @@ const parkSQL = `WITH inputs AS (
  RETURNING CASE WHEN NOT d.held THEN c.capture_end_s-c.capture_start_s ELSE 0 END AS duration)
  SELECT COALESCE(sum(duration),0) FROM stamped`
 
+// admissionTerms is what an upload's plan and decision allow it.
+type admissionTerms struct {
+	remaining float64 // seconds left, for a plan or decision that has a number
+	capped    bool    // hold what is past remaining
+	paidUntil int64
+	receipt   string // the reservation key charged; empty charges nothing
+	period    string // the month a metered decision is charged to; empty otherwise
+}
+
+// termsFor reads what is left for the plan, and keeps the decision it carries.
+func termsFor(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (admissionTerms, error) {
+	var err error
+	if plan.funded() {
+		terms := admissionTerms{}
+		if plan.paid() {
+			terms.paidUntil = plan.PaidUntil
+		}
+		return terms, recordClaim(ctx, tx, uid, plan)
+	}
+	if plan.metered() {
+		terms := admissionTerms{receipt: grantKey + plan.claimPeriod(), period: plan.claimPeriod()}
+		if terms.remaining, err = claimLeft(ctx, tx, uid, plan); err != nil {
+			return terms, err
+		}
+		// Python admits a whole upload when anything is left and charges what it
+		// transcribes, so a clip that crosses the limit is admitted with the
+		// rest of its upload, and nothing is admitted once nothing is left.
+		terms.capped = terms.remaining <= 0
+		return terms, recordClaim(ctx, tx, uid, plan)
+	}
+	terms := admissionTerms{capped: true}
+	if plan.paid() {
+		terms.paidUntil = plan.PaidUntil
+	} else {
+		terms.receipt = "intro:" + plan.period()
+	}
+	terms.remaining, err = available(ctx, tx, uid, plan, true)
+	return terms, err
+}
+
 // stampAdmission only sees newly inserted rows. A replay cannot re-arm a grant.
 func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, plan *AudioPlan) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	var remaining float64
-	var paidUntil int64
-	capped := plan != nil && !plan.funded()
+	var terms admissionTerms
 	if plan != nil {
 		var err error
-		switch {
-		case plan.funded():
-			err = recordClaim(ctx, tx, uid, *plan)
-		case plan.metered():
-			remaining, err = claimLeft(ctx, tx, uid, *plan)
-			if err == nil {
-				err = recordClaim(ctx, tx, uid, *plan)
-			}
-			// Python admits a whole upload when anything is left and charges what it
-			// transcribes, so a clip that crosses the limit is admitted with the
-			// rest of its upload, and nothing is admitted once nothing is left.
-			capped = remaining <= 0
-		default:
-			remaining, err = available(ctx, tx, uid, *plan, true)
-		}
-		if err != nil {
+		if terms, err = termsFor(ctx, tx, uid, *plan); err != nil {
 			return err
-		}
-		if plan.paid() && !plan.metered() {
-			paidUntil = plan.PaidUntil
 		}
 	}
 	var seconds float64
-	reservedPeriod := ""
-	if plan != nil && plan.metered() {
-		reservedPeriod = plan.claimPeriod()
-	}
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, capped, paidUntil, remaining, reservedPeriod).Scan(&seconds)
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, terms.capped, terms.paidUntil, terms.remaining, terms.period).Scan(&seconds)
 	if err != nil {
 		return err
 	}
-	if plan != nil && seconds > 0 && !plan.funded() && (plan.metered() || !plan.paid()) {
-		key := "intro:"
-		if plan.metered() {
-			key = grantKey
-		}
-		if err := reserve(ctx, tx, uid, key+plan.claimPeriod(), plan.claimPeriod(), "processing", seconds); err != nil {
+	if seconds > 0 && terms.receipt != "" {
+		if err := reserve(ctx, tx, uid, terms.receipt, plan.claimPeriod(), "processing", seconds); err != nil {
 			return err
 		}
 	}
-	if plan != nil && plan.metered() {
-		return releaseFitting(ctx, tx, uid, plan.claimPeriod(), remaining-seconds)
+	if terms.period == "" {
+		return nil
 	}
-	return nil
+	return releaseFitting(ctx, tx, uid, terms.period, terms.remaining-seconds)
 }
 
 // releaseFitting releases the oldest held audio that the owner's remaining
@@ -397,6 +409,45 @@ type released struct {
 	Seconds float64
 }
 
+// releasable is what the owner's held audio may use. A paid owner has no number,
+// and it is unknown when no current decision says.
+func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (left float64, known bool, err error) {
+	switch {
+	case plan.NewFree:
+		return ownerLeftIntro(ctx, tx, uid, plan)
+	case plan.paid():
+		return 0, true, nil
+	default:
+		return ownerLeft(ctx, tx, uid, plan)
+	}
+}
+
+// releaseChosen unparks what the plan covers and records the answer for a replay.
+func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64) (state string, done released, err error) {
+	var waiting bool
+	err = tx.QueryRow(ctx, releaseHeldSQL,
+		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), false).Scan(&waiting, &done.Seconds, &done.Chunks)
+	if err != nil {
+		return "", done, err
+	}
+	switch {
+	case done.Seconds > 0:
+		state = "processing"
+	case waiting:
+		state = "capped"
+	default:
+		state = "none"
+	}
+	// The request row only answers a replay; the seconds go to the month's
+	// receipt, where settling can give back what they did not use.
+	if !plan.paid() && done.Seconds > 0 {
+		if err := reserve(ctx, tx, uid, grantKey+plan.period(), plan.period(), "processing", done.Seconds); err != nil {
+			return state, done, err
+		}
+	}
+	return state, done, reserve(ctx, tx, uid, digest, plan.period(), state, 0)
+}
+
 // processHeld is ProcessHeld with a release mode.
 func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, released, error) {
 	var out userstail.Backlog
@@ -417,46 +468,17 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		if !errors.Is(prior, pgx.ErrNoRows) {
 			return prior
 		}
-		var remaining float64
-		var err error
-		if plan.NewFree {
-			remaining, err = available(ctx, tx, uid, plan, false)
-		} else if !plan.paid() {
-			var known bool
-			if remaining, known, err = ownerLeft(ctx, tx, uid, plan); err == nil && !known {
-				// No current decision: keep the audio held, record nothing, so a retry
-				// with the same key is judged afresh once the edge has spoken.
-				out.State = "waiting_choice"
-				return nil
-			}
-		}
+		remaining, known, err := releasable(ctx, tx, uid, plan)
 		if err != nil {
 			return err
 		}
-		var waiting bool
-		var seconds float64
-		err = tx.QueryRow(ctx, releaseHeldSQL,
-			uid, plan.paid(), remaining, plan.PaidUntil, mode.Rate, plan.period(), false).Scan(&waiting, &seconds, &done.Chunks)
-		if err != nil {
-			return err
+		if !known {
+			// No current decision: keep the audio held, record nothing, so a retry
+			// with the same key is judged afresh once the edge has spoken.
+			out.State = "waiting_choice"
+			return nil
 		}
-		done.Seconds = seconds
-		switch {
-		case seconds > 0:
-			out.State = "processing"
-		case waiting:
-			out.State = "capped"
-		default:
-			out.State = "none"
-		}
-		// The request row only answers a replay; the seconds go to the month's
-		// receipt, where settling can give back what they did not use.
-		if !plan.paid() && seconds > 0 {
-			if err := reserve(ctx, tx, uid, grantKey+plan.period(), plan.period(), "processing", seconds); err != nil {
-				return err
-			}
-		}
-		if err := reserve(ctx, tx, uid, digest, plan.period(), out.State, 0); err != nil || !mode.DryRun {
+		if out.State, done, err = releaseChosen(ctx, tx, uid, digest, plan, remaining, mode.Rate); err != nil || !mode.DryRun {
 			return err
 		}
 		return errDryRun
