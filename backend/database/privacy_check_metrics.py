@@ -13,7 +13,6 @@ import threading
 import time
 
 from google.api_core import exceptions as google_errors
-from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Counter, Gauge, Histogram
 from config.plan_catalog import PlanType
 from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
@@ -146,6 +145,9 @@ for _result in ('clear', 'overdue', 'error'):
 
 
 def observe_session_audio_overdue(collection, now) -> None:
+    # Imported here: this module loads with routers that never run the check.
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
     result = 'error'
     try:
         late = collection.where(filter=FieldFilter('overdue_at', '<=', now)).limit(1)
