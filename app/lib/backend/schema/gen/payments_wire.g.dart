@@ -298,6 +298,46 @@ class GeneratedPaymentUpgradeSubscriptionResponse {
   }
 }
 
+class GeneratedTrialEndingReminderPreviewResponse {
+  final String annualFirstChargeTerms;
+  final String monthlyPriceId;
+  final String monthlyTerms;
+  final int trialEnd;
+  final String trialEndLocalDate;
+  final String trialEndLocalDatetime;
+
+  const GeneratedTrialEndingReminderPreviewResponse({
+    required this.annualFirstChargeTerms,
+    required this.monthlyPriceId,
+    required this.monthlyTerms,
+    required this.trialEnd,
+    required this.trialEndLocalDate,
+    required this.trialEndLocalDatetime,
+  });
+
+  factory GeneratedTrialEndingReminderPreviewResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedTrialEndingReminderPreviewResponse(
+      annualFirstChargeTerms: _required(_readFieldValue<String>(_readField(json, const ["annual_first_charge_terms"]), "annual_first_charge_terms", _readString, requiredField: true, nullable: false), "annual_first_charge_terms"),
+      monthlyPriceId: _required(_readFieldValue<String>(_readField(json, const ["monthly_price_id"]), "monthly_price_id", _readString, requiredField: true, nullable: false), "monthly_price_id"),
+      monthlyTerms: _required(_readFieldValue<String>(_readField(json, const ["monthly_terms"]), "monthly_terms", _readString, requiredField: true, nullable: false), "monthly_terms"),
+      trialEnd: _required(_readFieldValue<int>(_readField(json, const ["trial_end"]), "trial_end", _readInt, requiredField: true, nullable: false), "trial_end"),
+      trialEndLocalDate: _required(_readFieldValue<String>(_readField(json, const ["trial_end_local_date"]), "trial_end_local_date", _readString, requiredField: true, nullable: false), "trial_end_local_date"),
+      trialEndLocalDatetime: _required(_readFieldValue<String>(_readField(json, const ["trial_end_local_datetime"]), "trial_end_local_datetime", _readString, requiredField: true, nullable: false), "trial_end_local_datetime"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'annual_first_charge_terms': annualFirstChargeTerms,
+      'monthly_price_id': monthlyPriceId,
+      'monthly_terms': monthlyTerms,
+      'trial_end': trialEnd,
+      'trial_end_local_date': trialEndLocalDate,
+      'trial_end_local_datetime': trialEndLocalDatetime,
+    };
+  }
+}
+
 class GeneratedCustomerPortalSessionResponse {
   final String url;
 

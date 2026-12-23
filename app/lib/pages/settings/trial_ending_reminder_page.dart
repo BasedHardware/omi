@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
+import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -36,28 +37,19 @@ class TrialEndingReminderPreview {
   final String monthlyTerms;
   final String monthlyPriceId;
 
-  static TrialEndingReminderPreview? fromJson(Map<String, dynamic>? json) {
-    if (json == null ||
-        json['trial_end'] is! int ||
-        json['trial_end_local_datetime'] is! String ||
-        json['trial_end_local_date'] is! String ||
-        json['annual_first_charge_terms'] is! String ||
-        json['monthly_terms'] is! String ||
-        json['monthly_price_id'] is! String) {
-      return null;
-    }
+  static TrialEndingReminderPreview fromResponse(wire.GeneratedTrialEndingReminderPreviewResponse response) {
     return TrialEndingReminderPreview(
-      trialEnd: json['trial_end'] as int,
-      trialEndLocalDateTime: json['trial_end_local_datetime'] as String,
-      trialEndLocalDate: json['trial_end_local_date'] as String,
-      annualFirstChargeTerms: json['annual_first_charge_terms'] as String,
-      monthlyTerms: json['monthly_terms'] as String,
-      monthlyPriceId: json['monthly_price_id'] as String,
+      trialEnd: response.trialEnd,
+      trialEndLocalDateTime: response.trialEndLocalDatetime,
+      trialEndLocalDate: response.trialEndLocalDate,
+      annualFirstChargeTerms: response.annualFirstChargeTerms,
+      monthlyTerms: response.monthlyTerms,
+      monthlyPriceId: response.monthlyPriceId,
     );
   }
 }
 
-typedef TrialReminderPreviewLoader = Future<Map<String, dynamic>?> Function(int trialEnd);
+typedef TrialReminderPreviewLoader = Future<wire.GeneratedTrialEndingReminderPreviewResponse?> Function(int trialEnd);
 typedef TrialReminderAction = Future<bool> Function(TrialEndingReminderPreview preview);
 
 class TrialEndingReminderPage extends StatefulWidget {
@@ -91,7 +83,7 @@ class _TrialEndingReminderPageState extends State<TrialEndingReminderPage> {
       final response = await payment_api.getTrialEndingReminderPreview(
         expectedTrialEnd: widget.expectedTrialEnd,
       );
-      final preview = TrialEndingReminderPreview.fromJson(response);
+      final preview = response == null ? null : TrialEndingReminderPreview.fromResponse(response);
       if (!mounted) return;
       setState(() {
         _preview = preview;

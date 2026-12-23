@@ -178,7 +178,9 @@ Future<bool> cancelSubscription({String? reason, String? reasonDetails, int? exp
 
 /// Reads the current annual and monthly terms for the exact trial end carried by the reminder.
 /// This authenticated GET never changes a subscription; a stale trial is reported by the server.
-Future<Map<String, dynamic>?> getTrialEndingReminderPreview({required int expectedTrialEnd}) async {
+Future<wire.GeneratedTrialEndingReminderPreviewResponse?> getTrialEndingReminderPreview({
+  required int expectedTrialEnd,
+}) async {
   final query = Uri(queryParameters: {'expected_trial_end': '$expectedTrialEnd'}).query;
   final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/trial-ending-reminder/preview?$query',
@@ -188,7 +190,9 @@ Future<Map<String, dynamic>?> getTrialEndingReminderPreview({required int expect
   );
   if (response == null || response.statusCode != 200) return null;
   try {
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return wire.GeneratedTrialEndingReminderPreviewResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
   } catch (_) {
     return null;
   }
