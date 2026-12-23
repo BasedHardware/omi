@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -167,6 +168,7 @@ def main() -> int:
     parser.add_argument('--pipeline', action='store_true', help='also run projection and a batch worker')
     parser.add_argument('--go', action='store_true', help='also run the Go session service (needs go and Postgres 16)')
     parser.add_argument('--test', default=TEST, help='test file, relative to app/')
+    parser.add_argument('--show-log', help='print the last 60 lines of every process log that match this pattern')
     parser.add_argument('--timeout', type=int, default=1800)
     parser.add_argument('flutter_args', nargs='*', help='passed to flutter test, for example --plain-name x')
     args = parser.parse_args()
@@ -183,6 +185,12 @@ def main() -> int:
         return code
     finally:
         stack.close()
+        if args.show_log:
+            for path in sorted((state_dir / 'logs').glob('*.log')):
+                lines = [
+                    line for line in path.read_text(errors='replace').splitlines() if re.search(args.show_log, line)
+                ]
+                print(f'--- {path.name}', *lines[-60:], sep='\n')
         if code and not args.state_dir:
             log = state_dir / 'logs/admission.log'
             print(f'--- API log tail ({state_dir})', *log.read_text(errors='replace').splitlines()[-60:], sep='\n')
