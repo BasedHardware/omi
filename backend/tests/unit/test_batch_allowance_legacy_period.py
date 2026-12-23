@@ -273,6 +273,64 @@ def test_projection_bills_legacy_stock_to_its_capture_month(monkeypatch, jobs, u
     assert updates['transcription_seconds'].value == 30 * len(jobs)
 
 
+LATE_NOW = datetime(2027, 1, 5, 12, tzinfo=UTC).timestamp()
+LATE = {
+    'enqueued_at': datetime(2026, 12, 15, 9, tzinfo=UTC).timestamp(),
+    'capture_at': datetime(2026, 12, 15, 8, tzinfo=UTC).timestamp(),
+}
+ON_TIME = {
+    'enqueued_at': datetime(2027, 1, 4, 9, tzinfo=UTC).timestamp(),
+    'capture_at': datetime(2026, 12, 30, 9, tzinfo=UTC).timestamp(),
+}
+
+
+@pytest.mark.parametrize('switch', [None, 'off'])
+@pytest.mark.parametrize(
+    'job,usage_period,now,hour,fair_use',
+    [
+        # Closes three weeks late, after the month rolled over: spends nothing from January.
+        (LATE, None, LATE_NOW, '2026-12-31-23', 0),
+        # Closes late in the same month: that month already owns the minutes.
+        (LATE, None, LATE['enqueued_at'] + 7 * 86400, '2026-12-22-09', 0),
+        # An on-time upload costs what it always did, whatever its capture month.
+        (ON_TIME, None, LATE_NOW, '2027-01-05-12', 30),
+        (LATE, None, LATE['enqueued_at'] + 3600, '2026-12-15-10', 30),
+        # The month the owner chose to spend still pays.
+        ({**LATE, 'capture_at': NOV_ENQUEUE}, '2026-12', LATE_NOW, '2026-12-31-23', 0),
+    ],
+)
+def test_late_close_spends_nothing_from_this_month(monkeypatch, switch, job, usage_period, now, hour, fair_use):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection({'a': {**job, 'priority': 0}}, usage_period)
+    accounting = store.prepare_accounting(binding, now)
+    assert set(accounting['billing_hours']) == {hour}
+    assert accounting['billing_delta'] == 30 and accounting['fair_use_seconds'] == fair_use
+
+
+def test_late_completion_keeps_what_a_partial_already_billed(monkeypatch):
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection({'a': LATE, 'b': LATE})
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    ledger = store.client.rows[ledger_ref.path]
+    ledger.update(job_id=binding.job_id)
+    on_time = LATE['enqueued_at'] + 3600
+    first = store.prepare_accounting(replace(binding, segment_ids=('a',)), on_time, held=True)
+    assert first['nonidle_periods'] == {'intake': 30}
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger, binding, first, 30, on_time)
+    ledger.update(tx.update.call_args.args[1], status=BATCH_PARTIAL_STATUS)
+    rest = store.prepare_accounting(binding, LATE_NOW)
+    assert {hour: doc['transcription_seconds'].value for hour, doc in rest['billing_hours'].items()} == {
+        '2026-12-31-23': 30
+    }
+
+
 def test_projection_splits_a_mixed_month_binding_by_capture_month(monkeypatch):
     """Panel F1: each unit bills its own month; nothing is pulled into the earliest month."""
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
