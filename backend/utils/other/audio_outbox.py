@@ -14,7 +14,7 @@ from typing import Any
 from config.audio_custody import gzip_manifest
 from config.record_wal_storage import new_raw_live_route, raw_live_regional_bucket
 from database import raw_live_route_writes
-from utils.other.raw_live_source import receipt_bucket
+from utils.other.raw_live_bucket import receipt_bucket
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import storage
 from utils.other.raw_audio import CapturePack, decode_capture

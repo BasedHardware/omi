@@ -2,25 +2,18 @@
 
 import time
 
-from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
+from config.record_wal_storage import raw_live_regional_bucket
 from config.refactor_modes import default_on, raw_live_receipt_recovery_enabled
 from database import raw_live_routes
 from utils.observability.fallback import record_fallback
 from utils.other.audio_frame_table import io_timeout
 from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, WAVE1_EVENTS, avoided, discovery_fields
+from utils.other.raw_live_bucket import receipt_bucket
 from utils.other.raw_live_recovery import receipts_after_recovery
 
 LIST_JOIN_FLAG_KEY = 'RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED'
 # One LIST only pays for itself when it replaces more metadata GETs than this.
 LIST_JOIN_MIN_RECEIPTS = 12
-
-
-def receipt_bucket(bucket, name):
-    if bucket.name == name:
-        return bucket
-    if name and name == canonical_regional_bucket():
-        return bucket.client.bucket(name)
-    raise ValueError('raw-live receipt bucket is outside configured storage')
 
 
 class RegionalListing:

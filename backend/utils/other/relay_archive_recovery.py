@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import raw_audio_read
-from utils.other.raw_live_source import receipt_bucket
+from utils.other.raw_live_bucket import receipt_bucket
 from utils.other.audio_frame_table import (
     FRAME_SCHEMA,
     committed_frames,

@@ -10,7 +10,8 @@ from itertools import chain
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
 from database.raw_live_routes import receipt_for_path
-from utils.other.raw_live_source import receipt_bucket, regional_objects
+from utils.other.raw_live_bucket import receipt_bucket
+from utils.other.raw_live_source import regional_objects
 from database.audio_timeline import chunk_span, span_valid
 
 from utils import encryption

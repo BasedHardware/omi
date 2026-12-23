@@ -603,7 +603,7 @@ def gapped_frames(
 def receipt_frames(
     bucket, uid: str, receipt: dict, *, deadline=None, memo=None, unframed=False, manifests=None
 ) -> tuple[list[dict], int]:
-    from utils.other.raw_live_source import receipt_bucket
+    from utils.other.raw_live_bucket import receipt_bucket
 
     bucket = receipt_bucket(bucket, receipt['bucket'])
     if not receipt['path'].startswith(f'raw-live/{uid}/'):
