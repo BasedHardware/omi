@@ -19,16 +19,17 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 	docs := docstoretest.Open(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO queue_tenants(uid) VALUES ('sync-off'),('e2ee'),('failed'),('erased'),('allowed'),('expired');
+		INSERT INTO queue_tenants(uid) VALUES ('sync-off'),('e2ee'),('failed'),('erased'),('allowed'),('expired'),('restaged');
 		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
 			SELECT uid,'s','conv',1,2,1,1 FROM queue_tenants;
 		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,received_at)
 			SELECT uid,'chunk','s',1,2,
-				CASE uid WHEN 'failed' THEN 'failed' ELSE 'complete' END,now(),'gs://fixture/'||uid,7,
-				CASE uid WHEN 'expired' THEN now()-interval '16 days' ELSE now() END FROM queue_tenants`); err != nil {
+				CASE uid WHEN 'failed' THEN 'failed' ELSE 'complete' END,now(),'gs://fixture/'||uid,
+				CASE uid WHEN 'restaged' THEN (extract(epoch FROM now())*1000000)::bigint ELSE 7 END,
+				CASE uid WHEN 'expired' THEN now()-interval '23 days' WHEN 'restaged' THEN now()-interval '40 days' WHEN 'sync-off' THEN now()-interval '20 days' ELSE now() END FROM queue_tenants`); err != nil {
 		t.Fatal(err)
 	}
-	for uid, refused := range map[string]bool{"sync-off": true, "e2ee": true, "failed": true, "erased": false, "allowed": false} {
+	for uid, refused := range map[string]bool{"sync-off": true, "restaged": true, "e2ee": true, "failed": true, "erased": false, "allowed": false} {
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
 		if _, err := docs.Raw.Collection(privacyCollection).Doc(key).Set(ctx, map[string]any{
 			"go_revision": time.Unix(1234, 0), "go_owner_key": key, "go_user_refused": refused, "go_deleting": uid == "erased",
@@ -47,10 +48,10 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 		}
 	}
 	// Audio past the bucket's age rule costs no read.
-	if !maps.Equal(selected, map[string]int{"sync-off": 1, "e2ee": 1, "failed": 1, "erased": 1, "allowed": 1}) {
+	if !maps.Equal(selected, map[string]int{"sync-off": 1, "restaged": 1, "e2ee": 1, "failed": 1, "erased": 1, "allowed": 1}) {
 		t.Fatalf("reads in one cycle = %v", selected)
 	}
-	staged := map[string]bool{"sync-off": true, "e2ee": true, "failed": true, "erased": true, "allowed": true}
+	staged := map[string]bool{"sync-off": true, "restaged": true, "e2ee": true, "failed": true, "erased": true, "allowed": true}
 	for slice := range int64(refreshSlices) {
 		if err := s.refreshSlice(ctx, docs.Store, slice); err != nil {
 			t.Fatal(err)
