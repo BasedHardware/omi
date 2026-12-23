@@ -195,9 +195,9 @@ claim they provide automatic recovery or recover a device that cannot do OTA.
 
 **Sync the pendant before going back to firmware without `date_records_for_read`
 (#29322, `sd_card.c`).** Older firmware sends unsynced recordings from before a
-phone set the clock with the uptime flag, and on a brand-new account the app can
-delete those unread. A fleet revert cannot rely on a sync first, so keep that
-function in the revert candidate.
+phone set the clock with the uptime flag. On an account that has never paired
+that pendant, new or not, the app can delete those unread. A fleet revert cannot
+rely on a sync first, so keep that function in the revert candidate.
 
 ## Packaging evidence and local verification
 
