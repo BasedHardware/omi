@@ -152,9 +152,13 @@ def test_no_route_or_bad_numbers_debit_nothing(ledger):
     assert not ledger.data
 
 
-def test_the_ops_kill_stops_publishing(ledger, monkeypatch):
-    monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', 'false')
-    assert publish(ledger, {'2026-12': 300}) == 0 and not ledger.data
+@pytest.mark.parametrize('value', ['false', 'off', '0', '', 'flase', 'yes'])
+@pytest.mark.parametrize('mode', ['', 'serve'])  # the capture-coverage parser reads unknown values as on
+def test_anything_but_true_stops_every_debit(ledger, meter, monkeypatch, value, mode):
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', mode)
+    monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', value)
+    assert publish(ledger, {'2026-12': 300}, fresh={'2026-12': 300}) == 0
+    assert not ledger.data and meter == []
 
 
 # Python used 200 of the 300 free minutes and Go 100: whatever has been published, Go gets nothing more.
