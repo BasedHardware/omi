@@ -289,7 +289,11 @@ Each workerd pass groups eligible sessions by time from capture end to latest
 intake. Zero through ten minutes is fresh. Other sessions catch up. Each
 group gets 16 attempts, with unused slots available to the other group.
 Owners take turns within each group. At most four distinct sessions run at
-once. A failed attempt waits 30 seconds before this replica tries again.
+once. A failed attempt waits 30 seconds before this replica tries again, and
+the wait doubles with each failure in a row, to 15 minutes at most. Success or
+new text resets it. Retries run after first attempts, at most four a pass and
+the longest overdue first, so failing sessions add at most one attempt to a
+pass. A session another replica is publishing is skipped, not waited for.
 The recording rollover delay remains ten minutes.
 
 Discovery checks four windows of up to 128 sessions each. Two cover recent
@@ -299,7 +303,7 @@ the next sweep after a failed upload drains without a dirty clock. The fourth wa
 session keys, including ties and later results on summarized sessions. It
 advances past attempted and ineligible work but retains eligible overflow
 for the next pass. A restart resets cursors,
-owner turns and cooldowns. The session revision, privacy checks, subject lock
+owner turns and failure counts. The session revision, privacy checks, subject lock
 and handback barrier still govern every attempt.
 
 A conversation's ID is its session ID. If the create fails with no reply, later
@@ -351,10 +355,12 @@ not prove a transcript reached a conversation.
 | A session that fails after discovery is revisited during continuous intake | `TestPublishRevisitsLateDrainUnderContinuousIntake` |
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
-| Only a missing conversation backs off, to 15 minutes at most | `TestPublicationDelayBacksOffOnlyAMissingConversation` |
+| Failures in a row back off from 30 seconds to 15 minutes; a missing conversation by its age | `TestPublicationDelayDoublesPerFailure` |
+| New text ends a failure's wait and count, but not a rollover's park | `TestPublicationHoldEndsWithNewText` |
+| Fifty failing sessions delay a fresh one by one attempt at most, and none is dropped | `TestFiftyFailingSessionsDoNotDelayAFreshOne` |
 | A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |
 | Text unpublished for an hour is counted, without refused or deleted work | `TestUnpublishedSessionsGauge` |
-| Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
+| Handback waits for the exact outstanding revision, and a busy session is skipped without a failure | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
 ## Paid-plan release
