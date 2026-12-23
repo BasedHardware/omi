@@ -350,6 +350,7 @@ def emulator_condition(condition, event, applies="", draft=False):
                         ("steps.checkout.outcome", "success")):
         text = text.replace(name, repr(value))
     text = text.replace("!github.event.pull_request.draft", str(not draft)).replace("always()", "True")
+    text = text.replace("!cancelled()", "True")  # these cases describe runs nobody superseded
     text = " ".join(text.replace("&&", " and ").replace("||", " or ").split())
     return bool(eval(text, {"__builtins__": {}}))  # a leftover name raises, so an unknown term fails the test
 

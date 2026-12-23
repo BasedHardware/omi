@@ -30,60 +30,52 @@ jobs:
     name: Release Eligibility
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # Admits the 10-minute checkout, its 10-minute recovery and the deterministic checks.
+    timeout-minutes: 30
     steps:
       - name: Checkout exact SHA
         id: checkout
-        # History without blobs, as Repo Checks runs the same manifest: every
-        # blob of every branch took 144 s of each run. The hydration inside this
-        # action has no retry, so the next step retries it and fails closed.
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage
+        # (FC-checkout-retry-window-shorter-than-outage).
         continue-on-error: true
         timeout-minutes: 10
-        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          # History without blobs, as Repo Checks runs the same manifest: every
+          # blob of every branch took 144 s of each run. The recovery below
+          # inherits this filter from the remote's configuration.
           filter: blob:none
 
-      - name: Recover checkout after a truncated blob fetch
+      - name: Recover checkout after a truncated fetch
+        # A full-history checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-checkout-retry-window-shorter-than-outage).
         if: steps.checkout.outcome == 'failure'
         shell: bash
         timeout-minutes: 10
-        # The same script as Backend Go Checks.
         env:
           TARGET_SHA: ${{ github.sha }}
-          SPARSE_PATTERNS: ''
         run: |
-          hydrate() {
-            if [ -n "${SPARSE_PATTERNS:-}" ]; then
-              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
-              git sparse-checkout init --no-cone \
-                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
-                || return 1
-            fi
-            git checkout --progress --force "$TARGET_SHA" || return 1
-            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
-            # (errors) both retry rather than reading as complete.
-            git diff --quiet HEAD --
-          }
-          # Ride out a transient github.com outage inside the step ceiling
-          # (FC-checkout-retry-window-shorter-than-outage).
+          # Ride out a transient github.com outage inside the step ceiling.
           retry_deadline=$(( SECONDS + 480 ))
           attempt=0
           retry_delay=10
           while :; do
             attempt=$(( attempt + 1 ))
-            echo "::notice::checkout hydration attempt ${attempt}"
+            echo "::notice::checkout attempt ${attempt}"
             # A failed checkout can leave its index lock behind; no git process
             # holds it once the checkout step has ended.
-            rm -f .git/index.lock
-            # The SHA is its own refspec: a merge-group checkout targets the
-            # synthetic group commit, which no branch or tag carries, while a
-            # failed ref fetch leaves even an ordinary SHA absent. The all-refs
-            # refspec keeps the full history both scopes diff against.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
             if git -c protocol.version=2 fetch --no-tags --prune \
-                 --no-recurse-submodules --filter=blob:none origin \
-                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
-               && hydrate; then
+                 --no-recurse-submodules origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+                 "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
               exit 0
             fi
             remaining=$(( retry_deadline - SECONDS ))
