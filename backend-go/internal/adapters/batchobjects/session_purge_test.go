@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
@@ -53,10 +52,10 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	staging := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, time.Now()); gone || err != nil || deleted.Load() {
+	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, func() bool { return true }); gone || err != nil || deleted.Load() {
 		t.Fatalf("deleted after the time was up: gone=%t %v", gone, err)
 	}
-	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, time.Now().Add(time.Minute)); !gone || err != nil || !deleted.Load() {
+	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, func() bool { return false }); !gone || err != nil || !deleted.Load() {
 		t.Fatalf("object was not deleted: gone=%t %v", gone, err)
 	}
 }

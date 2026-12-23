@@ -102,7 +102,7 @@ func (p sessionPurger) eraser() sessionprivacy.Eraser {
 }
 
 func (p sessionPurger) remove(ctx context.Context, uid, chunk string) error {
-	gone, err := p.objects.RemoveStaged(ctx, uid, chunk, sessionprivacy.WorkUntil(ctx))
+	gone, err := p.objects.RemoveStaged(ctx, uid, chunk, func() bool { return sessionprivacy.SliceSpent(ctx) })
 	if err == nil && !gone {
 		return sessionprivacy.ErrMore
 	}
@@ -115,7 +115,7 @@ func eraseGate(docs *docstore.Store) func(context.Context, string) (bool, func(c
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		token := rand.Text()
-		held, err := docs.AcquireEraseGate(ctx, uid, token)
+		held, err := docs.AcquireEraseGate(ctx, uid, token, time.Now())
 		return held, func(ctx context.Context) error { return docs.ReleaseEraseGate(ctx, uid, token) }, err
 	}
 }

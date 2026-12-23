@@ -75,8 +75,7 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	var uid, conversation string
 	var found bool
 	var wait error
-	work := e.slice(ctx)
-	ctx = work.ctx
+	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var fenced, inferred bool
 		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
@@ -98,7 +97,7 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, work)
 		return err
 	})
-	work.end(err)
+	work.end(ctx, err)
 	if err == nil {
 		err = wait
 	}
@@ -140,8 +139,7 @@ func (s Store) verify(ctx context.Context, tx pgx.Tx, e Eraser, uid, conversatio
 func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) {
 	var uid, key string
 	var found bool
-	work := e.slice(ctx)
-	ctx = work.ctx
+	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT uid,chunk_key FROM session_chunks
 			WHERE staging_purge_at<=statement_timestamp()
@@ -165,7 +163,7 @@ func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) 
 				WHERE uid=$1 AND chunk_key=$2`, uid, key)
 			return err
 		}
-		if err = work.permit(uid); err != nil {
+		if err = work.permit(ctx, uid); err != nil {
 			return err
 		}
 		if err = purgeOriginals(ctx, tx, uid, key, work.remove); err != nil {
@@ -178,7 +176,7 @@ func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) 
 			WHERE uid=$1 AND chunk_key=$2`, uid, key)
 		return err
 	})
-	work.end(err)
+	work.end(ctx, err)
 	if err == nil || !found {
 		return found, err
 	}
@@ -211,7 +209,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if !fenced {
 		return nil, fencePurge(ctx, tx, uid, conversation)
 	}
-	if err = work.permit(uid); err != nil {
+	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
 	}
 	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
@@ -347,7 +345,7 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		return false, err
 	}
 	for i, key := range keys {
-		if i > 0 && !time.Now().Before(WorkUntil(ctx)) {
+		if i > 0 && SliceSpent(ctx) {
 			return false, nil
 		}
 		if err := purgeOriginals(ctx, tx, uid, key, remove); err != nil {

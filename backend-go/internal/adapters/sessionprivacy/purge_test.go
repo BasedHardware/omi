@@ -177,9 +177,10 @@ func TestRefusalStartsThePurgeAgeOfAnOldChunk(t *testing.T) {
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO queue_tenants(uid) VALUES ('owner');
-		INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,staging_purge_if_refused_at)
-		VALUES ('owner','kept',1,2,'complete',now()-interval '9 days','gs://fixture/kept',1,NULL),
-			('owner','deferred',2,3,'failed',now()-interval '9 days','gs://fixture/deferred',1,now()-interval '9 days')`); err != nil {
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('owner','s',1,3);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,staging_purge_if_refused_at)
+		VALUES ('owner','kept','s',1,2,'complete',now()-interval '9 days','gs://fixture/kept',1,NULL),
+			('owner','deferred','s',2,3,'failed',now()-interval '9 days','gs://fixture/deferred',1,now()-interval '9 days')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Apply(ctx, Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true}); err != nil {

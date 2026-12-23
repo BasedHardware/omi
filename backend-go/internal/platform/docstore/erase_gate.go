@@ -28,27 +28,28 @@ var errHoldAuthority = errors.New("docstore: invalid legal hold")
 
 // AcquireEraseGate takes the owner's gate unless a hold is active, in one transaction. Hold
 // placement writes the hold and reads the gate, so exactly one of the two wins. The reads are not
-// fenced: a hold must be visible while the owner's account is being deleted.
-func (s *Store) AcquireEraseGate(ctx context.Context, uid, token string) (held bool, err error) {
+// fenced: a hold must be visible while the owner's account is being deleted. The gate's life counts
+// from now, so a slow acquire only shortens it.
+func (s *Store) AcquireEraseGate(ctx context.Context, uid, token string, now time.Time) (held bool, err error) {
 	gate, err := Doc(eraseGateCollection, uid)
 	if err != nil {
 		return false, err
 	}
+	now = now.UTC()
 	err = s.client.RunTransaction(ctx, func(_ context.Context, raw *firestore.Transaction) error {
 		tx := &Tx{store: s, tx: raw, owner: uid}
 		var hold, current map[string]any
-		if _, err := tx.Get(Ref{"legal_holds/" + uid}, &hold); err != nil {
+		if _, err = tx.Get(Ref{"legal_holds/" + uid}, &hold); err != nil {
 			return err
 		}
-		if _, err := tx.Get(gate, &current); err != nil {
+		if _, err = tx.Get(gate, &current); err != nil {
 			return err
 		}
 		if held, err = activeHold(hold); err != nil || held {
 			return err
 		}
-		now := time.Now().UTC()
-		expires, _ := current["expires_at"].(time.Time)
-		if current["token"] != token && current["state"] == "running" && now.Before(expires) && expires.Sub(now) <= maxEraseGateLife {
+		expires, valid := current["expires_at"].(time.Time)
+		if valid && current["token"] != token && current["state"] == "running" && now.Before(expires) && expires.Sub(now) <= maxEraseGateLife {
 			return ErrEraseGateBusy
 		}
 		return tx.Set(gate, map[string]any{"schema_version": eraseGateSchema, "uid": uid, "kind": eraseGateKind, "token": token,

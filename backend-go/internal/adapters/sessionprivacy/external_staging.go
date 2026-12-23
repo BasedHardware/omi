@@ -26,8 +26,7 @@ func (s Store) purgeExternalStaging(ctx context.Context, e Eraser) (bool, error)
 	var uid, content, chunk string
 	var epoch int64
 	var found bool
-	work := e.slice(ctx)
-	ctx = work.ctx
+	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, externalStagingSQL).Scan(&uid, &content, &epoch, &chunk)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -39,7 +38,7 @@ func (s Store) purgeExternalStaging(ctx context.Context, e Eraser) (bool, error)
 		found = true
 		return purgePart(ctx, tx, work, uid, content, epoch, chunk)
 	})
-	work.end(err)
+	work.end(ctx, err)
 	if err == nil || !found {
 		return found, err
 	}
@@ -56,7 +55,7 @@ func purgePart(ctx context.Context, tx pgx.Tx, work *slice, uid, content string,
 			WHERE uid=$1 AND content_id=$2 AND epoch=$3 AND chunk_key=$4`, uid, content, epoch, chunk)
 		return err
 	}
-	if err = work.permit(uid); err != nil {
+	if err = work.permit(ctx, uid); err != nil {
 		return err
 	}
 	var owned bool

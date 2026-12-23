@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -53,7 +54,7 @@ type Eraser struct {
 	// Verify reads the conversation behind an inferred purge.
 	Verify func(ctx context.Context, uid, conversation string) (Verdict, error)
 	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix. It stops
-	// with ErrMore once WorkUntil(ctx) has passed and objects are left.
+	// with ErrMore once SliceSpent(ctx) and objects are left.
 	Remove func(ctx context.Context, uid, chunk string) error
 	// Failed observes each failed row, after the row has been backed off.
 	Failed func(error)
@@ -79,33 +80,29 @@ const (
 type slice struct {
 	Eraser
 
-	ctx     context.Context
 	cancel  context.CancelFunc
 	release func(context.Context) error
 	unknown bool
 }
 
-func (e Eraser) slice(ctx context.Context) *slice {
-	w := &slice{Eraser: e}
-	w.ctx, w.cancel = context.WithTimeout(ctx, sliceLimit)
-	return w
+func (e Eraser) slice(ctx context.Context) (context.Context, *slice) {
+	ctx, cancel := context.WithTimeout(ctx, sliceLimit)
+	return ctx, &slice{Eraser: e, cancel: cancel}
 }
 
-// WorkUntil is when a slice stops starting new erase work.
-func WorkUntil(ctx context.Context) time.Time {
+// SliceSpent reports that a slice must start no new erase work. Outside a slice it is always true.
+// Context deadlines run on the wall clock, so this reads the same one.
+func SliceSpent(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
-	if !ok {
-		return time.Now().Add(sliceWork)
-	}
-	return deadline.Add(sliceWork - sliceLimit)
+	return !ok || !clock.System{}.Now().Before(deadline.Add(sliceWork-sliceLimit))
 }
 
 // permit runs at the point of erasure. An unreadable hold refuses.
-func (w *slice) permit(uid string) error {
+func (w *slice) permit(ctx context.Context, uid string) error {
 	if w.Begin == nil {
 		return errors.New("missing legal hold authority")
 	}
-	held, release, err := w.Begin(w.ctx, uid)
+	held, release, err := w.Begin(ctx, uid)
 	if err != nil {
 		return err
 	}
@@ -127,12 +124,12 @@ func (w *slice) remove(ctx context.Context, uid, chunk string) error {
 
 // end releases the gate after the commit. A failed delete or commit may still land, so the gate is
 // then left to expire. A failed release only delays a hold until the same expiry.
-func (w *slice) end(err error) {
+func (w *slice) end(ctx context.Context, err error) {
 	w.cancel()
 	if w.release == nil || w.unknown || err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	if releaseErr := w.release(ctx); releaseErr != nil && w.Failed != nil {
 		w.Failed(releaseErr)

@@ -39,8 +39,7 @@ func waitTextSQL() string {
 func (s Store) purgeWithheldText(ctx context.Context, e Eraser) (bool, error) {
 	var uid string
 	var found bool
-	work := e.slice(ctx)
-	ctx = work.ctx
+	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT uid FROM session_owner_privacy
 			WHERE withheld_text IS NOT NULL AND withheld_retry_at<=statement_timestamp()
@@ -60,14 +59,14 @@ func (s Store) purgeWithheldText(ctx context.Context, e Eraser) (bool, error) {
 			_, err = tx.Exec(ctx, `UPDATE session_owner_privacy SET withheld_retry_at=clock_timestamp()+interval '30 seconds' WHERE uid=$1`, uid)
 			return err
 		}
-		if err = work.permit(uid); err != nil {
+		if err = work.permit(ctx, uid); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_owner_privacy SET withheld_text=NULL,withheld_since=NULL,withheld_retry_at=NULL,withheld_wait_reason=NULL
 			WHERE uid=$1`, uid)
 		return err
 	})
-	work.end(err)
+	work.end(ctx, err)
 	if err == nil || !found {
 		return found, err
 	}
