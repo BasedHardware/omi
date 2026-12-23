@@ -22,6 +22,10 @@ class CrashlyticsManager {
 
   static Future<void> init() async {
     if (PhysicalQualification.enabled) return;
+    // Earlier versions stored these. Clear any value the reporter still holds
+    // before a startup failure can be reported with it.
+    _instance.setUserAttribute('user_email', '');
+    _instance.setUserAttribute('user_name', '');
     // Disable Crashlytics collection in debug mode
     if (kDebugMode) {
       await FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(false);
@@ -47,9 +51,6 @@ class CrashlyticsManager {
   void identifyUser(String userId) {
     if (!_deliverable) return;
     FirebaseCrashlytics.instance.setUserIdentifier(userId);
-    // Earlier versions stored these. Clear any value the reporter still holds.
-    setUserAttribute('user_email', '');
-    setUserAttribute('user_name', '');
   }
 
   void logInfo(String message) {

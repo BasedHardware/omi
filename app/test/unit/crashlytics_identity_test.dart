@@ -24,10 +24,15 @@ void main() {
     CrashlyticsManager.instance.identifyUser('fixture-uid');
     await Future<void>.delayed(Duration.zero);
 
-    expect(recorder.calls.first.method, 'Crashlytics#setUserIdentifier');
-    expect(recorder.calls.first.arguments, {'identifier': 'fixture-uid'});
-    // Values an earlier version stored are cleared.
-    expect(recorder.calls.skip(1).map((call) => (call.method, call.arguments['key'], call.arguments['value'])), [
+    expect(recorder.calls.map((call) => call.method), ['Crashlytics#setUserIdentifier']);
+    expect(recorder.calls.single.arguments, {'identifier': 'fixture-uid'});
+  });
+
+  test('startup clears the profile fields an earlier version stored before anything can be reported', () async {
+    final recorder = await installCrashlyticsRecorder();
+    await CrashlyticsManager.init();
+
+    expect(recorder.calls.take(2).map((call) => (call.method, call.arguments['key'], call.arguments['value'])), [
       ('Crashlytics#setCustomKey', 'user_email', ''),
       ('Crashlytics#setCustomKey', 'user_name', ''),
     ]);
