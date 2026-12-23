@@ -261,6 +261,25 @@ def test_a_pause_or_an_older_workerd_between_pages_keeps_the_owner_parked(plane,
     assert all(rows[ledger(n)]['job_id'] == receipt(n)['handle'] for n in range(1, 151))
 
 
+@pytest.mark.parametrize('page', [1, 2])
+def test_a_pause_during_one_retry_leaves_the_owner_parked(plane, monkeypatch, clock, page):  # noqa: F811
+    """The move checks the pause again in its transaction, so a pause during either call stops it."""
+    store, rows = plane
+    workerd = Workerd([receipt(1)])
+
+    def paused_during_the_call(*args):
+        reply = workerd(*args)
+        if len(workerd.requests) == page:
+            serving(monkeypatch, clock, percent=100.0, intake={**OPEN, 'open': False})
+        return reply
+
+    monkeypatch.setattr(go_session, '_call', paused_during_the_call)
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable):
+        retry(store)
+    assert fence.read_pin(rows[OWNER]) == PARKED
+    assert rows[ledger(1)]['job_id'] == receipt(1)['handle']
+
+
 @pytest.mark.parametrize('settled', [EnginePin('to_go', EPOCH + 1), EnginePin('python', EPOCH + 1)])
 @pytest.mark.parametrize('page', [[], [receipt(1)]], ids=['empty', 'page'])
 def test_a_slower_retry_accepts_the_winners_move(plane, monkeypatch, settled, page):
@@ -276,6 +295,23 @@ def test_a_slower_retry_accepts_the_winners_move(plane, monkeypatch, settled, pa
     assert retry(store) == settled
     assert fence.read_pin(rows[OWNER]) == settled and ledger(1) not in rows
     assert go_session_intake.batch_rollout.custody_conflict._value.get() == conflicts
+
+
+def test_a_retry_that_go_no_longer_takes_accepts_an_earlier_move(plane, monkeypatch):
+    store, rows = plane
+    rows[OWNER].update(batch_engine='to_go', batch_engine_epoch=EPOCH + 1)
+    rows[USER]['byok'] = {'active': True}
+    monkeypatch.setattr(go_session, '_call', MagicMock(side_effect=AssertionError('nothing to ask')))
+    assert retry(store) == EnginePin('to_go', EPOCH + 1)
+
+
+def test_a_file_retried_and_then_deleted_is_reported_as_cancelled(plane, monkeypatch):
+    store, rows = plane
+    handle = receipt(1)['handle']
+    rows[ledger(1)] = {'engine': 'go', 'engine_epoch': EPOCH - 2, 'status': 'go_session_receipt', 'job_id': handle}
+    monkeypatch.setattr(go_session, '_call', Workerd([receipt(1, cancelled=True)]))
+    assert retry(store) == EnginePin('to_go', EPOCH + 1)
+    assert (rows[ledger(1)]['status'], rows[ledger(1)]['job_id']) == ('owner_cancelled', handle)
 
 
 def test_a_different_epoch_is_still_a_conflict(plane, monkeypatch):

@@ -294,12 +294,12 @@ def settle_parked_go_owner(store, uid: str, epoch: int) -> EnginePin:
     """
     from utils.batch_pipeline.go_session import sealed_receipts
 
-    if _early_destination(store, None, uid) is None:
-        return finish_external_go_handback(store, uid, epoch)
     owner = owner_reference(store, uid).get(timeout=2, retry=None).to_dict() or {}
     pin = read_pin(owner)
     if pin in _settled_pins(epoch):
         return pin
+    if _early_destination(store, None, uid) is None:
+        return finish_external_go_handback(store, uid, epoch)
     if pin != EnginePin('to_python', epoch) or owner.get(EXTERNAL_PIN) is not True:
         raise GoCustodyConflict('Go Batch handback epoch changed')
     after = owner.get('go_batch_handback_cursor', '')
@@ -375,12 +375,11 @@ def _project_external_receipts(store, uid, expected, after, receipts, *, operato
             row = current.to_dict() or {}
             if not current.exists:
                 writes.append((tx.create, target, handle, cancelled))
-            elif (row.get('engine'), row.get('job_id')) == ('go', handle):
-                continue
             elif is_earlier_sync_receipt(row, expected.epoch):
-                # Go took this failed file again, and it decoded differently. The later receipt answers for it.
+                # Go took this failed file again. The later receipt answers for it: its handle can differ if the
+                # file decoded differently, and its recording can have been deleted since.
                 writes.append((tx.set, target, handle, cancelled))
-            else:
+            elif (row.get('engine'), row.get('job_id')) != ('go', handle):
                 raise GoCustodyConflict('upload already has conflicting durable custody')
         for write, target, handle, cancelled in writes:
             write(
