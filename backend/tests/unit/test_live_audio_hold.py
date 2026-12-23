@@ -550,6 +550,27 @@ async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(w
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('failures, survives', [(1, True), (2, False)])
+async def test_the_first_audio_note_of_a_batch_session_gets_one_retry(world, quick, monkeypatch, failures, survives):
+    results = [ServiceUnavailable('down')] * failures + [True]
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', MagicMock(side_effect=results))
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', lambda *args, **kwargs: True)
+    quick(RETRY_MAX_SECONDS=0)
+    h = host()
+    h.server_batch_only = True
+    archive = LiveAudioArchive(h)
+    await speak(archive, 0, 1)
+    if survives:
+        await speak(archive, 1, 1)
+        assert archive._server_audio_marked == {'recording'}
+    else:
+        with pytest.raises(ServiceUnavailable):
+            await speak(archive, 1, 1)
+    await archive.leave()
+    assert stored(world) == [0, 1]
+
+
+@pytest.mark.asyncio
 async def test_one_fault_that_passes_keeps_the_socket(world, quick):
     archive, attempts = LiveAudioArchive(host()), []
 

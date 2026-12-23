@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
 import routers.listen.runtime as runtime_module
 from tests.unit.test_live_audio_hold import delete_conversation, gate_down, gate_up, speak, stored, world  # noqa: F401
@@ -34,7 +35,7 @@ async def refused(world, monkeypatch):  # noqa: F811
     monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
     monkeypatch.setattr(st, 'stt_service_models', ['parakeet-window', 'soniox'])
     monkeypatch.setattr(window, 'get_stt_client', lambda: Client())
-    ws, raws, seen = ClientSocket(), [], SimpleNamespace(stored=None, seconds=None)
+    ws, raws, seen = ClientSocket(), [], SimpleNamespace(finalizing=None, stored=None, seconds=None)
     ws.query_params = {}
     rt = make_runtime(ws, monkeypatch)
     stub_transcript_persistence(rt, [], monkeypatch)
@@ -48,13 +49,22 @@ async def refused(world, monkeypatch):  # noqa: F811
         seen.stored = stored(world, UID)
         return True
 
-    async def end():
+    async def end(code=1000):
         started = time.monotonic()
-        ws.disconnect()
+        if code is not None:
+            ws.disconnect(code)
         await asyncio.wait_for(run, 20)
         seen.seconds = time.monotonic() - started
         return seen
 
+    call = rt.persistence.call
+
+    async def persist(fn, *args, **kwargs):
+        if kwargs.get('read_site') is runtime_module.FirestoreReadSite.LISTEN_RUNTIME_TEARDOWN:
+            seen.finalizing = stored(world, UID)  # Teardown starts to finalize the conversation here.
+        return await call(fn, *args, **kwargs)
+
+    rt.persistence.call = persist
     rt.conversations.process_conversation = complete
     # A long pause, so only the session end itself can bring the retry forward.
     monkeypatch.setattr(hold, 'RETRY_FIRST_SECONDS', 5.0)
@@ -64,7 +74,7 @@ async def refused(world, monkeypatch):  # noqa: F811
     gate_up(world, UID)
     await archive.flush(next(iter(archive.packs)))
     await until(lambda: archive.failed and not archive.inflight)
-    yield SimpleNamespace(archive=archive, end=end, world=world)
+    yield SimpleNamespace(archive=archive, end=end, world=world, ws=ws, rt=rt)
     run.cancel()
     await asyncio.gather(run, return_exceptions=True)
     await stop(raws)
@@ -77,6 +87,22 @@ async def test_a_slow_retry_is_stored_before_the_conversation_completes(refused)
     assert (await refused.end()).stored == SPOKEN
     delete_conversation(refused.world, UID, 'conv-1')  # A merge right after completion has everything to copy.
     assert not refused.archive.uncommitted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('close', ['server error', 1006])
+async def test_an_error_close_also_stores_the_audio_before_the_conversation_is_finalized(refused, close):
+    """The runtime cancels the receiver at once after these, in the middle of the retry."""
+    refused.world.bucket.before_upload = lambda name: time.sleep(1.5)
+    gate_down(refused.world, UID)
+    if close == 'server error':
+        refused.archive._moving = ServiceUnavailable('second fault')
+        refused.ws.feed_audio(b'\1\0' * 1600)
+        seen = await refused.end(None)
+    else:
+        seen = await refused.end(close)
+    assert seen.finalizing[:3] == SPOKEN  # The server error also needs one more frame, which is stored too.
+    assert refused.rt.state.close_code == (1011 if close == 'server error' else 1006)
 
 
 @pytest.mark.asyncio

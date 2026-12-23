@@ -1457,6 +1457,12 @@ class ListenSessionRuntime:
             await self.conversations.drain_rotations()  # per-row errors are contained; leftovers keep their quiet check
         conversation_id = self.state.current_conversation_id
         if conversation_id and not owner_persistence_blocked:
+            archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+            if getattr(archive, 'hold', False) is True:
+                # An error close cancels the receiver before its audio is stored.
+                closing = self.receiver.shutdown_deadline
+                bound = None if closing is None else closing + receiver_module.SHUTDOWN_CLEANUP_SECONDS
+                await archive.leave(within=None if bound is None else bound - replay_delivery.clock())
             try:
                 if self.is_multi_channel:
                     await self.persistence.call(redis_db.remove_in_progress_conversation_id, self.request.uid)

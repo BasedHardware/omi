@@ -75,6 +75,9 @@ class LiveAudioArchive:
         self._charged: dict[int, int] = {}  # Active and queued packs, by pack.
         self._encoded: dict[int, tuple[bytes, dict]] = {}
         self._note_received_after = 0.0
+        self._note_faulted = False
+        self._leave_by: float | None = None
+        self._left = False
         self.lock = asyncio.Lock()
         self.uncommitted: dict[int, tuple[CapturePack, int]] = {}
         self.running: set[int] = set()
@@ -231,13 +234,16 @@ class LiveAudioArchive:
                     **self._producer_kwargs(conversation_id),
                 )
             except Exception as error:
-                if not self.hold or hold.refusal_kind(error) != 'gate':
+                kind = hold.refusal_kind(error)
+                if not self.hold or kind == 'other' or (kind == 'storage' and self._note_faulted):
                     raise
+                self._note_faulted = self._note_faulted or kind == 'storage'
                 self._note_received_after = time.monotonic() + hold.RETRY_MAX_SECONDS
             else:
                 if not owned:
                     raise RuntimeError('server batch capture owner unavailable before first audio')
                 self._server_audio_marked.add(conversation_id)
+                self._note_faulted = False
         # Queue bounded commits ahead of pusher's batched upload without
         # stalling capture/STT clocks.
         tracker = getattr(getattr(self.host, 'state', None), 'realtime_demand', None) if self.shared_receipts else None
@@ -388,7 +394,8 @@ class LiveAudioArchive:
             else:
                 kind = hold.refusal_kind(error)
                 hold.HOLD_EVENTS.labels(f'refused_{kind}').inc()
-                self._refused |= {key} | (self.uncommitted.keys() - self.running if kind == 'gate' else set())
+                if self._ends_at is not None:
+                    self._refused |= {key} | (self.uncommitted.keys() - self.running if kind == 'gate' else set())
                 if not self.failed:
                     logger.warning(
                         'event=live_audio_hold outcome=waiting reason=%s type=%s', kind, type(error).__name__
@@ -557,14 +564,16 @@ class LiveAudioArchive:
                 self._launch(pack, channel)
         self._ensure_settler()
 
-    async def leave(self) -> None:
+    async def leave(self, within: float | None = None) -> None:
         """The receiver is gone. Hand over, then give waiting audio one more try before returning.
 
         The conversation can complete once this returns, and a merge can then delete it, so a write
         that would succeed has to land first. The wait ends once each pack is stored or refused again;
         the retry loop goes on.
         A write that hangs is bounded by the session's shutdown limit, which ends this wait but not
-        the write. Callers that need proof of storage use `close`.
+        the write. The runtime calls this again before it completes the conversation, because an error
+        close cancels the receiver: that call resumes the same wait, for what is left of the session's limit. Callers that need proof of storage
+        use `close`.
         """
         if not self.hold:
             try:
@@ -573,15 +582,21 @@ class LiveAudioArchive:
                 if self.durable:
                     self._report_refused()
             return
-        self._refused.clear()
+        if self._left:
+            return
         self.hand_over()
+        if self._leave_by is None:
+            self._leave_by = time.monotonic() + LEAVE_SECONDS
+        if within is not None:
+            self._leave_by = min(self._leave_by, time.monotonic() + within)
         if self.failed or any(key not in self.running for key in self.uncommitted):
             self._retry_now.set()
-            ends = time.monotonic() + LEAVE_SECONDS
-            while self.uncommitted.keys() - self._refused and time.monotonic() < ends:
+            while self.uncommitted.keys() - self._refused and time.monotonic() < self._leave_by:
                 await asyncio.sleep(0.05)
         elif self.inflight:
-            await asyncio.wait(tuple(self.inflight), timeout=hold.SETTLE_WAIT_SECONDS)
+            left = max(0.0, self._leave_by - time.monotonic())
+            await asyncio.wait(tuple(self.inflight), timeout=min(hold.SETTLE_WAIT_SECONDS, left))
+        self._left = True
 
     def _report_refused(self) -> None:
         packs = [*self.packs.values(), *(pack for pack, _ in self.uncommitted.values())]
