@@ -73,6 +73,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.process_conversation import process_conversation
 from config.occasion_relevance import enabled as occasion_relevance_enabled
 from utils.sync import processing_hold, bridge_pending, bridge, capture_deadline
+from utils.enrichment import recording_source
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.sync_hold_completion import complete_explicit
 from utils.conversations.smart_merge_policy import refresh_owed
@@ -763,6 +764,8 @@ def _reprocess_conversation_after_update(
             raise processing_hold.finalization_owner_deferral()
         return sync_result('deferred', deserialize_conversation(canonical) if canonical else None)
 
+    if recording_source.settled_by_short_path(conversation_data, context):
+        return sync_result('no_op')
     if context is not None and context.get('hold_budget_denied_at_max'):
         if not conversations_db.complete_sync_processing_hold(
             uid, conversation_id, conversation_data.get('sync_content_revision'), None
