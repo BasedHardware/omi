@@ -10,7 +10,8 @@ const _mib = 1024 * 1024;
 
 void main() {
   test('the floors are the ones the ledger acts on', () {
-    expect(FreeDiskSpace.floors, [LocalAudioRetention.lowDiskFloorBytes, minFreeDiskReserveBytes]);
+    expect(FreeDiskSpace.floors,
+        [LocalAudioRetention.lowDiskFloorBytes, lowPhoneStorageWarningBytes, minFreeDiskReserveBytes]);
   });
 
   test('ten locked hours of ten-second probes ask a roomy volume once per five minutes', () async {

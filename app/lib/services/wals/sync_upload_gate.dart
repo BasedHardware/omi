@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/mutex.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:uuid/uuid.dart';
@@ -122,6 +123,22 @@ class SyncUploadGate {
     if (owner.isEmpty || owner != SharedPreferencesUtil().uid) return;
     if (instance._recordingWaits.confirmAccountSync(owner, enabled)) {
       unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.phoneBacklogReady));
+    }
+  }
+
+  /// What each file of an accepted upload sent, by name; null unless every one has proof. The upload already
+  /// succeeded, so a worker failure costs the proof (the phone keeps its copy), never the receipt.
+  static Future<Map<String, String>?> _sentDigests(List<File> files) async {
+    try {
+      final digests = await sentWalDigests(files);
+      final sent = {
+        for (final (i, file) in files.indexed)
+          if (digests[i] != null) file.uri.pathSegments.last: digests[i].toString(),
+      };
+      return sent.length == files.length ? sent : null;
+    } catch (error) {
+      Logger.debug('Upload digest unavailable: $error');
+      return null;
     }
   }
 
@@ -436,16 +453,8 @@ class SyncUploadGate {
         );
         // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
         if (result.jobId?.startsWith('bp_wh_') == true) {
-          final sent = <String, String>{};
-          for (final file in outgoing) {
-            final digest = file is SentWalFile
-                ? file.digest
-                : file is CheckedWalFile
-                    ? await sha256.bind(file.openRead()).first
-                    : null;
-            if (digest != null) sent[file.uri.pathSegments.last] = digest.toString();
-          }
-          if (sent.length == outgoing.length) {
+          final sent = await _sentDigests(outgoing);
+          if (sent != null) {
             return UploadFilesResult.queued(result.jobId!, pollAfterMs: result.pollAfterMs, sentDigests: sent);
           }
         }

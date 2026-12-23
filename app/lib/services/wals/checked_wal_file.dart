@@ -63,24 +63,20 @@ final class CheckedWalFile implements File {
   Never noSuchMethod(Invocation invocation) => throw UnsupportedError('Only verified WAL reads are supported');
 }
 
-/// Proof of the bytes one upload actually sent, for a refusal that may later let the same file go out again.
-/// Almost no upload needs it, so the bytes are hashed only when one asks, and never on the UI isolate. An
-/// interrupted or partial read cannot grant a later retry. Each new request invalidates the previous proof.
+/// Proof of the bytes one upload actually sent: for a receipt that may later let the phone drop its copy, or
+/// a refusal that may let the same file go out again. Hashed only when one asks, and not on the UI isolate. An
+/// interrupted or partial read proves nothing. Each new request invalidates the previous proof.
 final class SentWalFile implements File {
   SentWalFile(this._file);
   final File _file;
   // The whole body as sent, never read again from the path. Null for no proof.
   List<List<int>>? _sent;
+  // A body past [CheckedWalFile.maxBatchBytes] is hashed as it is sent instead of kept in memory.
+  Digest? _streamed;
   int _generation = 0;
 
-  /// SHA-256 of the last fully sent body. Null past [CheckedWalFile.maxBatchBytes]: a retry sends a
-  /// [CheckedWalFile], which refuses that size anyway.
-  Future<Digest?> get digest async {
-    final sent = _sent;
-    if (sent == null) return null;
-    final result = await _hashOffUiIsolate(sent);
-    return identical(sent, _sent) ? result : null;
-  }
+  /// SHA-256 of the last fully sent body, or null.
+  Future<Digest?> get digest async => (await sentWalDigests([this])).single;
 
   @override
   String get path => _file.path;
@@ -92,19 +88,27 @@ final class SentWalFile implements File {
   @override
   Stream<List<int>> openRead([int? start, int? end]) {
     _sent = null;
+    _streamed = null;
     return _read(++_generation, (start ?? 0) == 0 && end == null, start, end);
   }
 
   Stream<List<int>> _read(int generation, bool whole, int? start, int? end) async* {
-    var kept = whole ? <List<int>>[] : null;
+    final large = whole && await _file.length() > CheckedWalFile.maxBatchBytes;
+    final digest = _CompletedDigest();
+    final hash = large ? sha256.startChunkedConversion(digest) : null;
+    var kept = whole && !large ? <List<int>>[] : null;
     var length = 0;
     await for (final bytes in _file.openRead(start, end)) {
       length += bytes.length;
       if (length > CheckedWalFile.maxBatchBytes) kept = null;
       kept?.add(bytes);
+      hash?.add(bytes);
       yield bytes;
     }
-    if (generation == _generation) _sent = kept;
+    hash?.close();
+    if (generation != _generation) return;
+    _sent = kept;
+    _streamed = digest.result;
   }
 
   @override
@@ -122,28 +126,47 @@ final class SentWalFile implements File {
 }
 
 /// SHA-256 of what [file] holds, or of what a [SentWalFile] sent. Null when a sent body has no proof.
-Future<Digest?> walFileDigest(File file) => switch (file) {
-      SentWalFile() => file.digest,
-      CheckedWalFile() => _hashOffUiIsolate([file._bytes]),
-      _ => _hashPath(file.path),
+Future<Digest?> walFileDigest(File file) async => switch (file) {
+      SentWalFile() || CheckedWalFile() => (await sentWalDigests([file])).single,
+      _ => await compute(_digestOfPath, file.path, debugLabel: 'wal_file_digest'),
     };
-
-Future<Digest> _hashPath(String path) => compute(_digestOfPath, path, debugLabel: 'wal_file_digest');
 
 Future<Digest> _digestOfPath(String path) => sha256.bind(File(path).openRead()).first;
 
-Future<Digest> _hashOffUiIsolate(List<List<int>> chunks) {
-  final body = _Body(chunks);
-  final size = chunks.fold(0, (sum, chunk) => sum + chunk.length);
-  return offUiIsolate(body.digest, size: size, threshold: 4096, debugName: 'wal_body_digest');
+/// SHA-256 of each body one upload sent, in order, all in one worker run. Null for a body with no proof.
+Future<List<Digest?>> sentWalDigests(List<File> files) async {
+  final sent = [
+    for (final file in files)
+      switch (file) {
+        SentWalFile() => file._sent,
+        CheckedWalFile() => [file._bytes],
+        _ => null,
+      }
+  ];
+  final bodies = _Bodies([for (final body in sent) body ?? const []]);
+  final digests =
+      await offUiIsolate(bodies.digests, size: bodies.length, threshold: 4096, debugName: 'wal_body_digest');
+  return [
+    for (final (i, file) in files.indexed)
+      if (sent[i] != null && (file is! SentWalFile || identical(sent[i], file._sent)))
+        digests[i]
+      else
+        file is SentWalFile ? file._streamed : null
+  ];
 }
 
 // The worker receives the bytes alone.
-final class _Body {
-  const _Body(this.chunks);
-  final List<List<int>> chunks;
+final class _Bodies {
+  const _Bodies(this.bodies);
+  final List<List<List<int>>> bodies;
 
-  Digest digest() {
+  int get length => bodies.fold(0, (sum, body) => body.fold(sum, (sum, chunk) => sum + chunk.length));
+
+  List<Digest> digests() => [
+        for (final chunks in bodies) _digestOf(chunks),
+      ];
+
+  static Digest _digestOf(List<List<int>> chunks) {
     final sink = _CompletedDigest();
     final hash = sha256.startChunkedConversion(sink);
     chunks.forEach(hash.add);

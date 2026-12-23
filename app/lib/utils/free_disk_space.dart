@@ -37,9 +37,9 @@ class FreeDiskSpace {
 
   static const maxAge = Duration(minutes: 5);
 
-  /// Where a decision changes: low-storage cleanup (LocalAudioRetention.lowDiskFloorBytes), then the reserve
-  /// that refuses audio (minFreeDiskReserveBytes).
-  static const floors = [2 * 1024 * 1024 * 1024, 512 * 1024 * 1024];
+  /// Where a decision changes: low-storage cleanup (LocalAudioRetention.lowDiskFloorBytes), the low-storage
+  /// warning (lowPhoneStorageWarningBytes), then the reserve that refuses audio (minFreeDiskReserveBytes).
+  static const floors = [2 * 1024 * 1024 * 1024, 1024 * 1024 * 1024, 512 * 1024 * 1024];
 
   /// Faster than anything here writes: capture is about 32 KB/s, and a download is bounded by the radio.
   static const _fillBytesPerSecond = 32 * 1024 * 1024;

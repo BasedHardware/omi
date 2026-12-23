@@ -63,7 +63,7 @@ void main() {
     final sent = SentWalFile(file);
     final before = offUiIsolateWorkerCompletions;
     await sent.openRead().drain<void>();
-    expect(offUiIsolateWorkerCompletions, before, reason: 'an accepted upload never needs a hash');
+    expect(offUiIsolateWorkerCompletions, before, reason: 'most uploads never need a hash');
     expect(await sent.digest, sha256.convert(bytes));
     expect(offUiIsolateWorkerCompletions, before + 1);
     final late = sent.digest;
@@ -71,14 +71,71 @@ void main() {
     expect(await late, isNull);
   });
 
-  test('a body too large to retry leaves no proof', () async {
+  test('a body too large to keep in memory is hashed as it is sent', () async {
     final handle = await file.open(mode: FileMode.write);
     await handle.truncate(CheckedWalFile.maxBatchBytes + 1);
     await handle.close();
     final sent = SentWalFile(file);
+    final before = offUiIsolateWorkerCompletions;
     await sent.openRead().drain<void>();
+    expect(await sent.digest, await sha256.bind(file.openRead()).first);
+    expect(offUiIsolateWorkerCompletions, before);
+    await sent.openRead().first;
     expect(await sent.digest, isNull);
   });
+
+  test('one worker run hashes every body of an upload, and a body with no proof stays null', () async {
+    final files = <File>[];
+    for (var i = 0; i < 3; i++) {
+      files.add(await File('${file.path}.$i').writeAsBytes(List.filled(8192, i)));
+    }
+    final sent = [for (final f in files) SentWalFile(f)];
+    await sent[0].openRead().drain<void>();
+    await sent[2].openRead().drain<void>();
+    final before = offUiIsolateWorkerCompletions;
+    expect(
+        await sentWalDigests(sent), [sha256.convert(List.filled(8192, 0)), null, sha256.convert(List.filled(8192, 2))]);
+    expect(offUiIsolateWorkerCompletions, before + 1);
+  });
+
+  for (final retry in [false, true]) {
+    test('a whole-file receipt carries the digest of the bytes that were sent${retry ? ' on a retry' : ''}', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'first'});
+      await SharedPreferencesUtil.init();
+      SyncRateLimiter.instance.clear();
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      var attempts = 0;
+      final gate = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        recordingWaits: waits,
+        privacyCheck: (_, __, current) async => current(),
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          await files.single.openRead().drain<void>();
+          if (retry && ++attempts == 1) {
+            throw const SyncUploadHttpException(409, 'off',
+                reasonCode: 'retain_local_audio', accountSyncDisabled: true);
+          }
+          if (!retry) await file.writeAsString('replaced');
+          return UploadFilesResult.queued('bp_wh_1');
+        },
+      );
+      Future<UploadFilesResult> send() => gate.upload([file], conversationId: 'target', recordingSessionId: 'session');
+      if (retry) {
+        await expectLater(send(), throwsA(isA<SyncUploadHttpException>()));
+        waits.confirmAccountSync('first', true);
+      }
+      expect((await send()).sentDigests, {'audio_test.bin': sha256.convert(utf8.encode('original')).toString()});
+    });
+  }
 
   test('missing, empty and oversized batches do not yield a partial snapshot', () async {
     final other = File('${file.path}.other');
