@@ -19,6 +19,9 @@ def git(*args: str, index: str | None = None, data: bytes | None = None) -> byte
     return subprocess.check_output(["git", "--no-replace-objects", *args], env=env, input=data, stderr=subprocess.PIPE)
 
 
+CUSTODY_DOC = "app/lib/services/wals/CUSTODY.md"
+
+
 # Codemagic runs the candidate's own workflow and patch tooling, so a candidate
 # on an older store base carries current main's copy of exactly these files.
 # None of them reaches the compiled app; shorebird_patch_args.sh exempts the
@@ -62,6 +65,8 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 before, after = header.lstrip(b":").split()[:2]
                 if {before, after} - {b"100644", b"000000"}:
                     raise ValueError(f"Unexpected file mode for {path!r}")
+                if path == CUSTODY_DOC.encode():
+                    continue
                 if path.startswith(b"app/lib/") and path.endswith(b".dart"):
                     has_code = True
                 elif path.startswith((b"app/test/", b"app/integration_test/")) and path.endswith(b".dart"):
@@ -90,6 +95,7 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 "app/test",
                 "app/integration_test",
                 "app/changelog/unreleased",
+                f":(exclude,literal){CUSTODY_DOC}",
             )
             git("apply", "--cached", "--whitespace=nowarn", index=index, data=diff)
         tooling = git("ls-tree", "-z", "refs/remotes/origin/main", "--", *RELEASE_TOOLING)
