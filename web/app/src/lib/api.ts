@@ -2810,12 +2810,14 @@ export function getAudioStreamUrl(
 export async function getConversationAudioUrls(
   conversationId: string,
   signal?: AbortSignal,
+  onOriginals?: (ids: string[]) => void,
 ): Promise<PlaybackFile[]> {
   try {
     const response = await fetchWithAuth<AudioUrlsResponse>(
       `/v1/sync/audio/${conversationId}/urls`,
       { signal },
     );
+    if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
     return playbackFiles(response);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
@@ -2899,11 +2901,12 @@ export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
 export async function fetchAudioBlob(
   conversationId: string,
   audioFileId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const headers = await getAudioAuthHeaders();
   const url = getAudioStreamUrl(conversationId, audioFileId);
 
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, signal, cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Failed to fetch audio: ${response.status} ${response.statusText}`);
   }
