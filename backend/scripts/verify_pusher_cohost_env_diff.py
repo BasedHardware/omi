@@ -48,6 +48,8 @@ REQUIRED_IDENTICAL_LITERALS = (
     # switch; a listen-only value would leave pusher-hosted direct-provider
     # spend invisible to llm_gateway_attempts (free-tier program, Move 1).
     "LLM_GATEWAY_ACCOUNTING_ENABLED",
+    # Listen confirms originals and Pusher waits for them; one side alone only adds delay.
+    "AUDIO_CUSTODY_SINGLE_PCM_PERCENT",
 )
 
 # Explained listen-only residuals. New listen-only keys fail until added here

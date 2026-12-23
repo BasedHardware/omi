@@ -42,6 +42,7 @@
         "scripts/rag/basic.py",
         "scripts/rag/current.py",
         "scripts/rag/memories.py",
+        "scripts/raw_audio_replay.py",
         "scripts/render_backend_runtime_env.py",
         "scripts/scan_async_blockers.py",
         "scripts/scan_import_time_side_effects.py",

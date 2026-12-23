@@ -131,3 +131,28 @@ derived bucket. Setting the switch to `false` on every service restores the dual
 route for both sides. Readback: `omi_gcs_read_http_total{bucket_role="derived"}`
 LIST and metadata attempts drop to near zero on pusher, backend-integration, backend-listen
 and backend-sync.
+
+## SCA-10534 regional listing join
+
+`RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED` (default on) applies when a conversation has more than 12
+committed regional receipts. The inventory then lists the conversation's `raw-live/` and
+`audio-outbox/` prefixes in the regional bucket once each, the second only when a manifest is
+needed, instead of reading metadata per object. Receipts remain the only authority that a pack is
+published. A listed object is used only when its path, generation and sha256 equal the receipt's.
+Any other receipt is read individually and keeps that read's result or error. A failed, slow or
+oversized listing is discarded whole. Manifest bodies are still downloaded and verified against
+both listed versions. A manifest that changed after the listing is read again.
+
+Set the switch to `false` on every reader, including the Go audio merge worker, to restore one
+metadata read per object. Python readback:
+
+    sum by (change, method) (increase(omi_gcs_read_calls_avoided_total{change=~"regional_(media|manifest)_list"}[1h]))
+    sum by (change) (increase(omi_gcs_read_replacement_calls_total{change=~"regional_(media|manifest)_list"}[1h]))
+    sum by (change, event) (increase(omi_gcs_wave1_events_total{change=~"regional_(media|manifest)_list"}[1h]))
+    sum by (from_mode, reason) (increase(omi_fallback_total{component="audio_custody",from_mode=~"regional_(media|manifest)_list"}[1h]))
+
+The first counts skipped reads and the second the listings that replaced them. `unmatched` and
+`stale` events and the fallback counter show reads that returned to the per-object path. A reader
+without list permission on the regional bucket reports one fallback per listing and keeps
+working. Go reports the same outcomes in `omi_audio_merge_regional_lookup_total{object,result}`.
+See the [change note](../listen_pusher_pipeline/changes/2026-12-23-regional-list-join.md).

@@ -27,6 +27,14 @@ EXCLUSIONS = Counter('omi_audio_raw_pack_exclusions_total', 'Raw inventory exclu
 for _reason in RawPackExclusionReason:
     EXCLUSIONS.labels(reason=reason_label(ReasonFamily.AUDIO_RAW, _reason, RawPackExclusionReason))
 
+FRAGMENT_CUTS = Counter(
+    'omi_audio_raw_fragment_cuts_total',
+    'Partly covered continuous packs entering a batch unit, by whether their covered samples were cut',
+    ['outcome'],
+)
+for _outcome in ('cut', 'whole_pack'):
+    FRAGMENT_CUTS.labels(outcome=_outcome)
+
 
 def exclude(reason: str) -> None:
     try:

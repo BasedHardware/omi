@@ -394,6 +394,8 @@ _EXACT_FETCH_DECODE_REASONS: dict[str, FetchDecodeFailureReason] = {
     'frame manifest requires generation': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,
     'frame manifest exceeds read bound': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,
     'frame manifest checksum mismatch': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,
+    'frame manifest encoding is corrupt': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,
+    'unknown frame manifest encoding': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,
     'unknown capture frame schema': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,
     'capture frame media mismatch': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,
     'regional raw-live manifest requires a committed route': FetchDecodeFailureReason.CAPTURE_DECODE_INVALID,

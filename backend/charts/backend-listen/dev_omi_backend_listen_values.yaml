@@ -116,6 +116,9 @@ env:
     value: "100"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S
     value: ""
+  # SCA-10532: keep equal on backend-listen and pusher.
+  - name: AUDIO_CUSTODY_SINGLE_PCM_PERCENT
+    value: "0"
   - name: PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED
     value: "true"
   - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
