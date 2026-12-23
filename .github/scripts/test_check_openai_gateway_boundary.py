@@ -131,6 +131,27 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
         self.assertFalse(bindings('llm_gateway: {env: {OPENAI_API_KEY: secret}}'))
         self.assertFalse(go_signals('// get("https://api.deepgram.com/")'))
 
+    def test_paid_modulate_endpoint_is_grandfathered_only_in_its_original_scope(self):
+        for path, old, extra in (
+            (
+                'backend/modulate.py',
+                'url = "https://modulate-developer-apis.com/api/velma-2-stt-batch"',
+                'def fresh(): return "wss://modulate-developer-apis.com/api/velma-2-stt-streaming"',
+            ),
+            (
+                'backend-go/modulate.go',
+                'const origin = "https://modulate-developer-apis.com"',
+                'func fresh() { dial("wss://modulate-developer-apis.com/api/velma-2-stt-streaming") }',
+            ),
+        ):
+            with self.subTest(path=path), patch.object(
+                boundary, 'changed', return_value=[(path, old, old + '\n' + extra)]
+            ):
+                errors = list(boundary.new_access('base'))
+                self.assertEqual(len(errors), 1)
+                self.assertIn('fresh', errors[0])
+                self.assertIn('modulate-developer-apis.com', errors[0])
+
     def test_go_gateway_exemption_is_directory_scoped(self):
         files = {
             'backend-go/cmd/gatewayd/main.go': 'os.Getenv("OPENAI_API_KEY")',

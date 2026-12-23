@@ -23,12 +23,14 @@ CHART = re.compile(
 )
 NONPROD = re.compile(r'(?:^|[/_.-])(?:dev|development|staging|test|rollback)(?:$|[/_.-])')
 ACTION = '.github/actions/deploy-backend-stack/action.yml'
+GCP_WORKFLOWS = ('.github/workflows/gcp_*.yml', '.github/workflows/gcp_*.yaml')
 UNITS = {
     '': 1,
     'm': Decimal('0.001'),
     **{u + 'i': 1024**i for i, u in enumerate('KMGT', 1)},
     **{u: 1000**i for i, u in enumerate('KMGT', 1)},
 }
+REPLICA_FIELDS = {'replicaCount', 'replicas', 'maxTotalReplicas', 'minReplicas', 'maxReplicas'}
 COUNTS = {
     'min_instances',
     'max_instances',
@@ -97,7 +99,32 @@ def mapping(value):
     return value if isinstance(value, dict) else {}
 
 
-def resources(source, *, retention=False, kubernetes=False):
+def cloud_run_flags(doc):
+    """Read deploy action flags and literal gcloud run service/job commands in workflows."""
+    jobs = mapping(doc.get('jobs'))
+    for job, config in [('', doc.get('runs')), *jobs.items()]:
+        for index, step in enumerate(mapping(config).get('steps') or []):
+            if not isinstance(step, dict):
+                continue
+            key = (str(job), str(step.get('id') or step.get('name') or index))
+            flags = mapping(step.get('with')).get('flags')
+            if isinstance(flags, str):
+                yield key, flags
+            script = step.get('run')
+            if not isinstance(script, str):
+                continue
+            # Join shell continuations before splitting commands. A different
+            # tool's --cpu or --memory on the next line is outside this gate.
+            script = re.sub(r'\\\r?\n', ' ', script)
+            for command in re.finditer(
+                r'(?m)^\s*gcloud\s+(?:(?:alpha|beta)\s+)?run\s+(?:(?:jobs|services)\s+)?'
+                r'(?:deploy|update|create)\s+("[^"\n]+"|[^\s;]+)([^\n;]*)',
+                script,
+            ):
+                yield (*key, command[1]), command[2]
+
+
+def resources(source, *, retention=False, kubernetes=False, overlay=False):
     """Key quantities by workload and rule identity, independent of YAML/list order."""
     result = {}
 
@@ -139,6 +166,9 @@ def resources(source, *, retention=False, kubernetes=False):
                 or (path[0] == 'HorizontalPodAutoscaler' and key in ('minReplicas', 'maxReplicas'))
             ):
                 result[label] = quantity(child), annotated
+            elif overlay:
+                if key in REPLICA_FIELDS and child is not None:
+                    result[label] = quantity(child), annotated
             elif kubernetes:
                 continue
             elif (
@@ -178,23 +208,22 @@ def resources(source, *, retention=False, kubernetes=False):
             spec = mapping(doc.get('spec'))
             spec.setdefault('minReplicas' if kind == 'HorizontalPodAutoscaler' else 'replicas', 1)
             doc['spec'] = spec
-        walk(doc, (kind, name))
-        if kubernetes:
+        # Workflow artifact retention-days is unrelated to Firestore or GCS.
+        if not isinstance(doc.get('jobs'), dict) or overlay or kubernetes:
+            walk(doc, (kind, name))
+        if kubernetes or overlay:
             continue
         if 'collection_groups' in doc:
             for group in doc['collection_groups']:
                 result[('ttl policy', group)] = 0, False
-        for step in mapping(doc.get('runs')).get('steps') or []:
-            if not isinstance(step, dict):
-                continue
-            flags = mapping(step.get('with')).get('flags') or ''
+        for step, flags in cloud_run_flags(doc):
             # Resolve the production arm of the deploy action. Dynamic maxima
             # are live-preserved, and ops-memory is compared in ops/prod.yaml.
             flags = re.sub(r"\$\{\{\s*inputs\.runtime_env == 'prod' && '([^']*)' \|\| '[^']*'\s*\}\}", r'\1', flags)
             for field, raw in re.findall(
-                r'--(cpu|memory|min-instances|max-instances|min|max)(?:=|\s+)([\d.]+[A-Za-z]*)', flags
+                r'--(cpu|memory|min-instances|max-instances|min|max)(?:=|\s+)["\']?([\d.]+[A-Za-z]*)', flags
             ):
-                result[(step.get('id', step.get('name', 'deploy')), field)] = quantity(raw), False
+                result[(*step, field)] = quantity(raw), False
     return result
 
 
@@ -227,9 +256,14 @@ def render(chart):
         variants = [primary + [chart / 'values-prod-serve.yaml']]
     if name == 'parakeet':
         variants += [[f] for f in overlays if '_lid_' in f.name]
+    projection = chart / 'prod_projection_jobs_values.yaml'
+    if projection.is_file():
+        variants.append(primary + [projection])
     if name == 'diarizer':
         batch = chart / 'prod_omi_diarizer_batch_values.yaml'
-        variants += [primary + [batch, f] for f in overlays if f.name.endswith('_hpa_values.yaml')]
+        variants += [
+            primary + [batch, f] for f in overlays if f.name.endswith(('_hpa_values.yaml', '_zero_values.yaml'))
+        ]
     digest = 'sha256:' + '1' * 64
     release = 'prod-omi-' + ('batchshadow' if name == 'batchshadowd' else name)
     if name in ('batch-pipeline-worker', 'pushd', 'workerd', 'apid', 'batchshadowd', 'gatewayd'):
@@ -296,12 +330,24 @@ def rendered(ref, chart):
 
 def check(base, head, today):
     charts = set()
-    for path, before, after in changed(base, head, 'backend/deploy', 'backend/charts', 'backend-go/deploy', ACTION):
-        if NONPROD.search(path) or not path.endswith(('.yaml', '.yml', '.json', '.tpl')):
-            continue
+    for path, before, after in changed(
+        base, head, 'backend/deploy', 'backend/charts', 'backend-go/deploy', ACTION, *GCP_WORKFLOWS
+    ):
         chart = CHART.match(path)
         if chart:
-            charts.add(chart[1])
+            filename = Path(path).name
+            if not NONPROD.search(path) or 'rollback' in filename:
+                charts.add(chart[1])
+            # Some production overlays (including rollback and bootstrap) are
+            # activated only by release-time values. Compare their own ceilings
+            # even if the default render suppresses the workload or its HPA.
+            if '/templates/' not in path and 'values' in filename and re.search(r'(^|[-_])prod[-_.]', filename):
+                old = resources(before, overlay=True)
+                new = resources(after, overlay=True)
+                for issue in increases(old, new, today):
+                    yield f'{path}: {issue}'
+            continue
+        if NONPROD.search(path) or not path.endswith(('.yaml', '.yml', '.json')):
             continue
         retention = 'retention' in path or 'lifecycle' in path or 'bucket' in path
         old = resources(before, retention=retention)

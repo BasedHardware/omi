@@ -36,6 +36,92 @@ class ResourceRaisesTest(unittest.TestCase):
         self.assertEqual(len(self.diff(old, old.replace("'3'", "'4'"))), 1)
         self.assertFalse(self.diff(old, old.replace("'0'", "'1'")))
 
+    def test_finops_workflow_triggers_and_checks_cloud_run_flags(self):
+        from run_checks import load_manifest, trigger_matches
+
+        path = '.github/workflows/gcp_finops_unit_cost_job.yml'
+        manifest = load_manifest(guard.ROOT / '.github/checks-manifest.yaml')
+        check = next(check for check in manifest.checks if check.id == 'prod-resource-raises')
+        self.assertTrue(any(trigger_matches(pattern, path) for pattern in check.triggers))
+        # Match the FinOps multiline job command without pinning live sizing.
+        old = r"""jobs:
+  deploy:
+    steps:
+      - id: deploy
+        run: |
+          gcloud run jobs deploy "${{ env.SERVICE }}" \
+            --memory=2Gi \
+            --cpu=2 \
+            --quiet
+"""
+        new = old.replace('--cpu=2', '--cpu=4').replace('--memory=2Gi', '--memory=4Gi')
+        with patch.object(guard, 'changed', return_value=[(path, old, new)]) as changes:
+            errors = list(guard.check('base', 'head', TODAY))
+        self.assertTrue(any(trigger_matches(pattern, path) for pattern in changes.call_args.args[2:]))
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(any('cpu 2 -> 4' in error for error in errors))
+        self.assertTrue(any('memory ' in error for error in errors))
+
+    def test_workflow_service_flags_ignore_other_commands_and_artifact_retention(self):
+        old = """jobs:
+  ship:
+    steps:
+      - run: |
+          gcloud run deploy svc --min-instances 1 --max-instances="8"
+          docker run image --memory=1Gi
+      - uses: actions/upload-artifact@v4
+        with: {retention-days: 7}
+"""
+        new = old.replace('instances 1', 'instances 2').replace('"8"', '"9"')
+        self.assertEqual(len(self.diff(old, new)), 2)
+        self.assertFalse(self.diff(old, old.replace('1Gi', '4Gi').replace('days: 7', 'days: 30')))
+
+    def test_nllb_production_deployment_resources(self):
+        source = guard.ROOT / 'backend/charts/nllb-translation'
+        with tempfile.TemporaryDirectory() as temp:
+            chart = copytree(source, Path(temp) / source.name)
+            overlay = chart / 'prod_omi_nllb_translation_values.yaml'
+            values = yaml.safe_load(overlay.read_text())
+            requests = values['resources']['requests']
+            for field in ('cpu', 'memory', 'nvidia.com/gpu'):
+                requests[field] = str(2 * guard.quantity(requests[field]))
+            overlay.write_text(yaml.safe_dump(values))
+            errors = list(increases(render(source), render(chart), TODAY))
+        for field in ('cpu', 'memory', 'nvidia.com/gpu'):
+            self.assertTrue(any(f'resources.requests.{field} ' in error for error in errors), errors)
+
+    def test_production_overlays_even_when_suppressed_in_default_render(self):
+        cases = (
+            ('backend-listen/prod_omi_backend_listen_values.yaml', 'resources.limits'),
+            ('nllb-translation/prod_omi_nllb_translation_values.yaml', 'resources.requests'),
+            ('batch-pipeline-worker/prod_projection_jobs_values.yaml', 'autoscaling'),
+            ('diarizer/prod_omi_diarizer_batch_spot_steady_values.yaml', 'autoscaling'),
+            ('diarizer/prod_omi_diarizer_batch_rollback_prepare_values.yaml', 'autoscaling'),
+            ('diarizer/prod_omi_diarizer_batch_bootstrap_values.yaml', 'autoscaling'),
+        )
+        for filename, section in cases:
+            with self.subTest(filename=filename):
+                path = 'backend/charts/' + filename
+                old = (guard.ROOT / path).read_text()
+                values = yaml.safe_load(old)
+                fields = values
+                for key in section.split('.'):
+                    fields = fields[key]
+                if section == 'autoscaling':
+                    fields['maxReplicas'] += 1
+                    fields = values.setdefault('resources', {}).setdefault('requests', {})
+                fields.update(cpu=32, memory='64Gi', **{'nvidia.com/gpu': 8})
+                values['replicaCount'] = values.get('replicaCount', 0) + 1
+                with patch.object(guard, 'changed', return_value=[(path, old, yaml.safe_dump(values))]), patch.object(
+                    guard, 'rendered', return_value={}
+                ):
+                    errors = list(guard.check('base', 'head', TODAY))
+                expected = ['cpu', 'memory', 'nvidia.com/gpu', 'replicaCount']
+                if section == 'autoscaling':
+                    expected.append('maxReplicas')
+                for field in expected:
+                    self.assertTrue(any(f'{field} ' in error for error in errors), errors)
+
     def test_node_pool_and_hpa(self):
         old = 'node_pools: {gpu: {max_node_count: 2}}\n---\nspec: {minReplicas: 2, maxReplicas: 2}'
         self.assertEqual(len(self.diff(old, old.replace('2', '3'))), 3)

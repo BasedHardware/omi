@@ -117,7 +117,7 @@ EXCEPTIONS = {
 # head-side inventory. Keep OpenAI's stricter, explicitly reviewed exceptions.
 VENDOR_HOST = re.compile(
     r'(?<![\w.-])(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|'
-    r'(?:[\w-]+\.)+soniox\.com|(?:[\w-]+\.)+modulate\.ai|api\.deepgram\.com|'
+    r'(?:[\w-]+\.)+soniox\.com|(?:[\w-]+\.)+modulate\.ai|(?:[\w-]+\.)*modulate-developer-apis\.com|api\.deepgram\.com|'
     r'(?:[\w-]+\.)+pinecone\.io)(?![\w.-])',
     re.I,
 )
