@@ -120,6 +120,34 @@ def _producer_closed(row, origin, session):
     )
 
 
+def lifecycle_blocked(row) -> bool:
+    """Merge, deletion, retention or lock state under which a record may not release an upload's phone copy."""
+    return (
+        RETAINED_AT in row
+        or receipts.original_blocked(row)
+        or has_duplicate_custody(row)
+        or any(
+            row.get(k)
+            for k in (
+                'deleted',
+                'discarded',
+                'smart_merge',
+                'is_locked',
+                'deferred',
+                'uses_custom_stt',
+                'record_audio_removal_pending',
+                'v3_audio_purge_pending',
+                'v3_audio_purge_intakes',
+                'sync_merged_into',
+                'sync_merged_from',
+                'merge_job_id',
+                'v3_claims_transferred_to',
+                MERGE_PLAN_FIELD,
+            )
+        )
+    )
+
+
 def _closed(row, cid, source, device, origin, session):
     try:
         require_record_audio_barrier(row)
@@ -143,31 +171,8 @@ def _closed(row, cid, source, device, origin, session):
         and isinstance(row.get('finished_at'), datetime)
         and row.get('record_audio_closed') is True
         and row['finished_at'].tzinfo is not None
-        and RETAINED_AT not in row
-        and not receipts.original_blocked(row)
-        and not has_duplicate_custody(row)
-        and not any(
-            row.get(k)
-            for k in (
-                'deleted',
-                'discarded',
-                'smart_merge',
-                'is_locked',
-                'deferred',
-                'uses_custom_stt',
-                'record_audio_partial',
-                'record_upload_failed',
-                'record_audio_removal_pending',
-                'v3_audio_purge_pending',
-                'v3_audio_purge_intakes',
-                'record_wal_handoff_present',
-                'sync_merged_into',
-                'sync_merged_from',
-                'merge_job_id',
-                'v3_claims_transferred_to',
-                MERGE_PLAN_FIELD,
-            )
-        )
+        and not lifecycle_blocked(row)
+        and not any(row.get(k) for k in ('record_audio_partial', 'record_upload_failed', 'record_wal_handoff_present'))
     )
 
 

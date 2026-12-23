@@ -36,6 +36,15 @@ def arm(writer, client, uid, conversation_id, row):
     )
 
 
+def go_bound(uid, conversation_id, *, firestore_client=None) -> bool:
+    """True while Go holds audio for this row or has published its words."""
+    from database._client import get_firestore_client
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+    return bool((ref.get(field_paths=[GO_SESSION_BINDING]).to_dict() or {}).get(GO_SESSION_BINDING))
+
+
 def _tombstoned(transaction, user_ref, conversation_id):
     return user_ref.collection('deleted_conversations').document(conversation_id).get(transaction=transaction).exists
 

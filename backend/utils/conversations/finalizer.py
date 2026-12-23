@@ -32,6 +32,7 @@ from database import conversations as conversations_db
 from database import conversation_tombstones
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
+from database.go_conversation_purge import go_bound
 from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
@@ -204,6 +205,22 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     return await run_blocking(db_executor, delete_wins)
 
 
+async def _wait_for_audio(
+    job_id: str, dispatch_generation: int, lease_epoch: int
+) -> ConversationFinalizationDisposition:
+    """Yield the lease without spending an attempt; the job and the held audio stay untouched."""
+    yielded = await run_blocking(
+        db_executor,
+        finalization_jobs_db.mark_finalization_retryable,
+        job_id,
+        dispatch_generation,
+        lease_epoch,
+        finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+        count_attempt=False,
+    )
+    return ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
+
+
 async def finalize_persisted_conversation(
     uid: str,
     conversation_id: str,
@@ -329,19 +346,7 @@ async def _finalize_admitted_conversation(
             logger.info('event=server_batch_finalization outcome=discarded')
             return ConversationFinalizationDisposition.discarded
         if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
-            # Yield the lease without spending an attempt; the job and the held audio stay untouched.
-            yielded = await run_blocking(
-                db_executor,
-                finalization_jobs_db.mark_finalization_retryable,
-                finalization_job_id,
-                dispatch_generation,
-                lease_epoch,
-                finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
-                count_attempt=False,
-            )
-            return (
-                ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
-            )
+            return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
                 raise ServerBatchArchiveNotClosed('server batch archive is not closed')
@@ -353,6 +358,9 @@ async def _finalize_admitted_conversation(
                 (conversation_data.get('external_data') or {}).get('recording_session_id'),
                 allow_empty_server_batch=True,
             ):
+                if await run_blocking(db_executor, go_bound, uid, conversation_id):
+                    # Go still transcribes an upload for this row. A recheck finds its words, or an unbound empty row.
+                    return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
                 raise RuntimeError('server batch empty cleanup fenced')
             return ConversationFinalizationDisposition.fenced
         # No preview to enrich. Reserve batch before terminalizing this generation;

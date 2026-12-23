@@ -452,7 +452,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
   int get missingWalsInSeconds {
-    return derivedWals.missingNonConversationSeconds;
+    return derivedWals.pendingNonConversationSeconds;
   }
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
