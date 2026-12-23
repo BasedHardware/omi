@@ -1,5 +1,6 @@
 """An expired upload may wait for its own job, never claim a different one."""
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from database import record_custody_append
+from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_store import FirestoreStore
 from routers import sync
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -17,6 +19,7 @@ from tests.unit.test_sync_poll_limit import poll_client, poll_lua, poll_redis  #
 from tests.unit.test_wal_retry_precheck import multipart_sync  # noqa: F401
 from tests.unit.test_record_wal_handoff import CID, ROW_PATH, UID, world  # noqa: F401
 from utils.batch_pipeline import live_upload as live
+from utils.batch_pipeline import record_gap_fill, record_lease_append, retry_partial_upload
 
 from utils.sync import capture_manifest, fsr_metadata, provenance
 
@@ -98,6 +101,94 @@ async def test_expired_mismatch_does_not_gain_job_retry(stalled, patch):
 async def test_expired_request_requires_bound_session(stalled, session):
     result = await stalled.upload(audio_end_seconds=NOW.timestamp() - 3600, recording_session_id=session)
     assert result.status_code == 409 and HEADER not in result.headers
+
+
+@pytest.fixture
+def pinned(stalled, monkeypatch):
+    """A Go-pinned account whose recording has no Go fence. Partial retry and gap fill are on; no writer may run."""
+    monkeypatch.setattr(stalled.store, 'run_read_only', stalled.store.run)
+    monkeypatch.setattr(live, 'gap_fill_enabled', lambda _: True)
+    monkeypatch.setattr(live, 'retry_partial_selected', lambda _: True)
+    writers = {
+        (retry_partial_upload, 'attempt'): AsyncMock(),
+        (record_gap_fill, 'run_gap_fill'): AsyncMock(),
+        (record_lease_append, 'retain_upload'): AsyncMock(),
+        (record_lease_append, 'rearm_partial'): AsyncMock(),
+        (live.record_wal_handoff, 'handoff'): AsyncMock(),
+    }
+    for (module, name), writer in writers.items():
+        monkeypatch.setattr(module, name, writer)
+
+    async def upload(engine='go', seconds=3600):
+        before = deepcopy(stalled.client.rows)
+        result = await stalled.upload(
+            audio_end_seconds=NOW.timestamp() - seconds,
+            recording_session_id=SESSION,
+            before_coverage=AsyncMock(),
+            replay_pin=EnginePin(engine, 1),
+        )
+        assert stalled.client.rows == before and not stalled.bucket.rows
+        assert not any(tx.sets for tx in stalled.client.transactions)
+        for writer in writers.values():
+            writer.assert_not_awaited()
+        return result
+
+    return SimpleNamespace(upload=upload, client=stalled.client, partial=writers[retry_partial_upload, 'attempt'])
+
+
+@pytest.mark.parametrize('engine', ['go', 'to_python'])
+@pytest.mark.parametrize('age', [3600, 86400, 28 * 86400])
+async def test_pinned_owner_waits_for_open_recording_without_writing(pinned, engine, age):
+    for _ in range(2):
+        result = await pinned.upload(engine, age)
+        assert result.status_code == 503
+        assert json.loads(result.body)['code'] == 'record_capture_pending'
+        assert result.headers[HEADER] == 'missing-jobs-v1'
+
+
+@pytest.mark.parametrize(
+    'closed',
+    [
+        {'status': 'completed'},
+        {'status': 'processing'},
+        {'record_audio_closed': True},
+        {'server_batch_audio_closed': True},
+        {'finalization_job_id': 'job'},
+        {'created_at': NOW - timedelta(days=29)},
+        # A finished partial waits only for the writer that a pinned owner never runs.
+        {
+            'status': 'completed',
+            'finished_at': NOW,
+            'record_upload_revision': 1,
+            'record_retry_partial': {'version': 1, 'proof_sha256': 'c' * 64},
+            'record_audio_partial': {
+                'version': 1,
+                'reason': 'tail_lagging',
+                'upload_revision': 1,
+                'finished_at': NOW,
+            },
+        },
+    ],
+)
+async def test_pinned_wait_ends_when_the_recording_closes_without_jobs(pinned, closed):
+    assert (await pinned.upload()).status_code == 503
+    pinned.client.rows[ROW_PATH].update(closed)
+    result = await pinned.upload()
+    assert result.status_code == 409 and HEADER not in result.headers
+    assert json.loads(result.body) == {
+        'code': 'record_capture_conflict',
+        'detail': 'Retain local audio',
+        'retryable': False,
+    }
+
+
+async def test_python_owner_still_reaches_the_selected_partial_writer(stalled, pinned, monkeypatch):
+    monkeypatch.setattr(live, 'gap_fill_enabled', lambda _: False)
+    result = await stalled.upload(
+        audio_end_seconds=NOW.timestamp() - 3600, recording_session_id=SESSION, before_coverage=AsyncMock()
+    )
+    assert result.status_code == 503 and result.headers[HEADER] == 'missing-jobs-v1'
+    pinned.partial.assert_awaited_once()
 
 
 @pytest.mark.parametrize('platform', ['ios', 'android'])
