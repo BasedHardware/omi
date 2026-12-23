@@ -170,7 +170,7 @@ def _refused(now: float) -> dict[str, tuple[float, str]] | None:
 
 
 async def _held(client: Any) -> tuple[dict[str, tuple[float, str]], int]:
-    budget = stuck_people.ReadBudget(MAX_READS_PER_PASS)
+    budget = await run_blocking(db_executor, stuck_people.ReadBudget, MAX_READS_PER_PASS)
     gate = asyncio.Semaphore(CONCURRENCY)
 
     async def one(state: str, owners: tuple[str, str]) -> tuple[str, dict[str, float]]:
@@ -188,7 +188,7 @@ async def _held(client: Any) -> tuple[dict[str, tuple[float, str]], int]:
 
 async def measure(*, firestore_client: Any = None, now: float | None = None) -> dict[str, int]:
     """One measurement of both symptoms. Returns people per symptom that could be measured."""
-    if not batch_census_export.enabled():
+    if not await run_blocking(db_executor, batch_census_export.enabled):
         return {}
     moment = time.time() if now is None else now
     measured: dict[str, dict[str, tuple[float, str]]] = {}
