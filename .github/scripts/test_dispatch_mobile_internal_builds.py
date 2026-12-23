@@ -486,6 +486,7 @@ class TestGithubAndroidDistribution(unittest.TestCase):
 
     def test_android_app_config_uses_only_runtime_secrets(self):
         workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        self.assertNotIn("secrets.OPENAI_API_KEY", workflow)
         step = workflow.split("- name: Prepare Firebase and production app configuration", 1)[1].split("- name:", 1)[0]
         bindings, script = step.split("run: |", 1)
         keys = ("INTERCOM_APP_ID", "INTERCOM_ANDROID_API_KEY", "POSTHOG_API_KEY")
