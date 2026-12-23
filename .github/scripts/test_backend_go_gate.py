@@ -64,6 +64,21 @@ class GateVerdict(unittest.TestCase):
                     self.assertIn("Go scope is unknown", result.stdout)
 
 
+class NightlyRunsMakeCheck(unittest.TestCase):
+    def test_check_runs_on_the_nightly_call_and_alone_seeds_the_go_cache(self):
+        # A reusable workflow sees its caller's event name (schedule), so a test
+        # for 'workflow_call' skipped this job every night.
+        check = DOC["jobs"]["check"]
+        self.assertIn("inputs.nightly_main_sha != ''", check["if"])
+        self.assertNotIn("'workflow_call'", check["if"])
+        saves = [step for step in check["steps"] if step.get("uses", "").startswith("actions/cache/save@")]
+        self.assertEqual(
+            ["inputs.nightly_main_sha != '' && github.ref == 'refs/heads/main'"], [step["if"] for step in saves]
+        )
+        setup = next(step for step in check["steps"] if step.get("uses", "").startswith("actions/setup-go@"))
+        self.assertEqual("false", setup["with"]["cache"])
+
+
 class GateReportsEverywhere(unittest.TestCase):
     def test_pull_requests_and_merge_groups_start_the_workflow_unfiltered(self):
         triggers = DOC["on"]
