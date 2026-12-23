@@ -1346,7 +1346,7 @@ jobs:
           service: ${{ env.SERVICE }}
 
       - name: Summarize canary-only qualification
-        if: always() && (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')
+        if: always() && inputs.pusher_canary_only
         run: |
           # A green canary_only run means the isolated canary qualified; nothing was promoted.
           {
