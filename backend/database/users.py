@@ -36,7 +36,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan, stripe_checkout
+from database import go_paid_release, guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -2169,12 +2169,11 @@ def update_user_subscription(
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
-    subscription_data_to_store.pop('features', None)
-    subscription_data_to_store.pop('limits', None)
+    for field in ('features', 'limits', '_first_week_trialing'):
+        subscription_data_to_store.pop(field, None)
     payment_status = subscription_data_to_store.pop('_first_week_payment_status', None)
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
-    subscription_data_to_store.pop('_first_week_trialing', None)
     feature_enabled = first_week_enabled()
     paid_since_input = {
         **subscription_data_to_store,
@@ -2216,7 +2215,7 @@ def update_user_subscription(
     guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None and checkout_token is None:
+        if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
@@ -2257,6 +2256,7 @@ def update_user_subscription(
                     stored_user_pending_paid_start=stored_pending,
                 )
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            go_paid_release.owe_if_plan_changed(transaction, client, uid, stored, subscription_data_to_store)
             transaction.update(
                 user_ref,
                 {

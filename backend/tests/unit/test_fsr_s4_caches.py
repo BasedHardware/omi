@@ -85,13 +85,13 @@ class Ref:
     def collection(self, name):
         return Ref(self.store, self.path + '/' + name)
 
-    def get(self, fields=None, transaction=None):
+    def get(self, field_paths=None, transaction=None):
         if transaction is not None and transaction.pending:
             raise RuntimeError('Firestore transactions must read before writing')
         self.store.reads.append(self.path)
         data = self.store.docs.get(self.path)
-        if fields is not None and data is not None:
-            data = {key: value for key, value in data.items() if key in fields}
+        if field_paths is not None and data is not None:
+            data = {key: value for key, value in data.items() if key in field_paths}
         return Snapshot(self.path, data)
 
     def where(self, *args, filter=None):
