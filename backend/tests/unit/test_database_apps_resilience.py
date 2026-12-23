@@ -171,3 +171,94 @@ def test_update_persona_in_db_missing_id_raises_value_error(monkeypatch):
 
     with pytest.raises(ValueError, match="persona_data must include 'id'"):
         apps_db.update_persona_in_db({'name': 'No ID'})
+
+
+def _fake_tester_db(doc_exists, doc_data, apps_by_id):
+    seen_chunks = []
+
+    class _FakeDoc:
+        def __init__(self, exists, data):
+            self.exists = exists
+            self._data = data
+
+        def to_dict(self):
+            return self._data
+
+    class _FakeQuery:
+        def __init__(self, comp_filter):
+            self._filter = comp_filter
+
+        def stream(self):
+            approved_eq = None
+            id_chunk = None
+            for sub in self._filter.filters:
+                if sub.field_path == 'approved':
+                    assert sub.op_string == '=='
+                    approved_eq = sub.value
+                elif sub.field_path == 'id':
+                    assert sub.op_string == 'in'
+                    assert len(sub.value) <= 30
+                    id_chunk = list(sub.value)
+            seen_chunks.append(id_chunk)
+            return [
+                _FakeDoc(True, app)
+                for app_id in id_chunk
+                if (app := apps_by_id.get(app_id)) is not None and app.get('approved') is approved_eq
+            ]
+
+    class _FakeCollection:
+        def __init__(self, name):
+            self._name = name
+
+        def document(self, _doc_id):
+            assert self._name == 'testers'
+            return type('_Ref', (), {'get': lambda _self: _FakeDoc(doc_exists, doc_data)})()
+
+        def where(self, *, filter):
+            assert self._name == 'plugins_data'
+            return _FakeQuery(filter)
+
+    class _FakeClient:
+        def collection(self, name):
+            return _FakeCollection(name)
+
+    return _FakeClient(), seen_chunks
+
+
+def test_get_apps_for_tester_chunks_over_firestore_in_limit(monkeypatch):
+    unique_ids = [f'app-{i}' for i in range(61)]
+    raw_ids = unique_ids + ['app-0', 'app-30', 'app-60']
+    store = {app_id: {'id': app_id, 'approved': False} for app_id in unique_ids}
+    store['app-5'] = {'id': 'app-5', 'approved': True}
+
+    fake_db, seen_chunks = _fake_tester_db(True, {'apps': raw_ids}, store)
+    monkeypatch.setattr(apps_db, 'db', fake_db)
+
+    result = apps_db.get_apps_for_tester_db('tester-1')
+
+    assert [len(chunk) for chunk in seen_chunks] == [30, 30, 1]
+    assert [app_id for chunk in seen_chunks for app_id in chunk] == unique_ids
+    assert [app['id'] for app in result] == [f'app-{i}' for i in range(61) if i != 5]
+
+
+def test_get_apps_for_tester_exact_limit_runs_one_query(monkeypatch):
+    app_ids = [f'app-{i}' for i in range(30)]
+    store = {app_id: {'id': app_id, 'approved': False} for app_id in app_ids}
+
+    fake_db, seen_chunks = _fake_tester_db(True, {'apps': app_ids}, store)
+    monkeypatch.setattr(apps_db, 'db', fake_db)
+
+    result = apps_db.get_apps_for_tester_db('tester-1')
+
+    assert len(seen_chunks) == 1
+    assert seen_chunks[0] == app_ids
+    assert len(result) == 30
+
+
+@pytest.mark.parametrize('exists,data', [(False, None), (True, {}), (True, {'apps': []}), (True, {'apps': None})])
+def test_get_apps_for_tester_missing_or_empty(monkeypatch, exists, data):
+    fake_db, seen_chunks = _fake_tester_db(exists, data, {})
+    monkeypatch.setattr(apps_db, 'db', fake_db)
+
+    assert apps_db.get_apps_for_tester_db('tester-1') == []
+    assert seen_chunks == []
