@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from database import conversation_finalization_jobs as finalization_jobs
+from database import conversations as conversations_db
 from database import conversations_v3 as store
 from routers import enrichment as enrichment_route
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -38,6 +39,7 @@ def test_python_projection_stores_the_shared_row(batch_projection, monkeypatch, 
     monkeypatch.setattr(triggers, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(triggers, 'v3_intake_held_out', lambda uid: False)
     monkeypatch.setattr(triggers, 'changed', Mock())
+    monkeypatch.setattr(conversations_db, 'get_closest_fenced_conversation_to_timestamps', lambda *a: None)
     lane.projector.clock = lambda: lane.work.capture_at + case['age_seconds']
     # Python records only distrust: a trusted clock is an absent field.
     trust = 'untrusted' if case['capture_time_trust'] == 'untrusted' else None
