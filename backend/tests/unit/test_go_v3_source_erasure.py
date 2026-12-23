@@ -50,8 +50,12 @@ def queued(db):
     return sorted(row['conversation_id'] for row in db.rows.values() if 'go_source_due_at' in row)
 
 
-def test_processing_can_finish_after_delete_before_cleanup(strict, monkeypatch):
+@pytest.fixture
+def source_cascade(monkeypatch):
     monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+
+
+def test_processing_can_finish_after_delete_before_cleanup(strict, source_cascade):
     card = visible('card', 'r', 'other')
     strict.rows[R] = {**recording('r', 'card'), 'status': 'in_progress', 'v3_pending': True}
     strict.rows[(*CARDS, 'other')] = recording('other', 'card')
@@ -75,8 +79,7 @@ def test_processing_can_finish_after_delete_before_cleanup(strict, monkeypatch):
     assert strict.rows[(*TOMBS, 'r')]['v3_source_notice'] is True
 
 
-def test_shared_source_only_after_survivor_is_deleted(strict, monkeypatch):
-    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+def test_shared_source_only_after_survivor_is_deleted(strict, source_cascade):
     strict.rows[R] = recording('r', 'a', 'b')
     release(strict, visible('a', 'r'))
     assert not store.claim_audio_purge(UID, 'r', firestore_client=strict)
@@ -109,7 +112,11 @@ def test_no_unrelated_source_notice(case, strict, monkeypatch):
     assert queued(strict) == [] and 'v3_go_source_release' not in strict.rows[R]
 
 
-def test_retry_failed_notice_and_require_workerd_ack(strict, monkeypatch):
+def test_retry_failed_notice_keeps_deleted_source_hidden_until_workerd_ack(strict, monkeypatch):
+    from fastapi import HTTPException
+    from routers import conversations
+
+    monkeypatch.setattr(conversations.conversations_db, 'get_conversation', lambda *args, **kwargs: strict.rows[R])
     monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
     strict.rows[R] = {**recording('r', 'card'), 'sync_batch_session_id': 'go'}
     release(strict, visible('card', 'r'))
@@ -131,11 +138,18 @@ def test_retry_failed_notice_and_require_workerd_ack(strict, monkeypatch):
     monkeypatch.setattr(notices, 'workerd_url', lambda: 'fixture')
     monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', Mock())
     monkeypatch.setattr(batch_go_privacy, '_target', lambda: ('fixture', 'audience'))
-    send = Mock(side_effect=[RuntimeError('lost response'), None])
+    send = Mock(side_effect=[RuntimeError('lost response'), RuntimeError('mixed receipt'), None])
     monkeypatch.setattr(batch_go_privacy, '_send', send)
-    assert notices.reconcile(sources=True) == 0
-    ref.delete.assert_not_called()
-    assert set(ref.update.call_args.args[0]) == {'go_source_due_at'}
+    for attempt in (1, 2):
+        assert notices.reconcile(sources=True) == 0
+        assert ref.update.call_count == attempt
+        ref.delete.assert_not_called()
+        assert set(ref.update.call_args.args[0]) == {'go_source_due_at'}
+        with pytest.raises(HTTPException) as denied:
+            conversations._get_valid_conversation_by_id(UID, 'r', allow_recording=True)
+        assert denied.value.status_code == 404
+        assert strict.rows[(*TOMBS, 'card')]['v3_source_cascade'] is True
+        assert strict.rows[(*TOMBS, 'r')]['v3_source_notice'] is True
     assert notices.reconcile(sources=True) == 1
     ref.delete.assert_called_once()
     assert all(
@@ -145,8 +159,7 @@ def test_retry_failed_notice_and_require_workerd_ack(strict, monkeypatch):
 
 
 @pytest.mark.parametrize('field', ['sync_merged_into', 'v3_claims_transferred_to'])
-def test_redirect_detected_at_claim_never_falls_back_to_legacy(strict, monkeypatch, field):
-    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+def test_redirect_detected_at_claim_never_falls_back_to_legacy(strict, source_cascade, field):
     strict.rows[R] = {**recording('r', 'original'), 'sync_batch_session_id': 'go'}
     release(strict, visible('original', 'r'))
     strict.rows[R][field] = 'successor'
@@ -156,8 +169,7 @@ def test_redirect_detected_at_claim_never_falls_back_to_legacy(strict, monkeypat
 
 
 @pytest.mark.parametrize('marker', [None, {}, {'v3_source_notice': True, 'v3_source_card': 'other'}])
-def test_new_card_never_adopts_earlier_source_delete(strict, monkeypatch, marker):
-    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+def test_new_card_never_adopts_earlier_source_delete(strict, source_cascade, marker):
     strict.rows[R] = {**recording('r', 'new'), 'sync_batch_session_id': 'go'}
     release(strict, visible('new', 'r'))
     # Independent deletion between claim release and source closure.
@@ -184,8 +196,7 @@ def test_pending_source_before_activation_never_retrofits_notice(strict, monkeyp
     assert 'v3_source_notice' not in strict.rows[(*TOMBS, 'r')]
 
 
-def test_existing_source_delete_is_not_marked_or_upgraded_by_new_card(strict, monkeypatch):
-    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+def test_existing_source_delete_is_not_marked_or_upgraded_by_new_card(strict, source_cascade):
     strict.rows[R] = recording('r', 'new')
     strict.rows[(*TOMBS, 'r')] = {'conversation_id': 'r', 'deleted_at': AT}
     release(strict, visible('new', 'r'))
@@ -193,34 +204,3 @@ def test_existing_source_delete_is_not_marked_or_upgraded_by_new_card(strict, mo
     assert store.claim_audio_purge(UID, 'r', firestore_client=strict)
     assert not queued(strict)
     assert strict.rows[(*TOMBS, 'r')] == {'conversation_id': 'r', 'deleted_at': AT}
-
-
-def test_mixed_receipt_retries_keep_source_and_card_hidden(strict, monkeypatch):
-    from fastapi import HTTPException
-    from routers import conversations
-
-    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
-    strict.rows[R] = recording('r', 'card')
-    release(strict, visible('card', 'r'))
-    assert store.claim_audio_purge(UID, 'r', firestore_client=strict)
-    monkeypatch.setattr(conversations.conversations_db, 'get_conversation', lambda *args, **kwargs: strict.rows[R])
-    [notice] = [row for row in strict.rows.values() if 'go_source_due_at' in row]
-    client, reference = Mock(), Mock()
-    snapshot = SimpleNamespace(reference=reference, update_time=7, to_dict=lambda: notice)
-    client.collection.return_value.where.return_value.order_by.return_value.limit.return_value.stream.return_value = [
-        snapshot
-    ]
-    monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(notices, 'workerd_url', lambda: 'fixture')
-    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', Mock())
-    monkeypatch.setattr(batch_go_privacy, 'push_conversation_deletion', Mock(return_value=False))
-    for attempt in (1, 2):
-        assert notices.reconcile(sources=True) == 0
-        assert reference.update.call_count == attempt
-        assert 'go_source_due_at' in reference.update.call_args.args[0]
-        reference.delete.assert_not_called()
-        with pytest.raises(HTTPException) as denied:
-            conversations._get_valid_conversation_by_id(UID, 'r', allow_recording=True)
-        assert denied.value.status_code == 404
-        assert strict.rows[(*TOMBS, 'card')]['v3_source_cascade'] is True
-        assert strict.rows[(*TOMBS, 'r')]['v3_source_notice'] is True
