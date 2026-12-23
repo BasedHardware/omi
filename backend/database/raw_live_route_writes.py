@@ -5,7 +5,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database._client import get_firestore_client
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
-from database.legal_holds import external_write_fence
+from database.legal_holds import DestructiveGateTakeover, audio_purge_authority, external_write_fence
 from database.raw_live_routes import route_ref, route_collection
 
 
@@ -60,7 +60,20 @@ def publish(uid, cid, receipt):
 def delete_conversation_routes(uid, cid):
     client = get_firestore_client()
     routes = route_collection(client, uid).where(filter=FieldFilter('conversation_id', '==', cid))
+    authority = audio_purge_authority()
+
+    @firestore.transactional
+    def remove(tx, rows, owner):
+        if owner.uid != uid:
+            raise DestructiveGateTakeover('route deletion changed audio gate owner')
+        owner.fence(tx)
+        for snapshot in rows:
+            tx.delete(snapshot.reference)
+
     while batch := list(routes.limit(200).stream(timeout=30, retry=None)):
+        if authority is not None:
+            remove(client.transaction(), batch, authority)
+            continue
         commit = client.batch()
         for snapshot in batch:
             commit.delete(snapshot.reference)

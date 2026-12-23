@@ -5066,6 +5066,9 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
+              secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+              version: '2'
             RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
               secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
               version: '2'
@@ -7200,7 +7203,7 @@ environments:
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
+            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '150', category: rollout}
             BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3:
               value: 'on'

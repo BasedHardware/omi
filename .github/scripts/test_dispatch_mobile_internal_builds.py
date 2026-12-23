@@ -484,6 +484,19 @@ class TestGithubAndroidDistribution(unittest.TestCase):
         ):
             self.assertEqual(mod.last_github_android_build("token"), (ANDROID_SHA, "normal"))
 
+    def test_android_app_config_uses_only_runtime_secrets(self):
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        self.assertNotIn("secrets.OPENAI_API_KEY", workflow)
+        step = workflow.split("- name: Prepare Firebase and production app configuration", 1)[1].split("- name:", 1)[0]
+        bindings, script = step.split("run: |", 1)
+        keys = ("INTERCOM_APP_ID", "INTERCOM_ANDROID_API_KEY", "POSTHOG_API_KEY")
+        self.assertCountEqual(
+            [line.strip() for line in bindings.split("env:", 1)[1].strip().splitlines()],
+            [f"{key}: ${{{{ secrets.{key} }}}}" for key in keys],
+        )
+        self.assertIn("API_BASE_URL=https://api.omi.me/", script)
+        self.assertIn(f"for key in {' '.join(keys)}; do", script)
+
     def test_workflow_declares_the_receipt_names_consumed_by_the_dispatcher(self):
         workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
         self.assertIn(f"run-name: {mod.ANDROID_RUN_TITLE_PREFIX}" + "${{ inputs.source_sha }}", workflow)

@@ -1019,7 +1019,9 @@ async def _registered_record_response(
                 outcome = 'skip_missing_binding'
             elif not rollover_target or rollover_target != conversation_id:
                 outcome = rollover_skip or 'skip_target'
-            elif replay_pin is not None:
+            elif replay_pin is not None and not (
+                rollover_s1 and rollover_unsigned is not None and rollover_unsigned.matches_moved_owner(uid, replay_pin)
+            ):
                 outcome = 'skip_pin_or_checkpoint'
             elif prior:
                 outcome = 'skip_prior'
