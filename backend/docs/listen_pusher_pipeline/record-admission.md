@@ -846,7 +846,7 @@ automatic smart merge. Producer flag rollback never grants the old owner anew.
 `GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED` defaults off. When enabled,
 externally Go-pinned uploads for registered live recordings can replay existing
 receipts after checking the exact files and current authority. A miss, batch-sync
-owner or legacy owner gets a paced wait until the custody deadline above. A Python recording of a pinned owner [waits for its jobs while open](changes/2026-12-23-go-owner-missing-jobs.md), with no partial-retry write.
+owner or legacy owner gets a paced wait until the custody deadline above. A Python recording of a pinned owner [waits for its jobs while open](changes/2026-12-23-go-owner-missing-jobs.md), with no partial-retry write. A finished recording [waits while its own job is pending](changes/2026-12-23-pending-job-upload-wait.md), with or without a session.
 Signed retry and recovery requests grant no new cross-engine custody. This
 path never seals an epoch, transfers ownership, or submits audio to Go. See [external Go Record retries](changes/2026-12-17-external-record-replay.md).
 

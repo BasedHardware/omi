@@ -248,6 +248,19 @@ async def test_the_wait_needs_only_the_pending_job(finished, patch):
     waits(await finished.upload())
 
 
+@pytest.mark.parametrize('pin', [None, EnginePin('go', 1)])
+async def test_only_the_gap_fill_could_take_a_closed_recordings_missing_audio(finished, monkeypatch, pin):
+    # Production has it off, and it never runs for a Go account: until then a retry cannot finish this recording.
+    fill = AsyncMock(return_value=('skipped_gate', False))
+    monkeypatch.setattr(record_gap_fill, 'run_gap_fill', fill)
+    finished.rows[ROW_PATH]['record_audio_closed'] = True
+    waits(await finished.upload(replay_pin=pin), 'pending_closed')
+    fill.assert_not_awaited()
+    monkeypatch.setattr(live, 'gap_fill_enabled', lambda _: True)
+    waits(await finished.upload(replay_pin=pin), 'pending_closed')
+    assert fill.await_count == (1 if pin is None else 0)
+
+
 async def test_the_wait_starts_no_partial_retry(finished, monkeypatch):
     attempt = AsyncMock()
     monkeypatch.setattr(retry_partial_upload, 'attempt', attempt)
@@ -350,6 +363,9 @@ async def test_a_failed_job_read_keeps_the_refusal(finished, monkeypatch, sessio
         'discarded',
         'record_audio_closed',
         'retained_without_transcription_at',
+        'pending_open',
+        'pending_closed',
+        'pending_no_session',
     ],
 )
 def test_multipart_retries_keep_custody(poll_client, multipart_sync, monkeypatch, platform, route, veto):
@@ -383,6 +399,8 @@ def test_multipart_retries_keep_custody(poll_client, multipart_sync, monkeypatch
     )
     store = FirestoreStore('batch_pipeline_dev', firestore_client=db)
     monkeypatch.setattr(record_custody_append, 'get_firestore_client', lambda: db)
+    # The fake client has no snapshot RPC.
+    monkeypatch.setattr(store, 'run_read_only', store.run)
     monkeypatch.setattr(live, 'FirestoreStore', lambda *_: store)
     monkeypatch.setattr(live, 'gap_fill_enabled', lambda _: False)
     monkeypatch.setattr(live.record_wal_sample, 'observe', AsyncMock())
@@ -397,7 +415,18 @@ def test_multipart_retries_keep_custody(poll_client, multipart_sync, monkeypatch
     reads = []
     if veto:
         row.update(started_at=NOW - timedelta(hours=3), finished_at=NOW - timedelta(hours=1))
-        if veto != 'manifest':
+        if veto.startswith('pending'):
+            row.update(status='completed', finalization_job_id='job', record_audio_closed=veto == 'pending_closed')
+            content, segment = live.record_identity('owner', CID)
+            db.rows[('batch_pipeline_dev_jobs', segment)] = {
+                'state': 'record_pending',
+                'owner_id': 'owner',
+                'conversation_id': CID,
+                'record_content_id': content,
+            }
+            if veto == 'pending_no_session':
+                endpoint = endpoint.replace(f'recording_session_id={SESSION}&', '')
+        elif veto != 'manifest':
             row[veto] = True
         db.rows[(*owner, 'conversations', CID)] = row
 
@@ -417,14 +446,17 @@ def test_multipart_retries_keep_custody(poll_client, multipart_sync, monkeypatch
         headers['X-Omi-Sync-Capture-Manifest'] = capture_manifest.issue_capture_manifest(
             'owner', row['client_device_id'], CID, claims
         )
+    before = deepcopy(db.rows)
     for _ in range(2):
         reply = poll_client.post(endpoint, headers=headers, files=files)
         if veto:
             assert reads and reads[-1] == fsr_metadata.PROVENANCE_FIELDS
-        if veto not in (None, 'manifest'):
+        if veto not in (None, 'manifest', 'pending_open', 'pending_closed', 'pending_no_session'):
             assert reply.status_code == 409 and HEADER not in reply.headers, reply.text
             continue
         assert reply.status_code == 503, reply.text
         assert reply.json()['code'] == 'record_capture_pending'
         assert reply.headers[HEADER] == 'missing-jobs-v1'
-    assert not any(k[0].endswith(('_jobs', '_intakes', '_content')) for k in db.rows)
+    # The retry is never taken in: no job, intake, receipt or conversation changes.
+    assert db.rows == before
+    assert not any(k[0].endswith(('_intakes', '_content')) for k in db.rows)
