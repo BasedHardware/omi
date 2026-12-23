@@ -12,13 +12,51 @@
     },
     {
       "key": "phoneKeptAudioUnsupported",
-      "en": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
-      "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
+      "en": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
+      "description": "Said wherever audio waits on a phone that cannot run on-device transcription and the free plan has no cloud transcription: the 'on your phone' card, the paused-uploads card, Offline Sync, and Home's cloud-window card. 'Omi Pro' is a product name."
     },
     {
       "key": "cloudHeldAudioBodyFree",
       "en": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
       "description": "Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody."
+    },
+    {
+      "key": "processOnPhoneNow",
+      "en": "Transcribe on This Phone",
+      "description": "Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger."
+    },
+    {
+      "key": "phoneKeptAudioLinkedSubtitle",
+      "en": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+      "description": "Body of the 'on your phone' card when all of the audio belongs to conversations already saved in Omi. Transcribing it on the phone would create duplicate conversations, so only the cloud can. 'Omi Pro' is a product name."
+    },
+    {
+      "key": "phoneKeptAudioMixedSubtitle",
+      "en": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+      "description": "Body of the 'on your phone' card when the phone can transcribe only part of the audio. The card title shows the total. {freeAmount} and {linkedAmount} are compact lengths like '50m' or '1h 20m' that add up to it. 'Omi Pro' is a product name.",
+      "placeholders": {
+        "freeAmount": {
+          "type": "String"
+        },
+        "linkedAmount": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "cloudWindowEndingTitle",
+      "en": "Unlimited cloud transcription ends soon",
+      "description": "Title of a Home card shown once, in the last 24 hours of the 7 days of cloud transcription that come with a new Omi."
+    },
+    {
+      "key": "cloudWindowEndingBody",
+      "en": "Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).",
+      "description": "Body of the Home card 'Unlimited cloud transcription ends soon': what the free plan keeps doing on this phone afterwards."
+    },
+    {
+      "key": "continueOnThisPhone",
+      "en": "Continue on This Phone",
+      "description": "Button on the Home card 'Unlimited cloud transcription ends soon': keep the free plan, with transcription on this phone. It closes the card."
     }
   ]
 }

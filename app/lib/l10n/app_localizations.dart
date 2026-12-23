@@ -28911,16 +28911,16 @@ abstract class AppLocalizations {
   /// **'Connect to Wi-Fi to set up on-phone transcription'**
   String get phoneKeptAudioWaitingForWifi;
 
-  /// Body of the 'on your phone' card when this phone cannot run on-device transcription.
+  /// Said wherever audio waits on a phone that cannot run on-device transcription and the free plan has no cloud transcription: the 'on your phone' card, the paused-uploads card, Offline Sync, and Home's cloud-window card. 'Omi Pro' is a product name.
   ///
   /// In en, this message translates to:
-  /// **'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.'**
+  /// **'This phone can\'t transcribe on-device. Upgrade to Omi Pro for cloud transcription.'**
   String get phoneKeptAudioUnsupported;
 
   /// Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger.
   ///
   /// In en, this message translates to:
-  /// **'Process on Phone Now'**
+  /// **'Transcribe on This Phone'**
   String get processOnPhoneNow;
 
   /// Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes.
@@ -30986,6 +30986,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.'**
   String get cloudHeldAudioBodyFree;
+
+  /// Body of the 'on your phone' card when all of the audio belongs to conversations already saved in Omi. Transcribing it on the phone would create duplicate conversations, so only the cloud can. 'Omi Pro' is a product name.
+  ///
+  /// In en, this message translates to:
+  /// **'This audio belongs to saved conversations, so your phone can\'t transcribe it. Upgrade to Omi Pro for cloud transcription.'**
+  String get phoneKeptAudioLinkedSubtitle;
+
+  /// Body of the 'on your phone' card when the phone can transcribe only part of the audio. The card title shows the total. {freeAmount} and {linkedAmount} are compact lengths like '50m' or '1h 20m' that add up to it. 'Omi Pro' is a product name.
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.'**
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount);
+
+  /// Title of a Home card shown once, in the last 24 hours of the 7 days of cloud transcription that come with a new Omi.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlimited cloud transcription ends soon'**
+  String get cloudWindowEndingTitle;
+
+  /// Body of the Home card 'Unlimited cloud transcription ends soon': what the free plan keeps doing on this phone afterwards.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).'**
+  String get cloudWindowEndingBody;
+
+  /// Button on the Home card 'Unlimited cloud transcription ends soon': keep the free plan, with transcription on this phone. It closes the card.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue on This Phone'**
+  String get continueOnThisPhone;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -4944,8 +4944,8 @@
     "phoneKeptAudioTranscribing": "正在此手机上转录…",
     "phoneKeptAudioSettingUp": "正在准备手机端转录",
     "phoneKeptAudioWaitingForWifi": "连接 Wi-Fi 以设置手机端转录",
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
-    "processOnPhoneNow": "立即在手机上处理",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "useThisMonthsMinutes": "使用本月分钟数",
     "phoneKeptUploadStarted": "正在使用本月分钟数上传",
     "cloudHeldAudioTitle": "{duration} 正在等待",
@@ -5299,5 +5299,10 @@
     "playRestoreOtherSignInTitle": "我们找到了您的 Omi Pro",
     "playRestoreUnavailableTitle": "恢复未完成",
     "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
-    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "cloudWindowEndingTitle": "Unlimited cloud transcription ends soon",
+    "cloudWindowEndingBody": "Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "continueOnThisPhone": "Continue on This Phone"
 }

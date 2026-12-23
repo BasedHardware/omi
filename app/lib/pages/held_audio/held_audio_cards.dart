@@ -13,6 +13,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -22,8 +23,10 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// Two kinds of audio wait for transcription, and each card says where it is and what the reader
 /// can do:
 /// - [PhoneKeptAudioCard]: over this month's cloud minutes, kept on the phone; the phone
-///   transcribes it for free while charging. Process on Phone Now, Use This Month's Minutes, or
-///   Upgrade.
+///   transcribes it for free while charging, or now on a tap. Audio linked to a saved conversation
+///   needs Omi Pro: transcribing it here would make a second conversation. Use This Month's Minutes
+///   shows only while the free plan still has minutes for uploads.
+/// - [UploadsNeedPlanCard]: this phone cannot transcribe and the plan has no cloud transcription.
 /// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). It
 ///   waits for Process Now (this month's minutes, newest first) or Upgrade. Unclaimed audio
 ///   expires from the server after 60 days.
@@ -105,12 +108,25 @@ class _HeldCard extends StatelessWidget {
   }
 }
 
+/// Whether an Upgrade button has somewhere to lead: a free plan on a build that shows plans.
+bool canUpgradePlan(UsageProvider? usage) =>
+    (usage?.showSubscriptionUI ?? false) && !(usage?.subscription?.subscription.plan.isPaid ?? false);
+
+/// Seconds of audio on this phone that only a paid plan can transcribe. 0 on a paid plan, which
+/// sends it by itself.
+int linkedAudioNeedingPlan(BuildContext context) {
+  final paid = context.select<UsageProvider?, bool>((u) => u?.subscription?.subscription.plan.isPaid ?? false);
+  final linked = context.select<SyncProvider?, int>((p) => p?.derivedWals.linkedKeptSeconds ?? 0);
+  return paid ? 0 : linked;
+}
+
 /// "2h 10m on your phone": what the server kept on this phone. Pure view; [PhoneKeptAudioCard]
 /// supplies the state.
 class PhoneKeptAudioCardView extends StatelessWidget {
   const PhoneKeptAudioCardView({
     super.key,
     required this.seconds,
+    this.linkedSeconds = 0,
     required this.engine,
     required this.canUseMinutes,
     required this.canUpgrade,
@@ -121,6 +137,9 @@ class PhoneKeptAudioCardView extends StatelessWidget {
   });
 
   final int seconds;
+
+  /// The part of [seconds] only the cloud can transcribe, because it belongs to a saved conversation.
+  final int linkedSeconds;
   final PhoneKeptEngineState engine;
 
   /// This month's minutes (or an unlimited plan) can pay for an upload now.
@@ -135,25 +154,33 @@ class PhoneKeptAudioCardView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final body = switch (engine) {
-      PhoneKeptEngineState.ready => l.phoneKeptAudioSubtitle,
+      PhoneKeptEngineState.ready => null,
       PhoneKeptEngineState.transcribing => l.phoneKeptAudioTranscribing,
       PhoneKeptEngineState.settingUp => l.phoneKeptAudioSettingUp,
       PhoneKeptEngineState.waitingForWifi => l.phoneKeptAudioWaitingForWifi,
       PhoneKeptEngineState.unsupported => l.phoneKeptAudioUnsupported,
     };
-    final phoneCanRun = engine == PhoneKeptEngineState.ready;
+    final unsupported = engine == PhoneKeptEngineState.unsupported;
+    final onlyLinked = linkedSeconds >= seconds;
+    final why = linkedSeconds > 0
+        ? l.phoneKeptAudioMixedSubtitle(
+            OmiDuration.compact(seconds - linkedSeconds, l), OmiDuration.compact(linkedSeconds, l))
+        : l.phoneKeptAudioSubtitle;
+    final transcribing = engine == PhoneKeptEngineState.transcribing && !onlyLinked;
+    final canTranscribe = engine == PhoneKeptEngineState.ready && !onlyLinked;
+    final canSpendMinutes = canUseMinutes && !onlyLinked;
+    final alone = !canTranscribe && !canSpendMinutes;
     return _HeldCard(
       key: const Key('phone_kept_audio_card'),
       icon: Icons.smartphone,
       title: l.phoneKeptAudioTitle(OmiDuration.compact(seconds, l)),
       lines: [
-        if (engine != PhoneKeptEngineState.ready && engine != PhoneKeptEngineState.unsupported)
-          l.phoneKeptAudioSubtitle,
-        body,
+        if (!unsupported) onlyLinked ? l.phoneKeptAudioLinkedSubtitle : why,
+        if (body != null && (unsupported || !onlyLinked)) body,
       ],
-      busy: engine == PhoneKeptEngineState.transcribing,
+      busy: transcribing,
       actions: [
-        if (phoneCanRun)
+        if (canTranscribe)
           OmiButton(
             key: const Key('phone_kept_process_on_phone'),
             label: l.processOnPhoneNow,
@@ -161,20 +188,22 @@ class PhoneKeptAudioCardView extends StatelessWidget {
             maxLines: null,
             onPressed: onProcessOnPhone,
           ),
-        if (canUseMinutes)
+        if (canSpendMinutes)
           OmiButton.secondary(
             key: const Key('phone_kept_use_minutes'),
             label: l.useThisMonthsMinutes,
             size: OmiButtonSize.compact,
             maxLines: null,
             isLoading: uploading,
-            onPressed: engine == PhoneKeptEngineState.transcribing ? null : onUseMinutes,
+            onPressed: transcribing ? null : onUseMinutes,
           ),
+        // As on the cloud card: quiet beside another choice, the card's button when alone.
         if (canUpgrade)
-          OmiButton.tertiary(
+          (alone ? OmiButton.secondary : OmiButton.tertiary)(
             key: const Key('phone_kept_upgrade'),
-            label: l.upgrade,
+            label: l.upgradeToPro,
             size: OmiButtonSize.compact,
+            maxLines: null,
             onPressed: onUpgrade,
           ),
       ],
@@ -223,19 +252,20 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
 
   @override
   Widget build(BuildContext context) {
-    final seconds = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
-    if (seconds <= 0) return const SizedBox.shrink();
+    final forPhone = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
+    final linked = linkedAudioNeedingPlan(context);
+    if (forPhone + linked <= 0) return const SizedBox.shrink();
     final usage = context.watch<UsageProvider?>();
-    final paid = usage?.subscription?.subscription.plan.isPaid ?? false;
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) => PhoneKeptAudioCardView(
-        seconds: seconds,
+        seconds: forPhone + linked,
+        linkedSeconds: linked,
         engine: _controller.runnerEnabled ? phoneKeptEngineState(_controller) : PhoneKeptEngineState.unsupported,
         canUseMinutes: (usage?.hasAllowanceLeft ?? false) && (usage?.subscription?.uploadsUseCloudMinutes ?? true),
-        canUpgrade: (usage?.showSubscriptionUI ?? false) && !paid,
+        canUpgrade: canUpgradePlan(usage),
         uploading: _uploading,
-        onProcessOnPhone: () => unawaited(_controller.transcribeNow(seconds: seconds)),
+        onProcessOnPhone: () => unawaited(_controller.transcribeNow(seconds: forPhone)),
         onUseMinutes: _useMinutes,
         onUpgrade: () => openHeldAudioPlans(context),
       ),
@@ -386,7 +416,37 @@ class CloudHeldAudioCard extends StatelessWidget {
   }
 }
 
-/// Both cards, stacked, for Plan & Usage and On the Way.
+/// The server refuses uploads for this plan and this phone cannot transcribe them: what ends the
+/// pause, instead of a retry that would be refused again. Pure view.
+class UploadsNeedPlanCard extends StatelessWidget {
+  const UploadsNeedPlanCard({super.key, required this.canUpgrade, this.onUpgrade});
+
+  final bool canUpgrade;
+  final VoidCallback? onUpgrade;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return _HeldCard(
+      key: const Key('uploads_need_plan_card'),
+      icon: Icons.smartphone,
+      title: l.syncCardBackendBusy,
+      lines: [l.phoneKeptAudioUnsupported],
+      actions: [
+        if (canUpgrade)
+          OmiButton.secondary(
+            key: const Key('uploads_need_plan_upgrade'),
+            label: l.upgradeToPro,
+            size: OmiButtonSize.compact,
+            maxLines: null,
+            onPressed: onUpgrade,
+          ),
+      ],
+    );
+  }
+}
+
+/// The cards, stacked, for Plan & Usage and On the Way.
 class HeldAudioSection extends StatelessWidget {
   const HeldAudioSection({super.key, this.controller, this.padding = const EdgeInsets.only(top: OmiSpacing.sm)});
 
@@ -395,9 +455,13 @@ class HeldAudioSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kept = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
+    final kept = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0) +
+        linkedAudioNeedingPlan(context);
+    final refused = kept <= 0 &&
+        context.select<SyncProvider?, bool>(
+            (p) => p != null && p.isRateLimited && p.rateLimitReason == RateLimitReason.planRefused);
     final held = context.select<UsageProvider?, CloudHeldAudio?>((p) => p?.cloudHeldAudio);
-    if (kept <= 0 && held == null) return const SizedBox.shrink();
+    if (kept <= 0 && held == null && !refused) return const SizedBox.shrink();
     return Padding(
       padding: padding,
       child: Column(
@@ -405,7 +469,12 @@ class HeldAudioSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (kept > 0) PhoneKeptAudioCard(controller: controller),
-          if (kept > 0 && held != null) const SizedBox(height: OmiSpacing.sm),
+          if (refused)
+            UploadsNeedPlanCard(
+              canUpgrade: canUpgradePlan(context.watch<UsageProvider?>()),
+              onUpgrade: () => openHeldAudioPlans(context),
+            ),
+          if ((kept > 0 || refused) && held != null) const SizedBox(height: OmiSpacing.sm),
           if (held != null) const CloudHeldAudioCard(),
         ],
       ),

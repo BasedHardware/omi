@@ -232,7 +232,7 @@ void main() {
           sync: sync, usage: usage);
 
       expect(find.text('2h 10m on your phone'), findsOneWidget);
-      expect(find.text('Process on Phone Now'), findsOneWidget);
+      expect(find.text('Transcribe on This Phone'), findsOneWidget);
       expect(find.text("Use This Month's Minutes"), findsOneWidget);
       expect(find.text('3h 5m waiting'), findsOneWidget);
       expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
@@ -294,7 +294,7 @@ void main() {
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]), usage: usage, height: 300);
     expect(find.text('Transcribing on this phone…'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsNothing);
+    expect(find.text('Transcribe on This Phone'), findsNothing);
     expect(find.text("Use This Month's Minutes"), findsNothing);
     await _shot(tester, '02-phone-kept-transcribing');
   });
@@ -307,9 +307,9 @@ void main() {
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 95 * 60)]), usage: usage, height: 300);
     expect(find.text('1h 35m on your phone'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsOneWidget);
+    expect(find.text('Transcribe on This Phone'), findsOneWidget);
     expect(find.text("Use This Month's Minutes"), findsNothing);
-    expect(find.text('Upgrade'), findsOneWidget);
+    expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
     await _shot(tester, '03-phone-kept-no-minutes');
   });
 
@@ -321,7 +321,7 @@ void main() {
     final sync = _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]);
     await _pump(tester, PhoneKeptAudioCard(controller: setUp), sync: sync, usage: usage, height: 300);
     expect(find.text('Getting on-phone transcription ready'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsNothing);
+    expect(find.text('Transcribe on This Phone'), findsNothing);
     await _shot(tester, '04-phone-kept-setting-up');
 
     final wifi = _controller(phase: OnDeviceModelPhase.waitingForWifi);
@@ -339,8 +339,9 @@ void main() {
     addTearDown(usage.dispose);
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]), usage: usage, height: 300);
-    expect(find.text("This phone can't transcribe it. Upgrade to transcribe it in the cloud."), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsNothing);
+    expect(find.text("This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription."),
+        findsOneWidget);
+    expect(find.text('Transcribe on This Phone'), findsNothing);
     expect(find.text("Use This Month's Minutes"), findsOneWidget);
     await _shot(tester, '06-phone-kept-unsupported');
   });

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -10,31 +9,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/models/custom_stt_config.dart';
-import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/models/user_usage.dart';
+import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/on_the_way_page.dart';
+import 'package:omi/pages/conversations/sync_page.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/settings/transcription/transcription_phone_setup.dart';
-import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-import '../helpers/sfpro_font_fixtures.dart';
+import '../helpers/render_shells.dart';
 import '../support/on_device_fakes.dart';
 
 /// SCA-6157 C states, dark palette, iPhone width. Behaviour is asserted in every run;
@@ -44,9 +50,12 @@ final _boundary = GlobalKey();
 final _now = DateTime(2026, 12, 2, 9);
 
 class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _FakeSync(this.wals);
+  _FakeSync(this.wals, {this.reason});
 
   final List<Wal> wals;
+
+  /// Why uploads are paused, when they are.
+  final RateLimitReason? reason;
   int uploads = 0;
 
   @override
@@ -54,7 +63,58 @@ class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   @override
   bool get isSyncing => false;
   @override
-  bool get isRateLimited => false;
+  bool get isRateLimited => reason != null;
+  @override
+  RateLimitReason? get rateLimitReason => reason;
+  @override
+  String? get syncError => null;
+  @override
+  Wal? get failedWal => null;
+  @override
+  bool get isLoadingWals => false;
+  @override
+  bool get isRingDownloading => false;
+  @override
+  int get readyRingSeconds => 0;
+  @override
+  ({int seconds, int bytes})? get freshRingBacklog => null;
+  @override
+  ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
+      (doneSeconds: 0, totalSeconds: 0, tracked: true);
+  @override
+  List<Wal> get uploadedWals => const [];
+  @override
+  List<Wal> get missingWals => wals;
+  @override
+  int get missingWalsInSeconds => wals.fold(0, (sum, wal) => sum + wal.seconds);
+  @override
+  int get needsAttentionWalsCount => 0;
+  @override
+  List<Wal> get syncedWals => const [];
+  @override
+  List<Wal> get pendingDeletableWals => wals;
+  @override
+  List<Wal> get retryableAttentionWals => const [];
+  @override
+  bool get syncCompleted => false;
+  @override
+  WalStatusFilter get statusFilter => WalStatusFilter.pending;
+  @override
+  StorageAmounts get storageAmounts => StorageAmounts.of(wals);
+  @override
+  int get pendingStatusCount => wals.length;
+  @override
+  int get syncedStatusCount => 0;
+  @override
+  int get corruptedStatusCount => 0;
+  @override
+  List<Wal> get filteredByStatusWals => wals;
+  @override
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => wals;
+  @override
+  Future<void> refreshWals() async {}
+  @override
+  Future<void> discoverDeviceWals({String? firmwareVersion}) async {}
   @override
   List<Wal> get allWals => wals;
   @override
@@ -87,42 +147,46 @@ Wal _kept(DateTime start, int seconds) => Wal(
       keptForAllowance: true,
     );
 
-Wal _heldUpload(DateTime start, int seconds) => Wal(
+/// Kept by the allowance, but part of a conversation Omi already saved.
+Wal _linked(DateTime start, int seconds) => _kept(start, seconds)
+  ..capturedOnDeviceOnly = false
+  ..conversationId = 'conversation';
+
+/// Waiting to upload while the server refuses this plan.
+Wal _waiting(DateTime start, int seconds) => Wal(
       timerStart: start.millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
       seconds: seconds,
-      status: WalStatus.uploaded,
-      uploadedAt: _now.millisecondsSinceEpoch ~/ 1000,
+      status: WalStatus.miss,
       storage: WalStorage.disk,
       device: 'omi',
-      allowanceHeldUntil: DateTime(2027, 1, 1).millisecondsSinceEpoch ~/ 1000,
+      filePath: 'audio_waiting.bin',
     );
 
-Future<void> _loadFonts() async {
-  final fonts = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List<dynamic>;
-  for (final entry in fonts) {
-    final loader = FontLoader(entry['family'] as String);
-    for (final font in entry['fonts'] as List<dynamic>) {
-      loader.addFont(rootBundle.load(font['asset'] as String));
-    }
-    await loader.load();
-  }
-  for (final family in const [
-    'Roboto',
-    'CupertinoSystemText',
-    'CupertinoSystemDisplay',
-    '.SF UI Text',
-    '.SF UI Display',
-    '.SF Pro Text',
-    '.SF Pro Display',
-    'FlutterTest',
-  ]) {
-    final loader = FontLoader(family);
-    for (final font in ['REGULAR', 'MEDIUM', 'BOLD']) {
-      loader.addFont(sfProFont('SFPRODISPLAY$font.OTF'));
-    }
-    await loader.load();
-  }
+class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+  @override
+  String currentFirmwareVersion = 'Unknown';
+  @override
+  bool isConnected = false;
+  @override
+  RingStatus? get ringStatus => null;
+  @override
+  Future<void> refreshRingStorageStatus() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Account extends ChangeNotifier implements UserProvider {
+  @override
+  bool get privateCloudSyncEnabled => false;
+  @override
+  bool get privateCloudSyncKnown => true;
+  @override
+  bool get privateCloudSyncSaving => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 OnDeviceTranscriptionController _controller(
@@ -169,24 +233,27 @@ const _offer = PaywallOffer(
   yearly: PaywallPrice(priceId: 'price_year', interval: 'year', amountMinor: 26991, currency: 'usd'),
 );
 
-Future<void> _show(WidgetTester tester, Widget home, UsageProvider usage, Brightness b, {double height = 852}) async {
+Future<void> _show(WidgetTester tester, Widget home, UsageProvider usage, Brightness b,
+    {double height = 852, _FakeSync? sync}) async {
   tester.view.physicalSize = Size(393, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   OmiColors.active = OmiColors.forBrightness(b);
-  final theme = buildOmiTheme(brightness: b);
   await tester.pumpWidget(RepaintBoundary(
     key: _boundary,
     child: MultiProvider(
       providers: [
-        ChangeNotifierProvider<SyncProvider>.value(value: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 95 * 60)])),
+        ChangeNotifierProvider<SyncProvider>.value(
+            value: sync ?? _FakeSync([_kept(DateTime(2026, 12, 2, 8), 95 * 60)])),
+        ChangeNotifierProvider<DeviceProvider>.value(value: _Device()),
+        ChangeNotifierProvider<UserProvider>.value(value: _Account()),
         ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),
         ChangeNotifierProvider<UsageProvider>.value(value: usage),
       ],
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         locale: const Locale('en'),
-        theme: theme.copyWith(platform: TargetPlatform.iOS),
+        theme: renderEvidenceTheme(brightness: b),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: home,
@@ -200,9 +267,10 @@ Future<void> _show(WidgetTester tester, Widget home, UsageProvider usage, Bright
 Future<void> _snap(WidgetTester tester, String name) async {
   expect(tester.takeException(), isNull);
   if (_renderDir.isEmpty) return;
+  await precacheRenderImages(tester);
   await tester.runAsync(() async {
     final render = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final image = await render.toImage(pixelRatio: 2);
+    final image = await render.toImage(pixelRatio: 3);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     await Directory(_renderDir).create(recursive: true);
     await File('$_renderDir/$name.png').writeAsBytes(Uint8List.sublistView(bytes!));
@@ -232,7 +300,7 @@ class _CloudRow extends StatelessWidget {
 }
 
 void main() {
-  setUpAll(_loadFonts);
+  setUpAll(loadFonts);
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -270,7 +338,7 @@ void main() {
                           child: PhoneKeptAudioCard(controller: controller)))),
               usage,
               b,
-              height: 300);
+              height: 340);
           await _snap(tester, '3-phone-kept-${phoneReady ? 'ready' : 'unsupported'}-$tag');
         }
       });
@@ -296,4 +364,94 @@ void main() {
       });
     }
   }
+
+  const noPhone = "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.";
+  final on = DateTime(2026, 12, 2, 8);
+  for (final b in [Brightness.dark, Brightness.light]) {
+    for (final (state, phase, wals, title, body) in [
+      (
+        'linked-only',
+        OnDeviceModelPhase.installed,
+        [_linked(on, 80 * 60)],
+        '1h 20m on your phone',
+        "This audio belongs to saved conversations, so your phone can't transcribe it. "
+            'Upgrade to Omi Pro for cloud transcription.'
+      ),
+      (
+        'linked-mixed',
+        OnDeviceModelPhase.installed,
+        [_kept(on, 50 * 60), _linked(on.subtract(const Duration(days: 1)), 80 * 60)],
+        '2h 10m on your phone',
+        'Your phone transcribes 50m for free while it charges. '
+            'The other 1h 20m belongs to saved conversations and needs Omi Pro.'
+      ),
+      ('unsupported-phone', OnDeviceModelPhase.unsupported, [_kept(on, 95 * 60)], '1h 35m on your phone', noPhone),
+      ('uploads-refused', OnDeviceModelPhase.unsupported, [_waiting(on, 95 * 60)], 'Uploads paused for now', noPhone),
+    ]) {
+      testWidgets('Plan & Usage: $state (${b.name})', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final refused = state == 'uploads-refused';
+          final controller = _controller(phase: phase);
+          addTearDown(controller.dispose);
+          final original = OnDeviceTranscriptionController.instance;
+          OnDeviceTranscriptionController.instance = controller;
+          addTearDown(() => OnDeviceTranscriptionController.instance = original);
+          final usage = _usage(_sub(_User.newPolicy))
+            ..debugSetUsage(
+                'today',
+                UsageStats(
+                    transcriptionSeconds: 2 * 3600 + 14 * 60,
+                    speechSeconds: 0,
+                    wordsTranscribed: 18420,
+                    insightsGained: 23,
+                    memoriesCreated: 9),
+                const []);
+          addTearDown(usage.dispose);
+          final sync = _FakeSync(wals, reason: refused ? RateLimitReason.planRefused : null);
+          await _show(tester, const UsagePage(debugSkipFetch: true), usage, b, height: 1040, sync: sync);
+          final card = find.byKey(Key(refused ? 'uploads_need_plan_card' : 'phone_kept_audio_card'));
+          expect(find.descendant(of: card, matching: find.text(title)), findsOneWidget);
+          expect(find.descendant(of: card, matching: find.text(body)), findsOneWidget);
+          expect(find.descendant(of: card, matching: find.text('Upgrade to Omi Pro')), findsOneWidget);
+          expect(find.text('Transcribe on This Phone'), state == 'linked-mixed' ? findsOneWidget : findsNothing);
+          expect(find.text("Use This Month's Minutes"), findsNothing);
+          expect(find.text('Transcribed on this phone'),
+              phase == OnDeviceModelPhase.unsupported ? findsNothing : findsOneWidget);
+          await _snap(tester, '5-plan-usage-$state-${b.name}');
+
+          await _show(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), usage, b, sync: sync);
+          expect(find.text('All recordings are synced'), findsNothing);
+          expect(find.text(body), findsOneWidget);
+          await _snap(tester, '6-on-the-way-$state-${b.name}');
+
+          if (!refused) return;
+          await _show(tester, const AutoSyncPage(), usage, b, sync: sync);
+          expect(find.text(title), findsOneWidget);
+          expect(find.text(noPhone), findsOneWidget);
+          expect(find.text('Upgrade'), findsOneWidget);
+          await _snap(tester, '7-offline-sync-$state-${b.name}');
+          await _show(tester, const SyncPage(), usage, b, sync: sync);
+          expect(find.text(noPhone), findsOneWidget);
+          expect(find.text('Upgrade'), findsOneWidget);
+          await _snap(tester, '7-offline-sync-classic-$state-${b.name}');
+        });
+      });
+    }
+  }
+
+  testWidgets('a paid plan is never told its linked audio needs one', (tester) async {
+    final usage = UsageProvider()
+      ..debugSetSubscription(UserSubscriptionResponse(
+        subscription: Subscription(plan: PlanType.unlimited, status: SubscriptionStatus.active),
+        transcriptionSecondsUsed: 0,
+        transcriptionSecondsLimit: 0,
+        wordsTranscribedUsed: 0,
+        insightsGainedUsed: 0,
+        transcriptionAllowance: const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_unlimited'),
+      ));
+    addTearDown(usage.dispose);
+    await _show(tester, const Scaffold(body: HeldAudioSection()), usage, Brightness.dark,
+        sync: _FakeSync([_linked(on, 80 * 60)]));
+    expect(find.byKey(const Key('phone_kept_audio_card')), findsNothing);
+  });
 }

@@ -5411,6 +5411,16 @@
    "identified": true,
    "purpose": "product",
    "note": "SCA-3665: was kept at 100% by the deleted keep-list marker auto-keep; no saved insight or repo reader, so it takes the 2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
+  },
+  "On Device Capability Observed": {
+   "est_events_per_day": 3500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/on-device-capability.sql"
+   ],
+   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from about 8,659 free accounts active in 30 days; replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); a share of accounts, so readers need no reweighting."
   }
  }
 }

@@ -12418,8 +12418,8 @@
     "phoneKeptAudioTranscribing": "Расшыфроўка на гэтым тэлефоне…",
     "phoneKeptAudioSettingUp": "Падрыхтоўка расшыфроўкі на тэлефоне",
     "phoneKeptAudioWaitingForWifi": "Падключыцеся да Wi-Fi, каб наладзіць расшыфроўку на тэлефоне",
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
-    "processOnPhoneNow": "Апрацаваць на тэлефоне зараз",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "useThisMonthsMinutes": "Выкарыстаць хвіліны гэтага месяца",
     "phoneKeptUploadStarted": "Загрузка з выкарыстаннем хвілін гэтага месяца",
     "cloudHeldAudioTitle": "{duration} чакае",
@@ -12773,5 +12773,10 @@
     "playRestoreOtherSignInTitle": "Мы знайшлі ваш Omi Pro",
     "playRestoreUnavailableTitle": "Аднаўленне не завяршылася",
     "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
-    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "cloudWindowEndingTitle": "Unlimited cloud transcription ends soon",
+    "cloudWindowEndingBody": "Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "continueOnThisPhone": "Continue on This Phone"
 }

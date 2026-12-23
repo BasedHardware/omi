@@ -17,6 +17,7 @@ import 'package:omi/services/wals/checked_wal_file.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -106,6 +107,7 @@ class SyncUploadGate {
   );
 
   static const int _statusRetryCooldownSeconds = 60;
+  static const int _capableRefusalCooldownSeconds = 15 * 60;
 
   final SyncRateLimiter _limiter;
   final SyncFilesUploader _uploader;
@@ -301,6 +303,7 @@ class SyncUploadGate {
           kind: switch (reason) {
             RateLimitReason.backendBusy || RateLimitReason.dispatchHold => SyncRateLimitKind.backendCapacity,
             RateLimitReason.edgeThrottle => SyncRateLimitKind.edgeThrottle,
+            RateLimitReason.planRefused => SyncRateLimitKind.planRefused,
             _ => SyncRateLimitKind.fairUse,
           },
           retryAfterSeconds: _limiter.activeRetryAfterSeconds,
@@ -464,6 +467,13 @@ class SyncUploadGate {
         }
         if (error.reasonCode == 'dispatch_hold') {
           _limiter.markDispatchHoldLimited(retryAfterSeconds: error.retryAfterSeconds);
+        } else if (error.kind == SyncRateLimitKind.planRefused && PhoneFirst.capable) {
+          // Sent before this phone was known to transcribe by itself. The next try offers to keep
+          // the recording here, so it must not wait out the plan's day.
+          _limiter.markLimited(
+            retryAfterSeconds: _capableRefusalCooldownSeconds,
+            reason: RateLimitReason.edgeThrottle,
+          );
         } else {
           _limiter.markLimited(
             retryAfterSeconds: error.retryAfterSeconds,

@@ -32,6 +32,7 @@ import 'package:omi/pages/settings/widgets/usage/usage_stat_tile.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -544,9 +545,12 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               ],
             ),
           if (!isPaid) ...[
-            const SizedBox(height: OmiSpacing.xxs),
-            Text(context.l10n.onDeviceTranscribedOnPhone,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            // Not a claim to make on a phone that has no speech engine.
+            if (phoneKeptEngineState(OnDeviceTranscriptionController.instance) != PhoneKeptEngineState.unsupported) ...[
+              const SizedBox(height: OmiSpacing.xxs),
+              Text(context.l10n.onDeviceTranscribedOnPhone,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            ],
             const SizedBox(height: OmiSpacing.md),
             OmiButton(
               label: context.l10n.upgrade,

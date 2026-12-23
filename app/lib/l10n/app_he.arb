@@ -12418,8 +12418,8 @@
     "phoneKeptAudioTranscribing": "מתמלל בטלפון הזה…",
     "phoneKeptAudioSettingUp": "מכין תמלול בטלפון",
     "phoneKeptAudioWaitingForWifi": "התחבר ל-Wi-Fi כדי להגדיר תמלול בטלפון",
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
-    "processOnPhoneNow": "תמלל עכשיו בטלפון",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "useThisMonthsMinutes": "השתמש בדקות של החודש",
     "phoneKeptUploadStarted": "מעלה באמצעות דקות החודש",
     "cloudHeldAudioTitle": "{duration} בהמתנה",
@@ -12773,5 +12773,10 @@
     "playRestoreOtherSignInTitle": "מצאנו את ה־Omi Pro שלך",
     "playRestoreUnavailableTitle": "השחזור לא הושלם",
     "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
-    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "cloudWindowEndingTitle": "Unlimited cloud transcription ends soon",
+    "cloudWindowEndingBody": "Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "continueOnThisPhone": "Continue on This Phone"
 }

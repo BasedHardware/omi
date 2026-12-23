@@ -796,6 +796,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cloudStorageDisabled',
     'cloudStorageEnabled',
     'cloudTranscription',
+    'cloudWindowEndingBody',
+    'cloudWindowEndingTitle',
     'cmdRequired',
     'collapseAction',
     'collectingData',
@@ -930,6 +932,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'continueAnyway',
     'continueButton',
     'continueDeletingButton',
+    'continueOnThisPhone',
     'continueRecording',
     'continueText',
     'continueWithApple',
@@ -2977,6 +2980,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneFreeCallLimitReached',
     'phoneGetStarted',
     'phoneHideKeypad',
+    'phoneKeptAudioLinkedSubtitle',
     'phoneKeptAudioSettingUp',
     'phoneKeptAudioSubtitle',
     'phoneKeptAudioTranscribing',
@@ -4909,6 +4913,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceRecognized': ['name'],
     'phoneFreeCallsRemaining': ['remaining', 'limit'],
     'phoneFreeCallsRemainingWithMax': ['remaining', 'limit', 'minutes'],
+    'phoneKeptAudioMixedSubtitle': ['freeAmount', 'linkedAmount'],
     'phoneKeptAudioTitle': ['duration'],
     'phoneOnlySendBefore': ['date'],
     'phoneRecordingsSendDuration': ['duration'],
@@ -8373,6 +8378,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('cloudTranscription', localeName) ?? super.cloudTranscription;
 
   @override
+  String get cloudWindowEndingBody =>
+      RemoteCopy.active?.text('cloudWindowEndingBody', localeName) ?? super.cloudWindowEndingBody;
+
+  @override
+  String get cloudWindowEndingTitle =>
+      RemoteCopy.active?.text('cloudWindowEndingTitle', localeName) ?? super.cloudWindowEndingTitle;
+
+  @override
   String get cmdRequired => RemoteCopy.active?.text('cmdRequired', localeName) ?? super.cmdRequired;
 
   @override
@@ -8959,6 +8972,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get continueDeletingButton =>
       RemoteCopy.active?.text('continueDeletingButton', localeName) ?? super.continueDeletingButton;
+
+  @override
+  String get continueOnThisPhone =>
+      RemoteCopy.active?.text('continueOnThisPhone', localeName) ?? super.continueOnThisPhone;
 
   @override
   String get continueRecording => RemoteCopy.active?.text('continueRecording', localeName) ?? super.continueRecording;
@@ -17574,6 +17591,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get phoneHideKeypad => RemoteCopy.active?.text('phoneHideKeypad', localeName) ?? super.phoneHideKeypad;
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      RemoteCopy.active?.text('phoneKeptAudioLinkedSubtitle', localeName) ?? super.phoneKeptAudioLinkedSubtitle;
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) =>
+      RemoteCopy.active?.format('phoneKeptAudioMixedSubtitle', localeName, [freeAmount, linkedAmount]) ??
+      super.phoneKeptAudioMixedSubtitle(freeAmount, linkedAmount);
 
   @override
   String get phoneKeptAudioSettingUp =>

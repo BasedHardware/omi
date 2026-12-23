@@ -4944,8 +4944,8 @@
     "phoneKeptAudioTranscribing": "Probíhá přepis v tomto telefonu…",
     "phoneKeptAudioSettingUp": "Připravuje se přepis v telefonu",
     "phoneKeptAudioWaitingForWifi": "Připojte se k Wi-Fi a nastavte přepis v telefonu",
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
-    "processOnPhoneNow": "Zpracovat hned na telefonu",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "useThisMonthsMinutes": "Použít minuty na tento měsíc",
     "phoneKeptUploadStarted": "Nahrávání s využitím minut na tento měsíc",
     "cloudHeldAudioTitle": "{duration} čeká",
@@ -5299,5 +5299,10 @@
     "playRestoreOtherSignInTitle": "Našli jsme vaše Omi Pro",
     "playRestoreUnavailableTitle": "Obnovení nebylo dokončeno",
     "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
-    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "cloudWindowEndingTitle": "Unlimited cloud transcription ends soon",
+    "cloudWindowEndingBody": "Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "continueOnThisPhone": "Continue on This Phone"
 }

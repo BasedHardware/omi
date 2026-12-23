@@ -4944,8 +4944,8 @@
     "phoneKeptAudioTranscribing": "이 휴대폰에서 텍스트로 변환 중…",
     "phoneKeptAudioSettingUp": "휴대폰에서 텍스트 변환을 준비하는 중",
     "phoneKeptAudioWaitingForWifi": "휴대폰에서 텍스트 변환을 설정하려면 Wi-Fi에 연결하세요",
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
-    "processOnPhoneNow": "지금 휴대폰에서 텍스트로 변환",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "useThisMonthsMinutes": "이번 달 분량 사용",
     "phoneKeptUploadStarted": "이번 달 분량으로 업로드 중",
     "cloudHeldAudioTitle": "대기 중인 {duration}",
@@ -5299,5 +5299,10 @@
     "playRestoreOtherSignInTitle": "Omi Pro를 찾았습니다",
     "playRestoreUnavailableTitle": "복원이 완료되지 않았습니다",
     "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
-    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "cloudWindowEndingTitle": "Unlimited cloud transcription ends soon",
+    "cloudWindowEndingBody": "Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "continueOnThisPhone": "Continue on This Phone"
 }

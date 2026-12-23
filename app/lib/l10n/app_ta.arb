@@ -12418,8 +12418,8 @@
     "phoneKeptAudioTranscribing": "இந்த போனில் எழுத்தாக்குகிறது…",
     "phoneKeptAudioSettingUp": "போனில் எழுத்தாக்கத்தைத் தயாராக்குகிறது",
     "phoneKeptAudioWaitingForWifi": "போனில் எழுத்தாக்கத்தை அமைக்க Wi-Fi-க்கு இணையுங்கள்",
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
-    "processOnPhoneNow": "இப்போது போனில் செயலாக்கவும்",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "useThisMonthsMinutes": "இந்த மாத நிமிடங்களைப் பயன்படுத்தவும்",
     "phoneKeptUploadStarted": "இந்த மாத நிமிடங்களைப் பயன்படுத்தி பதிவேற்றுகிறது",
     "cloudHeldAudioTitle": "{duration} காத்திருக்கிறது",
@@ -12773,5 +12773,10 @@
     "playRestoreOtherSignInTitle": "உங்கள் Omi Pro கிடைத்தது",
     "playRestoreUnavailableTitle": "மீட்டமைப்பு முடிக்கப்படவில்லை",
     "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
-    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "cloudWindowEndingTitle": "Unlimited cloud transcription ends soon",
+    "cloudWindowEndingBody": "Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "continueOnThisPhone": "Continue on This Phone"
 }

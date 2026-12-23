@@ -16484,10 +16484,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Maak verbinding met wifi om transcriptie op je telefoon in te stellen';
 
   @override
-  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
+  String get phoneKeptAudioUnsupported =>
+      'This phone can\'t transcribe on-device. Upgrade to Omi Pro for cloud transcription.';
 
   @override
-  String get processOnPhoneNow => 'Nu transcriberen op telefoon';
+  String get processOnPhoneNow => 'Transcribe on This Phone';
 
   @override
   String get useThisMonthsMinutes => 'Minuten van deze maand gebruiken';
@@ -17810,4 +17811,23 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get cloudHeldAudioBodyFree =>
       'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'This audio belongs to saved conversations, so your phone can\'t transcribe it. Upgrade to Omi Pro for cloud transcription.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Your phone transcribes $freeAmount for free while it charges. The other $linkedAmount belongs to saved conversations and needs Omi Pro.';
+  }
+
+  @override
+  String get cloudWindowEndingTitle => 'Unlimited cloud transcription ends soon';
+
+  @override
+  String get cloudWindowEndingBody =>
+      'Unlimited on-device transcription continues for free: automatically overnight while your phone charges, or on demand anytime (uses battery).';
+
+  @override
+  String get continueOnThisPhone => 'Continue on This Phone';
 }
