@@ -119,24 +119,25 @@ def _daily_retry_form(answer: Any, body: dict[str, Any]) -> JSONResponse:
 
 def settle(answer: Any, headers: Mapping[str, str], names: Sequence[str]) -> Any:
     """The final form of one upload POST's 503, returned or raised. Counts what the phone will see."""
-    _, reason, branch, _ = attribute(answer)
-    reason = bounded_reason(reason)
-    if reason == capture_receipt_telemetry.UNKNOWN:
-        reason = branch
+    _, reason, _, _ = attribute(answer)
     client = _affected_client(headers)
     body = _body(answer)
-    outcome = 'plain'
+    converted = recent = False
     if enabled():
         if body.get('code') == CODE:
             answer.headers[HEADER] = VALUE
         elif client is not None:
-            if not names or _may_be_stopped(names):  # No name cannot prove a recent file.
-                answer, outcome = _daily_retry_form(answer, body), 'converted'
-            else:
-                outcome = 'recent'
-    if outcome != 'converted' and (answer.headers or {}).get(HEADER) == VALUE:
-        outcome = 'marked'
-    MARKS.labels(method='POST', outcome=outcome, client=client or 'other', reason=reason).inc()
+            converted = not names or _may_be_stopped(names)  # No name cannot prove a recent file.
+            recent = not converted
+    marked = (answer.headers or {}).get(HEADER) == VALUE
+    if converted:
+        answer = _daily_retry_form(answer, body)
+    MARKS.labels(
+        method='POST',
+        outcome='converted' if converted else 'marked' if marked else 'recent' if recent else 'plain',
+        client=client or 'other',
+        reason=bounded_reason(reason),
+    ).inc()
     return answer
 
 
@@ -144,5 +145,5 @@ def must_upload(claims: Iterable[dict[str, str]]) -> bool:
     """Whether a probe refusal could stop one of these files for good."""
     if not enabled() or not _may_be_stopped(claim['name'] for claim in claims):
         return False
-    MARKS.labels(method='PUT', outcome='probe_to_upload', client='other', reason='-').inc()
+    MARKS.labels(method='PUT', outcome='probe_to_upload', client='other', reason='unknown').inc()
     return True
