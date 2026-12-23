@@ -25,6 +25,7 @@ import yaml
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SHA_RE = re.compile(r"^[a-f0-9]{40}$")
+IMAGE_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?@sha256:[a-f0-9]{64}$")
 SCHEMA_VERSION = 2
 RECEIPT_SCHEMA_VERSION = 1
 ROOT = Path(__file__).resolve().parents[2]
@@ -871,6 +872,7 @@ def admit_source(repository: Path, *, release_sha: str, workflow_sha: str) -> st
 ROLLBACK_PACKET_FIELDS = {
     "schema",
     "forward_run_id",
+    "forward_repository",
     "forward_source_sha",
     "forward_digest",
     "forward_deployment_uid",
@@ -878,7 +880,10 @@ ROLLBACK_PACKET_FIELDS = {
     "prior_qualification_run_id",
     "prior_digest",
     "prior_deployment_uid",
-    "prior_config_sha256",
+    "prior_generation",
+    "prior_template_sha256",
+    "prior_live_config_sha256",
+    "prior_policy_sha256",
     "traffic_distribution",
 }
 ROLLBACK_POLICY_EXPECTED = {
@@ -888,6 +893,28 @@ ROLLBACK_POLICY_EXPECTED = {
     "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
     "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
 }
+ROLLBACK_RESTORE_KEYS = tuple(ROLLBACK_POLICY_EXPECTED)
+ROLLBACK_CONFIG_MAP = "prod-omi-backend-config"
+PUSHER_WORKFLOW_PATH = ".github/workflows/gcp_backend_pusher.yml"
+FORWARD_MUTATION_STEPS = (
+    "Admit checked-out production source and image identity",
+    "Select development-qualified Pusher digest for production",
+    "Deploy Pusher to GKE cluster using Helm",
+    "Record exact live production Pusher deployment receipt",
+)
+
+
+def config_map_fingerprint(config_map: dict[str, Any]) -> str:
+    data = config_map.get("data") if isinstance(config_map.get("data"), dict) else {}
+    binary = config_map.get("binaryData") if isinstance(config_map.get("binaryData"), dict) else {}
+    return canonical_sha256({"data": data, "binaryData": binary})
+
+
+def deployment_template_sha256(deployment: dict[str, Any]) -> str:
+    template = ((deployment.get("spec") or {}).get("template")) if isinstance(deployment, dict) else None
+    if not isinstance(template, dict):
+        raise ValueError("Deployment has no spec.template")
+    return canonical_sha256(template)
 
 
 def rollback_policy_errors(manifest_path: Path) -> list[str]:
@@ -925,6 +952,8 @@ def _validate_rollback_packet(packet: Any, expected_digest: str, expected_qualif
     for key in ("forward_source_sha", "prior_source_sha"):
         if not SHA_RE.fullmatch(str(packet.get(key) or "")):
             raise SourceAdmissionError(f"rollback packet {key} must be a full commit SHA")
+    if packet["forward_source_sha"] == packet["prior_source_sha"]:
+        raise SourceAdmissionError("rollback packet forward and prior sources must differ")
     for key in ("forward_digest", "prior_digest"):
         if not DIGEST_RE.fullmatch(str(packet.get(key) or "")):
             raise SourceAdmissionError(f"rollback packet {key} must be an exact sha256 digest")
@@ -937,17 +966,24 @@ def _validate_rollback_packet(packet: Any, expected_digest: str, expected_qualif
         or packet["prior_qualification_run_id"] != expected_qualification_run_id
     ):
         raise SourceAdmissionError("rollback packet qualification run does not match the dispatched qualification run")
+    if type(packet.get("forward_run_id")) is not int or packet["forward_run_id"] <= 0:
+        raise SourceAdmissionError("rollback packet forward_run_id must be a positive run id")
+    if not isinstance(packet.get("forward_repository"), str) or not IMAGE_RE.fullmatch(
+        f"{packet['forward_repository']}@{packet['forward_digest']}"
+    ):
+        raise SourceAdmissionError("rollback packet forward_repository is malformed")
     for key in ("forward_deployment_uid", "prior_deployment_uid"):
         if not isinstance(packet.get(key), str) or not packet[key]:
             raise SourceAdmissionError(f"rollback packet {key} is missing")
-    if packet["schema"] != 1 or packet["traffic_distribution"] != "":
-        raise SourceAdmissionError("rollback packet must restore an empty Service trafficDistribution (no PreferClose)")
-    if type(packet.get("forward_run_id")) is not int or packet["forward_run_id"] <= 0:
-        raise SourceAdmissionError("rollback packet forward_run_id must be a positive signed run id")
     if packet["forward_deployment_uid"] != packet["prior_deployment_uid"]:
         raise SourceAdmissionError("rollback packet prior UID must equal the forward Deployment UID")
-    if not DIGEST_RE.fullmatch(str(packet.get("prior_config_sha256") or "")):
-        raise SourceAdmissionError("rollback packet prior_config_sha256 must be an exact sha256 digest")
+    if type(packet.get("prior_generation")) is not int or packet["prior_generation"] <= 0:
+        raise SourceAdmissionError("rollback packet prior_generation must be a positive integer")
+    for key in ("prior_template_sha256", "prior_live_config_sha256", "prior_policy_sha256"):
+        if not DIGEST_RE.fullmatch(str(packet.get(key) or "")):
+            raise SourceAdmissionError(f"rollback packet {key} must be an exact sha256 digest")
+    if packet["schema"] != 1 or packet["traffic_distribution"] != "":
+        raise SourceAdmissionError("rollback packet must restore an empty Service trafficDistribution (no PreferClose)")
 
 
 def admit_rollback(
@@ -974,7 +1010,6 @@ def admit_rollback(
             raise SourceAdmissionError("rollback and control sources must be merged ancestors of fresh origin/main")
     if packet["prior_source_sha"] != release_sha:
         raise SourceAdmissionError("rollback packet prior source does not match the admitted release source")
-    # Pin current controls independently: the dispatching workflow controls must equal fresh main.
     compared = _git(repository, "diff", "--quiet", workflow_sha, "origin/main", "--", *CONTROL_PATHS)
     if compared.returncode:
         raise SourceAdmissionError("Pusher deployment controls are not current with origin/main")
@@ -982,90 +1017,183 @@ def admit_rollback(
     if _runtime_policy(repository, workflow_sha) != _runtime_policy(repository, main_sha):
         raise SourceAdmissionError("Pusher runtime policy is not current with origin/main")
     policy_sha = _rollback_policy_sha256(repository, release_sha)
-    if packet["prior_config_sha256"] != policy_sha:
-        raise SourceAdmissionError("rollback packet prior_config_sha256 does not match the pre-roll source policy")
+    if packet["prior_policy_sha256"] != policy_sha:
+        raise SourceAdmissionError("rollback packet prior_policy_sha256 does not match the pre-roll source policy")
     return release_sha
 
 
-def verify_rollback_live(packet: Any, deployment: Any, service: Any) -> list[str]:
-    """Refuse a rollback unless live is still the exact authorized forward candidate and Service state."""
-    errors = []
-    try:
-        meta = deployment.get("metadata") or {}
-        template = (deployment.get("spec") or {}).get("template") or {}
-        containers = (template.get("spec") or {}).get("containers") or []
-        pusher = next(item for item in containers if item.get("name") == "pusher")
-        image = str(pusher.get("image") or "")
-        live_digest = image.partition("@")[2]
-        if meta.get("uid") != packet["forward_deployment_uid"]:
-            errors.append("live Deployment UID does not match the authorized forward transition")
-        if live_digest != packet["forward_digest"]:
-            errors.append("live Pusher image does not match the authorized forward digest")
-        traffic = (service.get("spec") or {}).get("trafficDistribution")
-        if traffic not in (None, ""):
-            errors.append("live Pusher Service still sets trafficDistribution")
-    except (AttributeError, KeyError, StopIteration, TypeError) as exc:
-        errors.append(f"could not read live Pusher Deployment or Service state: {exc}")
-    return errors
+def rollback_config_plan(live_config: Any, preroll_config: Any) -> tuple[dict[str, Any], str]:
+    """Return (merge-patch, expected-fingerprint) restoring only pre-roll regional/Pusher keys.
+
+    Unrelated shared ConfigMap settings stay at their live forward values.
+    """
+    for label, config in (("live", live_config), ("pre-roll rendered", preroll_config)):
+        if not isinstance(config, dict) or (config.get("metadata") or {}).get("name") != ROLLBACK_CONFIG_MAP:
+            raise SourceAdmissionError(f"{label} ConfigMap is not {ROLLBACK_CONFIG_MAP}")
+        if not isinstance(config.get("data"), dict):
+            raise SourceAdmissionError(f"{label} ConfigMap has no data mapping")
+    preroll_data = preroll_config["data"]
+    for key, expected in ROLLBACK_POLICY_EXPECTED.items():
+        if preroll_data.get(key) != expected:
+            raise SourceAdmissionError(f"pre-roll rendered ConfigMap {key} must be {expected!r}")
+    live_data = live_config["data"]
+    expected_data = dict(live_data)
+    patch_data: dict[str, Any] = {}
+    for key in ROLLBACK_RESTORE_KEYS:
+        if live_data.get(key) != preroll_data[key]:
+            expected_data[key] = preroll_data[key]
+            patch_data[key] = preroll_data[key]
+    binary = live_config.get("binaryData") if isinstance(live_config.get("binaryData"), dict) else {}
+    expected = {"metadata": {"name": ROLLBACK_CONFIG_MAP}, "data": expected_data, "binaryData": binary}
+    return {"data": patch_data}, config_map_fingerprint(expected)
+
+
+def _steps_by_name(jobs_json: Any) -> dict[str, str]:
+    if not isinstance(jobs_json, dict) or not isinstance(jobs_json.get("jobs"), list):
+        raise ValueError("forward jobs JSON has no jobs list")
+    deploy = next((job for job in jobs_json["jobs"] if isinstance(job, dict) and job.get("name") == "deploy"), None)
+    if not isinstance(deploy, dict):
+        raise ValueError("forward run has no deploy job")
+    return {
+        str(step.get("name")): str(step.get("conclusion"))
+        for step in (deploy.get("steps") or [])
+        if isinstance(step, dict)
+    }
 
 
 def verify_forward_receipt(
-    packet: Any, run_json: Any, receipt: Any, live_receipt: Any, service: Any, *, after_config_changes: bool = False
+    packet: Any,
+    run_json: Any,
+    jobs_json: Any,
+    receipt: Any,
+    live_receipt: Any,
+    deployment: Any,
+    service: Any,
+    *,
+    expected_config_sha256: str | None = None,
+    forward_config_sha256: str | None = None,
+    forward_template_sha256: str | None = None,
+    after_config_changes: bool = False,
 ) -> list[str]:
-    """Bind the rollback to the verified forward run receipt and re-recorded live identity."""
-    errors = []
+    """Bind rollback to independently verified forward transition evidence and the re-recorded live state."""
+    errors: list[str] = []
+    if after_config_changes and not expected_config_sha256:
+        errors.append("after-config check requires the exact expected config sha256")
     try:
-        if receipt.get("schema_version") != 1 or receipt.get("environment") != "prod":
-            errors.append("forward deployment receipt has an unexpected schema or environment")
-        if receipt.get("run_id") != packet["forward_run_id"]:
-            errors.append("forward deployment receipt run_id does not match the rollback packet")
-        if receipt.get("source_sha") != packet["forward_source_sha"]:
-            errors.append("forward deployment receipt source does not match the rollback packet")
-        image = receipt.get("image") if isinstance(receipt.get("image"), dict) else {}
-        if image.get("digest") != packet["forward_digest"]:
-            errors.append("forward deployment receipt digest does not match the rollback packet")
-        live_identity = receipt.get("live_identity") if isinstance(receipt.get("live_identity"), dict) else {}
-        if live_identity.get("deployment_uid") != packet["forward_deployment_uid"]:
-            errors.append("forward deployment receipt UID does not match the rollback packet")
-        if live_identity.get("deployment_uid") != packet["prior_deployment_uid"]:
-            errors.append("forward receipt UID does not equal the recorded prior UID")
-        if type(live_identity.get("generation")) is not int or live_identity.get("generation") <= 0:
-            errors.append("forward deployment receipt lacks an expected generation")
-        if receipt.get("live_pod_template_sha256") != receipt.get("expected_pod_template_sha256"):
-            errors.append("forward deployment receipt template mismatch")
-        if not str(receipt.get("live_pod_template_sha256") or "").startswith("sha256:"):
-            errors.append("forward deployment receipt lacks a template sha256")
-        if not str(receipt.get("config_sha256") or "").startswith("sha256:"):
-            errors.append("forward deployment receipt lacks a ConfigMap sha256")
         for key, expected in (
-            ("workflow_path", ".github/workflows/gcp_backend_pusher.yml"),
+            ("path", PUSHER_WORKFLOW_PATH),
             ("event", "workflow_dispatch"),
             ("head_branch", "main"),
             ("run_attempt", 1),
             ("status", "completed"),
         ):
-            actual = run_json.get("path") if key == "workflow_path" else run_json.get(key)
-            if actual != expected:
+            if run_json.get(key) != expected:
                 errors.append(f"forward workflow run {key} does not match {expected}")
         if run_json.get("id") != packet["forward_run_id"]:
             errors.append("forward workflow run id does not match the rollback packet")
+        if run_json.get("conclusion") not in {"success", "failure"}:
+            errors.append("forward workflow run conclusion is not terminal")
         if (run_json.get("head_repository") or {}).get("full_name") != "BasedHardware/omi":
             errors.append("forward workflow run is not in BasedHardware/omi")
-        # Re-recorded live identity must still equal the forward receipt.
-        for key in ("live_pod_template_sha256", "config_sha256"):
-            if after_config_changes and key == "config_sha256":
-                continue
-            if live_receipt.get(key) != receipt.get(key):
-                errors.append(f"live {key} drifted from the forward deployment receipt")
-        live = live_receipt.get("live_identity") if isinstance(live_receipt.get("live_identity"), dict) else {}
+        steps = _steps_by_name(jobs_json)
+        for name in FORWARD_MUTATION_STEPS:
+            if steps.get(name) != "success":
+                errors.append(f"forward deploy step {name!r} did not succeed")
+        if receipt is None:
+            if steps.get("Upload protected production Pusher canary evidence") != "success":
+                errors.append("forward run has neither deployment receipt nor canary evidence upload")
+        elif steps.get("Upload exact live production Pusher deployment receipt") != "success":
+            errors.append("forward deployment receipt upload did not succeed")
+        reference = receipt if isinstance(receipt, dict) else live_receipt
+        forward_config = (
+            receipt.get("config_sha256")
+            if receipt is not None
+            else (forward_config_sha256 or live_receipt.get("config_sha256"))
+        )
+        forward_template = (
+            receipt.get("live_pod_template_sha256")
+            if receipt is not None
+            else (forward_template_sha256 or live_receipt.get("live_pod_template_sha256"))
+        )
+        if receipt is not None:
+            if receipt.get("schema_version") != 1 or receipt.get("environment") != "prod":
+                errors.append("forward deployment receipt has an unexpected schema or environment")
+            if receipt.get("run_id") != packet["forward_run_id"]:
+                errors.append("forward deployment receipt run_id does not match the rollback packet")
+            if receipt.get("source_sha") != packet["forward_source_sha"]:
+                errors.append("forward deployment receipt source does not match the rollback packet")
+            image = receipt.get("image") if isinstance(receipt.get("image"), dict) else {}
+            if image.get("repository") != packet["forward_repository"]:
+                errors.append("forward deployment receipt repository does not match the rollback packet")
+            if image.get("digest") != packet["forward_digest"]:
+                errors.append("forward deployment receipt digest does not match the rollback packet")
+            live_identity = receipt.get("live_identity") if isinstance(receipt.get("live_identity"), dict) else {}
+            if live_identity.get("deployment_uid") != packet["forward_deployment_uid"]:
+                errors.append("forward deployment receipt UID does not match the rollback packet")
+            if receipt.get("live_pod_template_sha256") != receipt.get("expected_pod_template_sha256"):
+                errors.append("forward deployment receipt template mismatch")
+            if not DIGEST_RE.fullmatch(str(receipt.get("live_pod_template_sha256") or "")):
+                errors.append("forward deployment receipt lacks a template sha256")
+            if not DIGEST_RE.fullmatch(str(receipt.get("config_sha256") or "")):
+                errors.append("forward deployment receipt lacks a ConfigMap sha256")
+            if receipt.get("config_sha256") == packet["prior_live_config_sha256"]:
+                errors.append("forward deployment receipt ConfigMap did not change from prior")
+        else:
+            identity = live_receipt.get("live_identity") if isinstance(live_receipt.get("live_identity"), dict) else {}
+            image = live_receipt.get("image") if isinstance(live_receipt.get("image"), dict) else {}
+            if (
+                live_receipt.get("schema_version") != 1
+                or live_receipt.get("environment") != "prod"
+                or live_receipt.get("run_id") != packet["forward_run_id"]
+                or live_receipt.get("source_sha") != packet["forward_source_sha"]
+                or image.get("repository") != packet["forward_repository"]
+                or image.get("digest") != packet["forward_digest"]
+                or identity.get("deployment_uid") != packet["forward_deployment_uid"]
+                or live_receipt.get("live_pod_template_sha256") != live_receipt.get("expected_pod_template_sha256")
+                or not DIGEST_RE.fullmatch(str(live_receipt.get("config_sha256") or ""))
+            ):
+                errors.append("re-recorded live receipt cannot independently authenticate the forward transition")
+        ref_identity = reference.get("live_identity") if isinstance(reference.get("live_identity"), dict) else {}
+        live_identity = live_receipt.get("live_identity") if isinstance(live_receipt.get("live_identity"), dict) else {}
         for key in ("deployment_uid", "generation", "namespace", "deployment_name"):
-            if live.get(key) != live_identity.get(key):
-                errors.append(f"live Deployment {key} drifted from the forward deployment receipt")
-        if live_receipt.get("source_sha") != receipt.get("source_sha"):
-            errors.append("live deployment receipt source drifted from the forward receipt")
+            if live_identity.get(key) != ref_identity.get(key):
+                errors.append(f"live Deployment {key} drifted from the forward deployment evidence")
+        if live_identity.get("deployment_uid") != packet["forward_deployment_uid"]:
+            errors.append("live Deployment UID does not match the rollback packet")
+        generation = live_identity.get("generation")
+        if type(generation) is not int or generation <= packet["prior_generation"]:
+            errors.append("live Deployment generation did not advance past the recorded prior generation")
+        if forward_template != live_receipt.get("live_pod_template_sha256"):
+            errors.append("live Deployment template drifted from the forward deployment evidence")
+        meta = deployment.get("metadata") if isinstance(deployment.get("metadata"), dict) else {}
+        if meta.get("uid") != packet["forward_deployment_uid"]:
+            errors.append("live Deployment JSON UID drifted")
+        if meta.get("generation") != generation:
+            errors.append("live Deployment JSON generation drifted")
+        try:
+            if deployment_template_sha256(deployment) == packet["prior_template_sha256"]:
+                errors.append("live Deployment template equals the recorded prior template (no forward mutation)")
+        except ValueError as exc:
+            errors.append(str(exc))
+        containers = (((deployment.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+        pusher = next((item for item in containers if item.get("name") == "pusher"), None)
+        if not isinstance(pusher, dict) or not str(pusher.get("image", "")).endswith("@" + packet["forward_digest"]):
+            errors.append("live Deployment image does not match the forward digest")
         if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
             errors.append("live Pusher Service trafficDistribution drifted from the recorded empty state")
-    except (AttributeError, KeyError, TypeError) as exc:
+        config_hash = live_receipt.get("config_sha256")
+        if forward_config == packet["prior_live_config_sha256"]:
+            errors.append("forward ConfigMap equals the recorded prior state (no forward config mutation)")
+        if expected_config_sha256:
+            if config_hash != expected_config_sha256:
+                errors.append("live ConfigMap does not equal the exact expected rollback result")
+            if forward_config == expected_config_sha256:
+                errors.append("rollback expected ConfigMap equals the forward ConfigMap (no intended change)")
+        elif config_hash != forward_config:
+            errors.append("live ConfigMap drifted from the forward deployment evidence")
+        elif config_hash == packet["prior_live_config_sha256"]:
+            errors.append("live ConfigMap equals the recorded prior state (no forward config mutation)")
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         errors.append(f"could not verify forward deployment evidence: {exc}")
     return errors
 
@@ -1074,18 +1202,28 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rollback-packet", type=Path, required=True)
     parser.add_argument("--forward-run-json", type=Path, required=True)
-    parser.add_argument("--forward-receipt", type=Path, required=True)
+    parser.add_argument("--forward-jobs-json", type=Path, required=True)
+    parser.add_argument("--forward-receipt", type=Path)
     parser.add_argument("--live-receipt", type=Path, required=True)
+    parser.add_argument("--deployment-json", type=Path, required=True)
     parser.add_argument("--service-json", type=Path, required=True)
+    parser.add_argument("--expected-config-sha256", default="")
+    parser.add_argument("--forward-config-sha256", default="")
+    parser.add_argument("--forward-template-sha256", default="")
     parser.add_argument("--after-config-changes", action="store_true")
     args = parser.parse_args(arguments)
     try:
         errors = verify_forward_receipt(
             load_json(args.rollback_packet),
             load_json(args.forward_run_json),
-            load_json(args.forward_receipt),
+            load_json(args.forward_jobs_json),
+            load_json(args.forward_receipt) if args.forward_receipt else None,
             load_json(args.live_receipt),
+            load_json(args.deployment_json),
             load_json(args.service_json),
+            expected_config_sha256=args.expected_config_sha256 or None,
+            forward_config_sha256=args.forward_config_sha256 or None,
+            forward_template_sha256=args.forward_template_sha256 or None,
             after_config_changes=args.after_config_changes,
         )
     except (OSError, EvidenceError) as exc:
@@ -1094,8 +1232,46 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
         for failure in errors:
             print(f"FAIL: {failure}")
         return 1
-    print("OK: rollback matches the verified forward deployment evidence and live state.")
+    print("OK: rollback matches the verified forward transition evidence and live state.")
     return 0
+
+
+def _rollback_config_plan_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live-configmap-json", type=Path, required=True)
+    parser.add_argument("--preroll-rendered-configmap-json", type=Path, required=True)
+    parser.add_argument("--patch-output", type=Path, required=True)
+    args = parser.parse_args(arguments)
+    try:
+        patch, expected = rollback_config_plan(
+            load_json(args.live_configmap_json), load_json(args.preroll_rendered_configmap_json)
+        )
+        args.patch_output.write_text(__import__("json").dumps(patch, sort_keys=True, separators=(",", ":")))
+    except (OSError, EvidenceError, SourceAdmissionError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
+    print(expected)
+    return 0
+
+
+def verify_rollback_live(packet: Any, deployment: Any, service: Any) -> list[str]:
+    """Compatibility pre-check for live Deployment/Service identity before evidence verification."""
+    errors = []
+    try:
+        meta = deployment.get("metadata") or {}
+        template = (deployment.get("spec") or {}).get("template") or {}
+        containers = (template.get("spec") or {}).get("containers") or []
+        pusher = next(item for item in containers if item.get("name") == "pusher")
+        image = str(pusher.get("image") or "")
+        if meta.get("uid") != packet["forward_deployment_uid"]:
+            errors.append("live Deployment UID does not match the authorized forward transition")
+        if image.partition("@")[2] != packet["forward_digest"]:
+            errors.append("live Pusher image does not match the authorized forward digest")
+        if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
+            errors.append("live Pusher Service still sets trafficDistribution")
+    except (AttributeError, KeyError, StopIteration, TypeError) as exc:
+        errors.append(f"could not read live Pusher Deployment or Service state: {exc}")
+    return errors
 
 
 def _admit_rollback_main(arguments: list[str]) -> int:
@@ -1167,6 +1343,8 @@ def main() -> int:
         return _verify_rollback_live_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-rollback-evidence"]:
         return _verify_rollback_evidence_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--rollback-config-plan"]:
+        return _rollback_config_plan_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--deployment-receipt", type=Path, required=True)

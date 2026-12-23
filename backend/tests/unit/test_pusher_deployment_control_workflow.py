@@ -693,7 +693,7 @@ def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys,
 def test_protected_pusher_rollback_is_pinned_to_recorded_preroll_and_forward_transition():
     assert "pusher_rollback_packet:" in MANUAL
     assert "verify_pusher_promotion_evidence.py --admit-rollback" in MANUAL
-    assert "--verify-rollback-live" in MANUAL
+    assert "--verify-rollback-evidence" in MANUAL
     assert "--rollback-packet \"$ROLLBACK_PACKET\"" in MANUAL
     assert "--expected-digest \"$ROLLBACK_DIGEST\"" in MANUAL
     assert "--expected-qualification-run-id \"$ROLLBACK_QUALIFICATION\"" in MANUAL
@@ -719,11 +719,19 @@ def test_protected_pusher_rollback_is_pinned_to_recorded_preroll_and_forward_tra
 def test_protected_pusher_rollback_rechecks_drift_after_canary_before_writes():
     assert "--verify-rollback-evidence" in MANUAL
     assert "--after-config-changes" in MANUAL
-    assert "Recheck rollback drift immediately before config write" in MANUAL
+    assert "Apply selective pre-roll ConfigMap for rollback" in MANUAL
     assert "Recheck rollback drift immediately before Helm" in MANUAL
-    config_check = MANUAL.index("Recheck rollback drift immediately before config write")
-    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
+    config_apply = MANUAL.index("Apply selective pre-roll ConfigMap for rollback")
+    generic_apply = MANUAL.index("Apply non-secret pusher runtime config")
     helm = MANUAL.index('helm -n ${{ vars.ENV }}-omi-backend upgrade --install')
     helm_check = MANUAL.index("Recheck rollback drift immediately before Helm")
-    assert MANUAL.index("Remove isolated production Pusher canary") < config_check < apply_config < helm_check < helm
-    assert "--win" not in MANUAL  # no accidental local-only flag
+    assert MANUAL.index("Remove isolated production Pusher canary") < config_apply < generic_apply < helm_check < helm
+    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[generic_apply - 300 : generic_apply + 300]
+    assert "--rollback-config-plan" in MANUAL
+    assert "forward-src" in MANUAL
+    assert "forward-jobs.json" in MANUAL
+    assert "expected-config-sha256" in MANUAL
+    assert "Forward deployment receipt artifact is absent" in MANUAL
+    # The config step must verify the exact expected post-rollback hash, not skip config identity.
+    assert "never skips" not in MANUAL
+    assert "--win" not in MANUAL

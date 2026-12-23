@@ -355,6 +355,12 @@ def test_admission_cli_does_not_relax_existing_evidence_requirements():
 
 # SCA-10672: protected rollback admission binds recorded pre-roll state and the forward transition,
 # while pinning current controls independently from the rollback source.
+PRIOR_DIGEST = "sha256:" + "1" * 64
+FORWARD_DIGEST = "sha256:" + "2" * 64
+PRIOR_UID = "deploy-uid-1"
+LAYER_REPO = "gcr.io/based-hardware/pusher"
+
+
 def _rollback_fixture(tmp_path: Path):
     repo = tmp_path / "rollback-source"
     repo.mkdir()
@@ -377,10 +383,15 @@ def _rollback_fixture(tmp_path: Path):
         "BUCKET_AUDIO_CANONICAL_REGIONAL": {"value": "omi-audio-canonical-uc1", "category": "rollout"},
         "BUCKET_AUDIO_DERIVED": {"value": "omi-audio-derived-uc1", "category": "rollout"},
     }
+    import copy
+
     policy = {
         "schema_version": 1,
         "environments": {
-            name: {"gke": {"pusher": {"env": prior_env}, "config_map": {"env": {}}}, "region": "us-central1"}
+            name: {
+                "gke": {"pusher": {"env": copy.deepcopy(prior_env)}, "config_map": {"env": {}}},
+                "region": "us-central1",
+            }
             for name in ("dev", "prod")
         },
     }
@@ -388,7 +399,6 @@ def _rollback_fixture(tmp_path: Path):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "recorded pre-roll source")
     prior = _git(repo, "rev-parse", "HEAD")
-    # Main moves a deployment control and the live policy to 25%; the rollback source stays at 0%.
     control.write_text("# control v2\n")
     policy["environments"]["prod"]["gke"]["pusher"]["env"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"] = {
         "value": "25",
@@ -402,18 +412,26 @@ def _rollback_fixture(tmp_path: Path):
     verifier = SimpleNamespace(**runpy.run_path(str(ROOT / SCRIPT_PATH)))
     prior_path = tmp_path / "prior-manifest.yaml"
     prior_path.write_text(_git(repo, "show", f"{prior}:backend/deploy/runtime_env.yaml"))
-    prior_sha = verifier.canonical_sha256(verifier.pusher_runtime_env_projection(prior_path))
+    prior_policy = verifier.canonical_sha256(verifier.pusher_runtime_env_projection(prior_path))
+    prior_cm = {
+        "metadata": {"name": "prod-omi-backend-config"},
+        "data": {**{k: v["value"] for k, v in prior_env.items()}, "UNRELATED_SETTING": "old"},
+    }
     packet = {
         "schema": 1,
-        "forward_run_id": 123,
+        "forward_run_id": 51209122376,
+        "forward_repository": LAYER_REPO,
         "forward_source_sha": workflow,
-        "forward_digest": "sha256:" + "2" * 64,
-        "forward_deployment_uid": "deploy-uid-1",
+        "forward_digest": FORWARD_DIGEST,
+        "forward_deployment_uid": PRIOR_UID,
         "prior_source_sha": prior,
         "prior_qualification_run_id": 500,
-        "prior_digest": "sha256:" + "1" * 64,
-        "prior_deployment_uid": "deploy-uid-1",
-        "prior_config_sha256": prior_sha,
+        "prior_digest": PRIOR_DIGEST,
+        "prior_deployment_uid": PRIOR_UID,
+        "prior_generation": 10,
+        "prior_template_sha256": "sha256:" + "a" * 64,
+        "prior_live_config_sha256": verifier.config_map_fingerprint(prior_cm),
+        "prior_policy_sha256": prior_policy,
         "traffic_distribution": "",
     }
     return SimpleNamespace(
@@ -424,7 +442,73 @@ def _rollback_fixture(tmp_path: Path):
         verifier=verifier,
         control=control,
         manifest=manifest,
+        prior_cm=prior_cm,
     )
+
+
+def _forward_evidence(packet, *, receipt=True):
+    forward_cm = {
+        "metadata": {"name": "prod-omi-backend-config"},
+        "data": {
+            "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25",
+            "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": "1",
+            "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
+            "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
+            "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
+            "UNRELATED_SETTING": "new-forward-value",
+        },
+    }
+    import copy
+
+    forward_cm = copy.deepcopy(forward_cm)
+    verifier = SimpleNamespace(**runpy.run_path(str(ROOT / SCRIPT_PATH)))
+    config_sha = verifier.config_map_fingerprint(forward_cm)
+    template_sha = "sha256:" + "b" * 64
+    deployment = {
+        "metadata": {"uid": PRIOR_UID, "generation": 12, "name": "prod-omi-pusher"},
+        "spec": {"template": {"spec": {"containers": [{"name": "pusher", "image": f"{LAYER_REPO}@{FORWARD_DIGEST}"}]}}},
+    }
+    live_identity = {
+        "deployment_uid": PRIOR_UID,
+        "generation": 12,
+        "namespace": "prod-omi-backend",
+        "deployment_name": "prod-omi-pusher",
+        "replicas": 35,
+        "ready_replicas": 35,
+    }
+    live_receipt = {
+        "schema_version": 1,
+        "environment": "prod",
+        "run_id": packet["forward_run_id"],
+        "source_sha": packet["forward_source_sha"],
+        "image": {"repository": LAYER_REPO, "digest": FORWARD_DIGEST},
+        "expected_pod_template_sha256": template_sha,
+        "live_pod_template_sha256": template_sha,
+        "config_sha256": config_sha,
+        "live_identity": live_identity,
+    }
+    run = {
+        "id": packet["forward_run_id"],
+        "path": ".github/workflows/gcp_backend_pusher.yml",
+        "event": "workflow_dispatch",
+        "head_branch": "main",
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "failure",
+        "head_repository": {"full_name": "BasedHardware/omi"},
+    }
+    steps = {
+        "Admit checked-out production source and image identity": "success",
+        "Select development-qualified Pusher digest for production": "success",
+        "Deploy Pusher to GKE cluster using Helm": "success",
+        "Record exact live production Pusher deployment receipt": "success",
+        "Upload protected production Pusher canary evidence": "success",
+        "Upload exact live production Pusher deployment receipt": "skipped",
+    }
+    jobs = {"jobs": [{"name": "deploy", "steps": [{"name": k, "conclusion": v} for k, v in steps.items()]}]}
+    forward_receipt = dict(live_receipt) if receipt else None
+    service = {"spec": {}}
+    return forward_receipt, live_receipt, deployment, service, run, jobs, forward_cm
 
 
 def test_rollback_admission_accepts_recorded_preroll_under_independent_current_controls(tmp_path):
@@ -440,30 +524,26 @@ def test_rollback_admission_accepts_recorded_preroll_under_independent_current_c
         )
         == f.prior
     )
-    deployment = {
-        "metadata": {"uid": "deploy-uid-1"},
-        "spec": {
-            "template": {
-                "spec": {
-                    "containers": [
-                        {"name": "pusher", "image": "gcr.io/based-hardware/pusher@" + f.packet["forward_digest"]}
-                    ]
-                }
-            }
-        },
-    }
-    assert f.verifier.verify_rollback_live(f.packet, deployment, {"spec": {}}) == []
 
 
-@pytest.mark.parametrize(
-    "case", ["stale_contract", "forward_equals_prior", "stale_controls", "not_zero", "forged_live"]
-)
+@pytest.mark.parametrize("case", ["stale_contract", "forward_equals_prior", "stale_controls", "not_zero", "prior_uid"])
 def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path, case):
     f = _rollback_fixture(tmp_path)
     packet = dict(f.packet)
-    if case == "stale_contract":
-        packet["prior_config_sha256"] = "sha256:" + "9" * 64
-        with pytest.raises(f.verifier.SourceAdmissionError, match="prior_config_sha256"):
+    if case == "prior_uid":
+        packet["prior_deployment_uid"] = "other-uid"
+        with pytest.raises(f.verifier.SourceAdmissionError, match="prior UID"):
+            f.verifier.admit_rollback(
+                f.repository,
+                release_sha=f.prior,
+                workflow_sha=f.workflow,
+                packet=packet,
+                expected_digest=f.packet["prior_digest"],
+                expected_qualification_run_id=500,
+            )
+    elif case == "stale_contract":
+        packet["prior_policy_sha256"] = "sha256:" + "9" * 64
+        with pytest.raises(f.verifier.SourceAdmissionError, match="prior_policy_sha256"):
             f.verifier.admit_rollback(
                 f.repository,
                 release_sha=f.prior,
@@ -499,7 +579,7 @@ def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path,
                 expected_digest=f.packet["prior_digest"],
                 expected_qualification_run_id=500,
             )
-    elif case == "not_zero":
+    else:
         manifest = Path(f.manifest)
         data = yaml.safe_load(manifest.read_text())
         data["environments"]["prod"]["gke"]["pusher"]["env"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"][
@@ -508,33 +588,81 @@ def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path,
         manifest.write_text(yaml.safe_dump(data))
         errors = f.verifier.rollback_policy_errors(manifest)
         assert any("RAW_LIVE_PERCENT" in message for message in errors)
-    else:
-        deployment = {
-            "metadata": {"uid": "forged-uid"},
-            "spec": {
-                "template": {
-                    "spec": {
-                        "containers": [
-                            {"name": "pusher", "image": "gcr.io/based-hardware/pusher@" + packet["forward_digest"]}
-                        ]
-                    }
-                }
-            },
-        }
-        errors = f.verifier.verify_rollback_live(packet, deployment, {"spec": {"trafficDistribution": "PreferClose"}})
-        assert any("Deployment UID" in message for message in errors)
-        assert any("trafficDistribution" in message for message in errors)
 
 
-def test_rollback_live_refuses_wrong_image_digest(tmp_path):
+def test_rollback_config_plan_restores_25_to_0_and_preserves_unrelated_shared_settings(tmp_path):
     f = _rollback_fixture(tmp_path)
-    deployment = {
-        "metadata": {"uid": "deploy-uid-1"},
-        "spec": {
-            "template": {
-                "spec": {"containers": [{"name": "pusher", "image": "gcr.io/based-hardware/pusher@sha256:" + "3" * 64}]}
+    _, _, _, _, _, _, forward_cm = _forward_evidence(f.packet)
+    patch, expected = f.verifier.rollback_config_plan(forward_cm, f.prior_cm)
+    assert patch["data"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"] == "0"
+    restored = {"metadata": forward_cm["metadata"], "data": {**forward_cm["data"], **patch["data"]}}
+    assert restored["data"]["UNRELATED_SETTING"] == "new-forward-value"
+    assert f.verifier.config_map_fingerprint(restored) == expected
+    assert expected != f.verifier.config_map_fingerprint(forward_cm)
+
+
+def test_forward_receipt_path_binds_run_digest_uid_generation_template_config_and_service(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, _ = _forward_evidence(f.packet)
+    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc) == []
+    bad_dep = {**dep, "metadata": {"uid": "other", "generation": 12}}
+    assert any("UID" in e for e in f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, bad_dep, svc))
+    assert any(
+        "trafficDistribution" in e
+        for e in f.verifier.verify_forward_receipt(
+            f.packet, run, jobs, receipt, live, dep, {"spec": {"trafficDistribution": "PreferClose"}}
+        )
+    )
+
+
+def test_failed_forward_without_receipt_uses_jobs_and_live_render_evidence(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, _ = _forward_evidence(f.packet, receipt=False)
+    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, None, live, dep, svc) == []
+    # Missing Helm success step means the forward run is not independent proof of mutation.
+    bad_jobs = {
+        "jobs": [
+            {
+                "name": "deploy",
+                "steps": [
+                    {
+                        "name": s["name"],
+                        "conclusion": (
+                            "failure" if s["name"] == "Deploy Pusher to GKE cluster using Helm" else s["conclusion"]
+                        ),
+                    }
+                    for s in jobs["jobs"][0]["steps"]
+                ],
             }
-        },
+        ]
     }
-    errors = f.verifier.verify_rollback_live(f.packet, deployment, {"spec": {}})
-    assert any("forward digest" in message for message in errors)
+    assert any(
+        "Deploy Pusher" in e for e in f.verifier.verify_forward_receipt(f.packet, run, bad_jobs, None, live, dep, svc)
+    )
+
+
+def test_after_config_check_requires_exact_result_and_never_skips_config_hash(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, forward_cm = _forward_evidence(f.packet)
+    patch, expected = f.verifier.rollback_config_plan(forward_cm, f.prior_cm)
+    restored = {"metadata": forward_cm["metadata"], "data": {**forward_cm["data"], **patch["data"]}}
+    after = dict(live, config_sha256=f.verifier.config_map_fingerprint(restored))
+    assert (
+        f.verifier.verify_forward_receipt(
+            f.packet, run, jobs, receipt, after, dep, svc, expected_config_sha256=expected, after_config_changes=True
+        )
+        == []
+    )
+    wrong = dict(after, config_sha256="sha256:" + "7" * 64)
+    assert any(
+        "exact expected" in e
+        for e in f.verifier.verify_forward_receipt(
+            f.packet, run, jobs, receipt, wrong, dep, svc, expected_config_sha256=expected, after_config_changes=True
+        )
+    )
+    assert any(
+        "exact expected" in e
+        for e in f.verifier.verify_forward_receipt(
+            f.packet, run, jobs, receipt, after, dep, svc, after_config_changes=True
+        )
+    )

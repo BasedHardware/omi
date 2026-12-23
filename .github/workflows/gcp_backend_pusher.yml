@@ -594,18 +594,6 @@ jobs:
 
       # A Listen roll observed during qualification fails the run by design.
       # Release re-dispatches qualification after the Listen roll completes.
-      - name: Verify live Pusher matches the authorized forward transition before rollback
-        if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
-        run: |
-          set -euo pipefail
-          PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
-          test -f "$PACKET"
-          kubectl -n prod-omi-backend get deployment prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-deployment.json"
-          kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-service.json"
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-live \
-            --rollback-packet "$PACKET" --deployment-json "$RUNNER_TEMP/live-pusher-deployment.json" \
-            --service-json "$RUNNER_TEMP/live-pusher-service.json"
-
       - name: Verify forward deployment evidence and live state for rollback
         if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
         env:
@@ -615,44 +603,58 @@ jobs:
           set -euo pipefail
           PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
           FORWARD_RUN_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_run_id"])' "$PACKET")"
+          FORWARD_SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_source_sha"])' "$PACKET")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FORWARD_RUN_ID" > "$RUNNER_TEMP/forward-run.json"
-          gh run download "$FORWARD_RUN_ID" -R "$GITHUB_REPOSITORY" -n pusher-prod-deployment-receipt --dir "$RUNNER_TEMP/forward-receipt"
-          RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1)"
-          REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
-          DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
-          SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "$RECEIPT")"
-          python3 backend/scripts/pusher_release_receipt.py record-live --environment prod --namespace prod-omi-backend \
-            --repository "$REPO" --digest "$DIGEST" --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" \
-            --output "$RUNNER_TEMP/live-pusher-receipt.json"
-          kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-service.json"
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence \
-            --rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
-            --forward-receipt "$RECEIPT" --live-receipt "$RUNNER_TEMP/live-pusher-receipt.json" \
-            --service-json "$RUNNER_TEMP/live-pusher-service.json"
-
-      - name: Recheck rollback drift immediately before config and Helm writes
-        if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FORWARD_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/forward-jobs.json"
+          mkdir -p "$RUNNER_TEMP/forward-receipt"
+          if ! gh run download "$FORWARD_RUN_ID" -R "$GITHUB_REPOSITORY" -n pusher-prod-deployment-receipt --dir "$RUNNER_TEMP/forward-receipt"; then
+            echo "Forward deployment receipt artifact is absent; requiring run-step and live-render transition evidence."
+          fi
+          RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1 || true)"
+          if [[ -n "$RECEIPT" ]]; then
+            REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
+            DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
+            SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "$RECEIPT")"
+          else
+            REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_repository"])' "$PACKET")"
+            DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_digest"])' "$PACKET")"
+            SOURCE="$FORWARD_SOURCE"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/forward-src" "$FORWARD_SOURCE"
+          cat > "$RUNNER_TEMP/recheck_rollback.sh" <<'SH'
+          #!/usr/bin/env bash
           set -euo pipefail
+          EXPECTED_CONFIG="${1:-}"
           PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
           FORWARD_RUN_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_run_id"])' "$PACKET")"
-          RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1)"
-          REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
-          DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
-          SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "$RECEIPT")"
-          python3 backend/scripts/pusher_release_receipt.py record-live --environment prod --namespace prod-omi-backend \
-            --repository "$REPO" --digest "$DIGEST" --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" \
-            --output "$RUNNER_TEMP/live-pusher-receipt-recheck.json"
+          RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1 || true)"
+          if [[ -n "$RECEIPT" ]]; then
+            REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
+            DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
+            SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "$RECEIPT")"
+          else
+            REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_repository"])' "$PACKET")"
+            DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_digest"])' "$PACKET")"
+            SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_source_sha"])' "$PACKET")"
+          fi
+          kubectl -n prod-omi-backend get deployment prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-deployment.json"
           kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-service.json"
-          AFTER_CONFIG=""
-          if [[ "${PUSHER_CONFIG_APPLIED:-false}" == 'true' ]]; then AFTER_CONFIG="--after-config-changes"; fi
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence \
-            --rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
-            --forward-receipt "$RECEIPT" --live-receipt "$RUNNER_TEMP/live-pusher-receipt-recheck.json" \
-            --service-json "$RUNNER_TEMP/live-pusher-service.json" $AFTER_CONFIG
+          python3 "$RUNNER_TEMP/forward-src/backend/scripts/pusher_release_receipt.py" record-live \
+            --environment prod --namespace prod-omi-backend --repository "$REPO" --digest "$DIGEST" \
+            --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" --output "$RUNNER_TEMP/live-pusher-receipt.json"
+          ARGS=(--rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
+            --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json" --live-receipt "$RUNNER_TEMP/live-pusher-receipt.json" \
+            --deployment-json "$RUNNER_TEMP/live-pusher-deployment.json" --service-json "$RUNNER_TEMP/live-pusher-service.json")
+          if [[ -n "$RECEIPT" ]]; then ARGS+=(--forward-receipt "$RECEIPT"); fi
+          if [[ -s "$RUNNER_TEMP/forward-config-sha" ]]; then ARGS+=(--forward-config-sha256 "$(cat "$RUNNER_TEMP/forward-config-sha")"); fi
+          if [[ -s "$RUNNER_TEMP/forward-template-sha" ]]; then ARGS+=(--forward-template-sha256 "$(cat "$RUNNER_TEMP/forward-template-sha")"); fi
+          if [[ -n "$EXPECTED_CONFIG" ]]; then ARGS+=(--expected-config-sha256 "$EXPECTED_CONFIG" --after-config-changes); fi
+          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence "${ARGS[@]}"
+          SH
+          chmod +x "$RUNNER_TEMP/recheck_rollback.sh"
+          bash "$RUNNER_TEMP/recheck_rollback.sh"
+          python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["config_sha256"])' "$RUNNER_TEMP/live-pusher-receipt.json" > "$RUNNER_TEMP/forward-config-sha"
+          python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["live_pod_template_sha256"])' "$RUNNER_TEMP/live-pusher-receipt.json" > "$RUNNER_TEMP/forward-template-sha"
 
       - name: Preflight the active production Listen slot
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
@@ -1083,30 +1085,24 @@ jobs:
           kubectl -n prod-omi-backend delete configmap "$PUSHER_CANARY_CONFIG" --ignore-not-found=true --wait=true || cleanup_failed=1
           exit "$cleanup_failed"
 
-      - name: Recheck rollback drift immediately before config write
+      - name: Apply selective pre-roll ConfigMap for rollback
         if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
-          FORWARD_RUN_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_run_id"])' "$PACKET")"
-          RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1)"
-          REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
-          DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
-          SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "$RECEIPT")"
-          python3 backend/scripts/pusher_release_receipt.py record-live --environment prod --namespace prod-omi-backend \
-            --repository "$REPO" --digest "$DIGEST" --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" \
-            --output "$RUNNER_TEMP/live-pusher-receipt-preconfig.json"
-          kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-service.json"
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence \
-            --rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
-            --forward-receipt "$RECEIPT" --live-receipt "$RUNNER_TEMP/live-pusher-receipt-preconfig.json" \
-            --service-json "$RUNNER_TEMP/live-pusher-service.json"
+          bash "$RUNNER_TEMP/recheck_rollback.sh"
+          kubectl -n prod-omi-backend get configmap prod-omi-backend-config -o json > "$RUNNER_TEMP/live-configmap.json"
+          CONFIG_MAP_NAME_OVERRIDE=prod-omi-backend-config backend/scripts/deploy-backend-config.sh --render-only > "$RUNNER_TEMP/preroll-rendered-config.json"
+          EXPECTED="$(python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --rollback-config-plan \
+            --live-configmap-json "$RUNNER_TEMP/live-configmap.json" \
+            --preroll-rendered-configmap-json "$RUNNER_TEMP/preroll-rendered-config.json" \
+            --patch-output "$RUNNER_TEMP/rollback-config-patch.json")"
+          printf '%s' "$EXPECTED" > "$RUNNER_TEMP/rollback-expected-config-sha"
+          kubectl -n prod-omi-backend patch configmap prod-omi-backend-config --type=merge \
+            --patch-file "$RUNNER_TEMP/rollback-config-patch.json"
+          bash "$RUNNER_TEMP/recheck_rollback.sh" "$EXPECTED"
 
       - name: Apply non-secret pusher runtime config
-        if: env.SERVICE == 'pusher' && env.CANARY_ONLY != 'true'
+        if: env.SERVICE == 'pusher' && env.CANARY_ONLY != 'true' && env.PUSHER_ROLLBACK != 'true'
         env:
           LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
           LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
@@ -1142,10 +1138,6 @@ jobs:
           X_OAUTH_REDIRECT_URI: ${{ vars.X_OAUTH_REDIRECT_URI }}
         run: backend/scripts/deploy-backend-config.sh
 
-      - name: Mark rollback config applied
-        if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher'
-        run: echo "PUSHER_CONFIG_APPLIED=true" >> "$GITHUB_ENV"
-
       - name: Verify reconciled pusher ConfigMap and Secret references
         if: env.SERVICE == 'pusher' && env.CANARY_ONLY != 'true'
         run: |
@@ -1163,25 +1155,9 @@ jobs:
 
       - name: Recheck rollback drift immediately before Helm
         if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
-          FORWARD_RUN_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_run_id"])' "$PACKET")"
-          RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1)"
-          REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
-          DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
-          SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "$RECEIPT")"
-          python3 backend/scripts/pusher_release_receipt.py record-live --environment prod --namespace prod-omi-backend \
-            --repository "$REPO" --digest "$DIGEST" --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" \
-            --output "$RUNNER_TEMP/live-pusher-receipt-prehelm.json"
-          kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-service.json"
-          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence \
-            --rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
-            --forward-receipt "$RECEIPT" --live-receipt "$RUNNER_TEMP/live-pusher-receipt-prehelm.json" \
-            --service-json "$RUNNER_TEMP/live-pusher-service.json" --after-config-changes
+          bash "$RUNNER_TEMP/recheck_rollback.sh" "$(cat "$RUNNER_TEMP/rollback-expected-config-sha")"
 
       - name: Deploy Pusher to GKE cluster using Helm
         id: deploy-gke
