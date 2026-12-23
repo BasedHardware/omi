@@ -399,7 +399,7 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
 
 /// Pause tolerance for saved utterance gaps and WAL edges. Coverage suppresses the automatic repair
 /// upload and starts synced retention, so speech lost inside a gap this short is never repaired on its
-/// own: the released copy is marked [WalAudioEvidence.transcriptOnly] and retention keeps it longer.
+/// own: the released copy is marked [WalAudioEvidence.transcriptOnly] and retention preserves the file.
 const walTranscriptPauseToleranceSeconds = 30;
 
 /// Whether the saved transcript covers [wal]: [transcriptSpans] share its absolute epoch clock,
@@ -758,17 +758,11 @@ extension _WalConversationCompletion on LocalWalSyncImpl {
   }
 }
 
-/// Whether a durable Apple Watch live WAL proves the server holds (or will no
-/// longer accept) its audio, making a Watch recovery copy safe to drop.
-///
-/// Only server-confirmed audio (`serverAudio`, or a legacy completed upload
-/// with `uploadedAt > 0 && syncedAt > 0`) or audio already past the 60-day
-/// server cutoff (`serverSyncLookbackSeconds`) returns true. Pending `miss`,
-/// in-flight `uploaded`, refused (`uploadRejected`, `corrupted`,
-/// `unsupportedAudio`, `outsideRecoveryWindow` <60d), transport-only
-/// (`syncedAt == 0`), and `transcript_only` (<60d) WALs return false.
+/// The 60-day cutoff can make a durable live Watch copy eligible for dedupe.
+/// Transcript-only evidence never proves that the server holds the sound.
 bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
   if (wal.playbackCopy || wal.onDeviceConversation != null) return false;
+  if (wal.needsAudioProofForCleanup) return false;
   final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
   if (walPastServerSyncLookback(wal, now) &&
       (wal.status == WalStatus.synced ||
@@ -779,8 +773,6 @@ bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
   }
   if (wal.status != WalStatus.synced) return false;
   if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
-  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
-  if (wal.releasedByTranscriptOnly) return false;
   return wal.syncedAt > 0 && wal.uploadedAt > 0;
 }
 

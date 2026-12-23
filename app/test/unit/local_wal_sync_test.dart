@@ -2161,7 +2161,8 @@ void main() {
       Directory('${directory.path}/$name').createSync();
       final persisted = <Wal>[];
       final local = build(persistedSink: persisted);
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       await local.deleteAllSyncedWals();
@@ -2184,7 +2185,8 @@ void main() {
       );
       final persisted = <Wal>[];
       final local = build(persistedSink: persisted);
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       await local.deleteAllSyncedWals();
@@ -2336,7 +2338,8 @@ void main() {
       File('${directory.path}/$name').writeAsBytesSync([1, 2, 3]);
       late LocalWalSyncImpl local;
       local = build();
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
       final successor = Wal.fromJson(wal.toJson());
 
@@ -2374,7 +2377,7 @@ void main() {
         filePath: nameA,
         status: WalStatus.synced,
         syncedAt: now - 31 * Duration.secondsPerDay,
-      );
+      )..audioEvidence = WalAudioEvidence.serverAudio;
       final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now);
       expect(expired.id, fresh.id);
       local.testWals = [expired, fresh];
@@ -2395,7 +2398,8 @@ void main() {
       late LocalWalSyncImpl local;
       var persisted = <Wal>[];
       local = build(persist: (wals) async => persisted = List<Wal>.from(wals));
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: now - 31 * Duration.secondsPerDay);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: now - 31 * Duration.secondsPerDay)
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(

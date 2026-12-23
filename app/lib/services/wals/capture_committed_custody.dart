@@ -272,8 +272,8 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   /// Judges each stamped WAL of [conversationId] against the saved transcript: a covered WAL moves
   /// into synced retention and is not uploaded. Synced retention deletes files later, and coverage
   /// tolerates gaps of [walTranscriptPauseToleranceSeconds], so a copy the server has not proved it
-  /// holds is marked [WalAudioEvidence.transcriptOnly]: `LocalAudioRetention` keeps it past the normal
-  /// age and removes it last. An uncovered WAL stays `miss`, marked `keptForTranscriptRecovery`, and
+  /// holds is marked [WalAudioEvidence.transcriptOnly]: `LocalAudioRetention` keeps it until audio
+  /// proof arrives. An uncovered WAL stays `miss`, marked `keptForTranscriptRecovery`, and
   /// uploads for repair. Without [transcriptSpans], or with an explicit [failClosedReason], every
   /// eligible stamped WAL fails closed into repair.
   ///

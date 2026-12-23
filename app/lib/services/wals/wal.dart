@@ -956,11 +956,8 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
-  /// Released without proof that the server holds the sound, so this file may be the only copy of
-  /// words the transcript missed. A row released before [audioEvidence] existed reads the same way
-  /// when it belongs to a conversation and no upload was ever accepted for it: it stays released
-  /// (never uploaded again) and only retention treats it with more care. On-device recordings keep
-  /// their own rules.
+  /// Legacy conversation rows without a completed upload may also be the last copy.
+  /// They stay out of the upload queue and can still receive a later audio receipt.
   bool get releasedByTranscriptOnly =>
       _status == WalStatus.synced &&
       _syncedAt > 0 &&
@@ -969,6 +966,9 @@ class Wal implements CustodyIndexRow {
       onDeviceConversation == null &&
       (_audioEvidence == WalAudioEvidence.transcriptOnly ||
           _audioEvidence == null && conversationId != null && uploadedAt == 0 && !_speechDetectedNoText);
+
+  /// Protect explicit matches even if the row lacks a confirmation time.
+  bool get needsAudioProofForCleanup => _audioEvidence == WalAudioEvidence.transcriptOnly || releasedByTranscriptOnly;
 
   bool _keptForTranscriptRecovery;
   bool get keptForTranscriptRecovery => _keptForTranscriptRecovery;

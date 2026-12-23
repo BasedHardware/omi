@@ -14,23 +14,18 @@ bool walPastServerSyncLookback(Wal wal, int nowSeconds) =>
     nowSeconds > serverSyncLookbackSeconds &&
     wal.timerStart + max(0, wal.seconds) <= nowSeconds - serverSyncLookbackSeconds;
 
-/// Whether [wal] may be deleted by "Free up space" without risking unconfirmed
-/// local-only speech. Only playback copies, server-confirmed audio
-/// (`serverAudio`, or legacy rows with a completed upload), and non-local-result
-/// recordings past the 60-day server cutoff (`serverSyncLookbackSeconds`) are
-/// safe; `onDeviceConversation` audio is protected at any age, and `<60d`
-/// `onDeviceOnly`, `transcript_only`, transport-only (`syncedAt == 0`), and
-/// `uploadedAt == 0` rows stay on the phone until removed via "Delete everything".
+/// "Free up space" may remove playback copies and proven audio. Neither a local
+/// result nor a transcript match proves audio custody, even past the server
+/// cutoff. Other synced rows keep the existing 60-day rule.
 bool walSafeForFreeUpSpace(Wal wal, {int? nowSeconds}) {
   if (wal.storage != WalStorage.disk || wal.status != WalStatus.synced) return false;
   if (wal.playbackCopy) return true;
   if (wal.onDeviceConversation != null) return false;
   if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
+  if (wal.needsAudioProofForCleanup) return false;
   final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
   if (walPastServerSyncLookback(wal, now)) return true;
   if (wal.onDeviceOnly) return false;
-  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
-  if (wal.releasedByTranscriptOnly) return false;
   return wal.syncedAt > 0 && wal.uploadedAt > 0;
 }
 
@@ -245,7 +240,7 @@ StorageClearScope? storageClearScopeOf(Wal wal, {int? nowSeconds}) {
   switch (wal.status) {
     case WalStatus.synced:
       // "Free up space" removes confirmed phone copies only; synced rows on a
-      // device store or unconfirmed phone copies (<60d) go with Delete everything.
+      // device store or unconfirmed phone copies go with Delete everything.
       if (isDeviceStoredWal(wal)) return StorageClearScope.all;
       return walSafeForFreeUpSpace(wal, nowSeconds: nowSeconds) ? StorageClearScope.uploaded : StorageClearScope.all;
     case WalStatus.miss:

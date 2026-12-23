@@ -2675,7 +2675,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// recordings whose [Wal.syncedAt] is older than the retention window.
   /// Cloud storage keeps the data — the server ack is what makes the local
   /// copy redundant. A copy released by its transcript alone has no such ack
-  /// and outlives the window ([LocalAudioRetention.transcriptOnlyAgeProtected]).
+  /// and is excluded from every sweep.
   /// Never remove copies with unknown sync time (syncedAt == 0), including legacy records
   /// and live streams with only a socket send. Once synced, they no longer count toward
   /// [_pendingDiskWalCount], which tracks acknowledgement regardless of age.
@@ -2796,7 +2796,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       ..addAll(doomed.where((wal) => LocalAudioRetention.speechAgeProtected(wal, nowSeconds)));
     final ageRemovals = HashSet<Wal>.identity()..addAll(doomed.where((wal) => policy.expiresByAge(wal, nowSeconds)));
     var flaggedEarlyAgeRemovals = 0;
-    var transcriptOnlyRemovals = 0;
     final result = await _deleteRetainedBatch(
       doomed,
       generation,
@@ -2810,11 +2809,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         if (ageRemovals.contains(wal) && LocalAudioRetention.speechAgeProtected(wal, nowSeconds)) {
           flaggedEarlyAgeRemovals++;
         }
-        if (LocalAudioRetention.transcriptOnlyAgeProtected(wal, nowSeconds)) transcriptOnlyRemovals++;
       },
     );
-    _reportSpeechRetention(rows, 'recent_audio', flaggedEarlyAgeRemovals, sizeOf,
-        transcriptOnlyRemovals: transcriptOnlyRemovals);
+    _reportSpeechRetention(rows, 'recent_audio', flaggedEarlyAgeRemovals, sizeOf);
     if (result.removed == 0) return 0;
     DebugLogManager.logEvent('wal_synced_copy_autoremove', {
       'policy': 'recent_audio',
@@ -3235,39 +3232,21 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (!_isCurrent(generation)) return 0;
     }
     final rows = [..._retiredWals, ..._foreignWals, ..._wals];
-    final expired = <Wal>[], transcriptOnly = <Wal>[];
-    for (final wal in rows.where(pastAge)) {
-      (LocalAudioRetention.transcriptOnlyAgeProtected(wal, nowSeconds) ? transcriptOnly : expired).add(wal);
-    }
-    // This sweep has no size limit of its own, so the copies it keeps past its age get one.
-    if (transcriptOnly.isNotEmpty) {
-      final free = await _freeDiskBytes();
-      if (!_isCurrent(generation)) return 0;
-      final freeing = expired.fold<int>(0, (total, wal) => total + LocalAudioRetention.estimatedBytes(wal));
-      expired.addAll(const LocalAudioRetention().select(
-        transcriptOnly,
-        nowSeconds: nowSeconds,
-        sizeOf: LocalAudioRetention.estimatedBytes,
-        freeBytes: free == null ? null : free + freeing,
-      ));
-    }
+    final expired = rows.where(pastAge).toList();
     if (expired.isEmpty) {
       _reportSpeechRetention(rows, 'synced_age_days', 0, LocalAudioRetention.estimatedBytes);
       return 0;
     }
     var flaggedEarlyAgeRemovals = 0;
-    var transcriptOnlyRemovals = 0;
     final result = await _deleteRetainedBatch(
       expired,
       generation,
       stillDeletable: pastAge,
       onRemoved: (wal) {
         if (LocalAudioRetention.speechAgeProtected(wal, nowSeconds)) flaggedEarlyAgeRemovals++;
-        if (LocalAudioRetention.transcriptOnlyAgeProtected(wal, nowSeconds)) transcriptOnlyRemovals++;
       },
     );
-    _reportSpeechRetention(rows, 'synced_age_days', flaggedEarlyAgeRemovals, LocalAudioRetention.estimatedBytes,
-        transcriptOnlyRemovals: transcriptOnlyRemovals);
+    _reportSpeechRetention(rows, 'synced_age_days', flaggedEarlyAgeRemovals, LocalAudioRetention.estimatedBytes);
     if (result.removed == 0) return 0;
     DebugLogManager.logEvent('wal_synced_copy_autoremove', {
       'policy': recent ? 'recent_audio_off' : 'synced_age_days',
@@ -3278,16 +3257,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   DateTime? _lastSpeechRetentionReport;
-  int _unreportedTranscriptOnlyRemovals = 0;
 
   void _reportSpeechRetention(
     Iterable<Wal> rows,
     String policy,
     int earlyAgeRemovals,
-    int Function(Wal) sizeOf, {
-    int transcriptOnlyRemovals = 0,
-  }) {
-    _unreportedTranscriptOnlyRemovals += transcriptOnlyRemovals;
+    int Function(Wal) sizeOf,
+  ) {
     final now = _now();
     final lastReport = _lastSpeechRetentionReport;
     if (earlyAgeRemovals == 0 && lastReport != null && now.difference(lastReport) < const Duration(days: 1)) return;
@@ -3299,16 +3275,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         bytes += sizeOf(wal);
       }
     }
-    final transcriptOnlyEarly = _unreportedTranscriptOnlyRemovals;
-    if (count == 0 && earlyAgeRemovals == 0 && transcriptOnlyEarly == 0) return;
+    if (count == 0 && earlyAgeRemovals == 0) return;
     _lastSpeechRetentionReport = now;
-    _unreportedTranscriptOnlyRemovals = 0;
     final fields = {
       'policy': policy,
       'flagged_count': count,
       'flagged_estimated_bytes': bytes,
       'flagged_early_age_removals': earlyAgeRemovals,
-      'transcript_only_early_removals': transcriptOnlyEarly,
     };
     DebugLogManager.logEvent('wal_speech_retention', fields);
     try {
@@ -3316,7 +3289,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         flaggedCount: count,
         flaggedEstimatedBytes: bytes,
         flaggedEarlyAgeRemovals: earlyAgeRemovals,
-        transcriptOnlyEarlyRemovals: transcriptOnlyEarly > 0 ? transcriptOnlyEarly : null,
       ));
     } catch (_) {
       // Retention must succeed even when analytics is unavailable.

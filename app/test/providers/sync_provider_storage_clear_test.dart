@@ -320,7 +320,7 @@ void main() {
     expect(provider.allWals, isNot(contains(uploaded)));
   });
 
-  test('Free up space counts and deletes only confirmed or expired copies, leaving transcript_only <60d', () async {
+  test('Free up space counts and deletes only confirmed copies, keeping transcript_only at any age', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
     final serverConfirmed = Wal(
@@ -380,26 +380,26 @@ void main() {
     addTearDown(provider.dispose);
     await provider.initialized;
 
-    expect(provider.storageAmounts.uploadedCount, 3);
-    expect(provider.storageAmounts.uploadedSeconds, 180);
+    expect(provider.storageAmounts.uploadedCount, 2);
+    expect(provider.storageAmounts.uploadedSeconds, 90);
     expect(provider.storageAmounts.allCount, 5);
     expect(provider.storageAmounts.allSeconds, 345);
 
     final freeUp = await provider.clearStorage(StorageClearScope.uploaded);
     expect(freeUp.complete, isTrue);
-    expect(freeUp.targetCount, 3);
-    expect(freeUp.targetSeconds, 180);
-    expect(freeUp.deletedSeconds, 180);
-    expect(provider.allWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven]));
+    expect(freeUp.targetCount, 2);
+    expect(freeUp.targetSeconds, 90);
+    expect(freeUp.deletedSeconds, 90);
+    expect(provider.allWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired]));
     expect(provider.storageAmounts.uploadedCount, 0);
     expect(provider.storageAmounts.uploadedSeconds, 0);
-    expect(provider.storageAmounts.allCount, 2);
-    expect(provider.storageAmounts.allSeconds, 165);
+    expect(provider.storageAmounts.allCount, 3);
+    expect(provider.storageAmounts.allSeconds, 255);
 
     final deleteAll = await provider.clearStorage(StorageClearScope.all);
     expect(deleteAll.complete, isTrue);
-    expect(deleteAll.targetCount, 2);
-    expect(deleteAll.deletedSeconds, 165);
+    expect(deleteAll.targetCount, 3);
+    expect(deleteAll.deletedSeconds, 255);
     expect(provider.allWals, isEmpty);
   });
 
@@ -423,9 +423,8 @@ void main() {
         status: WalStatus.synced,
         storage: WalStorage.disk,
         device: 'phone',
-        conversationId: 'conv-boundary',
+        onDeviceOnly: true,
         syncedAt: baseNow - 59 * 86400,
-        audioEvidence: WalAudioEvidence.transcriptOnly,
       );
       final confirmed = Wal(
         timerStart: baseNow - 300,

@@ -105,9 +105,15 @@ void main() {
     test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
       final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
       final alias = _row(4, owner: 'foreign', file: '/old/${shared.filePath!.toUpperCase()}');
+      final transcriptOnly = eligible(5)
+        ..syncedAt = now - 80 * 86400
+        ..audioEvidence = WalAudioEvidence.transcriptOnly;
+      final legacy = eligible(6)
+        ..syncedAt = now - 90 * 86400
+        ..conversationId = 'legacy';
       writeIndex('wals.json', []);
       await boot();
-      for (final row in [ready, shared, held]) {
+      for (final row in [ready, shared, held, transcriptOnly, legacy]) {
         file(row.filePath!).writeAsBytesSync([1, 2, 3]);
       }
       final sync = LocalWalSyncImpl(_Listener(),
@@ -117,7 +123,7 @@ void main() {
       await sync.walReady;
       // Nonresident rows: committed to SQLite after the ledger loaded, so only the indexed query sees them.
       store((s) => s.applyDelta(changed: [
-            for (final row in [ready, shared, alias, held]) (original: null, row: row.toJson())
+            for (final row in [ready, shared, alias, held, transcriptOnly, legacy]) (original: null, row: row.toJson())
           ]));
       expect(sync.testWals, isEmpty);
       expect(await sync.applySyncedCopyRetention(), 1);
@@ -125,7 +131,11 @@ void main() {
       expect(file(shared.filePath!).existsSync(), isTrue);
       expect(file(held.filePath!).existsSync(), isTrue);
       final rows = await WalFileManager.loadWals();
-      expect(rows, hasLength(4));
+      expect(rows, hasLength(6));
+      for (final original in [transcriptOnly, legacy]) {
+        expect(file(original.filePath!).readAsBytesSync(), [1, 2, 3]);
+        expect(rows.singleWhere((row) => row.filePath == original.filePath).toJson(), original.toJson());
+      }
       expect(rows.first.toJson(), {...ready.toJson(), 'file_path': null, 'audio_reclaimed': true});
       expect(await sync.applySyncedCopyRetention(), 0);
       final census = await captureRecordingCensus(
