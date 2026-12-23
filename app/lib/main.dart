@@ -128,6 +128,7 @@ import 'package:omi/utils/analytics/mobile_performance_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/environment_detector.dart';
 import 'package:omi/utils/analytics/rage_click_context_tracker.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
@@ -250,7 +251,7 @@ Future<void> _reportBootCrash(
       await crashlytics.setCustomKey('error_origin', errorOrigin);
     } catch (_) {}
     // FlutterErrorDetails can include widget diagnostics and user input.
-    await crashlytics.recordError(error.runtimeType.toString(), stack, fatal: fatal);
+    await crashlytics.recordError(crashDiagnostic(error), stack, fatal: fatal);
   } catch (_) {
     // Reporting must not recursively fail startup or the global error handler.
   }
@@ -282,6 +283,7 @@ Future _init() async {
     await BootCrashHandlers.install(
       initialize: CrashlyticsManager.init,
       flutterError: (details) {
+        if (kDebugMode) FlutterError.presentError(details);
         if (PhysicalQualification.enabled) {
           unawaited(
             PhysicalQualification.runtimeEvent('flutter_error', error: details.exception, stack: details.stack),

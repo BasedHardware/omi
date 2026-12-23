@@ -6,6 +6,7 @@ import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
 import 'package:omi/utils/debug_log_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class CrashlyticsTalkerObserver extends TalkerObserver {
@@ -14,13 +15,13 @@ class CrashlyticsTalkerObserver extends TalkerObserver {
   @override
   void onError(err) {
     if (PhysicalQualification.enabled) return;
-    FirebaseCrashlytics.instance.recordError(err.error.runtimeType.toString(), err.stackTrace);
+    FirebaseCrashlytics.instance.recordError(crashDiagnostic(err.error), err.stackTrace);
   }
 
   @override
   void onException(err) {
     if (PhysicalQualification.enabled) return;
-    FirebaseCrashlytics.instance.recordError(err.exception.runtimeType.toString(), err.stackTrace);
+    FirebaseCrashlytics.instance.recordError(crashDiagnostic(err.exception), err.stackTrace);
   }
 }
 

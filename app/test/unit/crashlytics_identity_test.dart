@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 
@@ -5,6 +7,17 @@ import '../support/crashlytics_recorder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('the Talker observer reports the provider code without exception text', () async {
+    final recorder = await installCrashlyticsRecorder();
+    Logger.instance.talker
+        .handle(PlatformException(code: 'unavailable', message: 'private phrase'), StackTrace.current);
+    await Future<void>.delayed(Duration.zero);
+
+    final payload = recorder.recordErrors.single.arguments as Map;
+    expect(payload['exception'], 'PlatformException: unavailable');
+    expect(payload.toString(), isNot(contains('private phrase')));
+  });
 
   test('crash reports identify an account without profile fields', () async {
     final recorder = await installCrashlyticsRecorder();

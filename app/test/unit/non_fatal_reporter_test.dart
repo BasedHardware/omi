@@ -1,3 +1,5 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/utils/debugging/non_fatal_reporter.dart';
@@ -38,6 +40,31 @@ void main() {
     expect(writes[2], isFalse);
     expect(keys, {'method': 'POST'});
     expect(original.uri, uri);
+  });
+
+  test('provider failures keep only short codes, never messages or details', () async {
+    final writes = <Object>[];
+    for (final error in [
+      PlatformException(code: 'channel_error', message: 'private phrase', details: 'private detail'),
+      FirebaseAuthException(code: 'invalid-credential', message: 'private phrase'),
+      PlatformException(code: 'private phrase'),
+      FirebaseAuthException(code: 'user@example.com'),
+      PlatformException(code: 'x' * 65),
+    ]) {
+      await recordNonFatalFailure(
+        error,
+        StackTrace.current,
+        setAttribute: (_, __) async {},
+        record: (error, stack, {required fatal}) async => writes.add(error),
+      );
+    }
+    expect(writes, [
+      'PlatformException: channel_error',
+      'FirebaseAuthException: invalid-credential',
+      'PlatformException',
+      'FirebaseAuthException',
+      'PlatformException',
+    ]);
   });
 
   test('unknown failures cannot quote user content in a report', () async {

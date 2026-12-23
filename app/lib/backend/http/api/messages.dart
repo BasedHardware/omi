@@ -458,7 +458,7 @@ Future<List<MessageFile>?> _uploadFilesBatch(List<File> files, {String? appId}) 
     }
   } catch (e) {
     Logger.debug('An error occurred uploadFileServer: ${e.runtimeType}');
-    throw Exception('An error occurred uploadFileServer: $e');
+    throw Exception('An error occurred uploadFileServer: ${e.runtimeType}');
   }
 }
 

@@ -1,5 +1,19 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+
+// Provider codes are useful for grouping. Never fall back to messages or details.
+final _providerCode = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$');
+
+String crashDiagnostic(Object? error) {
+  final type = error.runtimeType.toString();
+  final code = switch (error) {
+    PlatformException() => error.code,
+    FirebaseException() => error.code,
+    _ => null,
+  };
+  return code != null && _providerCode.hasMatch(code) ? '$type: $code' : type;
+}
 
 /// Recoverable diagnostics must never escape into the global uncaught-error
 /// handler, including when Crashlytics itself is unavailable.
@@ -34,7 +48,7 @@ Future<void> recordNonFatalFailure(
       PlatformException(code: 'INITIALIZATION_EXCEPTION', details: 'initialization.awesomeNotifications.core') =>
         'initialization.awesomeNotifications.core',
       String() when _captureFailure.hasMatch(error) => error,
-      _ => error.runtimeType.toString(),
+      _ => crashDiagnostic(error),
     };
     await record(diagnostic, stack, fatal: false);
   } catch (_) {
