@@ -396,6 +396,6 @@ or more until one is found, and the next call takes the rest.
 **Bounds.** Released audio starts at 4 seconds per second per owner, at most 8 h per call (a plan
 save asks again for the rest) and about 100 h a day for plan saves and the review together; past
 that it waits for the next day. The review stops at 70 h, so its backlog never makes someone who
-has just paid wait. If Redis cannot be read, nothing is released until it can: the bound
-holds and every request is kept. `BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs the same
-`event=go_cover_review` totals, and a saved plan then releases only what workerd's own plan read allows.
+has just paid wait. If Redis cannot be read, nothing is released and every request is kept.
+`BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs the same
+`event=go_cover_review` totals; a saved plan then releases only what workerd's own plan read allows.
