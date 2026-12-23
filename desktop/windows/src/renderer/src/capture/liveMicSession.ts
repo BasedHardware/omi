@@ -87,12 +87,14 @@ export function onLiveMicSessionHealth(
 // Meetings that opened their own mic lane because this session was down. Resuming next
 // to one would open a second, competing /v4/listen for the same audio.
 let meetingMicLanes = 0
+const micHoldListeners = new Set<() => void>()
 
 /** Keep always-on capture from resuming while a meeting records the mic itself.
  *  Returns the (idempotent) release. */
 export function holdLiveMicResume(): () => void {
   let held = true
   meetingMicLanes++
+  micHoldListeners.forEach((yieldMic) => yieldMic())
   return () => {
     if (held) meetingMicLanes--
     held = false
@@ -184,6 +186,9 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
   // Set when the reconnect budget runs out, until transcripts flow again.
   let outageSince: number | null = null
   let lastFailureAt = 0
+  let outageMessage = ''
+  let abandonedConnects = 0
+  let resuming = false // a resume attempt has not connected or failed yet
   let resumeTimer: ReturnType<typeof setTimeout> | null = null
 
   const clearSilence = (): void => {
@@ -285,6 +290,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
     captureLiveStore.reset() // the outage's transcript was already rescued
     // No fresh budget: until this attempt proves healthy, a failure waits the full
     // interval again instead of restarting the 2s backoff.
+    resuming = true
     startConversation(MAX_RECONNECT_ATTEMPTS)
   }
 
@@ -297,6 +303,22 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
       outageSince = lastFailureAt
       if (canResume()) trackOutage('degraded', 'waiting')
     }
+    armResume(resumeDelayMs())
+  }
+
+  // A meeting took the mic while a resume attempt was still connecting: drop that attempt.
+  const yieldMic = (): void => {
+    if (cancelled || !resuming) return
+    resuming = false
+    abandonedConnects++
+    try {
+      handle?.stop()
+    } catch {
+      /* ignore */
+    }
+    handle = null
+    setControllerHealth(controllerId, 'failed')
+    captureLiveStore.setStatus('error', outageMessage)
     armResume(resumeDelayMs())
   }
 
@@ -322,6 +344,8 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
   // Open (or reconnect) the socket for the CURRENT conversation, re-sending the
   // same clientConversationId so a reconnect resumes it.
   const connect = (): void => {
+    const attempt = abandonedConnects
+    const dead = (): boolean => cancelled || attempt !== abandonedConnects
     connectedAt = null
     // After an outage stay 'failed' until ready, so a meeting does not wait on a probe.
     if (outageSince === null) setControllerHealth(controllerId, 'connecting')
@@ -330,7 +354,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
       'mic',
       {
         onLine: (line) => {
-          if (cancelled) return
+          if (dead()) return
           reconnectAttempt = 0 // a delivered segment proves the socket is healthy
           if (outageSince !== null) {
             trackOutage('recovered', 'new_session')
@@ -344,7 +368,8 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
         },
         onInterim: () => {},
         onBackend: () => {
-          if (cancelled) return
+          if (dead()) return
+          resuming = false
           // Opening is not proof of health; don't reset the backoff here. A drop
           // resets it only after a stable connection (or a delivered line).
           connectedAt = Date.now()
@@ -352,10 +377,10 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
           captureLiveStore.setStatus('live')
         },
         onSegments: (segs) => {
-          if (!cancelled) retainer.add(segs) // retained for the exhausted-reconnect rescue
+          if (!dead()) retainer.add(segs) // retained for the exhausted-reconnect rescue
         },
         onEvent: (ev) => {
-          if (cancelled) return
+          if (dead()) return
           if (isConversationBoundary(ev)) {
             // Backend finalized on its own (beat our silence timer). Skip trivial
             // blips; otherwise keep the transcript shown as saved, and reset the
@@ -368,7 +393,8 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
           }
         },
         onError: (e) => {
-          if (cancelled) return
+          if (dead()) return
+          resuming = false
           const stopHandle = (): void => {
             try {
               handle?.stop()
@@ -435,7 +461,8 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
             stopHandle()
             rescue()
             setControllerHealth(controllerId, 'failed')
-            captureLiveStore.setStatus('error', (e as Error).message)
+            outageMessage = (e as Error).message
+            captureLiveStore.setStatus('error', outageMessage)
             if (canResumeAfterOutage((e as Error).message, (e as Error).name)) waitToResume()
             else if (canResume()) trackOutage('exhausted', 'stopped')
           }
@@ -445,7 +472,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
       clientConversationId
     )
       .then((h) => {
-        if (cancelled) {
+        if (dead()) {
           try {
             h.stop()
           } catch {
@@ -475,6 +502,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
   // second "could not connect"); this controller's stop() clears it first.
   timers.push(setTimeout(() => startConversation(), 0))
   const unsubFinalize = onFinalizeRequest(finalize)
+  micHoldListeners.add(yieldMic)
   window.addEventListener?.('online', resumeSoon)
   const unsubWake = window.omi.onCaptureCommand?.((cmd) => {
     if (cmd.type === 'system-wake') resumeSoon()
@@ -488,6 +516,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
       clearSilence()
       timers.forEach(clearTimeout)
       if (resumeTimer) clearTimeout(resumeTimer)
+      micHoldListeners.delete(yieldMic)
       window.removeEventListener?.('online', resumeSoon)
       unsubWake?.()
       unsubFinalize()

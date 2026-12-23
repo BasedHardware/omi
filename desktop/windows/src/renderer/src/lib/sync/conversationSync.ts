@@ -5,6 +5,7 @@
  */
 import axios from 'axios'
 import { omiApi } from '../apiClient'
+import { auth } from '../firebase'
 import { getPreferences } from '../preferences'
 import { recordingRecoveryEnabled, trackRecordingRecovery } from '../recordingRecovery'
 import {
@@ -31,6 +32,15 @@ const RETRYABLE: ConversationSyncState[] = ['pending', 'posting', 'failed', 'unc
 // 'unconfirmed' (the app died mid-POST: ambiguous by definition).
 const inFlight = new Set<string>()
 
+// Aborts this window's uploads when sign-out is about to delete their recordings.
+let uploads = new AbortController()
+
+/** Stop every upload in flight here, including one waiting to retry. */
+export function cancelUploads(): void {
+  uploads.abort()
+  uploads = new AbortController()
+}
+
 /** Classify an axios failure for the outbox: an HTTP error RESPONSE proves the
  * server did not create the conversation (→ definite, safe to re-post); no
  * response (timeout / connection drop) is ambiguous. */
@@ -45,10 +55,16 @@ function classifyPostError(e: unknown): SyncFailure {
   return { ambiguous: true, message: e instanceof Error ? e.message : String(e) }
 }
 
-async function postFromSegments(req: FromSegmentsRequest): Promise<{ id: string }> {
+async function postFromSegments(
+  req: FromSegmentsRequest,
+  owner: string | undefined,
+  signal: AbortSignal
+): Promise<{ id: string }> {
   let id: string | undefined
+  // A retry waits, then signs with the current account: never send to a different one.
+  const config = { signal, __canSend: () => auth.currentUser?.uid === owner }
   try {
-    const r = await omiApi.post<{ id?: string }>(FROM_SEGMENTS_PATH, req)
+    const r = await omiApi.post<{ id?: string }>(FROM_SEGMENTS_PATH, req, config)
     id = r.data?.id
   } catch (e) {
     throw classifyPostError(e)
@@ -92,6 +108,8 @@ async function driveOutbox(
   syncState: ConversationSyncState,
   resetAttempts = false
 ): Promise<SyncOutcome> {
+  const owner = auth.currentUser?.uid
+  const { signal } = uploads
   const original = row.segments ?? []
   const segments = recordingRecoveryEnabled() ? compactSegments(original) : original
   const compacted = segments !== original
@@ -105,7 +123,7 @@ async function driveOutbox(
       cloudId: row.cloudId
     },
     {
-      post: postFromSegments,
+      post: (req) => postFromSegments(req, owner, signal),
       listRecent: listRecentCloud,
       persist: (id, patch) =>
         window.omi.updateLocalConversationSync(

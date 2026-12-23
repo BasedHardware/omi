@@ -4,7 +4,7 @@
 import type { LocalConversation } from '../../../shared/types'
 import { signOutUser } from './firebase'
 import { recordingRecoveryEnabled, trackRecordingRecovery } from './recordingRecovery'
-import { isAwaitingSync, syncLocalConversation } from './sync/conversationSync'
+import { cancelUploads, isAwaitingSync, syncLocalConversation } from './sync/conversationSync'
 
 /** How long sign-out waits for pending uploads before asking. */
 export const SIGN_OUT_UPLOAD_LIMIT_MS = 10_000
@@ -70,7 +70,13 @@ export async function requestSignOut(
         left === null ? {} : { left }
       )
     }
-    if (left !== 0 && !(await confirmDelete(left))) return
+    if (left !== 0) {
+      // What the user agrees to delete must not reach the cloud afterwards. If they stay
+      // signed in, the outbox tries again.
+      cancelUploads()
+      if (!(await confirmDelete(left))) return
+      cancelUploads() // the background sweep may have started one meanwhile
+    }
   }
   await signOutUser()
 }

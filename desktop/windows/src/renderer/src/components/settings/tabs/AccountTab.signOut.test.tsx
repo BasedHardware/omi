@@ -131,6 +131,14 @@ describe('sign out with pending recordings', () => {
     await act(async () => finish()) // leave no upload in flight for the next test
   })
 
+  it('cancels the upload before asking, so a deleted recording cannot reach the cloud', async () => {
+    h.post.mockReturnValue(new Promise(() => {}))
+    rows = new Map([['slow', { ...pending, id: 'slow' }]])
+    await clickSignOut(SIGN_OUT_UPLOAD_LIMIT_MS)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(h.post.mock.calls[0][2].signal.aborted).toBe(true)
+  })
+
   it('asks about a local-only recording without uploading it', async () => {
     rows = new Map([['m', { ...pending, id: 'm', syncState: 'local_only', segments: undefined }]])
     await clickSignOut()

@@ -514,6 +514,31 @@ describe('always-on resume after the reconnect budget is spent', () => {
     expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
   })
 
+  it('drops a resume attempt that is still connecting when a meeting takes the mic', async () => {
+    await failTenReconnects()
+    await vi.advanceTimersByTimeAsync(RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+    stop.mockClear()
+    const release = holdLiveMicResume()
+    expect(stop).toHaveBeenCalledOnce()
+    latest().cb.onBackend('omi') // too late: the meeting owns the mic
+    expect(getLiveMicSessionHealth()).toBe('failed')
+    await vi.advanceTimersByTimeAsync(3 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+    release()
+    await vi.advanceTimersByTimeAsync(RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 3)
+  })
+
+  it('a meeting does not restart capture that a refusal ended', async () => {
+    await failTenReconnects()
+    await vi.advanceTimersByTimeAsync(RESUME_INTERVAL_MS)
+    latest().cb.onError(new Error('trial_expired'))
+    holdLiveMicResume()()
+    await vi.advanceTimersByTimeAsync(5 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+  })
+
   it('stop() (sign-out or setting off) ends the retries', async () => {
     await failTenReconnects()
     ctrl.stop()

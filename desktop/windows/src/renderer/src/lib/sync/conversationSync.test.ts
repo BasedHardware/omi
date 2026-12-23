@@ -12,6 +12,8 @@ vi.mock('../apiClient', () => ({
     get: (...a: unknown[]) => listRecent(...a)
   }
 }))
+const firebase = vi.hoisted(() => ({ auth: { currentUser: { uid: 'a' } as { uid: string } | null } }))
+vi.mock('../firebase', () => firebase)
 vi.mock('../preferences', () => ({ getPreferences: () => ({ language: 'en' }) }))
 
 const recovery = vi.hoisted(() => ({ enabled: true, track: vi.fn() }))
@@ -22,6 +24,7 @@ vi.mock('../recordingRecovery', () => ({
 
 import {
   __resetRetryThrottle,
+  cancelUploads,
   resyncConversation,
   retryUnsyncedConversations,
   syncLocalConversation
@@ -48,6 +51,7 @@ let store: Map<string, LocalConversation>
 let claim: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  firebase.auth.currentUser = { uid: 'a' }
   recovery.enabled = true
   recovery.track.mockClear()
   __resetRetryThrottle()
@@ -182,5 +186,35 @@ describe('recordings over the server segment limit', () => {
       await retryUnsyncedConversations([c])
     }
     expect(post).toHaveBeenCalledOnce()
+  })
+})
+
+describe('uploads and the account', () => {
+  it('fences every retry to the account that owns the recording', async () => {
+    const pending = row({})
+    store.set(pending.id, pending)
+    await syncLocalConversation(pending)
+    const { __canSend } = post.mock.calls[0][2]
+    expect(__canSend()).toBe(true)
+    firebase.auth.currentUser = { uid: 'b' }
+    expect(__canSend()).toBe(false)
+    firebase.auth.currentUser = null
+    expect(__canSend()).toBe(false)
+  })
+
+  it('cancelUploads aborts the upload in flight and leaves later ones alone', async () => {
+    const pending = row({})
+    store.set(pending.id, pending)
+    post.mockImplementationOnce(
+      (_path, _body, { signal }) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('canceled')))
+        )
+    )
+    const first = syncLocalConversation(pending)
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
+    cancelUploads()
+    expect((await first)?.status).toBe('unconfirmed') // the server may already have it
+    expect((await syncLocalConversation(pending))?.status).toBe('done')
   })
 })
