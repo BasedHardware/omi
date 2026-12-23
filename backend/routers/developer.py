@@ -95,6 +95,7 @@ from utils.apps import update_personas_async
 from utils.log_sanitizer import sanitize
 from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
+from utils.other.raise_site import serialized_detail_bytes
 from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
     retryable_processing_response,
