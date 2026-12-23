@@ -106,3 +106,38 @@ func TestV3SourceDefersPartialUpload(t *testing.T) {
 		t.Fatalf("partial part lost: %v", err)
 	}
 }
+
+// The card can disappear while a previously leased worker is still returning text.
+func TestV3SourceWaitsForLeaseAndErasesLateResult(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','source',1,2);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,object_uri,
+			object_generation,reservation,reserved_at,authorized_at,lease_until)
+			VALUES ('owner','late','s',1,2,'reserved','gs://fixture/late',1,'1',
+				statement_timestamp(),statement_timestamp(),statement_timestamp()+interval '1 minute');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueV3Source(ctx, "owner", "source"); err != nil {
+		t.Fatal(err)
+	}
+	var removed []string
+	erase := noHold(func(_ context.Context, _ string, key string) error { removed = append(removed, key); return nil })
+	for _, want := range []bool{true, false} {
+		if done, err := s.Purge(ctx, erase); err != nil || done != want || len(removed) != 0 {
+			t.Fatalf("premature cleanup %t %v %v", done, err, removed)
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete',result='{"late":true}',settled_at=clock_timestamp(),lease_until=NULL WHERE chunk_key='late';
+	    UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE conversation_id='source'`); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.Purge(ctx, erase); err != nil || !done || !slices.Equal(removed, []string{"late"}) {
+		t.Fatalf("late cleanup %t %v %v", done, err, removed)
+	}
+	var gone bool
+	if err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM session_chunks) AND EXISTS(SELECT FROM session_privacy_purges WHERE conversation_id='source' AND finished_at IS NOT NULL)`).Scan(&gone); err != nil || !gone {
+		t.Fatalf("retained late result: %v", err)
+	}
+}
