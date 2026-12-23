@@ -88,6 +88,28 @@ def submit(store, works, binding, now=100):
     )
 
 
+@pytest.mark.parametrize('marked', [True, False])
+def test_retained_desktop_record_origin_admission(cohort, marked):
+    store = MemoryStore()
+    works, binding = proposal()
+    binding = replace(
+        binding, source='desktop', record_origin=True, native_record=False, target_conversation_id='capture'
+    )
+    target = store.rows['conversations', 'synthetic-owner/capture'] = {
+        'status': 'in_progress',
+        'record_lane_owner': 'batch_sync_v1',
+        'record_audio_closed': True,
+    }
+    if marked:
+        target['retained_without_transcription_at'] = None
+        before = dict(store.rows)
+        with pytest.raises(ValueError, match='registered record target unavailable'):
+            submit(store, works, binding)
+        assert store.rows == before
+    else:
+        assert submit(store, works, binding)['outcome'] == 'batch'
+
+
 def test_competing_uploads_seal_one_protocol_and_one_public_job(cohort):
     store = MemoryStore()
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -1094,25 +1116,21 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
     'result',
     ['complete', 'empty', 'draining', 'pages', 'replay', 'deleted_target', 'cancelled', 'repinned', 'unavailable'],
 )
-async def test_external_rollback_retries_only_fenced_admission(vad_intake, monkeypatch, result):
+async def test_parked_owner_retries_only_fenced_admission(vad_intake, monkeypatch, result):
     store, artifacts, classify, _ = vad_intake
     monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     args = upload_arguments()
     owner = 'owners', owner_key(args['uid'])
     ledger = 'content', f"{args['uid']}/{args['content_id']}"
-    store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 4, 'go_batch_external': True}
+    # An owner an operator already parked keeps today's path. Serving never parks one.
+    store.rows[owner] = {'batch_engine': 'to_python', 'batch_engine_epoch': 4, 'go_batch_external': True}
     handle = 'bp_go_' + 'a' * 64
     calls = []
-    monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: True)
 
     check = Mock(side_effect=go_session_intake.BatchPrivacyBlocked('conversation_deleted'))
     if result == 'deleted_target':
         args['conversation_id'] = 'target'
         monkeypatch.setattr(go_session_intake, 'check_replay_target', check)
-
-    def park(store, uid):
-        store.rows[owner]['batch_engine'] = 'to_python'
-        return EnginePin('to_python', 4)
 
     def finish(store, uid, epoch):
         assert epoch == 4 and store.rows[owner]['batch_engine'] == 'to_python'
@@ -1131,7 +1149,6 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
             store.rows[owner] = {'batch_engine': 'to_go', 'batch_engine_epoch': epoch + 2}
         return EnginePin('python', epoch + 1)
 
-    monkeypatch.setattr(go_session_intake, 'park_external_go_owner', park)
     monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
     status = Mock(
         return_value=dict(
@@ -1185,6 +1202,27 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('engine', ['to_go', 'go'])
+async def test_go_owner_is_never_parked_by_python(vad_intake, monkeypatch, engine):
+    """A Go owner reaching Python is refused with the retryable 503 and moved nowhere."""
+    store, _, _, _ = vad_intake
+    args = upload_arguments()
+    owner = 'owners', owner_key(args['uid'])
+    row = {'batch_engine': engine, 'batch_engine_epoch': 4, 'go_batch_external': True}
+    store.rows[owner] = dict(row)
+    finish = Mock()
+    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    assert not hasattr(go_session_intake, 'park_external_go_owner')
+    response = await intake.accept_upload(**args, decode=Mock(side_effect=one_unit))
+    assert response is not None and response.status_code == 503
+    assert response.headers['Retry-After'] == '30'
+    assert attribute(response)[2] == 'go_intake_paused'
+    assert store.rows[owner] == row
+    finish.assert_not_called()
+    assert not any(table == 'jobs' for table, _ in store.rows)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'engine,step0,enabled,enroll',
     [
@@ -1200,7 +1238,7 @@ async def test_external_enrollment_requires_record_settlement(monkeypatch, engin
     monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', str(enabled).lower())
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: step0)
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid, **_: True)
     handoff = Mock(return_value=EnginePin('to_go', 5))
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', handoff)
     pin = EnginePin(engine, 4)
@@ -1224,10 +1262,10 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', 'on')
     monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
     for module in (go_backfill, go_session_intake):
-        monkeypatch.setattr(module, 'external_session_cohort_contains', lambda uid: True)
+        monkeypatch.setattr(module, 'external_session_cohort_contains', lambda uid, **_: True)
         monkeypatch.setattr(module, 'step0_session_cohort_contains', lambda uid: False)
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid, **_: True)
     monkeypatch.setattr(go_session_intake, '_refuse_denied_recording_policy', lambda user: None)
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', lambda *args, **kw: EnginePin('to_go', 5))
     kwargs = upload_arguments()
@@ -1272,8 +1310,8 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
 def test_backfill_default_closed_and_send_time_rollback(monkeypatch, flag):
     from utils.batch_pipeline import go_backfill
 
-    monkeypatch.setattr(go_backfill, 'external_session_cohort_contains', lambda uid: True)
-    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_backfill, 'external_session_cohort_contains', lambda uid, **_: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid, **_: True)
     if flag is None:
         monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
     else:
@@ -1289,7 +1327,7 @@ async def test_fresh_refusal_preserves_python_receipt_and_counts_once(vad_intake
     monkeypatch.setenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', 'true')
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid, **_: True)
     refusal = Mock(side_effect=GoCohortRefused('synthetic-private-detail', cause=cause))
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', refusal)
     monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: one_unit(60))

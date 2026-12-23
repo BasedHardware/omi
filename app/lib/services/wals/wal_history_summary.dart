@@ -43,7 +43,7 @@ ColdHistorySummary summarizeColdHistory(List<Wal> rows) {
     syncedRows: synced.length,
     syncedGroups: groupOfflineRecordings(synced, nowSeconds: now).length,
     failedGroups: groupOfflineRecordings(newest.where(walListedFailed).toList(), nowSeconds: now).length,
-    amounts: StorageAmounts.of(rows, nowSeconds: now),
+    amounts: StorageAmounts.of(rows),
   );
 }
 
@@ -72,7 +72,7 @@ ColdHistorySummary countColdHistory(Iterable<Wal> newestFirst) {
       if (dated) open[key] = wal.timerStart;
     }
     return wal;
-  }), nowSeconds: now);
+  }));
   return ColdHistorySummary(
       rows: rows, syncedRows: syncedRows, syncedGroups: syncedGroups, failedGroups: failedGroups, amounts: amounts);
 }

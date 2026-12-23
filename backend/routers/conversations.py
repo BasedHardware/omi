@@ -17,12 +17,12 @@ from concurrent.futures import Future, wait
 from contextlib import ExitStack, nullcontext
 from threading import Lock
 
+from cachetools import TTLCache
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from google.api_core.exceptions import Aborted, InvalidArgument
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -36,6 +36,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
+from database.conversation_disclosure import disclose
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -343,7 +344,11 @@ def _get_valid_conversation_by_id(
         ):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
-    if conversation.get('recording') and not allow_recording:
+    # Finalization can return a source on a retry, including after losing the admission race.
+    # A reduced transcript is output-only and cannot authorize a new projection.
+    if (conversation.get('recording') and not allow_recording) or (
+        allow_recording and disclose(uid, conversation, capture=True).row is not conversation
+    ):
         raise HTTPException(status_code=404, detail="Conversation not found")
     _heal_locked_conversations_if_eligible(uid, [conversation])
     if conversation.get('is_locked', False):
@@ -1816,6 +1821,43 @@ def get_hidden_noise_counts(
     return {'tz': tz, 'start_date': start_date, 'end_date': end_date, **counts}
 
 
+_count_cache = TTLCache(maxsize=1024, ttl=30)
+_count_inflight: dict[tuple, Future[int]] = {}
+_count_lock = Lock()
+
+
+def _read_conversations_count(read, uid: str, **filters) -> int:
+    if os.getenv('CONVERSATION_COUNT_COALESCE_ENABLED', 'on').strip().lower() in {'off', 'false', '0'}:
+        return read(uid, **filters)
+
+    # Key the exact database arguments, including derived visibility switches.
+    # Only the integer is shared. The response echoes each caller's source order.
+    key = (uid, frozenset((k, frozenset(v) if isinstance(v, list) else v) for k, v in filters.items()))
+    with _count_lock:
+        cached = _count_cache.get(key)
+        if cached is not None:
+            return cached
+        flight = _count_inflight.get(key)
+        leader = flight is None
+        if flight is None:
+            flight = _count_inflight[key] = Future()
+
+    if not leader:
+        return flight.result()
+    try:
+        count = read(uid, **filters)
+        with _count_lock:
+            _count_cache[key] = count
+        flight.set_result(count)
+        return count
+    except BaseException as exc:
+        flight.set_exception(exc)
+        raise
+    finally:
+        with _count_lock:
+            del _count_inflight[key]
+
+
 @router.get('/v1/conversations/count', tags=['conversations'], response_model=ConversationsCountResponse)
 def get_conversations_count(
     statuses: Optional[str] = Query(None, description="Comma-separated status filter (e.g. processing,completed)"),
@@ -1838,7 +1880,8 @@ def get_conversations_count(
     reject_oversized_filter(source_list, "sources")
     if len(source_list) > 1 and len(status_list) > 1:
         raise HTTPException(status_code=400, detail='multiple sources cannot be combined with multiple statuses')
-    count = conversations_db.get_conversations_count(
+    count = _read_conversations_count(
+        conversations_db.get_conversations_count,
         uid,
         include_discarded=include_discarded,
         statuses=status_list,
@@ -2319,19 +2362,6 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
-    except (
-        DestructiveGateTakeover,
-        DestructiveOperationInProgress,
-        LegalHoldActive,
-        LegalHoldAuthorityUnavailable,
-    ) as error:
-        raise account_gate_busy_http_exception() from error
-    # Raw Firestore transaction decorators report these two retryable failures
-    # outside the typed gate refusals. Keep unrelated ValueErrors unchanged.
-    except (Aborted, InvalidArgument, ValueError) as error:
-        if db_client_module.firestore_failure_reason(error) not in {'contention', 'expired_transaction'}:
-            raise
-        raise account_gate_busy_http_exception() from error
 
 
 # Same-account deletes queue behind each other; stays under the released app's 30 s read timeout.
@@ -2894,11 +2924,6 @@ def _assign_manual_speaker(
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
         )
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
-        # The write fence stays exclusive; while a destructive operation owns the
-        # account gate the edit is retryable, not a server fault (#SCA-4074).
-        # Released clients map every 409 from this legacy route to stale speaker data.
-        raise account_gate_busy_http_exception(status_code=503) from error
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:

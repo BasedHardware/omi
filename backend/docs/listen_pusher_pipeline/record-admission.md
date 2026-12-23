@@ -804,12 +804,32 @@ HTTP 503 `sync_batch_byok_unavailable`, with no sync-job creation or ledger clai
 Eligible server-STT WALs return the native public job only after exact
 PCM interval/byte coverage is proven against its pinned references. A successful
 proof aliases the existing upload-content ledger to that public job, so retries
-survive artifact expiry and producer rollback. Missing tails, clock/byte conflicts and pending capture uploads return retryable
-503 with local audio retained. Privacy refusals return terminal 409. Neither
-creates a legacy twin. Desktop uploads targeting an existing
+survive artifact expiry and producer rollback. Upload 503s carry `Retry-After`.
+A record wait uses an HTTP-date plus per-recording `retry_after_seconds` so
+integer-only clients avoid an account-wide pause. One hour after capture end,
+existing authorized coverage and receipt paths still run. Unresolved ownership,
+missing prior receipts and unproven coverage return 409 `record_capture_conflict`
+with local retention. A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
+keeps a verified Python coverage miss retryable for recovery-capable uploads in
+a default-empty subset of the recovery cohort for up to three daily attempts.
+New canary custody stops before the oldest WAL or committed unit reaches 29 days.
+Age cannot authorize new custody or override rollout pins.
+Privacy refusals stay closed. Storage failures remain paced.
+A matching mobile session on the Python path can still have an open
+server-batch recording with no jobs. From the one-hour deadline until 29
+days after server creation, a private-sync recording in this state returns
+503 `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`
+and a one-hour retry hint. The current session, device and source must
+match. A retry rechecks custody. The hint neither confirms receipt nor authorizes another pipeline. Released clients can ignore the header.
+All upload 503s with `record_capture_pending` carry it. Affected builds get [other temporary 503s in that form for old files](changes/2026-12-23-upload-retry-mark.md).
+No path creates a legacy twin. Desktop uploads targeting an existing
 from-segments row use the same projection contract and atomically reserve
 `batch_sync_v1`; sync upload metering remains on the existing sync path. Native
 live record projection does not charge the same live speech a second time.
+
+For a closed job backed only by processed chunks, [signed phone original retention](changes/2026-12-22-signed-phone-original.md)
+can keep a verified separate copy without proving transcript coverage. Failed writes can reserve capacity and delay merges.
+Accepted originals have no automatic expiry. Conversation or account erasure covers every generation in both buckets.
 
 Record projection is transactional against the original conversation ID. It waits
 for finalize, replaces unannotated provisional segments within the capture unit,
@@ -826,7 +846,7 @@ automatic smart merge. Producer flag rollback never grants the old owner anew.
 `GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED` defaults off. When enabled,
 externally Go-pinned uploads for registered live recordings can replay existing
 receipts after checking the exact files and current authority. A miss, batch-sync
-owner or legacy owner returns `record_capture_pending` with body-only pacing.
+owner or legacy owner gets a paced wait until the custody deadline above.
 Signed retry and recovery requests grant no new cross-engine custody. This
 path never seals an epoch, transfers ownership, or submits audio to Go. See [external Go Record retries](changes/2026-12-17-external-record-replay.md).
 

@@ -240,7 +240,10 @@ enum SignInFailureDetailErrorCode {
   firebaseOther("firebase_other"),
   network("network"),
   timeout("timeout"),
-  other("other");
+  other("other"),
+  appleWebFallbackStarted("apple_web_fallback_started"),
+  appleWebFallbackSucceeded("apple_web_fallback_succeeded"),
+  appleWebFallbackFailed("apple_web_fallback_failed");
   const SignInFailureDetailErrorCode(this.wireName);
   final String wireName;
 }
@@ -4866,6 +4869,33 @@ final class HomeTasksCardDismissed extends RegisteredEvent {
   String get wireName => "Home Tasks Card Dismissed";
   @override
   Map<String, Object> get properties => {};
+}
+
+final class HomeRemoteCardShown extends RegisteredEvent {
+  const HomeRemoteCardShown({required this.cardId});
+  final int cardId;
+  @override
+  String get wireName => "Home Remote Card Shown";
+  @override
+  Map<String, Object> get properties => {"card_id": cardId};
+}
+
+final class HomeRemoteCardTapped extends RegisteredEvent {
+  const HomeRemoteCardTapped({required this.cardId});
+  final int cardId;
+  @override
+  String get wireName => "Home Remote Card Tapped";
+  @override
+  Map<String, Object> get properties => {"card_id": cardId};
+}
+
+final class HomeRemoteCardDismissed extends RegisteredEvent {
+  const HomeRemoteCardDismissed({required this.cardId});
+  final int cardId;
+  @override
+  String get wireName => "Home Remote Card Dismissed";
+  @override
+  Map<String, Object> get properties => {"card_id": cardId};
 }
 
 final class SettingsGetMacTapped extends RegisteredEvent {

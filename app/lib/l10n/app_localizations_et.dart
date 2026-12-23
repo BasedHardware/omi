@@ -15586,6 +15586,19 @@ class AppLocalizationsEt extends AppLocalizations {
   String get playPurchasePending => 'Makse ootel. Omi Pro algab, kui Google Play selle kinnitab.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Sinu Omi Pro on teisel kontol. Logi sisse ostuks kasutatud kontoga või võta ühendust klienditoega.';
+
+  @override
+  String get playRestoreUnavailable => 'Ostu ei saanud kinnitada. Proovi uuesti või võta ühendust klienditoega.';
+
+  @override
+  String get playRestoreSwitch => 'Vaheta kontot';
+
+  @override
+  String get playRestoreSupport => 'Võta toega ühendust';
+
+  @override
   String get playPurchaseOtherAccount => 'See Google Play ost kuulub teisele Omi kontole.';
 
   @override
@@ -17556,4 +17569,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro kehtib kuni $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Leidsime teie Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Taastamine ei lõppenud';
 }

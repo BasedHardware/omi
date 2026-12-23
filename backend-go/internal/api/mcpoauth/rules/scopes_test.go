@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The generated table keeps backend/config/mcp_scopes.py's invariants. Whether it matches that file is
@@ -40,5 +41,18 @@ func TestScopeTable(t *testing.T) {
 		if c.ClientIDs == nil {
 			t.Fatalf("connector %s has nil client ids", name)
 		}
+	}
+}
+
+func TestEffectiveKeyScopesForInventoryAndAuth(t *testing.T) {
+	preset := []any{"memories.read", "action_items.read", "goals.read", "conversations.read"}
+	before := time.Date(2026, 12, 13, 23, 59, 59, 0, time.UTC)
+	want := ReadOnlyScopes()
+	slices.Sort(want)
+	if !slices.Equal(EffectiveKeyScopes(preset, true, before), want) {
+		t.Fatal("legacy inventory and auth must use all reads")
+	}
+	if len(EffectiveKeyScopes(append(preset, 42), true, before)) != 4 || len(EffectiveKeyScopes(preset, true, time.Time{})) != 4 {
+		t.Fatal("ambiguous preset widened")
 	}
 }

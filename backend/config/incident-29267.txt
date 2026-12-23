@@ -1,0 +1,21 @@
+# Keep external Go Batch at zero during recording recovery.
+# Before any increase, attach the following evidence to the incident review.
+# 1. Real retries from affected to_go owners are accepted. Verify the completed
+#    job, automatic retirement of the phone retry, and a playable Home card
+#    on the test account. Confirm that invalid uploads are still refused.
+# 2. Verify handback of the affected owners with fenced writers, sealed epochs,
+#    reconciled receipts and cancellations, and no unfinished imports or cursors.
+# 3. Verify no draining 409 responses under live retry traffic. Check epoch
+#    draining 503 responses separately. A quiet interval alone proves nothing.
+# Recheck these conditions before #29555 or #29558 removes recovery paths.
+# At 2026-12-22 14:00 UTC, 21,299 pending allowance deadlines were extended
+# by 168 hours. All remained held. Next deadline 2026-12-29 16:08:52 UTC.
+# Production bucket based-hardware-batch-pipeline-staging, metageneration 21,
+# Delete age 7, sole prefix batch-pipeline/batch_pipeline_prod/session-staging/.
+# At 2026-12-22 15:03:48 UTC, Delete age changed from 7 to 14 on that prefix.
+# Verified metageneration 22 and ready apid and workerd replicas on #29650.
+# Restore age 7 by 2027-01-05 14:00 UTC or earlier once to_go and holds clear.
+# Verify no dependent objects first. Preserve explicit erasure and Coldline.
+# Only a reviewed change to the last line can authorize a single increase.
+# See backend/docs/runbooks/batch-runtime-ramp.md for the exact entry.
+#29267 prod go-batch-bucket-percent HOLD

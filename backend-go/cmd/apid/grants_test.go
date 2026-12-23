@@ -142,6 +142,10 @@ func checkReaderGrants(t *testing.T, role string) {
 	if err = reader.audioPool.QueryRow(ctx, "SELECT current_user, rolsuper FROM pg_roles WHERE rolname=current_user").Scan(&who, &super); err != nil || who != role || super {
 		t.Fatalf("connected as %q super=%v: %v", who, super, err)
 	}
+	var retentionRead bool
+	if err = reader.audioPool.QueryRow(ctx, "SELECT has_any_column_privilege('session_record_retention', 'SELECT')").Scan(&retentionRead); err != nil || retentionRead {
+		t.Fatalf("reader access to retention columns = %v: %v", retentionRead, err)
+	}
 	store := sessionstore.New(reader.audioPool, reader.jobs)
 	status, err := sessionStatus(reader.jobs, store)(ctx, apitest.CallForTest(t, uid), handle)
 	if err != nil || status.JobID != handle || status.State != "queued" {

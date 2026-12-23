@@ -202,6 +202,10 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         event('byok_refused' if policy is not None else 'state_changed', late=late)
         return {'outcome': 'partial'}
     barrier = require_record_audio_barrier(current)
+    # An expired upload lease allows another verified upload, never a blind
+    # inventory scan. Even an aged repair can only rearm the poll time.
+    if run and 'retry_nonce' in run:
+        return {'outcome': 'partial'}
     if pending.get('state') == 'partial_retired' or (
         run and run.get('complete') and now < run.get('next_inventory_at', 0)
     ):

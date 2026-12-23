@@ -197,11 +197,17 @@ def projection_exception_transient(error: BaseException) -> bool:
     Keeps the exception taxonomy's declared retryable kinds waiting (#23946):
     storage/authorization OSErrors (PermissionError included) wait for the
     sweep, under this rule's durable bound, never a first-failure hold.
+    A deletion holding the account gate is a wait too (SCA-10493): each retry
+    meets the privacy fences again, so data that is really deleted stays refused.
     """
     from database.firestore_transaction_retry import FirestoreContentionExhausted
+    from database.legal_holds import DestructiveOperationInProgress
     from google.api_core import exceptions as api_exceptions
 
-    if isinstance(error, (ConnectionError, TimeoutError, OSError, FirestoreContentionExhausted)):
+    if isinstance(
+        error,
+        (ConnectionError, TimeoutError, OSError, FirestoreContentionExhausted, DestructiveOperationInProgress),
+    ):
         return True
     if isinstance(
         error,

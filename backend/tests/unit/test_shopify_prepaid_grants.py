@@ -369,9 +369,10 @@ def test_claim_token_has_60_random_bits():
 
 def test_token_claim_success_and_same_user_retry(env):
     token, grant_id = _one_grant(env)
+    claimed_at = datetime.now(timezone.utc)
     result = grants.claim_with_token(UID, token)
     assert result['status'] == 'claimed' and result['plan'] == 'Omi Pro' and result['months'] == 1
-    assert abs(result['ends_at'] - (NOW + timedelta(days=30)).timestamp()) < 120
+    assert abs(result['ends_at'] - (claimed_at + timedelta(days=30)).timestamp()) < 120
     grant = env.store.grants()[grant_id]
     assert grant['status'] == 'claimed' and grant['claimed_by_uid'] == UID and grant['claim_method'] == 'token'
     promo = env.store.rows[('users', UID)]['subscription_promo']

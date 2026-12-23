@@ -1004,6 +1004,70 @@ async function treeEntries(github, repo, sha, paths) {
   });
 }
 
+// The screenshot waiver alone says nothing about rendering. Require the complete
+// immutable diff, an unchanged render section and only request/paging edits.
+// Unknown syntax, mixed visual work and omitted patches stay on human review.
+const noScreenshots = body => (body?.match(/^UI-Evidence:/gim) || []).length === 1
+  && /^UI-Evidence: none(?: -- \S[^\r\n]*)?\r?$/m.test(body);
+// Positive vocabulary for paging requests and results. Rendering, copy, styling,
+// control callbacks and arbitrary new calls do not qualify.
+const SYNTAX = new Set((
+  '0 async await bool const false final function get if int late null required return super switch this true typedef var void'
+).split(' '));
+const PAGING_WORDS = new Set((
+  'Future List String _api _cursor _fetch _limit _offset _page api cursor cursorEnabled data end endDate fetch ' +
+  'fetchPage fetchConversations headers includeDiscarded items length limit list loadPage nextCursor nextOffset offset ' +
+  'onPageHeaders onStorageCount page pageSize request response result start startDate storageCount timeout value'
+).split(' '));
+function pagingOnly(file, before, after, mobile) {
+  if (!before || !after || typeof file.patch !== 'string' || file.previous_filename || file.status !== 'modified'
+      || !cleanMergeCarry(before, file.patch, before, after)) return false;
+  const render = mobile ? /^\s*Widget\s+\w+\s*\(/m : /^(?:export\s+)?(?:default\s+)?(?:function|const)\s+[A-Z]/m;
+  const start = before.search(render), end = after.search(render);
+  if (start < 0 || end < 0 || before.slice(start) !== after.slice(end)) return false;
+  // A changed flag can show a control without editing the widget or JSX.
+  // Keep every identifier consumed in the render section on human review.
+  const rendered = new Set(before.slice(start).match(/\w+/g));
+  const prefix = before.slice(0,start) + '\n' + after.slice(0,end);
+  if (/'''|"""|\/\*|\x60|\b(?:Text|Container|Icon|Scaffold|Row|Column|Padding|SizedBox|Color|TextStyle|Alignment|showDialog|SnackBar|RichText)\s*\(/.test(prefix)
+      || (!mobile && /<[A-Za-z]|<>|createElement/.test(prefix))) return false;
+  return parsePatchOps(file.patch).every(({delLines,addLines}) => {
+    const lines = [...delLines,...addLines].join('\n').replaceAll("''",'');
+    return /cursor|offset|fetch|storageCount|headers|page|api\b/i.test(lines)
+      && !/[^a-zA-Z0-9_ \t\n.,:;?<>!=+&|(){}\[\]]/.test(lines)
+      && (lines.match(/\w+/g) || []).every(word => SYNTAX.has(word) || (PAGING_WORDS.has(word) && !rendered.has(word)));
+  });
+}
+
+async function reviewedPlumbing(github, repo, pr, files, mergeBase) {
+  if (!mergeBase || !noScreenshots(pr.body) || pr.base.ref !== 'main' || pr.head.repo?.id !== 776121034) return false;
+  // The candidate cannot change its test harness, test selection or workflows.
+  const touched = uiFiles(files);
+  if (touched.length !== files.length) return false;
+  const mobile = touched.every(f => /^app\/lib\/pages\/.*\.dart$/.test(f.filename));
+  if (!touched.length || (!mobile && !touched.every(f => /^web\/frontend\/src\/.*\.[jt]sx$/.test(f.filename)))) return false;
+  const sha = pr.head.sha;
+  for (const file of touched) {
+    const [before,after] = await readSides(github,repo,file.filename,[mergeBase,sha]);
+    if (!pagingOnly(file,before,after,mobile)) return false;
+  }
+  // Read the newest status on the PR head, never the merge-group SHA or PR prose.
+  const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef,{...repo,ref:sha,per_page:100});
+  const panel = statuses.find(s => s.context?.toLowerCase() === 'panel review');
+  const verdict = /^SHIP(?: \((?:fixed|carried)\))?(?: ([a-f0-9]{40}))? \(review-[\w-]+\)$/.exec(panel?.description || '');
+  if (panel?.state !== 'success' || !['omi-panel-bot[bot]','Git-on-my-level'].includes(panel.creator?.login)
+      || !verdict || (verdict[1] && verdict[1] !== sha)) return 'waiting';
+  // A skipped aggregate is green too. Require the actual test step on the latest matching run.
+  const workflow_id = mobile ? 'mobile-pr-checks.yml' : 'web-checks.yml';
+  const {data} = await github.rest.actions.listWorkflowRuns({...repo,workflow_id,head_sha:sha,event:'pull_request',per_page:100});
+  const run = data.workflow_runs.find(r => r.head_sha === sha && r.pull_requests.some(p => p.number === pr.number));
+  if (!run || run.conclusion !== 'success' || run.status !== 'completed') return 'waiting';
+  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+    {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
+  return jobs.some(job => job.conclusion === 'success' && job.steps?.some(step =>
+    step.name === (mobile ? 'Run Flutter tests' : 'Run Frontend Tests') && step.conclusion === 'success')) ? 'verified' : 'waiting';
+}
+
 async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comments, reviews = [], mergeBase = null) {
   const result = decision(pr, files, commits, comments, reviews);
   if (result.allowed || result.incomplete) return result;
@@ -1014,7 +1078,10 @@ async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comm
   if (revert) return {...result, allowed:true, carry:revert};
   const candidate = carryCandidate(comments, pr.head.sha, reviews, commits);
   const carry = candidate && await carryApproval(github, repo, baseSha, pr.head.sha, candidate);
-  return carry ? {...result, allowed:true, carry} : result;
+  if (carry) return {...result, allowed:true, carry};
+  const proof = !rejected && await reviewedPlumbing(github,repo,pr,files,mergeBase);
+  if (proof === 'verified') return {...result, allowed:true, carry:{reason:'non-visual paging, Panel SHIP and tests on this head'}};
+  return proof === 'waiting' ? {...result, waitingForProof:true} : result;
 }
 
 function carriedDescription(carried, fallback) {
@@ -1273,7 +1340,7 @@ async function evaluateMergeGroup({github, context}) {
         const result = await decisionWithCarry(github,context.repo,pr,pr.base.sha,files,commits,comments,reviews,mergeBase);
         if (result.carry) carried.push(result.carry);
         allowed &&= result.allowed;
-        if (result.required && !result.allowed) await requestApproval(github,context.repo,pr,comments,pr.head.sha);
+        if (result.required && !result.allowed && !result.waitingForProof) await requestApproval(github,context.repo,pr,comments,pr.head.sha);
       }
       for (const summary of candidates) {
         const current = (await github.rest.pulls.get({...context.repo,pull_number:summary.number})).data;
@@ -1291,6 +1358,7 @@ async function evaluateMergeGroup({github, context}) {
   });
 }
 
+const WAITING_FOR_PROOF = 'Re-run UI approval after Panel SHIP and passing tests on this head';
 const WAITING = 'Waiting for UI approval (David, Nik, or Aryan) on affected same-head PRs';
 // Judges every PR on one head. The request job's inline pass stops with null at
 // the first PR that needs approval: approvals, carry and the approval request
@@ -1301,6 +1369,7 @@ async function judgeHead(github, repo, sha, candidates, trigger, {inline = false
   // gate and the merge group judge against main. Comparing a stack with main
   // charged #28081, a backend-only fix on a lane, for the lane's UI.
   const stack = candidates[0].base.ref !== 'main';
+  let waitingForProof = false;
   let allowed = true;
   const carried = [];
   for (const summary of candidates) {
@@ -1319,12 +1388,13 @@ async function judgeHead(github, repo, sha, candidates, trigger, {inline = false
     const result = await decisionWithCarry(github,repo,pr,pr.base.sha,files,commits,comments,reviews,mergeBase);
     if (result.carry) carried.push(result.carry);
     allowed &&= result.allowed;
-    if (result.required && !result.allowed) await requestApproval(github,repo,pr,comments,sha);
+    waitingForProof ||= result.waitingForProof;
+    if (result.required && !result.allowed && !result.waitingForProof) await requestApproval(github,repo,pr,comments,sha);
   }
   const latest = await sameHeadCandidates(github,repo,sha,trigger);
   const signature = list => list.map(pr => JSON.stringify([pr.number,pr.base.ref,pr.base.sha])).sort().join(',');
   if (signature(latest) !== signature(candidates)) throw new Error('PR set moved during verification');
-  if (!allowed) return {allowed, description:WAITING};
+  if (!allowed) return {allowed, description:waitingForProof ? WAITING_FOR_PROOF : WAITING};
   if (inline) {
     return {allowed, description:stack ? 'UI approval not required for stacked PR compared with its base'
       : 'UI approval not required on any same-head PR'};
@@ -1407,7 +1477,8 @@ const FAST_PATH_MS = 40_000;
 // exempt author, Git-on-my-level not involved, or no gated UI file) and
 // dispatches the worker otherwise. Its pending status supersedes any earlier
 // decision at once; the inline success is published only while that status is
-// still the latest, so any later request (a /reject-ui, a new review) wins.
+// still the latest, so any later request (a /reject-ui, a new review) wins;
+// otherwise the worker decides.
 async function requestHead({github, context, pr, sha}) {
   const repo = context.repo;
   // The status belongs to the SHA. An exempt opener can share it with a
@@ -1435,10 +1506,11 @@ async function requestHead({github, context, pr, sha}) {
   const verdict = admitted.candidates.length && admitted.requestId
     ? await fastVerdict(github,repo,sha,admitted.candidates,trigger) : null;
   return withStatusLock(github,context,sha,async () => {
-    if (verdict) {
-      if ((await latestStatus(github,repo,sha))?.node_id === admitted.requestId) {
-        await publishStatus(github,repo,sha,'success',verdict);
-      }
+    // A status read can lag its write, so a mismatch is either a newer request
+    // or this one unseen. The worker re-judges current evidence in both cases;
+    // returning here would leave the status pending with nothing to conclude it.
+    if (verdict && (await latestStatus(github,repo,sha))?.node_id === admitted.requestId) {
+      await publishStatus(github,repo,sha,'success',verdict);
       return true;
     }
     try {
@@ -1484,7 +1556,10 @@ async function evaluateDispatch({github, context}) {
     throw new Error('Invalid UI approval evaluation inputs');
   }
   const latest = await withStatusLock(github,context,headSha,() => latestStatus(github,context.repo,headSha));
-  if (latest?.state !== 'pending' || latest.description !== READY || !latest.node_id) return;
+  // Re-running the existing worker after evidence arrives is safe only for
+  // the matching wait status. The final write still compares its node ID.
+  const retry = latest?.state === 'failure' && latest.description === WAITING_FOR_PROOF;
+  if (!latest?.node_id || (!retry && (latest.state !== 'pending' || latest.description !== READY))) return;
   return evaluateHead({github,context,headSha,requestId:latest.node_id});
 }
 

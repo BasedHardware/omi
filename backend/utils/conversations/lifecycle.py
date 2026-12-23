@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
-from config import server_batch
+from config import listen_reconnect, record_partial, server_batch
 from config.refactor_modes import default_on
 from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
@@ -56,6 +56,7 @@ from utils.conversations.finalization_decision import (
 )
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.sync import bridge_wake
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations import terminal_settled
 from utils.llm.gateway_error_contract import (
@@ -277,6 +278,7 @@ def persist_processed_conversation(
     def _observe_first_completion() -> None:
         if not conversation_data.get('deferred'):
             observe_completed_conversation_shape(uid, conversation_data)
+        bridge_wake.wake_waiters(uid, conversation_data['id'])
 
     kwargs: dict[str, Any] = {
         'on_first_completion': _observe_first_completion,
@@ -424,7 +426,7 @@ def complete_orphan_batch_capture(
     Home-pending terminal metadata as normal server-batch finalization, without
     finalization fanout or a second job. Exit: the canonical batch pipeline.
     """
-    terminal = {**current, **retained_patch, 'status': 'completed'}
+    terminal = {**current, **retained_patch}
     if (
         current.get('status') != 'in_progress'
         or not server_batch.owned(current)
@@ -437,6 +439,55 @@ def complete_orphan_batch_capture(
         or not server_batch.has_audio(terminal)
     ):
         raise LifecycleTransitionError('orphan capture completion fenced')
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now)
+
+
+def complete_retry_partial(
+    transaction: Any,
+    conversation_ref: Any,
+    current: Mapping[str, Any],
+    retained_patch: dict[str, Any],
+    *,
+    now: datetime,
+) -> None:
+    """Publish only the partial generation joined to a fenced retry coordinator."""
+    terminal = {**current, **retained_patch}
+    producer = listen_reconnect.producer(current)
+    if (
+        current.get('status') != 'in_progress'
+        or not server_batch.owned(current)
+        or producer.get('phase') != 'active'
+        or producer.get('drained') is not False
+        or not record_partial.enabled()
+        or not record_partial.partial_barrier(terminal)
+        or any(
+            current.get(k)
+            for k in (
+                'deleted',
+                'discarded',
+                'is_locked',
+                'finalization_job_id',
+                'record_upload_sessions',
+                'record_upload_failed',
+                'record_audio_partial',
+                'record_audio_closed',
+                'server_batch_audio_closed',
+            )
+        )
+        or terminal.get('record_audio_closed') is not False
+        or terminal.get('server_batch_audio_closed')
+        or not server_batch.has_audio(terminal)
+    ):
+        raise LifecycleTransitionError('partial retry completion fenced')
+    retained_patch = {
+        **retained_patch,
+        listen_reconnect.FIELD: {**producer, 'phase': 'ended', 'deadline_at': now, 'lease_expires_at': now},
+    }
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now)
+
+
+def _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now):
+    terminal = {**terminal, 'status': 'completed'}
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     updates = {
         **retained_patch,
@@ -463,6 +514,7 @@ def complete(uid: str, conversation_id: str) -> bool:
         ConversationStatus.processing,
         ConversationStatus.completed,
     ):
+        bridge_wake.wake_waiters(uid, conversation_id)
         return True
     return conversations_db.claim_conversation_status(
         uid,

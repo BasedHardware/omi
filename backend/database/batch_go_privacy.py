@@ -144,6 +144,24 @@ def _send(target: tuple[str, str], body: dict) -> None:
                 raise RuntimeError('privacy notice rejected')
 
 
+def fence_record_retention(uid: str, conversation_id: str, operation_at: str, version: str, *, action: str) -> None:
+    """The operator must receive a positive ack from the existing privacy authority."""
+    target = _target()
+    if target is None:
+        raise RuntimeError('workerd privacy writer required')
+    url, audience = target
+    _send(
+        (url + '/record-retention', audience),
+        {
+            'uid': uid,
+            'conversation_id': conversation_id,
+            'operation_at': operation_at,
+            'document_version': version,
+            'action': action,
+        },
+    )
+
+
 def push_owner_privacy(client, uid: str) -> None:
     """Use the current committed revision, even when a later writer won the race."""
     try:

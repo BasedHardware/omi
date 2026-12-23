@@ -534,7 +534,9 @@ class MemoriesProvider extends ChangeNotifier {
   }
 
   Future<void> _loadFilter() async {
+    final generation = _sessionGeneration;
     final prefs = await SharedPreferences.getInstance();
+    if (generation != _sessionGeneration) return;
 
     final filterList = prefs.getStringList('memories_filter_categories');
 

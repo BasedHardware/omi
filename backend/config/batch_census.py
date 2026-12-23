@@ -941,6 +941,7 @@ JOB_STATE_MODULES = (
     'utils/batch_pipeline/overflow_pump.py',
     'utils/batch_pipeline/record_seal_nojob.py',
     'utils/batch_pipeline/record_lease_append.py',
+    'utils/batch_pipeline/record_retry_next.py',
     'utils/batch_pipeline/merge.py',
     'database/record_partial.py',
     'database/batch_pipeline_artifact_missing.py',
@@ -985,6 +986,8 @@ NON_JOB_STATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
 # classified. Collection-scoped result and request-lane documents stay out of
 # the job census entirely.
 NON_JOB_STATE_MODULES = {
+    'utils/batch_pipeline/record_wal_cleanup.py': 'retirement of an unaccepted original in the intake ledger',
+    'utils/batch_pipeline/record_wal_original.py': 'phone original reservation and acceptance in the intake ledger',
     'utils/batch_pipeline/pendant_journal_service.py': 'journal owner generation opened by epoch registration',
     'utils/batch_pipeline/pendant_journal_worker.py': 'journal dispatch obligation handed to the batch job ledger',
     'utils/batch_pipeline/pendant_journal_transport.py': 'range storage status returned to the phone, never a job state',

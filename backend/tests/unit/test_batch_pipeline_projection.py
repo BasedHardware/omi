@@ -813,7 +813,17 @@ def test_supersession_cannot_bypass_privacy_fence(binding):
 
 
 @pytest.mark.parametrize(
-    'source', ['live', 'donor_only', 'output_only', 'direct_deleted', 'redirect_deleted', 'soft_deleted']
+    'source',
+    [
+        'live',
+        'donor_only',
+        'output_only',
+        'direct_deleted',
+        'redirect_deleted',
+        'soft_deleted',
+        'retained',
+        'retained_sync',
+    ],
 )
 def test_privacy_disposition_requires_transactional_input_tombstone_proof(binding, source, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_SOURCE_DELETED_ENABLED', 'false')
@@ -823,6 +833,14 @@ def test_privacy_disposition_requires_transactional_input_tombstone_proof(bindin
     user = client.collection('users').document(binding.owner_id)
     user.create({'data_protection_level': 'standard'})
     cid = chunk_identity(binding.owner_id, binding.source, binding.client_device_id, binding.is_locked, 1000)
+    if source in {'retained', 'retained_sync'}:
+        binding = replace(
+            binding,
+            native_record=source == 'retained',
+            record_origin=source == 'retained_sync',
+            target_conversation_id='capture',
+        )
+        user.collection('conversations').document('capture').create({'retained_without_transcription_at': None})
     if source == 'direct_deleted':
         user.collection('deleted_conversations').document(cid).create({'deleted': True})
     elif source == 'redirect_deleted':
@@ -865,6 +883,11 @@ def test_privacy_disposition_requires_transactional_input_tombstone_proof(bindin
     session = store.session('segment', binding, 10000, policy=ProjectionPolicy())
     transaction = client.transaction()
     before = deepcopy(client.rows)
+    if source in {'retained', 'retained_sync'}:
+        with pytest.raises(projection.ProjectionBlocked, match='retained without transcription'):
+            session.prepare(transaction)
+        assert client.rows == before
+        return
     if source == 'output_only':
         session.prepare(transaction)
         assert client.rows == before
@@ -1561,3 +1584,192 @@ def test_native_completion_resolves_recording_finish_on_the_redirect_donor(monke
     counter.labels.assert_called_once_with('whole_record_redirected')
     counter.labels.return_value.inc.assert_called_once_with()
     enqueue.assert_not_called()
+
+
+@pytest.fixture(params=[1, 2])
+def recovered_capture(monkeypatch, request):
+    from config.record_audio import record_identity
+    from database.conversation_finalization_jobs import derive_job_id
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    uid, cid, sid = 'synthetic-owner', 'capture', 'rollover'
+    content, first = record_identity(uid, cid)
+    finalization = derive_job_id(uid, cid, 2)
+    ended = datetime.fromtimestamp(110, timezone.utc)
+    producer = dict(
+        version=1,
+        origin_id='original',
+        recording_session_id=sid,
+        token='owner',
+        phase='ended',
+        drained=True,
+        deadline_at=ended,
+        lease_expires_at=ended + timedelta(minutes=5),
+    )
+    row = dict(
+        id=cid,
+        recording=True,
+        status='completed',
+        finished_at=ended,
+        private_cloud_sync_enabled=True,
+        source='omi',
+        client_platform='android',
+        client_device_id='phone',
+        external_data=dict(server_batch_only=True, recording_origin_id='original', recording_session_id=sid),
+        listen_batch_producer=producer,
+        server_batch_audio_start=100.0,
+        server_batch_audio_end=110.0,
+        has_content=True,
+        server_batch_audio_closed=True,
+        record_lane_owner='batch_live_v1',
+        record_audio_closed=True,
+        record_upload_revision=3,
+        record_projection_revision=request.param,
+        record_sealed_at=111.0,
+        finalization_revision=2,
+        finalization_job_id=finalization,
+        finalization_status='completed',
+    )
+    session = dict(
+        schema_version=1,
+        uid=uid,
+        conversation_id=cid,
+        recording_session_id=sid,
+        lifecycle_phase='in_progress',
+        lifecycle_sequence=0,
+        lifecycle_version=1,
+        listen_producer_token='owner',
+        lease_expires_at=ended,
+    )
+    job = dict(
+        uid=uid,
+        conversation_id=cid,
+        processing_trigger='server_recovery',
+        finalization_revision=2,
+        status='completed',
+        terminal_outcome='success',
+        finalization_outcome='server_batch_capture',
+        lease_epoch=1,
+        fanout_lease_epoch=1,
+        fanout_status='completed',
+        dispatch_generation=1,
+    )
+    row_path = ('users', uid, 'conversations', cid)
+    session_path = ('users', uid, 'recording_sessions', sid)
+    job_path = ('conversation_finalization_jobs', finalization)
+    db = StrictFirestore({row_path: row, session_path: session, job_path: job})
+    binding = ProjectionBinding(
+        uid,
+        'bp_' + content,
+        content,
+        (first, 'second')[: request.param],
+        target_conversation_id=cid,
+        native_record=True,
+        record_origin=True,
+        private_cloud_sync_enabled=True,
+        client_platform='android',
+        client_device_id='phone',
+    )
+    complete, ledger, receipts = native_finish_completion(
+        monkeypatch, db, uid, cid, request.param, admitted_binding=binding, job={'record_sealed_at': 111.0}
+    )
+    for unit in binding.segment_ids:
+        db.rows['synthetic_jobs', unit].update(
+            owner_id=uid,
+            segment_id=unit,
+            record_lane_owner='batch_live_v1',
+            record_origin=True,
+            capture_at=101,
+            privacy_generation=0,
+            result={'outcome': 'success'},
+            record_sealed_at=111.0,
+        )
+        db.rows['synthetic_results', unit].update(
+            owner_key=owner_key(uid),
+            segment_id=unit,
+            capture_at=101,
+            projection_state='ready',
+        )
+    return SimpleNamespace(
+        db=db,
+        complete=complete,
+        row=row_path,
+        session=session_path,
+        job=job_path,
+        ledger=ledger,
+        receipts=receipts,
+        unit=('synthetic_jobs', binding.segment_ids[-1]),
+    )
+
+
+@pytest.mark.parametrize('phase,sequence', [('in_progress', 0), ('processing', 3)])
+def test_recovered_capture_completes_bound_session_with_last_speech_unit(recovered_capture, phase, sequence):
+    from database import recording_sessions
+
+    case = recovered_capture
+    db = case.db
+    db.rows[case.session].update(lifecycle_phase=phase, lifecycle_sequence=sequence)
+    before = deepcopy(db.rows[case.session])
+    case.receipts[-1]['state'] = 'persisted'
+    assert case.complete(130) is None
+    assert db.rows[case.session] == before
+    case.receipts[-1]['state'] = 'ready'
+    assert case.complete(150)['outcome'] == 'success'
+    assert db.rows[case.ledger]['status'] == 'completed'
+    assert db.rows[case.session] == dict(
+        before,
+        lifecycle_phase='completed',
+        lifecycle_sequence=sequence + 1,
+        updated_at=datetime.fromtimestamp(150, timezone.utc),
+    )
+    assert 'v3_manual_end' not in db.rows[case.row]
+    assert case.complete(151)['outcome'] == 'success'
+    assert not db.transactions[-1].updates
+    ref = db.collection('users').document('synthetic-owner').collection('recording_sessions').document('rollover')
+    for callback in ('processing', 'completed'):
+        event = recording_sessions._record_lifecycle_event_txn(db.transaction(), ref, 'rollover', 'capture', callback)
+        assert event['accepted'] == (callback == 'completed')
+        assert event['lifecycle_sequence'] == sequence + 1
+
+
+@pytest.mark.parametrize(
+    'document,patch',
+    [
+        ('session', {'conversation_id': 'successor'}),
+        ('session', {'mapping_conflict': True}),
+        ('session', {'uid': 'different-user'}),
+        ('session', {'lifecycle_sequence': -1}),
+        ('session', {'lifecycle_phase': 'discarded'}),
+        ('session', {'lifecycle_phase': 'failed'}),
+        ('session', {'lifecycle_phase': 'completed'}),
+        ('session', {'listen_producer_token': 'replacement'}),
+        ('session', {'lease_expires_at': datetime.fromtimestamp(155, timezone.utc)}),
+        ('job', {'processing_trigger': 'capture_end'}),
+        ('job', {'processing_trigger': 'client_finalize'}),
+        ('job', {'status': 'leased'}),
+        ('job', {'terminal_outcome': 'stale'}),
+        ('job', {'fanout_lease_epoch': 2}),
+        ('job', {'finalization_revision': 3}),
+        ('row', {'record_audio_partial': True}),
+        ('row', {'record_upload_sessions': {'tail': True}}),
+        ('row', {'record_upload_failed': True}),
+        ('row', {'server_batch_audio_closed': False}),
+        ('row', {'record_sealed_at': 120.0}),
+        ('row', {'discarded': True}),
+        ('row', {'is_locked': True}),
+        ('producer', {'phase': 'active', 'drained': False}),
+        ('producer', {'phase': 'disconnected', 'deadline_at': datetime.fromtimestamp(160, timezone.utc)}),
+        ('unit', {'engine': 'go'}),
+        ('unit', {'recovery_state': 'held'}),
+        ('unit', {'record_sealed_at': 109.0}),
+        ('unit', {'record_input_upload_revision': 1}),
+    ],
+)
+def test_projection_leaves_other_sessions_alone(recovered_capture, document, patch):
+    case = recovered_capture
+    rows = case.db.rows
+    target = rows[case.row]['listen_batch_producer'] if document == 'producer' else rows[getattr(case, document)]
+    target.update(patch)
+    before = deepcopy(rows[case.session])
+    assert case.complete(150)['outcome'] == 'success'
+    assert rows[case.session] == before

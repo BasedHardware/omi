@@ -300,8 +300,8 @@ the old full-page behavior. Privacy blocking, partial-page waits and
 See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
 
 [Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
-60s, 5m at age 10m and 15m at age 1h. Set `RECORD_DRAIN_INVENTORY_BACKOFF=off`
-to restore 60s. Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)
+60s, 5m at 10m, daily past 1h. `RECORD_DRAIN_INVENTORY_BACKOFF=off` restores
+60s; rows already deferred stay 24h unless `available_at` resets. Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)
 with [retained reads](changes/2026-12-16-retained-gcs-fragments.md).
 
 ### Held staging input expiry
@@ -554,6 +554,10 @@ Before the strict path's decoded-PCM comparison (`_covered`) on a fresh check of
 It runs before the PCM check because that check's decode removes the staged upload files; a diff placed after it would read nothing. In `shadow` mode, only local staged WAL packet reads run before `_covered`; the network Firestore/parallel-GCS diff runs detached on `storage_executor` after `_covered` with zero HTTP wait.
 
 `RECORD_WAL_PACKET_DIFF_MODE` (`off` | `shadow` | `enforce`; code default `shadow`, any other value `off`; backend-sync only) and `RECORD_WAL_PACKET_DIFF_PERCENT` (uid cohort 0-100, code default 10, any other value 0) select it. `shadow` counts the verdict and changes no answer: the PCM check runs as today. `enforce` answers a `matched` verdict exactly like proven coverage (content alias, durable status) without fetching or decoding the record, after re-reading the generations of the live objects it matched against; every other verdict falls through to the PCM check, so enforce only adds releases. Its coverage memo key carries a `packet_diff_v1:` prefix and its coverage-wait ticket a separate version, so a miss recorded before enforcement never answers without the diff, and a miss that follows `skipped_busy`, `timed_out` or `check_failed` is not memoized or ticketed at all. A copy that only its source-position proof may release is out of scope. `off` does no packet work. One verdict runs per process at a time (a busy slot counts `skipped_busy`), within 5 s, 48 MiB downloaded manifest bytes, 512 listed objects, 128 Opus packs, 128 committed jobs and 600 GCS objects. Metrics: `omi_record_wal_handoff_packet_diff_total{mode,state}`, `..._pcm_total{state,pcm}` (what the PCM check answered beside each verdict), `..._audio_seconds_total{mode,outcome}`, `..._seconds_total`, `..._fetch_bytes_total`, `..._duration_seconds` and `..._manifest_bytes` (kept by the backend-sync scrape's `record_wal_handoff_.*` rule). See the [change note](changes/2026-12-09-record-wal-packet-diff.md), [unblock note](changes/2026-12-14-record-wal-packet-diff-unblock.md), and [shadow windows note](changes/2026-12-14-record-wal-packet-diff-shadow-windows.md).
+
+`RECORD_WAL_ROLLOVER_S1_OWNER_KEY` ([signed](changes/2026-12-22-s1-rollover-owner.md))
+and `RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY` ([unsigned](changes/2026-12-22-unsigned-rollover-replay.md))
+default empty. Each takes one SHA-256 owner key.
 
 ### Mobile server-batch reconnect grace
 

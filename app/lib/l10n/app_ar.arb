@@ -4707,6 +4707,10 @@
     "playManageSubscription": "إدارة الاشتراك",
     "playBilledByGoogle": "تتم الفوترة عبر Google Play",
     "playPurchasePending": "دفعتك قيد الانتظار. يبدأ Omi Pro عند تأكيد Google Play لها.",
+    "playRestoreOtherSignIn": "اشتراك Omi Pro مرتبط بحساب آخر. سجّل الدخول بالحساب الذي اشتريت به الاشتراك أو تواصل مع الدعم.",
+    "playRestoreUnavailable": "تعذّر التحقق من عملية الشراء. حاول مجددًا أو تواصل مع الدعم.",
+    "playRestoreSwitch": "تبديل الحساب",
+    "playRestoreSupport": "التواصل مع الدعم",
     "playPurchaseOtherAccount": "هذا الشراء من Google Play يخص حساب Omi آخر.",
     "playPurchaseNotConfirmed": "تعذّر تأكيد الشراء الآن. سنحاول مرة أخرى تلقائيًا.",
     "playRenewalTerms": "يتجدد تلقائيًا بالسعر المعروض حتى تلغيه. يمكنك الإدارة أو الإلغاء في أي وقت من Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "لم يعد هذا العرض متاحًا.",
     "shopifyClaimInvalid": "هذا الرابط غير صالح. تحقق من البريد الإلكتروني لطلبك للحصول على الرابط الأصلي.",
     "shopifyClaimFailed": "تعذّر الحصول على Omi Pro. يرجى المحاولة مرة أخرى.",
-    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}."
+    "shopifyClaimSuccess": "Omi Pro نشط حتى {date}.",
+    "playRestoreOtherSignInTitle": "لقد وجدنا Omi Pro الخاص بك",
+    "playRestoreUnavailableTitle": "لم تكتمل عملية الاستعادة"
 }

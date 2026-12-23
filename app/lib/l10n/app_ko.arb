@@ -4707,6 +4707,10 @@
     "playManageSubscription": "구독 관리",
     "playBilledByGoogle": "Google Play에서 청구됩니다",
     "playPurchasePending": "결제가 대기 중입니다. Google Play에서 확인되면 Omi Pro가 시작됩니다.",
+    "playRestoreOtherSignIn": "Omi Pro가 다른 계정에 연결되어 있습니다. 구매한 계정으로 로그인하거나 고객 지원팀에 문의하세요.",
+    "playRestoreUnavailable": "구매를 확인할 수 없습니다. 다시 시도하거나 고객 지원팀에 문의하세요.",
+    "playRestoreSwitch": "계정 전환",
+    "playRestoreSupport": "지원팀에 문의",
     "playPurchaseOtherAccount": "이 Google Play 구매는 다른 Omi 계정에 속해 있습니다.",
     "playPurchaseNotConfirmed": "아직 구매를 확인하지 못했습니다. 자동으로 다시 시도합니다.",
     "playRenewalTerms": "해지할 때까지 표시된 가격으로 자동 갱신됩니다. Google Play에서 언제든지 관리하거나 해지할 수 있습니다.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "이 혜택은 더 이상 사용할 수 없습니다.",
     "shopifyClaimInvalid": "이 링크는 유효하지 않습니다. 주문 이메일에서 원래 링크를 확인하세요.",
     "shopifyClaimFailed": "Omi Pro 수령에 실패했습니다. 다시 시도해 주세요.",
-    "shopifyClaimSuccess": "Omi Pro는 {date}까지 활성 상태입니다."
+    "shopifyClaimSuccess": "Omi Pro는 {date}까지 활성 상태입니다.",
+    "playRestoreOtherSignInTitle": "Omi Pro를 찾았습니다",
+    "playRestoreUnavailableTitle": "복원이 완료되지 않았습니다"
 }

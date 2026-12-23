@@ -212,10 +212,12 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                       // paused recordings, so the row names no count. The title
                       // names the condition the retention risk proved: a failed
                       // free-space probe is not a full disk.
-                      title: storage.reason == 'disk_space_unknown'
-                          ? l.activityAttentionStorageUnknownTitle
-                          : l.capturePhoneStorageFull,
-                      subtitle: l.activityAttentionStorageSubtitle,
+                      title: storage.isEarlyWarning
+                          ? l.captureStorageAlmostFull
+                          : storage.reason == 'disk_space_unknown'
+                              ? l.activityAttentionStorageUnknownTitle
+                              : l.capturePhoneStorageFull,
+                      subtitle: storage.isEarlyWarning ? l.phoneStorage : l.activityAttentionStorageSubtitle,
                       onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync, phoneLocal: true),
                     ),
                   ],
@@ -293,7 +295,13 @@ class _RecordingsRow extends StatelessWidget {
       subtitle: context.l10n.syncDetailsTitle,
       busy: false,
       onRetry: null,
-      onTap: () => openOfflineSyncDetails(context, sync),
+      onTap: () {
+        if (ModalRoute.isCurrentOf(context) == false) return;
+        // Read at tap time: the live owner's retryable phone file opens Offline Sync even while an
+        // unrelated recording waits on a disconnected wearable. Device-only work keeps the gate.
+        openOfflineSyncDetails(context, sync,
+            phoneLocal: ownerHasPhoneRetry(sync.derivedWals, store.session?.ownerUid));
+      },
     );
     // The cached uid can be written after the session change that reset the store.
     return StreamBuilder<void>(

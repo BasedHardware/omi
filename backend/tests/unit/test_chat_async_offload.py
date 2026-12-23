@@ -541,7 +541,7 @@ async def test_agentic_stream_keeps_an_answer_streamed_before_a_producer_crash()
     assert chunks[-1] is None
     assert f'error: {agentic.AGENT_STREAM_FAILURE_MESSAGE}' not in chunks
     assert callback_data['answer'] == 'partial before crash'
-    assert callback_data['error'] == 'RuntimeError'
+    assert callback_data['error'] == 'stream_RuntimeError'
 
 
 async def test_agentic_stream_surfaces_a_producer_crash_without_waiting_for_idle_timeout():

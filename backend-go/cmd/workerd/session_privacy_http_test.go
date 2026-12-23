@@ -119,11 +119,11 @@ func TestDeletionGraceStopsAdmissionAndComputeAndRevokesReservations(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if worked, err := privacy.Purge(ctx, nil, nil); worked || err != nil {
+	if worked, err := privacy.Purge(ctx, sessionprivacy.Eraser{}); worked || err != nil {
 		t.Fatalf("grace period scheduled destructive cleanup: %t, %v", worked, err)
 	}
 	var calls int
-	if err := pool.QueryRow(ctx, "SELECT paid_calls FROM owner_usage WHERE uid='owner'").Scan(&calls); err != nil || calls != 1 {
+	if err := pool.QueryRow(ctx, "SELECT COALESCE(sum(paid_calls),0) FROM owner_usage WHERE uid='owner'").Scan(&calls); err != nil || calls != 0 {
 		t.Fatalf("paid calls = %d, %v", calls, err)
 	}
 }
@@ -186,7 +186,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 			WHERE uid=$1 AND chunk_key=$2`, a.Tenant(), expired.Chunk.Key); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.ExpireAuthorized(ctx); err != nil {
+		if err := s.ExpireAuthorized(ctx, 1); err != nil {
 			t.Fatal(err)
 		}
 		notice(a.Tenant(), refused, "refused", false)
@@ -260,7 +260,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		t.Fatal(clientErr)
 	}
 	objects := batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	purger := sessionPurger{store: privacy, objects: objects, age: prometheus.NewGauge(prometheus.GaugeOpts{Name: "test_age"})}
+	purger := sessionPurger{store: privacy, objects: objects, gate: noHold, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
 	worker := sessionGPU{queue: q, store: s, objects: objects, lease: time.Minute}
 	vendor := &refusedVendor{}
 	checkDispatch := func() {
@@ -279,6 +279,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 	if err := purger.pass(ctx); err == nil {
 		t.Fatal("storage failure was lost")
 	}
+	checkSessionFailures(t, purger.failures.WithLabelValues("cleanup", "staging_list"), 1)
 	for _, uid := range []string{"e2ee-owner", "sync-off-owner"} {
 		notice(uid, allowed, "allowed", false)
 		notice(uid, refused, "refused", true)
@@ -306,8 +307,8 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 	}
 	var receipts, paidCalls int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks WHERE state='failed'
-		AND object_uri IS NULL AND staging_purge_at IS NULL), (SELECT sum(paid_calls) FROM owner_usage)`).Scan(&receipts, &paidCalls); err != nil ||
-		receipts != len(prefixes) || paidCalls != 2 {
+		AND object_uri IS NULL AND staging_purge_at IS NULL), (SELECT COALESCE(sum(paid_calls),0) FROM owner_usage)`).Scan(&receipts, &paidCalls); err != nil ||
+		receipts != len(prefixes) || paidCalls != 0 {
 		t.Fatalf("terminal receipts=%d paid calls=%d, %v", receipts, paidCalls, err)
 	}
 	checkDispatch()

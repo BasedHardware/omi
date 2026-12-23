@@ -2023,7 +2023,8 @@ test('the request job concludes inline when no PR needs approval, and dispatches
 
 test('a newer request during the inline check keeps the inline success from overwriting it', async () => {
   const f = filesFixture([{filename:'backend/main.py'}]);
-  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('no worker needed')};
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs)};
   const compare = f.github.rest.repos.compareCommitsWithBasehead;
   f.github.rest.repos.compareCommitsWithBasehead = async args => {
     // Another request (a /reject-ui, a new review) supersedes this one mid-check.
@@ -2034,6 +2035,30 @@ test('a newer request during the inline check keeps the inline success from over
   await run.requestEvaluation(f);
   assert.ok(!f.statuses.some(s => s.state === 'success'));
   assert.equal(f.statuses.at(-1).description,'Checking account-scoped UI approval');
+  // The worker then judges the evidence the newer request brought.
+  f.github.rest.repos.compareCommitsWithBasehead = compare;
+  await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:dispatched[0]}}});
+  assert.notEqual(f.statuses.at(-1).state,'pending');
+});
+
+test('a status read that lags its write still ends in a decision, not a pending status', async () => {
+  const f = filesFixture([{filename:'backend/main.py'}]);
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs)};
+  await f.github.rest.repos.createCommitStatus({...f.context.repo,sha:f.p.head.sha,state:'success',
+    context:'UI author approval',description:'an earlier decision'});
+  const iterator = f.github.paginate.iterator;
+  let reads = 0;
+  f.github.paginate.iterator = (method,args) => {
+    if (method !== f.github.rest.repos.listCommitStatusesForRef || reads++) return iterator(method,args);
+    // The first read misses the pending status written just before it.
+    return (async function* () { yield {data:f.statuses.slice(0,1)}; })();
+  };
+  await run.requestEvaluation(f);
+  assert.equal(dispatched.length,1);
+  await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:dispatched[0]}}});
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.notEqual(f.statuses.at(-1).description,'an earlier decision');
 });
 
 test('same-head PRs come from the commit index when it lists the trigger, else from every open PR', async () => {
@@ -2279,5 +2304,151 @@ test('the workflow publishes success for an exact revert and still asks on an ed
       await run(f);
       assert.equal(f.statuses.at(-1).state,'failure');
     }
+  }
+});
+
+// The signed-in opener still needs a human for visible changes. A PR body
+// declaration, review and test step are independent evidence on the same head.
+function plumbingFixture(web = false) {
+  const f = fixture();
+  const {github,p} = f;
+  p.body = 'UI-Evidence: none -- retain storage offsets';
+  p.head = {...p.head,repo:{id:776121034}};
+  const render = web ? 'export default function List() { return <div>Day</div>; }'
+    : '  Widget build(BuildContext context) => Text("Day");';
+  const old = (web ? '  const' : '  final')+' result = await fetchPage(offset);';
+  const next = old.replace('offset)', 'offset, cursor)');
+  const file = {filename:web ? 'web/frontend/src/List.tsx' : 'app/lib/pages/list.dart',
+    status:'modified',patch:`@@ -1 +1 @@\n-${old}\n+${next}`};
+  const files = [file];
+  const source = {[p.base.sha]:old+'\n'+render,[p.head.sha]:next+'\n'+render};
+  const panel = {context:'Panel review',state:'success',creator:{login:'omi-panel-bot[bot]'},
+    description:'SHIP (review-20261221t060000-abcd)'};
+  const tests = {id:7,head_sha:p.head.sha,pull_requests:[{number:p.number}],run_attempt:2,
+    status:'completed',conclusion:'success'};
+  const step = {name:web ? 'Run Frontend Tests' : 'Run Flutter tests',conclusion:'success'};
+  const compared = github.rest.repos.compareCommitsWithBasehead;
+  github.rest.repos.compareCommitsWithBasehead = async args => {
+    const response = await compared(args);
+    if (args.basehead.endsWith(p.head.sha)) response.data.files = files;
+    return response;
+  };
+  github.rest.repos.getContent = async ({ref}) => ({data:{encoding:'base64',size:source[ref].length,
+    content:Buffer.from(source[ref]).toString('base64')}});
+  github.rest.repos.listCommitStatusesForRef = 'panel-statuses';
+  github.rest.actions = {listWorkflowRuns:async args => {
+    assert.equal(args.head_sha,p.head.sha);
+    assert.equal(args.workflow_id,web ? 'web-checks.yml' : 'mobile-pr-checks.yml');
+    return {data:{workflow_runs:[tests]}};
+  },listJobsForWorkflowRunAttempt:'jobs'};
+  const paginate = github.paginate;
+  github.paginate = Object.assign(async (method,args) => {
+    if (method === 'panel-statuses') {
+      assert.equal(args.ref,p.head.sha);
+      return [panel];
+    }
+    if (method === 'jobs') {
+      assert.equal(args.attempt_number,2);
+      assert.equal(args.run_id,7);
+      return [{conclusion:'success',steps:[step]}];
+    }
+    return paginate(method,args);
+  },{iterator:paginate.iterator});
+  return Object.assign(f,{files,source,panel,tests,step});
+}
+
+test('reviewed pagination passes on the PR and the queue with the real test step',async () => {
+  for (const web of [false,true]) {
+    const f = plumbingFixture(web);
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'success');
+    assert.match(f.statuses.at(-1).description,/non-visual paging/);
+    await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f)});
+    assert.equal(f.statuses.at(-1).state,'success');
+    f.step.conclusion = 'failure';
+    await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f)});
+    assert.equal(f.statuses.at(-1).state,'failure');
+  }
+});
+test('waivers fail closed on incomplete, stale, rejected or visual work',async () => {
+  for (const change of [
+    f => f.p.body = 'quoted UI-Evidence: none',
+    f => f.p.body += '\nUI-Evidence: screenshot',
+    f => f.p.head.repo.id = 1,
+    f => f.comments[1].push({...approve,body:'/reject-ui '+f.p.head.sha}),
+    f => f.panel.state = 'failure',
+    f => f.panel.creator.login = 'other',
+    f => f.panel.description = 'SHIP (cap) (review-test)',
+    f => f.tests.head_sha = 'b'.repeat(40),
+    f => f.tests.pull_requests = [{number:2}],
+    f => f.step.conclusion = 'skipped',
+    f => f.files.push({filename:'app/lib/l10n/app_en.arb'}),
+    f => f.files.push({filename:'.github/workflows/mobile-app-checks.yml'}),
+    f => f.files[0].previous_filename = 'app/lib/pages/a.dart',
+    f => f.files[0].patch = undefined,
+    f => f.source[f.p.head.sha] += '\nText("unlisted")',
+    f => {
+      f.files[0].patch += '\n+  Text("cursor");';
+      f.source[f.p.head.sha] = f.source[f.p.head.sha].replace('\n','\n  Text("cursor");\n');
+    },
+  ]) {
+    const f = plumbingFixture();
+    change(f);
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure',String(change));
+  }
+});
+test('rerun after late evidence checks the current head without a premature approval request',async () => {
+  const f = plumbingFixture();
+  f.panel.state = 'pending';
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.match(f.statuses.at(-1).description,/Panel SHIP/);
+  assert.deepEqual(f.comments[1],[]);
+  const retry = head_sha => run.evaluateDispatch({github:f.github,context:{...f.context,
+    payload:{inputs:{pull_number:'1',head_sha}}}});
+  f.panel.state = 'success';
+  await retry('b'.repeat(40));
+  assert.equal(f.statuses.at(-1).state,'failure');
+  await retry(f.p.head.sha);
+  assert.equal(f.statuses.at(-1).state,'success');
+});
+test('the same PR may not change what the platform test step executes',async () => {
+  for (const [web,filename] of [[false,'app/test.sh'],[false,'app/test/paging_test.dart'],
+    [true,'scripts/run-web-frontend-tests.sh'],[true,'web/frontend/package.json']]) {
+    const f = plumbingFixture(web);
+    f.files.push({filename,status:'modified'});
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure');
+    assert.equal(f.comments[1].length,1);
+  }
+});
+test('a complete patch changing rendered copy still needs UI approval',async () => {
+  const f = plumbingFixture();
+  const before = '  Widget build(BuildContext context) => Text("Day");';
+  const after = '  Widget build(BuildContext context) => Text("Today");';
+  f.files[0].patch = '@@ -2 +2 @@\n-'+before+'\n+'+after;
+  f.source[f.p.head.sha] = f.source[f.p.base.sha].replace(before,after);
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.equal(f.comments[1].length,1);
+});
+
+test('unchanged render code cannot exempt changed control state or displayed paging inputs',async () => {
+  for (const [web,old,next,render] of [
+    [false,'_hasMore = !result.truncated && result.items.length >= _limit;', '_hasMore = true;',
+      'Widget build(BuildContext context) => _hasMore ? Text("Show more") : Container();'],
+    [false,'_truncated = page.truncated;', '_truncated = false;',
+      'Widget build(BuildContext context) => _truncated ? Text("Retry") : Container();'],
+    [false,'_offset = page.length;', '_offset = 0;', 'Widget build(BuildContext context) => Text("$_offset");'],
+    [true,'const offset = page.length;', 'const offset = 0;', 'export function Page() {return <div>{offset}</div>;}'],
+  ]) {
+    const f = plumbingFixture(web);
+    f.files[0].patch = '@@ -1 +1 @@\n-'+old+'\n+'+next;
+    f.source[f.p.base.sha] = old+'\n'+render;
+    f.source[f.p.head.sha] = next+'\n'+render;
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure');
+    assert.equal(f.comments[1].length,1);
   }
 });

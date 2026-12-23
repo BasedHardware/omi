@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"google.golang.org/api/googleapi"
 	gcs "google.golang.org/api/storage/v1"
@@ -19,7 +20,7 @@ var ErrStagingLifecycle = errors.New("invalid session staging lifecycle")
 // The generated GCS condition type loses the distinction between absent
 // filters and zero-valued ones such as daysSinceCustomTime: 0. Keep the
 // original fields so even those restrictions disqualify a rule.
-func CheckStagingLifecycle(ctx context.Context, client *http.Client, base, bucket, prefix string) error {
+func CheckStagingLifecycle(ctx context.Context, client *http.Client, base, bucket, prefix string, now time.Time) error {
 	endpoint := base + "b/" + url.PathEscape(bucket) + "?fields=lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -29,10 +30,10 @@ func CheckStagingLifecycle(ctx context.Context, client *http.Client, base, bucke
 	if err != nil {
 		return err
 	}
-	return errors.Join(validateStagingLifecycle(resp, prefix), resp.Body.Close())
+	return errors.Join(validateStagingLifecycle(resp, bucket, prefix, now), resp.Body.Close())
 }
 
-func validateStagingLifecycle(resp *http.Response, prefix string) error {
+func validateStagingLifecycle(resp *http.Response, name, prefix string, now time.Time) error {
 	if err := googleapi.CheckResponse(resp); err != nil {
 		return err
 	}
@@ -66,9 +67,20 @@ func validateStagingLifecycle(resp *http.Response, prefix string) error {
 	}
 	for _, rule := range bucket.Lifecycle.Rules {
 		var prefixes []string
-		if rule.Action.Type == "Delete" && len(rule.Condition) == 2 &&
-			string(rule.Condition["age"]) == "7" &&
-			json.Unmarshal(rule.Condition["matchesPrefix"], &prefixes) == nil && slices.Contains(prefixes, prefix) {
+		if rule.Action.Type != "Delete" || len(rule.Condition) != 2 ||
+			json.Unmarshal(rule.Condition["matchesPrefix"], &prefixes) != nil || !slices.Contains(prefixes, prefix) {
+			continue
+		}
+		age := string(rule.Condition["age"])
+		if age == "7" {
+			return nil
+		}
+		// #29267: tolerate only the incident rule. Restoring seven days early
+		// works without another rollout. This does not change compute eligibility.
+		if age == "14" && len(prefixes) == 1 && name == "based-hardware-batch-pipeline-staging" &&
+			prefix == "batch-pipeline/batch_pipeline_prod/session-staging/" &&
+			!now.Before(time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)) &&
+			now.Before(time.Date(2027, time.January, 6, 0, 0, 0, 0, time.UTC)) {
 			return nil
 		}
 	}
