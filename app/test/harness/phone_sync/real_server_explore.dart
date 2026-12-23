@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -511,6 +512,30 @@ void main() {
       await server.control('doc_update', {'path': 'users/${phone.uid}/conversations/c', 'fields': fields});
       final two = await phone.record(conversationId: 'c', session: 's');
       await settle('ordinary recording ${fields.length == 1 ? 'deleted' : 'merged'} between two files', [one, two]);
+    });
+  }
+
+  for (final kind in ['plain', 'live copy', 'plain that once waited for its record']) {
+    life('phone knows it is out of minutes, $kind', () async {
+      // The app's own check, before any request: a fresh subscription read said 0 cloud seconds left.
+      PhoneFirst.update(active: true, capable: true);
+      addTearDown(PhoneFirst.debugReset);
+      final wal = kind == 'live copy'
+          ? await phone.record(endedAgo: const Duration(minutes: 5), conversationId: 'c', session: 's')
+          : await phone.record();
+      if (kind == 'live copy') {
+        await server!.conversation(phone.uid, 'c', nowSeconds - 3000, nowSeconds - 60);
+      } else if (kind != 'plain') {
+        await server!.edge(answers['503 pending']!);
+        await phone.pass();
+        await server.edge(null);
+        server.advance(const Duration(hours: 2));
+      }
+      await PhoneFirst.recordAllowance(
+          owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: DateTime.now());
+      await phone.pass();
+      print('ROW   kept: ${describe(wal)}');
+      await settle('phone knows it is out of minutes, $kind', [wal]);
     });
   }
 
