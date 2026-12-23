@@ -199,28 +199,26 @@ def test_conversation_erasure_sweeps_unreceipted_regional_pack_and_manifest(monk
 def test_prod_new_canonical_assignments_and_reader_discovery():
     backend = Path(__file__).resolve().parents[2]
     prod = yaml.safe_load((backend / 'deploy/runtime_env/prod.overlay.yaml').read_text())
-    retired = prod['overlay']['cloud_run']['services']['backend-sync-backfill']['env']
     configured = []
 
     def collect(node):
         if isinstance(node, dict):
             if 'AUDIO_CANONICAL_REGIONAL_WAL_PERCENT' in node:
-                expected = '100' if node is retired else '25'
                 env = {
                     key: row['value']
                     for key, row in node.items()
                     if key.startswith(('AUDIO_CANONICAL_', 'BUCKET_AUDIO_CANONICAL_', 'PUSHER_INVENTORY_'))
                 }
-                configured.append((expected, env))
+                configured.append(env)
             for item in node.values():
                 collect(item)
 
     collect(prod)
     assert len(configured) == 6
-    for expected, env in configured:
+    for env in configured:
         assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == 'omi-audio-canonical-uc1'
         assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '1'
-        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == expected
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '100'
         assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
         assert env['PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED'] == 'true'
     reader = yaml.safe_load(
