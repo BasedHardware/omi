@@ -2978,6 +2978,18 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneEnterNumber',
     'phoneFreeCallLimitReached',
     'phoneGetStarted',
+    'phoneHelpAndroid17Body',
+    'phoneHelpChargingBody',
+    'phoneHelpChargingTitle',
+    'phoneHelpHowTitle',
+    'phoneHelpLinkedBody',
+    'phoneHelpLinkedTitle',
+    'phoneHelpOnDemandTitle',
+    'phoneHelpProBody',
+    'phoneHelpProTitle',
+    'phoneHelpProcessorBody',
+    'phoneHelpUnavailableBody',
+    'phoneHelpUnsupportedTitle',
     'phoneHideKeypad',
     'phoneKeptAudioLinkedSubtitle',
     'phoneKeptAudioSettingUp',
@@ -4915,6 +4927,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceRecognized': ['name'],
     'phoneFreeCallsRemaining': ['remaining', 'limit'],
     'phoneFreeCallsRemainingWithMax': ['remaining', 'limit', 'minutes'],
+    'phoneHelpOnDemandBody': ['button'],
     'phoneKeptAudioMixedSubtitle': ['freeAmount', 'linkedAmount'],
     'phoneKeptAudioTitle': ['duration'],
     'phoneOnlySendBefore': ['date'],
@@ -17600,6 +17613,55 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get phoneGetStarted => RemoteCopy.active?.text('phoneGetStarted', localeName) ?? super.phoneGetStarted;
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      RemoteCopy.active?.text('phoneHelpAndroid17Body', localeName) ?? super.phoneHelpAndroid17Body;
+
+  @override
+  String get phoneHelpChargingBody =>
+      RemoteCopy.active?.text('phoneHelpChargingBody', localeName) ?? super.phoneHelpChargingBody;
+
+  @override
+  String get phoneHelpChargingTitle =>
+      RemoteCopy.active?.text('phoneHelpChargingTitle', localeName) ?? super.phoneHelpChargingTitle;
+
+  @override
+  String get phoneHelpHowTitle => RemoteCopy.active?.text('phoneHelpHowTitle', localeName) ?? super.phoneHelpHowTitle;
+
+  @override
+  String get phoneHelpLinkedBody =>
+      RemoteCopy.active?.text('phoneHelpLinkedBody', localeName) ?? super.phoneHelpLinkedBody;
+
+  @override
+  String get phoneHelpLinkedTitle =>
+      RemoteCopy.active?.text('phoneHelpLinkedTitle', localeName) ?? super.phoneHelpLinkedTitle;
+
+  @override
+  String phoneHelpOnDemandBody(String button) =>
+      RemoteCopy.active?.format('phoneHelpOnDemandBody', localeName, [button]) ?? super.phoneHelpOnDemandBody(button);
+
+  @override
+  String get phoneHelpOnDemandTitle =>
+      RemoteCopy.active?.text('phoneHelpOnDemandTitle', localeName) ?? super.phoneHelpOnDemandTitle;
+
+  @override
+  String get phoneHelpProBody => RemoteCopy.active?.text('phoneHelpProBody', localeName) ?? super.phoneHelpProBody;
+
+  @override
+  String get phoneHelpProTitle => RemoteCopy.active?.text('phoneHelpProTitle', localeName) ?? super.phoneHelpProTitle;
+
+  @override
+  String get phoneHelpProcessorBody =>
+      RemoteCopy.active?.text('phoneHelpProcessorBody', localeName) ?? super.phoneHelpProcessorBody;
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      RemoteCopy.active?.text('phoneHelpUnavailableBody', localeName) ?? super.phoneHelpUnavailableBody;
+
+  @override
+  String get phoneHelpUnsupportedTitle =>
+      RemoteCopy.active?.text('phoneHelpUnsupportedTitle', localeName) ?? super.phoneHelpUnsupportedTitle;
 
   @override
   String get phoneHideKeypad => RemoteCopy.active?.text('phoneHideKeypad', localeName) ?? super.phoneHideKeypad;

@@ -8,6 +8,7 @@ import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
+import 'package:omi/pages/held_audio/phone_transcription_help_sheet.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/sync_confirmation.dart';
@@ -60,6 +61,8 @@ class _HeldCard extends StatelessWidget {
     required this.lines,
     required this.actions,
     this.busy = false,
+    this.onWhy,
+    this.onInfo,
   });
 
   final IconData icon;
@@ -68,9 +71,17 @@ class _HeldCard extends StatelessWidget {
   final List<Widget> actions;
   final bool busy;
 
+  /// Adds "Why?" to the first of [lines].
+  final VoidCallback? onWhy;
+
+  /// Shows the (i) in the top corner.
+  final VoidCallback? onInfo;
+
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final lineStyle = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
+    final onWhy = this.onWhy;
+    final card = Container(
       padding: const EdgeInsets.all(OmiSpacing.md),
       decoration: BoxDecoration(
         color: OmiColors.surface1,
@@ -92,11 +103,16 @@ class _HeldCard extends StatelessWidget {
               ),
               const SizedBox(width: OmiSpacing.sm),
               Expanded(child: Text(title, style: OmiType.headline)),
+              // Room for the (i), whose 44pt target reaches into the card's corner.
+              if (onInfo != null) const SizedBox(width: kOmiMinTapTarget - OmiSpacing.md),
             ],
           ),
-          for (final line in lines) ...[
+          for (final (index, line) in lines.indexed) ...[
             const SizedBox(height: OmiSpacing.xs),
-            Text(line, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+            if (index == 0 && onWhy != null)
+              WhyLine(text: line, style: lineStyle, onWhy: onWhy)
+            else
+              Text(line, style: lineStyle),
           ],
           if (actions.isNotEmpty) ...[
             const SizedBox(height: OmiSpacing.md),
@@ -104,6 +120,23 @@ class _HeldCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+    if (onInfo == null) return card;
+    return Stack(
+      children: [
+        card,
+        PositionedDirectional(
+          top: OmiSpacing.xxs,
+          end: OmiSpacing.xxs,
+          child: OmiIconButton(
+            key: const Key('phone_kept_info'),
+            icon: const Icon(Icons.info_outline_rounded, size: 18),
+            label: context.l10n.phoneHelpHowTitle,
+            color: OmiColors.textTertiary,
+            onPressed: onInfo,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -133,6 +166,7 @@ class PhoneKeptAudioCardView extends StatelessWidget {
     this.onProcessOnPhone,
     this.onUseMinutes,
     this.onUpgrade,
+    this.onHelp,
     this.uploading = false,
   });
 
@@ -148,6 +182,10 @@ class PhoneKeptAudioCardView extends StatelessWidget {
   final VoidCallback? onProcessOnPhone;
   final FutureOr<void> Function()? onUseMinutes;
   final VoidCallback? onUpgrade;
+
+  /// Opens an explanation. The view says which one the reader asked for; [PhoneTranscriptionHelp.unavailable]
+  /// stands for "why this phone cannot", whose exact reason the caller knows.
+  final ValueChanged<PhoneTranscriptionHelp>? onHelp;
   final bool uploading;
 
   @override
@@ -170,6 +208,12 @@ class PhoneKeptAudioCardView extends StatelessWidget {
     final canTranscribe = engine == PhoneKeptEngineState.ready && !onlyLinked;
     final canSpendMinutes = canUseMinutes && !onlyLinked;
     final alone = !canTranscribe && !canSpendMinutes;
+    final onHelp = this.onHelp;
+    final whyHelp = unsupported
+        ? PhoneTranscriptionHelp.unavailable
+        : linkedSeconds > 0
+            ? PhoneTranscriptionHelp.linked
+            : null;
     return _HeldCard(
       key: const Key('phone_kept_audio_card'),
       icon: Icons.smartphone,
@@ -179,6 +223,8 @@ class PhoneKeptAudioCardView extends StatelessWidget {
         if (body != null && (unsupported || !onlyLinked)) body,
       ],
       busy: transcribing,
+      onWhy: onHelp == null || whyHelp == null ? null : () => onHelp(whyHelp),
+      onInfo: onHelp == null || unsupported || onlyLinked ? null : () => onHelp(PhoneTranscriptionHelp.howItWorks),
       actions: [
         if (canTranscribe)
           OmiButton(
@@ -268,9 +314,18 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
         onProcessOnPhone: () => unawaited(_controller.transcribeNow(seconds: forPhone)),
         onUseMinutes: _useMinutes,
         onUpgrade: () => openHeldAudioPlans(context),
+        onHelp: (help) => unawaited(_openHelp(context,
+            help == PhoneTranscriptionHelp.unavailable ? PhoneTranscriptionHelp.unsupportedReason(_controller) : help,
+            canUpgrade: canUpgradePlan(usage))),
       ),
     );
   }
+}
+
+/// The explanation, then the plans if the reader chose Upgrade there.
+Future<void> _openHelp(BuildContext context, PhoneTranscriptionHelp help, {required bool canUpgrade}) async {
+  final upgrade = await showPhoneTranscriptionHelp(context, help, canUpgrade: canUpgrade);
+  if (upgrade && context.mounted) await openHeldAudioPlansAsync(context);
 }
 
 /// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3). A status, not
@@ -419,10 +474,11 @@ class CloudHeldAudioCard extends StatelessWidget {
 /// The server refuses uploads for this plan and this phone cannot transcribe them: what ends the
 /// pause, instead of a retry that would be refused again. Pure view.
 class UploadsNeedPlanCard extends StatelessWidget {
-  const UploadsNeedPlanCard({super.key, required this.canUpgrade, this.onUpgrade});
+  const UploadsNeedPlanCard({super.key, required this.canUpgrade, this.onUpgrade, this.onWhy});
 
   final bool canUpgrade;
   final VoidCallback? onUpgrade;
+  final VoidCallback? onWhy;
 
   @override
   Widget build(BuildContext context) {
@@ -432,6 +488,7 @@ class UploadsNeedPlanCard extends StatelessWidget {
       icon: Icons.smartphone,
       title: l.syncCardBackendBusy,
       lines: [l.phoneKeptAudioUnsupported],
+      onWhy: onWhy,
       actions: [
         if (canUpgrade)
           OmiButton.secondary(
@@ -473,6 +530,9 @@ class HeldAudioSection extends StatelessWidget {
             UploadsNeedPlanCard(
               canUpgrade: canUpgradePlan(context.watch<UsageProvider?>()),
               onUpgrade: () => openHeldAudioPlans(context),
+              onWhy: () => unawaited(_openHelp(context,
+                  PhoneTranscriptionHelp.unsupportedReason(controller ?? OnDeviceTranscriptionController.instance),
+                  canUpgrade: canUpgradePlan(context.read<UsageProvider?>()))),
             ),
           if ((kept > 0 || refused) && held != null) const SizedBox(height: OmiSpacing.sm),
           if (held != null) const CloudHeldAudioCard(),

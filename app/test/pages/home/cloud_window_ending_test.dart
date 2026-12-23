@@ -10,6 +10,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/pages/held_audio/phone_transcription_help_sheet.dart';
 import 'package:omi/pages/home/widgets/cloud_window_ending_row.dart';
 import 'package:omi/pages/paywall/cloud_window_paywall_page.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
@@ -185,7 +186,8 @@ void main() {
         Finder inPage(String text) => find.descendant(of: page, matching: find.text(text));
         expect(inPage('Cloud transcription ends Dec 30'), findsOneWidget);
         expect(inPage(l.cloudWindowPaywallBody), capable ? findsOneWidget : findsNothing);
-        expect(inPage("This phone can't transcribe on-device. Upgrade to Omi Pro to keep transcribing after Dec 30."),
+        expect(
+            inPage("This phone can't transcribe on-device. Upgrade to Omi Pro to keep transcribing after Dec 30. Why?"),
             capable ? findsNothing : findsOneWidget);
         expect(inPage('Upgrade to Omi Pro'), findsOneWidget);
         expect(inPage('Continue on This Phone'), capable ? findsOneWidget : findsNothing);
@@ -213,6 +215,30 @@ void main() {
       await settleRenderFrames(tester, frames: 12);
       expect(opened, 1);
       expect(page, findsNothing);
+    });
+  });
+
+  testWidgets('Why? on an unsupported phone explains; its Upgrade leads to the plans', (tester) async {
+    await withClock(Clock.fixed(now), () async {
+      phone(OnDeviceModelPhase.unsupported);
+      var opened = 0;
+      await pumpRow(tester, usage(ends), openPlans: (_) async => opened++);
+      await tester.tap(row);
+      await settleRenderFrames(tester, frames: 12);
+      await tester.tap(find.byType(WhyLine));
+      await settleRenderFrames(tester, frames: 12);
+      expect(find.text(l.phoneHelpUnavailableBody), findsOneWidget);
+      await tester.tap(find.byType(OmiCloseButton));
+      await settleRenderFrames(tester, frames: 12);
+      expect(page, findsOneWidget);
+      expect(opened, 0);
+
+      await tester.tap(find.byType(WhyLine));
+      await settleRenderFrames(tester, frames: 12);
+      await tester.tap(find.byKey(const Key('phone_transcription_help_upgrade')));
+      await settleRenderFrames(tester, frames: 12);
+      expect(page, findsNothing);
+      expect(opened, 1);
     });
   });
 

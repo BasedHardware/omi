@@ -5306,5 +5306,18 @@
     "cloudTranscriptionEndsOn": "Cloud transcription ends {date}",
     "cloudTranscriptionThrough": "Cloud transcription through {date}",
     "cloudWindowPaywallBody": "Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).",
-    "cloudWindowPaywallUnsupportedBody": "This phone can't transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}."
+    "cloudWindowPaywallUnsupportedBody": "This phone can't transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}.",
+    "phoneHelpUnsupportedTitle": "Why this phone can't transcribe",
+    "phoneHelpAndroid17Body": "Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "phoneHelpProcessorBody": "On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "phoneHelpUnavailableBody": "On-device transcription isn't available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "phoneHelpLinkedTitle": "Why your phone can't transcribe this",
+    "phoneHelpLinkedBody": "This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.",
+    "phoneHelpHowTitle": "How phone transcription works",
+    "phoneHelpChargingTitle": "Free overnight while charging",
+    "phoneHelpChargingBody": "Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).",
+    "phoneHelpOnDemandTitle": "On demand anytime",
+    "phoneHelpOnDemandBody": "Tap {button} to process immediately (uses battery).",
+    "phoneHelpProTitle": "Instant with Omi Pro",
+    "phoneHelpProBody": "Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger."
 }

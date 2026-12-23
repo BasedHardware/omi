@@ -339,7 +339,7 @@ void main() {
     addTearDown(usage.dispose);
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]), usage: usage, height: 300);
-    expect(find.text("This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription."),
+    expect(find.text("This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription. Why?"),
         findsOneWidget);
     expect(find.text('Transcribe on This Phone'), findsNothing);
     expect(find.text("Use This Month's Minutes"), findsOneWidget);

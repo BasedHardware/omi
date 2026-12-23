@@ -85,7 +85,6 @@ class OnDeviceCapabilityTelemetry {
   }
 
   /// Why [controller]'s phone cannot honour phone-first; none when it can.
-  @visibleForTesting
   static OnDeviceCapabilityObservedBlockedReason blockedReason(OnDeviceTranscriptionController controller) {
     if (!controller.runnerEnabled) return OnDeviceCapabilityObservedBlockedReason.runnerOff;
     final model = controller.model;

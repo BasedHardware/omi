@@ -2,10 +2,14 @@
 // ends, what Omi Pro keeps, and what this phone does for free afterwards. It sells nothing itself:
 // it closes with true when the reader taps Upgrade, and the opener then shows the live paywall.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import 'package:omi/pages/held_audio/phone_transcription_help_sheet.dart';
 import 'package:omi/pages/paywall/graphite.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -30,6 +34,14 @@ class _CloudWindowPaywallPageState extends State<CloudWindowPaywallPage> {
   }
 
   void _close() => Navigator.of(context).pop(false);
+
+  Future<void> _why() async {
+    final reason = PhoneTranscriptionHelp.unsupportedReason(OnDeviceTranscriptionController.instance);
+    // Upgrade there means the same as Upgrade here.
+    if (await showPhoneTranscriptionHelp(context, reason, canUpgrade: true) && mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -60,12 +72,14 @@ class _CloudWindowPaywallPageState extends State<CloudWindowPaywallPage> {
                   children: [
                     Text(l10n.cloudTranscriptionEndsOn(date), style: Graphite.headline(30)),
                     const SizedBox(height: 14),
-                    Text(
-                      widget.phoneCanTranscribe
-                          ? l10n.cloudWindowPaywallBody
-                          : l10n.cloudWindowPaywallUnsupportedBody(date),
-                      style: Graphite.body(),
-                    ),
+                    if (widget.phoneCanTranscribe)
+                      Text(l10n.cloudWindowPaywallBody, style: Graphite.body())
+                    else
+                      WhyLine(
+                        text: l10n.cloudWindowPaywallUnsupportedBody(date),
+                        style: Graphite.body(),
+                        onWhy: () => unawaited(_why()),
+                      ),
                     const Spacer(),
                     const SizedBox(height: 24),
                     GraphiteButton(

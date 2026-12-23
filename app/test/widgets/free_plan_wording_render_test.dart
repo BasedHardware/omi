@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -20,6 +21,7 @@ import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/phone_transcription_help_sheet.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/settings/transcription/transcription_phone_setup.dart';
@@ -30,9 +32,11 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -190,9 +194,9 @@ class _Account extends ChangeNotifier implements UserProvider {
 }
 
 OnDeviceTranscriptionController _controller(
-    {OnDeviceModelPhase phase = OnDeviceModelPhase.installed, bool transcribing = false}) {
+    {OnDeviceModelPhase phase = OnDeviceModelPhase.installed, bool transcribing = false, OnDeviceModel? model}) {
   return OnDeviceTranscriptionController(
-    model: FakeOnDeviceModel(OnDeviceModelStatus(phase: phase, progress: .4)),
+    model: model ?? FakeOnDeviceModel(OnDeviceModelStatus(phase: phase, progress: .4)),
     power: FakePhonePowerSource(),
   )..debugActivate(settings: const OnDeviceSettings(), storefront: false, phoneFirst: true, transcribing: transcribing);
 }
@@ -418,7 +422,11 @@ void main() {
           await _show(tester, const UsagePage(debugSkipFetch: true), usage, b, height: 1040, sync: sync);
           final card = find.byKey(Key(refused ? 'uploads_need_plan_card' : 'phone_kept_audio_card'));
           expect(find.descendant(of: card, matching: find.text(title)), findsOneWidget);
-          expect(find.descendant(of: card, matching: find.text(body)), findsOneWidget);
+          final whyShown = state != 'phone-kept-ready';
+          final shownBody = whyShown ? '$body Why?' : body;
+          expect(find.descendant(of: card, matching: find.text(shownBody)), findsOneWidget);
+          expect(find.byKey(const Key('phone_kept_info')),
+              state == 'phone-kept-ready' || state == 'linked-mixed' ? findsOneWidget : findsNothing);
           expect(find.descendant(of: card, matching: find.text('Upgrade to Omi Pro')), findsOneWidget);
           expect(find.text('Transcribe on This Phone'),
               state == 'linked-mixed' || state == 'phone-kept-ready' ? findsOneWidget : findsNothing);
@@ -429,7 +437,7 @@ void main() {
 
           await _show(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), usage, b, sync: sync);
           expect(find.text('All recordings are synced'), findsNothing);
-          expect(find.text(body), findsOneWidget);
+          expect(find.text(shownBody), findsOneWidget);
           await _snap(tester, '6-on-the-way-$state-${b.name}');
 
           if (!refused) return;
@@ -491,6 +499,125 @@ void main() {
       });
     });
   }
+
+  Future<SherpaOnDeviceModel> android({required int sdk, required bool arm64}) async {
+    final model = SherpaOnDeviceModel(
+      readDevice: () async => AsrDevice(androidSdk: sdk, arm64: arm64, ramMiB: 8192),
+      readSettings: () => const OnDeviceSettings(),
+      readLanguage: () => 'en',
+      root: () async => Directory.systemTemp,
+      power: FakePhonePowerSource(),
+    );
+    await model.refresh();
+    return model;
+  }
+
+  const stays = 'Your recordings stay safely on your phone\u2014or upgrade to Omi Pro for instant cloud transcription.';
+  for (final b in [Brightness.dark, Brightness.light]) {
+    for (final (name, title, body, wals, readModel) in [
+      (
+        'unsupported-android17',
+        "Why this phone can't transcribe",
+        'Offline transcription is temporarily paused on Android 17 to prevent crashes. $stays',
+        [_kept(on, 95 * 60)],
+        () => android(sdk: 37, arm64: true),
+      ),
+      (
+        'unsupported-processor',
+        "Why this phone can't transcribe",
+        'On-device transcription requires a supported 64-bit phone processor. $stays',
+        [_kept(on, 95 * 60)],
+        () => android(sdk: 34, arm64: false),
+      ),
+      (
+        'unsupported-generic',
+        "Why this phone can't transcribe",
+        "On-device transcription isn't available for this phone or language yet. $stays",
+        [_kept(on, 95 * 60)],
+        () async => FakeOnDeviceModel(const OnDeviceModelStatus(phase: OnDeviceModelPhase.unsupported)),
+      ),
+      (
+        'how-phone-works',
+        'How phone transcription works',
+        'Tap Transcribe on This Phone to process immediately (uses battery).',
+        [_kept(on, 95 * 60)],
+        () async => FakeOnDeviceModel(const OnDeviceModelStatus(phase: OnDeviceModelPhase.installed)),
+      ),
+      (
+        'linked-why',
+        "Why your phone can't transcribe this",
+        'This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would '
+            'create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.',
+        [_kept(on, 50 * 60), _linked(on.subtract(const Duration(days: 1)), 80 * 60)],
+        () async => FakeOnDeviceModel(const OnDeviceModelStatus(phase: OnDeviceModelPhase.installed)),
+      ),
+    ]) {
+      testWidgets('help sheet: $name (${b.name})', (tester) async {
+        final model = (await tester.runAsync(readModel))!;
+        await withClock(Clock.fixed(_now), () async {
+          final controller = _controller(model: model);
+          addTearDown(controller.dispose);
+          final original = OnDeviceTranscriptionController.instance;
+          OnDeviceTranscriptionController.instance = controller;
+          addTearDown(() => OnDeviceTranscriptionController.instance = original);
+          final usage = _usage(_sub(_User.newPolicy))
+            ..debugSetUsage(
+                'today',
+                UsageStats(
+                    transcriptionSeconds: 2 * 3600 + 14 * 60,
+                    speechSeconds: 0,
+                    wordsTranscribed: 18420,
+                    insightsGained: 23,
+                    memoriesCreated: 9),
+                const []);
+          addTearDown(usage.dispose);
+          await _show(tester, const UsagePage(debugSkipFetch: true), usage, b, sync: _FakeSync(wals));
+          if (name == 'linked-why') await _snap(tester, 'card-with-info-and-why-${b.name}');
+          if (name == 'unsupported-android17') await _snap(tester, 'card-unsupported-why-${b.name}');
+
+          final trigger = name == 'how-phone-works' ? find.byKey(const Key('phone_kept_info')) : find.byType(WhyLine);
+          await tester.tap(trigger);
+          await settleRenderFrames(tester, frames: 12);
+          expect(find.text(title), findsOneWidget);
+          expect(find.text(body), findsOneWidget);
+          await _snap(tester, 'sheet-$name-${b.name}');
+
+          // Both ways out: the close button changes nothing, Upgrade closes the sheet first.
+          await tester.tap(name == 'how-phone-works'
+              ? find.byKey(const Key('phone_transcription_help_dismiss'))
+              : find.byType(OmiCloseButton));
+          await settleRenderFrames(tester, frames: 12);
+          expect(find.text(title), findsNothing);
+          expect(find.byKey(const Key('phone_kept_audio_card')), findsOneWidget);
+        });
+      });
+    }
+  }
+
+  testWidgets('Upgrade in a help sheet answers true; without plans to show there is no Upgrade', (tester) async {
+    final usage = _usage(_sub(_User.newPolicy));
+    addTearDown(usage.dispose);
+    late BuildContext page;
+    await _show(tester, Builder(builder: (context) {
+      page = context;
+      return const Scaffold();
+    }), usage, Brightness.dark);
+    bool? answer;
+    unawaited(showPhoneTranscriptionHelp(page, PhoneTranscriptionHelp.linked, canUpgrade: true)
+        .then((value) => answer = value));
+    await settleRenderFrames(tester, frames: 12);
+    await tester.tap(find.byKey(const Key('phone_transcription_help_upgrade')));
+    await settleRenderFrames(tester, frames: 12);
+    expect(answer, isTrue);
+
+    unawaited(showPhoneTranscriptionHelp(page, PhoneTranscriptionHelp.linked, canUpgrade: false)
+        .then((value) => answer = value));
+    await settleRenderFrames(tester, frames: 12);
+    expect(find.byKey(const Key('phone_transcription_help_upgrade')), findsNothing);
+    await tester.tap(find.byKey(const Key('phone_transcription_help_dismiss')));
+    await settleRenderFrames(tester, frames: 12);
+    expect(answer, isFalse);
+  });
 
   testWidgets('a paid plan is never told its linked audio needs one', (tester) async {
     final usage = UsageProvider()

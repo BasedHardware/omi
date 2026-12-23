@@ -31028,6 +31028,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}.'**
   String cloudWindowPaywallUnsupportedBody(String date);
+
+  /// Title of the sheet opened by 'Why?' next to 'This phone can't transcribe on-device'.
+  ///
+  /// In en, this message translates to:
+  /// **'Why this phone can\'t transcribe'**
+  String get phoneHelpUnsupportedTitle;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone running Android 17.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpAndroid17Body;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone whose processor cannot run it.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpProcessorBody;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', for any other reason.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device transcription isn\'t available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpUnavailableBody;
+
+  /// Title of the sheet opened by 'Why?' on kept recordings that belong to saved conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Why your phone can\'t transcribe this'**
+  String get phoneHelpLinkedTitle;
+
+  /// Body of the sheet 'Why your phone can't transcribe this'.
+  ///
+  /// In en, this message translates to:
+  /// **'This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.'**
+  String get phoneHelpLinkedBody;
+
+  /// Title of the sheet opened by the (i) on the '1h 35m on your phone' card, and that button's screen-reader label.
+  ///
+  /// In en, this message translates to:
+  /// **'How phone transcription works'**
+  String get phoneHelpHowTitle;
+
+  /// First point of the 'How phone transcription works' sheet, in bold.
+  ///
+  /// In en, this message translates to:
+  /// **'Free overnight while charging'**
+  String get phoneHelpChargingTitle;
+
+  /// Text under 'Free overnight while charging'.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).'**
+  String get phoneHelpChargingBody;
+
+  /// Second point of the 'How phone transcription works' sheet, in bold.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand anytime'**
+  String get phoneHelpOnDemandTitle;
+
+  /// Text under 'On demand anytime'. {button} is the label of the button on the card, 'Transcribe on This Phone'.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap {button} to process immediately (uses battery).'**
+  String phoneHelpOnDemandBody(String button);
+
+  /// Third point of the 'How phone transcription works' sheet, in bold. Omi Pro is the paid plan's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Instant with Omi Pro'**
+  String get phoneHelpProTitle;
+
+  /// Text under 'Instant with Omi Pro'.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.'**
+  String get phoneHelpProBody;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
