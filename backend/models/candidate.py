@@ -369,11 +369,6 @@ class CandidateRecord(BaseModel):
         return cls.model_validate(value)
 
 
-class CandidateListResponse(BaseModel):
-    candidates: list[CandidateRecord]
-    has_more: bool = False
-
-
 class CandidateResolutionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -419,7 +414,6 @@ __all__ = [
     'CandidateAction',
     'CandidateCompatibilityMetadata',
     'CandidateCreate',
-    'CandidateListResponse',
     'CandidateMigrationReport',
     'CandidateMigrationRequest',
     'CandidateRecord',

@@ -53,6 +53,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `DETERMINISTIC_MAX_ATTEMPTS` | 4 | 1–1000000 attempts |
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
 | `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
+| `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
@@ -94,10 +95,120 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
 | BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
 | A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
+| Shutdown stops vendor claims and lets running calls finish and settle within the two `SHUTDOWN_SECONDS` phases. Lease expiry recovers a call that outlasts them. | `TestVendorCallFinishesAndSettlesAfterShutdownStarts`, `TestShutdownClaimsNothingFromAFreedSlot` |
 | Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
 | Each Soniox file and transcription path is durable in `soniox_staging` before cleanup is armed; a pass that never releases is swept every 30 s. | `TestSonioxStagingIsDurableBeforeCleanup`, `TestSonioxSweepRemovesStrandedCopies` in speech |
+| A settled chunk, completed or failed, keeps its staged audio and object reference. Conversation deletion, account erasure and a policy refusal still remove it. | `TestSettledChunkKeepsStagedAudioUntilPurged`, `TestRevokedJournalLosesStagedAudioAtSettlement`, `TestReplayedReceiptKeepsStagedAudio` |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 | A Modulate chunk names its language to Velma-2 only when batch Parakeet cannot serve it and the owner's `single_language_mode` is exactly true (Python #28989). The preference read is fenced, answers from its last transaction attempt, is bounded at 750 ms, and fails open to auto-detect on `omi_fallback_total{component="stt_prerecorded"}`; Soniox chunks never read it. A deleting owner's chunk is neither authorized nor sent, and counts no fallback. | `TestLanguageGateMirrorsPythonSingleLanguageHint`, `TestLanguageGateDoesNotCountAnEndedCall`, `TestVendorSendsGatedLanguageHint`, `TestVendorSendsNothingForADeletingOwner`, `TestSingleLanguageNeedsExplicitTrue` and `TestSingleLanguageAnswersFromTheLastAttempt` in sessionstore |
+
+## Release only — one Go Batch summary cohort (SCA-7612)
+
+**Dispatch is held until Release applies 015 and 020 by `migrate-only`.** The command
+publishes JSON only when its one `REPEATABLE READ READ ONLY` snapshot counts zero
+deleted obligations for the window. A nonzero count returns `cohort unknown`; a
+missing counter or ledger returns `cohort unavailable`. Both exit nonzero with
+empty stdout.
+
+Only Release may dispatch through the protected prod environment.
+Merging the command alone does not enable measurement. Follow the rollout
+lead's December 19 decision for this readback, even if other SQL access exists.
+
+1. Wait for #29311 and the report to land. Release applies manual sessionstore
+   015 and then 020 through `workerd-install` with
+   `release_version=migrate-only:<rendered_sha256>` bound to the reviewed release
+   identity. 020 refuses to apply without 015. Verify both receipts, then verify the serving
+   Python consumers handle the outbox marker and report the first durable commit
+   before installing enabled workerd. Confirm both ready replicas serve the
+   admitted report image with intake measurement enabled, the projected
+   `omi_image_revision` and the delivery receiver working. The workerd chart
+   renders the `summary-cohort` Downward API volume only for enabled intake
+   with `intake.summaryCohort=true`. The workflow refuses earlier or disabled
+   deployments. The volume cannot attest to migrations 015 and 020. Verify the
+   migration receipts separately. Missing columns fail the read with no report.
+2. Choose a new whole-second UTC start S. Immediately before S record the
+   actual Go Batch ramp value and revision, both serving pod image digests,
+   and the serving `backend-sync` and `backend-integration` revisions and shares
+   from Cloud Run `status.traffic`. Hold on mixed or unverifiable serving state.
+   Confirm the 015 and 020 ledger rows for the [erasure coverage](#erasure-coverage)
+   below. **Hold dispatch if either is missing.** Check prior dispatches and reserve
+   S on SCA-7612 so nobody repeats it.
+3. At or after S + 18 minutes, Release dispatches `gcp_backend.yml` on `main`
+   **once** with `environment=prod`, `mode=workerd-summary-cohort`,
+   `requested_by=Release`, `release_version=<YYYY-MM-DDTHH:MM:SSZ>` (S) and
+   `workerd_digest=sha256:<64 lowercase hex digits>` from the serving image.
+   Leave all other inputs at defaults. Approve only this original attempt.
+   Watch sessions write latency and Cloud SQL CPU. Stop on either increase,
+   timeout or failure. Never retry, poll the report or delete the window's
+   uniquely named Job to repeat it. No interactive database or pod access.
+4. The step summary contains one JSON array, published only when the same
+   snapshot's `deleted_in_window` count is zero. Only then does workerd set
+   `deletion_check_passed` to boolean `true` on every row. The workflow rejects
+   the entire report if any row lacks that value, including output from older
+   images. The count stays private. A nonzero count or missing counter stops
+   the job without a summary. Use the array's common `cutoff` (database
+   statement time). Repeat the pins at cutoff and check ramp history, pod
+   rollouts and traffic changes throughout [S, cutoff], including moves that
+   reverted between readings. Attach the JSON unchanged and both sets of pins
+   with the run link to SCA-7612. A move, mixed revision or gap voids the
+   window. Missing or inconclusive evidence means **unknown**, even if all
+   counts balance. Resolve the cause and choose a fresh S.
+5. Pipeline owns acceptance. Require coverage of the stable [S, S + 15 minutes)
+   cohort, cutoff at least 180 seconds after its end, the expected external
+   upload group and the serving digest's first 40 hex characters in every
+   revision. For every row require
+   `on_time + late + pending + terminal + unobserved = eligible`.
+   Hold on missing coverage (including null revision), leakage or mismatch.
+   Preserve all groups. Empty or failed means unknown.
+
+The Job runs only `workerd summary-cohort <S>` with the existing runtime
+database reference. It binds one RFC3339 UTC instant at PostgreSQL microsecond
+precision and rolls back one `REPEATABLE READ READ ONLY` transaction (30s
+statement, 2s lock timeout) holding two fixed reads: the cohort rows, then the
+deletion counter. Roll back the report by withholding dispatch approval or reverting
+this change. There are no report data writes to undo.
+
+### Erasure coverage
+
+Manual migration 020 (`020_summary_cohort_deletions.sql`, David's approval of
+2026-12-20) gives the report its deletion evidence. It stores no owner, session
+or conversation identifier.
+
+- A statement-level `AFTER DELETE` trigger on `sessions` upserts one
+  `(bucket_minute, n)` row per obligation minute in the same transaction as the
+  delete. It covers the direct conversation and account purges and the
+  `queue_erase_tenant` foreign-key cascade. The bucket is the deleted row's
+  `summary_obligated_at`, else `LEAST(finished_at, last_chunk_at + 10 minutes)`,
+  truncated to the minute.
+- The reader adds exactly one fixed statement, `sum(n)` over every bucket that
+  intersects [S, S + 15 minutes), in the report's `REPEATABLE READ READ ONLY`
+  snapshot after the cohort rows. A deletion that commits between the two reads
+  is invisible to both. This is the `deleted_in_window` count: any value other
+  than 0 voids the window.
+- The count is conservative. It includes every deleted session with a bucket in
+  range, whether or not the cohort would have counted it, and for a start that
+  is not minute-aligned it adds the rest of that first minute's bucket. A window
+  is voided on a nearby deletion, never cleared by a missing one.
+- A failed upsert fails the delete, and the purge worker retries it. Never
+  interrupt erasure for this counter.
+- Rollback, after reverting the reader: `DROP TRIGGER
+  sessions_summary_deletions_count ON sessions`, then `DROP TABLE
+  session_summary_deletions` (and the function), then the `schema_sessionstore` row.
+
+`TestCohortErasureGap` starts with two obligations. After either purge path,
+only one on-time row remains and all five counts reconcile to one; the same
+snapshot counts one deleted obligation and the command writes no JSON.
+`TestCohortDeletionCounter` covers the bucket expressions and the reader's
+range. `TestCohortDeletionSnapshot` commits a deletion between the two reads.
+`TestCohortDeletionMigration` covers the 015 precondition and the rollback.
+`TestCohortDeletionNeverFailsPurge` holds both counter rows open while the
+purge worker and a tenant cascade delete into them; both complete and are
+counted.
+
+A missing ledger row for 020 is still a hold: the volume cannot attest to it.
+If available, the Cloud SQL `tuples_processed_count` delete metric remains an
+optional cross-check. It is sampled with up to 165 seconds of delay and is not
+acceptance evidence.
 
 ## Preflight
 
@@ -191,6 +302,41 @@ for the next pass. A restart resets cursors,
 owner turns and cooldowns. The session revision, privacy checks, subject lock
 and handback barrier still govern every attempt.
 
+A conversation's ID is its session ID. If the create fails with no reply, later
+passes look for the conversation. Finding none, five minutes after the attempt,
+they renew the attempt and create it in the same pass. The attempt is never
+cleared, because an older worker creates only for a session without one and makes
+none of these deletion checks. The create reads the
+session's tombstone and purge notice in its own transaction, so a deletion
+cannot slip in between. A device upload saves the live recording it matched
+before its first write; if that recording is deleted, the upload ends with it.
+A device upload attempted before matches were saved is not retried. Firestore ends a transaction after 270
+seconds, so the first write can no longer land by then. Attempts on a missing
+conversation are spaced by how long it has waited, from 30 seconds to 15
+minutes. This applies to external uploads. A shutdown starts no new attempt and
+lets the current one finish within its four seconds.
+
+Settlement refuses a result publication could not read. A stored one is left out
+of its session, keeps its row in Postgres and counts on
+`omi_session_firestore_operations_total{path="flush",operation="skipped_result"}`,
+so the rest still publishes. A session with no readable result stays
+unpublished. A wrong speech total is corrected from the words.
+
+A session drained without text is closed as empty. Closing and joining take the
+same row lock, so a joining chunk keeps the session open, and text that lands on
+a closed one reopens it. A minute pass reopens external uploads that older workers
+closed too early, 32 at a time, and the publish loop does the rest. A closed
+session that was bound to a recording by device no longer knows which one. It
+publishes only while the owner has deleted no conversation since its audio
+arrived, and only within 25 days, because tombstones are kept for 30. It keeps its
+old attempt when it reopens, so after a rollback an older worker leaves it waiting
+and a newer one can still publish it.
+
+`omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
+text has waited over an hour: `create` has no conversation yet, `update` has one
+that is behind. Refused owners and pending deletions are excluded. Every replica
+reads the same database, so take the max.
+
 Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
 age and count, and `omi_go_batch_publication_retry_deferred_total` for
 deferred failures. Selection includes retries and initialization and does
@@ -205,6 +351,9 @@ not prove a transcript reached a conversation.
 | A session that fails after discovery is revisited during continuous intake | `TestPublishRevisitsLateDrainUnderContinuousIntake` |
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
+| Only a missing conversation backs off, to 15 minutes at most | `TestPublicationDelayBacksOffOnlyAMissingConversation` |
+| A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |
+| Text unpublished for an hour is counted, without refused or deleted work | `TestUnpublishedSessionsGauge` |
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
@@ -221,6 +370,29 @@ or one being deleted (final: Python stops retrying) and 503 for a store error. `
 | --- | --- |
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
 
+## Session cleanup and publication failures
+
+Use `max by (kind) (omi_session_privacy_pending_age_seconds)` across replicas.
+Account and conversation ages start at enqueue. Staging age starts when the
+cleanup first came due and includes retries scheduled for later. Correct waits
+(a legal hold, an account deletion that is not final, a live conversation that
+needs its session back) are not late, so these ages leave them out. The existing
+`omi_session_privacy_oldest_pending_purge_age_seconds` is their maximum.
+A failed age read leaves the previous sample in place and does not stop the cleanup.
+
+`omi_session_privacy_waiting_rows` and `omi_session_privacy_waiting_age_seconds`
+report every unfinished cleanup by kind (`account`, `conversation`, `staging`,
+`upload_part`) and by reason (`pending`, `held`, `owner_deleting`, `restore`,
+`storage_error`, `unknown`). Each replica reports the same table, so take the
+maximum. A handback to Python waits for every account and conversation row, for
+any reason. Check the `restore` count before relying on a handback.
+
+`omi_session_privacy_purge_failures_total` counts failed age reads and failed
+cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
+`omi_go_batch_publication_failures_total` counts deferred publication attempts
+by cause. Handoffs and erased or absent sessions are excluded. Neither counter
+measures distinct owners or proves that objects remain in storage.
+
 ## Compute route metrics
 
 Set `GO_BATCH_ROUTE_METRICS_ENABLED=true` on both workerd and apid to measure
@@ -229,6 +401,9 @@ arrivals. Unset disables the metrics and the extra SQL query. Sum rates of
 `admitted` counts newly committed non-silent chunks, `settled` counts successful
 compute settlements including recovered receipts, and `failed` counts terminal
 compute reports. Expiry and privacy fences can also reduce depth.
+`omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
+without a transcript and grants whose worker was lost. `outcome="failed"` is a
+chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

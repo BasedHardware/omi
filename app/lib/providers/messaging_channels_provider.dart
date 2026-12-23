@@ -204,6 +204,15 @@ class MessagingChannelsProvider extends ChangeNotifier {
   Future<void>? _loadInFlight;
   DateTime? _lastLoad;
 
+  /// In-flight results belong to the account that requested them.
+  int _loadEpoch = 0;
+
+  @override
+  void dispose() {
+    _loadEpoch++;
+    super.dispose();
+  }
+
   ChatAppsConfig get config => _config;
   bool get configLoaded => _configLoaded;
   List<ChannelLink> get links => _links;
@@ -239,7 +248,9 @@ class MessagingChannelsProvider extends ChangeNotifier {
 
   /// Remembers the request on this device. There is no waitlist API yet.
   Future<void> joinWhatsAppWaitlist() async {
+    final epoch = _loadEpoch;
     await _writeLocalFlag(_whatsAppWaitlistKey, true);
+    if (epoch != _loadEpoch) return;
     notifyListeners();
   }
 
@@ -249,13 +260,22 @@ class MessagingChannelsProvider extends ChangeNotifier {
     if (last != null && DateTime.now().difference(last) < const Duration(seconds: 60)) {
       return Future.value();
     }
-    return _loadInFlight ??= _load().whenComplete(() => _loadInFlight = null);
+    final existing = _loadInFlight;
+    if (existing != null) return existing;
+    late final Future<void> current;
+    current = _load().whenComplete(() {
+      if (identical(_loadInFlight, current)) _loadInFlight = null;
+    });
+    return _loadInFlight = current;
   }
 
   Future<void> _load() async {
+    final epoch = _loadEpoch;
     final configFuture = _readConfig();
     await refreshLinks();
-    _config = await configFuture;
+    final config = await configFuture;
+    if (epoch != _loadEpoch) return;
+    _config = config;
     _configLoaded = true;
     _lastLoad = DateTime.now();
     notifyListeners();
@@ -263,9 +283,17 @@ class MessagingChannelsProvider extends ChangeNotifier {
 
   /// Re-reads the links. Returns the result so a waiting flow can react to a failure.
   Future<ApiResult<List<ChannelLink>>> refreshLinks() async {
+    final epoch = _loadEpoch;
     _loadingLinks = true;
     notifyListeners();
     final result = await _api.listLinks();
+    // Signed out meanwhile: the answer belongs to the previous account.
+    if (epoch != _loadEpoch) {
+      return switch (result) {
+        ApiSuccess() => const ApiSuccess<List<ChannelLink>>([]),
+        ApiFailure(:final problem) => ApiFailure<List<ChannelLink>>(problem),
+      };
+    }
     _loadingLinks = false;
     switch (result) {
       case ApiSuccess(:final data):
@@ -297,11 +325,13 @@ class MessagingChannelsProvider extends ChangeNotifier {
   }) async {
     final endpoint = _config.endpoint(channel);
     if (endpoint == null) return const ApiFailure(ApiProblem(ApiProblemKind.forbidden));
+    final epoch = _loadEpoch;
     final result = await _api.mintProof(
       channel: channel.wireId,
       provider: endpoint.provider,
       kind: kind,
     );
+    if (epoch != _loadEpoch) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (result case ApiFailure(:final problem) when isSeatCapProblem(problem)) {
       _availability = {..._availability, channel: ChannelAvailability.joinedWaitlist};
       notifyListeners();
@@ -313,7 +343,9 @@ class MessagingChannelsProvider extends ChangeNotifier {
   /// account. Succeeds with true when waitlisted, or false when a seat was free after all (the
   /// channel is then open to connect).
   Future<ApiResult<bool>> joinWaitlist(ChatChannel channel) async {
+    final epoch = _loadEpoch;
     final result = await mintProof(channel, kind: channel == ChatChannel.imessage ? 'code' : 'token');
+    if (epoch != _loadEpoch) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     switch (result) {
       case ApiSuccess():
         _availability = {..._availability, channel: const ChannelAvailability(available: true)};
@@ -327,7 +359,9 @@ class MessagingChannelsProvider extends ChangeNotifier {
 
   /// Unlinks and forgets the link locally; a 404 means it was already gone.
   Future<ApiResult<void>> unlink(ChannelLink link) async {
+    final epoch = _loadEpoch;
     final result = await _api.unlink(link.id);
+    if (epoch != _loadEpoch) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     final gone = switch (result) {
       ApiSuccess() => true,
       ApiFailure(:final problem) => problem.kind == ApiProblemKind.notFound,
@@ -376,7 +410,9 @@ class MessagingChannelsProvider extends ChangeNotifier {
     Future<ApiResult<void>> Function(String linkId, bool value) send,
   ) async {
     _replace(link.id, (l) => apply(l, value));
+    final epoch = _loadEpoch;
     final result = await send(link.id, value);
+    if (epoch != _loadEpoch) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (result case ApiFailure(:final problem)) {
       if (problem.kind == ApiProblemKind.notFound) {
         _links = [

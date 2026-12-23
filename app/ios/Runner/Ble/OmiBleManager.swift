@@ -56,6 +56,7 @@ final class OmiBleManager: NSObject {
     private var headlessRetiringLinks: Set<String> = []
     private var adoptionHold = OmiHeadlessAdoptionHold()
     private var adoptionHoldTask: UIBackgroundTaskIdentifier = .invalid
+    private var adoptionHoldTimeout: DispatchWorkItem?
 
     /// Connected/connecting peripherals keyed by UUID string.
     private var peripherals: [String: CBPeripheral] = [:]
@@ -220,7 +221,10 @@ final class OmiBleManager: NSObject {
     }
 
     private func issueConnect(_ peripheral: CBPeripheral, uuid: String, source: String) {
-        guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else { return }
+        guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else {
+            armHeadlessWake(uuid)
+            return
+        }
         if savedReconnect.contains(uuid), connectPendingSince[uuid] == nil {
             // Native scan/restoration/retry paths need the same bounded GATT
             // readiness recovery as an explicit Flutter manageDevice request.
@@ -264,6 +268,7 @@ final class OmiBleManager: NSObject {
         guard centralManager?.state == .poweredOn else { return }
         guard canConnect(uuid) else {
             logBle(uuid: uuid, event: "reconnect_deferred", detail: "headless_audio_custody")
+            armHeadlessWake(uuid)
             return
         }
         let found = peripherals[uuid] ?? UUID(uuidString: uuid).flatMap {
@@ -2008,17 +2013,48 @@ extension OmiBleManager: CBCentralManagerDelegate {
         adoptionHoldTask = UIApplication.shared.beginBackgroundTask(withName: "omi.ble.adopt") { [weak self] in
             self?.endAdoptionHold(adopted: nil)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + OmiHeadlessAdoptionHold.limit) { [weak self] in
-            self?.endAdoptionHold(adopted: nil)
+        // Cancelled with its hold: a timer frozen by suspension must not end the next one.
+        let timeout = DispatchWorkItem { [weak self] in self?.endAdoptionHold(adopted: nil) }
+        adoptionHoldTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + OmiHeadlessAdoptionHold.limit, execute: timeout)
+    }
+
+    /// Leaves a connect request with the OS for a pendant Dart missed. Its completion resumes or
+    /// relaunches the app, and `didConnect` gives Dart another hold. The link itself is dropped
+    /// unread, so the pendant keeps recording to its storage meanwhile.
+    private func armHeadlessWake(_ uuid: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard centralManager?.state == .poweredOn, !canConnect(uuid), !headlessRetiringLinks.contains(uuid),
+              savedReconnect.contains(uuid), shouldAutoReconnect(uuid: uuid, pairingLost: false),
+              let remaining = adoptionHold.wakeRemaining(uuid, now: now) else { return }
+        let known = peripherals[uuid] ?? UUID(uuidString: uuid).flatMap {
+            centralManager?.retrievePeripherals(withIdentifiers: [$0]).first
         }
+        guard let peripheral = known, peripheral.state != .connected else { return }
+        peripheral.delegate = self
+        peripherals[uuid] = peripheral
+        let startDelay = max(remaining, (savedConnectRetryAfter[uuid] ?? 0) - now)
+        logBle(uuid: uuid, event: "headless_wake", detail: "armed:start_delay_s=\(Int(startDelay))")
+        centralManager?.connect(peripheral, options: startDelay > 0
+            ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: startDelay)] : nil)
     }
 
     private func endAdoptionHold(adopted uuid: String?) {
-        let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] } ?? adoptionHold.expire()
+        if let uuid, adoptionHold.owesWake(uuid), !headlessRetiringLinks.contains(uuid),
+           centralManager?.state == .poweredOn, let peripheral = peripherals[uuid], peripheral.state == .connecting {
+            // Dart must not inherit the wake's start delay; its own request follows.
+            logBle(uuid: uuid, event: "headless_wake", detail: "retired")
+            centralManager?.cancelPeripheralConnection(peripheral)
+        }
+        let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] }
+            ?? adoptionHold.expire(now: ProcessInfo.processInfo.systemUptime)
         guard !ended.isEmpty else { return }
         for pendant in ended {
             logBle(uuid: pendant, event: "headless_hold", detail: uuid == nil ? "expired" : "adopted")
+            armHeadlessWake(pendant) // Before the task ends: iOS may suspend the app right after.
         }
+        adoptionHoldTimeout?.cancel()
+        adoptionHoldTimeout = nil
         let task = adoptionHoldTask
         adoptionHoldTask = .invalid
         if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
@@ -2170,6 +2206,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         // An OS-owned pending connect can complete as restoration cancels it.
         guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else {
             cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+            if adoptionHold.owesWake(uuid) { holdUntilDartAdopts(uuid) }
             return
         }
         logBle(uuid: uuid, event: "connect_completed", detail: "pending_since_ms=\(connectPendingSince.removeValue(forKey: uuid) ?? 0)")

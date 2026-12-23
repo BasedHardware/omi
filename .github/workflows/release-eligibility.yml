@@ -10,7 +10,8 @@ on:
   pull_request:
   # Merge groups run the same verdict on the exact group commit, so a group
   # that would turn main red is ejected before it lands (David 2026-12-19,
-  # ANX event:ev-c939df02e00757f5d8bd). Admission still reads only push runs.
+  # ANX event:ev-c939df02e00757f5d8bd). Backend
+  # and gateway admission accept this run for the same SHA.
   merge_group:
     types: [checks_requested]
   workflow_dispatch:

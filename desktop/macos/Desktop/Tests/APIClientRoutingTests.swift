@@ -665,12 +665,17 @@ final class APIClientRoutingTests: XCTestCase {
 
   // -- Conversations (GET, DELETE → Python) --
 
-  func testMemoryHubSourceClickMarksDetail() async {
+  func testSourceClicksMarkOnlyResolutionNotPendingSelectionOrPoll() async {
     let client = await makeTestClient()
-    _ = try? await MemoryHubPage.loadSourceConversation("test-123", client: client)
-    let request = URLCapture.capturedRequests.last
-    let mark = request?.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
-    XCTAssertEqual(mark, "1")
+    let start = URLCapture.capturedRequests.count
+    _ = try? await client.openSourceConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123", polling: true)
+    _ = try? await client.openSourceConversation(id: "test-123")
+    let markers = URLCapture.capturedRequests.dropFirst(start).map { request in
+      request.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
+    }
+    XCTAssertEqual(markers, ["1", nil, nil, "1"])
   }
 
   func testOnlyExplicitConversationOpenMarksDetail() async {
@@ -801,6 +806,19 @@ final class APIClientRoutingTests: XCTestCase {
   }
 
   // -- Goals: manual URL path (PATCH → Python) --
+
+  func testGoalContextIncludesEndedGoalsWithoutPopulatingActiveCache() async throws {
+    URLCapture.setResponse(statusCode: 200, body: Data("[]".utf8))
+    let client = await makeTestClient()
+    _ = try await client.getGoalsIncludingEnded()
+    _ = try await client.getGoals()
+
+    let requests = URLCapture.capturedRequests
+    XCTAssertEqual(requests.map(\.method), ["GET", "GET"])
+    XCTAssertEqual(requests.map(\.url.path), ["/v1/goals/all", "/v1/goals/all"])
+    XCTAssertEqual(requests.first?.url.query, "include_ended=true")
+    XCTAssertNil(requests.last?.url.query)
+  }
 
   func testUpdateGoalProgressRoutesToPython() async {
     let client = await makeTestClient()

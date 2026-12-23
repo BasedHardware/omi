@@ -20,6 +20,7 @@ The backend owns two legs:
 from __future__ import annotations
 
 import json
+import struct
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ from pydantic import ValidationError
 from models.action_item import ActionItemResponse
 from utils.conversations.deterministic_minimum import TITLE_MAX_CHARS, deterministic_minimum_title
 from utils.conversations.duration import conversation_duration_seconds
+from utils.other.raw_audio import wal_packets
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 PARITY_DIR = ROOT_DIR / 'contracts' / 'parity'
@@ -285,3 +287,56 @@ def test_backend_deterministic_title_matches_the_shared_vectors():
         # started_at=None makes the transcript-free branch return the bare label.
         expected = case['expected_title'] if case['expected_title'] is not None else 'Recording'
         assert deterministic_minimum_title(conversation) == expected, case['name']
+
+
+def _wal_encode(packets: list[bytes]) -> bytes:
+    return b''.join(struct.pack('<I', len(p)) + p for p in packets)
+
+
+def test_ble_audio_framing_fixture_is_self_consistent():
+    """``ble_audio_framing.json``: derive every case's packets from the wire bytes
+    independently, so a wrong vector cannot pass on macOS and Flutter at once."""
+    fixture = _fixture('ble_audio_framing.json')
+    assert fixture['wal_max_frame_bytes'] == 65536
+    devices = {case['device'] for case in fixture['cases']}
+    assert {'omi', 'plaud', 'fieldy'} <= devices
+    assert {case['codec_id'] for case in fixture['cases'] if case['framing'] == 'packet'} == {20, 21}
+    for case in fixture['cases']:
+        buffers = [bytes.fromhex(b) for b in case['buffers']]
+        expected = [bytes.fromhex(p) for p in case['expected_packets']]
+        assert expected and all(expected), case['name']
+        if case['framing'] == 'packet':
+            derived, last_index = [], None
+            for buffer in buffers:
+                index, fragment = buffer[0] | (buffer[1] << 8), buffer[2]
+                if last_index is not None:
+                    assert index == (last_index + 1) & 0xFFFF, case['name']
+                last_index = index
+                if fragment == 0:
+                    derived.append(buffer[3:])
+                else:
+                    derived[-1] += buffer[3:]
+            assert all(len(p) <= case['frame_length'] for p in derived), case['name']
+            # The bug this fixture guards: CV1 packets are not 40-byte Opus frames.
+            if case['codec_id'] == 21:
+                assert any(len(p) != 40 for p in derived), case['name']
+        elif case['framing'] == 'fixed':
+            size = case['frame_size']
+            derived = [b[i : i + size] for b in buffers for i in range(0, len(b) - size + 1, size)]
+        else:
+            assert case['framing'] == 'whole', case['name']
+            derived = buffers
+        assert derived == expected, case['name']
+
+
+def test_backend_wal_reader_matches_the_shared_framing_vectors():
+    """The WAL container every client writes: the backend reads back the same packets."""
+    fixture = _fixture('ble_audio_framing.json')
+    for case in fixture['cases']:
+        expected = [bytes.fromhex(p) for p in case['expected_packets']]
+        assert list(wal_packets(_wal_encode(expected))) == expected, case['name']
+    for reject in fixture['wal_rejects']:
+        raw = struct.pack('<I', reject['length_prefix']) + bytes(reject['payload_bytes'])
+        assert reject['length_prefix'] > fixture['wal_max_frame_bytes'], reject['name']
+        with pytest.raises(ValueError):
+            list(wal_packets(raw))

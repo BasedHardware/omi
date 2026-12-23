@@ -12181,6 +12181,10 @@
     "playManageSubscription": "Управљај претплатом",
     "playBilledByGoogle": "Наплаћује се преко Google Play-а",
     "playPurchasePending": "Плаћање је на чекању. Omi Pro почиње када га Google Play потврди.",
+    "playRestoreOtherSignIn": "Ваш Omi Pro је на другом налогу. Пријавите се налогом који сте користили за куповину или се обратите подршци.",
+    "playRestoreUnavailable": "Нисмо могли да потврдимо куповину. Покушајте поново или се обратите подршци.",
+    "playRestoreSwitch": "Промени налог",
+    "playRestoreSupport": "Контактирај подршку",
     "playPurchaseOtherAccount": "Ова куповина на Google Play-у припада другом Omi налогу.",
     "playPurchaseNotConfirmed": "Куповину још нисмо могли да потврдимо. Покушаћемо поново аутоматски.",
     "playRenewalTerms": "Аутоматски се обнавља по приказаној цени док не откажете. Управљајте или откажите било када на Google Play-у.",
@@ -12713,5 +12717,7 @@
     "shopifyClaimRevoked": "Ова понуда више није доступна.",
     "shopifyClaimInvalid": "Овај линк није важећи. Оригинални линк потражите у имејлу са поруџбином.",
     "shopifyClaimFailed": "Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.",
-    "shopifyClaimSuccess": "Omi Pro је активан до {date}."
+    "shopifyClaimSuccess": "Omi Pro је активан до {date}.",
+    "playRestoreOtherSignInTitle": "Пронашли смо ваш Omi Pro",
+    "playRestoreUnavailableTitle": "Обнављање није завршено"
 }

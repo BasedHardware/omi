@@ -207,6 +207,11 @@ func (s *Service) prepareNotes(ctx context.Context, run *queue.Run, claim Claim,
 	if plan.RichSections {
 		snapshot.sectionMode = sectionKindRich
 	}
+	return servingNotesRequest(plan, snapshot.AppPlatform)
+}
+
+// servingNotesRequest pins the same wire identity for ordinary and batch sync.
+func servingNotesRequest(plan NotesPlan, platform string) (CompletionRequest, string, *NotesMinimum, error) {
 	messages := plan.Messages
 	if len(messages) != 2 || messages[0].Role != "system" || messages[1].Role != "user" ||
 		strings.TrimSpace(messages[0].Text) == "" || strings.TrimSpace(messages[1].Text) == "" {
@@ -221,10 +226,13 @@ func (s *Service) prepareNotes(ctx context.Context, run *queue.Run, claim Claim,
 	if err != nil {
 		return CompletionRequest{}, "", nil, err
 	}
+	if plan.ReminderEvidence != "" {
+		body = append(append(body, 0), plan.ReminderEvidence...)
+	}
 	hash := digest(body)
 	return CompletionRequest{
 		Step: StepNotes + ":serving-text-v1:" + hash, Feature: notesFeature,
-		AppPlatform: snapshot.AppPlatform, Messages: messages,
+		AppPlatform: platform, Messages: messages,
 	}, hash, nil, nil
 }
 

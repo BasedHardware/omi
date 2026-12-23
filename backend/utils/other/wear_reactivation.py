@@ -6,8 +6,16 @@ Pre-registration: product/experiments/wear-reactivation-v1.md.
 Runs inside the notifications job (every 15 minutes), after the skip-day pass. The Omi rule
 ``REACTIVATION_FLAG_KEY`` is its switch: absent or inactive reads nothing; active with variant ``on`` runs the
 sequence; active with any other variant is a dry run, which keeps the owner index and counts who
-would get which step, and takes no claim, records no exposure and sends nothing. The rule's
-payload may carry ``{"daily_cap": N}`` (steps per UTC day, both arms, at most ``MAX_DAILY_CAP``).
+would get which step, and takes no claim, records no exposure and sends nothing.
+
+What it sends and when is read from the rule's payload every pass (utils/other/wear_sequence_config.py):
+the steps and the rotation after them (id, title, body, tap target, per-language text), the
+silence that starts the sequence, the wait before each step, the send hours and the day's cap. A
+field the payload leaves out keeps its built-in value, which is what the paragraphs below
+describe; a payload that does not read is refused whole, the pass runs on the built-in values and
+counts a ``feature_flags`` fallback. Each owner's state keeps the ids of the steps they had, so an
+edited list never sends one of them again; a longer wait holds everyone still waiting, a shorter
+one applies to steps taken from then on.
 
 Who is an owner. The server keeps no pairing record, so an owner is an account with a
 conversation of a pendant source that the phone app relayed (it names its platform on those), on
@@ -44,13 +52,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import uuid
 from collections import Counter
 from datetime import datetime, time, timedelta, timezone
 from time import monotonic
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import pytz
 from prometheus_client import REGISTRY, Counter as PrometheusCounter
@@ -63,6 +70,7 @@ import database.wear_reactivation as reactivation_db
 import database.wear_reactivation_state as state
 import utils.other.first_week_silence_push as first_week
 import utils.other.skip_day_silence_push as skip_day
+import utils.other.wear_sequence_config as config
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils import omi_flags
 from utils.executors import db_executor, run_blocking
@@ -85,21 +93,9 @@ RECORDED_EVENT = 'Wear Reactivation Recorded'
 CHANNEL = 'push'
 FEATURE_PROPERTY = f'$feature/{REACTIVATION_FLAG_KEY}'
 
-# Steps per UTC day, both arms together: the launch's first day, and the most the rule's payload
-# may ask for. Raise the day's cap with the rule (``--payload '{"daily_cap": 10000}'``), not here.
-DEFAULT_DAILY_CAP = 3000
-MAX_DAILY_CAP = 30000
-
-SILENT_AFTER = timedelta(hours=72)
-STEP_GAPS = (timedelta(days=4), timedelta(days=7))
-LATER_GAP = timedelta(days=14)
-# A step goes out some minutes into its 10:00 hour, so the next is looked at from a little before
-# the full gap: the 10:00 hour that many days later.
+# A step goes out some minutes into its first send hour, so the next is looked at from a little
+# before the full wait: the same hour that many days later.
 GAP_SLACK = timedelta(hours=2)
-# A step goes out from 10:00 to 13:59 where the owner is. Owners who took a step the same morning
-# fall due together (thousands in one time zone), and one hour is four passes.
-SEND_LOCAL_HOUR = 10
-SEND_LOCAL_HOURS = 4
 
 # The 24 to 72 h silent-device push's gap (silent_device_push.MIN_GAP; a test pins the two).
 OLD_PUSH_GAP = timedelta(days=7)
@@ -166,122 +162,37 @@ EXPOSURE_NOT_ACCEPTED_TOTAL = _counter(
 )
 
 
-class Step(NamedTuple):
-    slug: str
-    title: str
-    body: str
-    navigate_to: str
+def step_label(plan: config.ReactivationPlan, pick: config.Pick) -> str:
+    """``r1``, ``r2``, ... for a numbered step by its place in the list, ``later`` for the rotation."""
+    return f'r{plan.steps.index(pick.message) + 1}' if pick.numbered else 'later'
 
 
-# No account content, no price, plan or billing word: these show on a lock screen. Every claim
-# is one the shipped product keeps (the release notes of 1.0.568 and 1.0.603, Omi for Mac at
-# macos.omi.me, Settings > Connect AI, the evening recap); the tap targets are routes the app
-# opens (app/lib/pages/home/home_deep_links.dart; a test pins them).
-_WHATS_NEW = Step(
-    'whats_new',
-    "What's new in Omi",
-    'Omi now keeps recording through reconnects, and recordings upload on their own. Put it on today.',
-    '/conversations',
-)
-_OMI_FOR_MAC = Step(
-    'omi_for_mac',
-    'Omi for Mac',
-    'Omi also runs on your Mac and records your calls there. Get it at macos.omi.me with the same account.',
-    '/settings',
-)
-_CONNECT_AI = Step(
-    'connect_ai',
-    'Use Omi in ChatGPT and Claude',
-    'Connect them in Settings. They can then answer from your Omi conversations and memories.',
-    '/settings',
-)
-# Steps 1 to 3, in order.
-SEQUENCE = (_WHATS_NEW, _OMI_FOR_MAC, _CONNECT_AI)
-# Step 4 on, one every 14 days, round and round: use cases, with the three updates in between.
-ROTATION = (
-    Step(
-        'meeting',
-        'Wear Omi to your next meeting',
-        'Omi writes the summary and picks out the tasks. You can read them right after.',
-        '/conversations',
-    ),
-    Step(
-        'daily_recap',
-        'A recap of your day',
-        'Wear Omi today. In the evening it sends you a recap of what you talked about.',
-        '/conversations',
-    ),
-    _WHATS_NEW,
-    Step(
-        'ask_about_today',
-        'Ask Omi about your day',
-        'Wear Omi today, then open chat tonight and ask what you talked about.',
-        '/chat',
-    ),
-    Step(
-        'tasks',
-        'Let Omi keep your tasks',
-        'Wear Omi today. It picks out the tasks you mention and lists them in Tasks.',
-        '/action-items',
-    ),
-    _OMI_FOR_MAC,
-    Step(
-        'memories',
-        'Omi remembers for you',
-        'Wear Omi today. It saves the facts you mention, and you can read them in Memories.',
-        '/memories',
-    ),
-    Step(
-        'search',
-        'Find anything you said',
-        'Wear Omi today. Later, search a name or a topic and Omi shows the conversation.',
-        '/search',
-    ),
-    _CONNECT_AI,
-)
-
-
-def step_for(number: int) -> Step:
-    """The step an owner's silence takes as its ``number``-th (1 for the first)."""
-    if number <= len(SEQUENCE):
-        return SEQUENCE[max(number, 1) - 1]
-    return ROTATION[(number - len(SEQUENCE) - 1) % len(ROTATION)]
-
-
-def gap_after(number: int) -> timedelta:
-    """How long after its ``number``-th step a silence takes the next."""
-    return STEP_GAPS[number - 1] if number <= len(STEP_GAPS) else LATER_GAP
-
-
-def step_label(number: int) -> str:
-    return f'r{number}' if number <= len(SEQUENCE) else 'later'
-
-
-def settings() -> Tuple[str, int]:
-    """(mode, the day's cap) from the Omi rule; off when it is absent or inactive."""
+def settings() -> Tuple[str, config.ReactivationPlan]:
+    """(mode, what the sequence sends and when) from the Omi rule; off when it is absent or inactive."""
     rule = omi_flags.snapshot().rules.get(REACTIVATION_FLAG_KEY)
     if rule is None or not rule.active:
-        return MODE_OFF, 0
-    cap = DEFAULT_DAILY_CAP
-    if rule.payload:
-        try:
-            raw: object = json.loads(rule.payload)
-            asked = raw.get('daily_cap') if isinstance(raw, dict) else None
-            if isinstance(asked, bool) or not isinstance(asked, int) or asked < 0:
-                raise ValueError('daily_cap')
-            cap = min(asked, MAX_DAILY_CAP)
-        except ValueError:
-            # An unreadable payload keeps the launch cap, never a higher one.
-            logger.error('wear_reactivation payload_unreadable daily_cap=%d', DEFAULT_DAILY_CAP)
-            record_fallback(
-                component='feature_flags',
-                from_mode='wear_reactivation_payload_cap',
-                to_mode='wear_reactivation_default_cap',
-                reason='other',
-                outcome='degraded',
-                log=logger,
-            )
-    return (MODE_ON if rule.variant == ON_VARIANT else MODE_DRY_RUN), cap
+        return MODE_OFF, config.BUILT_IN_REACTIVATION
+    try:
+        plan = config.read_reactivation(rule.payload)
+    except config.PayloadError as problem:
+        # Refused whole: the built-in steps and timing, and the launch cap, never a higher one.
+        plan = config.BUILT_IN_REACTIVATION
+        logger.error(
+            'wear_reactivation payload_refused field=%s daily_cap=%d', str(problem).split(':')[0], plan.daily_cap
+        )
+        record_fallback(
+            component='feature_flags',
+            from_mode='wear_reactivation_payload',
+            to_mode='wear_reactivation_built_in',
+            reason='other',
+            outcome='degraded',
+            log=logger,
+        )
+    return (MODE_ON if rule.variant == ON_VARIANT else MODE_DRY_RUN), plan
+
+
+def _place(stored: state.Owner) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    return config.place(stored.had, stored.round, stored.step)
 
 
 def arm_for(uid: str) -> str:
@@ -307,19 +218,19 @@ def _epoch_time(epoch: int) -> datetime:
     return datetime.fromtimestamp(epoch, tz=timezone.utc)
 
 
-def in_send_hour(at: datetime, zone: pytz.BaseTzInfo) -> bool:
-    return SEND_LOCAL_HOUR <= at.astimezone(zone).hour < SEND_LOCAL_HOUR + SEND_LOCAL_HOURS
+def in_send_hour(at: datetime, zone: pytz.BaseTzInfo, plan: config.ReactivationPlan) -> bool:
+    return plan.send_from_hour <= at.astimezone(zone).hour < plan.send_until_hour
 
 
-def next_send_hour(after: datetime, zone: pytz.BaseTzInfo) -> datetime:
-    """The start of the zone's first 10:00 hour that begins after ``after``."""
+def next_send_hour(after: datetime, zone: pytz.BaseTzInfo, plan: config.ReactivationPlan) -> datetime:
+    """The start of the zone's first send hour that begins after ``after``."""
     local = after.astimezone(zone)
-    day = local.date() if local.hour < SEND_LOCAL_HOUR else local.date() + DAY
-    return zone.localize(datetime.combine(day, time(SEND_LOCAL_HOUR))).astimezone(timezone.utc)
+    day = local.date() if local.hour < plan.send_from_hour else local.date() + DAY
+    return zone.localize(datetime.combine(day, time(plan.send_from_hour))).astimezone(timezone.utc)
 
 
 def _draw(uid: str, local_date: str) -> float:
-    """The owner's draw for one local day, in [0, 1): the same on every tick of its 10:00 hour."""
+    """The owner's draw for one local day, in [0, 1): the same on every tick of its send hours."""
     return (
         int(hashlib.sha256(f'{REACTIVATION_FLAG_KEY}:admit:{uid}:{local_date}'.encode()).hexdigest()[:13], 16) / 16**13
     )
@@ -363,7 +274,7 @@ def _report_recorded(uid: str, arm_name: str, stored: state.Owner, last_end: int
         'channel': CHANNEL,
         'arm': arm_name,
         'steps': stored.step,
-        'last_step_id': step_for(stored.step).slug,
+        'last_step_id': stored.last_step_id or next(iter(reversed(sum(_place(stored), ()))), None),
         'silent_days': (last_end - (stored.lapse or last_end)) // 86400,
     }
     if stored.last_step_at is not None:
@@ -371,13 +282,16 @@ def _report_recorded(uid: str, arm_name: str, stored: state.Owner, last_end: int
     return emit_product_event(uid=uid, event=RECORDED_EVENT, properties=properties, timestamp=_epoch_time(last_end))
 
 
-def _observe(uid: str, time_zone: Optional[str], stored: state.Owner, last_end: int) -> str:
+def _observe(
+    uid: str, time_zone: Optional[str], stored: state.Owner, last_end: int, plan: config.ReactivationPlan
+) -> str:
     """Bring what is stored about an owner in line with the end of their newest pendant row."""
+    entry_seconds = plan.entry_silent_hours * 3600
     if stored.lapse is not None and last_end <= stored.lapse:
         if time_zone != stored.time_zone:
             state.set_time_zone(uid, time_zone)
         if stored.next_at is None:
-            state.look_again({uid: stored.lapse + int(SILENT_AFTER.total_seconds())})
+            state.look_again({uid: stored.lapse + entry_seconds})
         return 'unchanged'
     # Recorded again after a step: the outcome, counted by arm in the pass line as well (PostHog
     # keeps the event for a sample of owners only until it is on the keep list).
@@ -385,13 +299,13 @@ def _observe(uid: str, time_zone: Optional[str], stored: state.Owner, last_end: 
     if arm_name is not None and not _report_recorded(uid, arm_name, stored, last_end):
         # Kept as it was, so a later read reports it.
         return 'recorded_not_reported'
-    state.start_lapse(uid, last_end, last_end + int(SILENT_AFTER.total_seconds()), time_zone)
+    state.start_lapse(uid, last_end, last_end + entry_seconds, time_zone)
     if arm_name is not None:
         return f'{RECORDED_AGAIN}:{arm_name}'
     return 'new_owner' if stored.lapse is None else 'wearing'
 
 
-def _sweep_account(account: reactivation_db.Account) -> str:
+def _sweep_account(account: reactivation_db.Account, plan: config.ReactivationPlan) -> str:
     history = reactivation_db.get_pendant_history(account.uid, PENDANT_ROWS)
     if history is None:
         return 'no_pendant_row'
@@ -399,10 +313,10 @@ def _sweep_account(account: reactivation_db.Account) -> str:
     # An indexed owner stays one: their proof was read before.
     if stored.lapse is None and not _proven(account.uid, history):
         return 'unproven'
-    return _observe(account.uid, account.time_zone, stored, int(history.last_end.timestamp()))
+    return _observe(account.uid, account.time_zone, stored, int(history.last_end.timestamp()), plan)
 
 
-async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
+async def _sweep(deadline: float, outcomes: Counter[str], plan: config.ReactivationPlan) -> None:
     """Read the next slice of accounts into the owner index."""
     cursor, loops = await run_blocking(db_executor, state.sweep_position)
     room = SWEEP_ACCOUNTS_FIRST_LOOP if loops == 0 else SWEEP_ACCOUNTS_PER_PASS
@@ -420,7 +334,7 @@ async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
                 return
             batch = page[start : start + _SWEEP_BATCH]
             results = await asyncio.gather(
-                *[run_blocking(db_executor, _sweep_account, account) for account in batch],
+                *[run_blocking(db_executor, _sweep_account, account, plan) for account in batch],
                 return_exceptions=True,
             )
             failed = [result for result in results if isinstance(result, BaseException)]
@@ -439,7 +353,7 @@ async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
 # ------------------------------------------------------------------ a step
 
 
-def _result(uid: str, arm_name: str, number: int, step: Step, outcome: str, silent_days: int) -> bool:
+def _result(uid: str, arm_name: str, number: int, step: config.Message, outcome: str, silent_days: int) -> bool:
     return emit_product_event(
         uid=uid,
         event=RESULT_EVENT,
@@ -449,7 +363,7 @@ def _result(uid: str, arm_name: str, number: int, step: Step, outcome: str, sile
             'channel': CHANNEL,
             'arm': arm_name,
             'step': number,
-            'step_id': step.slug,
+            'step_id': step.id,
             'outcome': outcome,
             'accepted': outcome == SENT,
             'silent_days': silent_days,
@@ -457,9 +371,9 @@ def _result(uid: str, arm_name: str, number: int, step: Step, outcome: str, sile
     )
 
 
-def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassClock) -> str:
+def _consider(uid: str, now: datetime, dry_run: bool, plan: config.ReactivationPlan, clock: _PassClock) -> str:
     """Decide and act for one owner whose next step may be looked at and whose stored time zone is
-    in its 10:00 hour. Returns the outcome, ``outcome:step`` for one a step was (or would be) taken for."""
+    in its send hours. Returns the outcome, ``outcome:step`` for one a step was (or would be) taken for."""
 
     def later(at: datetime) -> None:
         state.look_again({uid: int(at.timestamp())})
@@ -474,8 +388,8 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
         state.set_time_zone(uid, None)
         later(now + DAY)
         return 'time_zone_unknown'
-    tomorrow = next_send_hour(now, zone)
-    if not in_send_hour(now, zone):
+    tomorrow = next_send_hour(now, zone, plan)
+    if not in_send_hour(now, zone, plan):
         state.set_time_zone(uid, str(time_zone))
         later(tomorrow)
         return 'not_send_hour'
@@ -492,11 +406,23 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
     last_end = int(history.last_end.timestamp()) if history is not None else int(stored.lapse or 0)
     if stored.lapse is None or last_end > stored.lapse:
         # Wearing again: the sequence ends here and starts over from this recording.
-        return _observe(uid, str(time_zone), stored, last_end)
+        return _observe(uid, str(time_zone), stored, last_end, plan)
     silent_since = _epoch_time(stored.lapse)
-    if now - silent_since < SILENT_AFTER:
-        later(silent_since + SILENT_AFTER)
+    entry = timedelta(hours=plan.entry_silent_hours)
+    if now - silent_since < entry:
+        later(silent_since + entry)
         return 'recorded_recently'
+    pick = plan.pick(*_place(stored))
+    if pick is None:
+        # Every step the rule lists was sent and it has no rotation. Read again later: the list may grow.
+        later(now + SETTING_RETRY)
+        return 'sequence_finished'
+    if stored.step > 0 and stored.last_step_at is not None:
+        # The wait is judged by the rule as it reads now, so one made longer holds an owner already waiting.
+        due = _epoch_time(stored.last_step_at) + timedelta(hours=plan.wait_hours(pick)) - GAP_SLACK
+        if now < due:
+            later(due)
+            return 'not_due_yet'
     if user.get('notifications_enabled') is False:
         later(now + SETTING_RETRY)
         return 'notifications_off'
@@ -527,19 +453,19 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
         later(now + SETTING_RETRY)
         return 'no_push_token'
     at = clock.admission_time()
-    if at is None or not in_send_hour(at, zone):
+    if at is None or not in_send_hour(at, zone, plan):
         return PAST_CUTOFF
     number = stored.step + 1
-    step, label, arm_name = step_for(number), step_label(number), arm_for(uid)
+    step, label, arm_name = pick.message, step_label(plan, pick), arm_for(uid)
     silent_days = int((at - silent_since).total_seconds()) // 86400
     if dry_run:
-        # Counted once a day: looked at again in tomorrow's 10:00 hour.
+        # Counted once a day: looked at again in tomorrow's first send hour.
         later(tomorrow)
         return f'{WOULD_SEND if arm_name == TEST else WOULD_HOLD}:{label}'
     # Both arms take the same claims in the same order. The day's slot comes first: an owner the
     # cap leaves out keeps their own claim free.
     utc_day = _utc_day(at)
-    if not state.reserve_daily_slot(utc_day, cap):
+    if not state.reserve_daily_slot(utc_day, plan.daily_cap):
         return DAILY_CAP
     if not state.claim_today(uid):
         later(tomorrow)
@@ -547,7 +473,7 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
 
     def still_admitted() -> bool:
         last = clock.admission_time()
-        return last is not None and _utc_day(last) == utc_day and in_send_hour(last, zone)
+        return last is not None and _utc_day(last) == utc_day and in_send_hour(last, zone, plan)
 
     if not still_admitted():
         return PAST_CUTOFF
@@ -569,7 +495,9 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
             return EXPOSURE_NOT_ACCEPTED
         state.mark_assigned(uid, arm_name)
     at_epoch = int(at.timestamp())
-    state.take_step(uid, number, at_epoch, at_epoch + int((gap_after(number) - GAP_SLACK).total_seconds()))
+    following = plan.pick(pick.had, pick.round)
+    wait = timedelta(hours=plan.wait_hours(following)) - GAP_SLACK if following is not None else SETTING_RETRY
+    state.take_step(uid, number, at_epoch, at_epoch + int(wait.total_seconds()), pick.had, pick.round, step.id)
     STEP_TOTAL.labels(arm=arm_name).inc()
     if arm_name != TEST:
         _result(uid, arm_name, number, step, CONTROL_HELD, silent_days)
@@ -585,16 +513,17 @@ def _consider(uid: str, now: datetime, dry_run: bool, cap: int, clock: _PassCloc
             declined.append(True)
         return admitted
 
+    title, body = step.text(user.get('language'))
     delivery = dispatch_notification(
         NotificationIntent(
             user_id=uid,
-            title=step.title,
-            body=step.body,
+            title=title,
+            body=body,
             source='wear_reactivation',
             kind=NotificationKind.SILENT_DEVICE,
             # ``_wear_morning``: one notification slot for wear pushes and an hour to live, so an
             # offline phone does not get the morning's push in the evening (utils/notifications.py).
-            data={'type': 'wear_reactivation', 'navigate_to': step.navigate_to, '_wear_morning': '1'},
+            data={'type': 'wear_reactivation', 'navigate_to': step.route, '_wear_morning': '1'},
             before_send=before_send,
         )
     )
@@ -611,8 +540,10 @@ def _tick_order(uid: str, now: datetime) -> str:
     return hashlib.sha256(f'{uid}:{tick.isoformat()}'.encode()).hexdigest()
 
 
-async def _owners_in_hour(now: datetime, room: Optional[int], outcomes: Counter[str]) -> List[str]:
-    """The waiting owners to look at now. Those outside their 10:00 hour move to their next one, and
+async def _owners_in_hour(
+    now: datetime, room: Optional[int], outcomes: Counter[str], plan: config.ReactivationPlan
+) -> List[str]:
+    """The waiting owners to look at now. Those outside their send hours move to their next one, and
     while more wait for step 1 than the day has ``room`` for (None: no cap, a dry run), so do
     those of them the day's draw leaves out."""
     now_epoch = int(now.timestamp())
@@ -627,8 +558,8 @@ async def _owners_in_hour(now: datetime, room: Optional[int], outcomes: Counter[
             # The sweep keeps the stored time zone fresh; one that appears is found within a day.
             moved[uid] = now_epoch + int(DAY.total_seconds())
             outcomes['time_zone_unknown'] += 1
-        elif not in_send_hour(now, zone):
-            moved[uid] = int(next_send_hour(now, zone).timestamp())
+        elif not in_send_hour(now, zone, plan):
+            moved[uid] = int(next_send_hour(now, zone, plan).timestamp())
             outcomes['moved_to_send_hour'] += 1
         else:
             in_hour.append((uid, zone, steps))
@@ -645,10 +576,10 @@ async def _owners_in_hour(now: datetime, room: Optional[int], outcomes: Counter[
         local = now.astimezone(zone)
         # Only the first step waits its turn: an owner already in the sequence keeps their days.
         if steps == 0 and _draw(uid, local.date().isoformat()) >= share:
-            left_out[uid] = int(next_send_hour(now, zone).timestamp())
+            left_out[uid] = int(next_send_hour(now, zone, plan).timestamp())
         else:
             admitted.append(uid)
-            hours_left[uid] = SEND_LOCAL_HOUR + SEND_LOCAL_HOURS - local.hour
+            hours_left[uid] = plan.send_until_hour - local.hour
     if left_out:
         outcomes['not_drawn_today'] += len(left_out)
         await run_blocking(db_executor, state.look_again, left_out)
@@ -659,11 +590,25 @@ async def _owners_in_hour(now: datetime, room: Optional[int], outcomes: Counter[
 
 
 async def run_wear_reactivation(now: Optional[datetime] = None) -> Optional[Counter[str]]:
-    """One pass: a slice of the account sweep, then the owners whose step is due in their 10:00
-    hour. None when the rule is off."""
-    current_mode, cap = settings()
+    """One pass: a slice of the account sweep, then the owners whose step is due in their send
+    hours. None when the rule is off."""
+    current_mode, plan = settings()
     if current_mode == MODE_OFF:
         return None
+    cap = plan.daily_cap
+    # What this pass sends and when, and whether the rule's payload or the built-in values said so.
+    logger.info(
+        'wear_reactivation config source=%s fingerprint=%s steps=%d rotation=%d entry_silent_hours=%d '
+        'send_hours_local=%d-%d repeat_every_days=%d',
+        plan.source,
+        config.fingerprint(config.reactivation_payload(plan)),
+        len(plan.steps),
+        len(plan.rotation),
+        plan.entry_silent_hours,
+        plan.send_from_hour,
+        plan.send_until_hour,
+        plan.repeat_every_days,
+    )
     dry_run = current_mode != MODE_ON
     now = now if now is not None else datetime.now(timezone.utc)
     started = monotonic()
@@ -675,15 +620,15 @@ async def run_wear_reactivation(now: Optional[datetime] = None) -> Optional[Coun
         outcomes['posthog_unconfigured'] = 1
         return outcomes
     due = await run_blocking(db_executor, state.waiting_count, int(now.timestamp()))
-    await _sweep(started + (BUSY_SWEEP_SECONDS if due > BUSY_WAITING else SWEEP_BUDGET_SECONDS), outcomes)
+    await _sweep(started + (BUSY_SWEEP_SECONDS if due > BUSY_WAITING else SWEEP_BUDGET_SECONDS), outcomes, plan)
     day = _utc_day(now)
     room = cap - await run_blocking(db_executor, state.daily_count, day)
     if not dry_run and room <= 0:
-        # Nobody is looked at or moved: owners in their 10:00 hour keep waiting for tomorrow's.
+        # Nobody is looked at or moved: owners in their send hours keep waiting for tomorrow's.
         outcomes['daily_cap_reached'] = 1
         in_hour: List[str] = []
     else:
-        in_hour = await _owners_in_hour(now, None if dry_run else room, outcomes)
+        in_hour = await _owners_in_hour(now, None if dry_run else room, outcomes, plan)
     start = 0
     while start < len(in_hour):
         at = monotonic()
@@ -700,7 +645,7 @@ async def run_wear_reactivation(now: Optional[datetime] = None) -> Optional[Coun
         batch = in_hour[start : start + (_BATCH_SIZE if dry_run else min(_BATCH_SIZE, room))]
         start += len(batch)
         results = await asyncio.gather(
-            *[run_blocking(db_executor, _consider, uid, now, dry_run, cap, clock) for uid in batch],
+            *[run_blocking(db_executor, _consider, uid, now, dry_run, plan, clock) for uid in batch],
             return_exceptions=True,
         )
         for result in results:

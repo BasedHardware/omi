@@ -1,0 +1,3 @@
+{
+  "change": "On-device transcription retries missed speech and alerts you if part of the recording could not be transcribed"
+}

@@ -170,9 +170,8 @@ async def kick(uid, cid):
         pending = tx.get('jobs', segment)
         if pending.get('owner_id') != uid or pending.get('conversation_id') != cid:
             return None
-        if live.claim_record(tx, segment, record_drain_lease_seconds()):
-            return pending
-        return None
+        claimed = live.claim_record(tx, segment, record_drain_lease_seconds())
+        return claimed[1] if claimed else None
 
     try:
         service = await run_blocking(sync_executor, serving_for_stage, current_stage())

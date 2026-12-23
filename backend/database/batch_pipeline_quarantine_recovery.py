@@ -24,6 +24,7 @@ from database.batch_pipeline_policy import (
 )
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
 from config.batch_language_recovery import MAX_AUDIO_SECONDS, SPEECH_FLOOR_SECONDS, below_speech_floor, language_guarded
+from config.batch_pipeline_empty_asr import parked_empty_asr_max_per_hour
 from config.batch_paid_attempt import attempted, renewed, retryable
 from utils.batch_pipeline.correctness_metrics import record as record_correctness, record_recovery_settlement
 from utils.batch_pipeline.contracts import (
@@ -172,41 +173,28 @@ def checkpoint_recovery_walk(store, previous, after, key=RECOVERY_WALK_CURSOR):
     store.run(commit)
 
 
-def checkpoint_empty_asr_parked_walk(store, previous, *, after, scope, hour_bucket, unparked_delta):
-    """Persist the parked empty_asr walk cursor and hourly unpark counter atomically."""
+def empty_asr_hour_count(cursor, hour_bucket: int) -> int | None:
+    """Never reset a newer bucket on clock skew or grant fresh capacity on a corrupt counter."""
+    if 'hour_bucket' not in cursor and 'hour_count' not in cursor:
+        return 0
+    bucket = cursor.get('hour_bucket')
+    if type(bucket) is not int or bucket > hour_bucket:
+        return None
+    if bucket < hour_bucket:
+        return 0
+    count = cursor.get('hour_count')
+    return count if type(count) is int and count >= 0 else None
+
+
+def checkpoint_empty_asr_parked_walk(store, previous, *, after, scope):
+    """Only the walk advances revision. Preserve charges committed since this page was read."""
 
     def commit(tx):
         current = tx.get('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)
-        if current != previous:
-            base_count = current.get('hour_count', 0) if current.get('hour_bucket') == hour_bucket else 0
-            if not isinstance(base_count, int) or isinstance(base_count, bool) or base_count < 0:
-                base_count = 0
-            tx.put(
-                'control',
-                RECOVERY_PARKED_EMPTY_ASR_CURSOR,
-                {
-                    'after': current.get('after') if current.get('scope') == scope else after,
-                    'scope': scope,
-                    'hour_bucket': hour_bucket,
-                    'hour_count': base_count + unparked_delta,
-                    'revision': current.get('revision', 0) + 1,
-                },
-            )
-            return
-        base_count = previous.get('hour_count', 0) if previous.get('hour_bucket') == hour_bucket else 0
-        if not isinstance(base_count, int) or isinstance(base_count, bool) or base_count < 0:
-            base_count = 0
-        tx.put(
-            'control',
-            RECOVERY_PARKED_EMPTY_ASR_CURSOR,
-            {
-                'after': after,
-                'scope': scope,
-                'hour_bucket': hour_bucket,
-                'hour_count': base_count + unparked_delta,
-                'revision': previous.get('revision', 0) + 1,
-            },
-        )
+        revision = current.get('revision', 0)
+        if revision == previous.get('revision', 0):
+            current.update(after=after, scope=scope, revision=revision + 1)
+            tx.put('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR, current)
 
     store.run(commit)
 
@@ -333,11 +321,14 @@ class RecoveryStore(RecoveryFence):
 
         return self._run(commit)
 
-    def unpark_empty_asr(self, segment_id, owner_id, now):
+    def unpark_empty_asr(self, segment_id, owner_id, *, clock):
         """Return a parked, never-attempted non-language empty_asr hold to quarantined/held (#28410)."""
 
         def commit(tx):
             job, binding = self.checked(tx, segment_id)
+            cursor = tx.get('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)
+            # Sample on each transaction attempt, including a retry across a UTC hour boundary.
+            now = clock()
             if (
                 binding.owner_id != owner_id
                 or job.get('state') != 'quarantine_parked'
@@ -345,7 +336,13 @@ class RecoveryStore(RecoveryFence):
                 or not empty_asr_recovery_unattempted(job, now)
                 or not Scheduler.held_requeue_eligible(tx, job, now)
             ):
-                return False
+                return 'refused'
+            hour_bucket = int(now // 3600)
+            count = empty_asr_hour_count(cursor, hour_bucket)
+            if count is None or count >= parked_empty_asr_max_per_hour():
+                return 'rate_limited'
+            cursor.update(hour_bucket=hour_bucket, hour_count=count + 1)
+            tx.put('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR, cursor)
             job.pop('quarantine_parked_at', None)
             job.update(
                 state='quarantined',
@@ -354,7 +351,7 @@ class RecoveryStore(RecoveryFence):
                 held_deadline_at=now + HELD_DEAD_LETTER_SECONDS,
             )
             tx.put('jobs', segment_id, job)
-            return True
+            return 'unparked'
 
         return self._run(commit)
 

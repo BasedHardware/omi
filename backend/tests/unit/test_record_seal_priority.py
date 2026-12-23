@@ -335,7 +335,10 @@ def test_conversation_newest_first_encrypted_resume_frozen_horizon_and_wrap(monk
     def conversation(name, finished):
         return SimpleNamespace(
             reference=SimpleNamespace(path=f'users/synthetic/conversations/{name}'),
-            to_dict=lambda: {'finished_at': datetime.fromtimestamp(finished, timezone.utc)},
+            to_dict=lambda: {
+                'finished_at': datetime.fromtimestamp(finished, timezone.utc),
+                'private_cloud_sync_enabled': True,
+            },
         )
 
     docs = [conversation('old', now - 7000), conversation('a', now - 5000), conversation('z', now - 5000)]

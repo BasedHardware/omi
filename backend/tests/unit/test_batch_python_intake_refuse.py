@@ -42,12 +42,12 @@ def test_reason_is_the_first_enroll_exclusion_in_order():
 def test_reason_without_an_exclusion_names_the_owner_gate(monkeypatch):
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid, **_: False)
     assert reason(pin=SimpleNamespace(engine='to_python')) == 'handback'
     assert reason(mode=LegacySyncMode.ON) == 'legacy_mode'
     assert reason(batch_enabled=False) == 'batch_disabled'
     assert reason() == 'cohort'
-    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid, **_: True)
     assert reason() == 'other'
 
 
@@ -100,7 +100,7 @@ def test_refusal_cause_from_handoff_gate(monkeypatch, cause):
     from database import batch_engine_pin as pins
     from utils.batch_pipeline import go_session
 
-    monkeypatch.setattr(pins, 'session_cohort_contains', lambda uid: cause != 'grant_expired')
+    monkeypatch.setattr(pins, 'session_cohort_contains', lambda uid, **_: cause != 'grant_expired')
     monkeypatch.setattr(pins, 'session_log_configured', lambda: cause != 'transport')
     monkeypatch.setattr(pins, 'step0_session_cohort_contains', lambda uid: False)
     monkeypatch.setattr(go_session, '_call', lambda *a: None)

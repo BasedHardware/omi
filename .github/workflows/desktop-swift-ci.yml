@@ -286,7 +286,8 @@ jobs:
       # variable OMI_CI_PREFLIGHT_GATE=off.
       - name: Stage 1 preflight (fast tier)
         if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
-        timeout-minutes: 3
+        # 240 s fetch-retry window in ci_preflight_fast.py plus 60 s for the fast checks.
+        timeout-minutes: 5
         env:
           DIFF_BASE: ${{ steps.changed.outputs.diff_base }}
         run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"

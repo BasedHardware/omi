@@ -93,7 +93,11 @@ from database.batch_pipeline_projection_protocol import (
 )
 from utils.batch_pipeline import tail_priority_metrics
 from utils.conversations.v3.policy import native_manual_binding
-from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
+from database.batch_pipeline_projection_session import (
+    ProjectionSession as ProjectionSession,
+    SOURCE_DELETED_JOBS,
+    check_retained_target,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -398,35 +402,55 @@ class ProjectionStore:
 
         return self.run(commit)
 
-    def acknowledge(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None) -> bool:
+    def acknowledge(
+        self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None, expire=False
+    ) -> bool:
         """Mark one part's terminal projection state; True only on the applied transition."""
 
         policy = policy or self.policy(segment_id)
         first_applied = False
+        touched = []
 
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             nonlocal first_applied
+            touched.clear()
             session = self.session(segment_id, binding, now, policy=policy)
-            session.prepare(transaction, replay=False)
+            session.prepare(transaction, replay=False, lazy_owner=expire)
             if session.ledger.get('status') != 'completed':
                 raise ProjectionBlocked('client publication preceded durable completion')
             first_applied = session.entry.get('projection_state') != 'completed'
-            flow.stage_projection(transaction, session.entry, 'completed')
             delivered_at, delivered_in_target = delivery_stamp(session.job, now)
             completion = {'projection_state': 'completed', **projection_finish_state_fields('completed', now)}
             # The wake or legacy sweep can finish before the outbox reader claims this row.
             # Retire the due entry in the same write. An in-flight dispatcher settles its own token.
             if session.entry.get(outbox.TOKEN_FIELD) is None and outbox.due_obligation(segment_id, session.entry):
                 completion.update(outbox.metadata(None, None, 'completed'))
+            delivery = {'delivered_at': delivered_at, 'delivered_in_target': delivered_in_target}
+            if expire:
+                from utils.batch_pipeline.retention import stage_completion_expiry
+
+                if session.job.get('shadow') or not stage_completion_expiry(
+                    self.store,
+                    transaction,
+                    binding.owner_id,
+                    segment_id,
+                    datetime.fromtimestamp(now, timezone.utc),
+                    session.job,
+                    session.entry,
+                    delivery,
+                    completion,
+                    touched,
+                ):
+                    raise ProjectionBlocked('completion retention receipt unavailable')
+            flow.stage_projection(transaction, session.entry, 'completed')
             if not stored_matches(session.entry, completion):
                 transaction.update(session.result_ref, completion)
-            delivery = {'delivered_at': delivered_at, 'delivered_in_target': delivered_in_target}
             if not stored_matches(session.job, delivery):
                 transaction.update(session.job_ref, delivery)
 
         self.run(commit, policy=policy)
-        self._mirror(binding)
+        self._mirror(binding, touched)
         return first_applied
 
     def status(self, uid: str, content_id: str) -> dict | None:
@@ -961,14 +985,25 @@ class ProjectionStore:
             target = binding.target_conversation_id
             upload_revision = native_finish.upload_revision(session.job)
             sealed_at = session.job.get('record_sealed_at')
-            finish_units_proven = bool(
+            whole_record = bool(
                 target
                 and binding.native_record
                 and binding.record_origin
                 and not binding.partial_record
-                and upload_revision is not None
                 and sealed_at
                 and session.ledger.get('status') != BATCH_PARTIAL_STATUS
+            )
+            finish_units_proven = whole_record and upload_revision is not None
+            # Recovery has no manual-stop revision. Native intake stamps the seal
+            # on every unit, even when token leases are off.
+            input_revision = session.job.get('record_input_upload_revision')
+            recovery_units_proven = (
+                whole_record
+                and binding.client_platform in ('ios', 'android')
+                and binding.private_cloud_sync_enabled
+                and not binding.is_locked
+                and (type(sealed_at) is int or type(sealed_at) is float)
+                and 0 < sealed_at <= now
             )
             silent_count = 0
             for sibling in binding.segment_ids:
@@ -1015,6 +1050,18 @@ class ProjectionStore:
                 if finish_units_proven:
                     finish_units_proven = native_finish.unit_matches(
                         job, entry, binding, sibling, upload_revision, sealed_at
+                    )
+                if recovery_units_proven:
+                    recovery_units_proven = (
+                        job.get('record_lane_owner') == 'batch_live_v1'
+                        and job.get('engine', 'python') == 'python'
+                        and not job.get('go_native_record')
+                        and not job.get('record_go_handback')
+                        and not job.get('recovery_state')
+                        and not entry.get('projection_privacy_refusal')
+                        and job.get('record_input_upload_revision') == input_revision
+                        and entry.get('result', {}).get('outcome') == 'success'
+                        and native_finish.sealed_unit_matches(job, entry, binding, sibling, sealed_at)
                     )
                 if entry.get('result', {}).get('outcome') in EMPTY_OUTCOMES:
                     silent_count += 1
@@ -1203,6 +1250,24 @@ class ProjectionStore:
                         finish_outcome = 'whole_record_consumed'
                     elif row.get('sync_merged_into'):
                         finish_outcome = 'whole_record_redirected'
+            recovered_session = None
+            if (
+                recovery_units_proven
+                and target
+                and not erased_count
+                and seconds > 0
+                and set(new + updated) == {target}
+                and native_finish.receipts_match(target, receipts)
+            ):
+                recovered_session = native_finish.prepare_recovery(
+                    self.client,
+                    transaction,
+                    binding,
+                    conversation_rows[target],
+                    sealed_at,
+                    input_revision,
+                    datetime.fromtimestamp(now, timezone.utc),
+                )
             prepared_finish = None
             if (
                 binding.native_record
@@ -1412,6 +1477,8 @@ class ProjectionStore:
                 run_token=binding.run_token,
                 run_epoch=binding.run_epoch,
             )
+            if recovered_session is not None:
+                transaction.update(*recovered_session)
             coalescing_completion.write(transaction, members, result, now)
             for sibling in live_siblings:
                 # All assignment/enrichment receipts now exist. Wake held
@@ -1598,6 +1665,7 @@ class ProjectionStore:
                 )
             ):
                 raise ProjectionBlocked('content ledger owner lost')
+            check_retained_target(self.client, transaction, binding)
             receipts, seconds, held = [], 0.0, 0
             settled_ids = []
             finish_jobs = []

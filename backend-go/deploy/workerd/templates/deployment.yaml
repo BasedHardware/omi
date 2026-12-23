@@ -41,6 +41,15 @@ spec:
         - name: intake-tls
           secret:
             secretName: {{ .Values.intake.tlsSecret | quote }}
+        {{- if not (kindIs "bool" .Values.intake.summaryCohort) }}{{ fail "intake.summaryCohort must be boolean" }}{{ end }}
+        {{- if .Values.intake.summaryCohort }}
+        - name: summary-cohort
+          downwardAPI:
+            items:
+              - path: revision
+                fieldRef:
+                  fieldPath: metadata.labels['omi_image_revision']
+        {{- end }}
       {{- end }}
       containers:
         - name: workerd
@@ -115,6 +124,14 @@ spec:
             {{- if ne . "true" }}{{ fail "intake.routeMetrics must be true or empty" }}{{ end }}
             - {name: GO_BATCH_ROUTE_METRICS_ENABLED, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.gpuSecondTranscriber }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.gpuSecondTranscriber must be on, off or empty" }}{{ end }}
+            - {name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.keepStagedAudio }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.keepStagedAudio must be on, off or empty" }}{{ end }}
+            - {name: GO_BATCH_KEEP_STAGED_AUDIO, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:
@@ -130,6 +147,9 @@ spec:
             {{- end }}
             {{- if .Values.intake.enabled }}
             - {name: intake-tls, mountPath: /var/run/workerd-intake, readOnly: true}
+            {{- if .Values.intake.summaryCohort }}
+            - {name: summary-cohort, mountPath: /var/run/workerd-summary, readOnly: true}
+            {{- end }}
             {{- end }}
           {{- end }}
 

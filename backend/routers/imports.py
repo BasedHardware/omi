@@ -27,14 +27,7 @@ import database.conversations as conversations_db
 import database.import_jobs as import_jobs_db
 import database.import_quotas as import_quotas_db
 import database.vector_db as vector_db
-from database.legal_holds import (
-    DestructiveGateTakeover,
-    DestructiveOperationInProgress,
-    LegalHoldActive,
-    LegalHoldAuthorityUnavailable,
-    assert_account_deletion_permitted,
-    destructive_operation_gate,
-)
+from database.legal_holds import assert_account_deletion_permitted, destructive_operation_gate
 from models.import_job import ImportJobResponse, ImportJobStatus, ImportSourceType
 from utils import cloud_tasks
 from utils.observability.reasons import RetryReason
@@ -42,7 +35,6 @@ from utils.workers.retry import retry_response
 from utils.conversations.typesense_index import delete_conversation_index_doc
 from utils.other import endpoints as auth
 from utils.other import storage
-from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.imports.limitless import (
     LimitlessTransientError,
     create_import_job,
@@ -96,7 +88,7 @@ class DeleteLimitlessConversationsResponse(BaseModel):
 async def import_limitless_data(
     file: UploadFile = File(...),
     language: str = 'en',
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'import:upload', fail_closed=True)),
 ):
     """
     Start a Limitless data import from a ZIP file export.
@@ -111,7 +103,7 @@ async def import_limitless_data(
         ImportJobResponse with job_id and initial status
     """
     filename = os.path.basename((file.filename or '').replace('\\', '/'))
-    if not filename.lower().endswith('.zip'):
+    if not filename.lower().endswith('.zip') or '\x00' in filename:
         raise HTTPException(status_code=400, detail="File must be a ZIP archive")
 
     job = await run_blocking(db_executor, create_import_job, uid, ImportSourceType.limitless, language_code=language)
@@ -121,7 +113,7 @@ async def import_limitless_data(
     zip_path = os.path.join(TEMP_DIR, f"{job.id}.zip")
 
     try:
-        f = await run_blocking(storage_executor, open, zip_path, 'wb')
+        f = await run_blocking(storage_executor, open, zip_path, 'xb')
         try:
             while contents := await file.read(1024 * 1024):
                 await run_blocking(storage_executor, f.write, contents)
@@ -642,15 +634,7 @@ async def delete_limitless_conversations(
     Returns:
         Number of deleted conversations
     """
-    try:
-        result = await run_blocking(db_executor, _delete_limitless_conversations_under_gate, uid)
-    except (
-        DestructiveGateTakeover,
-        DestructiveOperationInProgress,
-        LegalHoldActive,
-        LegalHoldAuthorityUnavailable,
-    ) as exc:
-        raise account_gate_busy_http_exception() from exc
+    result = await run_blocking(db_executor, _delete_limitless_conversations_under_gate, uid)
 
     deleted_count = int(result.get('deleted_count', 0))
     deleted_ids = list(result.get('deleted_ids') or [])

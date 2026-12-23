@@ -71,7 +71,7 @@ public provenance uses `speaker_label_provenance.project_source`.
 
 A sufficiently covered AHC result containing exactly one evidenced voice skips
 pyannote and uses the same assignment/naming stage. Missing/partial evidence never
-qualifies for this shortcut. V1 comparisons remain in `transcription_shadow_results/v1`;
+qualifies for this shortcut. Old shadow V1 comparisons remain in `transcription_shadow_results/v1`;
 v2 scalar outcomes/comparisons are separate. No private text or vectors enter metrics.
 
 `TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` independently gates sync/WAL cutover.
@@ -149,6 +149,10 @@ Before external cohort checks the caller waits up to 1.25 seconds for a shared c
 With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
 The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
 Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
+Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing token transactions. Native publication and summary recheck the conversation. Finish, GPU grants and summary dispatch share the Postgres retention fence. Storage may still accept audio between checks.
+
+Late uploads keep receipts. Python rechecks retention through dispatch and projection.
+[Drain before tagging](../runbooks/retain-closed-captures.md#python-dispatch-drain).
 
 ### Batch projection summary custody
 
@@ -1082,9 +1086,6 @@ backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half
 | `max_in_flight`, Modulate | 16 | 64 |
 | `max_in_flight`, Soniox | 6 | 20 |
 
-The production values are set on backend-sync, backend-sync-backfill and backend-integration
-and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
-Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
-keeps it. See the
-[change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
-See the [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
+Production values on backend-sync, backend-sync-backfill and backend-integration are pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+Existing units keep the due time calculated at admission from the enter seconds. See the [change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
+The [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full) covers saturation.

@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from check_prod_activation_pin import deletions, errors
+from check_prod_activation_pin import deletions, errors, readers_at, retired_keys
 
 
 @pytest.mark.parametrize('key', ['SYNC_ENABLED', 'SYNC_KILL_SWITCH', 'SAMPLE_RATE'])
@@ -84,3 +84,76 @@ def test_historical_cloud_run_deletion():
         result.returncode == 1
         and 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED removed from backend-integration.' in result.stdout
     ), (result.stdout + result.stderr)
+
+
+def runtime(env_by_service):
+    services = ''.join(
+        f'      {name}:\n        env:\n' + ''.join(f"          {key}: {{value: 'false'}}\n" for key in keys)
+        for name, keys in env_by_service.items()
+    )
+    return f'overlay:\n  cloud_run:\n    services:\n{services}'
+
+
+RETIRED_REMOVAL = (runtime({'sync': ['OLD_ENABLED', 'KEEP_ENABLED']}), runtime({'sync': ['KEEP_ENABLED']}))
+
+
+def test_retired_key_without_reader_passes():
+    assert not list(deletions(*RETIRED_REMOVAL, retired={'OLD_ENABLED'}))
+    kill = (runtime({'sync': ['OLD_KILL_SWITCH']}), runtime({'sync': []}))
+    assert not list(deletions(*kill, retired={'OLD_KILL_SWITCH'}))
+    ops_kill = ("overlay:\n  cloud_run:\n    services:\n      sync:\n        env:\n          OLD_RATE: {value: '1', category: ops_kill}\n", runtime({'sync': []}))
+    assert not list(deletions(*ops_kill, retired={'OLD_RATE'}))
+
+
+def test_retired_key_still_read_fails():
+    failure = next(deletions(*RETIRED_REMOVAL, retired={'OLD_ENABLED'}, readers=lambda key: ['HEAD:backend/x.py']))
+    assert 'OLD_ENABLED removed from sync.' in failure and 'backend/x.py' in failure
+
+
+@pytest.mark.parametrize('key,extra', [('OLD_ENABLED', ''), ('OLD_KILL_SWITCH', ''), ('OLD_RATE', ", category: ops_kill")])
+def test_key_not_retired_fails(key, extra):
+    before = f"overlay:\n  cloud_run:\n    services:\n      sync:\n        env:\n          {key}: {{value: 'false'{extra}}}\n"
+    failure = next(deletions(before, runtime({'sync': []}), retired={'OTHER_ENABLED'}))
+    assert f'{key} removed from sync.' in failure and 'list it under retired:' in failure
+
+
+def test_retired_key_still_declared_elsewhere_fails():
+    before = runtime({'sync': ['OLD_ENABLED'], 'listen': ['OLD_ENABLED']})
+    after = runtime({'sync': [], 'listen': ['OLD_ENABLED']})
+    assert 'still declares it' in next(deletions(before, after, retired={'OLD_ENABLED'}))
+    # Another runtime manifest outside this diff declares it too.
+    assert next(deletions(*RETIRED_REMOVAL, retired={'OLD_ENABLED'}, declared={'OLD_ENABLED'}))
+
+
+def test_retired_keys_reads_registry():
+    assert retired_keys('flags: []\nretired:\n  - {key: A_ENABLED}\n  - {key: B}\n') == {'A_ENABLED', 'B'}
+    assert retired_keys('') == set()
+
+
+def test_readers_search_whole_repo_but_not_docs_or_tests(tmp_path, monkeypatch):
+    def run(*args):
+        subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True)
+
+    files = {
+        'svc/main.go': 'os.Getenv("OLD_ENABLED")',
+        'desktop/App.swift': 'let k = "OLD_ENABLED"',
+        'app/lib/a.dart': "const k = 'OLD_ENABLED';",
+        'backend/x.py': 'NAME = "OLD_ENABLED"',
+        'config/feature-flags.yaml': 'OLD_ENABLED',
+        'docs/a.txt': 'OLD_ENABLED',
+        'backend/docs/n.md': 'OLD_ENABLED',
+        'CHANGELOG.txt': 'OLD_ENABLED',
+        'backend/tests/unit/test_x.py': 'OLD_ENABLED',
+        'svc/main_test.go': 'OLD_ENABLED',
+        'backend/y.py': 'OLD_ENABLED_V2 = 1',
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    run('init', '-q')
+    run('add', '-A')
+    run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x')
+    monkeypatch.chdir(tmp_path)
+    found = sorted(path.split(':', 1)[1] for path in readers_at('HEAD')('OLD_ENABLED'))
+    assert found == ['app/lib/a.dart', 'backend/x.py', 'desktop/App.swift', 'svc/main.go']
+    assert readers_at('HEAD')('NEVER_USED_ENABLED') == []

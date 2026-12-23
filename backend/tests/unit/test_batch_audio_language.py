@@ -54,6 +54,9 @@ def self_lid_context(*, language='en', confidence=0.99, probe_seconds=6.0, **ove
 
 @pytest.fixture(autouse=True)
 def defaults(monkeypatch):
+    # Keep the vendor-only fixture independent of other modules and the local host.
+    monkeypatch.delenv('HOSTED_LID_API_URL', raising=False)
+    monkeypatch.delenv('HOSTED_PARAKEET_API_URL', raising=False)
     monkeypatch.delenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', raising=False)
     monkeypatch.delenv('STT_PRERECORDED_SHORT_LID_GUARD_ENABLED', raising=False)
     monkeypatch.setenv('STT_PRERECORDED_MODEL', 'parakeet,modulate-velma-2')

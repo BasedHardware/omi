@@ -30,6 +30,7 @@ from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import db as firestore_db
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -794,6 +795,11 @@ def _copy_audio_chunks_for_merge(
             if canonical_bucket and chunk.get('bucket') == canonical_bucket:
                 _merge_regional_raw_chunk(uid, conv_id, new_conversation_id, chunk)
                 continue
+            # A primary-bucket raw-live chunk is named by its digest, not a timestamp: a plain copy
+            # would land under a name audio_chunk_entry cannot parse, so decode it like a regional one.
+            if str(chunk.get('path', '')).startswith(f'raw-live/{uid}/'):
+                _merge_regional_raw_chunk(uid, conv_id, new_conversation_id, chunk)
+                continue
 
             # Preserve original filename (handles both single and batch blob naming)
             original_filename = chunk["path"].split("/")[-1]
@@ -810,15 +816,19 @@ def _copy_audio_chunks_for_merge(
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
 
     # Create AudioFile records from copied chunks
+    files: List[AudioFile] = []
     if has_chunks:
         try:
-            return conversations_db.create_audio_files_from_chunks(uid, new_conversation_id)
+            files = conversations_db.create_audio_files_from_chunks(uid, new_conversation_id)
         except Exception as e:
             logger.error(f"Error creating audio files: {e}")
             if strict:
                 raise
-
-    return []
+        # Copied audio that yields no AudioFile is unplayable; a strict caller deletes the
+        # sources next, so abort here instead of destroying the only playable copy.
+        if strict and not files:
+            raise RuntimeError('merge copied audio but produced no playable AudioFile')
+    return files
 
 
 def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:
@@ -1016,6 +1026,18 @@ def _purge_rederive_priors(uid: str, conversation_ids: list) -> None:
     conversations_v3_backfill_runs.purge_conversation_priors(uid, conversation_ids, 'deleted')
 
 
+def _go_bound(uid: str, conversation_id: str) -> bool:
+    row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=[GO_SESSION_BINDING])
+    return bool(row and row.get(GO_SESSION_BINDING))
+
+
+def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str]) -> None:
+    if merged_into:
+        conversations_db.delete_conversation(uid, conversation_id, merged_into=merged_into)
+    else:
+        conversations_db.delete_conversation(uid, conversation_id)
+
+
 def delete_conversation_with_sync_sources(
     uid: str,
     conversation_id: str,
@@ -1038,14 +1060,16 @@ def delete_conversation_with_sync_sources(
         if source_id != conversation_id:
             # Erasure must invalidate the donor's custody fence before any
             # prefix is removed. Leave the cascade retryable on write failure.
-            conversation_tombstones.record_deletion(uid, source_id)
+            # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
+            if not (merged_into and _go_bound(uid, source_id)):
+                conversation_tombstones.record_deletion(uid, source_id)
             _delete_conversation_and_related_data(
                 uid,
                 source_id,
                 purge_sync_sources=False,
                 merged_into=merged_into,
             )
-    conversations_db.delete_conversation(uid, conversation_id)
+    _delete_document(uid, conversation_id, merged_into)
     record_survivor_deleted(uid, conversation_id, row)
 
     folder_id = row.get('folder_id')
@@ -1188,7 +1212,7 @@ def _delete_conversation_and_related_data(
             else:
                 delete_conversation_with_sync_sources(uid, conversation_id)
         else:
-            conversations_db.delete_conversation(uid, conversation_id)
+            _delete_document(uid, conversation_id, merged_into)
     except Exception as e:
         if merged_into:
             raise

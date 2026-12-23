@@ -165,6 +165,15 @@ def mrr_extra(panel):
     disconnect_after(1.5)(panel)
 
 
+def carried_from(name):
+    """The snapshot date a carried MRR day repeats, as a tooltip row only: an invisible,
+    unstacked line on its own hidden date scale, so it neither stacks nor moves the $ axis."""
+    return prop(name, ("displayName", name), ("unit", "time:YYYY-MM-DD"), ("custom.axisPlacement", "hidden"),
+                ("custom.drawStyle", "line"), ("custom.lineWidth", 0), ("custom.fillOpacity", 0),
+                ("custom.showPoints", "never"), ("custom.stacking", {"mode": "none", "group": "A"}),
+                ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
+
+
 def dashed(name, hex_):
     return {"matcher": {"id": "byName", "options": name}, "properties": [
         {"id": "displayName", "value": name},
@@ -422,11 +431,13 @@ def columns():
              [("headline", "mrr", "MRR", "currencyUSD", 1), ("headline", "arpmau", "Per user", "currencyUSD", 2),
               ("headline", "hardware", "Hardware", "currencyUSD", 0)]),
         (6, chart("MRR by plan",
-                   "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). A day with no snapshot is a gap, never a line drawn across it (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
+                   "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). MRR is a stock: when a daily run failed, up to 3 missing days between two snapshots repeat the earlier book, and the tooltip names it (Carried from); a longer hole, or one the book moved more than 3% across, stays a gap (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
                    [target("revenue", "mrr", [DATE, *[(k, n, "number") for k, n in PLAN_NAMES.items()],
-                                              ("other", "Other", "number")])],
+                                              ("other", "Other", "number"),
+                                              ("carriedFrom", "Carried from", "number")])],
                    unit="currencyUSD", stack=True, time_from="40d",
-                   overrides=[color(n, h) for n, h in PLANS.items()], extra=mrr_extra)),
+                   overrides=[*[color(n, h) for n, h in PLANS.items()], carried_from("Carried from")],
+                   extra=mrr_extra)),
         (5, chart("Shopify sales per week",
                    "Mon–Sun weeks. Net device sales (refunds restate their sale week, no tax/shipping) and Omi Unlimited plan prepay cash (reported separately, never MRR). Device units in the tooltip. The latest Hardware bar is the Hardware stat.",
                    [target("revenue", "hardware", [("date", "Week ending", "timestamp"),
@@ -536,7 +547,7 @@ def tooltip_only(name):
 
 
 VARIABLE_MARGIN = (f"Software profit (Margin 50, David Zhang 2026-12-19: profit basis {PROFIT_BASIS}, goal 50% "
-                   f"gross margin; the line below names old basis {LEDGER_BASIS}): trial-adjusted monthly software "
+                   "gross margin): trial-adjusted monthly software "
                    "profit and gross margin, 7-day settled, from omi_finops.margin_daily over the one ledger "
                    "omi_finops.spend_daily. Trial-adjusted revenue = cash MRR ÷ 30.44 plus organic trial credit plus "
                    "recognized prepaid terms. Real Prod COGS = 100% "
@@ -546,8 +557,9 @@ VARIABLE_MARGIN = (f"Software profit (Margin 50, David Zhang 2026-12-19: profit 
                    "(saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and "
                    "one-time SaaS. Profit / mo = (trial-adjusted revenue − Real Prod COGS) × 30.44 over the trailing 7 "
                    "settled days. Gross margin = 100 × (1 − Real Prod COGS / trial-adjusted revenue) over the same 7 "
-                   "days. The 7-day median of each (old basis only; null on a 2026-12-18.1 headline), and the paid-user cash-MRR variable margin, ride in the API "
-                   "(variableMargin profitMedianPerMonth, grossMarginMedianPct, marginPct; variableMarginStatus). "
+                   "days, as margin_daily computes them. A day without those 7-day figures shows — (unavailable), "
+                   "never another basis. The paid-user cash-MRR variable margin rides in the API "
+                   "(variableMargin marginPct; variableMarginStatus). "
                    "Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. "
                    "A day is usable when it is on the current basis, complete, its cost stack reconciles with "
                    "margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. "
@@ -806,11 +818,11 @@ LEDGER_COST = ("Bars: Real Prod COGS of each settled ledger day, stacked as GCP 
                "Product SaaS & PostHog. A line the ledger cannot place by name stacks as Other variable or Other fixed by "
                "its flags, never dropped; a SaaS line the ledger still flags into all-in stacks as Other fixed, never "
                "as infra, except Product SaaS and PostHog, which stack in their own group. A day whose all-in stack does not "
-               "add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue on the old "
-               "basis 2026-11-28.1 = margin_daily cash revenue (MRR ÷ 30.44) plus trial credit; the headline basis "
-               f"{PROFIT_BASIS} also adds organic trial credit and recognized prepaid terms (Sw profit/mo). Cash revenue, vendor detail, the memo lines (PT, dev "
+               "add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue = "
+               "margin_daily cash revenue (MRR ÷ 30.44) plus trial credit; profit basis "
+               f"{PROFIT_BASIS} (Sw profit/mo) also adds organic trial credit and recognized prepaid terms. Cash revenue, vendor detail, the memo lines (PT, dev "
                "GCP, coding plans, Replicate, xAI, Anthropic seats, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. "
-               "An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its "
+               "An empty day is a gap: unavailable (not on the current ledger basis), incomplete, unreconciled, or no 7-day margin yet (a day in its "
                "window is missing). This is the same usable-day rule as the Software profit tile, so the chart and "
                "the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, "
                "the chart is empty and the tile says Ledger unavailable. ")

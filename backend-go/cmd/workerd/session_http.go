@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,7 +18,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -26,10 +26,12 @@ const (
 	sessionAdmissionPath = "/internal/batch/session-admissions"
 	sessionStatusPath    = "/internal/batch/session-status/"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
+	sessionUsagePath     = "/internal/batch/session-usage"
 	sessionUploadLimit   = 160 << 20
 )
 
 type sessionHTTP struct {
+	journalBucket  string
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
@@ -49,23 +51,6 @@ type sessionHTTP struct {
 	nativeRecord bool
 }
 
-type sessionAudioWire struct {
-	Bytes   []byte           `json:"wav"`
-	Capture float64          `json:"capture_at"`
-	Route   session.Route    `json:"route"`
-	Meta    session.Metadata `json:"meta"`
-}
-
-type sessionAdmissionWire struct {
-	Version   int                      `json:"version"`
-	Files     int                      `json:"total_files"`
-	Lane      string                   `json:"lane"`
-	ContentID string                   `json:"content_id,omitempty"`
-	Keys      []session.IdempotencyKey `json:"chunk_keys"`
-	Chunks    []sessionAudioWire       `json:"chunks"`
-	sessionRecordWire
-}
-
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
 // admission; every other route carries platform funding.
 type sessionOwnerProof struct {
@@ -74,6 +59,10 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
+	// allowance is the edge's signed allowance decision for this upload. It
+	// rides a header of its own, so an older workerd ignores it and an older
+	// edge sends none; either way the plan is read here, as before.
+	allowance *session.AllowanceClaim
 }
 
 func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
@@ -110,6 +99,9 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
+	if admission && funding == "platform" {
+		proved.allowance = s.allowanceClaim(r, encoded)
+	}
 	return proved
 }
 
@@ -118,11 +110,17 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
+	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "native_record": s.nativeRecord})
+		writeBatchCompute(w, http.StatusOK, map[string]any{
+			"version":               1,
+			"native_record":         s.nativeRecord,
+			"declared_server_batch": s.nativeRecord,
+		})
 	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
@@ -174,26 +172,6 @@ func (s sessionHTTP) authFunded(next func(http.ResponseWriter, *http.Request, se
 	}
 }
 
-func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDetails, int, string) {
-	details := session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys,
-		EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
-		Kind: wire.Kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish}
-	if !details.ValidManifest() {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_evidence"
-	}
-	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
-		return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_content"
-	}
-	for _, key := range wire.Keys {
-		if !sessionstore.ValidKey(key) {
-			return session.UploadDetails{}, http.StatusUnprocessableEntity, "manifest_key"
-		}
-	}
-	kind, refusal, detail := wire.recordDetails(enabled, wire.Chunks)
-	details.Kind = kind
-	return details, refusal, detail
-}
-
 func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var wire sessionAdmissionWire
@@ -204,8 +182,12 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") {
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
+		return
+	}
+	if stampCapture(r, wire.Chunks) != nil {
+		s.rejectSession(w, r, http.StatusUnprocessableEntity, "metadata", "")
 		return
 	}
 	details, refusal, detail := wire.uploadDetails(s.nativeRecord)
@@ -214,7 +196,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	details.AcceptBy = proof.expires
-	input, spans, reason, detail := s.admissionChunks(wire.Chunks, proof.funding)
+	details.Allowance = proof.allowance
+	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)
 		return
@@ -229,19 +212,15 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	defer cancel()
 	var receipt session.UploadReceipt
 	upload := func() error {
+		if err := s.checkClaim(ctx, wire, proof); err != nil {
+			return err
+		}
 		var err error
 		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
-	if s.observeCustody != nil && details.Kind == session.ExternalUpload {
-		switch {
-		case errors.Is(err, sessionstore.ErrEpochSealed):
-			s.observeCustody("epoch_sealed")
-		case errors.Is(err, sessionstore.ErrReceiptConflict):
-			s.observeCustody("receipt_conflict")
-		}
-	}
+	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
 		status, reason := admissionFailure(err)
@@ -290,6 +269,18 @@ func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, boo
 	return min(limit, remaining), remaining > 0
 }
 
+func (s sessionHTTP) recordCustody(kind session.Kind, err error) {
+	if s.observeCustody == nil || kind != session.ExternalUpload {
+		return
+	}
+	switch {
+	case errors.Is(err, sessionstore.ErrEpochSealed):
+		s.observeCustody("epoch_sealed")
+	case errors.Is(err, sessionstore.ErrReceiptConflict):
+		s.observeCustody("receipt_conflict")
+	}
+}
+
 func (s sessionHTTP) recordIntake(err error) {
 	if s.observeIntake == nil {
 		return
@@ -309,7 +300,7 @@ func (s sessionHTTP) recordIntake(err error) {
 // admissionChunks stamps every chunk with the proof's funding. Funding in the
 // unsigned body is refused, so a caller cannot widen an exemption it was not
 // signed for. A retry of an admitted chunk keeps its first funding decision.
-func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
+func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
 	input := make([]session.Audio, len(chunks))
 	spans := make([]sessionprivacy.Capture, len(chunks))
 	for i, c := range chunks {
@@ -323,6 +314,8 @@ func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.
 			return nil, nil, "generation", ""
 		case c.Meta.Funding != session.PlatformFunded:
 			return nil, nil, "funding", ""
+		case c.Meta.StoreOnly():
+			return nil, nil, "metadata", ""
 		case c.Route != session.GPU && s.vendor[c.Route] == nil:
 			return nil, nil, "route", ""
 		case c.Capture <= -1e11 || c.Capture >= 1e11:
@@ -345,6 +338,13 @@ func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.
 		spans[i] = sessionprivacy.Capture{Start: c.Capture, End: c.Capture + duration}
 		if !c.Meta.UntrustedCapture {
 			spans[i].Target = c.Meta.ConversationID
+		}
+		// A named chunk can start a standalone or join one. Check both
+		// identities before staging, including while the purge is pending.
+		if kind == session.ExternalUpload && spans[i].Target != "" {
+			key := session.Key(uid, c.Capture, sha256.Sum256(c.Bytes))
+			spans = append(spans, sessionprivacy.Capture{Target: key.SessionID()},
+				sessionprivacy.Capture{Target: key.ReplayFence(), ChunkKey: string(key)})
 		}
 	}
 	return input, spans, "", ""
@@ -460,40 +460,10 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	})
 }
 
-// paidRelease unparks the proved owner's held chunks once Python has saved a
-// paid plan. workerd reads the plan itself; the key makes a retry return the
-// first call's state without releasing anything again. A dry run answers the
-// same and writes nothing, so an operator can see what a release would do.
-func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid string) {
-	var request struct {
-		Key    string `json:"key"`
-		DryRun bool   `json:"dry_run"`
-	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		request.Key == "" || len(request.Key) > 256 {
-		batchComputeError(w, http.StatusUnprocessableEntity)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	release, err := s.store.ReleasePaid(ctx, uid, request.Key, request.DryRun)
-	switch {
-	// An owner being deleted never gets a release; a retry would only wait out the park window.
-	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
-		batchComputeError(w, http.StatusGone)
-	case err != nil:
-		slog.WarnContext(ctx, "go_session_paid_release", "uid", uid, "outcome", "error")
-		batchComputeError(w, http.StatusServiceUnavailable)
-	default:
-		if s.observeRelease != nil && !request.DryRun {
-			s.observeRelease(release.State)
-		}
-		slog.InfoContext(ctx, "go_session_paid_release", "uid", uid, "state", release.State,
-			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
-		writeBatchCompute(w, http.StatusOK, map[string]any{
-			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
-		})
-	}
+// tenantHash stands for an owner in logs, in the form apix writes on its request
+// lines: a salted hash that correlates one owner's lines and hides the uid.
+func (s sessionHTTP) tenantHash(uid string) string {
+	mac := hmac.New(sha256.New, s.secret)
+	mac.Write([]byte("tenant-log:" + uid))
+	return hex.EncodeToString(mac.Sum(nil))[:16]
 }

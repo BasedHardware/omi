@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -43,6 +44,8 @@ MAJOR_CLUSTER_COUNT = 3
 MAJOR_CLUSTER_MINUTES = 20
 CLUSTER_GAP = timedelta(minutes=30)
 RECALL_ENV = 'CONVERSATIONS_V3_DAILY_RECALL'
+OWNER_SHARE_ENV = 'CONVERSATIONS_V3_DAILY_OWNER_SHARE'
+LOW_OWNER_SHARE = 0.30
 _MONEY = re.compile(
     r'(?:[$€£]\s*\d|\b(?:money|(?:cloud|ad|vendor) spend|spending (?:cap|limit)|pricing|budgets?|'
     r'invoices?|payments?|reimburse\w*|'
@@ -86,6 +89,15 @@ Rules:
 - Keep owner vs other people's facts strictly distinct; omit uncertain identity guesses rather than inventing names.
 - Media exclusion overrides the cluster rule: NEVER include media, film, TV, movie, podcast, bystander, or noise
   clips — even when 3 or more media clips appear in a row."""
+
+
+OWNER_SHARE_RULE = (
+    '"owner_share" is the part of an episode\'s words the account owner spoke (0 to 1). It is absent when the owner\'s '
+    f'voice was not recognised, which says nothing about who spoke. When it is below {LOW_OWNER_SHARE:.2f}, other '
+    'people did most of the talking: attribute decisions, settlements, work and actions neutrally ("Colleagues discussed...", "A '
+    'teammate worked on..."), never "You settled..." or the owner\'s name, and keep them out of the owner\'s '
+    'decisions, facts and action items, unless the episode explicitly says the owner did or agreed to it.'
+)
 
 
 def _field(row: Any, name: str, default: Any = None) -> Any:
@@ -150,6 +162,19 @@ def owner_rule(owner_name: str | None) -> str:
     )
 
 
+def owner_share(conversation: Any) -> float | None:
+    """The wearer's share of the spoken words, or None when no segment is recognised as the wearer.
+
+    An unlabelled owner is common (K-063), so a missing label is unknown, never a share of zero."""
+    owner = total = 0
+    for segment in _field(conversation, 'transcript_segments') or ():
+        words = len(str(_field(segment, 'text') or '').split())
+        total += words
+        owner += words if _field(segment, 'is_user') is True else 0
+    # Rounded down, so a share just under LOW_OWNER_SHARE still reads as low.
+    return math.floor(100 * owner / total) / 100 if owner else None
+
+
 def messages(
     episodes: Sequence[Any],
     voice_work: Sequence[Any],
@@ -171,8 +196,10 @@ def messages(
         began = _utc(_field(row, 'started_at'))
         return f'{began.astimezone(tz):%H:%M}' if began else '--:--'
 
+    shares_enabled = default_on(OWNER_SHARE_ENV)
     rows = []
     for number, row in enumerate(episodes, 1):
+        share = owner_share(row) if shares_enabled else None
         items = [str(_field(item, 'description') or '') for item in _structured(row, 'action_items') or []]
         rows.append(
             {
@@ -183,12 +210,14 @@ def messages(
                 # The canonical body (app result, overview or sections), as ``conversations_to_string`` reads it.
                 'overview': select_primary_summary(row).content,
                 'action_items': [item for item in items if item],
+                **({'owner_share': share} if share is not None else {}),
             }
         )
     compact = [{'local_time': local(row), 'title': str(_structured(row, 'title') or '')} for row in voice_work]
     body = {'episodes': rows, 'voice_work_titles': compact}
     prompt = [('system', DAILY_SYNTHESIS_SYSTEM_PROMPT)]
-    prompt.extend(('system', rule) for rule in (owner_rule(owner_name), language_rule, depth_rule) if rule)
+    share_rule = OWNER_SHARE_RULE if any('owner_share' in row for row in rows) else ''
+    prompt.extend(('system', rule) for rule in (owner_rule(owner_name), share_rule, language_rule, depth_rule) if rule)
     return prompt + [('human', json.dumps(body, ensure_ascii=False))]
 
 

@@ -638,18 +638,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
             count=1,
             flags=re.DOTALL,
         )
-    # Carry the dev finalization worker's explicit dark shadow bindings.
-    payload = re.sub(
-        r'("backend-sync":\s*\{.*?"env":\s*\[\s*\{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\},)',
-        r'\1\n        {"name": "TRANSCRIPTION_SHADOW_ENABLED", "value": "false"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_KILL_SWITCH", "value": "false"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_UID_ALLOWLIST", "value": ""},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_PERCENT", "value": "0"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS", "value": "0"},',
-        payload,
-        count=1,
-        flags=re.DOTALL,
-    )
     payload = re.sub(
         r'^(\s*\{"name": "OMI_LLM_GATEWAY_SERVICE_TOKEN".*\}\s*\})\s*,?\s*$',
         r'\1,\n' + GOOGLE_OAUTH_SECRETS.rstrip(','),
@@ -681,6 +669,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\1\n        {"name": "ACTION_ITEM_REFRESH_PRESERVE_ENABLED", "value": "true"},'
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
+        r'\n        {"name": "BATCH_GO_USAGE_PUBLISH_ENABLED", "value": "false"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
@@ -3527,78 +3516,6 @@ def test_batch_pipeline_namespace_is_absent_from_backend_sync_runtime_env(monkey
         assert all(entry['name'] != key for entry in rendered_env), environment
 
 
-def test_transcription_shadow_dev_scope_matches_generated_manifest_and_charts():
-    controls = {
-        'TRANSCRIPTION_SHADOW_ENABLED': 'true',
-        'TRANSCRIPTION_SHADOW_KILL_SWITCH': 'false',
-        'TRANSCRIPTION_SHADOW_PERCENT': '0',
-        'TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS': '1',
-    }
-    dark = {
-        **controls,
-        'TRANSCRIPTION_SHADOW_ENABLED': 'false',
-        'TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS': '0',
-    }
-    validator = load_validator()
-    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
-    dev = validator._get_env_config(manifest, 'dev')
-    overlay = validator._load_yaml(ROOT / 'deploy/runtime_env/dev.overlay.yaml')['overlay']
-
-    for source in (dev, overlay):
-        for scope, expected in (('pusher', controls), ('backend-listen', dark)):
-            env = source['gke'][scope]['env']
-            assert {key: env[key]['value'] for key in controls} == expected
-        sync = source['cloud_run']['services']['backend-sync']['env']
-        assert {key: sync[key]['value'] for key in controls} == dark
-
-    for scope, expected in (('pusher', controls), ('backend-listen', dark)):
-        chart = (
-            ROOT / f'charts/{scope}/dev_omi_backend_listen_values.yaml'
-            if scope == 'backend-listen'
-            else ROOT / 'charts/pusher/dev_omi_pusher_values.yaml'
-        )
-        entries = parse_env_entries(chart.read_text(encoding='utf-8'))
-        assert {key: entries[key].value for key in controls} == expected
-
-
-def test_transcription_shadow_prod_scope_matches_generated_manifest_overlay_and_chart():
-    stages = json.loads((ROOT.parent / 'config/diarization-cohort-stages.json').read_text())
-    controls = stages['A']
-    validator = load_validator()
-    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
-    prod = validator._get_env_config(manifest, 'prod')
-    overlay = validator._load_yaml(ROOT / 'deploy/runtime_env/prod.overlay.yaml')['overlay']
-    selected = {}
-    for source in (prod, overlay):
-        pusher = source['gke']['pusher']['env']
-        selected = {key: pusher[key]['value'] for key in controls}
-        assert selected in stages.values()
-        for scope, env in _manifest_env_blocks(source):
-            if scope in (
-                'gke/pusher',
-                'cloud_run/backend',
-                'cloud_run/backend-sync',
-                'cloud_run/backend-sync-backfill',
-            ):
-                expected = {
-                    key: value
-                    for key, value in selected.items()
-                    if not (scope.startswith('cloud_run/') and key.endswith('_UID_ALLOWLIST'))
-                }
-                assert {key: env[key]['value'] for key in expected} == expected, scope
-                if scope.startswith('cloud_run/'):
-                    assert all(key not in env for key in controls if key.endswith('_UID_ALLOWLIST')), scope
-            else:
-                assert all(key not in env for key in controls), scope
-
-    pusher_chart = ROOT / 'charts/pusher/prod_omi_pusher_values.yaml'
-    pusher_entries = parse_env_entries(pusher_chart.read_text(encoding='utf-8'))
-    assert {key: pusher_entries[key].value for key in controls} == selected
-    listen_chart = ROOT / 'charts/backend-listen/prod_omi_backend_listen_values.yaml'
-    listen_entries = parse_env_entries(listen_chart.read_text(encoding='utf-8'))
-    assert all(key not in listen_entries for key in controls)
-
-
 def _manifest_env_blocks(env_config: dict) -> list[tuple[str, dict]]:
     blocks: list[tuple[str, dict]] = []
     for name, service in (env_config.get('gke') or {}).items():
@@ -3782,7 +3699,7 @@ def test_prod_experiment_capture_token_is_only_on_backend_and_notifications_job(
     assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
     assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
     assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'on'
-    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'on'
 
     classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
     assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' in classification['kinds']['config']

@@ -93,6 +93,7 @@ import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/conversation_summary_stream.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart' show Wal;
+import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -172,6 +173,9 @@ class _StubPhoneCallProvider extends ChangeNotifier implements PhoneCallProvider
 }
 
 class _StubSyncProvider extends ChangeNotifier implements SyncProvider {
+  @override
+  final WalDerivedViews derivedWals = WalDerivedViews(const []);
+
   double _progress = 0.25;
   void ping() {
     _progress += 0.01;

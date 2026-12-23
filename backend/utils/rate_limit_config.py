@@ -114,6 +114,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "payments:prepaid_code": (10, 3600),
     "payments:shopify_grant_claim": (10, 3600),
     "payments:play_verify": (30, 3600),
+    "payments:play_restore_count": (30, 3600),
     "payments:superwall_transaction": (20, 3600),
     "proactivity:api": (120, 60),
     # Conversations — each triggers ~22 OpenAI calls

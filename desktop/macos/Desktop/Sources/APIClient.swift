@@ -937,6 +937,12 @@ extension APIClient {
     return try await get(endpoint, authorizationSnapshot: authorizationSnapshot)
   }
 
+  /// Resolve a source the user clicked before passing the row to shared navigation.
+  /// Pending selections also carry restores, so they must never imply an open.
+  func openSourceConversation(id: String) async throws -> ServerConversation {
+    try await getConversation(id: id, userOpen: true)
+  }
+
   /// Fetches a single conversation by ID
   func getConversation(
     id: String,
@@ -1384,10 +1390,8 @@ extension APIClient {
     return goal
   }
 
-  /// Gets completed goals for history
-  func getCompletedGoals() async throws -> [Goal] {
-    let goals: [Goal] = try await get("v1/goals/completed")
-    return goals
+  func getGoalsIncludingEnded() async throws -> [OmiAPI.GoalResponse] {
+    try await get("v1/goals/all", queryItems: [URLQueryItem(name: "include_ended", value: "true")])
   }
 
   /// Completes a goal (marks as inactive with completed_at)

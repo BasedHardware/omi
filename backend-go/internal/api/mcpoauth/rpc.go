@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -134,32 +135,44 @@ func protocol(in apix.Input, m object, batch bool) (string, object) {
 }
 func (p Ports) rpc(path string) handler {
 	return func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-		ms, batch, bad := messages(in.Body)
-		sse := strings.Contains(in.Header("Accept"), "text/event-stream")
-		if bad != nil {
-			return frames([]object{bad}, false, sse)
+		if p.hosted != nil {
+			bounded, cancel := context.WithTimeout(ctx, 24*time.Second)
+			defer cancel()
+			return p.handleRPC(bounded, c, in, path)
 		}
-		if len(ms) == 0 {
-			return output{}, problem(400, "Invalid JSON body")
-		}
-		replies := []object{}
-		for _, m := range ms {
-			v, e := protocol(in, m, batch)
-			if e != nil {
-				return output{Status: 400, Body: e}, nil
-			}
-			if batch && v != "" && !slices.Contains(versions()[3:], v) {
-				return frames([]object{failure(nil, -32600, "JSON-RPC batch requests are not supported for protocol version "+v+".")}, false, sse)
-			}
-		}
-		for _, m := range ms {
-			v, _ := protocol(in, m, batch)
-			if resp := p.dispatch(ctx, c, m, path, v == version); resp != nil {
-				replies = append(replies, resp)
-			}
-		}
-		return frames(replies, batch, sse)
+		return p.handleRPC(ctx, c, in, path)
 	}
+}
+
+func (p Ports) handleRPC(ctx context.Context, c apix.Call, in apix.Input, path string) (output, error) {
+	ms, batch, bad := messages(in.Body)
+	sse := strings.Contains(in.Header("Accept"), "text/event-stream")
+	if bad != nil {
+		return frames([]object{bad}, false, sse)
+	}
+	if len(ms) == 0 {
+		return output{}, problem(400, "Invalid JSON body")
+	}
+	replies := []object{}
+	for _, m := range ms {
+		v, e := protocol(in, m, batch)
+		if e != nil {
+			return output{Status: 400, Body: e}, nil
+		}
+		if batch && v != "" && !slices.Contains(versions()[3:], v) {
+			return frames([]object{failure(nil, -32600, "JSON-RPC batch requests are not supported for protocol version "+v+".")}, false, sse)
+		}
+	}
+	if err := p.admitBatch(ctx, c, len(ms)); err != nil {
+		return output{}, err
+	}
+	for _, m := range ms {
+		v, _ := protocol(in, m, batch)
+		if resp := p.dispatch(ctx, c, m, path, v == version); resp != nil {
+			replies = append(replies, resp)
+		}
+	}
+	return frames(replies, batch, sse)
 }
 func frames(rows []object, batch, sse bool) (output, error) {
 	if len(rows) == 0 {
@@ -244,7 +257,7 @@ func (p Ports) callTool(ctx context.Context, c apix.Call, id any, params object,
 		return failure(id, -32602, "Tool name is required")
 	}
 	scope := p.registry.scope(name)
-	if scope == "" {
+	if scope == "" || p.hosted != nil && !nativeRead(name) {
 		return failure(id, -32601, "Unknown tool: "+name)
 	}
 	if !slices.Contains(c.Principal().Scopes, scope) {
@@ -260,7 +273,14 @@ func (p Ports) callTool(ctx context.Context, c apix.Call, id any, params object,
 	if err != nil {
 		return productError(id, err, modern)
 	}
-	return toolPayload(id, r.Body, "", "", modern)
+	payload := toolPayload(id, r.Body, "", "", modern)
+	if p.hosted != nil {
+		raw, e := json.Marshal(payload)
+		if e != nil || len(raw) > 120000 {
+			return toolPayload(id, nil, "invalid_arguments", "The response exceeds the serialized response budget. Retry with a smaller limit or fewer fields.", modern)
+		}
+	}
+	return payload
 }
 
 func productError(id any, err error, modern bool) object {
