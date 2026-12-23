@@ -666,3 +666,45 @@ def test_after_config_check_requires_exact_result_and_never_skips_config_hash(tm
             f.packet, run, jobs, receipt, after, dep, svc, after_config_changes=True
         )
     )
+
+
+def test_failed_forward_without_receipt_after_config_requires_exact_expected_hash(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, forward_cm = _forward_evidence(f.packet, receipt=False)
+    patch, expected = f.verifier.rollback_config_plan(forward_cm, f.prior_cm)
+    restored = {"metadata": forward_cm["metadata"], "data": {**forward_cm["data"], **patch["data"]}}
+    after = dict(live, config_sha256=f.verifier.config_map_fingerprint(restored))
+    forward_config = f.verifier.config_map_fingerprint(forward_cm)
+    assert (
+        f.verifier.verify_forward_receipt(
+            f.packet,
+            run,
+            jobs,
+            None,
+            after,
+            dep,
+            svc,
+            expected_config_sha256=expected,
+            forward_config_sha256=forward_config,
+            forward_template_sha256=live["live_pod_template_sha256"],
+            after_config_changes=True,
+        )
+        == []
+    )
+    wrong = dict(after, config_sha256="sha256:" + "8" * 64)
+    assert any(
+        "exact expected" in e
+        for e in f.verifier.verify_forward_receipt(
+            f.packet,
+            run,
+            jobs,
+            None,
+            wrong,
+            dep,
+            svc,
+            expected_config_sha256=expected,
+            forward_config_sha256=forward_config,
+            forward_template_sha256=live["live_pod_template_sha256"],
+            after_config_changes=True,
+        )
+    )
