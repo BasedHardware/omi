@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-hourly-census-timeout-suppresses-recovery",
+  "family": "retry-classification",
+  "violated_contract": "A transient timeout during an exact hourly terminal census count must not consume the hour's only opportunity and leave a missing stock absent until the next hour. The hourly reservation was treated as proof that a count had succeeded, so later passes never retried after a range timeout and the cache expired without a current count.",
+  "canonical_prevention": "Treat the hourly reservation as admission for the initial attempt, not evidence of success. When the current-hour exact-count cache is absent after a bounded grace interval, admit at most one fleet-wide recovery attempt per stock and hour. Re-run the complete partitioned count at one fresh read time, never combine partial ranges, and fail closed after a second failure. An atomic Redis claim prevents concurrent workers from duplicating recovery. Tests prove timeout recovery, one retry cap, no stale-hour reuse, and concurrent claim exclusion.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_batch_census_export.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/sync/batch_census.py",
+    "backend/database/batch_census_export.py",
+    "backend/tests/unit/test_batch_census_export.py"
+  ],
+  "status": "open"
+}

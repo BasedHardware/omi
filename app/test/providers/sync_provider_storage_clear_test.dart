@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -151,6 +152,7 @@ void main() {
           device: 'phone',
           syncedAt: status == WalStatus.synced ? now - ago : 0,
           uploadedAt: status == WalStatus.synced ? now - ago : 0,
+          custodyDigest: confirmedDigest(),
           audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
         );
     final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
@@ -246,6 +248,7 @@ void main() {
         device: 'phone',
         syncedAt: now - 300,
         uploadedAt: now - 300,
+        custodyDigest: confirmedDigest(),
         audioEvidence: WalAudioEvidence.serverAudio);
     expect(backup.processing, WalProcessing.phoneBackup);
     expect([recovery, recordWait].map((w) => w.processing), everyElement(WalProcessing.phoneBackup));
@@ -297,6 +300,7 @@ void main() {
         device: 'phone',
         syncedAt: now - 300,
         uploadedAt: now - 300,
+        custodyDigest: confirmedDigest(),
         audioEvidence: WalAudioEvidence.serverAudio);
     phone.testWals = [waiting, uploaded];
     final ring = _Ring();
@@ -320,7 +324,7 @@ void main() {
     expect(provider.allWals, isNot(contains(uploaded)));
   });
 
-  test('Free up space counts and deletes only confirmed or expired copies, leaving transcript_only <60d', () async {
+  test('Free up space counts and deletes only confirmed copies, keeping transcript_only at any age', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
     final serverConfirmed = Wal(
@@ -331,6 +335,7 @@ void main() {
       storage: WalStorage.disk,
       device: 'phone',
       syncedAt: now - 500,
+      custodyDigest: confirmedDigest(),
       audioEvidence: WalAudioEvidence.serverAudio,
     );
     final playback = Wal(
@@ -380,33 +385,33 @@ void main() {
     addTearDown(provider.dispose);
     await provider.initialized;
 
-    expect(provider.storageAmounts.uploadedCount, 3);
-    expect(provider.storageAmounts.uploadedSeconds, 180);
+    expect(provider.storageAmounts.uploadedCount, 2);
+    expect(provider.storageAmounts.uploadedSeconds, 90);
     expect(provider.storageAmounts.allCount, 5);
     expect(provider.storageAmounts.allSeconds, 345);
 
     final freeUp = await provider.clearStorage(StorageClearScope.uploaded);
     expect(freeUp.complete, isTrue);
-    expect(freeUp.targetCount, 3);
-    expect(freeUp.targetSeconds, 180);
-    expect(freeUp.deletedSeconds, 180);
-    expect(provider.allWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven]));
+    expect(freeUp.targetCount, 2);
+    expect(freeUp.targetSeconds, 90);
+    expect(freeUp.deletedSeconds, 90);
+    expect(provider.allWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired]));
+    expect(provider.syncedWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired]));
     expect(provider.storageAmounts.uploadedCount, 0);
     expect(provider.storageAmounts.uploadedSeconds, 0);
-    expect(provider.storageAmounts.allCount, 2);
-    expect(provider.storageAmounts.allSeconds, 165);
+    expect(provider.storageAmounts.allCount, 3);
+    expect(provider.storageAmounts.allSeconds, 255);
 
     final deleteAll = await provider.clearStorage(StorageClearScope.all);
     expect(deleteAll.complete, isTrue);
-    expect(deleteAll.targetCount, 2);
-    expect(deleteAll.deletedSeconds, 165);
+    expect(deleteAll.targetCount, 3);
+    expect(deleteAll.deletedSeconds, 255);
     expect(provider.allWals, isEmpty);
   });
 
   test(
-    'SyncProvider shares phone clock and single nowSeconds snapshot across amounts, targets, delete, and verify',
+    'Crossing the 60-day boundary keeps an unproven on-device backup protected',
     () async {
-      // 200 days in the past relative to wall-clock DateTime.now(): only consistent ledger clock keeps it <60d.
       final baseNow = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 200 * 86400;
       var clock = DateTime.fromMillisecondsSinceEpoch(baseNow * 1000);
       final phone = LocalWalSyncImpl(
@@ -423,9 +428,8 @@ void main() {
         status: WalStatus.synced,
         storage: WalStorage.disk,
         device: 'phone',
-        conversationId: 'conv-boundary',
+        onDeviceOnly: true,
         syncedAt: baseNow - 59 * 86400,
-        audioEvidence: WalAudioEvidence.transcriptOnly,
       );
       final confirmed = Wal(
         timerStart: baseNow - 300,
@@ -435,6 +439,7 @@ void main() {
         storage: WalStorage.disk,
         device: 'phone',
         syncedAt: baseNow - 200,
+        custodyDigest: confirmedDigest(),
         audioEvidence: WalAudioEvidence.serverAudio,
       );
       phone.testWals = [onBoundary, confirmed];
@@ -447,7 +452,6 @@ void main() {
       addTearDown(provider.dispose);
       await provider.initialized;
 
-      // Must use phone ledger's clock, so onBoundary (<60d at baseNow) is NOT marked uploaded.
       expect(provider.storageAmounts.uploadedCount, 1);
       expect(provider.storageAmounts.uploadedSeconds, 30);
 
@@ -457,15 +461,15 @@ void main() {
       expect(clearAtBoundary.deletedSeconds, 30);
       expect(provider.allWals, [onBoundary]);
 
-      // Advance the ledger clock by 10 seconds across the 60d boundary: now onBoundary becomes eligible.
+      // Advancing the clock never turns text coverage into audio proof.
       clock = clock.add(const Duration(seconds: 10));
-      expect(provider.storageAmounts.uploadedCount, 1);
-      expect(provider.storageAmounts.uploadedSeconds, 60);
+      expect(provider.storageAmounts.uploadedCount, 0);
+      expect(provider.storageAmounts.uploadedSeconds, 0);
       final clearPastBoundary = await provider.clearStorage(StorageClearScope.uploaded);
       expect(clearPastBoundary.complete, isTrue);
-      expect(clearPastBoundary.targetCount, 1);
-      expect(clearPastBoundary.deletedSeconds, 60);
-      expect(provider.allWals, isEmpty);
+      expect(clearPastBoundary.targetCount, 0);
+      expect(clearPastBoundary.deletedSeconds, 0);
+      expect(provider.allWals, [onBoundary]);
     },
   );
 

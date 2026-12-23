@@ -257,6 +257,10 @@ def wire_common_stubs(install) -> SimpleNamespace:
         BACKEND_DIR / 'utils' / 'sync' / 'upload_response_attribution.py',
         'RESPONSES',
     )
+    # utils.multipart also imports upload_retry_mark, which registers its own counter and binds the
+    # product_metrics stub, so a double replaces it. These suites never upload a sync file.
+    retry_mark = install('utils.sync.upload_retry_mark', ModuleType('utils.sync.upload_retry_mark'))
+    retry_mark.settle = lambda answer, headers, names: answer
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 

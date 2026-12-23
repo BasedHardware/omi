@@ -5,6 +5,7 @@ from datetime import timedelta
 import json
 from typing import Any
 
+from config.record_wal_duplicate import has_retained_custody
 from utils.conversations.smart_merge_policy import user_managed
 from utils.conversations.summary_selection import render_sections_markdown
 from utils.conversations.v3 import planner, sync_repeats
@@ -22,6 +23,7 @@ def _eligible(row):
         and row.get('kind') in {'conversation', 'voice_work'}
         and row.get('visibility', 'private') == 'private'
         and not row.get('home_hidden')
+        and not has_retained_custody(row)
         and not user_managed(row)
         and not (row.get('structured') or {}).get('note_claims')
         and row.get('finalization_status') != 'dead_letter'
