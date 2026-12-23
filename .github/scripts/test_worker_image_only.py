@@ -1272,6 +1272,48 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("waiting for GPU", result.stdout)
             self.assertEqual(inspect(rollback=False).returncode, 1)
+
+            # HPA adds the pending pod between the first deployment and pod reads.
+            before = copy.deepcopy(primary)
+            before["spec"]["replicas"] = 2
+            before["status"].update(updatedReplicas=2, unavailableReplicas=0)
+            kubectl.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+resource = sys.argv[4]
+calls = Path("calls")
+with calls.open("a") as log:
+    print(resource, file=log)
+snapshots = json.loads(Path("snapshots.json").read_text())
+index = calls.read_text().splitlines().count(resource) - 1
+print(json.dumps({"items": snapshots[index].get(resource, [])}))
+""")
+
+            def live_report(snapshots):
+                (root / "calls").write_text("")
+                (root / "snapshots.json").write_text(json.dumps(snapshots))
+                result = subprocess.run(["bash", "-ec", report["run"]], cwd=root, env=env,
+                                        capture_output=True, text=True)
+                calls = (root / "calls").read_text().splitlines()
+                self.assertEqual(calls.count("deployments"), len(snapshots))
+                self.assertEqual(calls.count("pods"), len(snapshots))
+                return result
+
+            skew = dict(state, deployments=[before])
+            recovered = live_report([skew, state])
+            self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+            self.assertIn("waiting for GPU", recovered.stdout)
+            # Scale-down removes the pending pod before the deployment read catches up.
+            fewer = dict(state, pods=[running, second])
+            scaled_down = live_report([fewer, dict(fewer, deployments=[before])])
+            self.assertEqual(scaled_down.returncode, 0, scaled_down.stdout + scaled_down.stderr)
+            self.assertNotIn("waiting for GPU", scaled_down.stdout)
+            exhausted = live_report([skew] * 3)
+            self.assertEqual(exhausted.returncode, 1)
+            self.assertIn("inconsistent with deployment counts", exhausted.stdout)
+            with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=NEW):
+                self.assertEqual(live_report([skew]).returncode, 1)
+
             for image_id in (NEW, ""):
                 with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=image_id):
                     self.assertIn("FAIL [two]", inspect().stdout)
