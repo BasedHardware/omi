@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # The packet verdict's own words, except the three answers this exists to count.
 _ANSWERS = {'matched': 'full', 'partial': 'partial', 'unmatched': 'none'}
 # Says nothing about these bytes, so the next retry compares them again.
-_RETRY = packets.RETRYABLE | {'authority_refused'}
+_RETRY = packets.RETRYABLE | {'authority_refused', 'skip_not_ready'}
 
 results = Counter(
     'omi_record_wal_handoff_device_shadow_total',
