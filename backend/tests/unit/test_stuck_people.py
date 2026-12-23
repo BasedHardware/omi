@@ -132,6 +132,20 @@ async def test_handler_answers_are_recorded_and_returned_unchanged(redis, inline
 
 
 @pytest.mark.asyncio
+async def test_names_are_taken_before_the_handler_renames_the_files(redis, inline):
+    upload = SimpleNamespace(filename='a.bin')
+
+    @stuck_people.observe_upload
+    async def handler(**_kwargs):
+        upload.filename = 'a_1.bin'
+        return JSONResponse(status_code=202, content={'status': 'queued'})
+
+    store.record_refusal('u1', ['a.bin'], 'recording_not_ready', NOW)
+    await handler(uid='u1', files=[upload])
+    assert store.refused_people(NOW) == {}
+
+
+@pytest.mark.asyncio
 async def test_a_broken_store_or_the_kill_switch_never_changes_the_answer(monkeypatch, inline):
     calls = []
     monkeypatch.setattr(store, '_client', SimpleNamespace(eval=lambda *a: calls.append(a) or 1 / 0))
@@ -150,16 +164,57 @@ async def test_a_broken_store_or_the_kill_switch_never_changes_the_answer(monkey
 
 
 def _jobs(monkeypatch, rows):
-    """rows: (state, owner_key, enqueued_at, decision), served like the ordered owner index."""
+    """rows: (state, owner_key, enqueued_at, decision[, last hold]), served in owner order like the index."""
 
-    def next_job(_client, state, after, before):
-        found = sorted((r for r in rows if r[0] == state and after < r[1] < before), key=lambda r: r[1])
-        if not found:
-            return None
-        _, owner, enqueued_at, decision = found[0]
-        return {'owner_key': owner, 'enqueued_at': enqueued_at, 'compute_decision': decision}
+    def next_job(_client, state, after, before, *, seen=None):
+        for index, (row_state, owner, enqueued_at, decision, *hold) in enumerate(rows):
+            if row_state != state or not after < owner < before:
+                continue
+            if seen is not None and (owner, index) <= (seen['owner_key'], seen['segment_id']):
+                continue
+            job = {'owner_key': owner, 'owner_id': owner, 'capture_at': 1, 'segment_id': index}
+            last = {'reason': hold[0]} if hold else None
+            return {**job, 'enqueued_at': enqueued_at, 'compute_decision': decision, 'last_policy_hold': last}
+        return None
 
+    def oldest(_client, state, owner_id):
+        return {'enqueued_at': min(row[2] for row in rows if row[0] == state and row[1] == owner_id)}
+
+    rows = sorted(rows, key=lambda row: row[1])
     monkeypatch.setattr(store, 'next_held_job', next_job)
+    monkeypatch.setattr(store, 'oldest_owner_job', oldest)
+
+
+def _held(state):
+    people = {}
+    for owners in store.OWNER_SLICES:
+        people |= store.held_people(None, state, owners, store.ReadBudget(1000))
+    return people
+
+
+def test_an_unordered_state_uses_the_owners_oldest_job(monkeypatch):
+    _jobs(monkeypatch, [('record_pending', '0a', NOW, None), ('record_pending', '0a', NOW - 44 * DAY, None)])
+    assert _held('record_pending') == {'0a': NOW - 44 * DAY}
+
+
+def test_a_limit_held_job_does_not_hide_the_same_persons_stuck_job(monkeypatch):
+    fair_use = {'outcome': 'held', 'reason': 'fair_use_restricted'}
+    _jobs(
+        monkeypatch,
+        [
+            ('retry', '0a', NOW - 9 * DAY, fair_use),
+            ('retry', '0a', NOW - 8 * DAY, None, 'allowance_unavailable'),
+            ('retry', '0a', NOW - 5 * DAY, {'outcome': 'allowed'}, 'allowance_exhausted'),
+            ('retry', '0b', NOW - 9 * DAY, fair_use),
+            ('retry', '0b1', NOW - 9 * DAY, {'outcome': 'held', 'reason': 'intake_missing'}),
+        ],
+    )
+    assert _held('retry') == {'0a': NOW - 5 * DAY, '0b1': NOW - 9 * DAY}
+
+
+def test_an_old_hold_does_not_excuse_a_transcript_that_is_already_made(monkeypatch):
+    _jobs(monkeypatch, [('result_ready', '0a', NOW - 9 * DAY, None, 'allowance_exhausted')])
+    assert _held('result_ready') == {'0a': NOW - 9 * DAY}
 
 
 @pytest.mark.asyncio
@@ -189,10 +244,12 @@ async def test_each_person_counts_once_per_symptom_and_the_union_is_distinct(red
         'either': 3,
     }
     assert _series() == {
+        ('held_upload', 'transcript_held', '1d_3d'): 0,
         ('held_upload', 'quarantined', '30d_plus'): 1,
         ('held_upload', 'awaiting_transcription', '3d_7d'): 1,
         ('refused_upload', 'session_mismatch', '1d_3d'): 1,
         ('refused_upload', 'privacy', '1d_3d'): 1,
+        ('refused_upload', 'other', '1d_3d'): 0,
         ('either', 'any', '30d_plus'): 1,
         ('either', 'any', '3d_7d'): 1,
         ('either', 'any', '1d_3d'): 1,
@@ -208,6 +265,7 @@ async def test_refusals_are_absent_not_zero_until_a_day_has_been_recorded(redis,
     _jobs(monkeypatch, [])
     assert await stuck_people.measure(firestore_client=object(), now=NOW) == {'held_upload': 0}
     assert _observed() == {'held_upload'}
+    assert _series() == {('held_upload', 'transcript_held', '1d_3d'): 0}  # a measured zero is a series
     assert (await stuck_people.measure(firestore_client=object(), now=NOW + DAY))['refused_upload'] == 0
 
 

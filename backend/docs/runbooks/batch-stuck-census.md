@@ -190,16 +190,17 @@ answer attribution of `POST` and `PUT /v2/sync-local-files` and
   leaves the old observation to go stale; it never publishes zero.
 - **`refused_upload` is absent for the first 24 hours** after the recorder ships, and ages
   start at that moment, so the 30-day bucket fills only after 30 days.
-- **Held age is a lower bound.** It is the acceptance time of the owner's first-captured
-  job in the state, not a scan for the oldest acceptance.
+- **Held age is a lower bound** outside `awaiting_recording`: it is the acceptance time of the
+  owner's first-captured job in the state, not a scan for the oldest acceptance.
 - **Not counted:** committed results that are not yet visible (`batch:committed_hidden`,
   whose collection has no owner index), Go batch sessions, refusals produced outside the
   application, and phones that made no attempt in the last day.
 
 Refusals live in Redis as `file hash -> first:last:cause` under a hashed owner, at most
 256 files per person, dropped three days after the last retry. No uid or filename is
-stored, logged or exported. The held count reads one job per person and state: about
-9,000 reads a pass on 2026-12-22, or 216,000 a day. A pass stops at 20,000 reads and
+stored, logged or exported. The held count reads one job per person and state, two for
+`awaiting_recording`: about 11,500 reads a pass at the 2026-12-22 stock, or 276,000 a day. A
+person's limit-held jobs are skipped up to 50 deep. A pass stops at 20,000 reads and
 publishes nothing, so the ceiling is 480,000 a day.
 
 ## Cost

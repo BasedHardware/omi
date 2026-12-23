@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 REFUSED, HELD, EITHER = 'refused_upload', 'held_upload', 'either'
 AGES = ((30, '30d_plus'), (7, '7d_30d'), (3, '3d_7d'), (1, '1d_3d'))
-# About 9,000 job reads a pass on 2026-12-22; 24 passes at the cap stay under 500,000 a day.
+# About 11,500 job reads a pass on 2026-12-22; 24 passes at the cap stay under 500,000 a day.
 MAX_READS_PER_PASS = 20_000
 CONCURRENCY = 4
 
@@ -66,6 +66,8 @@ _CAUSES = {
     'invalid_file': 'unusable_file',
     'backfill_lookback_exceeded': 'unusable_file',
 }
+# One series per symptom always exists, so a measured zero differs from no measurement.
+_ZERO = {REFUSED: ('other', '1d_3d'), HELD: ('transcript_held', '1d_3d'), EITHER: ('any', '1d_3d')}
 _published: dict[str, set[tuple[str, str]]] = {}
 CAUSES = frozenset(_CAUSES.values()) | {'server_unavailable', 'other'}
 # Plan and rate limits are not stuck uploads.
@@ -106,17 +108,17 @@ def _record(uid: str, names: list[str], outcome: str) -> None:
         logger.warning('event=stuck_people_record outcome=error exception_type=%s', type(error).__name__)
 
 
-def _observe(kwargs: dict[str, Any], answer: Any) -> None:
+def _names(kwargs: dict[str, Any]) -> list[str]:
+    files = kwargs.get('files') or getattr(kwargs.get('payload'), 'files', None) or ()
+    names = (getattr(file, 'filename', None) or getattr(file, 'name', None) for file in files)
+    return [os.path.basename(name) for name in names if name]
+
+
+def _observe(uid: str, names: list[str], answer: Any) -> None:
     try:
-        files = kwargs.get('files') or getattr(kwargs.get('payload'), 'files', None) or ()
-        names = [
-            os.path.basename(name)
-            for file in files
-            if (name := getattr(file, 'filename', None) or getattr(file, 'name', None))
-        ]
         outcome = classify(answer)
         if outcome is not None and names:
-            submit_with_context(db_executor, _record, kwargs['uid'], names, outcome)
+            submit_with_context(db_executor, _record, uid, names, outcome)
     except Exception as error:  # Measurement must never change the answer.
         logger.warning('event=stuck_people_record outcome=dropped exception_type=%s', type(error).__name__)
 
@@ -126,12 +128,14 @@ def observe_upload(handler: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[
 
     @wraps(handler)
     async def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        # Before the handler: it renames same-second files in place, and both routes must agree.
+        uid, names = str(kwargs.get('uid')), _names(kwargs)
         try:
             answer = await handler(*args, **kwargs)
         except Exception as error:
-            _observe(kwargs, error)
+            _observe(uid, names, error)
             raise
-        _observe(kwargs, answer)
+        _observe(uid, names, answer)
         return answer
 
     return run
@@ -151,7 +155,7 @@ def publish(measured: dict[str, dict[str, tuple[float, str]]], now: float) -> di
     for symptom, people in measured.items():
         counts = Counter((cause, age) for since, cause in people.values() if (age := _age(now - since)))
         # A label set this process published before and that is empty now must read zero.
-        for cause, age in _published.setdefault(symptom, set()) | counts.keys():
+        for cause, age in _published.setdefault(symptom, {_ZERO[symptom]}) | counts.keys():
             PEOPLE.labels(symptom=symptom, cause=cause, age=age).set(counts[cause, age])
         _published[symptom] |= counts.keys()
         OBSERVED_AT.labels(symptom=symptom).set(now)

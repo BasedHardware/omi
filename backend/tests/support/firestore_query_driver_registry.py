@@ -4875,7 +4875,7 @@ _add(
 
 
 # People with held recordings (SCA-6004): one ordered seek per owner and held state.
-from database.stuck_people import HELD_CAUSES as _HELD_CAUSES, ReadBudget as _HeldReadBudget
+from database.stuck_people import HELD_CAUSES as _HELD_CAUSES
 
 _add(
     DriverEntry(
@@ -4884,13 +4884,22 @@ _add(
         neutrals={
             'after': ('5', 'owner-key lower bound; always present'),
             'before': ('6', 'owner-key upper bound; always present'),
+            'seen': (None, 'cursor within the same filters and order'),
         },
+    )
+)
+_add(
+    DriverEntry(
+        'database.stuck_people.oldest_owner_job',
+        domains={'state': ['record_pending', 'record_recovery_waiting']},
+        neutrals={'owner_id': ('u1', 'one owner; always present')},
     )
 )
 _add(
     SkipEntry(
         'database.stuck_people.held_people',
-        reason='Loops over next_held_job; it adds no query shape of its own.',
+        reason='Loops over next_held_job and oldest_owner_job, both registered; it adds no query shape.',
+        body_digest='ac84667855e6b0605729f89519177f7a1b1f25366ec2c866c89e55233c72325b',
     )
 )
 

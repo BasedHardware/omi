@@ -1037,7 +1037,7 @@ def test_census_apply_leaves_all_27_active_age_rules_untouched(provisioner, tmp_
     scope = provisioner.monitoring_scope.resolve('census')
     desired = provisioner.scoped_rules(full_desired, scope)
     age_uids = set(provisioner.census_age_retirement.reviewed())
-    assert len(desired) == 33
+    assert len(desired) == 34
     assert len(age_uids) == 27
 
     age_rules = {uid: {**rule(uid), 'ruleGroup': 'historical-age'} for uid in age_uids}
@@ -1062,10 +1062,10 @@ def test_census_apply_leaves_all_27_active_age_rules_untouched(provisioner, tmp_
     assert snapshot['created_uids'] == []
 
 
-def test_census_drift_still_checks_each_of_its_33_scoped_rules(provisioner):
+def test_census_drift_still_checks_each_of_its_34_scoped_rules(provisioner):
     full_desired = provisioner.load_rules(provisioner.RULES)
     desired = provisioner.scoped_rules(full_desired, provisioner.monitoring_scope.resolve('census'))
-    assert len(desired) == 33
+    assert len(desired) == 34
 
     for uid, expected in desired.items():
         live = copy.deepcopy(desired)

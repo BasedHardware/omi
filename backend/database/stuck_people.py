@@ -65,7 +65,16 @@ HELD_CAUSES = {
 }
 # These rows carry no capture time, so only the merge-pending owner index has them.
 _UNCAPTURED_STATES = frozenset({'record_pending', 'record_recovery_waiting'})
-OWNER_SLICES = tuple(zip('0123456789abcdef', '123456789abcdefg'))
+_EDGES = [f'{edge:02x}' for edge in range(0, 256, 4)]
+OWNER_SLICES = tuple(zip(_EDGES, [*_EDGES[1:], 'g']))
+# Plan, fair-use and day-limit holds wait on the person, not on a fix.
+_LIMIT_HOLDS = frozenset(
+    {*ALLOWANCE_HOLD_REASONS, 'fair_use_restricted', 'daily_audio_ceiling', 'backfill_reservation'}
+)
+# Only before transcription does a job without a current decision keep its last hold.
+_UNDECIDED_STATES = frozenset({'ready', 'leased', 'retry'})
+# How far to look past one person's limit-held jobs for one that is really stuck.
+MAX_LIMIT_HELD_JOBS = 50
 
 _client: Any = None
 
@@ -157,36 +166,82 @@ def refused_people(now: float) -> dict[str, tuple[float, str]]:
     return people
 
 
-def next_held_job(client: Any, state: str, after: str, before: str) -> dict[str, Any] | None:
-    """One job of the first owner after ``after``: the earliest captured, where the state records one."""
+def next_held_job(
+    client: Any, state: str, after: str, before: str, *, seen: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """The next job by owner, then capture time: past owner ``after``, or past the job ``seen``."""
     query = client.collection(COLLECTIONS['jobs'][0]).where(filter=FieldFilter('state', '==', state))
-    if state in _UNCAPTURED_STATES:
+    captured = state not in _UNCAPTURED_STATES
+    if not captured:
         query = query.where(filter=FieldFilter('merge_pending', '==', False))
     query = (
         query.where(filter=FieldFilter('owner_key', '>', after))
         .where(filter=FieldFilter('owner_key', '<', before))
         .order_by('owner_key')
     )
-    if state not in _UNCAPTURED_STATES:
+    if captured:
         query = query.order_by('capture_at').order_by('segment_id')
-    query = query.select(['owner_key', 'enqueued_at', 'compute_decision.outcome', 'compute_decision.reason'])
+    if seen is not None:
+        query = query.start_after({field: seen[field] for field in ('owner_key', 'capture_at', 'segment_id')})
+    query = query.select(
+        [
+            'owner_key',
+            'owner_id',
+            'capture_at',
+            'segment_id',
+            'enqueued_at',
+            'compute_decision.outcome',
+            'compute_decision.reason',
+            'last_policy_hold.reason',
+        ]
+    )
     docs = list(query.limit(1).stream(timeout=30))
     return docs[0].to_dict() if docs else None
+
+
+def oldest_owner_job(client: Any, state: str, owner_id: str) -> dict[str, Any] | None:
+    """The owner's first-accepted job in ``state``. Only for small stocks: it merges two indexes."""
+    query = (
+        client.collection(COLLECTIONS['jobs'][0])
+        .where(filter=FieldFilter('state', '==', state))
+        .where(filter=FieldFilter('owner_id', '==', owner_id))
+        .order_by('enqueued_at')
+        .select(['enqueued_at'])
+    )
+    docs = list(query.limit(1).stream(timeout=30))
+    return docs[0].to_dict() if docs else None
+
+
+def _limit_held(state: str, job: dict[str, Any]) -> bool:
+    decision = job.get('compute_decision') or {}
+    if decision:
+        return decision.get('outcome') == 'held' and decision.get('reason') in _LIMIT_HOLDS
+    return state in _UNDECIDED_STATES and (job.get('last_policy_hold') or {}).get('reason') in _LIMIT_HOLDS
 
 
 def held_people(client: Any, state: str, owners: tuple[str, str], budget: ReadBudget) -> dict[str, float]:
     """Owner -> server acceptance time of that owner's job in ``state``, for one owner-key slice."""
     after, before = owners
     people: dict[str, float] = {}
+    seen: dict[str, Any] | None = None
+    skipped = 0
     while True:
         budget.spend()
-        job = next_held_job(client, state, after, before)
+        job = next_held_job(client, state, after, before, seen=seen)
         if job is None:
             return people
-        after = job['owner_key']
-        decision = job.get('compute_decision') or {}
-        if decision.get('outcome') == 'held' and decision.get('reason') in ALLOWANCE_HOLD_REASONS:
-            continue
-        accepted_at = job.get('enqueued_at')
-        if isinstance(accepted_at, (int, float)) and accepted_at > 0:
-            people[after] = float(accepted_at)
+        owner = job['owner_key']
+        if _limit_held(state, job):
+            skipped = skipped + 1 if seen is not None and seen['owner_key'] == owner else 1
+            if skipped < MAX_LIMIT_HELD_JOBS:
+                seen = job
+                continue
+        else:
+            if state in _UNCAPTURED_STATES and job.get('owner_id'):
+                # The owner index has no clock here, so ask for this owner's oldest.
+                budget.spend()
+                job = oldest_owner_job(client, state, job['owner_id']) or job
+            accepted_at = job.get('enqueued_at')
+            if isinstance(accepted_at, (int, float)) and accepted_at > 0:
+                people[owner] = float(accepted_at)
+        after, seen = owner, None

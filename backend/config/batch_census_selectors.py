@@ -117,7 +117,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'hourly pass, at most 20,000 reads',
         'Replace with a stamped per-owner held-since clock',
-        '7f7dcfc62b3231902994ca2aac213846e69fb1cb542f85569f3aa600189180f4',
+        '043ff3fe40e942f2a1fe2846deeba9dc790ebf61f659bd5660c06296e2b43ba6',
+    ),
+    'database.stuck_people.oldest_owner_job': _legacy(
+        'One clock row for one owner of a small stock without a capture time',
+        1,
+        'hourly pass, at most 20,000 reads',
+        'Replace with a stamped per-owner held-since clock',
+        'ad4e80a58a424734140d0761cdcf180dbe039906fd6f746e14c6dd72cd1bc6ef',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
