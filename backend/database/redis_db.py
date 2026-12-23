@@ -184,6 +184,7 @@ def delete_generic_cache(path: str) -> None:
 
 _PUBLISH_BETA_POINTER_CACHE = r.register_script("""
 local generation = tonumber(ARGV[1])
+local pending = cjson.decode(ARGV[2]).pending
 local newer = nil
 for _, key in ipairs(KEYS) do
     local raw = redis.call('GET', key)
@@ -191,7 +192,8 @@ for _, key in ipairs(KEYS) do
         local ok, item = pcall(cjson.decode, raw)
         if ok and type(item) == 'table' and type(item.pointer) == 'table' then
             local current = tonumber(item.pointer.generation)
-            if current and (current > generation or (current == generation and cjson.decode(ARGV[2]).pending)) then
+            -- Retry renews a pending fence, never replaces an already committed release.
+            if current and (current > generation or (current == generation and pending and not item.pending)) then
                 generation = current
                 newer = raw
             end

@@ -21,7 +21,9 @@ def publish_beta_pointer_release(release: dict[str, Any]) -> dict[str, Any] | No
         lkg_cache_key("macos", "beta"),
         {**release, "cached_at": datetime.now(timezone.utc).isoformat()},
         live_ttl=LIVE_TTL_SECONDS,
-        lkg_ttl=LKG_TTL_SECONDS,
+        # A dead writer must not fence an unchanged Firestore pointer for 30 days.
+        # Replace both old values, then expire both markers together.
+        lkg_ttl=LIVE_TTL_SECONDS if release.get("pending") else LKG_TTL_SECONDS,
     )
 
 

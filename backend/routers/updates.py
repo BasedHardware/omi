@@ -1226,6 +1226,9 @@ async def mutate_broken_beta(
     secret_key: str = Header(...),
 ):
     """Rollback or emergency-roll-forward only the hard-coded macOS Beta pointer."""
+    # After an ambiguous rollback failure, retry the identical request (including
+    # request_id). An uncommitted fence expires after five minutes. A committed
+    # rollback is replayed from its audit and republishes the target.
     _verify_admin_key(secret_key)
     try:
         if request.operation == "rollback":
