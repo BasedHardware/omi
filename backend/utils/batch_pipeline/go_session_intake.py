@@ -34,6 +34,7 @@ from database.batch_engine_pin import (
     GoCustodyConflict,
     begin_go_handoff,
     finish_external_go_handback,
+    is_earlier_sync_receipt,
     settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
@@ -304,8 +305,12 @@ def check_replay_target(store, uid, cid, receipt):
     (store or _default_pin_store()).run_read_only(read)
 
 
-async def prior_go_response(uid, previous, cid, *, store=None):
-    """Preserve the original Go handle after crossing the Python custody fence."""
+async def prior_go_response(uid, previous, cid, *, store=None, pin=None):
+    """Preserve the original Go handle after crossing the Python custody fence.
+
+    With the ``pin`` of an owner back in Go, None when Go would transcribe this failed file again: the ledger
+    row would repeat the old failure for good, so the retry goes to admission at the owner's current epoch.
+    """
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
     if cid:
@@ -321,6 +326,8 @@ async def prior_go_response(uid, previous, cid, *, store=None):
     status = await run_blocking(sync_executor, go_session.status, uid, handle)
     if not status or status.get('job_id') != handle:
         return sync_unavailable_response('go_status_missing')
+    if pin and pin.admits_go and status.get('reopenable') is True and is_earlier_sync_receipt(previous, pin.epoch):
+        return None
     response = start_response(status)
     receipt_replayed()
     return response

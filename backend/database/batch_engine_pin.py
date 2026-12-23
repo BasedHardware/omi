@@ -82,6 +82,19 @@ def require_python_admission(
         raise GoAdmissionRequired(pin)
 
 
+def is_earlier_sync_receipt(row: Mapping, epoch: int) -> bool:
+    """An ordinary file Go took before ``epoch``, as a handback left it in the content ledger."""
+    taken = row.get('engine_epoch')
+    return (
+        row.get('engine') == 'go'
+        and row.get('status') == 'go_session_receipt'
+        and 'kind' not in row
+        and 'record_content_id' not in row
+        and type(taken) is int
+        and 0 < taken < epoch
+    )
+
+
 def pin_fields(owner: Mapping) -> dict:
     """Preserve the stored fence verbatim, even if it cannot authorize work."""
     return {
@@ -359,12 +372,18 @@ def _project_external_receipts(store, uid, expected, after, receipts, *, operato
         for content_id, handle, cancelled in receipts:
             target = sync_content_document(client, uid, content_id)
             current = target.get(transaction=tx)
+            row = current.to_dict() or {}
             if not current.exists:
-                writes.append((target, handle, cancelled))
-            elif (current.to_dict().get('engine'), current.to_dict().get('job_id')) != ('go', handle):
+                writes.append((tx.create, target, handle, cancelled))
+            elif (row.get('engine'), row.get('job_id')) == ('go', handle):
+                continue
+            elif is_earlier_sync_receipt(row, expected.epoch):
+                # Go took this failed file again, and it decoded differently. The later receipt answers for it.
+                writes.append((tx.set, target, handle, cancelled))
+            else:
                 raise GoCustodyConflict('upload already has conflicting durable custody')
-        for target, handle, cancelled in writes:
-            tx.create(
+        for write, target, handle, cancelled in writes:
+            write(
                 target,
                 {
                     'engine': 'go',

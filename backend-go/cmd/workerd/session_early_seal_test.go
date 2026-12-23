@@ -300,6 +300,66 @@ func TestEarlySealReportsAFinishedDeletion(t *testing.T) {
 	}
 }
 
+// A file the GPU failed in the sealed epoch says it can be retried, and the retry at the next epoch is
+// transcribed once in the session it already had. Other failures do not offer a retry.
+func TestAFailedFileIsRetriedAfterItsEpochIsSealed(t *testing.T) {
+	p := newParkedOwner(t)
+	p.store.SecondTranscriber = true
+	p.mustAdmit(parkedEpoch, "failed", 100, true)
+	key := parkedKey(100)
+	status := func() (state string, reopenable bool) {
+		t.Helper()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sessionStatusPath+key.UploadID(), http.NoBody)
+		request.SetPathValue("handle", key.UploadID())
+		response := httptest.NewRecorder()
+		sessionHTTP{store: p.store, queue: p.queue}.status(response, request, "owner")
+		var body struct {
+			Status     string `json:"status"`
+			Reopenable bool   `json:"reopenable"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("status %d: %v", response.Code, err)
+		}
+		return body.Status, body.Reopenable
+	}
+	want := func(state string, reopenable bool) {
+		t.Helper()
+		if got, offered := status(); got != state || offered != reopenable {
+			t.Fatalf("status %s reopenable %t, want %s %t", got, offered, state, reopenable)
+		}
+	}
+	want("queued", false)
+	p.wantSeal(sealEarly, http.StatusOK, `{"drained":true,"epoch":4,"receipts":[`+p.receiptJSON("failed", 100, "false")+`],"version":1}`)
+	// The failure can come after the receipt was handed over.
+	p.exec(`UPDATE session_chunks SET state='failed',settled_at=now()`)
+	want("failed", false)
+	p.exec(`UPDATE session_chunks SET settled_at=NULL`)
+	want("failed", true)
+
+	objects := &restagedObjects{}
+	intake := session.Intake{Queue: p.queue, Store: p.store, Objects: objects}
+	retry := func() bool {
+		t.Helper()
+		receipt, err := intake.AdmitUpload(t.Context(), "owner", []session.Audio{{Bytes: []byte("clip"), CaptureStart: 100,
+			Duration: 1, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":5}`)}}, session.UploadDetails{Files: 1,
+			Lane: "fresh", EngineEpoch: parkedEpoch + 1, ContentID: parkedContent("failed"), Keys: []session.IdempotencyKey{key}})
+		if err != nil || receipt.Handle != key.UploadID() {
+			t.Fatalf("retry: %+v %v", receipt, err)
+		}
+		return receipt.Inserted
+	}
+	if !retry() || retry() || objects.staged != 1 {
+		t.Fatalf("retry must reopen the file once, staged %d", objects.staged)
+	}
+	want("queued", false)
+	var chunks, sessions int
+	if err := p.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM session_chunks),(SELECT count(*) FROM sessions)`).Scan(&chunks, &sessions); err != nil || chunks != 1 || sessions != 1 {
+		t.Fatalf("%d chunks in %d sessions: %v", chunks, sessions, err)
+	}
+	p.wantSeal(`{"epoch":5,"after":"","early":true}`, http.StatusOK,
+		`{"drained":true,"epoch":5,"receipts":[`+p.receiptJSON("failed", 100, "false")+`],"version":1}`)
+}
+
 func TestSealRejectsAMalformedEarlyRequest(t *testing.T) {
 	p := newParkedOwner(t)
 	for _, body := range []string{`{"epoch":4,"after":"","early":"yes"}`, `{"epoch":4,"after":"","soon":true}`} {

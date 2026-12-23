@@ -405,10 +405,17 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	var status sessionstore.UploadStatus
+	var status struct {
+		sessionstore.UploadStatus
+		// Reopenable says a retry of this file at the owner's current epoch would be transcribed again.
+		Reopenable bool `json:"reopenable,omitempty"`
+	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		status, err = s.store.Status(ctx, sc.Admitting(), handle)
+		status.UploadStatus, err = s.store.Status(ctx, sc.Admitting(), handle)
+		if err == nil && status.Failed > 0 {
+			status.Reopenable, err = s.store.ReopenableUpload(ctx, sc.Admitting(), handle)
+		}
 		return err
 	})
 	switch {

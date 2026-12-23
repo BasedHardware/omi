@@ -14,6 +14,11 @@ holds the receipts back, because it decides which ones are cancelled.
   Otherwise the owner waits for the drain as before.
 - An owner who turned cloud sync off is refused by Go, so the seal always answered 503. They now go to Python with
   their receipts. E2EE, account deletion and purge refusals are unchanged.
+- A file from an old epoch is answered from its ledger receipt. If Go would transcribe it again (its GPU attempt
+  failed and it had no second transcriber), the status says `reopenable` and the retry is admitted at the current
+  epoch. Without that the row would repeat the old failure for good. Other failures stay final, as they are in Go today.
+- A recording Go finished in an old epoch still releases the phone's copy, and a file sent for a sync-owned
+  recording is answered from its receipt.
 - With intake paused nothing changes. There is no new flag.
 
 Deploy workerd first. An older workerd refuses the new field with 422, and Python then asks in the old form.

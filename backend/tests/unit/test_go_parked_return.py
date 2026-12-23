@@ -242,6 +242,25 @@ def test_a_crash_resumes_at_the_saved_page(plane, monkeypatch):
     assert [r['after'] for r in workerd.requests] == ['', *(f'{n:064x}' for n in (100, 150, 150))]
 
 
+def test_a_pause_or_an_older_workerd_between_pages_keeps_the_owner_parked(plane, monkeypatch, clock):  # noqa: F811
+    store, rows = plane
+    workerd = Workerd([receipt(n) for n in range(1, 151)])
+    monkeypatch.setattr(go_session, '_call', workerd)
+    assert fence.settle_parked_go_owner(store, UID, EPOCH) == PARKED
+    halfway = dict(rows[OWNER])
+    workerd.early = False
+    with pytest.raises(go_session.GoEpochDraining):
+        retry(store)
+    workerd.early = True
+    serving(monkeypatch, clock, percent=100.0, intake={**OPEN, 'open': False})
+    with pytest.raises(go_session.GoEpochDraining):
+        retry(store)
+    assert rows[OWNER] == halfway and ledger(101) not in rows
+    serving(monkeypatch, clock, percent=100.0, intake=OPEN)
+    assert retry(store) == EnginePin('to_go', EPOCH + 1)
+    assert all(rows[ledger(n)]['job_id'] == receipt(n)['handle'] for n in range(1, 151))
+
+
 @pytest.mark.parametrize('settled', [EnginePin('to_go', EPOCH + 1), EnginePin('python', EPOCH + 1)])
 @pytest.mark.parametrize('page', [[], [receipt(1)]], ids=['empty', 'page'])
 def test_a_slower_retry_accepts_the_winners_move(plane, monkeypatch, settled, page):
@@ -273,3 +292,27 @@ def test_the_upload_that_moves_the_owner_continues_in_go(plane, monkeypatch):
     store, _ = plane
     monkeypatch.setattr(go_session, '_call', Workerd([receipt(1)]))
     assert asyncio.run(go_session_intake.admission_pin(UID, store)) == EnginePin('to_go', EPOCH + 1)
+
+
+@pytest.mark.parametrize(
+    'earlier,replaced',
+    [
+        ({'engine': 'go', 'engine_epoch': EPOCH - 2, 'status': 'go_session_receipt'}, True),
+        ({'engine': 'go', 'engine_epoch': EPOCH, 'status': 'go_session_receipt'}, False),
+        ({'engine': 'go', 'engine_epoch': EPOCH - 2, 'status': 'owner_cancelled'}, False),
+        ({'engine': 'go', 'engine_epoch': EPOCH - 2, 'status': 'go_session_receipt', 'kind': 'native_record'}, False),
+        ({'dispatch_protocol': 'batch_v1', 'status': 'completed'}, False),
+    ],
+)
+def test_a_file_retried_in_a_later_epoch_keeps_its_latest_receipt(plane, monkeypatch, earlier, replaced):
+    """A failed file is taken again at a later epoch. Another decode can give it another handle, which must
+    not refuse every upload of the owner at the next handback."""
+    store, rows = plane
+    rows[ledger(1)] = {**earlier, 'job_id': f'bp_go_{99:064x}'}
+    monkeypatch.setattr(go_session, '_call', Workerd([receipt(1)]))
+    if not replaced:
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='custody conflict'):
+            retry(store)
+        return
+    assert retry(store) == EnginePin('to_go', EPOCH + 1)
+    assert (rows[ledger(1)]['engine_epoch'], rows[ledger(1)]['job_id']) == (EPOCH, receipt(1)['handle'])

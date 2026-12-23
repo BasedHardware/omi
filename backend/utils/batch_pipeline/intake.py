@@ -44,7 +44,7 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_engine_pin import EnginePin, requires_python_byok
+from database.batch_engine_pin import EnginePin, is_earlier_sync_receipt, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
@@ -857,6 +857,12 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         target = await run_blocking(
             db_executor, store.run, lambda tx: tx.get('conversations', f'{uid}/{conversation_id}')
         )
+    if (
+        target.get('record_lane_owner') == 'batch_sync_v1'
+        and not (target.get('deleted') or target.get('sync_merged_into'))
+        and is_earlier_sync_receipt(previous, pin.epoch)
+    ):
+        return None  # Its own Go receipt answers, after the target is checked again.
     if target.get('record_lane_owner') or previous.get('record_content_id'):
         return await replay(pin, target)
     return None
@@ -976,9 +982,12 @@ async def accept_upload(
                 'client_platform': client_platform,
                 'intake_context': intake_context,
             },
+            routing_pin if replay_eligible else None,
         )
         if existing_response is not None:
             return existing_response
+        if previous.get('engine') == 'go':
+            previous = {}  # A file Go will transcribe again is admitted like a new one.
         pin = routing_pin
         if pin is None:
             try:
@@ -1749,11 +1758,15 @@ async def accept_upload(
 
 
 async def _existing_upload_response(
-    store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
+    store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding, pin
 ) -> JSONResponse | None:
     if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
-        future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return await go_session_intake.prior_go_response(uid, previous, binding.get('conversation_id'), store=store)
+        answer = await go_session_intake.prior_go_response(
+            uid, previous, binding.get('conversation_id'), store=store, pin=pin
+        )
+        if answer is not None:
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+        return answer
     refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
     if refused is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
