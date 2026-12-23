@@ -1084,6 +1084,12 @@ def test_late_privacy_sweep_recovers_an_inflight_object(plane, monkeypatch, tmp_
     # The delayed provider write lands after the privacy mutation, while the
     # original create-only receipt still predates the new policy.
     stale.upload_from_string(b'in-flight object')
+    # workerd stages audio without a receipt; only an account wipe sweeps that prefix.
+    staging = f'batch-pipeline/batch_pipeline_prod/session-staging/owners/{plane.key}/chunk/audio'
+    staged = storage.bucket(name).blob(staging)
+    other_staged = storage.bucket(name).blob(staging.replace(plane.key, 'another-owner-key'))
+    staged.upload_from_string(b'staged by a leased worker')
+    other_staged.upload_from_string(b'another owner')
     if reason != 'account_deleted':
         new, fresh = receipt('newer')
         fresh.upload_from_string(b'new-policy object')
@@ -1096,7 +1102,7 @@ def test_late_privacy_sweep_recovers_an_inflight_object(plane, monkeypatch, tmp_
     clock[0] = pending + timedelta(seconds=10)
     legal_holds.place_legal_hold(uid, issuer='legal_hold_service', firestore_client=client)
     assert sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'held': 1}
-    assert old.get().exists and stale.exists()
+    assert old.get().exists and stale.exists() and staged.exists()
     legal_holds.place_legal_hold(uid, issuer='legal_hold_service', active=False, firestore_client=client)
 
     clock[0] += sweeps.HOLD_RETRY + timedelta(seconds=5)
@@ -1111,6 +1117,7 @@ def test_late_privacy_sweep_recovers_an_inflight_object(plane, monkeypatch, tmp_
     assert not intent.reference.get().exists
     assert not old.get().exists and not stale.exists()
     assert other.get().exists and unrelated.exists()
+    assert staged.exists() is (reason != 'account_deleted') and other_staged.exists()
     if reason != 'account_deleted':
         assert new.get().exists and fresh.exists()
     if scoped:

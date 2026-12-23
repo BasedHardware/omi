@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:mcumgr_flutter/mcumgr_flutter.dart' as mcumgr;
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/home/firmware_mixin.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -16,6 +18,67 @@ import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
 const _missing = 'UpdateManagerDoesNotExist';
 
 void main() {
+  const channel = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.getBluetoothState';
+  for (final scenario in [
+    (offOnRetry: false, resume: 'on'),
+    (offOnRetry: true, resume: 'unauthorized'),
+    (offOnRetry: false, resume: 'unknown'),
+  ]) {
+    final offOnRetry = scenario.offOnRetry;
+    testWidgets(
+        'iOS stops before acquiring an MCU manager with Bluetooth off (retry: $offOnRetry, resume: ${scenario.resume})',
+        (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var reads = 0;
+      var poweredOff = true;
+      final first = _Manager(errorCode: offOnRetry ? _missing : null);
+      final factory = _Factory(first, _Manager(errorCode: null));
+      final provider = _DeviceProvider();
+      final analytics = _Analytics();
+      final key = GlobalKey<_FirmwareState>();
+      await tester.pumpWidget(InheritedProvider<DeviceProvider>.value(
+        value: provider,
+        child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
+      ));
+      final state = key.currentState!;
+      messenger.setMockMessageHandler(channel, (_) async {
+        reads++;
+        final initial = offOnRetry && reads == 1 ? 'on' : 'off';
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[poweredOff ? initial : scenario.resume]);
+      });
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await tester.runAsync(() async {
+          final directory = await Directory.systemTemp.createTemp('firmware-radio-');
+          try {
+            final file = await File('${directory.path}/firmware.zip').writeAsBytes([1]);
+            await state.startMCUDfu(BtDevice.empty(), zipFilePath: file.path);
+            expect(factory.acquisitions, offOnRetry ? 1 : 0);
+            expect(first.kills, offOnRetry ? 1 : 0);
+            expect(state.isInstalling, isFalse);
+            expect(state.updateFailure, FirmwareUpdateFailure.bluetoothOff);
+            expect(provider.resets, 1);
+            expect(analytics.events.map((row) => row.name), ['Firmware Update Started', 'Firmware Update Failed']);
+            expect(analytics.events.last.properties['failure_class'], 'disconnected');
+            poweredOff = false;
+            await state.startMCUDfu(BtDevice.empty(), zipFilePath: file.path);
+            expect(factory.acquisitions, offOnRetry ? 2 : 1);
+            expect(state.isInstalling, isTrue);
+            expect(state.updateFailure, isNull);
+            expect(reads, offOnRetry ? 3 : 2);
+          } finally {
+            await directory.delete(recursive: true);
+          }
+        });
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      } finally {
+        messenger.setMockMessageHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
   const scenarios = [
     (name: 'retries a missing handle once', code: _missing, retryCode: null, progress: false, acquisitions: 2),
     (
@@ -113,8 +176,15 @@ void main() {
     expect(analytics.events.last.properties['failure_class'], 'upload_error');
   });
 
-  for (final (legacy, wedged) in [(false, true), (true, true), (false, false), (true, false)]) {
-    testWidgets('${wedged ? 'wedged' : 'failed'} disconnect stops DFU before acquisition (legacy: $legacy)',
+  for (final (legacy, wedged, ios) in [
+    (false, true, false),
+    (true, true, false),
+    (false, false, false),
+    (true, false, false),
+    (false, false, true),
+    (true, false, true),
+  ]) {
+    testWidgets('${wedged ? 'wedged' : 'failed'} disconnect stops DFU before acquisition (legacy: $legacy, iOS: $ios)',
         (tester) async {
       final factory = _Factory(_Manager(errorCode: null), _Manager(errorCode: null));
       final provider = _DeviceProvider()..disconnect = Completer<void>();
@@ -125,13 +195,26 @@ void main() {
         child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
       ));
       final state = key.currentState!..isLegacySecureDFU = legacy;
-      final attempt = state.startDfu(BtDevice.empty().copyWith(id: 'selected'), zipFilePath: 'unused');
-      if (!wedged) provider.disconnect!.completeError(StateError('Native BLE release was not acknowledged'));
-      await tester.pump(const Duration(seconds: 3));
-      await attempt;
+      var reads = 0;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(channel, (_) async {
+        reads++;
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['off']);
+      });
+      debugDefaultTargetPlatformOverride = ios ? TargetPlatform.iOS : TargetPlatform.android;
+      try {
+        final attempt = state.startDfu(BtDevice.empty().copyWith(id: 'selected'), zipFilePath: 'unused');
+        if (!wedged) provider.disconnect!.completeError(StateError('Native BLE release was not acknowledged'));
+        await tester.pump(const Duration(seconds: 3));
+        await attempt;
+      } finally {
+        messenger.setMockMessageHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
+      expect(reads, ios ? 1 : 0);
       expect(provider.preparedId, 'selected');
       expect(provider.resets, 1);
-      expect(state.updateFailure, FirmwareUpdateFailure.install);
+      expect(state.updateFailure, ios ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
       expect(analytics.events.last.properties['failure_class'], 'disconnected');
       if (wedged) provider.disconnect!.complete();
       await tester.pump(const Duration(seconds: 3));
