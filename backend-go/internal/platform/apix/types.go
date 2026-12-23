@@ -85,7 +85,6 @@ type Route struct {
 
 // Refusal is one upload 503 before it is written.
 type Refusal struct {
-	Reason Reason
 	// Body is the encoded original body, nil when it has none.
 	Body []byte
 	// Header is a copy of the headers the reply adds.

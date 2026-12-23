@@ -124,7 +124,7 @@ func (p Ports) settle(r apix.Refusal) (headers, any) {
 	code := plain(original["code"])
 	reason := code
 	if reason == "" {
-		reason = string(r.Reason)
+		reason = "unknown" // As in Python, a shell refusal has no body code of its own.
 	}
 	client := affectedClient(r.Request)
 	mark := func(outcome string) {

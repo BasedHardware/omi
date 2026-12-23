@@ -304,18 +304,17 @@ func TestShellUploadRefusals(t *testing.T) {
 		name, original string
 		deps           apitest.Deps
 		handle         func(context.Context, apix.Input) (output, error)
-		reason         string
 		// blind marks a body the transport already owns: its names cannot be read, so it counts as old.
 		blind bool
 	}{
-		{"gate", "gate", apitest.Deps{Gate: outageGate{}}, nil, "gate_unavailable", false},
-		{"auth", "auth", apitest.Deps{Auth: down}, nil, "auth_unavailable", false},
+		{"gate", "gate", apitest.Deps{Gate: outageGate{}}, nil, false},
+		{"auth", "auth", apitest.Deps{Auth: down}, nil, false},
 		{"handler error", "auth", apitest.Deps{}, func(context.Context, apix.Input) (output, error) {
 			return output{}, &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authorization temporarily unavailable"}
-		}, "auth_unavailable", false},
-		{"failed hop after parsing", "empty", apitest.Deps{UploadProxy: markProxy(t, true, failedHop{})}, forward(true), "unknown", false},
-		{"failed hop, slot busy", "empty", apitest.Deps{UploadProxy: markProxy(t, true, failedHop{consume: true})}, forward(false), "unknown", false},
-		{"failed streamed hop", "empty", apitest.Deps{UploadProxy: markProxy(t, false, failedHop{consume: true})}, nil, "unknown", true},
+		}, false},
+		{"failed hop after parsing", "empty", apitest.Deps{UploadProxy: markProxy(t, true, failedHop{})}, forward(true), false},
+		{"failed hop, slot busy", "empty", apitest.Deps{UploadProxy: markProxy(t, true, failedHop{consume: true})}, forward(false), false},
+		{"failed streamed hop", "empty", apitest.Deps{UploadProxy: markProxy(t, false, failedHop{consume: true})}, nil, true},
 	} {
 		b := openMarks(t, f.Now, local, tc.deps)
 		b.handle = tc.handle
@@ -327,7 +326,7 @@ func TestShellUploadRefusals(t *testing.T) {
 			}
 			t.Run(tc.name+" "+age, func(t *testing.T) {
 				sameAnswer(t, b.send(markRequest(t, local, sent.Files, sent.Request)), want)
-				if len(b.seen) != 1 || b.seen[0] != (markSeen{"POST", want.Outcome, want.Client, tc.reason}) {
+				if len(b.seen) != 1 || b.seen[0] != (markSeen{"POST", want.Outcome, want.Client, "unknown"}) {
 					t.Errorf("counted %v", b.seen)
 				}
 			})

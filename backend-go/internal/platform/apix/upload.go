@@ -53,7 +53,7 @@ func (s *uploadSource) Read(p []byte) (int, error) {
 
 // refused applies the route's final form to r's headers and returns the replacement body.
 func (x *exchange) refused(r *reply, payload []byte) any {
-	refusal := Refusal{Reason: r.reason, Body: payload, Header: maps.Clone(r.header),
+	refusal := Refusal{Body: payload, Header: maps.Clone(r.header),
 		Request: x.input(nil).Header, Files: x.names.files, Named: x.names.known}
 	if !x.names.known && x.names.source != nil && !x.names.source.consumed && !x.s.stopped.Load() {
 		refusal.Upload = x.names.source
