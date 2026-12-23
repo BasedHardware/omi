@@ -513,21 +513,32 @@ def wait_for_rollback(target, expected_digest, run):
         pods = run("get", "pods", "-l", labels, "-o", "json")["items"]
         active = [p for p in pods if not p["metadata"].get("deletionTimestamp")
                   and p.get("status", {}).get("phase") not in ("Succeeded", "Failed")]
-        desired = spec["replicas"]
-        ready = sum(ready_worker(p.get("status", {}), expected_digest) for p in active)
-        if (desired > 0 and status.get("observedGeneration") == obj["metadata"]["generation"]
-                and status.get("updatedReplicas") == status.get("readyReplicas") == desired == len(active) == ready):
-            print(f"{TARGET}: {ready}/{desired} Ready pods on {expected_digest}")
+        # Rollout status already established convergence. The HPA may now be
+        # adding pods that have the right pin but are still waiting for GPUs.
+        ready = sum(pod_ready(p) for p in active)
+        if (ready > 0 and status.get("observedGeneration") == obj["metadata"]["generation"]
+                and status.get("updatedReplicas") == len(active) and status.get("readyReplicas") == ready
+                and all(worker_matches(p, target["image"]) for p in active)):
+            print(f"{TARGET}: {ready} Ready pods on {expected_digest}")
             return
-        require(time.monotonic() < deadline, f"rollback timed out: {ready}/{desired} Ready pods on {expected_digest}")
+        require(time.monotonic() < deadline, f"rollback timed out verifying {ready} Ready pods on {expected_digest}")
         time.sleep(5)
 
 
-def ready_worker(status, expected_digest):
+def pod_ready(pod):
+    return any(c["type"] == "Ready" and c["status"] == "True"
+               for c in pod.get("status", {}).get("conditions", []))
+
+
+def worker_matches(pod, image):
+    status = pod.get("status", {})
     worker = next((c for c in status.get("containerStatuses", []) if c["name"] == "worker"), {})
-    return (status.get("phase") == "Running" and worker.get("ready") is True
-            and any(c["type"] == "Ready" and c["status"] == "True" for c in status.get("conditions", []))
-            and worker.get("imageID", "").split("://")[-1].split("@")[-1] == expected_digest)
+    image_id = worker.get("imageID", "")
+    if pod_ready(pod) and (status.get("phase") != "Running" or worker.get("ready") is not True):
+        return False
+    if not image_id and status.get("phase") == "Pending":
+        return any(c["name"] == "worker" and c["image"] == image for c in pod["spec"]["containers"])
+    return image_id.split("://")[-1].split("@")[-1] == image.split("@")[1]
 
 
 def verify(receipt, run=kubectl, *, rollback_digest=None):

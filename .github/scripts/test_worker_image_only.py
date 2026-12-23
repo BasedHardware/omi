@@ -228,6 +228,21 @@ class PreservationTests(unittest.TestCase):
         sleep.assert_called_once_with(5)
         self.assertEqual(self.cluster.writes, 0)
 
+        pending = {"metadata": {}, "status": {"phase": "Pending"},
+                   "spec": {"containers": [{"name": "worker", "image": OLD}]}}
+        with mock.patch.dict(obj["spec"], replicas=3), mock.patch.dict(obj["status"], updatedReplicas=3):
+            self.cluster.pods.append(pending)
+            worker.verify(receipt, self.cluster, rollback_digest=digest)
+            pending["spec"]["containers"][0]["image"] = NEW
+            with mock.patch.object(worker.time, "monotonic", side_effect=[0, 120]):
+                with self.assertRaisesRegex(ValueError, "timed out"):
+                    worker.verify(receipt, self.cluster, rollback_digest=digest)
+            pending["spec"]["containers"][0]["image"] = OLD
+            pending["status"] = {"phase": "Running", "containerStatuses": [
+                {"name": "worker", "ready": False, "imageID": OLD}]}
+            worker.verify(receipt, self.cluster, rollback_digest=digest)
+            self.cluster.pods.pop()
+
         for field in ("readyReplicas", "observedGeneration", "updatedReplicas"):
             with mock.patch.dict(obj["status"], {field: 1}), mock.patch.object(worker.time, "monotonic", side_effect=[0, 120]):
                 with self.assertRaisesRegex(ValueError, "timed out"):
@@ -1666,9 +1681,9 @@ class WorkflowTests(unittest.TestCase):
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
         ('deploy', 1, 'Validate Environment Input'): "3b0271d1daa8fed0f05999b9560c20f54d2ab832ba4b542c20af44a6fa8126d8",
-        ('deploy', 2, 'Delete huge unnecessary tools folder'): "798bb50e5616605111c28ef8ff52a389fcc7b87cb01e77da255bbce1406c9ca4",
+        ('deploy', 2, 'Delete huge unnecessary tools folder'): "496e7aba08a76c8e0b34f81ecc69e45598d04711050ebe106ba8402639048374",
         ('deploy', 4, "Fetch main's commit history"): "a54be3cdb8e99a486639a452ed3a535f807c2b0d24b18d711c791d621f01efed",
-        ('deploy', 5, 'Select merged production source and image tag'): "e585ffe70831e15e137d9e344a33c9c07609cad7ea84b192ade0107858248b41",
+        ('deploy', 5, 'Select merged production source and image tag'): "8b198e9602520496adc3871e8fbfa5a9b8ef90388e6a822c529b4c6a5c4c89f8",
         ('deploy', 10, 'Resolve deployment target'): "5460bf242c4355f8202f1d417c30f06a2d4fbf9a4b87630d3a3845b5f541388c",
         ('deploy', 14, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
         ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
