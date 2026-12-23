@@ -31,6 +31,7 @@ def test_counter_has_a_baseline_for_every_closed_label_pair():
 
 @pytest.mark.asyncio
 async def test_listen_counts_two_failed_channels_once_only_at_session_end(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')
     before = counts()
     archive = live_audio_archive.LiveAudioArchive(host())
     monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: True)
@@ -40,20 +41,21 @@ async def test_listen_counts_two_failed_channels_once_only_at_session_end(remote
         await archive.close()
     assert counts() == before
     with pytest.raises(storage.audio_packs.CaptureDeleted):
-        await archive.close(session_end=True)
+        await archive.leave()
     before['deletion_gate', 'private'] += 1
     assert counts() == before
 
 
 @pytest.mark.asyncio
 async def test_listen_projection_failure_keeps_pack_but_has_receipt(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')
     before = counts()
     archive = live_audio_archive.LiveAudioArchive(host())
     monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
     monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', MagicMock(side_effect=OSError))
     await archive.append(b'\x01\x00', 'conversation', 1000, 1)
     with pytest.raises(OSError):
-        await archive.close(session_end=True)
+        await archive.leave()
     assert archive.uncommitted
     assert counts() == before
 

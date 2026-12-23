@@ -50,6 +50,7 @@ apps_collection = 'plugins_data'
 app_analytics_collection = 'plugins'
 testers_collection = 'testers'
 APP_SUBSCRIPTION_IDS_FIELD = 'paid_app_subscription_ids'
+_FIRESTORE_IN_LIMIT = 30
 
 
 def record_paid_app_subscription_id(uid: str, app_id: str, subscription_id: str) -> None:
@@ -294,14 +295,19 @@ def get_public_unapproved_apps_db(uid: str) -> List[Dict[str, Any]]:
 def get_apps_for_tester_db(uid: str) -> List[Dict[str, Any]]:
     tester_ref = db.collection(testers_collection).document(uid)
     doc = tester_ref.get()
-    if doc.exists:
-        apps = _typed_doc(doc).get('apps', [])
-        if not apps:
-            return []
-        filters = [FieldFilter('approved', '==', False), FieldFilter('id', 'in', apps)]
+    if not doc.exists:
+        return []
+    apps = _typed_doc(doc).get('apps') or []
+    app_ids = list(dict.fromkeys(apps))
+    if not app_ids:
+        return []
+    results: List[Dict[str, Any]] = []
+    for i in range(0, len(app_ids), _FIRESTORE_IN_LIMIT):
+        chunk = app_ids[i : i + _FIRESTORE_IN_LIMIT]
+        filters = [FieldFilter('approved', '==', False), FieldFilter('id', 'in', chunk)]
         public_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-        return [_typed_doc(doc) for doc in public_apps]
-    return []
+        results.extend(_typed_doc(app_doc) for app_doc in public_apps)
+    return results
 
 
 def add_app_to_db(app_data: Dict[str, Any]) -> None:

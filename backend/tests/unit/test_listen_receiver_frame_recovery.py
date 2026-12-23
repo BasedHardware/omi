@@ -241,15 +241,14 @@ async def test_archive_wait_starts_after_transcript_drain(monkeypatch):
     async def drain(*args):
         tail_sent.set()
 
-    async def slow_archive(*, session_end):
-        assert session_end
+    async def slow_archive():
         assert tail_sent.is_set()
         assert receiver.stt_drain_complete.is_set()
         assert not host.state.active
         await release_archive.wait()
 
     monkeypatch.setattr(receiver, '_teardown_body', drain)
-    monkeypatch.setattr(receiver.raw_archive, 'close', slow_archive)
+    monkeypatch.setattr(receiver.raw_archive, 'leave', slow_archive)
     task = asyncio.create_task(receiver.receive_data())
     try:
         await asyncio.wait_for(receiver.stt_drain_complete.wait(), timeout=1)
@@ -295,7 +294,7 @@ async def test_storage_quota_refusal_does_not_escape_shutdown(monkeypatch, caplo
     drain = AsyncMock()
     archive_close = AsyncMock()
     monkeypatch.setattr(receiver, '_drain_stt_sockets', drain)
-    monkeypatch.setattr(receiver.raw_archive, 'close', archive_close)
+    monkeypatch.setattr(receiver.raw_archive, 'leave', archive_close)
 
     await receiver.receive_data()
 
@@ -343,7 +342,7 @@ async def test_unexpected_receive_error_has_a_bounded_site_and_keeps_1011(monkey
     monkeypatch.setattr(
         receiver.raw_archive, 'append', AsyncMock(side_effect=error if operation == 'archive' else None)
     )
-    monkeypatch.setattr(receiver.raw_archive, 'close', AsyncMock())
+    monkeypatch.setattr(receiver.raw_archive, 'leave', AsyncMock())
     audio = 'true' if operation in ('archive', 'pusher') else 'false'
     metric = OMI_LISTEN_RECEIVE_FAILURES_TOTAL.labels(operation, 'runtime', 'ios', 'omi', audio, 'soniox')
     before = metric._value.get()

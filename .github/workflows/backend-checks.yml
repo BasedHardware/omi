@@ -10,7 +10,89 @@ on:
         required: false
         default: ''
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: main
+    # Superset of the detect-changes has_backend_runtime_env filter that gates
+    # static-contracts; test_main_push_ci_economy.py checks it stays one.
+    # Two scripts are listed as `.*` because test_run_checks.py and
+    # check-deployment-concurrency.py read their literal .py path in a workflow
+    # as a step that runs them.
+    paths:
+      - 'backend/charts/backend-listen/**'
+      - 'backend/config/__init__.py'
+      - 'backend/config/firestore_read_levers.py'
+      - 'backend/config/live_stt_gpu_fleet.py'
+      - 'backend/config/memory_rollout.py'
+      - 'backend/config/object_lake.py'
+      - 'backend/config/plan_catalog.py'
+      - 'backend/config/plan_catalog_generated.py'
+      - 'backend/config/policy/*.py'
+      - 'backend/config/prerecorded_stt.py'
+      - 'backend/config/rate_card.py'
+      - 'backend/config/rate_card_versions.py'
+      - 'backend/config/refactor_modes.py'
+      - 'backend/config/refactor_switches.py'
+      - 'backend/config/rollout_cohorts.py'
+      - 'backend/config/stt_provider_policy.py'
+      - 'backend/deploy/_generate_runtime_env_sources.py'
+      - 'backend/deploy/compose_runtime_env.py'
+      - 'backend/deploy/generate_read_lever_manifest.py'
+      - 'backend/deploy/runtime_env.yaml'
+      - 'backend/deploy/runtime_env/**'
+      - 'backend/docs/runbooks/prod_hotfix_runbook.mdx'
+      - 'backend/scripts/__init__.py'
+      - 'backend/scripts/attach_cloud_run_gmp_sidecar.py'
+      - 'backend/scripts/check_mcp_oauth_deploy_contract.*'
+      - 'backend/scripts/cloud_run_scope.py'
+      - 'backend/scripts/cloud_run_traffic_snapshot.py'
+      - 'backend/scripts/deploy_status_report.py'
+      - 'backend/scripts/firestore_workflow_policy.py'
+      - 'backend/scripts/pre-deploy-check.sh'
+      - 'backend/scripts/preflight-cloud-run-deploy.py'
+      - 'backend/scripts/render_backend_runtime_env.py'
+      - 'backend/scripts/render_gke_backend_config.py'
+      - 'backend/scripts/repair_cloud_run_traffic.py'
+      - 'backend/scripts/runtime_env_canary_ops.py'
+      - 'backend/scripts/runtime_env_capability_contracts.py'
+      - 'backend/scripts/runtime_env_compat.py'
+      - 'backend/scripts/runtime_env_durable_dispatch_contracts.py'
+      - 'backend/scripts/runtime_env_memory_contract.py'
+      - 'backend/scripts/runtime_env_parakeet_contract.py'
+      - 'backend/scripts/runtime_env_validation/**'
+      - 'backend/scripts/sync_backfill_routing.py'
+      - 'backend/scripts/validate-backend-runtime-env.py'
+      - 'backend/scripts/validate_forward_audio_lifecycle.py'
+      - 'backend/scripts/validate_frame_request_bucket_contract.py'
+      - 'backend/scripts/validate_object_lake_bucket_contract.py'
+      - 'backend/scripts/validate_storage_lifecycle.py'
+      - 'backend/scripts/verify_backend_release_vector.*'
+      - 'backend/scripts/verify_k8s_secret_keys.py'
+      - 'backend/scripts/verify_pusher_cohost_env_diff.py'
+      - 'backend/tests/fixtures/deploy_status/**'
+      - 'backend/tests/unit/test_backend_runtime_env_validator.py'
+      - 'backend/tests/unit/test_check_cloud_run_env_drift.py'
+      - 'backend/tests/unit/test_cloud_run_forbidden_env_deploy.py'
+      - 'backend/tests/unit/test_cloud_run_traffic_snapshot.py'
+      - 'backend/tests/unit/test_deploy_status_report.py'
+      - 'backend/tests/unit/test_mcp_oauth_deploy_contract.py'
+      - 'backend/tests/unit/test_preflight_cloud_run_deploy.py'
+      - 'backend/tests/unit/test_render_backend_runtime_env.py'
+      - 'backend/tests/unit/test_render_gke_backend_config.py'
+      - 'backend/tests/unit/test_repair_cloud_run_traffic.py'
+      - 'backend/tests/unit/test_verify_backend_release_vector.py'
+      - 'backend/utils/__init__.py'
+      - 'backend/utils/pusher_storage_budget.py'
+      - 'backend/utils/staging_fence.py'
+      - 'docs/docs.json'
+      - '.github/actions/deploy-backend-stack/**'
+      - '.github/actions/detect-changes/**'
+      - '.github/actions/sync-backfill-lifecycle/**'
+      - '.github/scripts/check_backend_deploy_source_admission.py'
+      - '.github/scripts/test_check_backend_deploy_source_admission.py'
+      - '.github/workflows/backend-checks.yml'
+      - '.github/workflows/gcp_backend*.yaml'
+      - '.github/workflows/gcp_backend*.yml'
+      - '.github/workflows/repo-checks.yml'
 
 concurrency:
   group: backend-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
@@ -36,6 +118,7 @@ env:
 jobs:
   changes:
     name: Detect Changes
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
@@ -142,7 +225,10 @@ jobs:
     name: Static Contracts
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.has_backend_runtime_env == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.changes.outputs.has_backend_runtime_env == 'true')
+      }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

@@ -175,6 +175,8 @@ hour, because nothing ran the pin. If you mark a **guardrail** `slow` — a code
 an exact-set pin — add its file to `tests/slow_guardrail_manifest.txt` so
 `scripts/run-slow-guardrails-ci.sh` runs it. That lane is unselected and unconditional by design: a check
 whose job is to notice a change nobody anticipated cannot be gated on the change set that triggered the run.
+It runs on in-scope merge groups, main pushes and nightly, not on pull requests, so run that script yourself
+when a change could trip a guardrail; otherwise the merge queue reports it.
 Stress and network tests still belong in `slow` with no manifest entry.
 
 ## Asana project chooser regression
