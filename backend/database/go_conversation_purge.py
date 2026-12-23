@@ -56,7 +56,7 @@ def _living_survivor(transaction, user_ref, conversation_id):
     return None
 
 
-def delete_document(client, conversation_ref, uid, conversation_id, merged_into=None):
+def delete_document(client, conversation_ref, uid, conversation_id, merged_into=None, *, merge_claim=None):
     """Read the binding and remove the conversation in the same commit as the notice.
 
     A merge is not a deletion. While the merged row lives, a Go-bound source keeps a redirect with
@@ -69,7 +69,11 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
 
     @firestore.transactional
     def commit(transaction):
-        row = conversation_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+        if merge_claim is not None:
+            row = conversation_ref.get(transaction=transaction).to_dict() or {}
+            merge_claim.check(client, transaction, uid, conversation_id, row)
+        else:
+            row = conversation_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
         survivor = None
         if merged_into and row.get(GO_SESSION_BINDING):
             user_ref = client.collection('users').document(uid)
