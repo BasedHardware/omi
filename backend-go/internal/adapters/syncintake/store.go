@@ -159,7 +159,14 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 	if err != nil {
 		return api.Status{}, err
 	}
+	reopen := false
 	if handle != "" {
+		// A chunk a new upload may reopen sends this upload to admission again.
+		if reopen, err = s.Receipts.ReopenableUpload(ctx, a, handle); err != nil {
+			return api.Status{}, api.ErrUnavailable
+		}
+	}
+	if handle != "" && !reopen {
 		// The claim read held these barriers before this lookup.
 		status, e := s.Receipts.Projection(ctx, a, handle)
 		if e != nil || status.JobID != handle {
@@ -283,6 +290,8 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 type Receipts interface {
 	ExternalUpload(context.Context, queue.Admitting, string, int64) (string, error)
 	Projection(context.Context, queue.Admitting, string) (api.Status, error)
+	// ReopenableUpload reports whether a new upload may reopen a failed chunk of this one.
+	ReopenableUpload(context.Context, queue.Admitting, string) (bool, error)
 }
 
 // Originals records ownership of each newly created immutable generation.
@@ -317,6 +326,10 @@ func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (
 		}
 		id, err := s.Receipts.ExternalUpload(ctx, a, content, auth.epoch)
 		if err != nil || id == "" {
+			return err
+		}
+		// A miss sends the phone's retry to admission, which reopens it.
+		if reopen, err := s.Receipts.ReopenableUpload(ctx, a, id); reopen || err != nil {
 			return err
 		}
 		status, err = s.Receipts.Projection(ctx, a, id)

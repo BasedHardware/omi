@@ -245,19 +245,27 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
-	out, err := insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+	reopenExpired := !s.DisableExpiredHoldReupload && details.Kind == session.ExternalUpload
+	out, err := insertUpload(ctx, tx, uid, handle, chunks, details, plan, reopenExpired)
 	if err == nil && s.SecondTranscriber && details.Kind == session.ExternalUpload {
 		err = s.reopenFailed(ctx, tx, chunks, &out)
 	}
 	return out, err
 }
 
-func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+// reopenExpired lets a chunk intake staged again, whose hold expired, be
+// admitted as new: it is stamped against the owner's allowance with the rest.
+func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan, reopenExpired bool) (admittedUpload, error) {
 	var out admittedUpload
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		if err == nil && reopenExpired && !fresh && row.State == session.Failed && c.State == session.Pending {
+			if fresh, err = reopenExpiredHold(ctx, tx, c); err == nil && fresh {
+				row, err = lookup(ctx, tx, uid, c.Key)
+			}
+		}
 		if err != nil {
 			return out, err
 		}

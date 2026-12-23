@@ -108,6 +108,11 @@ if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/nu
   echo 'intake accepted a second transcriber value the binary would not read' >&2; exit 1
 fi
 
+# SCA-10637: reopening expired holds on resend is on in the binary; the chart renders only an explicit choice.
+[[ "$intake_render" != *GO_BATCH_EXPIRED_HOLD_REUPLOAD* ]] || { echo 'default intake pinned the expired hold switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.expiredHoldReupload=off)" == *'{name: GO_BATCH_EXPIRED_HOLD_REUPLOAD, value: "off"}'* ]] ||
+  { echo 'expired hold kill switch did not render' >&2; exit 1; }
+
 # SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
 [[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.keepStagedAudio=off)" == *'{name: GO_BATCH_KEEP_STAGED_AUDIO, value: "off"}'* ]] ||

@@ -212,6 +212,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	store := sessionstore.New(pool, q)
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
+	store.DisableExpiredHoldReupload = !cfg.session.expiredHoldReupload
 	store.KeepStagedAudio = cfg.session.keepStagedAudio
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {

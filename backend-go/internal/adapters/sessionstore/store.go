@@ -36,6 +36,9 @@ type Store struct {
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
 	// lets a new upload reopen such a chunk.
 	SecondTranscriber bool
+	// DisableExpiredHoldReupload stops a new upload from reopening a chunk
+	// whose out-of-minutes hold expired. Off (the zero value) reopens it.
+	DisableExpiredHoldReupload bool
 	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
 	// deletes it at settlement.
 	KeepStagedAudio bool

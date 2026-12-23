@@ -110,6 +110,8 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		store.RegisterRouteEvents(b.metrics)
 	}
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	// Kill switch: "off" stops a resend from reopening audio whose hold expired.
+	store.DisableExpiredHoldReupload = os.Getenv("GO_BATCH_EXPIRED_HOLD_REUPLOAD") == "off"
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
 		return nil, synchttp.Ports{}, errors.New("sync upload requires one protected session owner")

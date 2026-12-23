@@ -20,6 +20,7 @@ type sessionConfig struct {
 	disableAmbientIdleOnly            bool
 	routeMetrics                      bool
 	secondTranscriber                 bool
+	expiredHoldReupload               bool
 	keepStagedAudio                   bool
 	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
@@ -69,6 +70,10 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.secondTranscriber, err = sessionSwitch(lookup, "GO_BATCH_GPU_SECOND_TRANSCRIBER")
+	if err != nil {
+		return err
+	}
+	s.expiredHoldReupload, err = sessionSwitch(lookup, "GO_BATCH_EXPIRED_HOLD_REUPLOAD")
 	if err != nil {
 		return err
 	}
