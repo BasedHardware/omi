@@ -5351,6 +5351,14 @@ for _entry in (
         },
     ),
     DriverEntry(
+        'database.raw_live_routes.committed_and_pending_routes',
+        base={'uid': UID, 'cid': 'conv-1'},
+        neutrals={
+            'limit': (64, 'inventory cap with one overflow sentinel'),
+            'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
+        },
+    ),
+    DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
     ),

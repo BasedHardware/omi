@@ -437,3 +437,27 @@ pusher through a lead-approved train. This restores known lossy legacy caps;
 retain all existing outbox objects and source WALs, record the incident ruling
 and restore custody as soon as storage is healthy. Re-enable by removing that
 override or setting it to `true`.
+
+## Regional packs without a receipt (SCA-10567)
+
+A regional pack is stored in four steps: reserve, media, manifest, receipt. Readers see only
+receipts. A new regional reservation carries `pending_for` until its receipt is published. Strict
+raw inventories (admission, partial and retry admission, cold projection rebuild) read committed
+and pending routes in one query. If a route is pending, they list the recording's regional
+`raw-live/` prefix once, verify the stored media and manifest bytes, and publish the receipt its
+writer would have published. The publish transaction applies the same tombstone, account deletion
+and destructive-operation checks. No object is written, replaced or deleted.
+
+A failed recovery keeps the audio and the pending route, and the next strict inventory tries again.
+The inventory continues with the committed receipts, as it did before.
+`missing_manifest` means the media exists but its frame positions were never stored, so only the
+original writer can finish it. Counts are attempts, so one pack can count more than once. A
+reservation with no media holds no audio and is not counted.
+
+    sum(increase(omi_audio_custody_recovered_packs_total[1h]))
+    sum by (reason) (increase(omi_audio_custody_unrecovered_packs_total[1h]))
+    sum by (reason) (increase(omi_fallback_total{component="audio_custody",from_mode="regional_receipt_recovery"}[1h]))
+
+`RAW_LIVE_RECEIPT_RECOVERY_ENABLED=false` on the backend and pusher services stops the marker and
+the recovery. Reservations made before this change, or while the switch is off, have no marker and
+are not recovered.

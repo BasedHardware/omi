@@ -12,7 +12,8 @@ With `PUSHD_REGIONAL_RAW_LIVE=on` and Python's raw-live switch enabled, each
 conversation-linked media path reserves its bucket in `users/{uid}/raw_live_routes`.
 The Python 64-bit cohort selects new routes only. Existing private media stays private.
 Regional manifest names use the media digest. Both immutable generations must commit
-before the receipt becomes discoverable. Published retries verify those generations
+before the receipt becomes discoverable. Until then the route carries `pending_for`, so
+Python's strict inventories can publish the pack if this process stops. Published retries verify those generations
 without writing replacements. To stop new assignments, set
 `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT=0` and keep discovery on. To disable the
 Go path entirely, return traffic to Python before switching off the Go opt-in.

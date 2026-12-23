@@ -139,7 +139,10 @@ def list_packs(
             **discovery_fields(),
         )
     )
-    routed = regional_objects(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count)
+    # Strict listings finalize or rebuild a recording, so they also publish packs a stopped writer left behind.
+    routed = regional_objects(
+        bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count, recover=strict_cache
+    )
     for index, (source_bucket, blob, receipt) in enumerate(chain(((bucket, blob, None) for blob in legacy), routed)):
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture index budget exhausted')

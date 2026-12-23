@@ -690,6 +690,17 @@ class SyncPlaybackAudioFilesOutcome(StrEnum):
     ERROR = 'error'
 
 
+class RegionalPackRecoveryReason(StrEnum):
+    """``omi_audio_custody_unrecovered_packs_total{reason}``: why a stored regional pack stayed unpublished."""
+
+    UNKNOWN = 'unknown'
+    MISSING_MANIFEST = 'missing_manifest'
+    INVALID = 'invalid'
+    REFUSED = 'refused'
+    TIMEOUT = 'timeout'
+    UNAVAILABLE = 'unavailable'
+
+
 class ShadowParityOutcome(StrEnum):
     """`omi_jobstore_shadow_parity_total{outcome}` (lane 12, Postgres shadow-write parity)."""
 
