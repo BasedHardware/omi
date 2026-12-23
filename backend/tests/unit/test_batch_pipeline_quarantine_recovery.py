@@ -2403,3 +2403,138 @@ def test_retained_native_redrive_never_spends_or_cancels(setup, during_download)
     artifacts.persist_recovery_result.assert_not_called()
     assert row(client)['audio_uri'] == 'gs://synthetic/audio'
     assert row(client)['recovery_state'] in {'prepared', 'held'}
+
+
+def park_bad(setup, monkeypatch):
+    """Park the held unit the way the recovery pass does."""
+    from database import batch_pipeline_store, hourly_usage_updates, llm_usage
+
+    monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *_: 0.0)
+    # Usage rows are out of scope here, and the strict fixture does not model their merge writes.
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'synthetic-plan')
+    monkeypatch.setattr(hourly_usage_updates, 'prepare_hourly_usage_updates', lambda *args, **kwargs: {})
+    client, _, _, _, _, recovery = setup
+    row(client).update(
+        audio_uri='gs://based-hardware-batch-pipeline-staging/synthetic.enc#1', enqueued_at=10, quarantined_at=20
+    )
+    assert recovery.protocol.park_quarantined('bad', 100, before=21)
+    row(client, 'results', 'good')['projection_state'] = 'persisted'
+
+
+def unpinned(job):
+    """The job without the stage policy any projection read pins on it."""
+    return {key: value for key, value in job.items() if key not in ('policy_parts', 'policy_part_sources')}
+
+
+def parked_projector(setup):
+    from utils.batch_pipeline.projection import Projector
+
+    _, store, _, artifacts, _, _ = setup
+    return Projector(store, artifacts.load_result, clock=lambda: 101)
+
+
+def test_a_piece_finishing_beside_a_parked_one_settles_the_upload_once(setup, monkeypatch):
+    client, store, binding, artifacts, stt, _ = setup
+    park_bad(setup, monkeypatch)
+    parked = unpinned(deepcopy(row(client)))
+    projector = parked_projector(setup)
+
+    assert projector.complete_content('good', binding) is None
+
+    ledger = deepcopy(ledger_row(client, binding))
+    assert ledger['status'] == 'partial' and ledger['usage_committed_seconds'] == 3
+    assert row(client, 'results', 'good')['projection_state'] == 'ready'
+    assert unpinned(row(client)) == parked
+    stt.assert_not_called()
+    artifacts.fetch_audio.assert_not_called()
+    # A replay reads the same partial, and the follow-up pass now finds nothing to do.
+    assert projector.complete_content('good', binding) is None
+    assert ledger_row(client, binding) == ledger
+
+
+@pytest.mark.parametrize('blocker', ['recoverable_sibling', 'operator_intent'])
+def test_a_parked_upload_waits_while_something_can_still_change(setup, monkeypatch, blocker):
+    client, store, binding, _, _, _ = setup
+    park_bad(setup, monkeypatch)
+    if blocker == 'operator_intent':
+        row(client)['speech_redrive'] = {'state': 'prepared', 'token': 'reviewed'}
+    else:
+        three = replace(binding, segment_ids=(*binding.segment_ids, 'other'))
+        for sid in binding.segment_ids:
+            row(client, sid=sid)['projection_binding'] = asdict(three)
+        client.rows[('batch_pipeline_prod_jobs', 'other')] = {
+            **deepcopy(row(client)),
+            'segment_id': 'other',
+            'state': 'quarantined',
+            'recovery_state': 'held',
+            'policy_parts': {'recovery': resolve_stage_policy(binding.owner_id, 'recovery').to_dict()},
+        }
+        ledger_row(client, binding)['batch_pipeline']['segment_ids'] = list(three.segment_ids)
+        binding = three
+
+    assert parked_projector(setup).complete_content('good', binding) is None
+
+    assert ledger_row(client, binding)['status'] == 'processing'
+
+
+def test_a_failed_parked_settlement_changes_nothing(setup, monkeypatch):
+    client, _, binding, _, _, _ = setup
+    park_bad(setup, monkeypatch)
+    projector = parked_projector(setup)
+    monkeypatch.setattr(projector, 'complete_held', Mock(side_effect=RuntimeError('synthetic')))
+    before = deepcopy(client.rows)
+
+    assert projector.complete_content('good', binding) is None
+
+    changed = [key for key, value in client.rows.items() if unpinned(value) != unpinned(before.get(key, {}))]
+    assert changed == []
+    projector.complete_held.assert_called_once()
+
+
+def test_the_followup_precheck_lets_an_unstamped_parked_upload_through(setup, monkeypatch):
+    from database.batch_pipeline_projection_hold import completion_cannot_progress
+
+    client, _, binding, _, _, _ = setup
+    park_bad(setup, monkeypatch)
+    # Only async follow-ups are prechecked.
+    policy = {**resolve_stage_policy(binding.owner_id, 'projection').to_dict(), 'async_projection': True}
+    row(client, sid='good')['policy_parts'] = {'projection': policy}
+
+    def rows():
+        return {
+            sid: (row(client, sid=sid), client.rows.get(('batch_pipeline_prod_results', sid), {}))
+            for sid in ('bad', 'good')
+        }
+
+    assert completion_cannot_progress(client, binding, rows(), Mock(), 101) is False
+    parked_projector(setup).complete_content('good', binding)
+    assert completion_cannot_progress(client, binding, rows(), Mock(), 102) is True
+
+
+def test_the_parked_piece_completing_later_charges_only_the_difference(setup, monkeypatch):
+    client, _, binding, _, _, recovery = setup
+    park_bad(setup, monkeypatch)
+    parked_projector(setup).complete_content('good', binding)
+    # A partial ledger does not stop the parked piece being picked up again.
+    assert recovery.protocol.requeue_quarantined('bad', 102) is not None
+    row(client).update(state='committed', recovery_state='recovered', result={'outcome': 'success'})
+    client.rows[('batch_pipeline_prod_results', 'bad')] = {
+        'projection': {'state': 'ready', 'speech_seconds': 2, 'conversation_id': None, 'created': False}
+    }
+    accounting = ProjectionStore(setup[1]).prepare_accounting(binding, 103)
+    assert accounting['seconds'] == 5 and accounting['charged'] == 3
+
+
+@pytest.mark.parametrize('now, counted', [(10_000, 3), (400_000, 0)])
+def test_old_speech_in_a_partial_upload_stays_out_of_fair_use(setup, monkeypatch, now, counted):
+    client, store, binding, _, _, _ = setup
+    park_bad(setup, monkeypatch)
+    projection = ProjectionStore(store)
+    accounting = projection.prepare_accounting(binding, now, held=True)
+    # Usage is charged as before; only the live fair-use windows skip old speech.
+    assert accounting['seconds'] == 3 and accounting['fair_use_seconds'] == counted
+    # The later completion of that partial leaves the old speech out too.
+    ledger_row(client, binding).update(status='partial', usage_committed_seconds=3, usage_steps=[0.0])
+    client.rows[('batch_pipeline_prod_results', 'bad')] = {'projection': {'state': 'ready', 'speech_seconds': 2}}
+    later = projection.prepare_accounting(binding, now)
+    assert later['seconds'] == 5 and later['fair_use_seconds'] == (5 if counted else 0)

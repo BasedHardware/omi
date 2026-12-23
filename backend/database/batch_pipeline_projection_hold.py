@@ -21,6 +21,7 @@ from database.batch_pipeline_projection_finish import projection_finish_state_fi
 from database.batch_pipeline_projection_followup_clock import DUE_FIELD
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, binding_from_hint, normalized_binding
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync import capture_end
 
@@ -91,13 +92,14 @@ def completion_cannot_progress(
         job, result = rows[sid] if sid in rows else read(sid)
         receipt = (result.get('projection') or {}).get('state')
         erased = result.get('projection_state') == 'erased'
-        quarantined = receipt == 'quarantined' or job.get('state') == 'quarantined'
+        parked = job.get('state') == 'quarantine_parked' and held_without_recovery(job)
+        quarantined = parked or receipt == 'quarantined' or job.get('state') == 'quarantined'
         if (quarantined or not erased) and not _bound(job, binding):
             # A missing or foreign sibling is not evidence of anything, and the hold refuses a quarantined
             # one even when its result is erased: take the full path.
             return False
         if quarantined:
-            if job.get('state') == 'quarantined' and job.get('merge_pending') is not False:
+            if (parked or job.get('state') == 'quarantined') and job.get('merge_pending') is not False:
                 return False
             held = True
         if not blocked and not erased and receipt == 'ready' and not _finite_speech(result):

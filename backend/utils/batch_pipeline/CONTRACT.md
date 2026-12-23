@@ -112,6 +112,12 @@ acknowledge the phone's custody WAL; a partial ledger never authorizes that
 acknowledgement or phone-local age eviction. Polling does not retry audio or
 consume the client's failure budget. Pending phone bytes remain until recovery
 or explicit user deletion; storage pressure cannot evict them.
+A parked (`quarantine_parked`) recording is closed (SCA-6641; David, 2026-12-22):
+keep the audio, never count it as unfinished work, no bulk transcription; redo
+only when a user asks, transcript only. A parked unit is never rescanned: when a sibling finishes after it was parked,
+that completion settles the upload as partial, on every plan (nothing is
+transcribed). A partial ledger's speech older than the historical age stays out
+of the live fair-use windows.
 `tests/unit/test_batch_pipeline_custody_property.py` checks this over every unit
 state and ledger shape and pins each answer in `tests/fixtures/custody_status_shapes.json`,
 which the phone replays through its terminal policy (`app/test/unit/custody_status_shapes_test.dart`).

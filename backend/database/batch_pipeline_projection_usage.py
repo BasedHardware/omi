@@ -4,6 +4,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from config import historical_tier
+
 _USAGE_PERIOD = re.compile(r'(\d{4})-(\d{2})')
 
 
@@ -21,6 +23,13 @@ def usage_stamp(now: datetime, usage_period: Any) -> datetime:
     start = datetime(int(match.group(1)), int(match.group(2)), 1, tzinfo=timezone.utc)
     end = (start + timedelta(days=32)).replace(day=1)
     return end - timedelta(seconds=1) if now >= end else now
+
+
+def received_or_captured_long_ago(job: dict, now: float) -> bool:
+    """Speech that is history by now. Receipt proves an age when the capture clock cannot."""
+    return historical_tier.applies(
+        job.get('capture_at'), job.get('capture_time_trust'), now
+    ) or historical_tier.applies(job.get('enqueued_at'), None, now)
 
 
 def charge_chain(ledger: dict) -> tuple[list[float], list[float | None]]:
