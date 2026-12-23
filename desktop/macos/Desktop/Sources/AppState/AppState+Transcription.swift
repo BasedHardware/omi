@@ -340,32 +340,7 @@ extension AppState {
           guard self.bindCreatedSession(sessionId, recordingGeneration: sessionGeneration) else {
             return sessionId
           }
-          let pendingMeetingState = await MainActor.run { () -> Bool? in
-            let pending = self.pendingMeetingState
-            self.pendingMeetingState = nil
-            return pending
-          }
-          if let pendingMeetingState {
-            await self.handleMeetingObservation(active: pendingMeetingState)
-            guard self.recordingGeneration == sessionGeneration else { return sessionId }
-          }
-          if let backendId = await MainActor.run(body: { () -> String? in
-            let candidate = self.pendingBackendConversationId ?? self.currentBackendConversationId
-            guard let candidate else { return nil }
-            return DesktopConversationMatchPolicy.shouldBindConversationSession(
-              incomingBackendId: candidate,
-              expectedBackendId: self.currentClientConversationId,
-              activeBackendId: self.currentBackendConversationId,
-              ignoredRotatedBackendIds: self.ignoredRotatedBackendConversationIds
-            ) ? candidate : nil
-          }) {
-            try await TranscriptionStorage.shared.bindBackendConversation(id: sessionId, backendId: backendId)
-            await MainActor.run {
-              self.currentBackendConversationId = backendId
-              self.pendingBackendConversationId = nil
-              self.ignoredRotatedBackendConversationIds = []
-            }
-          }
+          try await self.finishCreatedSessionBinding(sessionId, generation: sessionGeneration)
           log("Transcription: Created DB session \(sessionId)")
         } catch {
           logError("Transcription: Failed to create DB session", error: error)
@@ -938,7 +913,7 @@ extension AppState {
       let attempt = captureAttempt?.attemptId
       return Task { @MainActor in
         guard self.isTranscribing, self.captureAttempt?.attemptId == attempt else { return }
-        let drain = self.drainLocalCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
+        let drain = self.drainCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
           sessionId in
           // Same stop contract as cloud: hold the Live card's slot with the
           // Saving card until the finalized conversation is loaded as a row.
@@ -1024,6 +999,32 @@ extension AppState {
       await loadConversations()
     }
     return nil
+  }
+
+  var matchingBackendConversationId: String? {
+    guard let candidate = pendingBackendConversationId ?? currentBackendConversationId,
+      DesktopConversationMatchPolicy.shouldBindConversationSession(
+        incomingBackendId: candidate, expectedBackendId: currentClientConversationId,
+        activeBackendId: currentBackendConversationId, ignoredRotatedBackendIds: ignoredRotatedBackendConversationIds)
+    else { return nil }
+    return candidate
+  }
+
+  private func finishCreatedSessionBinding(_ id: Int64, generation: UInt64) async throws {
+    func stillCurrent() -> Bool {
+      isTranscribing && recordingGeneration == generation && currentSessionId == id
+    }
+    guard stillCurrent() else { return }
+    if let pending = pendingMeetingState {
+      pendingMeetingState = nil
+      await handleMeetingObservation(active: pending)
+    }
+    guard stillCurrent(), let backendId = matchingBackendConversationId else { return }
+    try await TranscriptionStorage.shared.bindBackendConversation(id: id, backendId: backendId)
+    guard stillCurrent() else { return }
+    currentBackendConversationId = backendId
+    pendingBackendConversationId = nil
+    ignoredRotatedBackendConversationIds = []
   }
 
   /// Move a stopped recording's row out of `recording` with a short bounded
@@ -1408,34 +1409,7 @@ extension AppState {
         guard self.isTranscribing,
           self.bindCreatedSession(sessionId, recordingGeneration: sessionGeneration)
         else { return sessionId }
-        let pendingMeetingState = await MainActor.run { () -> Bool? in
-          let pending = self.pendingMeetingState
-          self.pendingMeetingState = nil
-          return pending
-        }
-        if let pendingMeetingState {
-          await self.handleMeetingObservation(active: pendingMeetingState)
-          guard self.recordingGeneration == sessionGeneration else { return sessionId }
-        }
-        if let backendId = await MainActor.run(body: { () -> String? in
-          guard self.isTranscribing, self.recordingGeneration == sessionGeneration else { return nil }
-          let candidate = self.pendingBackendConversationId ?? self.currentBackendConversationId
-          guard let candidate else { return nil }
-          return DesktopConversationMatchPolicy.shouldBindConversationSession(
-            incomingBackendId: candidate,
-            expectedBackendId: self.currentClientConversationId,
-            activeBackendId: self.currentBackendConversationId,
-            ignoredRotatedBackendIds: self.ignoredRotatedBackendConversationIds
-          ) ? candidate : nil
-        }) {
-          try await TranscriptionStorage.shared.bindBackendConversation(id: sessionId, backendId: backendId)
-          await MainActor.run {
-            guard self.isTranscribing, self.recordingGeneration == sessionGeneration else { return }
-            self.currentBackendConversationId = backendId
-            self.pendingBackendConversationId = nil
-            self.ignoredRotatedBackendConversationIds = []
-          }
-        }
+        try await self.finishCreatedSessionBinding(sessionId, generation: sessionGeneration)
         log("Transcription: Created new DB session \(sessionId) for next conversation")
       } catch {
         logError("Transcription: Failed to create DB session for next conversation", error: error)
