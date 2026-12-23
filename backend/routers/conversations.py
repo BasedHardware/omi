@@ -36,6 +36,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
+from database.conversation_disclosure import disclose
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -343,7 +344,11 @@ def _get_valid_conversation_by_id(
         ):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
-    if conversation.get('recording') and not allow_recording:
+    # Finalization can return a source on a retry, including after losing the admission race.
+    # A reduced transcript is output-only and cannot authorize a new projection.
+    if (conversation.get('recording') and not allow_recording) or (
+        allow_recording and disclose(uid, conversation).row is not conversation
+    ):
         raise HTTPException(status_code=404, detail="Conversation not found")
     _heal_locked_conversations_if_eligible(uid, [conversation])
     if conversation.get('is_locked', False):

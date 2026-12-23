@@ -469,6 +469,7 @@ for _entry in task_filter_entries():
     _add(_entry)
 
 
+_add(DriverEntry("utils.support.dsar_export._require_audio_clearance", base={"uid": UID, "sections": {}}))
 _add(DriverEntry('database._client.get_users_uid'))
 _add(
     DriverEntry(
