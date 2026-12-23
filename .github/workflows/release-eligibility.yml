@@ -45,8 +45,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           # History without blobs, as Repo Checks runs the same manifest: every
-          # blob of every branch took 144 s of each run. The recovery below
-          # inherits this filter from the remote's configuration.
+          # blob of every branch took 144 s of each run. The recovery below uses
+          # the same filter.
           filter: blob:none
 
       - name: Recover checkout after a truncated fetch
@@ -71,7 +71,7 @@ jobs:
             # holds it once the checkout step has ended.
             rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
             if git -c protocol.version=2 fetch --no-tags --prune \
-                 --no-recurse-submodules origin \
+                 --no-recurse-submodules --filter=blob:none origin \
                  '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
                  "$TARGET_SHA" \
                && git checkout --progress --force "$TARGET_SHA" \
