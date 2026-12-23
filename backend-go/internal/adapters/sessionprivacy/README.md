@@ -31,7 +31,10 @@
 | Each discovery window uses its existing Postgres index | `TestPublicationPageBoundsDiscovery` |
 | Purging a named recording after an unacknowledged initialization retires all untouched placeholders and preserves edits across cleanup retries | `TestNamedPurgeAfterLostInitialize` in workerd |
 | A notice or Firestore tombstone for an unacknowledged standalone retires its transcript and keeps the original recording. | `TestStandaloneDeletedBeforeInitializeAcknowledgement` in workerd |
-| An ambiguous request with no binding keeps its speech and attempt marker. Only a proven pre-commit refusal allows initialization to start over. | `TestExternalInitializeUnavailable` and `TestExternalInitializePolicyRefusal` in workerd |
+| A create that never landed is made again under the same ID, and never becomes a second conversation. | `TestExternalInitializeUnavailable`, `TestLateRetryFindsTheLandedConversation` and `TestSecondInitializeCannotCreateAnotherConversation` in workerd |
+| A tombstone, or a purge notice before or after delivery, stops a retry from creating a deleted conversation again, whenever it lands. This covers standalone, named and device-matched uploads. | `TestExpiredInitializeNeverRestoresADeletion` in workerd |
+| A session closed as empty never hides a chunk's text, and one that lost its recording waits when the owner has deleted anything since. | `TestHiddenTextReachesOneConversation`, `TestHiddenLiveTextWaitsForAnyDeletion` and `TestResultReopensAnEmptySession` in workerd, `TestEmptyCloseNeverHidesAJoiningChunk` in sessionstore |
+| A pre-commit refusal allows initialization to start over at once. | `TestExternalInitializePolicyRefusal` in workerd |
 | A standalone purge blocks replay of every admitted chunk before, during and after removal. The existing time window applies to targetless captures. | `TestNamedStandaloneReplayAfterLostReply` in workerd |
 
 Cleanup waits have a reason, saved on the row for the backlog

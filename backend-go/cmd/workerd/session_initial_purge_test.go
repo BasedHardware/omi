@@ -299,26 +299,6 @@ func (f *recordFixture) checkUnresolved(chunks int) {
 	}
 }
 
-func TestExternalInitializeUnavailable(t *testing.T) {
-	for name, named := range map[string]bool{"named": true, "device": false} {
-		t.Run(name, func(t *testing.T) {
-			f, wire := closedUpload(t, named)
-			if code := f.post(f.uid, wire); code != http.StatusOK {
-				t.Fatalf("admit: %d", code)
-			}
-			f.settle()
-			if err := f.publishExternal(unavailableInitialize{f.runtime.writer}); status.Code(err) != codes.Unavailable {
-				t.Fatalf("initialization: %v", err)
-			}
-			f.checkUnresolved(1)
-			if code := f.post(f.uid, wire); code != http.StatusOK {
-				t.Fatalf("replay: %d", code)
-			}
-			f.checkUnresolved(1)
-		})
-	}
-}
-
 func TestExternalInitializePolicyRefusal(t *testing.T) {
 	for _, downgrade := range []bool{false, true} {
 		name := "migration"

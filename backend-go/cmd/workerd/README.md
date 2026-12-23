@@ -302,6 +302,41 @@ for the next pass. A restart resets cursors,
 owner turns and cooldowns. The session revision, privacy checks, subject lock
 and handback barrier still govern every attempt.
 
+A conversation's ID is its session ID. If the create fails with no reply, later
+passes look for the conversation. Finding none, five minutes after the attempt,
+they renew the attempt and create it in the same pass. The attempt is never
+cleared, because an older worker creates only for a session without one and makes
+none of these deletion checks. The create reads the
+session's tombstone and purge notice in its own transaction, so a deletion
+cannot slip in between. A device upload saves the live recording it matched
+before its first write; if that recording is deleted, the upload ends with it.
+A device upload attempted before matches were saved is not retried. Firestore ends a transaction after 270
+seconds, so the first write can no longer land by then. Attempts on a missing
+conversation are spaced by how long it has waited, from 30 seconds to 15
+minutes. This applies to external uploads. A shutdown starts no new attempt and
+lets the current one finish within its four seconds.
+
+Settlement refuses a result publication could not read. A stored one is left out
+of its session, keeps its row in Postgres and counts on
+`omi_session_firestore_operations_total{path="flush",operation="skipped_result"}`,
+so the rest still publishes. A session with no readable result stays
+unpublished. A wrong speech total is corrected from the words.
+
+A session drained without text is closed as empty. Closing and joining take the
+same row lock, so a joining chunk keeps the session open, and text that lands on
+a closed one reopens it. A minute pass reopens external uploads that older workers
+closed too early, 32 at a time, and the publish loop does the rest. A closed
+session that was bound to a recording by device no longer knows which one. It
+publishes only while the owner has deleted no conversation since its audio
+arrived, and only within 25 days, because tombstones are kept for 30. It keeps its
+old attempt when it reopens, so after a rollback an older worker leaves it waiting
+and a newer one can still publish it.
+
+`omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
+text has waited over an hour: `create` has no conversation yet, `update` has one
+that is behind. Refused owners and pending deletions are excluded. Every replica
+reads the same database, so take the max.
+
 Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
 age and count, and `omi_go_batch_publication_retry_deferred_total` for
 deferred failures. Selection includes retries and initialization and does
@@ -316,6 +351,9 @@ not prove a transcript reached a conversation.
 | A session that fails after discovery is revisited during continuous intake | `TestPublishRevisitsLateDrainUnderContinuousIntake` |
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
+| Only a missing conversation backs off, to 15 minutes at most | `TestPublicationDelayBacksOffOnlyAMissingConversation` |
+| A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |
+| Text unpublished for an hour is counted, without refused or deleted work | `TestUnpublishedSessionsGauge` |
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 

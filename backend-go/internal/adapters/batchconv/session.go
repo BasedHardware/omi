@@ -2,7 +2,6 @@ package batchconv
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -101,26 +100,37 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		if fenceErr := s.journal(tx, row, path); fenceErr != nil {
 			return fenceErr
 		}
+		if deletionErr := s.checkNeverDeleted(tx, path, row); deletionErr != nil {
+			return deletionErr
+		}
 		live, fields, lookupErr := s.findSessionLive(tx, user, row)
 		if lookupErr != nil {
 			return lookupErr
 		}
 		if live != "" && !outsideNative(fields, row) {
-			ref, refErr := docstore.Doc("users", row.UID, "conversations", live)
-			if refErr != nil {
-				return refErr
-			}
-			if bindErr := s.bindDevice(tx, row, live); bindErr != nil {
-				return bindErr
-			}
 			target = session.Conversation{ID: live, Live: true, Protection: value[string](fields, "data_protection_level")}
-			s.count(path, "write", 1)
-			return tx.Update(ref, map[string]any{sessionBinding: row.ID})
+			return s.bindLive(tx, path, row, live)
 		}
 		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
 	target.Version = version
 	return target, initializationError(attempts, err)
+}
+
+func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Session, live string) error {
+	if row.MatchesDevice() && (row.DeviceTarget == nil || *row.DeviceTarget != live) {
+		// This recording started after the match was saved. Save it first.
+		return session.ErrInitializeRefused
+	}
+	ref, err := docstore.Doc("users", row.UID, "conversations", live)
+	if err != nil {
+		return err
+	}
+	if err = s.bindDevice(tx, row, live); err != nil {
+		return err
+	}
+	s.count(path, "write", 1)
+	return tx.Update(ref, map[string]any{sessionBinding: row.ID})
 }
 
 // A later callback refusing the write says nothing about an earlier
@@ -188,7 +198,6 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 }
 
 func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
-	const path = "initialize"
 	if row.Metadata.UntrustedCapture {
 		return "", nil, nil
 	}
@@ -199,6 +208,14 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 	if row.Metadata.ClientDeviceID == "" {
 		return "", nil, nil
 	}
+	if row.MatchesDevice() && row.DeviceTarget != nil && *row.DeviceTarget != "" {
+		return s.deviceSessionLive(tx, row)
+	}
+	return s.scanDevice(tx, user, row)
+}
+
+func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
+	const path = "initialize"
 	overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
 		Filters: []docstore.Filter{
 			{Field: "recording", Operator: "==", Value: true},
@@ -280,7 +297,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if err != nil {
 		return err
 	}
-	spans, err := sessionSpans(row, chunks)
+	spans, err := s.sessionSpans(row, chunks)
 	if err != nil {
 		return err
 	}
@@ -436,30 +453,4 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		fields[field] = nil
 	}
 	return fields, nil
-}
-
-func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionSpan, error) {
-	spans := make([]rules.SessionSpan, 0, len(chunks))
-	for _, c := range chunks {
-		if c.UID != row.UID || c.SessionID != row.ID || c.State != session.Complete {
-			return nil, session.ErrInvalid
-		}
-		var meta session.Metadata
-		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
-			return nil, session.ErrInvalid
-		}
-		media, err := decodeSpeech(c, meta, row.ConversationID)
-		if err != nil {
-			return nil, err
-		}
-		incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
-			Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true, VendorTurns: true,
-			Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID, Language: meta.Language},
-		})
-		if err != nil {
-			return nil, err
-		}
-		spans = append(spans, rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Scope: "final:batch:" + string(c.Key), Incoming: incoming})
-	}
-	return spans, nil
 }
