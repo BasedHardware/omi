@@ -95,6 +95,7 @@ from config.conversations_v3 import (
     boundary_seconds,
     capture_continuity_enabled,
     commit_lease_renewal_enabled,
+    deleted_target_groups_enabled,
     head_set_aside_enabled,
     head_set_aside_filters,
     multipart_backfill_bound,
@@ -131,6 +132,7 @@ from utils.conversations import terminal_settled
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
+    DeletedGroup,
     SiblingReads,
     UnlockedPage,
     card_trace,
@@ -536,6 +538,7 @@ SET_ASIDE_REASON_FIELD = 'v3_set_aside_reason'
 # it straight back. Its stamp is then when it was pulled back: a recording that became pending again after that
 # is a new obligation and loses the mark. A marked id is not held and takes none of HEAD_SET_ASIDE_MAX.
 PULLED_BACK = 'pulled_back'
+DELETED_GROUP = 'target_deleted_group'
 FOREVER = datetime.max.replace(tzinfo=timezone.utc)
 
 # Transient load mark, never stored: a held recording that a closure still loads (the open window's source, a
@@ -577,7 +580,17 @@ def freeze_size_held(row):
 
 
 def record_blocked(
-    uid, token, reason, *, on_open=False, quarantine=(), head=None, size_head=None, pulled=(), firestore_client=None
+    uid,
+    token,
+    reason,
+    *,
+    on_open=False,
+    quarantine=(),
+    head=None,
+    size_head=None,
+    pulled=(),
+    deleted_group=None,
+    firestore_client=None,
 ):
     """Deterministic conflicts back off per owner instead of retrying through the shared queue.
 
@@ -595,6 +608,14 @@ def record_blocked(
     ref = leases.lease_ref(client, uid, 'builder')
     if reason == 'document_too_large':
         head = size_head if not (on_open or quarantine) else None
+    if deleted_group and (on_open or reason != 'target_deleted' or not deleted_target_groups_enabled(uid)):
+        deleted_group = None
+    group_key = None
+    mark = reason
+    if deleted_group:
+        head = min(deleted_group.revisions)
+        group_key = {'target': deleted_group.target, 'revisions': deleted_group.revisions}
+        mark = DELETED_GROUP
     heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     heading = heading and not (reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid))
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
@@ -603,10 +624,13 @@ def record_blocked(
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
-    due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
+    due = heading and _head_due(before, head, reason, datetime.now(timezone.utc), group_key)
     extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
     revisions = {} if reason == 'v3_derived_budget' or extend else None
-    if due:
+    if due and deleted_group:
+        revisions = deleted_group.revisions
+        verdict, pended, peers = _head_check(client, uid, head, deleted_group=deleted_group)
+    elif due:
         verdict, pended, peers = _head_check(
             client, uid, head, strict=reason == 'document_too_large', revisions=revisions, extend=extend
         )
@@ -636,7 +660,7 @@ def record_blocked(
         stored = list(row.get(SIZE_QUARANTINE_FIELD) or [])
         stamps = dict(row.get(SIZE_QUARANTINE_AT_FIELD) or {})
         reasons = dict(row.get(SET_ASIDE_REASON_FIELD) or {})
-        live = _held_ids(row, now) if pruning else frozenset(stored)
+        live = _held_ids(row, now, uid=uid) if pruning else frozenset(stored)
         # A pull-back mark from before the recording last became pending leaves the list like a settled id.
         gone = settled | {
             rid
@@ -662,8 +686,8 @@ def record_blocked(
         if back:
             outcome = PULLED_BACK
         elif heading:
-            passes, since = _head_run(row, head, reason, now)
-            relisted = head in lapsed and reasons.get(head) == reason
+            passes, since = _head_run(row, head, reason, now, group_key)
+            relisted = not deleted_group and head in lapsed and reasons.get(head) == reason
             began = stamps.get(head) if relisted else since
             if isinstance(pended, datetime) and isinstance(began, datetime) and pended > began:
                 # The recording landed and became pending again since: that evidence was about another obligation.
@@ -675,16 +699,22 @@ def record_blocked(
             group = verdict == 'overlap' and bool(peers) and (reason == 'target_deleted' or bool(revisions))
             added = [head, *peers] if group else [head]
             others = [rid for rid in (*held, *lapsed) if rid not in added]
-            heads = sum(reasons.get(rid) in HEAD_SET_ASIDE_REASONS for rid in others)
+            heads = sum(
+                reasons.get(rid) in HEAD_SET_ASIDE_REASONS or reasons.get(rid) == DELETED_GROUP for rid in others
+            )
             if ripe and (verdict == 'alone' or group):
                 room = len(others) + len(added) <= SIZE_QUARANTINE_MAX and heads + len(added) <= HEAD_SET_ASIDE_MAX
-                if group and any(rid in stored and reasons.get(rid) != reason for rid in added):
+                if group and any(rid in stored and reasons.get(rid) != mark for rid in added):
                     outcome = 'overlap'
                 elif (
                     group
                     and revisions
                     and room
-                    and (any(rid in held for rid in added) or not _budget_group_current(client, uid, tx, revisions))
+                    and (
+                        any(rid in held for rid in added)
+                        or not _budget_group_current(client, uid, tx, revisions)
+                        or (deleted_group and not _still_deleted(client, uid, tx, deleted_group.target))
+                    )
                 ):
                     # Never renew another live hold, or rely on the pre-transaction scan after a late edit.
                     outcome = 'unproven'
@@ -693,6 +723,8 @@ def record_blocked(
             elif ripe:
                 outcome = verdict
             run = {'id': head, 'reason': reason, 'passes': passes, 'since': since}
+            if group_key:
+                run['group'] = group_key
             update[BLOCKED_HEAD_FIELD] = None if outcome == 'set_aside' else run
         elif added and pruning:  # Only set aside what live seeding will actually skip.
             outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
@@ -712,7 +744,7 @@ def record_blocked(
             }
             if reasons or heading:
                 update[SET_ASIDE_REASON_FIELD] = {
-                    rid: reason if rid in added else reasons[rid]
+                    rid: mark if rid in added else reasons[rid]
                     for rid in listed
                     if (heading and rid in added) or (rid in reasons and rid not in added)
                 }
@@ -775,17 +807,22 @@ def _pending_started_between(coll, left, right, limit):
     return window.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at').limit(limit)
 
 
-def _head_run(row, head, reason, now):
+def _head_run(row, head, reason, now, group_key=None):
     """The run of parks pinned on ``head`` for ``reason``, this park included: (passes, when the first was)."""
     seen = row.get(BLOCKED_HEAD_FIELD) or {}
-    same = seen.get('id') == head and seen.get('reason') == reason and isinstance(seen.get('since'), datetime)
+    same = (
+        seen.get('id') == head
+        and seen.get('group') == group_key
+        and seen.get('reason') == reason
+        and isinstance(seen.get('since'), datetime)
+    )
     return min((int(seen.get('passes') or 0) if same else 0) + 1, HEAD_SET_ASIDE_PASSES), seen['since'] if same else now
 
 
-def _head_due(row, head, reason, now):
+def _head_due(row, head, reason, now, group_key=None):
     """Whether this park could set ``head`` aside: its run is long enough, or it was set aside before for the same
     reason. The parks before that never read the head's time, and neither does a head a load pulled back in."""
-    passes, since = _head_run(row, head, reason, now)
+    passes, since = _head_run(row, head, reason, now, group_key)
     listed = (row.get(SET_ASIDE_REASON_FIELD) or {}).get(head)
     if listed == PULLED_BACK:
         return False
@@ -802,7 +839,7 @@ def _budget_group_current(client, uid, tx, revisions):
     } == revisions
 
 
-def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False):
+def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False, deleted_group=None):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
     Deleted targets take completed overlaps. Budget groups require a complete, stable set of pending
@@ -814,9 +851,11 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
         snapshot = coll.document(head).get()
         pended = (snapshot.to_dict() or {}).get('v3_pending_since') if snapshot.exists else None
         source = recording_input(uid, snapshot, skip_terminal=strict)
-        if strict and not (source and source.get('v3_pending') and isinstance(pended, datetime)):
+        if (strict or deleted_group) and not (
+            source and not source.get('_v3_unreadable') and source.get('v3_pending') and isinstance(pended, datetime)
+        ):
             return 'unproven', pended, ()
-        span = _speech_span(source)
+        span = deleted_group.span if deleted_group else _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
         right = span[1] + SET_ASIDE_SLACK + (HEAD_PEERS_REACH if extend else timedelta())
@@ -824,6 +863,16 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
         peers = list(window.stream())
         overlaps = []
         truncated = not extend and len(peers) > HEAD_PEERS_LIMIT + 1
+        if deleted_group:
+            members = deleted_group.revisions
+            if truncated or {doc.id: doc.update_time for doc in peers if doc.id in members} != members:
+                return 'unproven', pended, ()
+            for doc in peers:
+                if doc.id not in members:
+                    other = _speech_span(recording_input(uid, doc, skip_terminal=True))
+                    if other is None or _spans_meet(span, other):
+                        return 'unproven', pended, ()
+            return 'overlap', pended, tuple(sorted(members.keys() - {head}))
         cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
         complete = revisions is not None and stable_budget_member(
             source, getattr(snapshot, 'update_time', None), cutoff
@@ -957,16 +1006,21 @@ def held_quarantine(uid, *, firestore_client=None):
         return frozenset()
     client = firestore_client or get_firestore_client()
     row = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
-    return _still_pending(client, uid, _held_ids(row, datetime.now(timezone.utc)))
+    return _still_pending(client, uid, _held_ids(row, datetime.now(timezone.utc), uid=uid))
 
 
-def _held_ids(row, now):
+def _held_ids(row, now, *, uid=None):
     """The lease's quarantined ids whose hold has not lapsed (SIZE_QUARANTINE_HOLD since they were set aside)."""
     stamps = row.get(SIZE_QUARANTINE_AT_FIELD) or {}
     # An id set aside as a head is held only while that switch is on; the size ones follow their own. One a load
     # pulled back in is never held.
     reasons = row.get(SET_ASIDE_REASON_FIELD) or {}
-    released = {rid for rid, why in reasons.items() if why == PULLED_BACK} if head_set_aside_enabled() else reasons
+    released = set(reasons)
+    if head_set_aside_enabled():
+        skip_groups = DELETED_GROUP in reasons.values() and deleted_target_groups_enabled(uid)
+        released = {
+            rid for rid, why in reasons.items() if why == PULLED_BACK or (why == DELETED_GROUP and not skip_groups)
+        }
     return frozenset(
         rid
         for rid in row.get(SIZE_QUARANTINE_FIELD) or ()
@@ -980,7 +1034,7 @@ def size_quarantined(uid, *, firestore_client=None):
         return frozenset()
     client = firestore_client or get_firestore_client()
     row = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
-    return _held_ids(row, datetime.now(timezone.utc))
+    return _held_ids(row, datetime.now(timezone.utc), uid=uid)
 
 
 BOUNDED_RETRY_REASONS = frozenset({'v3_derived_budget', 'v3_source_closure_budget', 'document_too_large'})
@@ -1488,7 +1542,7 @@ def load(
         state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
     # Both holds skip bounded seeding. Only size-held sources are frozen to claimed lines; a head
     # pulled back into the closure needs all its lines for the overlap and deleted-target checks.
-    held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
+    held = _held_ids(state, datetime.now(timezone.utc), uid=uid) if size_quarantine_filters() else frozenset()
     size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
     # The terminal scan already loaded these full snapshots under this pass's lease.
@@ -1776,6 +1830,13 @@ def load(
         queried.update(row['id'] for row in fresh)
     else:
         raise Conflict('v3_source_closure_budget')
+    # Never replan a held group's source under a different id, including after a time-fence pull.
+    if any(
+        (state.get(SET_ASIDE_REASON_FIELD) or {}).get(rid) == DELETED_GROUP
+        for rid in held
+        if rid in fence or rid in recordings or rid in unreadable
+    ):
+        raise Conflict('target_deleted')
     committable()
     preview_sources = {
         rid
@@ -2086,6 +2147,57 @@ def _deleted_feeders(gone, rows, existing):
     if len(planned) != len(gone) or any(row['id'] in existing for row in planned):
         return ()
     return tuple(sorted({rid for row in planned for rid in _direct_documents(row) - {row['id']}}))
+
+
+def _still_deleted(client, uid, tx, target):
+    tombstone = client.document(f'users/{uid}/deleted_conversations/{target}')
+    return (
+        tombstone.get(transaction=tx).exists
+        and not user_conversations(client, uid).document(target).get(transaction=tx).exists
+    )
+
+
+def _deleted_group(gone, feeders, rows, existing, recordings, now):
+    """Only one new tombstoned window and its complete, stable, unclaimed source group."""
+    if len(gone) != 1 or not 2 <= len(feeders) <= HEAD_SET_ASIDE_MAX:
+        return None
+    (target,) = gone
+    members = set(feeders)
+    if (
+        target in existing
+        or target in recordings
+        or not any(row['id'] == target and set(row.get('v3_recording_ids') or ()) == members for row in rows)
+    ):
+        return None
+    if any(members & _direct_documents(row) for row in (*existing.values(), *rows) if row['id'] != target):
+        return None
+    revisions, spans = {}, []
+    for rid in feeders:
+        source = recordings.get(rid) or {}
+        revision = source.get('_v3_revision')
+        if (
+            not stable_budget_member(source, revision, now - HEAD_SET_ASIDE_SPAN)
+            or source.get('claims')
+            or source.get('deleted_spans')
+            or source.get('v3_audio_purge_pending')
+            or source.get('v3_audio_erased')
+            or is_pre_pairing_quarantined(source)
+        ):
+            return None
+        revisions[rid] = revision
+        spans.append(_speech_span(source))
+    first, end = min(spans)
+    for start, stop in sorted(spans):
+        if start > end + SET_ASIDE_SLACK:
+            return None
+        end = max(end, stop)
+    span = (first, end)
+    for rid, source in recordings.items():
+        if rid not in members:
+            other = _speech_span(source)
+            if other is None or _spans_meet(span, other):
+                return None
+    return DeletedGroup(target, revisions, span)
 
 
 def _deleted_head(gone, rows, existing, recordings):
@@ -2597,6 +2709,12 @@ def commit_projection(
                 conflict = Conflict('target_deleted')
                 conflict.feeders = _deleted_feeders(gone, batch_rows, existing)
                 conflict.head = _deleted_head(gone, batch_rows, existing, recordings)
+                if key == 'builder' and not batch_moved and deleted_target_groups_enabled(uid):
+                    try:
+                        conflict.deleted_group = _deleted_group(gone, conflict.feeders, rows, existing, recordings, now)
+                    except (AttributeError, TypeError, ValueError, OverflowError):
+                        # Malformed timing cannot turn a tombstone refusal into permission to skip a source.
+                        conflict.deleted_group = None
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
                 raise conflict
 

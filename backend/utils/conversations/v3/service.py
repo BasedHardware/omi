@@ -691,6 +691,10 @@ def _quarantine_park(error, pending_limit, page, *, uid=None):
     if back:
         # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
         return {'pulled': tuple(back)}
+    if filtering and error.deleted_group and page is not None:
+        members = error.deleted_group.revisions.keys()
+        if not (page.independent or page.fenced or page.quarantined & members) and members <= set(page.pending_ids):
+            return {'deleted_group': error.deleted_group}
     if filtering and error.head:
         return {'head': error.head}
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.

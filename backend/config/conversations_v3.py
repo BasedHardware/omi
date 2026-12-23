@@ -157,6 +157,13 @@ def head_set_aside_filters() -> bool:
     return head_set_aside_enabled() and size_quarantine_filters()
 
 
+def deleted_target_groups_enabled(uid: str | None) -> bool:
+    key = os.getenv('CONVERSATIONS_V3_DELETED_TARGET_OWNER_KEY', '')
+    return bool(
+        key and uid and valid_uid(uid) and hashlib.sha256(uid.encode()).hexdigest() == key and head_set_aside_filters()
+    )
+
+
 def finish_no_pointer_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_FINISH_NO_POINTER', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 

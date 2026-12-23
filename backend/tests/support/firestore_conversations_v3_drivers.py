@@ -212,7 +212,8 @@ def entries():
             base={'uid': SHAPE_UID, 'head': 'source'},
             domains={'strict': [False, True], 'extend': [False, True]},
             neutrals={
-                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
+                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence'),
+                'deleted_group': (None, 'uses the combined speech interval with the same filters and peer limit'),
             },
             setup=_pending_head,
             patchers=(_decode,),

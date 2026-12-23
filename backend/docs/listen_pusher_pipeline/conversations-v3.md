@@ -8,6 +8,8 @@ Both Python `FIRESTORE_READ_LEVERS` keys default to 100. Set either key to 0 to 
 
 With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile load under `lean_builder_pass` can use full pending scan snapshots for linked sources. Retries read fresh documents. Commit still validates the lease, source revisions and tombstones. [Rollout and checks](changes/2026-12-19-firestore-origin-reads.md).
 
+[`CONVERSATIONS_V3_DELETED_TARGET_OWNER_KEY`](changes/2026-12-23-v3-deleted-target-group.md) defaults empty. Only independent work may pass a held group. The sources stay pending.
+
 ## Correcting an early title from the first notes
 
 [`CONVERSATIONS_V3_NOTES_RETITLE`](changes/2026-12-15-v3-first-notes-title.md) defaults on. First notes can correct a locked title when the overview supports the new title. Manual edits win. [Wrong-language and repeated titles, unowned junk](changes/2026-12-21-v3-unowned-junk-and-titles.md).
