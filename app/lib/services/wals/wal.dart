@@ -1041,13 +1041,6 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
-  /// Audio kept for the monthly allowance has no server record to wait for, unless it is
-  /// linked to a live transcript. A wait left on it would hide it from the on-device runner
-  /// and from "Use this month's minutes", so nothing could ever move it.
-  void repairAllowanceRecordWait() {
-    if (onDeviceOnly && keptForAllowance && conversationId == null && !keptForTranscriptRecovery) clearRecordWait();
-  }
-
   /// Whether the long record wait still holds. A deadline further away than the
   /// wait itself comes from a clock that moved back and is ignored.
   bool recordWaitHolds(int nowSeconds) =>
@@ -1485,8 +1478,7 @@ class Wal implements CustodyIndexRow {
     )
       .._audioReclaimed = json['audio_reclaimed'] == true && json['file_path'] == null
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
-      ..repairLegacyImportedCustody()
-      ..repairAllowanceRecordWait();
+      ..repairLoadedCustody();
   }
 
   Map<String, dynamic> toJson() {

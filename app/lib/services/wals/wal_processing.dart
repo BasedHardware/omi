@@ -41,6 +41,18 @@ extension WalProcessingPolicy on Wal {
     _changed();
   }
 
+  void repairLoadedCustody() {
+    repairLegacyImportedCustody();
+    repairAllowanceRecordWait();
+  }
+
+  /// Audio kept for the monthly allowance has no server record to wait for, unless it is
+  /// linked to a live transcript. A wait left on it would hide it from the on-device runner
+  /// and from "Use this month's minutes", so nothing could ever move it.
+  void repairAllowanceRecordWait() {
+    if (onDeviceOnly && keptForAllowance && conversationId == null && !keptForTranscriptRecovery) clearRecordWait();
+  }
+
   WalProcessing get processing {
     if (onDeviceConversation != null) return WalProcessing.phoneResult;
     switch (status) {
