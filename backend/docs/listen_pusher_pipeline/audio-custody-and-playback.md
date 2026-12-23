@@ -32,11 +32,6 @@ discovery, private-sync metadata, and staging recovery metadata. Each
 switch restores its preceding read path when set to false. See the
 [Wave 1 runtime switches](../runbooks/private-sync-inventory-manifest-reuse.md#sca-4225-wave-1).
 
-`RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED` (default on) answers more than 12 committed regional receipts
-from one listing per prefix, matched on path, generation and sha256. Receipts alone publish a pack.
-An inexact match or failed listing reads the object. `false` restores one read per object. See the
-[change note](changes/2026-12-23-regional-list-join.md).
-
 ## Pusher receive work and committed projection capacity
 
 Pusher counts frames actually received as `pusher_socket_frames_total` with

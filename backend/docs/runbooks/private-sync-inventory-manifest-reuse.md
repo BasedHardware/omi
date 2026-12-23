@@ -155,3 +155,4 @@ The first counts skipped reads and the second the listings that replaced them. `
 `stale` events and the fallback counter show reads that returned to the per-object path. A reader
 without list permission on the regional bucket reports one fallback per listing and keeps
 working. Go reports the same outcomes in `omi_audio_merge_regional_lookup_total{object,result}`.
+See the [change note](../listen_pusher_pipeline/changes/2026-12-23-regional-list-join.md).
