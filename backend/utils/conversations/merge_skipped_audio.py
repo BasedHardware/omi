@@ -3,7 +3,8 @@
 import hashlib
 import logging
 from collections.abc import Callable, Iterator
-from typing import Any
+from itertools import groupby
+from typing import Any, NamedTuple
 
 from config import audio_archive
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span, get_extension_for_path, span_valid
@@ -74,28 +75,57 @@ def _uncovered(start: float, end: float, chunks: list[dict[str, Any]]) -> tuple[
     return seconds, hole or seconds > min(EDGE_TOLERANCE_SECONDS, EDGE_TOLERANCE_SHARE * (end - start))
 
 
-def _capture_runs(packs, read_chunk) -> Iterator[tuple[int, memoryview, int]]:
+class _CaptureRun(NamedTuple):
+    keys: tuple[int, ...]
+    samples: memoryview
+    rate: int
+    streaming_digest: str | None = None
+
+
+def _capture_runs(packs, read_chunk) -> Iterator[_CaptureRun]:
     """Decode one immutable pack at a time. Frame offsets count samples, excluding clock gaps."""
-    previous = None
-    pcm = b''
-    for item in sorted((p for p in packs if 'run' in p), key=lambda p: p['start']):
+
+    def identity(item):
         run = item['run']
-        identity = (run.get('bucket'), run['path'], run['generation'])
-        if identity != previous:
-            pcm = read_chunk(run) or b''
-            if not pcm or hashlib.sha256(pcm).hexdigest() != run['pcm_sha256']:
+        return run.get('bucket'), run['path'], run['generation']
+
+    ordered = sorted((p for p in packs if 'run' in p), key=lambda p: p['start'])
+    for _, group in groupby(ordered, identity):
+        items = list(group)
+        first = items[0]['run']
+        pcm = read_chunk(first)
+        digest = first.get('pcm_sha256')
+        if not pcm or not digest:
+            return
+        rate = int(first['capture_rate'])
+        if rate <= 0:
+            return
+        streaming = hashlib.sha256(pcm).hexdigest() != digest
+        if streaming and first.get('capture_codec') != 'opus':
+            return
+        cursor = 0
+        for item in items:
+            run = item['run']
+            if run.get('raw_capture_rate', rate) != rate:
                 return
-            previous = identity
-        rate = int(run['capture_rate'])
-        if rate <= 0 or run.get('raw_capture_rate', rate) != rate:
-            return
-        start = run.get('raw_capture_offset_samples', 0) * 2
-        size = run.get('raw_capture_samples', round((item['end'] - item['start']) * rate)) * 2
-        # Playback tolerates a sample of rounding. Deleting the source requires every sample.
-        expected = item['frame_samples'] * 2 if item['frame_samples'] is not None else size
-        if len(pcm) != expected or size <= 0 or start + size > len(pcm):
-            return
-        yield id(item), memoryview(pcm)[start : start + size], rate
+            start = run.get('raw_capture_offset_samples', 0) * 2
+            size = run.get('raw_capture_samples', round((item['end'] - item['start']) * rate)) * 2
+            # Playback tolerates a sample of rounding. Deleting the source requires every sample.
+            expected = item['frame_samples'] * 2 if item['frame_samples'] is not None else size
+            if len(pcm) != expected or size <= 0 or start < 0 or start + size > len(pcm):
+                return
+            if streaming:
+                # Listen hashes the continuous decoder output sent to Pusher. A fresh Opus
+                # decoder lacks that history. Only the complete pack has a streaming digest.
+                if start != cursor:
+                    return
+                cursor += size
+            else:
+                yield _CaptureRun((id(item),), memoryview(pcm)[start : start + size], rate)
+        if streaming:
+            if cursor != len(pcm):
+                return
+            yield _CaptureRun(tuple(map(id, items)), memoryview(pcm), rate, digest)
 
 
 class _CaptureCoverage:
@@ -114,17 +144,29 @@ class _CaptureCoverage:
         self.tail = b''
         offset = 0
         while self.pending:
-            key, run, capture_rate = self.pending
+            keys, run, capture_rate, digest = self.pending
             if str(16000 if rate is None else rate) != str(capture_rate):
                 return
-            index = offset if data.startswith(run, offset) else data.find(run, offset)
-            while index >= 0 and index % 2:
-                index = data.find(run, index + 1)
-            if index < 0:
-                # Only this suffix can start a match across the next chunk boundary.
-                self.tail = data[max(offset, len(data) - len(run) + 2) :]
-                return
-            held.add(key)
+            if digest:
+                # Hash once at the next unconsumed sample, even across chunk boundaries.
+                # Never scan every possible offset or substitute a fresh decoder's audio.
+                index = offset
+                candidate = memoryview(data)[index : index + len(run)]
+                if len(candidate) < len(run):
+                    self.tail = data[index:]
+                    return
+                if hashlib.sha256(candidate).hexdigest() != digest:
+                    self.pending = None
+                    return
+            else:
+                index = offset if data.startswith(run, offset) else data.find(run, offset)
+                while index >= 0 and index % 2:
+                    index = data.find(run, index + 1)
+                if index < 0:
+                    # Only this suffix can start a match across the next chunk boundary.
+                    self.tail = data[max(offset, len(data) - len(run) + 2) :]
+                    return
+            held.update(keys)
             offset = index + len(run)
             self.pending = next(self.runs, None)
 

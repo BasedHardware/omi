@@ -18,6 +18,7 @@ import pytest
 from models.audio_file import AudioFile
 from tests.unit.test_audio_custody_frames import frame
 from tests.unit.test_audio_durable_outbox import host, remote  # noqa: F401 (fixture)
+from tests.unit.test_raw_live_gapped_packs import native_opus  # noqa: F401
 from utils.conversations import merge_conversations as merge
 from utils.conversations.merge_skipped_audio import SkippedAudioNotCovered, require_skipped_audio_covered
 from utils.other import audio_outbox, storage
@@ -595,3 +596,41 @@ async def test_two_hour_long_phone_recordings_merge_only_with_exact_copies(world
         assert len(merged) == len(originals)
         for original in originals:
             assert world.blob(f"chunks/{UID}/merged/{original.name.split('/')[-1]}").data == original.data
+
+
+@pytest.mark.parametrize('projection', ['streaming', 'changed', 'fresh'])
+async def test_live_opus_requires_streaming_samples_across_chunks(
+    world, caplog, monkeypatch, native_opus, projection  # noqa: F811
+):
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '100')
+    phone = host()
+    phone.request.codec = 'opus'
+    archive = LiveAudioArchive(phone)
+    encoder = native_opus.Encoder(RATE, 1, native_opus.APPLICATION_VOIP)
+    decoder = native_opus.Decoder(RATE, 1)
+    fresh = native_opus.Decoder(RATE, 1)
+    # The socket decoder already has history when a new archive pack starts.
+    packets = [encoder.encode(struct.pack('<h', value) * 320, 320) for value in (12000, -6000, 3000)]
+    decoder.decode(packets[0], 1920)
+    streamed = replay = b''
+    for i, packet in enumerate(packets[1:]):
+        decoded = decoder.decode(packet, 1920)
+        streamed += decoded
+        replay += fresh.decode(packet, 1920)
+        await archive.append(packet, 'a', START + i * 0.2, 320, decoded=decoded)
+    await archive.close()
+    assert len(phone.events) == 1
+    assert streamed != replay
+    pcm = replay if projection == 'fresh' else streamed
+    if projection == 'changed':
+        pcm = pcm[:-1] + bytes([pcm[-1] ^ 1])
+    for i, piece in enumerate((pcm[:800], pcm[800:])):
+        storage.upload_audio_chunks_batch(
+            [{'data': piece, 'timestamp': START + 0.01 + i}], UID, 'a', 'standard', sample_rate=RATE
+        )
+    result = run_merge(world, caplog)
+    if projection == 'streaming':
+        assert result[0] and world.delete_source.call_count == 2
+        assert len(world.list_blobs(f'chunks/{UID}/merged/')) == 2
+    else:
+        assert_stopped(world, result, 'unmeasured_chunk', objects=2)

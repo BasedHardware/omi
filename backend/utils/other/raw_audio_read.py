@@ -197,6 +197,7 @@ def list_packs(
                 'pcm_sha256': metadata.get('pcm_sha256'),
             }
             if skipped is not None:
+                source['capture_codec'] = metadata['codec']
                 source['capture_session'] = metadata.get('capture_session_id') or blob.name
                 source['capture_rate'] = metadata.get('sample_rate')
             if source_metadata:
