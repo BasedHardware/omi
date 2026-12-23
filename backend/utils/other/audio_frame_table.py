@@ -668,7 +668,9 @@ def projection_entries(bucket, blob, uid: str, source: dict, *, deadline=None, m
     return entries(frames, rate, source)
 
 
-def append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, strict, *, memo=None):
+def append_projection_entries(
+    chunks, bucket, blob, uid, entry, deadline, max_count, strict, *, memo=None, skipped=None
+):
     try:
         chunks.extend(
             projection_entries(bucket, blob, uid, entry, deadline=deadline, memo=memo)
@@ -678,6 +680,10 @@ def append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_co
     except ValueError:
         if strict:
             raise
+        if skipped is not None:
+            span = entry.get('span')
+            end = span['start'] + span['samples'] / span['sample_rate'] if span else None
+            skipped.append({'reason': 'projection', 'start': span['start'] if span else None, 'end': end})
         return
     if max_count is not None and len(chunks) > max_count:
         raise TimeoutError('speaker audio listing budget exhausted')
