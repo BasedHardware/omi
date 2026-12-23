@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"maps"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -109,5 +111,85 @@ func TestRebuildSessionReplacesItsOwnOverrun(t *testing.T) {
 			t.Fatalf("republishing repeated the line: %v", rows)
 		}
 		current["transcript_segments"] = []any{rows[0]}
+	}
+}
+
+// Notes, translations and names point at old lines, so those stay. Speech the
+// conversation never had must still appear, once, however often it is published.
+func TestRebuildSessionAddsRecoveredSpeechToAnnotatedConversation(t *testing.T) {
+	long := "one two three four five six seven eight nine ten eleven twelve"
+	for name, tc := range map[string]struct {
+		old, heard []sessionLine
+		want       []string
+	}{
+		"around the old line": {
+			[]sessionLine{{5, 7, "hello there", ""}},
+			[]sessionLine{{2, 4, "before", ""}, {5, 7, "Hello there.", ""}, {9, 12, "after", ""}},
+			[]string{"before", "hello there", "after"},
+		},
+		"a long line around a short one": {
+			[]sessionLine{{5, 7, "three four", ""}}, []sessionLine{{2, 15, long, ""}}, []string{long, "three four"},
+		},
+		"already said in two lines": {
+			[]sessionLine{{2, 5, "hello there", ""}, {5, 8, "my friend", ""}}, []sessionLine{{2, 8, "Hello there, my friend", ""}},
+			[]string{"hello there", "my friend"},
+		},
+		"other words at the same time": {
+			[]sessionLine{{5, 7, "hello there", ""}}, []sessionLine{{5, 7, "good morning", ""}}, []string{"good morning", "hello there"},
+		},
+		"nothing heard": {[]sessionLine{{5, 7, "hello there", ""}}, nil, []string{"hello there"}},
+	} {
+		for annotation, fields := range map[string]AssignmentRow{
+			"notes":       {"apps_results": []any{AssignmentRow{"app_id": "x"}}},
+			"translation": {"translation_materializations": AssignmentRow{"es": true}},
+			"names":       {"manual_speaker_assignments": AssignmentRow{"segments": AssignmentRow{}, "voices": AssignmentRow{"x": AssignmentRow{"person_id": "p"}}}},
+		} {
+			t.Run(name+", "+annotation, func(t *testing.T) {
+				span := sessionChunk(1, 16, sessionLine{2, 15, "a", ""})
+				lines := make([]sessionLine, len(tc.heard))
+				for i, line := range tc.heard {
+					line.start, line.end, line.scope = line.start-1, line.end-1, span.Scope
+					lines[i] = line
+				}
+				span.Incoming["transcript_segments"] = sessionRows(lines...)
+				for _, row := range assignList(span.Incoming["transcript_segments"]) {
+					row["id"] = "new " + assignText(row, "text")
+				}
+				current := maps.Clone(fields)
+				current["started_at"], current["transcript_segments"] = partAt(0), sessionRows(tc.old...)
+				var first []AssignmentRow
+				for pass := range 3 {
+					rows := RebuildSession(current, partAt(0), []SessionSpan{span})
+					var got []string
+					next := make([]any, len(rows))
+					for i, row := range rows {
+						got = append(got, assignText(row, "text"))
+						next[i] = row
+					}
+					slices.Sort(got)
+					want := slices.Sorted(slices.Values(tc.want))
+					if !slices.Equal(got, want) {
+						t.Fatalf("pass %d: got %v, want %v", pass, got, want)
+					}
+					if pass == 0 {
+						first = rows
+					} else if !reflect.DeepEqual(rows, first) {
+						t.Fatalf("pass %d changed the lines: %v, want %v", pass, rows, first)
+					}
+					current["transcript_segments"] = next
+				}
+			})
+		}
+	}
+}
+
+// Publishing a session again restores speech an earlier version left out.
+func TestRebuildSessionRestoresDroppedSpeech(t *testing.T) {
+	span := sessionChunk(1, 16, sessionLine{9, 12, "lost", ""})
+	kept := sessionRows(sessionLine{5, 7, "old", span.Scope}) // the earlier version moved it to the upload's scope
+	current := AssignmentRow{"started_at": partAt(0), "apps_results": []any{"note"}, "transcript_segments": kept}
+	rows := RebuildSession(current, partAt(0), []SessionSpan{span})
+	if len(rows) != 2 || assignText(rows[0], "text") != "old" || assignText(rows[1], "text") != "lost" {
+		t.Fatalf("got %v", rows)
 	}
 }
