@@ -967,6 +967,14 @@ class TestCreateActionItemText:
         notif_mod.send_action_item_data_message.reset_mock()
         notif_mod.send_action_item_created_notification.reset_mock()
 
+    def test_creation_logs_only_the_created_id(self, caplog):
+        description = "Private task fixture"
+        with caplog.at_level("INFO", logger=action_items_svc.logger.name):
+            result = action_items_svc.create_action_item_text(uid="test-uid", description=description)
+        assert "Added" in result
+        assert description not in caplog.text
+        assert "test-item-id" in caplog.text
+
     def test_empty_description_rejected(self):
         result = action_items_svc.create_action_item_text(uid="test-uid", description="")
         assert "Error" in result
