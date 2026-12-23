@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 from database import conversation_merge_jobs as store
+from database.conversation_merge_policy import UploadPending
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import cloud_tasks
 from utils.conversations import merge_conversations, merge_conversations_job as merge_jobs
 from utils.other import live_audio_hold
-from utils.other.raw_live_recovery import UploadPending
 
 UID, SOURCES = 'owner', ['a', 'b']
 
@@ -85,10 +85,7 @@ def test_audio_that_never_lands_stops_the_merge_and_releases_every_source(world,
         status = wake(world)
     assert status == 'recovery_pending' and outcomes(caplog) == ['stopped']
     assert world.runs[-1] - started == merge_jobs.AUDIO_WAIT
-    world.now += store.LEASE
-    recovery = store.begin_recovery(world.job['job_id'])
-    assert recovery['recovery'] == 'rollback'
-    assert store.finish_recovery(world.job['job_id'], recovery['lease_epoch'])
+    assert world.row()['phase'] == 'rolled_back'
     assert world.sources() == ['completed', 'completed']
 
 

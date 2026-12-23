@@ -26,6 +26,13 @@ import pytest
 import utils.conversations.merge_conversations as merge
 
 
+@pytest.fixture(autouse=True)
+def no_regional_routes(monkeypatch):
+    monkeypatch.setattr(
+        merge.lifecycle_service.merge_jobs.raw_live_routes, 'committed_and_pending_routes', lambda *a, **kw: []
+    )
+
+
 class _FakeBucket:
     """copy_blob raises when the source path belongs to a conversation in fail_for."""
 
@@ -226,11 +233,9 @@ def test_perform_merge_copies_skip_existing(monkeypatch):
     merge.perform_merge_async('u1', ['conv_a', 'conv_b'], reprocess=False)
 
     assert captured.get('skip_existing') is True, 'the merge copy must be idempotent'
-    assert captured.get('require_uploaded') is True, 'a merge that deletes its sources must wait for their audio'
 
 
-@pytest.mark.parametrize('case', ['arrived_after_copy', 'still_uploading'])
-def test_merge_keeps_every_source_when_audio_is_missing_from_the_copy(monkeypatch, case):
+def test_merge_keeps_every_source_when_audio_arrives_after_the_copy(monkeypatch):
     from datetime import datetime, timezone
 
     now = datetime.now(timezone.utc)
@@ -239,13 +244,13 @@ def test_merge_keeps_every_source_when_audio_is_missing_from_the_copy(monkeypatc
     deleted = []
 
     def copy(*_a, **_k):
-        if case == 'still_uploading':
-            raise merge.UploadPending('reserved regional audio may still be uploading')
         paths['conv_a'] = {'first', 'late'}
         return []
 
     monkeypatch.setattr(merge.conversations_db, 'get_conversation', lambda _uid, cid: {'id': cid, **base})
-    monkeypatch.setattr(merge, 'regional_pack_paths', lambda _uid, cid: set(paths[cid]))
+    monkeypatch.setattr(
+        merge.lifecycle_service.merge_jobs, 'regional_pack_paths', lambda _uid, cid, **kw: set(paths[cid])
+    )
     monkeypatch.setattr(merge, '_copy_audio_chunks_for_merge', copy)
     monkeypatch.setattr(merge, '_collect_all_photos', lambda *_a, **_k: [])
     monkeypatch.setattr(merge.lifecycle_service, 'complete', lambda *_a, **_k: None)
@@ -256,11 +261,7 @@ def test_merge_keeps_every_source_when_audio_is_missing_from_the_copy(monkeypatc
     def perform():
         return merge.perform_merge_async('u1', ['conv_a', 'conv_b'], reprocess=False, merge_job_id='merge-1')
 
-    if case == 'still_uploading':
-        with pytest.raises(merge.UploadPending):  # The job queues itself again.
-            perform()
-    else:
-        assert perform() is False  # Recovery removes the target and releases the sources.
+    assert perform() is False  # Recovery removes the target and releases the sources.
     assert deleted == []
 
 

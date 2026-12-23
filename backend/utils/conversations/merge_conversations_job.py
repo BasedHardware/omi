@@ -10,7 +10,9 @@ from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
 from utils.other import live_audio_hold
-from utils.other.raw_live_recovery import UploadPending
+from config.record_wal_storage import raw_live_regional_bucket
+from database import raw_live_routes
+from database.conversation_merge_policy import UploadPending
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,18 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
 def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:
     if not store.renew(job_id, epoch, phase=phase):
         raise MergeLeaseLost('merge lease is no longer current')
+
+
+def regional_pack_paths(uid: str, cid: str, *, before_copy: bool) -> set[str]:
+    """Read pending reservations even during rollback of receipt recovery."""
+    routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=10001, timeout=10)
+    if len(routes) > 10000:
+        raise RuntimeError('source audio inventory exceeds merge budget')
+    if (routes and not raw_live_regional_bucket()) or any(not row.get('receipt') for row in routes):
+        if before_copy:
+            raise UploadPending('regional audio upload pending')
+        raise RuntimeError('source audio changed during merge')
+    return {row['path'] for row in routes}
 
 
 def _report_wait(job: dict, outcome: str) -> None:
@@ -165,6 +179,10 @@ def resume_source_cleanup(job: dict) -> bool:
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')
-        merge_conversations.delete_merged_source(owner, cid, target)
+        if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
+            # The prior delivery already replaced this Go-bound source with its redirect.
+            continue
+        claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
+        merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
     dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True
