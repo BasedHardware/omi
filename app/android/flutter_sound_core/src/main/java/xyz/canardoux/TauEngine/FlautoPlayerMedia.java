@@ -23,6 +23,9 @@ import android.media.PlaybackParams;
 import android.os.Build;
 import android.util.Log;
 import java.util.ArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 //-------------------------------------------------------------------------------------------------------------
 
 
@@ -113,37 +116,47 @@ class FlautoPlayerMedia extends FlautoPlayerEngineInterface
 	}
 
 
+	// Omi patch: releaseAudioSessionId can wait on AudioFlinger long enough
+	// to cause an ANR. Only the final release of a detached player moves.
+	private static final ThreadPoolExecutor releases = new ThreadPoolExecutor(
+		0, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+		task -> new Thread(task, "FlautoPlayerRelease"));
+
 	void _stop() {
-		if (mediaPlayer == null)
-		{
-			return;
-		}
-
-		try
-		{
-			mediaPlayer.stop();
-		} catch (Exception e)
-		{
-		}
-
-		try
-		{
-			mediaPlayer.reset();
-		} catch (Exception e)
-		{
-		}
-
-		try
-		{
-			mediaPlayer.release();
-		} catch (Exception e)
-		{
-		}
+		final MediaPlayer stopped = mediaPlayer;
+		if (stopped == null) return;
 		mediaPlayer = null;
+		stopped.setOnPreparedListener(null);
+		stopped.setOnCompletionListener(null);
+		stopped.setOnErrorListener(null);
 
+		boolean silent = false;
+		try {
+			stopped.stop();
+			silent = true;
+		} catch (RuntimeException ignored) {
+			// A stop during prepare can fail. Reset still cancels preparation.
+		}
+		try {
+			stopped.reset();
+			silent = true;
+		} catch (RuntimeException ignored) {
+			// If neither operation succeeded, release before reporting stop.
+		}
+		if (silent) {
+			releases.execute(() -> release(stopped));
+		} else {
+			release(stopped);
+		}
 	}
 
-
+	private static void release(MediaPlayer stopped) {
+		try {
+			stopped.release();
+		} catch (RuntimeException e) {
+			Log.w("FlautoPlayerMedia", "MediaPlayer release failed", e);
+		}
+	}
 
 	void _pausePlayer() throws Exception {
 		if (mediaPlayer == null) {

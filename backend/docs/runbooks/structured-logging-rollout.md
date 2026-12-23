@@ -85,7 +85,7 @@ install `TraceContextMiddleware` in the same change so JSON lines carry traces.
 
 ## Per-service acceptance
 
-Migrate separately in this order: diarizer, nllb, llm-gateway, diarizer-batch,
+Migrate separately in this order: diarizer, llm-gateway, diarizer-batch,
 pusher, parakeet, vad, backend-listen, desktop-backend, shared Cloud Run backends,
 Modal HTTP/jobs and messaging maintenance. Use existing deployment workflows,
 record immutable rollback images/revisions first, and wait for any concurrent
@@ -106,14 +106,3 @@ For diarizer, dispatch `gcp_diarizer.yml` from protected `main` with
 `environment=prod` and `branch=<full merged source SHA>`. The existing branch
 input controls checkout and the image tag comes from that checkout. Roll back
 through the same workflow using the recorded previous source SHA.
-
-NLLB records the currently serving immutable digest in the deployment annotation
-`omi.me/previous-image-digest` before each normal workflow rollout. Normal releases deploy the resolved candidate
-digest; retries of an already-serving candidate retain the original rollback receipt. Prod NLLB
-is retired (2026-11-02; translation runs on Luna), so this path is development only. To recover,
-dispatch the same `gcp_nllb_translation.yml` workflow with `environment=development` and
-`rollback_digest=<recorded sha256 digest>`. This uses protected-main tooling,
-validates the receipt and registry artifact, and replays the existing image without
-rebuilding historical sources that predate the runtime-image registry. Rollback
-remains available when the new image fails readiness. Normal releases still build
-and smoke the image; both paths wait for rollout and strict deployment status.

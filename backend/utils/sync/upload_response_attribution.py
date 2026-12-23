@@ -182,6 +182,18 @@ def mark_rollover(answer: object, outcome: str, *, s1: bool = False, unsigned: b
     setattr(answer, '_closed_rollover', (outcome, s1, unsigned))
 
 
+def mark_capture_skip(answer: object, *, supplied: bool, verified: bool, bound: bool, parsed: bool) -> None:
+    # Keep only outcomes of checks already performed. Never retain claims or a manifest.
+    if bound:
+        manifest = 'bound'
+    elif verified:
+        manifest = 'unbound'
+    else:
+        manifest = 'unverified' if supplied else 'absent'
+    setattr(answer, '_capture_manifest_state', manifest)
+    setattr(answer, '_capture_claims_state', 'parsed' if parsed else 'invalid')
+
+
 def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> str | None:
     marker = getattr(answer, '_closed_rollover', None)
     if marker is None:
@@ -190,7 +202,14 @@ def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> str 
     if status == '409' and branch == 'session_mismatch':
         if not isinstance(outcome, str) or outcome not in _ROLLOVER_REFUSALS:
             outcome = UNKNOWN
-    elif status != '202' or outcome != 'replayed' or json.loads(answer.body).get('status') != 'completed':
+    elif (
+        status != '202'
+        or (
+            outcome != 'replayed'
+            and not (outcome == 'stored' and s1 and (not unsigned or route == '/v2/sync-local-files'))
+        )
+        or json.loads(answer.body).get('status') != 'completed'
+    ):
         return None
     if unsigned:
         outcome = f'unsigned_{outcome}'
@@ -258,12 +277,29 @@ _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     account_deleted account_missing data_protection_changed privacy_generation_changed conversation_redirect_cycle
     conversation_fence_budget conversation_deleted recording_privacy_changed conversation_redirect_missing
     result_lease_lost owner_cancelled privacy_epoch_frozen privacy_epoch_unavailable recording_policy_changed
-    shadow_artifact_owner shadow_artifact_state
+    shadow_artifact_owner shadow_artifact_state pending_open pending_closed
     intake_error go_router_ineligible go_status_missing repaired_clock_batch_declined go_intake_ineligible go_byok
     go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
     go_handback_unavailable go_pin_unavailable go_record_target go_unsupported_target go_session_closed
-    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot
+    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot go_intake_paused
     """.split())
+
+
+_S1_PROOF_REASONS = frozenset(
+    {
+        'ineligible_jobs',
+        'missing_raw_slices',
+        'chunks_only',
+        'attestation_mismatch',
+        'missing_placements',
+        'not_covered',
+        'source_mismatch',
+        'nonunique_source',
+        'packet_mismatch',
+        'timing_gap',
+        'ambiguous_session',
+    }
+)
 
 
 def _record_refusal(
@@ -287,6 +323,10 @@ def _record_refusal(
         'reason': bounded_reason(reason),
         'branch': branch if branch in _LOG_BRANCHES else UNKNOWN,
     }
+    if rollover == 's1_not_attested':
+        proof = getattr(answer, 's1_proof', None)
+        if type(proof) is str and proof in _S1_PROOF_REASONS:
+            event['s1_proof'] = proof
     if legacy:
         # Preserve SCA-7276's route, reason and memo dimensions, including unmarked exits.
         event.update(message=receipt.EVENT, memo=memo if memo in ('hit', 'miss', 'off', '-') else UNKNOWN)
@@ -296,6 +336,11 @@ def _record_refusal(
             event.update(reason=UNKNOWN, branch='-')
     if rollover is not None:
         event['rollover'] = rollover
+    if rollover == 'skip_capture_evidence':
+        manifest = getattr(answer, '_capture_manifest_state', None)
+        claims = getattr(answer, '_capture_claims_state', None)
+        if manifest in ('absent', 'unverified', 'unbound', 'bound') and claims in ('parsed', 'invalid'):
+            event.update(capture_manifest=manifest, capture_claims=claims)
     receipt.emit(event, headers)
 
 

@@ -261,19 +261,23 @@ func (a *archive) create(ctx context.Context, bucket, path string, raw []byte, m
 	if err != nil || result.Generation <= 0 {
 		return 0, errCustody
 	}
-	// A purge can pass the prefix while the upload is in flight. Only
-	// undo this insertion on a positive tombstone or destructive gate.
+	// A purge can pass the prefix while the upload is in flight. Only undo this
+	// insertion on a positive tombstone, destructive gate or account deletion.
 	post, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	deleted, err := a.svc.CheckCommitted(post, b.Owner, b.Conversation)
-	if err != nil {
+	ownerDeleting := errors.Is(err, docstore.ErrOwnerDeleting)
+	if err != nil && !ownerDeleting {
 		return 0, err
 	}
-	if deleted {
+	if deleted || ownerDeleting {
 		if created {
 			if err := a.svc.Objects.Delete(bucket, path).Generation(result.Generation).IfGenerationMatch(result.Generation).Context(post).Do(); err != nil {
 				return 0, errCustody
 			}
+		}
+		if ownerDeleting {
+			return 0, listen.ErrOwnerDeleting
 		}
 		return 0, listen.ErrBatchFenced
 	}

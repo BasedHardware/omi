@@ -180,6 +180,9 @@ def _install_stub_modules() -> None:
     overage_mod.get_user_overage = _shared_mock()
     overage_mod.is_overage_plan = _shared_mock()
 
+    # The onboarding paywall test compares app versions through database.announcements.
+    sys.modules["database._client"].db = _shared_mock()
+
     # The paid-plan Go release (F6): its real import chain reaches the stubbed
     # database._client and utils.executors.
     paid_release_mod = types.ModuleType("utils.batch_pipeline.go_paid_release")

@@ -714,6 +714,7 @@ _STUB_MODULES = [
     'utils.conversations.deterministic_minimum',
     'utils.conversations.lifecycle',
     'utils.sync.bridge',
+    'utils.sync.capture_deadline',
     'utils.conversations.process_conversation',
     'python_multipart',
     'python_multipart.multipart',

@@ -7,6 +7,7 @@ import math
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -1059,8 +1060,10 @@ def test_signature_separates_membership_cardinality_and_unary_values():
 
 def test_rate_limiter_spaces_starts_and_honours_deadline(monkeypatch):
     clock = {"now": 0.0}
-    monkeypatch.setattr(oracle.time, "monotonic", lambda: clock["now"])
-    monkeypatch.setattr(oracle.time, "sleep", lambda seconds: clock.__setitem__("now", clock["now"] + seconds))
+    fake_time = SimpleNamespace(
+        monotonic=lambda: clock["now"], sleep=lambda seconds: clock.__setitem__("now", clock["now"] + seconds)
+    )
+    monkeypatch.setattr(oracle, "time", fake_time)
     limiter = oracle.RateLimiter(10)
     assert limiter.wait(1.0) is True
     assert clock["now"] == 0.0

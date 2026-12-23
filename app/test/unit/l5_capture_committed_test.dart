@@ -148,6 +148,7 @@ void main() {
       await ledger.recordCustodyReceipt(audioReceipt(50, 100), owner: 'owner');
       expect(copy.status, enabled ? WalStatus.synced : WalStatus.miss);
       expect(copy.syncedAt > 0, enabled);
+      expect(copy.audioEvidence, WalAudioEvidence.serverAudio);
       expect(await file.exists(), isTrue);
       final restored = await custodyLedger();
       final saved = (await restored.getAllWals()).single;
@@ -207,6 +208,7 @@ void main() {
     );
     expect(covered.status, WalStatus.synced);
     expect(covered.syncedAt, greaterThan(0));
+    expect(covered.needsAudioProofForCleanup, isTrue);
     expect(covered.keptForTranscriptRecovery, isFalse);
     expect(uncovered.status, WalStatus.miss);
     expect(uncovered.keptForTranscriptRecovery, isTrue);
@@ -405,6 +407,7 @@ void main() {
     expect(outcome.kept, 0);
     expect(coveredLive.status, WalStatus.synced);
     expect(coveredLive.syncedAt, greaterThan(0));
+    expect(coveredLive.needsAudioProofForCleanup, isTrue);
     expect(coveredLive.keptForTranscriptRecovery, isFalse);
     // Uncovered stays miss + onDeviceOnly without waking cloud repair.
     expect(uncoveredLive.status, WalStatus.miss);
@@ -706,6 +709,7 @@ void main() {
     expect(uncoveredFirstMinute.syncedAt, 0);
     expect(coveredSecondMinute.status, WalStatus.synced);
     expect(coveredSecondMinute.syncedAt, greaterThan(0));
+    expect(coveredSecondMinute.needsAudioProofForCleanup, isTrue);
     expect(roundingGapWal.status, WalStatus.miss);
     expect(roundingGapWal.syncedAt, 0);
     expect(drainedSd.status, WalStatus.miss);

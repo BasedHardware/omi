@@ -30,6 +30,7 @@ routes:
   - {route_type: http, method: POST, path: /v1/pendant-journal/epochs, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: GET, path: /v1/pendant-journal/capabilities, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: websocket, method: WEBSOCKET, path: /v1/pendant-journal/stream, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: validated_when_headers_present, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: websocket, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
+  - {route_type: http, method: POST, path: "/v2/sync-local-files/privacy-check", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: sync_job_poll, key_subject: uid, enforcement: fail_open, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: "/v2/sync-local-files/{job_id}/release-hold", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: sync_job_poll, key_subject: uid, enforcement: fail_open, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - route_type: http
     method: GET
@@ -1182,29 +1183,6 @@ routes:
     path: /updates/releases/promote
     policy: *desktop_migration_policy
   - route_type: http
-    method: GET
-    path: /v1/users/available-languages
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: public_documented
-      data_domain: user_profile
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
     method: POST
     path: /v1/dev/user/ask
     policy:
@@ -1909,29 +1887,6 @@ routes:
   - route_type: http
     method: GET
     path: /v1/account/cutover/control
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
-    path: /v1/candidates
     policy:
       review_status: reviewed
       auth:
@@ -4130,28 +4085,6 @@ routes:
         state: active
       owner: backend
   - route_type: http
-    method: GET
-    path: /v1/proactivity/feed
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms: [firebase_id_token, admin_key_uid_prefix]
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: proactivity:api
-        key_subject: uid
-        enforcement: fail_open
-        placement: dependency
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: user_profile
-      deprecation:
-        state: deprecated
-      owner: backend
-  - route_type: http
     method: POST
     path: /v1/proactivity/items/{item_id}/outcomes
     policy:
@@ -4362,30 +4295,6 @@ routes:
         state: active
       owner: backend
   - route_type: http
-    method: GET
-    path: /v1/review/changes
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-        - firebase_id_token
-        - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: review:read
-        key_subject: uid
-        enforcement: fail_open
-        placement: dependency
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: conversations
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
     method: POST
     path: /v1/review/changes/{change_id}/undo
     policy:
@@ -4423,30 +4332,6 @@ routes:
       byok: not_applicable
       rate_limit:
         policy_name: review:write
-        key_subject: uid
-        enforcement: fail_open
-        placement: dependency
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: conversations
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
-    path: /v1/entities
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-        - firebase_id_token
-        - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: review:read
         key_subject: uid
         enforcement: fail_open
         placement: dependency
@@ -4952,7 +4837,6 @@ routes:
   - {route_type: http, method: POST, path: /v1/conversations-v3/backfill, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v1/conversations-v3/legacy-users, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: GET, path: "/v1/conversations/{conversation_id}/summary/wait", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: POST, path: /v2/sync-local-files/receipts/wait, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: sync_job_poll, key_subject: uid, enforcement: fail_open, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/commit-wake, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: websocket, method: WEBSOCKET, path: /v4/live-words, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: websocket, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   # Pod readiness for the Service/NEG; 503 once the pod drains (utils/ws_drain.py).

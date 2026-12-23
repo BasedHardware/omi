@@ -71,6 +71,7 @@ def enabled(monkeypatch):
     monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
     monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
 
 
@@ -335,7 +336,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
 def test_group_cannot_claim_after_pin(enabled):
     store = group_store()
     store.rows['owners', 'owner-hash'] = OWNER
-    assert groups.enqueue(store, member('one'), 'key', 10) == 'wait'
+    assert groups.enqueue(store, member('one'), 'key', 10) is None
     assert ('content', 'owner/one') not in store.rows
 
 
@@ -354,6 +355,21 @@ def test_handoff_refusal_preserves_custody_and_labels_the_gate(monkeypatch, enab
     with pytest.raises(pins.GoCohortRefused) as error:
         pins.begin_go_handoff(SimpleNamespace(client=client, namespace='batch_pipeline_dev'), UID, content_id='wal')
     assert error.value.cause.value == cause
+    assert not client.transactions[0].has_written
+
+
+@pytest.mark.parametrize('route', ['off', ''])
+def test_draining_receipts_block_handoff_whatever_the_wal_route_says(monkeypatch, enabled, route):
+    monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', route)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    rows: dict[tuple[str, ...], dict] = {
+        ('batch_pipeline_dev_coalesce_quota', 'global'): {'owners': {privacy_owner_key(UID): 1}}
+    }
+    client = StrictFirestore(rows)
+    with pytest.raises(pins.GoCohortRefused) as error:
+        pins.begin_go_handoff(SimpleNamespace(client=client, namespace='batch_pipeline_dev'), UID)
+    assert error.value.cause.value == 'coalescing_receipt'
     assert not client.transactions[0].has_written
 
 

@@ -179,6 +179,7 @@ class CaptureCommittedJournal {
     bool shadow = false,
     bool Function()? shouldContinue,
     List<Object?>? releaseIdentities,
+    Map<Wal, String>? auditedDigests,
     void Function()? onJournalUnavailable,
   }) async {
     final list = wals is List<Wal> ? wals : wals.toList(growable: false);
@@ -220,7 +221,8 @@ class CaptureCommittedJournal {
             results.add(_unknownDecision);
             continue;
           }
-          results.add(await _evaluateStream(owner, wal, identity, file.parent, stream, shadow: shadow));
+          results.add(await _evaluateStream(owner, wal, identity, file.parent, stream,
+              shadow: shadow, auditedDigests: auditedDigests));
         }
         return results;
       });
@@ -236,12 +238,13 @@ class CaptureCommittedJournal {
     _WalIdentity identity,
     Directory parent,
     _ManifestIndex stream, {
+    Map<Wal, String>? auditedDigests,
     required bool shadow,
   }) async {
     final covered = stream.covers(identity.start, identity.start + identity.count, identity.session);
     bool? audited;
     try {
-      audited = await _audit(parent, wal, identity, stream, shadow: shadow);
+      audited = await _audit(parent, wal, identity, stream, shadow: shadow, auditedDigests: auditedDigests);
     } on FileSystemException {
       // The compact predicate remains meaningful when local audio is unavailable.
     } catch (_) {
@@ -524,7 +527,7 @@ class _ManifestIndex {
   final _conflicts = SplayTreeMap<int, bool>();
   // Weak keys release cached decisions with their WAL or the proof index.
   // Serving always walks the current file before changing retention.
-  final shadowAudits = Expando<({_WalIdentity identity, int revision, FileStat stat, bool matched})>();
+  final shadowAudits = Expando<({_WalIdentity identity, int revision, FileStat stat, bool matched, String digest})>();
   int revision = 0;
   int lastOrdinal = -1;
 
@@ -576,7 +579,7 @@ bool _sameStat(FileStat before, FileStat after) =>
     before.changed == after.changed;
 
 Future<bool?> _audit(Directory directory, Wal wal, _WalIdentity identity, _ManifestIndex stream,
-    {required bool shadow}) async {
+    {required bool shadow, Map<Wal, String>? auditedDigests}) async {
   // With too few indexed coordinates, an independent payload walk cannot
   // certify this WAL. Avoid reopening a pending copy for each arriving frame.
   final end = identity.start + identity.count;
@@ -617,16 +620,15 @@ Future<bool?> _audit(Directory directory, Wal wal, _WalIdentity identity, _Manif
         cached.identity == identity &&
         cached.revision == stream.revision &&
         _sameStat(cached.stat, before)) {
+      if (cached.matched) auditedDigests?[wal] = cached.digest;
       return cached.matched;
     }
     Digest? fileDigest;
-    final digestSink = identity.fileSha256 == null
-        ? null
-        : sha256.startChunkedConversion(
-            ChunkedConversionSink<Digest>.withCallback((digests) => fileDigest = digests.single));
+    final digestSink = sha256
+        .startChunkedConversion(ChunkedConversionSink<Digest>.withCallback((digests) => fileDigest = digests.single));
     var decodedBytes = 0;
     final chunks = file.openRead().map((chunk) {
-      digestSink?.add(chunk);
+      digestSink.add(chunk);
       return chunk;
     });
     await for (final payload in readLengthPrefixedFrames(chunks)) {
@@ -634,17 +636,20 @@ Future<bool?> _audit(Directory directory, Wal wal, _WalIdentity identity, _Manif
       decodedBytes += 4 + payload.length;
       compare(payload);
     }
-    digestSink?.close();
+    digestSink.close();
     // The playback decoder yields complete frames before a torn tail.
     // Requiring exact byte consumption prevents such a prefix proving custody.
     if (ordinal != end ||
         decodedBytes != before.size ||
-        (digestSink != null && fileDigest.toString() != identity.fileSha256) ||
+        (identity.fileSha256 != null && fileDigest.toString() != identity.fileSha256) ||
         !_sameStat(before, await file.stat())) {
       return null;
     }
+    final digest = fileDigest!.toString();
+    if (!missing && !mismatch) auditedDigests?[wal] = digest;
     if (shadow && !missing) {
-      stream.shadowAudits[wal] = (identity: identity, revision: stream.revision, stat: before, matched: !mismatch);
+      stream.shadowAudits[wal] =
+          (identity: identity, revision: stream.revision, stat: before, matched: !mismatch, digest: digest);
     }
   }
   return mismatch ? false : (missing ? null : true);

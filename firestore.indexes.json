@@ -7201,6 +7201,29 @@
       ]
     },
     {
+      "collectionGroup": "conversations",
+      "fieldPath": "retained_without_transcription_at",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "fair_use_events",
       "fieldPath": "case_ref",
       "ttl": false,

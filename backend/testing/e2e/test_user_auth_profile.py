@@ -42,31 +42,15 @@ def test_auth_guard_and_onboarding_roundtrip(client, auth_headers):
     }
 
 
-def test_profile_410_then_seeded_profile(client, auth_headers):
-    missing = client.get("/v1/users/profile", headers=auth_headers)
-    assert missing.status_code == 410
-
-    seeded = _seed_user(data_protection_level="standard")
-    resp = client.get("/v1/users/profile", headers=auth_headers)
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["name"] == seeded["name"]
-    assert body["email"] == seeded["email"]
-    assert body["data_protection_level"] == "standard"
-
-
 def test_language_and_transcription_preferences_roundtrip(client, auth_headers):
-    language = client.get("/v1/users/language", headers=auth_headers)
-    assert language.status_code == 200, language.text
-    assert language.json() == {"language": None}
+    from database import users as users_db
 
     set_language = client.patch("/v1/users/language", json={"language": "en"}, headers=auth_headers)
     assert set_language.status_code == 200, set_language.text
     assert set_language.json()["status"] == "ok"
 
-    language = client.get("/v1/users/language", headers=auth_headers)
-    assert language.status_code == 200, language.text
-    assert language.json() == {"language": "en"}
+    # Go apid serves the preference GETs; Python still owns the writes.
+    assert users_db.get_user_language_preference("123") == "en"
 
     prefs_update = client.patch(
         "/v1/users/transcription-preferences",
@@ -75,9 +59,7 @@ def test_language_and_transcription_preferences_roundtrip(client, auth_headers):
     )
     assert prefs_update.status_code == 200, prefs_update.text
 
-    prefs = client.get("/v1/users/transcription-preferences", headers=auth_headers)
-    assert prefs.status_code == 200, prefs.text
-    body = prefs.json()
+    body = users_db.get_user_transcription_preferences("123")
     assert body["language"] == "en"
     assert body["single_language_mode"] is True
     assert body["vocabulary"] == ["Omi", "Hermes"]
@@ -117,6 +99,8 @@ def test_people_crud_without_speech_sample_signing(client, auth_headers):
 
 
 def test_notification_assistant_ai_profile_and_byok_state(client, auth_headers):
+    from database import users as users_db
+
     _seed_user()
 
     notif = client.get("/v1/users/notification-settings", headers=auth_headers)
@@ -152,9 +136,7 @@ def test_notification_assistant_ai_profile_and_byok_state(client, auth_headers):
     )
     assert assistant_merge.status_code == 200, assistant_merge.text
     merged = assistant_merge.json()
-    fetched_settings = client.get("/v1/users/assistant-settings", headers=auth_headers)
-    assert fetched_settings.status_code == 200, fetched_settings.text
-    fetched = fetched_settings.json()
+    fetched = users_db.get_assistant_settings("123")
     assert fetched["focus"]["enabled"] is True
     assert fetched["focus"]["cooldown_interval"] == 60
     assert fetched["focus"]["notifications_enabled"] is False

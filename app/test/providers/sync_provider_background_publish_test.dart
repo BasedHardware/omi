@@ -38,7 +38,7 @@ class _FakeSyncs {
   SyncLocalFilesResponse? get accumulatedResponse => null;
   FlashSyncStallReason get flashStallReason => FlashSyncStallReason.none;
   void cancelSync() {}
-  void clearUserData() {}
+  void clearUserData({String? ownerUid}) {}
 
   Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress, Duration? maxCaptureAge}) {
     liveCaptureAges.add(maxCaptureAge);

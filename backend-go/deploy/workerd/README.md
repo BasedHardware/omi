@@ -21,6 +21,11 @@ alert when the oldest pending purge reaches 24 hours:
 max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
 ```
 
+A legal hold or an account deletion that can still be cancelled is a correct
+wait and does not raise this age. `omi_session_privacy_waiting_rows` counts it.
+Workerd reads the hold from Firestore `legal_holds` and does not erase if that
+read fails.
+
 In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
 **Age = 7 days** and
 `matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
@@ -29,6 +34,21 @@ object versions. Verify bucket soft delete and retention settings with the
 storage owner so they do not extend the staging deletion deadline. Check the
 effective lifecycle configuration before enabling intake. This rule is the hard
 stop for staged objects, including results written by a late external worker.
+
+For [#29267](https://github.com/BasedHardware/omi/issues/29267), apid upload
+startup and workerd preflight also accept a 14-day Delete rule from December 22,
+2026 through January 5, 2027 UTC. It must cover only
+`batch-pipeline/batch_pipeline_prod/session-staging/` in
+`based-hardware-batch-pipeline-staging` with no other condition. This covers
+all staged generations under the prefix, including results. Deploy compatible
+binaries before replacing the rule. Verify the effective policy separately,
+including the absence of a shorter overlapping Delete. The rule does not
+change SQL deadlines, entitlements or explicit erasure.
+
+Restore seven days by January 5 at 14:00 UTC after checking for dependent
+inputs older than seven days. Seven days remains valid throughout. The
+exception ends January 6 at 00:00 UTC and does not itself modify GCS.
+`TestStagingIncidentWindow` covers both boundaries and early rollback.
 
 ## Development
 
