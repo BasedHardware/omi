@@ -243,10 +243,17 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 		t.Fatal(setupErr)
 	}
 	segments := asSegments(logical[transcriptField])
-	if len(segments) != 1 {
+	if len(segments) != 2 {
 		t.Fatalf("transcript: %v", segments)
 	}
-	got := asMap(segments[0])
+	// The upload heard other words at the same time. They appear beside the owner's line.
+	got, heard := asMap(segments[0]), asMap(segments[1])
+	if got["id"] != "edited" {
+		got, heard = heard, got
+	}
+	if heard["text"] != "Machine" || heard["person_id"] != nil {
+		t.Fatalf("recovered line: %v", heard)
+	}
 	if got["id"] != "edited" || got["text"] != "edited by owner" || got["person_id"] != "named-speaker" {
 		t.Fatalf("live edit did not survive: %v", got)
 	}
