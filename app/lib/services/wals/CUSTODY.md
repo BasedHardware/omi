@@ -1016,11 +1016,12 @@ later mode switch never rewrites custody.
   an unknown device clock (`timerStart` 0) is always its own conversation.
 - The same wait applies when repeating an upload cannot succeed: a 422, a 404 when an accepted
   conversation is read back, or one recording over 500 segments. Other server and network errors end
-  the run, and any Retry-After pauses the runner.
+  the run, and a Retry-After on a 429 or 503 pauses the runner.
 - The decoded transcript is saved in the recording's index row (`on_device_transcript`) before the
   upload and reused by every retry. It leaves with the row, at sign-out, when the conversation is
-  saved, or when the recording returns to the cloud path. An accepted upload that could not be read back also pins
-  its `client_session_id` there, so audio drained later starts its own conversation.
+  saved, or when the recording returns to the cloud path. A refused recording, and an accepted upload that could
+  not be read back, also pin their `client_session_id` there, so audio drained later starts its own
+  conversation.
 - `from-segments` answers `deleted` when the user deleted that conversation. The recording is then
   finished (`synced`, `on_device_upload_failure: conversation_deleted`): nothing is fetched, shown or
   uploaded again, and server-held audio for it is cancelled. The file stays until the user removes it,

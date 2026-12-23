@@ -287,6 +287,20 @@ void main() {
     expect(decodes, [1, 2]);
   });
 
+  test('new audio next to a refused recording uploads alone and does not end its wait', () async {
+    final refused = recording(1, 1700000000);
+    server.onPost = (session) => session.contains(refused.id) ? http.Response('{}', 422) : null;
+    final (sync, runner) = start([refused]);
+    await runner.run(transcribeNow: true);
+    final next = recording(2, 1700000060);
+    sync.testWals = [refused, next];
+    await runner.run(transcribeNow: true);
+    await runner.run(transcribeNow: true);
+    expect(server.sessions, ['ondevice-${refused.id}', 'ondevice-${next.id}']);
+    expect(published, ['cloud-ondevice-${next.id}']);
+    expect(refused.processing, WalProcessing.phoneDrain);
+  });
+
   test('sign-out removes the saved words and keeps the audio and the accepted id', () async {
     final accepted = recording(1, 1700000000), waiting = recording(2, 1700010000);
     server.onPost = (session) => session.contains(waiting.id) ? http.Response('{}', 422) : null;
@@ -299,7 +313,7 @@ void main() {
     sync.clearUserData();
     await pumpEventQueue();
     expect(saves, greaterThan(savedBefore), reason: 'the index on disk must lose the words too');
-    expect(waiting.toJson().containsKey('on_device_transcript'), isFalse);
+    expect(waiting.toJson()['on_device_transcript'], {'session': 'ondevice-${waiting.id}'});
     expect(accepted.toJson()['on_device_transcript'], {'session': 'ondevice-${accepted.id}'});
     expect(File('${directory.path}/r2.bin').existsSync(), isTrue);
 

@@ -102,7 +102,7 @@ List<List<Wal>> groupOnDeviceWork(List<Wal> pending) {
         previous.codec == wal.codec &&
         previous.sampleRate == wal.sampleRate &&
         previous.channel == wal.channel &&
-        // The server already accepted these recordings under one id: later audio never joins them.
+        // The server already answered for these recordings under one id: later audio never joins them.
         previous.onDeviceTranscript?['session'] == wal.onDeviceTranscript?['session'] &&
         wal.timerStart - (previous.timerStart + previous.seconds) <= maxGapSeconds &&
         wal.timerStart + wal.seconds - group.first.timerStart <= maxSpanSeconds;
@@ -134,7 +134,7 @@ class _DecodedRecording {
       };
 
   /// The transcript saved with [wal], or null when it must be decoded: none, unreadable, or made for
-  /// another language before the server accepted it.
+  /// another language before the server answered for it.
   static _DecodedRecording? restore(Wal wal, String language) {
     final json = wal.onDeviceTranscript;
     if (json == null || (json['session'] == null && json['language'] != language)) return null;
@@ -328,7 +328,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         }
         final key = group.first.id;
         final retry = _groupRetryAt[key];
-        // New contiguous audio must not inherit a short or refused recording's backoff.
+        // New contiguous audio must not inherit a short recording's backoff.
         if (retry != null &&
             now().isBefore(retry.until) &&
             (retry.groupLastId == null || retry.groupLastId == group.last.id)) {
@@ -621,23 +621,33 @@ class OnDeviceRunner with WidgetsBindingObserver {
       if (fresh.isNotEmpty) await _saveTranscripts(fresh, generation);
     }
     OnDeviceUploadRefused? refused;
-    final left = group.toSet();
-    try {
-      for (final run in runs) {
-        try {
-          await _commitDecodedGroup(run, language, generation,
-              isolate: isolate, reused: run.any((recording) => saved.containsKey(recording.wal)));
-          left.removeAll(run.map((recording) => recording.wal));
-        } on OnDeviceUploadRefused catch (error) {
-          _emitOutcome(error.reason);
-          refused ??= error;
-        }
+    for (final run in runs) {
+      try {
+        await _commitDecodedGroup(run, language, generation,
+            isolate: isolate, reused: run.any((recording) => saved.containsKey(recording.wal)));
+      } on OnDeviceUploadRefused catch (error) {
+        // Pinned, so new audio starts its own conversation instead of being refused with this one.
+        if (run.first.wal.onDeviceTranscript?['session'] == null) await _pinSession(run, language, generation);
+        _waitForGroup(run.first.wal.id);
+        _emitOutcome(error.reason);
+        refused ??= error;
       }
-    } finally {
-      // What is left forms the next group, so the wait must name exactly that group.
-      if (refused != null) _waitForGroup(left.first.id, lastId: left.last.id);
     }
     if (refused != null) throw refused;
+  }
+
+  static String _defaultSession(List<Wal> group) =>
+      group.length == 1 ? 'ondevice-${group.first.id}' : 'ondevice-${group.first.id}-n${group.length}';
+
+  /// The id [group] uploads under. Once pinned it stays, even if a member has since left the group.
+  static String _sessionOf(List<Wal> group) =>
+      group.first.onDeviceTranscript?['session'] as String? ?? _defaultSession(group);
+
+  Future<void> _pinSession(List<_DecodedRecording> run, String language, int generation) {
+    final session = _sessionOf([for (final recording in run) recording.wal]);
+    return _saveTranscripts({
+      for (final recording in run) recording.wal: {...recording.toJson(language), 'session': session},
+    }, generation);
   }
 
   Future<void> _commitDecodedGroup(
@@ -717,16 +727,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
     if (_cancelled || generation != sync.sessionGeneration) return;
     // A manual cloud Sync handed custody back: the ordinary upload path owns these bytes now.
     if (group.any((member) => !member.onDeviceOnly)) return;
-    var id = group.length == 1 ? 'ondevice-${wal.id}' : 'ondevice-${wal.id}-n${group.length}';
+    var id = _defaultSession(group);
     ServerConversation? server;
     if (!controller.settings.keepEverythingOnDevice) {
       final baseUrl = cloudBaseUrl ?? Env.apiBaseUrl;
       if (baseUrl == null || baseUrl.isEmpty) throw StateError('Cloud endpoint unavailable');
-      // Once accepted under an id, keep that id even if a member has since left the group.
-      final session = wal.onDeviceTranscript?['session'] as String? ?? id;
       final accepted = await uploadOnDeviceSegments(
         baseUrl: baseUrl,
-        sessionId: session,
+        sessionId: _sessionOf(group),
         isolate: isolate,
         segments: segments,
         metadata: {
@@ -756,9 +764,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
           final problem = detail.problem;
           if (isolate) {
             // The server has this conversation. Pin its id so audio drained later cannot change it.
-            await _saveTranscripts({
-              for (final recording in run) recording.wal: {...recording.toJson(language), 'session': session},
-            }, generation);
+            await _pinSession(run, language, generation);
             if (problem.kind == ApiProblemKind.notFound) {
               throw const OnDeviceUploadRefused(OnDeviceQueueOutcomeResult.waitingNotFound);
             }
