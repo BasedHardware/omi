@@ -217,7 +217,7 @@ void main() {
       ]);
       await pumpWithServerWork(tester, _FakeSync(wals: [_wal('phone', 4, WalStatus.uploaded)]), store);
 
-      expect(find.text('Transcribing'), findsOneWidget, reason: 'the recording only, not the job again');
+      expect(find.text('Uploaded'), findsOneWidget, reason: 'the recording only, not the job again');
     });
 
     testWidgets('a refused recording does not hide a server sync job', (tester) async {
@@ -245,7 +245,7 @@ void main() {
       await _pumpPage(tester, _FakeSync(wals: [phone, deviceTwin]));
 
       expect(find.text('On your device'), findsNothing);
-      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
     });
 
     testWidgets('a fully synced twin hides its lagging device source completely', (tester) async {
@@ -407,7 +407,7 @@ void main() {
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
       expect(find.textContaining('1 recording'), findsOneWidget);
-      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
     });
 
     testWidgets('a live capture still processing is not repeated as its not-yet-uploaded audio', (tester) async {

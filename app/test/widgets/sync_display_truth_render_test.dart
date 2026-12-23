@@ -254,7 +254,8 @@ void main() {
     await store.refresh();
     await _pump(tester, OnTheWayPage(clock: () => now, pendingWork: store, multiFileSync: true), WalStatus.uploaded,
         recordings: rows());
-    expect(find.text('Transcribing'), findsWidgets);
+    expect(find.text('Uploaded'), findsOneWidget);
+    expect(find.text('Transcribing…'), findsOneWidget, reason: 'the server says so for its own work');
     expect(find.text('Your audio is safe on your device or phone'), findsOneWidget);
     expect(find.text('Server-reported work'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -450,7 +451,7 @@ void main() {
       await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
       expect(find.byKey(const Key('on_the_way_days')), findsOneWidget);
-      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
       expect(find.textContaining('5m'), findsOneWidget);
       expect(find.textContaining('7m'), findsNothing);
       expect(find.byKey(const Key('on_the_way_stalled_details')), findsNothing);
