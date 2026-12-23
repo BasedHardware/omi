@@ -371,7 +371,7 @@ def test_receive_failure_never_uses_dynamic_exception_or_request_labels():
 
 
 @pytest.mark.anyio
-async def test_restart_flushes_partial_pcm_before_archive_close(monkeypatch):
+async def test_restart_flushes_partial_pcm_before_archive_teardown(monkeypatch):
     tail = b'\x01\x00' * 32
     frames = _FramesWebSocket([{'bytes': tail}, {'type': 'websocket.disconnect', 'code': 1012}])
     host = SimpleNamespace(
@@ -399,13 +399,15 @@ async def test_restart_flushes_partial_pcm_before_archive_close(monkeypatch):
             events.append(bytes(buffer))
             buffer.clear()
 
-    async def close_archive():
-        events.append('archive closed')
+    async def archive_teardown():
+        events.append('archive teardown')
 
     monkeypatch.setattr(receiver, '_flush_stt_buffer', flush)
-    monkeypatch.setattr(receiver.raw_archive, 'close', close_archive)
+    # SCA-10543 hands off pending writes via leave(); the older PR base still calls close().
+    teardown = 'leave' if hasattr(receiver.raw_archive, 'leave') else 'close'
+    monkeypatch.setattr(receiver.raw_archive, teardown, archive_teardown)
     monkeypatch.setattr(receiver, '_drain_stt_sockets', AsyncMock())
     set_product_telemetry_client_for_tests(_TelemetryClient())
     await receiver.receive_data()
     assert host.state.close_code == 1012
-    assert events == [tail, 'archive closed']
+    assert events == [tail, 'archive teardown']
