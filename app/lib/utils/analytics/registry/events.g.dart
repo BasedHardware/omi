@@ -37,6 +37,26 @@ final class OnDeviceTranscriptionUsed extends RegisteredEvent {
   Map<String, Object> get properties => {"route": route.wireName, "audio_ms": audioMs, "segment_count": segmentCount};
 }
 
+enum OnDeviceQueueOutcomeResult {
+  transcriptReused("transcript_reused"),
+  deletedSettled("deleted_settled"),
+  waitingNotFound("waiting_not_found"),
+  waitingUnprocessable("waiting_unprocessable"),
+  waitingTooLong("waiting_too_long"),
+  transcriptNotSaved("transcript_not_saved");
+  const OnDeviceQueueOutcomeResult(this.wireName);
+  final String wireName;
+}
+
+final class OnDeviceQueueOutcome extends RegisteredEvent {
+  const OnDeviceQueueOutcome({required this.result});
+  final OnDeviceQueueOutcomeResult result;
+  @override
+  String get wireName => "On Device Queue Outcome";
+  @override
+  Map<String, Object> get properties => {"result": result.wireName};
+}
+
 enum WalWriteReceiptResult {
   replay("replay"),
   invalid("invalid"),
