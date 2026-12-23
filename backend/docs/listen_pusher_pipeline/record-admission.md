@@ -207,13 +207,7 @@ socket and safety WAL path. Server batch policy still applies to socket audio.
 Batch-owned pendant frames never enter the socket or streaming safety WAL. Every
 original Opus frame, including silence and padding, is journaled using the
 existing WAL framing and sealed files enter normal `/v2/sync-local-files` recovery.
-The sync upload path archives originals under `raw-mobile-batch/{uid}/` in the
-private-cloud bucket before acceptance or decoding. Enhanced protection encrypts
-unchanged bytes. The account-deletion storage gate/purge owns this prefix. It has
-no application TTL. Sync playback and backend VAD's conversation assignment stay
-unchanged. Deploy and verify archive acceptance on backend-sync before Listen
-advertises permission. Keep accepting pending files from released clients
-during rollback, even when new grants stop. See [mobile journal recovery](../../../app/docs/mobile-standard-batch.md).
+The sync upload path archives originals under `raw-mobile-batch/{uid}/` in the private-cloud bucket before acceptance or decoding. Enhanced protection encrypts unchanged bytes. The account-deletion storage gate/purge owns this prefix. It has no application TTL. Sync playback and backend VAD's conversation assignment stay unchanged. Deploy and verify archive acceptance on backend-sync before Listen advertises permission. Keep accepting pending files from released clients during rollback, even when new grants stop. See [mobile journal recovery](../../../app/docs/mobile-standard-batch.md).
 
 A sparse shared-receipt upload borrows frames the server already holds: only a matching capture root, epoch, frame position and immutable media generation qualify one, and the rebuilt file must match its declared SHA-256 before ordinary admission. A miss returns 409 with no job, and the phone sends the full file.
 
