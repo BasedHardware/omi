@@ -91,7 +91,7 @@ func (p sessionPurger) pass(ctx context.Context) error {
 }
 
 func (p sessionPurger) eraser() sessionprivacy.Eraser {
-	return sessionprivacy.Eraser{
+	eraser := sessionprivacy.Eraser{
 		Begin:  p.gate,
 		Verify: p.verify,
 		Remove: p.remove,
@@ -99,6 +99,10 @@ func (p sessionPurger) eraser() sessionprivacy.Eraser {
 			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()
 		},
 	}
+	if v3SourcePurge {
+		eraser.AwaitSource = p.awaitSource
+	}
+	return eraser
 }
 
 func (p sessionPurger) remove(ctx context.Context, uid, chunk string) error {
@@ -126,21 +130,6 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
 		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) (err error) {
 			deleted, err = tx.ConversationDeleted(uid, id)
-			if err != nil || !deleted || !v3SourcePurge {
-				return err
-			}
-			// A source notice can still be waiting in Firestore. Its SQL
-			// transaction must quarantine any shared original before cleanup.
-			tombstone, err := docstore.Doc("users", uid, "deleted_conversations", id)
-			if err != nil {
-				return err
-			}
-			var marker struct {
-				Source bool `firestore:"v3_source_notice"`
-			}
-			if _, err = tx.Get(tombstone, &marker); err == nil && marker.Source {
-				deleted = false
-			}
 			return err
 		})
 	})
@@ -156,4 +145,26 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 		return sessionprivacy.VerdictDeleted, nil
 	}
 	return sessionprivacy.VerdictLive, nil
+}
+
+// Initialization can independently enqueue a non-inferred deletion when it
+// encounters a fresh tombstone. Wait for its source notice on either path.
+func (p sessionPurger) awaitSource(ctx context.Context, uid, id string) (bool, error) {
+	var marker struct {
+		Source bool `firestore:"v3_source_notice"`
+	}
+	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
+			ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Get(ref, &marker)
+			return err
+		})
+	})
+	if errors.Is(err, queue.ErrErased) {
+		return false, nil
+	}
+	return marker.Source, err
 }

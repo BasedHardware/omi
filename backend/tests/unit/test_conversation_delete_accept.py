@@ -1009,3 +1009,39 @@ def test_gate_wait_and_running_check_forbid_account_deletion_or_unreadable_as_pe
             peer_kinds=frozenset({forbidden}),
         ):
             pass
+
+
+def test_new_held_card_can_upgrade_to_cascade_without_upgrading_legacy_deletions(plane, cascade, monkeypatch):
+    _hold(plane)
+    for cid in ('c1', 'c2'):
+        plane.docs[_conversation_path(cid)]['v3_derived'] = True
+    with TestClient(cascade.app) as client:
+        monkeypatch.setattr(conversation_tombstones, 'V3_SOURCE_CASCADE', False)
+        assert client.delete('/v1/conversations/c1').status_code == 204
+        monkeypatch.setattr(conversation_tombstones, 'V3_SOURCE_CASCADE', True)
+        assert client.delete('/v1/conversations/c2').status_code == 204
+        assert _tombstone(plane, 'c2')['v3_source_cascade'] is False
+        for cid in ('c1', 'c2'):
+            assert client.delete(f'/v1/conversations/{cid}?cascade=true').status_code == 204
+            assert _tombstone(plane, cid)['erasure_armed'] is True
+    assert 'v3_source_cascade' not in _tombstone(plane, 'c1')
+    assert _tombstone(plane, 'c2')['v3_source_cascade'] is True
+    assert cascade.erased == []
+
+
+@pytest.mark.parametrize('expected_exists', [False, True])
+def test_cascade_after_hold_release_upgrades_the_new_tombstone(plane, cascade, monkeypatch, expected_exists):
+    monkeypatch.setattr(conversation_tombstones, 'V3_SOURCE_CASCADE', True)
+    monkeypatch.setattr('database.conversations_v3.release_claims', lambda *args, **kwargs: None)
+    plane.docs[_conversation_path('c1')]['v3_derived'] = True
+    _hold(plane)
+    with TestClient(cascade.app) as client:
+        assert client.delete('/v1/conversations/c1').status_code == 204
+    assert _tombstone(plane, 'c1')['v3_source_cascade'] is False
+    _hold(plane, active=False)
+    token = conversation_tombstones._DEFERRED_BATCH_PURGES.set((UID, []))
+    try:
+        conversation_tombstones.record_deletion(UID, 'c1', cascade=True, expected_exists=expected_exists)
+    finally:
+        conversation_tombstones._DEFERRED_BATCH_PURGES.reset(token)
+    assert _tombstone(plane, 'c1')['v3_source_cascade'] is True

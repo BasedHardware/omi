@@ -77,8 +77,17 @@ func (s SessionWriter) checkTombstone(tx *docstore.Tx, path, uid, id, purgeID st
 		return err
 	}
 	s.count(path, "read", 1)
-	found, err := tx.Get(ref, &struct{}{})
+	var marker struct {
+		Source bool `firestore:"v3_source_notice"`
+	}
+	found, err := tx.Get(ref, &marker)
 	if err == nil && found {
+		// Only the source notice can account for shared originals. Retry
+		// initialization until its scoped fence exists instead of opening
+		// an owner-wide, rangeless conversation purge.
+		if marker.Source {
+			return session.ErrMissingBinding
+		}
 		return session.InitializationDeletionError{ID: purgeID}
 	}
 	return err

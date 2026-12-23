@@ -54,17 +54,23 @@ func (s Store) EnqueueV3Source(ctx context.Context, uid, conversation string) er
 		if partial {
 			return errors.New("source cleanup waiting for multipart settlement")
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,v3_source) VALUES ($1,$2,true)
+		inserted, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,v3_source) VALUES ($1,$2,true)
             ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,v3_source=true,retry_at=clock_timestamp(),wait_reason=NULL
-            WHERE session_privacy_purges.finished_at IS NULL AND session_privacy_purges.v3_source IS NOT TRUE`, uid, conversation); err != nil {
+            WHERE session_privacy_purges.finished_at IS NULL AND session_privacy_purges.v3_source IS NOT TRUE`, uid, conversation)
+		if err != nil || inserted.RowsAffected() == 0 {
 			return err
 		}
 		// A shared original is one indivisible object. Refuse replay immediately,
 		// keeping a durable obligation while any neighbouring key is still live.
-		_, err := tx.Exec(ctx, `WITH target AS (`+sourceKeysSQL+`)
+		_, err = tx.Exec(ctx, `WITH target AS (`+sourceKeysSQL+`)
             UPDATE session_external_receipts r SET cancelled=true,v3_original_pending=true
             WHERE uid=$1 AND committed AND EXISTS (SELECT FROM target t WHERE t.chunk_key=ANY(r.keys))`, uid, conversation)
-		return err
+		if err != nil {
+			return err
+		}
+		// Commit a scoped fence before another upload can observe the
+		// notice. With no session this blocks only explicit reuse of the ID.
+		return fencePurge(ctx, tx, uid, conversation)
 	})
 }
 
@@ -92,7 +98,7 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 	})
 }
 
-const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred,v3_source IS TRUE FROM session_privacy_purges
 			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
 			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -108,8 +114,8 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	var wait error
 	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var fenced, inferred bool
-		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
+		var fenced, inferred, source bool
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred, &source)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -117,6 +123,20 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 			return err
 		}
 		found = true
+		if conversation != "" && !source && e.AwaitSource != nil {
+			pending, err := e.AwaitSource(ctx, uid, conversation)
+			if err != nil {
+				return err
+			}
+			if pending {
+				// The explicit source notice wakes this row immediately.
+				_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp()+interval '30 seconds',
+                    capture_start_s=(SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`),
+                    capture_end_s=(SELECT max(capture_end_s) FROM sessions WHERE `+matchesPurge+`)
+                    WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
+				return err
+			}
+		}
 		if inferred {
 			var deleted bool
 			deleted, wait, err = s.verify(ctx, tx, e, uid, conversation)

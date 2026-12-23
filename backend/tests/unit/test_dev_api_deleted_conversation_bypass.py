@@ -137,7 +137,7 @@ class TestDevApiDeletedConversationGuard:
 
         result = dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
-        mock_record_deletion.assert_called_once_with('test-uid', 'conv-1')
+        mock_record_deletion.assert_called_once_with('test-uid', 'conv-1', cascade=True)
         mock_prompt_cache.assert_called_once_with('test-uid', 'conv-1')
         mock_audio.assert_called_once_with('test-uid', 'conv-1', source_ids=['donor-1'])
         mock_frames.assert_called_once_with('test-uid', 'conv-1')
@@ -254,7 +254,7 @@ class TestDevApiDeletedConversationGuard:
         monkeypatch.setattr(
             dev_routes.conversation_tombstones,
             'record_deletion',
-            lambda uid, cid: tombstoned.__setitem__(0, True),
+            lambda uid, cid, *, cascade: tombstoned.__setitem__(0, True),
         )
         monkeypatch.setattr('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext())
         monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
@@ -300,7 +300,7 @@ class TestDevApiDeletedConversationGuard:
         monkeypatch.setattr(
             dev_routes.conversation_tombstones,
             'record_deletion',
-            lambda uid, cid: deferred_entered.append(('record', cid)),
+            lambda uid, cid, *, cascade: deferred_entered.append(('record', cid)),
         )
         monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
         monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', MagicMock())

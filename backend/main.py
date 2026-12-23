@@ -440,7 +440,7 @@ def _reconcile_batch_erasure():
     except Exception as error:
         logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
     try:
-        if conversation_tombstones.V3_SOURCE_CASCADE:
+        if conversation_tombstones.V3_SOURCE_DISPATCH:
             reconcile(sources=True)
     except Exception as error:
         logger.warning("Go source purge reconciliation failed (%s)", type(error).__name__)

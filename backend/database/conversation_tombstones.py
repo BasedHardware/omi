@@ -75,6 +75,7 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
 
 # No live producer until all readers, senders and erasers have drained old revisions.
 V3_SOURCE_CASCADE = False
+V3_SOURCE_DISPATCH = False
 
 
 def _tombstone_payload(conversation_id: str, row: dict, *, cascade=False) -> dict:
@@ -82,7 +83,7 @@ def _tombstone_payload(conversation_id: str, row: dict, *, cascade=False) -> dic
     external = row.get('external_data') or {}
     return {
         'conversation_id': conversation_id,
-        **({'v3_source_cascade': True} if cascade and V3_SOURCE_CASCADE and row.get('v3_derived') else {}),
+        **({'v3_source_cascade': cascade} if V3_SOURCE_CASCADE and row.get('v3_derived') else {}),
         'deleted_at': datetime.now(timezone.utc),
         'client_session_id': external.get('from_segments_client_session_id'),
         'created_at': row.get('created_at'),
@@ -168,6 +169,13 @@ def accept_deletion(
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
             transaction.create(tombstone_ref, payload)
+        elif V3_SOURCE_CASCADE and arm_erasure and (tombstone.to_dict() or {}).get('v3_source_cascade') is False:
+            # Only a new non-cascade request has the explicit False marker.
+            # Do not upgrade historical tombstones during retries.
+            fields = {'v3_source_cascade': True}
+            if legal_hold_deferred:
+                fields.update({'legal_hold_deferred': True, 'erasure_armed': True})
+            transaction.update(tombstone_ref, fields)
         elif legal_hold_deferred:
             # A held retry (or a cascade after a held non-cascade delete) must stay
             # visible to release follow-up, and armed erasure is never un-armed.
@@ -335,11 +343,11 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         for reference, fields in obligations:
             writer.set(reference, fields, merge=True)
 
-    if expected_exists:
+    if expected_exists or (V3_SOURCE_CASCADE and cascade):
 
         def body(transaction):
             row_snapshot = conversation_ref.get(transaction=transaction)
-            if not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into'):
+            if expected_exists and (not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into')):
                 raise ConversationDeleteTargetChanged(conversation_id)
             tombstone = tombstone_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
@@ -349,6 +357,8 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, cascade=cascade))
+            elif V3_SOURCE_CASCADE and cascade and (tombstone.to_dict() or {}).get('v3_source_cascade') is False:
+                transaction.update(tombstone_ref, {'v3_source_cascade': True})
             arm_jobs(transaction, row)
             return row
 

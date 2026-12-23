@@ -30,3 +30,19 @@ func TestV3SourceRetryAcknowledgesOnlyCommittedNotice(t *testing.T) {
 		}
 	}
 }
+
+func TestV3SourceLateInitializationNoticeIsDeferred(t *testing.T) {
+	f, _ := closedUpload(t, true)
+	ctx := t.Context()
+	p := sessionPurger{queue: f.queue, docs: f.db.Store}
+	for _, source := range []bool{false, true} {
+		_, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations").Doc("recording").Set(ctx, map[string]any{"v3_source_notice": source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending, err := p.awaitSource(ctx, f.uid, "recording")
+		if err != nil || pending != source {
+			t.Fatalf("source %t pending %t: %v", source, pending, err)
+		}
+	}
+}

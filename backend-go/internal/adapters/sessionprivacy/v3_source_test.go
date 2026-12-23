@@ -26,6 +26,21 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A late external initialize sees the hidden source tombstone before
+	// the outbox dispatches and inserts a non-inferred purge first.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','r') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	early := noHold(func(context.Context, string, string) error { t.Fatal("unprotected erase"); return nil })
+	early.AwaitSource = func(_ context.Context, uid, id string) (bool, error) { return uid == "owner" && id == "r", nil }
+	for range 2 {
+		if _, err := s.pool.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp()`); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := s.Purge(ctx, early); !done || err != nil {
+			t.Fatalf("late initialization %v %v", done, err)
+		}
+	}
 	for range 2 {
 		if err := s.EnqueueV3Source(ctx, "owner", "r"); err != nil {
 			t.Fatal(err)
@@ -48,15 +63,15 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 		}
 	}
 	check(true, 0)
-	process := func() {
+	process := func(passes int) {
 		t.Helper()
-		for range 2 {
+		for range passes {
 			if done, err := s.Purge(ctx, erase); !done || err != nil {
 				t.Fatalf("source purge %v %v", done, err)
 			}
 		}
 	}
-	process()
+	process(1)
 	shared := string(session.OriginalKey(strings.Repeat("a", 64), 3))
 	exclusive := string(session.OriginalKey(strings.Repeat("b", 64), 3))
 	check(true, 1)
@@ -81,7 +96,7 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 	if err := s.EnqueueConversation(ctx, "owner", "neighbour"); err != nil {
 		t.Fatal(err)
 	}
-	process()
+	process(2)
 	check(false, 2)
 	if !slices.Equal(removed, []string{"one", exclusive, "two", shared, "other-key"}) {
 		t.Fatalf("missing final erase %v", removed)
@@ -124,10 +139,8 @@ func TestV3SourceWaitsForLeaseAndErasesLateResult(t *testing.T) {
 	}
 	var removed []string
 	erase := noHold(func(_ context.Context, _ string, key string) error { removed = append(removed, key); return nil })
-	for _, want := range []bool{true, false} {
-		if done, err := s.Purge(ctx, erase); err != nil || done != want || len(removed) != 0 {
-			t.Fatalf("premature cleanup %t %v %v", done, err, removed)
-		}
+	if done, err := s.Purge(ctx, erase); err != nil || done || len(removed) != 0 {
+		t.Fatalf("premature cleanup %t %v %v", done, err, removed)
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete',result='{"late":true}',settled_at=clock_timestamp(),lease_until=NULL WHERE chunk_key='late';
 	    UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE conversation_id='source'`); err != nil {
@@ -139,5 +152,19 @@ func TestV3SourceWaitsForLeaseAndErasesLateResult(t *testing.T) {
 	var gone bool
 	if err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM session_chunks) AND EXISTS(SELECT FROM session_privacy_purges WHERE conversation_id='source' AND finished_at IS NOT NULL)`).Scan(&gone); err != nil || !gone {
 		t.Fatalf("retained late result: %v", err)
+	}
+}
+
+func TestV3SourceWithoutSessionNeverBlocksUnrelatedUpload(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if err := s.EnqueueV3Source(ctx, "owner", "r"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Admit(ctx, "owner", []Capture{{Start: 5000, End: 5001}}, 120, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Admit(ctx, "owner", []Capture{{Start: 5000, End: 5001, Target: "r"}}, 120, func() error { t.Fatal("deleted target admitted"); return nil }); err == nil {
+		t.Fatal("lost exact fence")
 	}
 }
