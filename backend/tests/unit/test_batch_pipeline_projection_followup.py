@@ -1798,6 +1798,31 @@ async def test_async_playback_failure_takes_the_head_retry_bound(followup, caplo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('persisted_hours, closes', [(1, False), (25, True)])
+async def test_stale_assignment_stamp_does_not_spend_the_playback_bound(followup, persisted_hours, closes):
+    # An assignment failure stamped the row 48 h ago; the text was written later and the stamp stayed.
+    from dataclasses import replace
+
+    f = followup
+    now = 1_800_000_000.0
+    f.projector.clock = lambda: now
+    f.projector.store.note_head_blocked = Mock()
+    f.projector.playback = Mock(side_effect=_gate_refusal())
+    binding = replace(f.binding, native_record=False, record_origin=True)
+    receipt = {**f.receipts['head'], 'audio_required': True, 'persisted_at': now - persisted_hours * 3600}
+    entry = {'projection': receipt, projection.PROJECTION_HEAD_BLOCKED_SINCE: now - 48 * 3600}
+    item = WorkItem(**{k: v for k, v in f.jobs['head'].items() if k in WorkItem.__dataclass_fields__})
+    finish = f.runner.finish_part(item, binding, receipt, None, head=(f.jobs['head'], entry))
+    if closes:
+        await finish
+        f.projector.store.mark_enrichment.assert_called_once()
+    else:
+        with pytest.raises(type(_gate_refusal())):
+            await finish
+        f.projector.store.mark_enrichment.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_async_playback_failure_without_head_keeps_retrying(followup):
     from dataclasses import replace
 
