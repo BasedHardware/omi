@@ -6,13 +6,22 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 
+/// True only for an explicit yes. A refusal and an unusable reply both keep the hold.
+Future<bool> checkSyncPrivacy(String conversation, String session, bool Function() current, {ApiSend? send}) async =>
+    await askSyncPrivacy(conversation, session, current, send: send) == SyncPrivacyAnswer.allowed;
+
+/// [unset]: the account never chose a cloud sync setting, so the server refuses every recording for now.
+/// [none]: no usable reply. Neither says anything final about one recording.
+enum SyncPrivacyAnswer { allowed, refused, unset, none }
+
 /// A permission check, never a receipt. Only the normal upload can transfer custody.
-Future<bool> checkSyncPrivacy(String conversation, String session, bool Function() current, {ApiSend? send}) async {
+Future<SyncPrivacyAnswer> askSyncPrivacy(String conversation, String session, bool Function() current,
+    {ApiSend? send}) async {
   const deadline = Duration(seconds: 5);
   final elapsed = Stopwatch()..start();
   bool valid() => elapsed.elapsed < deadline && current();
   var status = 0;
-  final result = await executeApi<bool>(
+  final result = await executeApi<SyncPrivacyAnswer>(
     request: ApiRequest(
       url: '${Env.apiBaseUrl}v2/sync-local-files/privacy-check',
       method: 'POST',
@@ -36,10 +45,17 @@ Future<bool> checkSyncPrivacy(String conversation, String session, bool Function
       status = response.statusCode;
       return response;
     },
-    // jsonDecode alone collapses duplicate keys. Accept only the unambiguous
-    // one-field response, including JSON whitespace.
-    decode: (body) =>
-        RegExp(r'^[ \t\n\r]*\{[ \t\n\r]*"allowed"[ \t\n\r]*:[ \t\n\r]*true[ \t\n\r]*\}[ \t\n\r]*$').hasMatch(body),
+    // jsonDecode alone collapses duplicate keys. Accept only the exact
+    // replies, including JSON whitespace.
+    decode: (body) => switch (_reply.firstMatch(body.replaceAll(_space, ''))?.group(1)) {
+      '"allowed":true' => SyncPrivacyAnswer.allowed,
+      '"allowed":false' => SyncPrivacyAnswer.refused,
+      '"allowed":false,"unset":true' => SyncPrivacyAnswer.unset,
+      _ => SyncPrivacyAnswer.none,
+    },
   ).timeout(deadline, onTimeout: () => const ApiFailure(ApiProblem(ApiProblemKind.transport)));
-  return valid() && status == 200 && result is ApiSuccess<bool> && result.data;
+  return valid() && status == 200 && result is ApiSuccess<SyncPrivacyAnswer> ? result.data : SyncPrivacyAnswer.none;
 }
+
+final _space = RegExp(r'[ \t\n\r]');
+final _reply = RegExp(r'^\{(.*)\}$');

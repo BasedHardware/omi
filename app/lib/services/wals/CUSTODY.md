@@ -455,8 +455,16 @@ hours, and any subsequent 503 keeps that daily delay. The switch
 `X-Omi-Record-Retry: missing-jobs-v1`. `Recording Upload Held` counts the files
 by `hold` (`parked` or `daily_retry`) and `reason`. A request consisting
 entirely of daily probes does not extend the recording-wide wait for unsent files. Earlier parks have no stored
-reason and remain parked: a privacy refusal that followed a 503 wait left the
-same row as a park made by a 503. The phone keeps the audio on disk.
+reason: a privacy refusal that followed a 503 wait left the same row as a park
+made by a 503, so the app never uploads them on its own judgment. Once cloud sync
+is confirmed on, a full sync pass asks the privacy check below about each such
+recording once, oldest first: at most 10 every 15 minutes and 100 in 24 hours per
+signed-in session, saved before the first request. Allowed files join the daily
+retry. Refused files stay parked and are not asked about again. No answer ends the
+batch and waits at least an hour. An account that never chose a cloud sync setting is
+refused as a whole: its files stay parked, unanswered, and one check runs a day later. Files without a conversation and session, or past
+the server's 60-day limit, are not asked about. `mobile-parked-recording-recheck-off=true`
+stops the checks. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`

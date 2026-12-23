@@ -19,6 +19,16 @@ class RecordingWaitDeferrals {
   static const _parked = -1;
   static const _prefKey = recordingWaitsKey;
 
+  /// The wait length stored on a park whose refusal is known, or already confirmed by a check. Any other
+  /// length on a park without an account hold came from a build that kept no reason. It lives in the wait
+  /// tuple because older builds read it and sign-out keeps it.
+  static const _answeredPark = 31;
+  static const parkChecksPerBatch = 10;
+  static const parkChecksPerDay = 100;
+  static const parkCheckGap = Duration(minutes: 15);
+  static const parkCheckErrorGap = Duration(hours: 1);
+  static const parkCheckDay = Duration(hours: 24);
+
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
   final _random = Random();
@@ -31,6 +41,7 @@ class RecordingWaitDeferrals {
   // Keep the original -1 deadline for older clients. A missing, malformed
   // or unrecognised tag never turns a permanent park into a retry.
   final Map<String, ({String fingerprint, int nextMs})> _accountHolds = {};
+  ({int dayMs, int count, int nextMs}) _parkChecks = (dayMs: 0, count: 0, nextMs: 0);
   String? _enabledOwner;
   int _revision = 0;
   int get accountRevision => _revision;
@@ -104,6 +115,75 @@ class RecordingWaitDeferrals {
     return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
   }
 
+  /// Parked by a build that stored no reason, and not asked about yet.
+  bool isUnexplainedPark(String? key) {
+    if (!isParked(key)) return false;
+    final id = _storageKey(key!);
+    return !_accountHolds.containsKey(id) && _waits[id]!.baseSeconds != _answeredPark;
+  }
+
+  /// How many recordings may be asked about now. Zero until this account's cloud sync is confirmed on.
+  int get parkCheckAllowance {
+    _loadOwner();
+    if (!_hasParked || _enabledOwner == null || _enabledOwner != _owner) return 0;
+    final now = _now().millisecondsSinceEpoch;
+    // A stored time further ahead than any gap comes from a clock that has since moved back.
+    if (now < _parkChecks.nextMs && _parkChecks.nextMs - now <= parkCheckDay.inMilliseconds) return 0;
+    return min(parkChecksPerBatch, parkChecksPerDay - (_parkCheckDayOpen(now) ? _parkChecks.count : 0));
+  }
+
+  bool _parkCheckDayOpen(int now) => now >= _parkChecks.dayMs && now - _parkChecks.dayMs < parkCheckDay.inMilliseconds;
+
+  /// Spend the allowance before the first request, so an app killed midway cannot ask without limit.
+  /// Zero [recordings] means nothing is left to ask about: look again tomorrow.
+  Future<void> reserveParkChecks(int recordings) async {
+    _loadOwner();
+    final now = _now().millisecondsSinceEpoch;
+    final open = _parkCheckDayOpen(now);
+    _parkChecks = (
+      dayMs: open ? _parkChecks.dayMs : now,
+      count: (open ? _parkChecks.count : 0) + recordings,
+      nextMs: now + (recordings == 0 ? parkCheckDay : parkCheckGap).inMilliseconds,
+    );
+    await _save();
+  }
+
+  /// Record one recording's answer in memory; [finishParkChecks] writes the batch. An allowed file joins the
+  /// daily retry and is due now. A refused file stays parked and is not asked about again.
+  /// Returns the number of files answered.
+  int answerParkCheck(Set<String> keys, {required bool allowed}) {
+    final now = _now().millisecondsSinceEpoch;
+    var files = 0;
+    for (final key in keys.where(isUnexplainedPark).toList()) {
+      final id = _storageKey(key);
+      final first = min(now, _waits[id]!.firstMs);
+      if (allowed) _daily.add(id);
+      _waits[id] = allowed
+          ? (deadlineMs: now, baseSeconds: _maxBaseSeconds, firstMs: first)
+          : (deadlineMs: _parked, baseSeconds: _answeredPark, firstMs: first);
+      files++;
+    }
+    return files;
+  }
+
+  /// [pause] replaces the usual gap when the batch ended without an answer.
+  Future<void> finishParkChecks({Duration? pause}) async {
+    if (pause != null) {
+      _parkChecks = (
+        dayMs: _parkChecks.dayMs,
+        count: _parkChecks.count,
+        nextMs: _now().add(pause).millisecondsSinceEpoch,
+      );
+    }
+    _recomputeMaxDeadline();
+    await _save();
+  }
+
+  void _markAnswered(String id) {
+    final wait = _waits[id]!;
+    _waits[id] = (deadlineMs: _parked, baseSeconds: _answeredPark, firstMs: wait.firstMs);
+  }
+
   bool blocksRecovery(String? key) =>
       key != null && (isParked(key) || _daily.contains(_storageKey(key))) && isWaiting(key);
 
@@ -137,11 +217,16 @@ class RecordingWaitDeferrals {
     for (final key in keys) {
       final id = _storageKey(key);
       if (fingerprints == null) target._accountHolds.remove(id);
-      if (target._waits[id]?.deadlineMs == _parked) continue;
+      if (target._waits[id]?.deadlineMs == _parked) {
+        if (!target._accountHolds.containsKey(id)) target._markAnswered(id);
+        continue;
+      }
       target._daily.remove(id);
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
       if (fingerprints?[key] case final fingerprint?) {
         target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
+      } else {
+        target._markAnswered(id);
       }
     }
     target._recomputeMaxDeadline();
@@ -176,6 +261,7 @@ class RecordingWaitDeferrals {
         if (park && !allowDailyRetry) {
           // A permanent refusal revokes the exception, never the park.
           _accountHolds.remove(id);
+          _markAnswered(id);
         } else {
           // A generic 409 adds daily pacing to the permission check. A 503
           // cannot convert that check into an unconditional upload either.
@@ -246,6 +332,7 @@ class RecordingWaitDeferrals {
     _owner = owner;
     _revision++;
     _enabledOwner = null;
+    _parkChecks = (dayMs: 0, count: 0, nextMs: 0);
     _accountHolds.clear();
     _waits.clear();
     _daily.clear();
@@ -288,6 +375,9 @@ class RecordingWaitDeferrals {
           }
         }
       }
+      if (decoded['parkChecks'] case [int dayMs, int count, int nextMs] when dayMs >= 0 && count >= 0 && nextMs >= 0) {
+        _parkChecks = (dayMs: dayMs, count: count, nextMs: nextMs);
+      }
       final daily = decoded['daily'];
       if (daily is List) _daily.addAll(daily.whereType<String>().where(_waits.containsKey));
     } on FormatException {
@@ -305,6 +395,7 @@ class RecordingWaitDeferrals {
         jsonEncode({
           if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
           if (_daily.isNotEmpty) 'daily': _daily.toList(),
+          if (_parkChecks.nextMs > 0) 'parkChecks': [_parkChecks.dayMs, _parkChecks.count, _parkChecks.nextMs],
           if (_accountHolds.isNotEmpty)
             'accountDisabled': {
               for (final entry in _accountHolds.entries) entry.key: [entry.value.fingerprint, entry.value.nextMs],
