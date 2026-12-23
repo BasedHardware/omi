@@ -20,7 +20,7 @@ import pytest
 from google.api_core.exceptions import PermissionDenied, ServiceUnavailable
 
 from config.refactor_modes import live_audio_hold_enabled
-from database import _client, conversation_tombstones
+from database import _client, conversation_merge_jobs, conversation_tombstones
 from database.legal_holds import LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
 from routers.listen.receiver import ListenReceiver
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -76,7 +76,9 @@ def world(monkeypatch):
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)  # Run the real owner fence.
     monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: store)
     monkeypatch.setattr(conversation_tombstones, 'db', store)
-    return SimpleNamespace(bucket=bucket, rows=store.rows)
+    merged = set()  # Sources that a merge deleted. The lookup itself is tested in test_conversation_merge_jobs.
+    monkeypatch.setattr(conversation_merge_jobs, 'merged_away', lambda uid, cid: cid in merged)
+    return SimpleNamespace(bucket=bucket, rows=store.rows, merged=merged)
 
 
 @pytest.fixture
@@ -310,6 +312,29 @@ async def test_deleting_the_recorded_conversation_during_the_wait_drops_only_its
     published.assert_not_awaited()
     with pytest.raises(RuntimeError):
         await archive.defer_ack('recording', published)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('ended', [True, False])
+async def test_audio_of_a_recording_merged_away_during_the_wait_is_counted_as_lost(world, quick, ended):
+    """A merge leaves no tombstone, so storage alone would accept the write and keep it out of reach."""
+    account, h = Account(), host()
+    archive = LiveAudioArchive(h)
+    gate_up(world, 'owner')
+    await speak(archive, 0, 20)
+    await speak(archive, 20, 10, conversation='next')
+    if ended:
+        await archive.leave()
+    await until(lambda: archive.failed and not archive.inflight)
+    world.merged.add('recording')
+    gate_down(world, 'owner')
+    await until(lambda: not any(pack.conversation_id == 'recording' for pack, _ in archive.uncommitted.values()))
+    if not ended:
+        await archive.leave()
+    await settled(archive)
+    assert stored(world) == acknowledged(h) == [float(index) for index in range(20, 30)]
+    assert not world.bucket.list_blobs('raw-live/owner/recording/')
+    assert account.delta() == {'received': 30, 'committed': 10, 'hold_expired_client_copy': 20}
 
 
 @pytest.mark.asyncio

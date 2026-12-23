@@ -13,6 +13,7 @@ from uuid import uuid4
 from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from models.finalization_owner import python_owns_finalization
 from database.quiet_check_retirement import stop_quiet_checks_for_job
@@ -39,6 +40,26 @@ def client_for(client: Any) -> Any:
 
 def _source(client: Any, uid: str, cid: str) -> Any:
     return client.collection('users').document(uid).collection('conversations').document(cid)
+
+
+def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
+    """Whether a merge has deleted this source and its audio.
+
+    A merge writes no tombstone for a source, so nothing else refuses audio that arrives afterwards.
+    A sync bridge keeps its source row and its audio, and has no ``merge_job_id``.
+    """
+    client = client_for(firestore_client)
+    source = _source(client, uid, conversation_id).get(field_paths=['deleted', 'merge_job_id'])
+    if source.exists:
+        row = source.to_dict() or {}
+        return bool(row.get('deleted') and row.get('merge_job_id'))
+    jobs = client.collection(COLLECTION).where(
+        filter=FieldFilter('conversation_ids', 'array_contains', conversation_id)
+    )
+    return any(
+        job.get('kind') == KIND and job.get('uid') == uid
+        for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(timeout=10))
+    )
 
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:

@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from database import conversation_merge_jobs as jobs
+from tests.unit.fixtures.canonical_memory_fakes import _CollectionRef, _FakeDb
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 NOW = datetime(2026, 10, 22, tzinfo=timezone.utc)
@@ -239,3 +240,26 @@ def test_rollback_stamps_the_settle_time_only_when_missing(store, monkeypatch, s
     expected = earlier if stamped else NOW + jobs.LEASE + timedelta(seconds=1)
     assert row(store, 'a')['terminal_family_at'] == expected
     assert 'terminal_family' not in row(store, 'a')
+
+
+@pytest.mark.parametrize(
+    'source, job, gone',
+    [
+        ({'status': 'completed'}, {}, False),
+        ({'status': 'merging', 'merge_job_id': 'merge-1'}, {}, False),  # Still there, and may be rolled back.
+        ({'deleted': True, 'sync_merged_into': 'c'}, {}, False),  # A sync bridge keeps its audio.
+        ({'deleted': True, 'sync_merged_into': 'c', 'merge_job_id': 'merge-1'}, {}, True),
+        (None, {}, True),
+        (None, None, False),  # Gone for another reason: not proof of a merge.
+        (None, {'uid': 'other'}, False),
+        (None, {'kind': 'conversation'}, False),
+        (None, {'conversation_ids': ['b', 'c']}, False),
+    ],
+)
+def test_only_a_merge_that_deleted_the_source_counts_as_merged_away(monkeypatch, source, job, gone):
+    stream = _CollectionRef.stream
+    monkeypatch.setattr(_CollectionRef, 'stream', lambda self, timeout=None: stream(self))
+    docs = {'users/owner/conversations/a': source} if source else {}
+    if job is not None:
+        docs[f'{jobs.COLLECTION}/merge-1'] = {'kind': jobs.KIND, 'uid': 'owner', 'conversation_ids': ['a', 'b'], **job}
+    assert jobs.merged_away('owner', 'a', firestore_client=_FakeDb(docs)) is gone

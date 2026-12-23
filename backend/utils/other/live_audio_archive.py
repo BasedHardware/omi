@@ -14,7 +14,7 @@ from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
-from database import record_projection_rebuild
+from database import conversation_merge_jobs, record_projection_rebuild
 from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import FRAME_SCHEMA, monotonic_frame_start
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
@@ -338,9 +338,10 @@ class LiveAudioArchive:
     def _launch(self, pack: CapturePack, channel: int) -> asyncio.Task:
         # Not host.spawn: the session's own drain must not cancel a commit.
         key = id(pack)
+        waited = self.failed or key in self._tried
         self.running.add(key)
         self._tried.add(key)
-        task = start_background_task(self._attempt(pack, channel), name='raw_capture_commit')
+        task = start_background_task(self._attempt(pack, channel, waited), name='raw_capture_commit')
         self.inflight.add(task)
         self._attempts[key] = task
 
@@ -355,13 +356,23 @@ class LiveAudioArchive:
         task.add_done_callback(finished)
         return task
 
-    async def _attempt(self, pack: CapturePack, channel: int) -> str | None:
+    async def _attempt(self, pack: CapturePack, channel: int, waited: bool) -> str | None:
         """Try one pack through every storage fence. None means it is settled, not that it was stored."""
-        key = id(pack)
+        key, uid, conversation_id = id(pack), self.host.request.uid, pack.conversation_id
         kind = None
         try:
-            await self._write(pack, channel)
-            self._release(key)
+            # Storage refuses a deleted recording, but not one that was merged away during the wait.
+            if (
+                waited
+                and conversation_id
+                and await run_blocking(db_executor, conversation_merge_jobs.merged_away, uid, conversation_id)
+            ):
+                self._give_up({key})
+                self._deleted.add(conversation_id)
+                self.pending_acks.pop(conversation_id, None)
+            else:
+                await self._write(pack, channel)
+                self._release(key)
         except Exception as error:
             if await hold.deleted_by_user(self.host.request.uid, pack.conversation_id, error):
                 self._drop(key, 'user_deleted')
@@ -490,6 +501,10 @@ class LiveAudioArchive:
             self.running.discard(key)
         self._lost = True
         self.pending_acks.clear()
+        self._give_up(keys)
+
+    def _give_up(self, keys: set[int]) -> None:
+        """Count these packs as lost and free them."""
         query = getattr(self.host.request.websocket, 'query_params', {})
         kept = query.get('audio_custody') == '1' or query.get('capture_receipts') == '1'
         reason = 'hold_expired_client_copy' if kept else 'hold_expired'

@@ -205,6 +205,9 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
   backing off to 5 s. No `audio_custody` or `capture_committed` event is sent until the pack is stored.
 - Every attempt passes the gate and tombstone fences again. If the owner deleted the recording, or an account
   deletion can no longer be cancelled, its audio is dropped as `user_deleted`. An unreadable tombstone means wait.
+- A merge deletes its sources without a tombstone, so those fences would accept audio that arrives later and store it
+  where nothing can reach or delete it. A pack that waited is therefore checked first, and is counted as expired if a
+  merge has deleted its recording. A merge that starts during that write is still a gap (SCA-10644).
 - A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
 - When the socket ends, audio that was refused or is queued gets one retry at once, and the conversation completes
   only after it is stored or refused again. Otherwise a merge could delete the source before a write that would have
