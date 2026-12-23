@@ -1998,7 +1998,11 @@ _add(
         'database.conversations.iter_all_conversations',
         base={'uid': UID},
         domains={'include_discarded': [True, False]},
-        neutrals={'batch_size': _PAGE, 'include_recordings': (False, 'post-read visibility only')},
+        neutrals={
+            'batch_size': _PAGE,
+            'include_recordings': (False, 'post-read visibility only'),
+            'on_read': (None, 'post-read links only'),
+        },
     )
 )
 _add(
