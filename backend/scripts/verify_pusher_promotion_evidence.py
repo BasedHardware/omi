@@ -900,6 +900,24 @@ ROLLBACK_POLICY_EXPECTED = {
     "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
 }
 PUSHER_WORKFLOW_PATH = ".github/workflows/gcp_backend_pusher.yml"
+PREROLL_RECEIPT_FIELDS = {
+    "schema",
+    "run_id",
+    "run_attempt",
+    "workflow_path",
+    "event",
+    "head_branch",
+    "head_repository",
+    "workflow_sha",
+    "forward_source_sha",
+    "forward_digest",
+    "forward_repository",
+    "prior_image_digest",
+    "prior_config_sha256",
+    "prior_deployment_uid",
+    "prior_generation",
+    "prior_template_sha256",
+}
 FORWARD_MUTATION_STEPS = (
     "Admit checked-out production source and image identity",
     "Select development-qualified Pusher digest for production",
@@ -1039,9 +1057,145 @@ def _steps_by_name(jobs_json: Any) -> dict[str, str]:
     }
 
 
-def verify_forward_artifact(packet: Any, run_json: Any, jobs_json: Any, receipt: Any, canary_receipt: Any) -> list[str]:
-    """Match forward workflow run/jobs and the selected production artifact to the packet before any execution."""
+def build_preroll_receipt(
+    deployment: Any,
+    configmap: Any,
+    *,
+    run_id: int,
+    run_attempt: int,
+    workflow_sha: str,
+    forward_source_sha: str,
+    forward_digest: str,
+    forward_repository: str,
+) -> dict[str, Any]:
+    """Capture only non-sensitive digests and identity from the live pre-roll Deployment and ConfigMap."""
+    if not isinstance(deployment, dict) or not isinstance(configmap, dict):
+        raise SourceAdmissionError("pre-roll live Deployment or ConfigMap is missing")
+    meta = deployment.get("metadata") if isinstance(deployment.get("metadata"), dict) else {}
+    uid, generation = meta.get("uid"), meta.get("generation")
+    if not isinstance(uid, str) or not uid or type(generation) is not int or generation <= 0:
+        raise SourceAdmissionError("pre-roll Deployment identity is incomplete")
+    containers = (((deployment.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+    pusher = next((item for item in containers if isinstance(item, dict) and item.get("name") == "pusher"), None)
+    image = str((pusher or {}).get("image") or "")
+    prior_digest = image.partition("@")[2]
+    if not DIGEST_RE.fullmatch(prior_digest):
+        raise SourceAdmissionError("pre-roll Deployment image digest is missing")
+    if (configmap.get("metadata") or {}).get("name") != "prod-omi-backend-config":
+        raise SourceAdmissionError("pre-roll shared ConfigMap identity is not prod-omi-backend-config")
+    if not isinstance(configmap.get("data"), dict):
+        raise SourceAdmissionError("pre-roll shared ConfigMap data is missing")
+    receipt = {
+        "schema": 1,
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "workflow_path": PUSHER_WORKFLOW_PATH,
+        "event": "workflow_dispatch",
+        "head_branch": "main",
+        "head_repository": "BasedHardware/omi",
+        "workflow_sha": workflow_sha,
+        "forward_source_sha": forward_source_sha,
+        "forward_digest": forward_digest,
+        "forward_repository": forward_repository,
+        "prior_image_digest": prior_digest,
+        "prior_config_sha256": config_map_fingerprint(configmap),
+        "prior_deployment_uid": uid,
+        "prior_generation": generation,
+        "prior_template_sha256": deployment_template_sha256(deployment),
+    }
+    for key in ("workflow_sha", "forward_source_sha"):
+        if not SHA_RE.fullmatch(receipt[key]):
+            raise SourceAdmissionError(f"pre-roll receipt {key} must be a full commit SHA")
+    for key in ("forward_digest", "prior_image_digest", "prior_config_sha256", "prior_template_sha256"):
+        if not DIGEST_RE.fullmatch(receipt[key]):
+            raise SourceAdmissionError(f"pre-roll receipt {key} must be an exact sha256 digest")
+    if type(run_id) is not int or run_id <= 0 or run_attempt != 1:
+        raise SourceAdmissionError("pre-roll receipt binds a signed run id and first attempt only")
+    if not IMAGE_RE.fullmatch(f"{forward_repository}@{forward_digest}"):
+        raise SourceAdmissionError("pre-roll receipt forward repository/digest is malformed")
+    return receipt
+
+
+def verify_preroll_receipt(packet: Any, run_json: Any, receipt: Any) -> list[str]:
+    """Authenticate the actual pre-roll ConfigMap/deployment identity against the planned rollback baseline."""
     errors: list[str] = []
+    try:
+        if not isinstance(receipt, dict) or set(receipt) != PREROLL_RECEIPT_FIELDS:
+            return ["pre-roll digest-only receipt is missing or has unexpected fields"]
+        for key, expected in (
+            ("schema", 1),
+            ("run_id", packet["forward_run_id"]),
+            ("run_attempt", 1),
+            ("workflow_path", PUSHER_WORKFLOW_PATH),
+            ("event", "workflow_dispatch"),
+            ("head_branch", "main"),
+            ("head_repository", "BasedHardware/omi"),
+            ("workflow_sha", run_json.get("head_sha")),
+            ("forward_source_sha", packet["forward_source_sha"]),
+            ("forward_digest", packet["forward_digest"]),
+            ("forward_repository", packet["forward_repository"]),
+            ("prior_image_digest", packet["prior_digest"]),
+            ("prior_config_sha256", packet["prior_live_config_sha256"]),
+            ("prior_deployment_uid", packet["prior_deployment_uid"]),
+            ("prior_generation", packet["prior_generation"]),
+            ("prior_template_sha256", packet["prior_template_sha256"]),
+        ):
+            if receipt.get(key) != expected:
+                errors.append(f"pre-roll receipt {key} does not match the authenticated forward transition")
+        if receipt.get("prior_deployment_uid") != packet["forward_deployment_uid"]:
+            errors.append("pre-roll receipt prior Deployment UID does not equal the forward UID")
+        for key in ("prior_config_sha256", "prior_template_sha256", "prior_image_digest"):
+            if not DIGEST_RE.fullmatch(str(receipt.get(key) or "")):
+                errors.append(f"pre-roll receipt {key} is not an exact sha256 digest")
+        for key in ("workflow_sha", "forward_source_sha"):
+            if not SHA_RE.fullmatch(str(receipt.get(key) or "")):
+                errors.append(f"pre-roll receipt {key} is not a full commit SHA")
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        errors.append(f"could not verify pre-roll receipt: {exc}")
+    return errors
+
+
+def _write_preroll_receipt_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--deployment-json", type=Path, required=True)
+    parser.add_argument("--configmap-json", type=Path, required=True)
+    parser.add_argument("--service-json", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--run-attempt", type=int, required=True)
+    parser.add_argument("--workflow-sha", required=True)
+    parser.add_argument("--forward-source-sha", required=True)
+    parser.add_argument("--forward-digest", required=True)
+    parser.add_argument("--forward-repository", required=True)
+    args = parser.parse_args(arguments)
+    try:
+        service = load_json(args.service_json)
+        if not isinstance(service, dict) or (service.get("metadata") or {}).get("name") != "prod-omi-pusher":
+            raise SourceAdmissionError("pre-roll live Service identity is missing")
+        receipt = build_preroll_receipt(
+            load_json(args.deployment_json),
+            load_json(args.configmap_json),
+            run_id=args.run_id,
+            run_attempt=args.run_attempt,
+            workflow_sha=args.workflow_sha,
+            forward_source_sha=args.forward_source_sha,
+            forward_digest=args.forward_digest,
+            forward_repository=args.forward_repository,
+        )
+        args.output.write_text(__import__("json").dumps(receipt, sort_keys=True, separators=(",", ":")))
+    except (OSError, EvidenceError, SourceAdmissionError, ValueError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
+    print("OK: wrote digest-only pre-roll receipt.")
+    return 0
+
+
+def verify_forward_artifact(
+    packet: Any, run_json: Any, jobs_json: Any, receipt: Any, canary_receipt: Any, preroll_receipt: Any = None
+) -> list[str]:
+    """Match forward workflow run/jobs, selected production artifact and pre-roll receipt before any execution."""
+    errors: list[str] = []
+    errors.extend(verify_preroll_receipt(packet, run_json, preroll_receipt))
     try:
         for key, expected in (
             ("path", PUSHER_WORKFLOW_PATH),
@@ -1123,17 +1277,17 @@ def verify_forward_receipt(
     forward_template_sha256: str | None = None,
     forward_generation: int | None = None,
     canary_receipt: Any = None,
+    preroll_receipt: Any = None,
 ) -> list[str]:
     """Bind rollback to independently verified forward transition evidence and the re-recorded live state."""
     errors: list[str] = []
-    errors.extend(verify_forward_artifact(packet, run_json, jobs_json, receipt, canary_receipt))
+    errors.extend(verify_forward_artifact(packet, run_json, jobs_json, receipt, canary_receipt, preroll_receipt))
     try:
         reference = receipt if isinstance(receipt, dict) else live_receipt
-        forward_config = (
-            receipt.get("config_sha256")
-            if receipt is not None
-            else (forward_config_sha256 or live_receipt.get("config_sha256"))
-        )
+        canary_config = canary_receipt.get("config_sha256") if isinstance(canary_receipt, dict) else None
+        if receipt is None and not DIGEST_RE.fullmatch(str(canary_config or "")):
+            errors.append("forward canary receipt lacks an authenticated ConfigMap sha256")
+        forward_config = receipt.get("config_sha256") if receipt is not None else canary_config
         forward_template = (
             receipt.get("live_pod_template_sha256")
             if receipt is not None
@@ -1283,6 +1437,7 @@ def _verify_forward_artifact_main(arguments: list[str]) -> int:
     parser.add_argument("--forward-jobs-json", type=Path, required=True)
     parser.add_argument("--forward-receipt", type=Path)
     parser.add_argument("--forward-canary-receipt", type=Path)
+    parser.add_argument("--forward-preroll-receipt", type=Path)
     args = parser.parse_args(arguments)
     try:
         errors = verify_forward_artifact(
@@ -1291,6 +1446,7 @@ def _verify_forward_artifact_main(arguments: list[str]) -> int:
             load_json(args.forward_jobs_json),
             load_json(args.forward_receipt) if args.forward_receipt else None,
             load_json(args.forward_canary_receipt) if args.forward_canary_receipt else None,
+            load_json(args.forward_preroll_receipt) if args.forward_preroll_receipt else None,
         )
     except (OSError, EvidenceError) as exc:
         errors = [str(exc)]
@@ -1315,6 +1471,7 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
     parser.add_argument("--forward-template-sha256", default="")
     parser.add_argument("--forward-generation", type=int)
     parser.add_argument("--forward-canary-receipt", type=Path)
+    parser.add_argument("--forward-preroll-receipt", type=Path, required=True)
     args = parser.parse_args(arguments)
     try:
         errors = verify_forward_receipt(
@@ -1329,6 +1486,7 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
             forward_template_sha256=args.forward_template_sha256 or None,
             forward_generation=args.forward_generation,
             canary_receipt=(load_json(args.forward_canary_receipt) if args.forward_canary_receipt else None),
+            preroll_receipt=load_json(args.forward_preroll_receipt),
         )
     except (OSError, EvidenceError) as exc:
         errors = [str(exc)]
@@ -1389,6 +1547,8 @@ def main() -> int:
         return _verify_rollback_evidence_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-forward-artifact"]:
         return _verify_forward_artifact_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--write-preroll-receipt"]:
+        return _write_preroll_receipt_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-rollback-restored"]:
         return _verify_rollback_restored_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)

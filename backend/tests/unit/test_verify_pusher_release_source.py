@@ -464,6 +464,40 @@ def _rollback_fixture(tmp_path: Path):
     )
 
 
+def _preroll(packet, run, **overrides):
+    receipt = {
+        "schema": 1,
+        "run_id": packet["forward_run_id"],
+        "run_attempt": 1,
+        "workflow_path": ".github/workflows/gcp_backend_pusher.yml",
+        "event": "workflow_dispatch",
+        "head_branch": "main",
+        "head_repository": "BasedHardware/omi",
+        "workflow_sha": run["head_sha"],
+        "forward_source_sha": packet["forward_source_sha"],
+        "forward_digest": packet["forward_digest"],
+        "forward_repository": packet["forward_repository"],
+        "prior_image_digest": packet["prior_digest"],
+        "prior_config_sha256": packet["prior_live_config_sha256"],
+        "prior_deployment_uid": packet["prior_deployment_uid"],
+        "prior_generation": packet["prior_generation"],
+        "prior_template_sha256": packet["prior_template_sha256"],
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def _check_forward(verifier, packet, run_json, jobs_json, receipt, live, dep, svc, **kwargs):
+    kwargs.setdefault("preroll_receipt", _preroll(packet, run_json))
+    return verifier.verify_forward_receipt(packet, run_json, jobs_json, receipt, live, dep, svc, **kwargs)
+
+
+def _check_artifact(verifier, packet, run_json, jobs_json, receipt, canary, preroll_receipt=None):
+    if preroll_receipt is None:
+        preroll_receipt = _preroll(packet, run_json)
+    return verifier.verify_forward_artifact(packet, run_json, jobs_json, receipt, canary, preroll_receipt)
+
+
 def _forward_evidence(packet, *, receipt=True, shared_data=None):
     config_map = {
         "metadata": {"name": "prod-omi-backend-config"},
@@ -495,6 +529,7 @@ def _forward_evidence(packet, *, receipt=True, shared_data=None):
     }
     run = {
         "id": packet["forward_run_id"],
+        "head_sha": "c" * 40,
         "path": ".github/workflows/gcp_backend_pusher.yml",
         "event": "workflow_dispatch",
         "head_branch": "main",
@@ -519,6 +554,7 @@ def _forward_evidence(packet, *, receipt=True, shared_data=None):
         "run_id": packet["forward_run_id"],
         "source_sha": packet["forward_source_sha"],
         "image": {"repository": LAYER_REPO, "digest": FORWARD_DIGEST},
+        "config_sha256": config_sha,
     }
     return forward_receipt, live_receipt, deployment, {"spec": {}}, run, jobs, canary_receipt
 
@@ -603,25 +639,22 @@ def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path,
 def test_forward_receipt_missing_receipt_and_equal_shared_config_hash(tmp_path):
     f = _rollback_fixture(tmp_path)
     receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet)
-    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc) == []
-    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, None, live, dep, svc, canary_receipt=canary) == []
+    assert _check_forward(f.verifier, f.packet, run, jobs, receipt, live, dep, svc) == []
+    assert _check_forward(f.verifier, f.packet, run, jobs, None, live, dep, svc, canary_receipt=canary) == []
     # Shared ConfigMap unchanged by forward: equality with the recorded pre-roll hash is exact and valid.
     same_receipt, same_live, same_dep, same_svc, same_run, same_jobs, same_canary = _forward_evidence(
         f.packet, shared_data={"UNRELATED_SETTING": "old"}
     )
     assert same_receipt["config_sha256"] == f.packet["prior_live_config_sha256"]
-    assert (
-        f.verifier.verify_forward_receipt(f.packet, same_run, same_jobs, same_receipt, same_live, same_dep, same_svc)
-        == []
-    )
+    assert _check_forward(f.verifier, f.packet, same_run, same_jobs, same_receipt, same_live, same_dep, same_svc) == []
     bad_dep = _deployment(
         "other-uid", 12, FORWARD_DIGEST, {**EXPECTED_ENV, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25"}, "forward"
     )
-    assert any("UID" in e for e in f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, bad_dep, svc))
+    assert any("UID" in e for e in _check_forward(f.verifier, f.packet, run, jobs, receipt, live, bad_dep, svc))
     assert any(
         "trafficDistribution" in e
-        for e in f.verifier.verify_forward_receipt(
-            f.packet, run, jobs, receipt, live, dep, {"spec": {"trafficDistribution": "PreferClose"}}
+        for e in _check_forward(
+            f.verifier, f.packet, run, jobs, receipt, live, dep, {"spec": {"trafficDistribution": "PreferClose"}}
         )
     )
 
@@ -645,13 +678,12 @@ def test_missing_receipt_requires_helm_mutation_step_and_exact_config_hash(tmp_p
             }
         ]
     }
-    assert any(
-        "Deploy Pusher" in e for e in f.verifier.verify_forward_receipt(f.packet, run, bad_jobs, None, live, dep, svc)
-    )
+    assert any("Deploy Pusher" in e for e in _check_forward(f.verifier, f.packet, run, bad_jobs, None, live, dep, svc))
     drifted = dict(live, config_sha256="sha256:" + "7" * 64)
     assert any(
         "ConfigMap drifted" in e
-        for e in f.verifier.verify_forward_receipt(
+        for e in _check_forward(
+            f.verifier,
             f.packet,
             run,
             jobs,
@@ -723,8 +755,8 @@ def test_51209122376_missing_final_receipt_requires_matching_canary_and_saved_ge
     f = _rollback_fixture(tmp_path)
     receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet, receipt=False)
     assert (
-        f.verifier.verify_forward_receipt(
-            f.packet, run, jobs, None, live, dep, svc, canary_receipt=canary, forward_generation=12
+        _check_forward(
+            f.verifier, f.packet, run, jobs, None, live, dep, svc, canary_receipt=canary, forward_generation=12
         )
         == []
     )
@@ -738,14 +770,14 @@ def test_51209122376_missing_final_receipt_requires_matching_canary_and_saved_ge
     for bad in bad_canaries:
         assert any(
             "canary deployment receipt" in e
-            for e in f.verifier.verify_forward_receipt(
-                f.packet, run, jobs, None, live, dep, svc, canary_receipt=bad, forward_generation=12
+            for e in _check_forward(
+                f.verifier, f.packet, run, jobs, None, live, dep, svc, canary_receipt=bad, forward_generation=12
             )
         )
     assert any(
         "canary deployment receipt" in e
-        for e in f.verifier.verify_forward_receipt(
-            f.packet, run, jobs, None, live, dep, svc, canary_receipt=None, forward_generation=12
+        for e in _check_forward(
+            f.verifier, f.packet, run, jobs, None, live, dep, svc, canary_receipt=None, forward_generation=12
         )
     )
     # Generation drift between the first authenticated check and a later recheck is refused.
@@ -755,8 +787,8 @@ def test_51209122376_missing_final_receipt_requires_matching_canary_and_saved_ge
     )
     assert any(
         "generation drifted" in e
-        for e in f.verifier.verify_forward_receipt(
-            f.packet, run, jobs, None, later, later_dep, svc, canary_receipt=canary, forward_generation=12
+        for e in _check_forward(
+            f.verifier, f.packet, run, jobs, None, later, later_dep, svc, canary_receipt=canary, forward_generation=12
         )
     )
 
@@ -780,15 +812,12 @@ def test_stale_restore_generation_at_or_below_forward_is_refused(tmp_path):
 def test_forward_artifact_precheck_refuses_run_jobs_and_artifact_mismatches(tmp_path):
     f = _rollback_fixture(tmp_path)
     receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet)
-    assert f.verifier.verify_forward_artifact(f.packet, run, jobs, receipt, None) == []
-    assert f.verifier.verify_forward_artifact(f.packet, run, jobs, None, canary) == []
+    assert _check_artifact(f.verifier, f.packet, run, jobs, receipt, None) == []
+    assert _check_artifact(f.verifier, f.packet, run, jobs, None, canary) == []
     bad_canary_dev = {**canary, "environment": "development"}
+    assert any("development-only" in e for e in _check_artifact(f.verifier, f.packet, run, jobs, None, bad_canary_dev))
     assert any(
-        "development-only" in e for e in f.verifier.verify_forward_artifact(f.packet, run, jobs, None, bad_canary_dev)
-    )
-    assert any(
-        "workflow run id" in e
-        for e in f.verifier.verify_forward_artifact(f.packet, {**run, "id": 1}, jobs, receipt, None)
+        "workflow run id" in e for e in _check_artifact(f.verifier, f.packet, {**run, "id": 1}, jobs, receipt, None)
     )
     bad_jobs = {
         "jobs": [
@@ -806,15 +835,20 @@ def test_forward_artifact_precheck_refuses_run_jobs_and_artifact_mismatches(tmp_
             }
         ]
     }
-    assert any("Deploy Pusher" in e for e in f.verifier.verify_forward_artifact(f.packet, run, bad_jobs, receipt, None))
+    assert any("Deploy Pusher" in e for e in _check_artifact(f.verifier, f.packet, run, bad_jobs, receipt, None))
     assert any(
         "source does not match" in e
-        for e in f.verifier.verify_forward_artifact(f.packet, run, jobs, {**receipt, "source_sha": "f" * 40}, None)
+        for e in _check_artifact(f.verifier, f.packet, run, jobs, {**receipt, "source_sha": "f" * 40}, None)
     )
     assert any(
         "digest does not match" in e
-        for e in f.verifier.verify_forward_artifact(
-            f.packet, run, jobs, {**receipt, "image": {**receipt["image"], "digest": "sha256:" + "9" * 64}}, None
+        for e in _check_artifact(
+            f.verifier,
+            f.packet,
+            run,
+            jobs,
+            {**receipt, "image": {**receipt["image"], "digest": "sha256:" + "9" * 64}},
+            None,
         )
     )
 
@@ -825,7 +859,7 @@ def test_forward_evidence_allows_differing_forward_shared_configmap_with_authent
         f.packet, shared_data={"UNRELATED_SETTING": "new-forward-value"}
     )
     assert receipt["config_sha256"] != f.packet["prior_live_config_sha256"]
-    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc) == []
+    assert _check_forward(f.verifier, f.packet, run, jobs, receipt, live, dep, svc) == []
 
 
 def test_historical_contract_root_separates_original_contract_from_current_control_code(tmp_path):
@@ -848,3 +882,91 @@ def test_historical_contract_root_separates_original_contract_from_current_contr
     changed_control.write_text("# current verifier control code\n")
     assert f.verifier.contract_fingerprint(current / "backend/deploy/runtime_env.yaml", root=current) != original
     assert f.verifier.contract_fingerprint(historical / "backend/deploy/runtime_env.yaml", root=historical) == original
+
+
+def test_preroll_digest_receipt_binds_run_attempt_transition_and_prior_baseline(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet)
+    good = _preroll(f.packet, run)
+    assert f.verifier.verify_preroll_receipt(f.packet, run, good) == []
+    # Never carries ConfigMap contents or extra fields.
+    with_contents = {**good, "config_contents": {"UNRELATED_SETTING": "old"}}
+    assert any("unexpected fields" in e for e in f.verifier.verify_preroll_receipt(f.packet, run, with_contents))
+    for bad, match in (
+        (_preroll(f.packet, run, run_id=999), "run_id"),
+        (_preroll(f.packet, run, run_attempt=2), "run_attempt"),
+        (_preroll(f.packet, run, workflow_sha="d" * 40), "workflow_sha"),
+        (_preroll(f.packet, run, forward_digest="sha256:" + "8" * 64), "forward_digest"),
+        (_preroll(f.packet, run, prior_config_sha256="sha256:" + "7" * 64), "prior_config_sha256"),
+        (_preroll(f.packet, run, prior_generation=9), "prior_generation"),
+        (_preroll(f.packet, run, prior_template_sha256="sha256:" + "6" * 64), "prior_template_sha256"),
+        (_preroll(f.packet, run, prior_deployment_uid="other-uid"), "prior_deployment_uid"),
+    ):
+        errors = f.verifier.verify_preroll_receipt(f.packet, run, bad)
+        assert any(match in e for e in errors), (match, errors)
+    assert any("missing" in e for e in f.verifier.verify_preroll_receipt(f.packet, run, None))
+    # Artifact and evidence checks fail closed when the pre-roll receipt is absent.
+    assert any("pre-roll" in e for e in f.verifier.verify_forward_artifact(f.packet, run, jobs, receipt, None, None))
+    assert any(
+        "pre-roll" in e
+        for e in _check_forward(f.verifier, f.packet, run, jobs, receipt, live, dep, svc, preroll_receipt=None)
+    )
+
+
+def test_preroll_receipt_authenticates_changed_and_unchanged_forward_maps(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    # Unchanged shared ConfigMap: forward hash == authenticated pre-roll hash.
+    receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet)
+    assert receipt["config_sha256"] == f.packet["prior_live_config_sha256"]
+    assert f.verifier.verify_preroll_receipt(f.packet, run, _preroll(f.packet, run)) == []
+    assert _check_forward(f.verifier, f.packet, run, jobs, receipt, live, dep, svc) == []
+    # Changed shared ConfigMap: authenticated pre-roll receipt still matches the recorded prior hash,
+    # while forward receipt/canary independently authenticates the new forward map.
+    changed_receipt, changed_live, changed_dep, changed_svc, changed_run, changed_jobs, changed_canary = (
+        _forward_evidence(f.packet, shared_data={"UNRELATED_SETTING": "new-forward-value"})
+    )
+    preroll = _preroll(f.packet, changed_run)
+    assert preroll["prior_config_sha256"] != changed_receipt["config_sha256"]
+    assert f.verifier.verify_preroll_receipt(f.packet, changed_run, preroll) == []
+    assert (
+        _check_forward(
+            f.verifier, f.packet, changed_run, changed_jobs, changed_receipt, changed_live, changed_dep, changed_svc
+        )
+        == []
+    )
+    # Missing final receipt uses the canary receipt's authenticated config hash, not live inference.
+    no_final_receipt, no_final_live, no_final_dep, no_final_svc, no_final_run, no_final_jobs, no_final_canary = (
+        _forward_evidence(f.packet, receipt=False, shared_data={"UNRELATED_SETTING": "new-forward-value"})
+    )
+    assert no_final_canary["config_sha256"] == no_final_receipt["config_sha256"] if no_final_receipt else True
+    assert (
+        _check_forward(
+            f.verifier,
+            f.packet,
+            no_final_run,
+            no_final_jobs,
+            None,
+            no_final_live,
+            no_final_dep,
+            no_final_svc,
+            canary_receipt=no_final_canary,
+            forward_template_sha256=no_final_live["live_pod_template_sha256"],
+        )
+        == []
+    )
+    no_canary_config = {k: v for k, v in no_final_canary.items() if k != "config_sha256"}
+    assert any(
+        "canary receipt lacks" in e
+        for e in _check_forward(
+            f.verifier,
+            f.packet,
+            no_final_run,
+            no_final_jobs,
+            None,
+            no_final_live,
+            no_final_dep,
+            no_final_svc,
+            canary_receipt=no_canary_config,
+            forward_template_sha256=no_final_live["live_pod_template_sha256"],
+        )
+    )

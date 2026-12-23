@@ -632,6 +632,33 @@ jobs:
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
+      - name: Attest pre-roll Pusher Deployment and shared ConfigMap digests
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true' && env.PUSHER_ROLLBACK != 'true'
+        run: |
+          set -euo pipefail
+          test -n "$CHECKED_OUT_SHA" -a -n "$PUSHER_IMAGE_DIGEST" -a -n "$PUSHER_DEV_IMAGE_REPOSITORY"
+          FORWARD_REPOSITORY="gcr.io/${{ vars.GCP_PROJECT_ID }}/${PUSHER_DEV_IMAGE_REPOSITORY##*/}"
+          kubectl -n prod-omi-backend get deployment prod-omi-pusher -o json > "$RUNNER_TEMP/preroll-deployment.json"
+          kubectl -n prod-omi-backend get configmap prod-omi-backend-config -o json > "$RUNNER_TEMP/preroll-configmap.json"
+          kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/preroll-service.json"
+          python3 "$RUNNER_TEMP/verifier.py" --write-preroll-receipt \
+            --deployment-json "$RUNNER_TEMP/preroll-deployment.json" \
+            --configmap-json "$RUNNER_TEMP/preroll-configmap.json" \
+            --service-json "$RUNNER_TEMP/preroll-service.json" \
+            --output pusher-preroll-receipt.json \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --workflow-sha "$GITHUB_WORKFLOW_SHA" --forward-source-sha "$CHECKED_OUT_SHA" \
+            --forward-digest "$PUSHER_IMAGE_DIGEST" --forward-repository "$FORWARD_REPOSITORY"
+
+      - name: Upload pre-roll digest-only receipt
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true' && env.PUSHER_ROLLBACK != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pusher-preroll-receipt
+          path: pusher-preroll-receipt.json
+          if-no-files-found: error
+          retention-days: 90
+
       # A Listen roll observed during qualification fails the run by design.
       # Release re-dispatches qualification after the Listen roll completes.
       - name: Verify forward deployment evidence and live state for rollback
@@ -679,8 +706,18 @@ jobs:
             echo "Forward run has no deployment receipt and no authenticated canary deployment receipt." >&2
             exit 1
           fi
+          mkdir -p "$RUNNER_TEMP/forward-preroll"
+          if ! gh run download "$FORWARD_RUN_ID" -R "$GITHUB_REPOSITORY" -n pusher-preroll-receipt --dir "$RUNNER_TEMP/forward-preroll"; then
+            echo "Forward pre-roll digest-only receipt artifact is missing or could not be downloaded." >&2
+            exit 1
+          fi
+          PREROLL_RECEIPT="$(find "$RUNNER_TEMP/forward-preroll" -name '*.json' | head -1 || true)"
+          if [[ -z "$PREROLL_RECEIPT" ]]; then
+            echo "Forward pre-roll receipt download produced no receipt." >&2
+            exit 1
+          fi
           ARTIFACT_ARGS=(--rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
-            --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json")
+            --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json" --forward-preroll-receipt "$PREROLL_RECEIPT")
           if [[ -n "$RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-receipt "$RECEIPT"); fi
           if [[ -n "$CANARY_RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-canary-receipt "$CANARY_RECEIPT"); fi
           python3 "$RUNNER_TEMP/verifier.py" --verify-forward-artifact "${ARTIFACT_ARGS[@]}"
@@ -723,8 +760,11 @@ jobs:
           python3 "$RUNNER_TEMP/forward-src/backend/scripts/pusher_release_receipt.py" record-live \
             --environment prod --namespace prod-omi-backend --repository "$REPO" --digest "$DIGEST" \
             --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" --output "$RUNNER_TEMP/live-pusher-receipt.json"
+          PREROLL_RECEIPT="$(find "$RUNNER_TEMP/forward-preroll" -name '*.json' | head -1 || true)"
+          if [[ -z "$PREROLL_RECEIPT" ]]; then echo "Missing forward pre-roll digest-only receipt." >&2; exit 1; fi
           ARGS=(--rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
-            --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json" --live-receipt "$RUNNER_TEMP/live-pusher-receipt.json" \
+            --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json" --forward-preroll-receipt "$PREROLL_RECEIPT" \
+            --live-receipt "$RUNNER_TEMP/live-pusher-receipt.json" \
             --deployment-json "$RUNNER_TEMP/live-pusher-deployment.json" --service-json "$RUNNER_TEMP/live-pusher-service.json")
           if [[ -n "$RECEIPT" ]]; then ARGS+=(--forward-receipt "$RECEIPT"); fi
           if [[ -z "$RECEIPT" ]]; then

@@ -757,3 +757,32 @@ def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_config
         "service.trafficDistribution=",
     ):
         assert token in MANUAL
+
+
+def test_protected_forward_captures_preroll_receipt_before_mutation_and_rollback_requires_it():
+    capture = MANUAL.index("Attest pre-roll Pusher Deployment and shared ConfigMap digests")
+    upload = MANUAL.index("Upload pre-roll digest-only receipt")
+    canary = MANUAL.index("Create isolated production Pusher and listener canary")
+    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
+    helm = MANUAL.index("helm -n ${{ vars.ENV }}-omi-backend upgrade --install")
+    assert capture < upload < canary < apply_config < helm
+    capture_block = MANUAL[capture:upload]
+    assert "--write-preroll-receipt" in capture_block
+    assert "preroll-deployment.json" in capture_block
+    assert "preroll-configmap.json" in capture_block
+    assert "preroll-service.json" in capture_block
+    upload_block = MANUAL[upload:canary]
+    assert "name: pusher-preroll-receipt" in upload_block
+    assert "if-no-files-found: error" in upload_block
+    assert "continue-on-error" not in upload_block
+    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[capture - 300 : capture + 300]
+    assert "env.CANARY_ONLY != 'true'" in MANUAL[capture - 300 : capture + 300]
+    # Rollback requires the digest-only receipt before using the forward source or record-live.
+    rollback_start = MANUAL.index("Verify forward deployment evidence and live state for rollback")
+    artifact_call = MANUAL.index("--verify-forward-artifact", rollback_start)
+    worktree = MANUAL.index('git worktree add --detach "$RUNNER_TEMP/forward-src"', rollback_start)
+    record_live = MANUAL.index("forward-src/backend/scripts/pusher_release_receipt.py", rollback_start)
+    preroll_download = MANUAL.index("pusher-preroll-receipt", rollback_start)
+    assert preroll_download < artifact_call < worktree < record_live
+    assert "--forward-preroll-receipt" in MANUAL[rollback_start:worktree]
+    assert "Forward pre-roll digest-only receipt artifact is missing" in MANUAL[rollback_start:worktree]
