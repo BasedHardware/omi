@@ -31,7 +31,6 @@ from models.product_memory import (
     ProcessingState,
     MemoryItem,
 )
-from utils.conversations.search import _is_typesense_transient_error  # pyright: ignore[reportPrivateUsage]
 from utils.memory.product_memory_read_service import fetch_authoritative_product_memory_items
 from utils.memory.memory_system import (
     MemorySystem as MemorySystem,  # compatibility export for legacy test doubles
@@ -39,7 +38,14 @@ from utils.memory.memory_system import (
     resolve_memory_system as resolve_memory_system,  # compatibility export; user policy is not a UID gate
 )
 from utils.observability.fallback import record_fallback
-from utils.retrieval.lexical_recall import Document, plan_query, rank_documents, recall_documents, score_documents
+from utils.retrieval.lexical_recall import (
+    Document,
+    is_typesense_transient_error,
+    plan_query,
+    rank_documents,
+    recall_documents,
+    score_documents,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -549,7 +555,7 @@ def keyword_search_memory_ids(
                     return ranked
             except Exception as exc:
                 logger.warning("ranked memory keyword search failed uid=%s error_type=%s", uid, type(exc).__name__)
-                if _is_typesense_transient_error(exc):
+                if is_typesense_transient_error(exc):
                     # The index is down, so a second search would only double the wait.
                     return []
                 record_fallback(

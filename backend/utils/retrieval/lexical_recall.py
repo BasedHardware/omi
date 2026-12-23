@@ -372,3 +372,27 @@ def spoken_phrase(query: str, segments: Any) -> Optional[str]:
         if len(said) > len(best):
             best = said
     return ' '.join(best) if len(best) >= min(2, len(plan.concepts) or 1) else None
+
+
+def is_typesense_transient_error(exc: BaseException) -> bool:
+    """Return True for transient Typesense transport/availability failures."""
+    message = str(exc).lower()
+    transient_markers = (
+        'timed out',
+        'timeout',
+        'connection refused',
+        'connection reset',
+        'temporarily unavailable',
+        'service unavailable',
+    )
+    if any(marker in message for marker in transient_markers):
+        return True
+    module = type(exc).__module__
+    name = type(exc).__name__
+    return module.endswith('exceptions') and name in {
+        'Timeout',
+        'ConnectTimeout',
+        'ReadTimeout',
+        'ConnectionError',
+        'ServiceUnavailable',
+    }
