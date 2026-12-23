@@ -33,12 +33,18 @@ Every workflow in COLLAPSE_WORKFLOW_GROUPS also isolates its nightly
 """
 
 from pathlib import Path
+import re
+import subprocess
+import sys
 import unittest
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+sys.path.insert(0, str(REPO_ROOT / ".github/actions/ci-tier"))
+
+from backend_unit_scope import covers  # noqa: E402
 
 PR_CANCEL = "${{ github.event_name == 'pull_request' }}"
 NIGHTLY_SUFFIX = "${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}"
@@ -84,6 +90,7 @@ PER_SHA_PUSH_EVIDENCE_GROUPS = {
 }
 
 DRAFT_SKIP_WORKFLOWS = {
+    "backend-checks.yml",
     "backend-unit-tests.yml",
     "backend-hermetic-e2e.yml",
     "backend-emulator-proofs.yml",
@@ -99,6 +106,19 @@ DRAFT_SKIP_WORKFLOWS = {
     "runtime_image_contracts.yml",
 }
 DRAFT_GUARD = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+# Detector jobs that never claim a runner for a draft (SCA-9202).
+DRAFT_SKIP_DETECTORS = {
+    "backend-checks.yml": "changes",
+    "backend-hermetic-e2e.yml": "scope",
+    "desktop-checks.yml": "changes",
+    "desktop-swift-ci.yml": "changes",
+    "web-checks.yml": "changes",
+}
+# detect-changes output -> pull_request-filtered workflow whose jobs it gates.
+PULL_REQUEST_PATH_FILTERS = {
+    "has_backend_runtime_env": "backend-checks.yml",
+    "hermetic_applies": "backend-hermetic-e2e.yml",
+}
 PUSH_ONLY_JOBS = {
     "backend-go-checks.yml": {"port-tasks"},
     "backend-hermetic-e2e.yml": {"post-merge-failure-issues"},
@@ -203,6 +223,33 @@ class MainPushCICollapseContractTests(unittest.TestCase):
 
         mobile = load_workflow("mobile-pr-checks.yml")
         self.assertNotIn("branches", mobile["on"]["pull_request"], "stacked PRs must keep triggering mobile checks")
+
+    def test_detector_jobs_start_no_runner_on_drafts(self):
+        for name, job_name in DRAFT_SKIP_DETECTORS.items():
+            with self.subTest(workflow=name):
+                self.assertIn(DRAFT_GUARD, load_workflow(name)["jobs"][job_name].get("if") or "")
+
+    def test_pull_request_paths_cover_what_can_wake_a_job(self):
+        """A path the detector selects but the trigger omits would lose its check silently."""
+        for name in PUSH_PATH_MIRRORS:
+            with self.subTest(workflow=name):
+                doc = load_workflow(name)
+                self.assertEqual(push_paths(doc), doc["on"]["pull_request"]["paths"])
+
+        action = (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        tracked = subprocess.run(["git", "ls-files", "-z"], cwd=REPO_ROOT, check=True, capture_output=True, text=True)
+        tracked = tracked.stdout.split("\0")
+        selectors = {
+            "has_backend_runtime_env": r"has_backend_runtime_env=\$\(.*grep -qE '([^']+)'",
+            "hermetic_applies": r"grep -Eq '([^']+)' <<<\"\$changed_files\"; then\n\s+hermetic_applies=true",
+        }
+        for output, name in PULL_REQUEST_PATH_FILTERS.items():
+            with self.subTest(workflow=name):
+                pattern = re.compile(re.search(selectors[output], action).group(1))
+                selected = [path for path in tracked if pattern.search(path)]
+                self.assertTrue(selected)
+                paths = load_workflow(name)["on"]["pull_request"]["paths"]
+                self.assertEqual([path for path in selected if not covers(paths, [path])], [])
 
     def test_heavy_workflows_collapse_superseded_main_pushes(self):
         expected = {**COLLAPSE_WORKFLOW_GROUPS, **COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS}

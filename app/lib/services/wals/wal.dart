@@ -1471,7 +1471,7 @@ class Wal implements CustodyIndexRow {
     )
       .._audioReclaimed = json['audio_reclaimed'] == true && json['file_path'] == null
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
-      ..repairLegacyImportedCustody();
+      ..repairLoadedCustody();
   }
 
   Map<String, dynamic> toJson() {

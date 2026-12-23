@@ -27,10 +27,15 @@ enum OmiAccessoryCatalog {
         /// matches them together.
         var bluetoothName: String? = nil
 
+        /// Disambiguates two descriptors of one device type and kind so each keeps a unique telemetry key.
+        /// The Bee has two `service` descriptors (its 16-bit advertised service and its full 128-bit GATT
+        /// service), so the short one carries `keySuffix: "short"`.
+        var keySuffix: String? = nil
+
         /// How the descriptor finds the device: `service`, `name` (with a company id) or `company`.
         var kind: String { bluetoothName != nil ? "name" : serviceUuid != nil ? "service" : "company" }
         /// The entry in pick telemetry, e.g. `limitless_name` (Dart `AccessoryCatalogEntry.key`).
-        var key: String { "\(deviceType)_\(kind)" }
+        var key: String { "\(deviceType)_\(kind)" + (keySuffix.map { "_\($0)" } ?? "") }
     }
 
     /// The name the app shows for an accessory: the picker's "Omi #2" or "Omi · 7A3F" (and an early
@@ -63,6 +68,11 @@ enum OmiAccessoryCatalog {
               serviceUuid: nil, companyId: 0x005D, manufacturerData: [0x04, 0x56, 0xCF, 0x00]),
         Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
               serviceUuid: "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", companyId: nil, manufacturerData: nil),
+        // A factory-reset Bee advertises its 16-bit short service, not the full one above. On iOS 18+ the
+        // picker sheet is the only way to find a new device (no scan behind it), so the sheet needs a
+        // descriptor for each. keySuffix keeps its telemetry key distinct. Mirrors AccessoryCatalog (Dart).
+        Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
+              serviceUuid: "D5C4", companyId: nil, manufacturerData: nil, keySuffix: "short"),
         Entry(deviceType: "fieldy", name: "Fieldy", asset: "assets/images/fieldy.webp",
               serviceUuid: "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", companyId: nil, manufacturerData: nil),
         Entry(deviceType: "friendPendant", name: "Friend", asset: "assets/images/friend-pendant.webp",

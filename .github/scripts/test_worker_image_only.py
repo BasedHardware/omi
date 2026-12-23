@@ -201,6 +201,60 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(self.cluster.writes, 2)
         self.assertEqual(self.cluster.target["spec"], before)
 
+    def test_rollback_waits_for_all_ready_worker_image_ids(self):
+        obj = self.cluster.target
+        obj["metadata"]["generation"] = 7
+        obj["spec"]["replicas"] = 2
+        obj["status"] = {"observedGeneration": 7, "readyReplicas": 2, "updatedReplicas": 2}
+        pod = {"metadata": {}, "status": {
+            "phase": "Running", "conditions": [{"type": "Ready", "status": "True"}],
+            "containerStatuses": [{"name": "sidecar", "ready": True, "imageID": NEW},
+                                  {"name": "worker", "ready": True, "imageID": "docker-pullable://" + OLD}],
+        }}
+        stale = copy.deepcopy(pod)
+        stale["status"]["containerStatuses"][1]["imageID"] = NEW
+        self.cluster.pods = [pod, stale]
+        receipt = {"after": self.baseline["target"], "consumers": self.baseline["consumers"]}
+        digest = OLD.split("@")[1]
+
+        def converge(_):
+            stale["metadata"]["deletionTimestamp"] = "now"
+            replacement = copy.deepcopy(pod)
+            replacement["status"]["containerStatuses"][1]["imageID"] = "containerd://" + digest
+            self.cluster.pods.append(replacement)
+
+        with mock.patch.object(worker.time, "sleep", side_effect=converge) as sleep:
+            worker.verify(receipt, self.cluster, rollback_digest=digest)
+        sleep.assert_called_once_with(5)
+        self.assertEqual(self.cluster.writes, 0)
+
+        pending = {"metadata": {}, "status": {"phase": "Pending"},
+                   "spec": {"containers": [{"name": "worker", "image": OLD}]}}
+        with mock.patch.dict(obj["spec"], replicas=3), mock.patch.dict(obj["status"], updatedReplicas=3):
+            self.cluster.pods.append(pending)
+            worker.verify(receipt, self.cluster, rollback_digest=digest)
+            pending["spec"]["containers"][0]["image"] = NEW
+            with mock.patch.object(worker.time, "monotonic", side_effect=[0, 120]):
+                with self.assertRaisesRegex(ValueError, "timed out"):
+                    worker.verify(receipt, self.cluster, rollback_digest=digest)
+            pending["spec"]["containers"][0]["image"] = OLD
+            pending["status"] = {"phase": "Running", "containerStatuses": [
+                {"name": "worker", "ready": False, "imageID": OLD}]}
+            worker.verify(receipt, self.cluster, rollback_digest=digest)
+            self.cluster.pods.pop()
+
+        for field in ("readyReplicas", "observedGeneration", "updatedReplicas"):
+            with mock.patch.dict(obj["status"], {field: 1}), mock.patch.object(worker.time, "monotonic", side_effect=[0, 120]):
+                with self.assertRaisesRegex(ValueError, "timed out"):
+                    worker.verify(receipt, self.cluster, rollback_digest=digest)
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            worker.verify(receipt, self.cluster, rollback_digest=NEW.split("@")[1])
+        for invalid in ([], [pod], [pod, pod, pod], [pod, {"metadata": {}}]):
+            self.cluster.pods = invalid
+            with mock.patch.object(worker.time, "monotonic", side_effect=[0, 120]):
+                with self.assertRaisesRegex(ValueError, "timed out"):
+                    worker.verify(receipt, self.cluster, rollback_digest=digest)
+
     def test_forward_and_rollback_track_digest_with_a_stale_prior_revision(self):
         labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
         labels[worker.REVISION_LABEL] = "stale"
@@ -972,7 +1026,7 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(self.cluster.writes, 0)
 
     # The helper's reviewed imports; anything else (an HTTP client, a Kubernetes SDK, importlib) fails closed.
-    REVIEWED_IMPORTS = {"__future__", "argparse", "copy", "hashlib", "json", "os", "pathlib", "re", "subprocess", "sys"}
+    REVIEWED_IMPORTS = {"__future__", "argparse", "copy", "hashlib", "json", "os", "pathlib", "re", "subprocess", "sys", "time"}
     # The only os attributes the helper may use (fail closed: any process-spawn variant is outside this set).
     REVIEWED_OS_ATTRS = {"environ", "fdopen", "open", "O_WRONLY", "O_CREAT", "O_TRUNC"}
 
@@ -1412,6 +1466,58 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
 
+    def test_rollback_checks_ancestry_without_checking_out_prior_files(self):
+        script = self.step("Select merged production source and image tag")["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = root / "git"
+            git.write_text(
+                '#!/bin/bash\n'
+                'echo "$@" >> calls\n'
+                'case "$1" in\n'
+                '  checkout) exit 1 ;;\n'
+                '  cat-file) echo commit ;;\n'
+                '  rev-parse) echo "${2%%^*}" ;;\n'
+                'esac\n'
+            )
+            git.chmod(0o755)
+            sha = "b" * 40
+            result = subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True,
+                                    env={"PATH": tmp + os.pathsep + os.defpath, "DEPLOY_ENVIRONMENT": "prod",
+                                         "DEPLOY_REF": sha, "PRESERVE_LIVE": "true", "MODE": "standard",
+                                         "ROLLBACK_DIGEST": OLD.split("@")[1], "GITHUB_OUTPUT": "output"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("source_sha=" + sha, (root / "output").read_text())
+            self.assertIn(f"merge-base --is-ancestor {sha} origin/main", (root / "calls").read_text())
+
+    def test_rollback_resolves_only_the_prior_digest_and_never_builds(self):
+        for step in (self.workflow["jobs"]["batch-worker-provenance"], self.step("Build and Push Docker image")):
+            self.assertIn("inputs.worker_rollback_receipt == ''", step["if"])
+        validate = self.step("Validate Environment Input")["run"].replace(
+            "bash .github/deploy-inputs/.github/scripts/validate_deploy_inputs.sh", self.validation_script())
+        digest = OLD.split("@")[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            env = dict(PATH=os.environ["PATH"], DEPLOY_ENVIRONMENT="prod", SERVICE="batch-pipeline-worker",
+                       PRESERVE_LIVE="true", LIVE_BASELINE="{}", SOURCE_REF="a" * 40, GITHUB_OUTPUT=str(output))
+            for image, supplied, ok in ((OLD, digest, True), (OLD, "", True), (NEW, digest, False),
+                                        (OLD.replace("based-hardware", "other"), "", False), ("latest", "", False)):
+                output.write_text("")
+                result = subprocess.run(["bash", "-ec", validate], cwd=tmp, capture_output=True,
+                                        env=dict(env, CANDIDATE_DIGEST=supplied,
+                                                 ROLLBACK_RECEIPT=json.dumps({"before": {"image": image}})))
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual(output.read_text().strip(), "rollback_digest=" + digest if ok else "")
+            # No Dockerfile or Helm overlay exists in this checkout.
+            for pin, ok in ((digest, True), ("", False)):
+                result = subprocess.run(["bash", "-ec", self.step("Resolve deployment target")["run"]],
+                                        cwd=tmp, capture_output=True, env=dict(env, ROLLBACK_DIGEST=pin,
+                                        DEPLOY_ENV="prod", GCP_PROJECT_ID="based-hardware"))
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+        verify = self.step("Verify preserved worker runtime and sibling bindings")
+        self.assertEqual(verify["env"]["ROLLBACK_DIGEST"], "${{ steps.validate.outputs.rollback_digest }}")
+        self.assertIn('--rollback-digest "$ROLLBACK_DIGEST"', verify["run"])
+
     def test_rollback_input_requires_same_preserve_path_and_explicit_source_digest(self):
         script = self.validation_script()
         for preserve, ref, image, break_glass, expected in (
@@ -1574,13 +1680,13 @@ class WorkflowTests(unittest.TestCase):
         ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
-        ('deploy', 1, 'Validate Environment Input'): "d078ea5304c68d86fc3ac86e3dda76e3585f650256aca34e41a6897b299c4670",
+        ('deploy', 1, 'Validate Environment Input'): "3b0271d1daa8fed0f05999b9560c20f54d2ab832ba4b542c20af44a6fa8126d8",
         ('deploy', 2, 'Delete huge unnecessary tools folder'): "496e7aba08a76c8e0b34f81ecc69e45598d04711050ebe106ba8402639048374",
         ('deploy', 4, "Fetch main's commit history"): "a54be3cdb8e99a486639a452ed3a535f807c2b0d24b18d711c791d621f01efed",
-        ('deploy', 5, 'Select merged production source and image tag'): "5bc4f31113604ec1aa942e952c15caec11e057d9e92e6d5f89322d2317b27aec",
-        ('deploy', 10, 'Resolve deployment target'): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
+        ('deploy', 5, 'Select merged production source and image tag'): "8b198e9602520496adc3871e8fbfa5a9b8ef90388e6a822c529b4c6a5c4c89f8",
+        ('deploy', 10, 'Resolve deployment target'): "5460bf242c4355f8202f1d417c30f06a2d4fbf9a4b87630d3a3845b5f541388c",
         ('deploy', 14, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
-        ('deploy', 16, 'Verify promoted worker digest'): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
+        ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
         ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
         ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
         ('deploy', 28, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
@@ -1595,7 +1701,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "faf3fd42de3c281b65f6a6f4379e66cb83e24071f04f64ddf81f0f383da37815"
+    DRY_RUN_CONTEXT_DIGEST = "58deb7a363c4c5eac5915acbf6ef48f21c16af7b4328cbb5cbfcfc2df946be3a"
 
     def context_digest(self):
         context = {
