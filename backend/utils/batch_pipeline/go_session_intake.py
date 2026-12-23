@@ -180,7 +180,7 @@ def _limited_owner_pin(uid, store):
     return owner_pin(uid, store)
 
 
-async def admission_pin(uid, store=None):
+async def admission_pin(uid, store=None, *, record_owner=None):
     """One non-retrying pin read for Step 0 owners and, while intake is open, for every external owner.
 
     The percent decides only a first move: an owner already ``to_go``/``go`` stays on Go whatever
@@ -206,14 +206,31 @@ async def admission_pin(uid, store=None):
         return pin
     if store is None:
         store = await run_blocking(db_executor, _default_pin_store)
-    return await resume_external_handback(uid, store, pin)
+    return await _finish_handback(uid, store, pin, record_owner)
+
+
+async def _finish_handback(uid, store, pin, record_owner):
+    """The Python pin, or for a ``batch_live_v1`` upload the parked pin when the handback cannot finish yet.
+
+    That recording settles in Python under its own per-recording Go fence, so it need not wait for the
+    rest of the owner's Go work. The caller must pass a parked pin on as ``replay_pin``. Any other
+    upload still waits.
+    """
+    try:
+        return await resume_external_handback(uid, store, pin)
+    except BatchPrivacyBlocked:
+        raise
+    except Exception:
+        if record_owner != 'batch_live_v1' or step0_session_cohort_contains(uid):
+            raise
+        return pin
 
 
 class GoIntakePaused(GoAdmissionUnavailable):
     """Go custody while intake is paused: a retryable 503, never a Python pin."""
 
 
-async def record_upload_pin(uid, store=None):
+async def record_upload_pin(uid, store=None, *, record_owner=None):
     """The routing pin for an upload that targets a Record conversation, whatever the intake state.
 
     Ordinary uploads while paused meet the Python owner fence, which reads the same pin inside its
@@ -235,7 +252,8 @@ async def record_upload_pin(uid, store=None):
     if decision is Decision.WAIT_AND_RETRY:
         raise GoIntakePaused('Go Batch intake is paused')
     if decision is Decision.FINISH_HANDBACK:
-        return await resume_external_handback(uid, store or await run_blocking(db_executor, _default_pin_store), pin)
+        store = store or await run_blocking(db_executor, _default_pin_store)
+        return await _finish_handback(uid, store, pin, record_owner)
     return pin if decision is Decision.CONTINUE_IN_GO else PYTHON_PIN
 
 

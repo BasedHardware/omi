@@ -1366,8 +1366,11 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
+        owner = record_snapshot.get('record_lane_owner')
+        # A repair replays its original Python job through ordinary intake, so it waits for the handback.
+        record_owner = owner if repair_identity is None else None
         try:
-            routing_pin = await go_session_intake.admission_pin(uid)
+            routing_pin = await go_session_intake.admission_pin(uid, record_owner=record_owner)
         except go_session_intake.GoAdmissionUnavailable as error:
             return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
@@ -1501,14 +1504,14 @@ async def sync_local_files_v2(
                 else None
             ),
         )
-        owner = record_snapshot.get('record_lane_owner')
-        if owner and session_pin is None:
+        if owner and routing_pin.engine == 'python':
             # A Record upload skips the Python owner fence: route a Go-custody owner by the same decision.
             try:
-                recorded = await go_session_intake.record_upload_pin(uid)
+                recorded = await go_session_intake.record_upload_pin(uid, record_owner=record_owner)
             except go_session_intake.GoAdmissionUnavailable as error:
                 return go_session_intake.pin_unavailable_response(error)
-            session_pin = recorded if recorded.admits_go else None
+            if recorded.engine != 'python':
+                routing_pin, session_pin = recorded, recorded if recorded.admits_go else None
         # Repair was bound to an original Python job before archive. Recheck it in intake.
         wal_route = bool(
             session_pin and owner and go_session_intake.record_wal_enabled(uid, batch_policy, established=True)
@@ -1587,7 +1590,7 @@ async def sync_local_files_v2(
                 rollover_s1=rollover_s1,
                 rollover_unsigned=unsigned if rollover_s1 else None,
                 evidence=intake_evidence,
-                **({'replay_pin': session_pin} if session_pin else {}),
+                **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
             )
             if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
                 upload_response_attribution.mark_capture_skip(
@@ -1597,7 +1600,7 @@ async def sync_local_files_v2(
                     bound=has_server_capture_proof,
                     parsed=bool(capture_claims),
                 )
-            if session_pin and not isinstance(record_response, JSONResponse):
+            if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
                 return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
