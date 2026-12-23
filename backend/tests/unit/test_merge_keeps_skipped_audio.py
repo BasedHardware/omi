@@ -4,7 +4,6 @@ Every case runs the whole merge over the real listing. Only the bucket, the data
 deletion itself are stand-ins.
 """
 
-import io
 import logging
 import struct
 from datetime import datetime, timezone
@@ -14,22 +13,12 @@ import pytest
 
 from models.audio_file import AudioFile
 from tests.unit.test_audio_custody_frames import frame
-from tests.unit.test_audio_durable_outbox import Blob, remote  # noqa: F401 (fixture)
+from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
 from utils.conversations import merge_conversations as merge
 from utils.other import audio_outbox, storage
 
 UID, RATE, START = 'owner', 16000, 1000.0
 PCM = struct.pack('<h', 7) * RATE  # one second
-
-
-def open_for_write(blob, mode, *, if_generation_match, **kwargs):
-    class Writer(io.BytesIO):
-        def close(self):
-            if not self.closed:
-                blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match)
-            super().close()
-
-    return Writer()
 
 
 @pytest.fixture
@@ -40,14 +29,6 @@ def world(remote, monkeypatch):  # noqa: F811
     monkeypatch.setattr(merge, 'private_cloud_sync_bucket', remote.name)
     monkeypatch.setattr(merge, 'owner_storage_write_gate', storage.owner_storage_write_gate)
 
-    def copy_blob(source, bucket, name, *, if_generation_match, retry):
-        copy = bucket.blob(name)
-        copy.metadata = dict(source.stored_metadata)
-        copy.upload_from_string(source.data, if_generation_match=0)
-
-    monkeypatch.setattr(remote, 'copy_blob', copy_blob, raising=False)
-    monkeypatch.setattr(Blob, 'exists', lambda blob: blob.data is not None, raising=False)
-    monkeypatch.setattr(Blob, 'open', open_for_write, raising=False)
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     source = {'created_at': now, 'started_at': now, 'finished_at': now, 'language': 'en', 'source': 'omi'}
     monkeypatch.setattr(

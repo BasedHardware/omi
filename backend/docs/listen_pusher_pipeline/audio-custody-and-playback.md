@@ -209,12 +209,6 @@ publish transitive source→survivor links for late retries. Manifest rewrites a
 durable and verified; later survivor deletion re-lists sources, indexes and packs
 before releasing the owner gate. Only the explicit privacy endpoint and account
 wipe erase canonical audio. Shared cache/merge cleanup never implies privacy erasure.
-
-A manual merge copies audio, then deletes its sources. If the listing skips a stored
-object for any reason, the merge goes on only when audio it can place covers that time;
-otherwise it stops before copying and keeps the sources. Each attempt that met a skip logs
-`event=conversation_merge_skipped_audio`; filter `attempt=1` to count merges.
-
 PCM ranges include sample counts, full tail duration and plaintext byte ranges;
 enhanced encryption envelopes use a **big-endian** uint32 length prefix.
 
