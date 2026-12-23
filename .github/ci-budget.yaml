@@ -115,7 +115,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day-plus-unfiltered-check-forecast",
       "expected_runs_per_day": 150,
-      "if": "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
+      "if": "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -123,7 +123,7 @@
         "emulator-proofs"
       ],
       "owner": "CI maintainers",
-      "rationale": "SCA-9202 (2026-12-18, David-approved merge-queue plan): the required \"Backend emulator proofs\" check (ruleset 28966904) moves to this ubuntu-slim gate, which reads the scope result and the three proof shards and fails closed. It reports wherever the scope job runs (150 PR runs/day including the nightly call, 60 merge groups/day) at a half-minute p50.",
+      "rationale": "SCA-9202 (2026-12-18, David-approved merge-queue plan): the required \"Backend emulator proofs\" check (ruleset 28966904) moves to this ubuntu-slim gate, which reads the scope result and the three proof shards and fails closed. It reports wherever the scope job runs (150 PR runs/day including the nightly call, 60 merge groups/day) at a half-minute p50. SCA-10515 (2026-12-22): the gate is skipped on a superseded pull-request run, matching the Backend Unit Tests, Backend Go and Backend Hermetic gates, so a concurrency-cancelled run (emulator proof scope job did not succeed: cancelled, run 51128496844 attempt 1) no longer leaves the required check red; merge-group cancellations still fail closed. No forecast or budget change.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2272,16 +2272,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/batch-worker-provenance": {
-      "budget_p50_minutes": 7,
+      "budget_p50_minutes": 8,
       "display_name": "batch-worker-provenance",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
-      "if": "inputs.mode != 'record-seal-image-only' && github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true",
+      "if": "inputs.mode != 'record-seal-image-only' && github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_rollback_receipt == '' && inputs.worker_dry_run != true",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-8610 (pushd custody C0, SCA-8598 rev 5): manual prod batch-pipeline-worker rebuilds move their image build and push here so only this job holds attestations: write for Sigstore build provenance; the deploy job keeps attestations: read. No new trigger: it runs only on a manual prod batch-worker dispatch that rebuilds (no image_digest, no dry-run, no depth or env mode), at most the existing ~1 dispatch/day. The 5-minute p50 is a planning placeholder; the build minutes were already in the deploy job's budget, which is unchanged. The T4 mode is explicitly excluded and its operation input is checked by the shared validator before registry writes; reserve one minute of admission headroom, with no additional provenance dispatches. SCA-9793 reserves one minute for the manual dispatch schema change. The record-seal-image-only job runs separately.",
+      "rationale": "SCA-8610 (pushd custody C0, SCA-8598 rev 5): manual prod batch-pipeline-worker rebuilds move their image build and push here so only this job holds attestations: write for Sigstore build provenance; the deploy job keeps attestations: read. No new trigger: it runs only on a manual prod batch-worker dispatch that rebuilds (no image_digest, no dry-run, no depth or env mode), at most the existing ~1 dispatch/day. The 5-minute p50 is a planning placeholder; the build minutes were already in the deploy job's budget, which is unchanged. The T4 mode is explicitly excluded and its operation input is checked by the shared validator before registry writes; reserve one minute of admission headroom, with no additional provenance dispatches. SCA-9793 reserves one minute for the manual dispatch schema change. The record-seal-image-only job runs separately. Receipt-bound rollbacks skip this job even without an explicit digest. Reserve one minute of planning headroom for the revised admission condition. Expected runs and daily PR minutes remain unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {

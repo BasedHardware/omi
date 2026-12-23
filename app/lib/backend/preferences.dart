@@ -126,8 +126,10 @@ class SharedPreferencesUtil {
 
   SharedPreferencesUtil._internal();
 
-  String get deviceIdHash => getString('deviceIdHash');
-  set deviceIdHash(String value) => _preferences?.setString('deviceIdHash', value);
+  /// Written only by `PlatformManager.loadDeviceIdHash`; the native uploaders read this key too.
+  static const String deviceIdHashKey = 'deviceIdHash';
+  static const String deviceIdHashPinnedKey = 'deviceIdHashPinned';
+  String get deviceIdHash => getString(deviceIdHashKey);
 
   static const String appearanceModeKey = 'appearanceMode';
   static const String appearanceDefaultMigrationKey = 'appearanceDefaultMigration';
@@ -225,7 +227,7 @@ class SharedPreferencesUtil {
     final expected = <String, bool Function(Object)>{
       'authToken': (value) => value is String,
       _authTokenMigratedPrefsKey: (value) => value is bool,
-      'deviceIdHash': (value) => value is String,
+      deviceIdHashKey: (value) => value is String,
       appearanceModeKey: (value) => value is String,
       'onboardingCompleted': (value) => value is bool,
       'uid': (value) => value is String,
@@ -2113,21 +2115,19 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    // "Use a Different Account" resets even device settings. The pending owner
-    // belongs to the recording index and must survive until its stamp commits.
-    final keys = prefs.getKeys();
-    if (keep.isEmpty) {
-      if (!keys.contains(_pendantReconnectNudgeLastShownKey) &&
-          !keys.any(isRecordingWaitsKey) &&
-          !prefs.containsKey(ownerStampPendingKey)) {
-        final cleared = prefs.clear();
-        _noteAccountBtDevice('uid');
-        return cleared;
-      }
-      keep = const {ownerStampPendingKey};
-    }
-    for (final key in keys.difference(keep)) {
-      if (isRecordingWaitsKey(key) || key == _pendantReconnectNudgeLastShownKey) continue;
+    // "Use a Different Account" resets even device settings. The pending owner belongs to the
+    // recording index and must survive until its stamp commits. The upload identity is the phone's,
+    // not the account's: recordings still waiting here are refused under any other.
+    // The reconnect display cap also belongs to this installation across accounts.
+    final kept = {
+      ...keep,
+      ownerStampPendingKey,
+      deviceIdHashKey,
+      deviceIdHashPinnedKey,
+      _pendantReconnectNudgeLastShownKey
+    };
+    for (final key in prefs.getKeys().difference(kept)) {
+      if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
