@@ -244,3 +244,24 @@ def test_only_an_unowned_row_is_an_orphan(owned):
             return await ProjectionDriver().run(case, environment)
 
     assert asyncio.run(run()).status == ('pass' if owned else 'stopped')
+
+
+def test_worker_passes_beside_rows_the_case_seeded():
+    if not os.getenv('FIRESTORE_EMULATOR_HOST'):
+        pytest.skip('loopback Firestore emulator required; no cloud fallback')
+    from dataclasses import replace
+    from testing.replay_harness.env import replay_environment
+    from testing.replay_harness.manifest import load_case
+    from testing.replay_harness.stages.worker import WorkerDriver
+
+    case = load_case(FIXTURES / 'worker-control')
+    seeded = {'earlier': {'state': 'committed'}}
+    case = replace(case, corpus={**case.corpus, 'jobs': seeded, 'results': seeded})
+
+    async def run():
+        with replay_environment() as environment:
+            return await WorkerDriver().run(case, environment)
+
+    result = asyncio.run(run())
+    assert result.status == 'pass', result
+    assert (result.details['units'], result.details['log_rows']) == (1, 1)

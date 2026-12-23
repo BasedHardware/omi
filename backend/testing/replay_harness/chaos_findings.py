@@ -126,7 +126,7 @@ FINDINGS = (
         (RETIRE, ('backend/routers/sync.py', "'code': 'backfill_lookback_exceeded',")),
     ),
     Finding(
-        'VP-06a',
+        'VP-06',
         'words lost in a short socket gap are never repaired once the transcript covers the file',
         Violation(STRANDED, 'transcript_gap'),
         (
@@ -141,28 +141,8 @@ FINDINGS = (
         (
             (APP + 'wals/wal_policy.dart', 'const walTranscriptPauseToleranceSeconds = 30;'),
             (APP + 'wals/capture_committed_custody.dart', 'wal.audioEvidence ??= WalAudioEvidence.transcriptOnly;'),
-        ),
-    ),
-    Finding(
-        'VP-06b',
-        'low disk then deletes the only copy of those words',
-        Violation(DELETED, 'transcript_gap'),
-        (
-            ('connect', 'ok', False),
-            ('speak', 4),
-            ('ring_sync', 'ok'),
-            ('socket_state', False),
-            ('speak', 1),
-            ('save_transcript',),
-            ('retain', True),
-        ),
-        'transcript_never_releases',
-        (
-            (
-                APP + 'wals/local_audio_retention.dart',
-                'static int _pressureRank(Wal wal) => wal.releasedByTranscriptOnly',
-            ),
-            (APP + 'wals/capture_committed_custody.dart', 'wal.audioEvidence ??= WalAudioEvidence.transcriptOnly;'),
+            # Retention keeps the file, so the words are stranded on the phone and not deleted.
+            (APP + 'wals/local_audio_retention.dart', 'return !wal.needsAudioProofForCleanup &&'),
         ),
     ),
     Finding(

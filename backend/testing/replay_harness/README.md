@@ -51,7 +51,7 @@ commits a unit by the default worker route.
 | Reason | Meaning |
 |---|---|
 | `worker:uncommitted:<state>` | The unit is not in the result log. `<state>` is its durable job state |
-| `worker:duplicate_unit` | One upload made more than one unit or log row |
+| `worker:duplicate_unit` | One upload did not make exactly one unit and one log row. Rows the case seeded do not count |
 | `worker:GoAdmissionRequired:…`, `worker:GoCustodyConflict:…` | Python refused work during a handback, or can never finish it |
 | `projection:assignment_held:<hold reason>` | The receipt is quarantined and only an operator can move it |
 | `projection:text_not_published` | The projector returned without publishing text |
@@ -76,8 +76,9 @@ modelled; confirm each one against the cited code before changing a product. Onl
 checked against the firmware, by compiling `custody.c`.
 
 The losses found so far are in `chaos_findings.py`, each with a shrunk run and citations that resolve to the current
-line. [CHAOS_FINDINGS_2026-12-22.md](CHAOS_FINDINGS_2026-12-22.md) explains them. When you fix one, flip its `Rules`
-default in the same PR. Its strict `xfail` then fails until you remove the marker.
+line. A citation whose code is gone fails the suite: recheck the model, then update or delete the finding.
+[CHAOS_FINDINGS_2026-12-22.md](CHAOS_FINDINGS_2026-12-22.md) explains them. When you fix one, flip its `Rules` default
+in the same PR. Its strict `xfail` then fails until you remove the marker.
 
 ## Replay a service's runtime config
 

@@ -59,6 +59,7 @@ class BatchUnit:
         self.case, self.environment = case, environment
         self.store = environment.store
         seed_case(case, environment)
+        self.seeded = {table: self.keys(table) for table in ('jobs', 'results')}
         self.uid, self.cid = environment.replay_uid, environment.replay_cid
         row = environment.conversation_ref.get().to_dict()
         # Follow the recorded capture: this unit is fresh whatever the harness epoch is.
@@ -116,8 +117,12 @@ class BatchUnit:
     def entry(self):
         return self.store.run(lambda tx: tx.get('results', SEGMENT))
 
+    def keys(self, table):
+        return {row.id for row in self.store.client.collection(f'{self.store.namespace}_{table}').stream()}
+
     def rows(self, table):
-        return sum(1 for _ in self.store.client.collection(f'{self.store.namespace}_{table}').stream())
+        """Rows this unit's events made. The case may have seeded others before them."""
+        return len(self.keys(table) - self.seeded[table])
 
     async def call(self, function, *args, **kwargs):
         from utils.executors import db_executor, run_blocking

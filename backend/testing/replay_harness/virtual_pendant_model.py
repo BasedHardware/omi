@@ -11,6 +11,7 @@ ring geometry is scaled down so that a wrap takes a few operations.
 """
 
 from dataclasses import dataclass, field
+import hashlib
 
 BATCH = 4  # RAW_PACKETS_PER_BATCH, 36 on hardware.
 CAPACITY = 24  # Records before overwrite-oldest.
@@ -244,6 +245,13 @@ class Wal:
     retries: int = 0
     synced_at: int = 0
     transcript_only: bool = False
+    server_audio: bool = False  # WalAudioEvidence.serverAudio
+    custody_digest: str | None = None  # SHA-256 of the bytes sent for the current job.
+
+    @property
+    def needs_audio_proof(self):
+        """``needsAudioProofForCleanup`` in wal.dart."""
+        return not self.server_audio or len(self.custody_digest or '') != 64
 
 
 @dataclass
@@ -558,6 +566,8 @@ class Phone:
                 elif isinstance(answer, int):
                     for wal in batch:
                         wal.status, wal.job = 'uploaded', answer
+                        wal.server_audio = False
+                        wal.custody_digest = hashlib.sha256(repr(wal.tokens).encode()).hexdigest()
                 else:
                     return  # 409, 503 or a lost response: every file stays ``miss``.
 
@@ -586,6 +596,7 @@ class Phone:
                     continue  # _stillUploadedUnder
                 if state == 'home':
                     wal.status, wal.job, wal.synced_at = 'synced', None, self.world.now
+                    wal.server_audio = True  # A ``home`` job stands for an ``original_stored`` receipt.
                 elif state in ('failed', 'unknown'):
                     wal.status, wal.job = 'miss', None
                     wal.retries += state == 'failed'
@@ -607,19 +618,18 @@ class Phone:
                 wal.status, wal.synced_at, wal.transcript_only = 'synced', self.world.now, True
 
     def retain(self, low_disk):
-        """``LocalAudioRetention.select`` over confirmed files only."""
+        """``LocalAudioRetention.select``: a file goes only once the server has proved it holds the audio."""
         if not self.alive:
             return
         for wal in list(self.wals.values()):
-            confirmed = wal.status == 'synced' and wal.synced_at > 0
+            deletable = wal.status == 'synced' and wal.synced_at > 0 and not wal.needs_audio_proof
             if self.world.rules.broken_delete_uploaded:
-                confirmed = confirmed or wal.status == 'uploaded'
-            limit = LOOKBACK if wal.transcript_only else RETENTION
-            expired = self.world.now - wal.start > limit and self.world.now - wal.synced_at > DAY
-            if confirmed and (low_disk or expired):
+                deletable = deletable or wal.status == 'uploaded'
+            expired = self.world.now - wal.start > RETENTION and self.world.now - wal.synced_at > DAY
+            if deletable and (low_disk or expired):
                 del self.wals[wal.key]
                 for token in wal.tokens:
-                    self.world.removed(token, 'transcript_gap' if wal.transcript_only else 'confirmed_copy')
+                    self.world.removed(token, 'confirmed_copy')
 
     def tokens(self):
         for token, _, _ in self.ram:

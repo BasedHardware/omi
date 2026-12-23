@@ -20,7 +20,7 @@ from testing.replay_harness.virtual_pendant_chaos import (
     shrink,
     sweep,
 )
-from testing.replay_harness.virtual_pendant_model import LiveMark, Rules, advance_status
+from testing.replay_harness.virtual_pendant_model import DAY, RETENTION, LiveMark, Rules, advance_status
 
 BROKEN = [field.name for field in fields(Rules) if field.name.startswith('broken')]
 CORRECTED = Rules(**{field.name: True for field in fields(Rules) if field.name not in BROKEN})
@@ -59,9 +59,7 @@ def test_corrected_rule_saves_the_audio(finding):
 @pytest.mark.parametrize('finding', BY_ID)
 def test_cited_code_still_exists(finding):
     missing = [citation for citation in finding.citations if locate(*citation) is None]
-    if missing:
-        # Another lane changed the code, perhaps to fix this. That must not fail their build.
-        pytest.skip(f'{finding.id} describes code that changed; recheck the model: {missing}')
+    assert not missing, f'{finding.id} describes code that changed; recheck the model and the finding: {missing}'
 
 
 def assert_only_named_losses(result):
@@ -118,6 +116,37 @@ def test_healthy_run_reaches_home():
     for operation in [('connect',), ('speak', 9), ('flush',), ('ring_sync',), ('upload',), ('work',), ('reconcile',)]:
         getattr(world, operation[0])(*operation[1:])
     assert world.server.home >= set(range(9)) and not world.found
+
+
+@pytest.mark.parametrize('low_disk,days', [(True, 0), (False, RETENTION // DAY + 1)])
+@pytest.mark.parametrize(
+    'status,server_audio,digest,deleted',
+    [
+        ('synced', True, 'a' * 64, True),
+        ('synced', False, None, False),  # Released by a transcript alone.
+        ('synced', False, 'a' * 64, False),
+        ('synced', True, None, False),
+        ('uploaded', True, 'a' * 64, False),
+    ],
+)
+def test_retention_needs_audio_proof(low_disk, days, status, server_audio, digest, deleted):
+    world = World()
+    world.phone.store(
+        [0], world.now, status=status, synced_at=world.now, server_audio=server_audio, custody_digest=digest
+    )
+    world.wait(days)
+    world.retain(low_disk)
+    assert (not world.phone.wals) == deleted
+
+
+def test_a_committed_upload_is_the_proof_that_frees_the_file():
+    world = World()
+    for operation in [('connect',), ('speak', 4), ('flush',), ('upload',), ('retain', True)]:
+        getattr(world, operation[0])(*operation[1:])
+    assert world.phone.wals
+    for operation in [('work',), ('reconcile',), ('retain', True)]:
+        getattr(world, operation[0])(*operation[1:])
+    assert not world.phone.wals
 
 
 @pytest.fixture(scope='module')
