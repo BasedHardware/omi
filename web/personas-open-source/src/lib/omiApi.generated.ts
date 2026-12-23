@@ -749,6 +749,7 @@ export interface AudioTimelineProvenance {
 export interface AudioUrlsResponse {
   audio_files: Array<AudioFileUrlInfo>;
   conversation_audio?: ConversationAudioUrlInfo | null;
+  original_file_ids?: Array<string>;
   poll_after_ms?: number | null;
 }
 
