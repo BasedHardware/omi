@@ -602,14 +602,16 @@ original writer can finish it. Counts are attempts, so one pack can count more t
 reservation with no media holds no audio and is not counted.
 
 A conversation merge publishes pending packs before it copies a source, and stops before deleting
-anything if stored audio stays unpublished, including media without a manifest. The quiet
+anything if stored audio stays unpublished, including media without a manifest. It also stops while
+a reservation under one hour old has no media, because its writer may still be retrying; an older
+one has no writer left and does not block the merge. The quiet
 empty-recording proof never calls a recording empty while a pending reservation exists.
 
     sum(increase(omi_audio_custody_recovered_packs_total[1h]))
     sum by (reason) (increase(omi_audio_custody_unrecovered_packs_total[1h]))
     sum by (reason) (increase(omi_fallback_total{component="audio_custody",from_mode="regional_receipt_recovery"}[1h]))
 
-`RAW_LIVE_RECEIPT_RECOVERY_ENABLED=false` on the backend and pusher services stops the marker and
-the recovery. Reservations made before this change, or while the switch is off, have no marker and
+`RAW_LIVE_RECEIPT_RECOVERY_ENABLED=false` on the backend and pusher services stops the
+recovery and the marker from Python writers. Go writers still set the marker, and nothing reads it. Reservations made before this change, or while the switch is off, have no marker and
 are not recovered. See the
 [change note](../listen_pusher_pipeline/changes/2026-12-23-regional-receipt-recovery.md).
