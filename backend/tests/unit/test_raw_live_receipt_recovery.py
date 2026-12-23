@@ -216,16 +216,25 @@ def test_merge_publishes_a_stopped_writers_pack_or_stops_before_the_sources_are_
             raise ServiceUnavailable('down')
 
         patch.setattr(raw_live_route_writes, 'publish', refuse)
-        with pytest.raises(RuntimeError, match='could not be published yet'):
+        with pytest.raises(RuntimeError, match='could not be published'):
             publish_pending_packs(world.private, UID, CID)
     publish_pending_packs(world.private, UID, CID)
     assert _route(world)['published_for'] == CID
 
 
-def test_merge_is_not_blocked_for_good_by_media_without_a_manifest(world):
+def test_merge_stops_before_deleting_media_that_has_no_manifest(world):
     from utils.other.raw_live_source import publish_pending_packs
 
     _die(world, 'after_media')
+    with pytest.raises(RuntimeError, match='could not be published'):
+        publish_pending_packs(world.private, UID, CID)
+    assert any(blob.data for blob in world.regional.blobs.values())
+
+
+def test_merge_ignores_a_reservation_that_holds_no_audio(world):
+    from utils.other.raw_live_source import publish_pending_packs
+
+    _die(world, 'before_media')
     publish_pending_packs(world.private, UID, CID)
 
 

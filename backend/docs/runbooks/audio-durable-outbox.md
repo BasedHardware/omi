@@ -537,7 +537,7 @@ original writer can finish it. Counts are attempts, so one pack can count more t
 reservation with no media holds no audio and is not counted.
 
 A conversation merge publishes pending packs before it copies a source, and stops before deleting
-anything if one could still be recovered. The quiet empty-recording proof never calls a recording
+anything if stored audio stays unpublished, including media without a manifest. The quiet empty-recording proof never calls a recording
 empty while a pending reservation exists.
 
     sum(increase(omi_audio_custody_recovered_packs_total[1h]))
