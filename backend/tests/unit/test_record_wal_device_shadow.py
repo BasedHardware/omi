@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 import socket
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -186,6 +188,51 @@ def test_a_broken_or_busy_comparison_never_changes_the_answer(phone, monkeypatch
     # The slot is free again, and the file is still counted once it can be compared.
     _, results, _ = counted(lambda: phone.post(headers=NEW_ID))
     assert results == {('full', 'rollover'): 1}
+
+
+def test_a_stuck_comparison_cannot_hold_the_refusal_or_free_its_slot(phone, monkeypatch):
+    before = deepcopy(phone.rows)
+    release, deadlines = threading.Event(), []
+
+    def stuck(*args, **_):
+        deadlines.append(args[6].deadline)
+        release.wait(10)
+        return record_wal_packet_diff.PacketDiff('matched', 0.2)
+
+    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.5)
+    monkeypatch.setattr(record_wal_packet_diff, 'verdict', stuck)
+    started = time.monotonic()
+    try:
+        response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
+        assert time.monotonic() - started < 5
+        refused_unchanged(phone, response, before)
+        assert results == {('timed_out', '-'): 1} and not seconds and not phone.memo
+        # Its thread still reads, under the deadline set before it was queued.
+        assert deadlines and deadlines[0] < time.monotonic()
+        assert not shadow._slot.acquire(blocking=False)
+    finally:
+        release.set()
+
+
+def test_time_queued_for_a_worker_counts_against_the_limit(phone, monkeypatch):
+    before = deepcopy(phone.rows)
+    run = shadow.run_blocking
+
+    async def queued(executor, *args, **kwargs):
+        if executor is shadow.sync_executor:
+            await shadow.asyncio.sleep(3)
+        return await run(executor, *args, **kwargs)
+
+    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.2)
+    monkeypatch.setattr(record_wal_packet_diff, 'verdict', lambda *a, **kw: pytest.fail('compared after the limit'))
+    monkeypatch.setattr(shadow, 'run_blocking', queued)
+    # Its own slot: the abandoned task may outlive this test's event loop.
+    monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
+    started = time.monotonic()
+    response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
+    assert time.monotonic() - started < 2.5
+    refused_unchanged(phone, response, before)
+    assert results == {('timed_out', '-'): 1} and not seconds
 
 
 def test_only_an_expired_upload_whose_device_alone_differs_is_compared(phone, monkeypatch):

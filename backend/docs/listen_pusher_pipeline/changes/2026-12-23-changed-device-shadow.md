@@ -32,6 +32,7 @@ Recordings held by Go never reach this path. `omi_record_wal_handoff_go_mismatch
 ## Bounds
 
 One comparison per process with its own slot, so it cannot make a real upload's packet proof busy. At most
-5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. The refusal waits for it.
+5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. The refusal waits for it, and
+the 5 seconds include time queued for a worker or on Redis.
 
 Set the switch to `false` to stop it. Tests: `tests/unit/test_record_wal_device_shadow.py`.

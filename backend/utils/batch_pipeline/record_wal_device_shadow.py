@@ -97,12 +97,10 @@ def _authorize(view, uid, cid, source, device, session_id):
     return None, session, (stored, jobs, packets.current_attestation(intake, row), bool(intake.get('coalesce_group')))
 
 
-def _compare(store, uid, cid, paths, source, device, session_id, artifacts):
+def _compare(store, uid, cid, paths, source, device, session_id, artifacts, deadline):
     """``(result, session kind, packet verdict)``. Never raises."""
     session = '-'
-    budget = ArtifactReadBudget(
-        time.monotonic() + packets.DEADLINE_SECONDS, packets.MAX_MANIFEST_TOTAL, packets.MAX_OBJECTS
-    )
+    budget = ArtifactReadBudget(deadline, packets.MAX_MANIFEST_TOTAL, packets.MAX_OBJECTS)
     try:
         skipped, session, inputs = store.run_read_only(
             lambda view: _authorize(view, uid, cid, source, device, session_id), deadline=budget.deadline
@@ -135,18 +133,26 @@ def _compare(store, uid, cid, paths, source, device, session_id, artifacts):
 
 
 async def observe(**upload) -> str | None:
-    """Count one refused upload. Never raises, and the caller's answer never depends on the result."""
+    """Count one refused upload. Never raises, and the caller's answer never depends on the result.
+
+    The refusal waits at most ``DEADLINE_SECONDS`` in all, including time spent queued for a worker or on Redis.
+    """
     if not device_shadow_enabled():
         return None
+    seconds = packets.DEADLINE_SECONDS
     try:
-        return await _observe(**upload)
+        async with asyncio.timeout(seconds):
+            return await _observe(deadline=time.monotonic() + seconds, **upload)
+    except TimeoutError:
+        results.labels('timed_out', '-').inc()
+        return 'timed_out'
     except Exception as error:
         logger.info('event=record_wal_device_shadow outcome=not_run exception_type=%s', type(error).__name__)
         results.labels('check_failed', '-').inc()
         return 'check_failed'
 
 
-async def _observe(*, store, uid, cid, content_id, paths, source, device, session_id, artifacts):
+async def _observe(*, store, uid, cid, content_id, paths, source, device, session_id, artifacts, deadline):
     scope = json.dumps([uid, cid, content_id, device, session_id])
     key = 'device_shadow_v1:' + hashlib.sha256(scope.encode()).hexdigest()
     if await run_blocking(db_executor, cached_coverage_wait, key):
@@ -155,11 +161,14 @@ async def _observe(*, store, uid, cid, content_id, paths, source, device, sessio
         results.labels('skipped_busy', '-').inc()
         return 'skipped_busy'
     task = asyncio.ensure_future(
-        run_blocking(sync_executor, _compare, store, uid, cid, paths, source, device, session_id, artifacts)
+        run_blocking(sync_executor, _compare, store, uid, cid, paths, source, device, session_id, artifacts, deadline)
     )
-    # A cancelled request must not free the slot while its thread still reads.
+    # A cancelled or timed-out request must not free the slot while its thread still reads.
     task.add_done_callback(lambda _: _slot.release())
     result, session, verdict = await asyncio.shield(task)
+    if result not in _RETRY:
+        # Before the count: a timeout here must not count one upload twice.
+        await run_blocking(db_executor, remember_coverage_wait, key)
     results.labels(result, session).inc()
     matched = unmatched = 0.0
     if verdict is not None and result in _ANSWERS.values():
@@ -174,6 +183,4 @@ async def _observe(*, store, uid, cid, content_id, paths, source, device, sessio
         matched,
         unmatched,
     )
-    if result not in _RETRY:
-        await run_blocking(db_executor, remember_coverage_wait, key)
     return result
