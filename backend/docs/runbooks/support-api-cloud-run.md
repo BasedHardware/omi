@@ -84,6 +84,9 @@ an operational temporary hold that was there before.
 
 ## Daily session staging sweep
 
+The [session staging change note](../listen_pusher_pipeline/changes/2026-12-22-session-staging-holds.md)
+describes the gap after placement and links the coverage and recovery tests.
+
 The private support API pages through all hold documents and both live
 session-staging namespaces. It skips existing temporary holds and reports
 conflicting ownership on an unprotected object as a failure. It never calls
