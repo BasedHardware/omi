@@ -12,7 +12,9 @@ privacy fences. Only an ordinary upload with ready storage, dark legacy
 policy and all three cohort checks can claim a Python owner. The new
 `to_go` epoch admits Go while preserving Python drain rights. Intake never
 declares the legacy drain complete. It rechecks the pin before staging and
-after admission. A parked `to_python` owner resumes even after the ramp
+after admission. The percentage applies only to the first move to Go. The pause document
+`rollout_cohorts/go-batch-intake` is read in the same fenced transaction, so absent or
+malformed refuses before staging and again at the recheck. A parked `to_python` owner resumes even after the ramp
 increases. The final empty page alone reopens Python.
 
 The queue's tenant barrier, per-content subject lock and session privacy lock
@@ -31,7 +33,7 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
   decoder failure, clock overlap, padding and silence.
 * sessionstore TestPinCohort and TestOriginalOrder pin the ramp and deterministic packing.
 * cmd/apid TestSyncUploadEnrollConcurrent, TestSyncUploadEnrollFences and
-  TestSyncUploadResumeSealedHandback exercise ownership through HTTP.
+  TestSyncUploadEnrolledOwnerIgnoresPercentButHonorsPause exercise ownership through HTTP.
 * cmd/apid TestSyncUploadRecorded, TestSyncUploadRefusals and
   TestSyncUploadConcurrentAndPartial run multipart requests through Firestore
   and Postgres. Regenerate the synthetic recording from backend with the
