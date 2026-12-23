@@ -204,7 +204,7 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	if err == nil {
 		offered := chunk.State
 		*chunk = prior
-		if offered == Pending && prior.State == Failed && prior.Route == GPU {
+		if offered == Pending && prior.State == Failed {
 			return s.restage(ctx, a, chunk, audio)
 		}
 		return nil
@@ -224,7 +224,7 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	return err
 }
 
-// restage gives a chunk the GPU failed its audio again, when the store will
+// restage gives a failed chunk its audio again, when the store will
 // reopen it. Arriving pending at admission is what asks for that.
 func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {
 	store, ok := s.Store.(interface {

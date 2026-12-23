@@ -43,8 +43,24 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 			}
 		}
 	}
+	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
+		interrupted.WithLabelValues(string(route), string(chunkRecovered), "retried")
+	}
 	interrupted.WithLabelValues(string(session.Soniox), string(VendorJobPending), "retried")
-	reg.MustRegister(events, handovers, interrupted)
+	held := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_failover_held_total",
+		Help: "Second vendor sends put back to wait because the day's failover spend cap was reached. A chunk counts again each hour it waits.",
+	})
+	s.observeFailoverHeld = held.Inc
+	second := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_second_transcriber_usd_total",
+		Help: "Dollars for the normal vendor sends of audio the GPU could not transcribe: Modulate, then Soniox if Modulate found no words. Sends after a failure are in omi_go_batch_failover_spend_usd.",
+	}, []string{"route"})
+	for _, route := range []session.Route{session.Modulate, session.Soniox} {
+		second.WithLabelValues(string(route))
+	}
+	s.observeSecondTranscriber = func(route session.Route, usd float64) { second.WithLabelValues(string(route)).Add(usd) }
+	reg.MustRegister(events, handovers, interrupted, held, second)
 	s.observeInterrupted = func(route session.Route, cause VendorFailure, outcome string, count int) {
 		interrupted.WithLabelValues(string(route), string(cause), outcome).Add(float64(count))
 	}

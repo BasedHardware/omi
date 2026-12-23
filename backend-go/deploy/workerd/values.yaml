@@ -43,6 +43,11 @@ intake:
   routeMetrics: ""
   # GO_BATCH_GPU_SECOND_TRANSCRIBER: audio the GPU cannot transcribe goes to Modulate (then Soniox). "" or "on" is on; "off" fails it as before.
   gpuSecondTranscriber: ""
+  # GO_BATCH_FAILOVER_DAILY_USD: dollars a UTC day for vendor sends after a failed one, all pods together ("0" stops them; the binary defaults to 20). Chunks wait at the cap.
+  failoverDailyUsd: ""
+  # GO_BATCH_CHUNK_RECOVERY: "on" reopens chunks older workers failed for good. Keep "off" until workerd keeps the audio of
+  # chunks it completes: a recovered chunk would get its words and lose its audio.
+  chunkRecovery: "off"
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true

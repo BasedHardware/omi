@@ -23,6 +23,8 @@ const (
 	VendorJobPending VendorFailure = "job_pending"
 	// VendorNoWords is a billed reply without usable words.
 	VendorNoWords VendorFailure = "no_words"
+	// chunkRecovered is a chunk an older worker failed for good after a lost or failed send.
+	chunkRecovered VendorFailure = "recovered"
 	// leaseExpired is a granted reservation whose worker never reported.
 	leaseExpired VendorFailure = "lease_expired"
 )
@@ -119,13 +121,27 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 	return false, err
 }
 
-// A GPU chunk out of attempts goes to the vendors, as a reported failure does.
-const expireAuthorizedSQL = `WITH due AS (
-		SELECT c.uid,c.chunk_key,c.route,CASE WHEN ` + visibleSession + ` AND ` + recordEligible + ` THEN
-			CASE WHEN c.route='gpu' AND c.attempts < $1 THEN 'gpu'
+// nextRoute is where a chunk whose compute was lost goes next, or NULL when it has
+// no try left. A GPU chunk out of attempts goes to the vendors, as a reported failure
+// does. $1 is the GPU attempt cap and $2 whether vendors take such a chunk.
+const nextRoute = `CASE WHEN c.route='gpu' AND c.attempts < $1 THEN 'gpu'
 				WHEN c.route='gpu' AND $2 THEN 'modulate'
 				WHEN ` + resumable + ` THEN 'soniox'
-				WHEN ` + mayResend + ` THEN ` + otherVendor + ` END END AS next
+				WHEN ` + mayResend + ` THEN ` + otherVendor + ` END`
+
+// retryMetadata is a chunk's metadata on its next route, d.next. Moving to the other
+// vendor counts the send, with its cause.
+func retryMetadata(cause VendorFailure) string {
+	return `CASE WHEN d.next=d.route THEN COALESCE(c.metadata,'{}'::jsonb)
+				WHEN d.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
+					jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
+				ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_job')||jsonb_build_object('vendor_resend','` + string(cause) + `'::text) END`
+}
+
+func expireAuthorizedSQL() string {
+	return `WITH due AS (
+		SELECT c.uid,c.chunk_key,c.route,CASE WHEN ` + visibleSession + ` AND ` + recordEligible + ` THEN
+			` + nextRoute + ` END AS next
 		FROM session_chunks c JOIN sessions s USING(uid,session_id)
 		WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.lease_until<=statement_timestamp() AND c.result IS NULL
 		ORDER BY c.uid,c.chunk_key FOR UPDATE OF c SKIP LOCKED
@@ -139,21 +155,19 @@ const expireAuthorizedSQL = `WITH due AS (
 		UPDATE session_chunks c SET state='pending',route=d.next,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
 			attempts=CASE WHEN d.next=d.route THEN c.attempts ELSE 0 END,
 			ready_at=statement_timestamp()+CASE WHEN d.next=d.route THEN ` + gpuBackoff + ` ELSE interval '0' END,
-			metadata=CASE WHEN d.next=d.route THEN c.metadata
-				WHEN d.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
-					jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
-				ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_job')||'{"vendor_resend":"lease_expired"}'::jsonb END,
+			metadata=` + retryMetadata(leaseExpired) + `,
 			retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
 		FROM due d WHERE d.next IS NOT NULL AND c.uid=d.uid AND c.chunk_key=d.chunk_key
 		RETURNING d.route,d.next
 	) SELECT route,COALESCE(next,''),count(*) FROM (SELECT * FROM failed UNION ALL SELECT * FROM retried) e GROUP BY 1,2`
+}
 
 // ExpireAuthorized recovers reservations whose worker was lost after its grant,
 // even if no compute workers are polling for their route. A GPU chunk retries
 // while it has attempts left, then goes to the vendors. A vendor chunk resumes its
 // saved Soniox job, or else gets its one resend. The rest settle as failed, once. None of this is metered.
 func (s *Store) ExpireAuthorized(ctx context.Context, gpuAttempts int) error {
-	rows, err := s.pool.Query(ctx, expireAuthorizedSQL, gpuAttempts, s.SecondTranscriber)
+	rows, err := s.pool.Query(ctx, expireAuthorizedSQL(), gpuAttempts, s.SecondTranscriber)
 	if err != nil {
 		return err
 	}
