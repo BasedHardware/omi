@@ -920,6 +920,7 @@ and an explicit empty literal renders as `''`.
 | `WAKE_WORD_ADJUDICATION_ENABLED` | Incident stop for wake-word adjudication | backend | env | open | true | true (backend-listen (chart), cloud_run/backend, gke/backend-listen) | true (backend-listen (chart), cloud_run/backend, gke/backend-listen) | — | keep | keep | — | unowned |
 | `client_telemetry_posthog_retirement` | Kill switch that stops moved infrastructure telemetry on PostHog after parity; desktop_health_event and connection-balance events are structurally exempt | macos | posthog | inverted | — | — | — | absent (enable) | keep | keep | — | auditfix |
 | `desktop-rating-prompt-disabled` | Stop the rating prompt | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
+| `desktop_long_reconnect_buffer_kill` | Omi flag store (/v1/flags, omi_flags.py): restore the short (5 s) live-audio reconnect buffer and unpaced replay on Windows | windows | posthog | inverted | — | — | — | absent (kill) | keep | keep | — | Desktop |
 | `free-tier-kill-switch-v1` | Remote free-tier stop | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
 | `listen_foreground_legacy` | Default off; true restores the old listen client_state rule where inactive and an unreported lifecycle (an iOS background launch) count as foreground | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Margin |
 | `meeting_calendar_screen_confirmation_kill` | Omi flag store (/v1/flags, omi_flags.py): stop Only Meetings confirmation from an in-progress Google Meet calendar event with its audible call on screen | macos | posthog | inverted | — | — | — | absent (kill) | keep | keep | — | desktop |
@@ -950,6 +951,7 @@ and an explicit empty literal renders as `''`.
 | `task_presence_identity_key` | Default off; true restores Home's task-badge re-read on every list read (object identities and loading flags as the invalidation key) instead of only when a row's badge inputs change or the 5-minute revalidation is due | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Margin |
 | `wal_sqlite_store_off` | True keeps the iOS and Android recording index in wals.json and the pendant custody checkpoints in their JSON files; false or absent keeps them in wal_index.sqlite; unreadable uses the last resolved value | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
 | `wal_worker_mutations_off` | True restores legacy recording retention and account purge. False or absent runs file reference counts and bounded unlinks on the SQLite worker. | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Mobile |
+| `web-recorder-reconnect-disabled` | True restores the web recorder's three quick retries then stop. False, absent or unreadable holds up to 120 seconds of audio and retries a dropped connection for five minutes. | web-app | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Churn |
 
 ### config_switch
 
