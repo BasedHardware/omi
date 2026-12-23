@@ -100,6 +100,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
     ),
+    'backend/database/batch_engine_pin.py::_project_external_receipts': _writer(
+        NOT_LIVE,
+        'Writes status only to sync_content_ledger receipt documents. The owner update advances the handback cursor and lease. Neither write touches a conversation.',
+    ),
     'backend/database/batch_pipeline_intake.py::admit': _writer(
         NOT_LIVE,
         "Admission patches conversations.record_lane_owner for record-origin uploads (batch_pipeline_intake.py:222-236), but that field is outside the socket's watched epoch fields; intake silence otherwise settles a staged result through batch-pipeline collections into ordered merge",

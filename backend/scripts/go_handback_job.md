@@ -1,6 +1,7 @@
 # Private receipt handback for #29267
 
-This code has no dispatcher, HTTP route or standing permission. It cannot run
+This [seal-only transfer](../docs/listen_pusher_pipeline/changes/2026-12-23-private-seal-handback.md)
+has no dispatcher, HTTP route or standing permission. It cannot run
 until Release supplies the authenticated controller described below. The
 [ordinary operator](go_handback_pages.md) and the protected Step 0 task must
 never be used for this set. The ordinary workerd seal may create a tenant or
