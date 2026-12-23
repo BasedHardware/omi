@@ -191,6 +191,153 @@ async def test_python_owner_still_reaches_the_selected_partial_writer(stalled, p
     pinned.partial.assert_awaited_once()
 
 
+CONTENT, SEGMENT = live.record_identity(UID, CID)
+
+
+@pytest.fixture
+def finished(stalled, monkeypatch):
+    """Production's refused shape: the recording completed, its job waits, and no intake names the job yet."""
+    monkeypatch.setattr(stalled.store, 'run_read_only', stalled.store.run)
+    rows = stalled.client.rows
+    rows[ROW_PATH].update(status='completed', finalization_job_id='job', finished_at=NOW - timedelta(hours=3))
+    job_key = next((key for key in rows if key[-1] == SEGMENT), (f'{stalled.store.namespace}_jobs', SEGMENT))
+    rows[job_key] = {
+        'state': 'record_pending',
+        'segment_id': SEGMENT,
+        'owner_id': UID,
+        'conversation_id': CID,
+        'record_content_id': CONTENT,
+    }
+
+    async def upload(session=SESSION, **kwargs):
+        before = deepcopy(rows)
+        result = await stalled.upload(audio_end_seconds=NOW.timestamp() - 7200, recording_session_id=session, **kwargs)
+        assert rows == before and not stalled.bucket.rows
+        assert not any(tx.sets for tx in stalled.client.transactions)
+        return result
+
+    return SimpleNamespace(upload=upload, rows=rows, job=rows[job_key], job_key=job_key, store=stalled.store)
+
+
+def waits(result, branch=None):
+    body = json.loads(result.body)
+    assert (result.status_code, body['code']) == (503, 'record_capture_pending')
+    assert result.headers[HEADER] == 'missing-jobs-v1' and body['retry_after_seconds'] >= 3600
+    if branch:
+        assert getattr(result, live.capture_receipt_telemetry.MARKER_ATTR)[:2] == ('record_jobs_missing', branch)
+
+
+def refuses(result):
+    assert result.status_code == 409 and HEADER not in result.headers
+
+
+@pytest.mark.parametrize('pin', [None, EnginePin('go', 1), EnginePin('to_python', 1)])
+@pytest.mark.parametrize('session', [SESSION, None])
+@pytest.mark.parametrize('closed', [False, True])
+async def test_a_finished_recording_waits_while_its_job_is_pending(finished, pin, session, closed):
+    finished.rows[ROW_PATH]['record_audio_closed'] = closed
+    for _ in range(2):
+        waits(await finished.upload(session, replay_pin=pin), 'pending_closed' if closed else 'pending_open')
+
+
+@pytest.mark.parametrize(
+    'patch', [{'finalization_job_id': None}, {'server_batch_audio_closed': True}, {'server_batch_only': None}]
+)
+async def test_the_wait_needs_only_the_pending_job(finished, patch):
+    finished.rows[ROW_PATH].update(patch)
+    waits(await finished.upload())
+
+
+async def test_the_wait_starts_no_partial_retry(finished, monkeypatch):
+    attempt = AsyncMock()
+    monkeypatch.setattr(retry_partial_upload, 'attempt', attempt)
+    monkeypatch.setattr(live, 'retry_partial_selected', lambda _: True)
+    waits(await finished.upload(before_coverage=AsyncMock()))
+    attempt.assert_not_awaited()
+
+
+@pytest.mark.parametrize('session', [SESSION, None])
+@pytest.mark.parametrize(
+    'patch',
+    [
+        {'state': 'dead'},
+        {'state': 'partial_retired'},
+        {'state': 'cancelled'},
+        {'owner_id': 'another-owner'},
+        {'conversation_id': 'another-recording'},
+        {'record_content_id': 'another-content'},
+    ],
+)
+async def test_a_job_that_is_not_this_recordings_pending_one_refuses(finished, session, patch):
+    finished.job.update(patch)
+    refuses(await finished.upload(session))
+
+
+@pytest.mark.parametrize('session', [SESSION, None])
+async def test_no_pending_job_refuses_even_beside_another_owners_job(finished, session):
+    job = finished.rows.pop(finished.job_key)
+    refuses(await finished.upload(session))
+    # Another account's job for the same conversation id has another key.
+    other = live.record_identity('another-owner', CID)
+    finished.rows[(finished.job_key[0], other[1])] = {**job, 'owner_id': 'another-owner', 'record_content_id': other[0]}
+    refuses(await finished.upload(session))
+
+
+@pytest.mark.parametrize('session', [SESSION, None])
+@pytest.mark.parametrize(
+    'patch',
+    [
+        {'deleted': True},
+        {'discarded': True},
+        {'is_locked': True},
+        {'deferred': True},
+        {'uses_custom_stt': True},
+        {'private_cloud_sync_enabled': False},
+        {'private_cloud_sync_enabled': None},
+        {'sync_merged_into': 'target'},
+        {'sync_merged_from': ['donor']},
+        {'smart_merge': {'id': 'x'}},
+        {'merge_job_id': 'merge'},
+        {'v3_claims_transferred_to': 'target'},
+        {'status': 'merging'},
+        {'v3_audio_purge_pending': True},
+        {'record_audio_removal_pending': True},
+        {'retained_without_transcription_at': NOW},
+        {'record_wal_handoff_present': True},
+        {'source': 'phone'},
+        {'client_device_id': 'other'},
+        {'created_at': NOW - timedelta(days=29)},
+        {'created_at': None},
+    ],
+)
+async def test_a_pending_job_lifts_no_other_refusal(finished, session, patch):
+    waits(await finished.upload(session))
+    finished.rows[ROW_PATH].update(patch)
+    refuses(await finished.upload(session))
+
+
+@pytest.mark.parametrize('session', [SESSION, None])
+async def test_account_sync_off_and_own_key_still_refuse(finished, session):
+    refuses(await finished.upload(session, byok_enabled=True))
+    finished.rows[('users', UID)] = {**finished.rows.get(('users', UID), {}), 'private_cloud_sync_enabled': False}
+    refuses(await finished.upload(session))
+
+
+async def test_a_session_bound_to_another_recording_still_refuses(finished):
+    finished.rows[('users', UID, 'recording_sessions', SESSION)]['conversation_id'] = 'another-recording'
+    refuses(await finished.upload())
+
+
+@pytest.mark.parametrize('session', [SESSION, None])
+@pytest.mark.parametrize('error', [RuntimeError('read failed'), TimeoutError()])
+async def test_a_failed_job_read_keeps_the_refusal(finished, monkeypatch, session, error):
+    def failed(*_, **__):
+        raise error
+
+    monkeypatch.setattr(finished.store, 'run_read_only', failed)
+    refuses(await finished.upload(session))
+
+
 @pytest.mark.parametrize('platform', ['ios', 'android'])
 @pytest.mark.parametrize('route', ['sync-local-files', 'capture-receipts/upload'])
 @pytest.mark.parametrize(
