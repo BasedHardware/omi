@@ -129,6 +129,9 @@ func (s SessionWriter) sessionSpans(row session.Session, chunks []session.Chunk)
 		}
 		span, err := chunkSpan(c, meta, row.ConversationID)
 		if err != nil {
+			if meta.PhoneRetry {
+				return nil, err
+			}
 			unreadable = err
 			continue
 		}

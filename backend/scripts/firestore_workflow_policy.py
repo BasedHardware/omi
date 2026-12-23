@@ -215,7 +215,6 @@ NON_FIRESTORE_IMAGE_EXCLUSIONS = {
     'models': 'Modal GPU inference image serves VAD only and queries no Firestore collections',
     'diarizer': 'speaker embedding service with its own source root; queries no Firestore collections',
     'parakeet': 'self-hosted STT service with its own source root; queries no Firestore collections',
-    'nllb-translation': 'self-hosted translation service with its own source root; queries no Firestore collections',
     'plugins': 'built from the plugins tree, not backend source',
 }
 NON_BACKEND_DOCKERFILE_EXCLUSIONS = {

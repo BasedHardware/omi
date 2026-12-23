@@ -630,6 +630,15 @@ def _session_staging_member_name(namespace: str, segment_id: str, *, ext: str) -
     return f"audio/session_staging/{ns_prefix}{segment_id}{ext}"
 
 
+def _require_audio_clearance(client: Any, uid: str, sections: dict[str, Any]) -> None:
+    # The raw storage walk includes unlinked and multi-conversation objects. A filtered
+    # JSON transcript cannot certify that those attachments exclude an erased range.
+    if "recording_redactions" in sections or list(
+        client.collection(f"users/{uid}/deleted_conversations").select([]).limit(1).stream()
+    ):
+        raise DsarExportError("Cannot certify raw audio after a deletion. Export with --no-audio.")
+
+
 def _build_zip(
     uid: str,
     zip_path: str,
@@ -662,6 +671,7 @@ def _build_zip(
 
         if include_audio:
             assert client is not None
+            _require_audio_clearance(firestore_client, uid, counter.counts)
             base_blobs = _audio_blobs(client, uid)
             custody_blobs = _custody_audio_blobs(client, uid)
             needed_cids: set[str] = set()
@@ -1036,6 +1046,8 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             counter, _, export_bytes = _spool_export(uid, scratch)
         sections = _section_totals(counter.counts)
         account_meta = _account_metadata(firestore_client, uid)
+        if include_audio:
+            _require_audio_clearance(firestore_client, uid, counter.counts)
         blobs = _audio_blobs(client, uid) if include_audio else []
         custody_blobs = _custody_audio_blobs(client, uid) if include_audio else []
         base_audio_bytes = sum(int(getattr(blob, "size", 0) or 0) for blob in [*blobs, *custody_blobs])
@@ -1110,6 +1122,8 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             readme_note=readme_note,
         )
         zip_sha, zip_bytes = _file_sha256(zip_path)
+        if include_audio:
+            _require_audio_clearance(firestore_client, uid, built["sections"])
         stamp = built["generated_at"].strftime("%Y%m%dT%H%M%SZ")
         object_name = f"{ctx.ticket}/{uid[:6]}-{stamp}.zip"
         assert client is not None  # resolved above whenever ctx.apply

@@ -35,6 +35,7 @@ extension CaptureEndAcceptance on LocalWalSyncImpl {
 const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
+const int lowPhoneStorageWarningBytes = 2 * minFreeDiskReserveBytes;
 
 @visibleForTesting
 Future<int?> freeDiskBytesForPath(String path, {required bool isIOS}) async {
@@ -113,8 +114,16 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
         _admissionReservations.fold<int>(0, (a, b) => a + b),
         (a, b) => a + b,
       );
-      if (free - reserved - bytes < minFreeDiskReserveBytes) {
+      final remaining = free - reserved - bytes;
+      if (remaining < minFreeDiskReserveBytes) {
         blockReason = 'disk_reserve';
+      } else {
+        // An advisory never engages backpressure or changes the user's retention policy.
+        final low = remaining < lowPhoneStorageWarningBytes;
+        final changed = low != (_lowPhoneStorageSince != null) || _retentionRisk?.refusesAudio == true;
+        _lowPhoneStorageSince = low ? _lowPhoneStorageSince ?? _now() : null;
+        if (_retentionRisk?.refusesAudio == true) _retentionRisk = null;
+        if (changed) _notifyUpdated(admittedGeneration);
       }
     }
     if (blockReason == null) {
@@ -123,7 +132,6 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
       } else {
         _spoolReservations[spoolReservation] = bytes;
       }
-      if (_retentionRisk?.reason == 'disk_reserve') _retentionRisk = null;
       if (unknownSpaceDiagnostic) {
         DebugLogManager.logEvent('wal_admission_space_unknown', {
           'policy': 'admission_count_cap',
@@ -135,9 +143,10 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
       return true;
     }
 
+    _lowPhoneStorageSince = null;
     _admissionBlockedCount++;
     _retentionRisk = WalRetentionRisk(
-      engagedAt: _retentionRisk?.engagedAt ?? _now(),
+      engagedAt: _retentionRisk?.reason == blockReason ? _retentionRisk!.engagedAt : _now(),
       retainedCount: retained,
       blockedCount: _admissionBlockedCount,
       reason: blockReason,
@@ -399,7 +408,7 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
 
 /// Pause tolerance for saved utterance gaps and WAL edges. Coverage suppresses the automatic repair
 /// upload and starts synced retention, so speech lost inside a gap this short is never repaired on its
-/// own: the released copy is marked [WalAudioEvidence.transcriptOnly] and retention keeps it longer.
+/// own: the released copy is marked [WalAudioEvidence.transcriptOnly] and retention preserves the file.
 const walTranscriptPauseToleranceSeconds = 30;
 
 /// Whether the saved transcript covers [wal]: [transcriptSpans] share its absolute epoch clock,
@@ -758,31 +767,12 @@ extension _WalConversationCompletion on LocalWalSyncImpl {
   }
 }
 
-/// Whether a durable Apple Watch live WAL proves the server holds (or will no
-/// longer accept) its audio, making a Watch recovery copy safe to drop.
-///
-/// Only server-confirmed audio (`serverAudio`, or a legacy completed upload
-/// with `uploadedAt > 0 && syncedAt > 0`) or audio already past the 60-day
-/// server cutoff (`serverSyncLookbackSeconds`) returns true. Pending `miss`,
-/// in-flight `uploaded`, refused (`uploadRejected`, `corrupted`,
-/// `unsupportedAudio`, `outsideRecoveryWindow` <60d), transport-only
-/// (`syncedAt == 0`), and `transcript_only` (<60d) WALs return false.
-bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
-  if (wal.playbackCopy || wal.onDeviceConversation != null) return false;
-  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  if (walPastServerSyncLookback(wal, now) &&
-      (wal.status == WalStatus.synced ||
-          wal.status == WalStatus.outsideRecoveryWindow ||
-          (wal.status == WalStatus.uploadRejected &&
-              wal.uploadRejectionReason != WalUploadRejection.invalidCaptureTime))) {
-    return true;
-  }
-  if (wal.status != WalStatus.synced) return false;
-  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
-  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
-  if (wal.releasedByTranscriptOnly) return false;
-  return wal.syncedAt > 0 && wal.uploadedAt > 0;
-}
+/// An old or refused recording cannot prove that the server holds the sound.
+bool watchWalConfirmedForDedupe(Wal wal) =>
+    !wal.playbackCopy &&
+    wal.onDeviceConversation == null &&
+    wal.status == WalStatus.synced &&
+    !wal.needsAudioProofForCleanup;
 
 double _watchWalEndSeconds(Wal wal) {
   if (wal.timerStart <= 0) return wal.timerStart.toDouble();
@@ -805,14 +795,13 @@ extension WatchCustodyJournal on LocalWalSyncImpl {
 
   Future<void> refreshWatchCoverage(WatchLiveCoverage coverage) async {
     final generation = _sessionGeneration;
-    final nowSeconds = currentEpochSeconds;
     final records = <(String, double, double, bool)>[];
     final pruneDurable = <(String, double, double)>[];
     for (final wal in List<Wal>.of(_wals)) {
       if (wal.deviceType != DeviceType.appleWatch || wal.ownerUid == null || wal.timerStart <= 0) {
         continue;
       }
-      final confirmed = watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds);
+      final confirmed = watchWalConfirmedForDedupe(wal);
       // Terminal refusals/corruption can never confirm live coverage; stop deferring recovery copies.
       final canStillConfirm = confirmed ||
           (!wal.holdForUser &&
@@ -832,7 +821,7 @@ extension WatchCustodyJournal on LocalWalSyncImpl {
     if (_isCurrent(generation)) await coverage.recordMany(records, pruneDurable: pruneDurable);
   }
 
-  /// Whether durable Apple Watch live WALs cover at least 95% of `[start, end]`
+  /// Whether durable Apple Watch live WALs cover all of `[start, end]`
   /// and are already past the 60-day server cutoff (`serverSyncLookbackSeconds`),
   /// beyond `WatchLiveCoverage`'s 7-day journal TTL.
   Future<bool> watchLiveCoversPastLookback(String owner, double start, double end) async {
@@ -849,7 +838,7 @@ extension WatchCustodyJournal on LocalWalSyncImpl {
     for (final wal in List<Wal>.of(_wals)) {
       if (wal.deviceType != DeviceType.appleWatch ||
           wal.ownerUid != owner ||
-          !watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds) ||
+          !watchWalConfirmedForDedupe(wal) ||
           !await nativeWalIsDurable(wal, generation)) {
         continue;
       }

@@ -229,12 +229,10 @@ WalJournalScan? readWalJournalSync(String journalPath) {
   final file = File(journalPath);
   try {
     // omi-perf-allow: sync-file-io -- callers are the index worker and the index decode isolate.
-    if (!file.existsSync()) return null;
-    // omi-perf-allow: sync-file-io -- callers are the index worker and the index decode isolate.
     return scanWalJournal(file.readAsBytesSync());
-  } on FileSystemException {
-    // Present but unreadable: a journal that cannot be used.
-    return WalJournalScan(null, null, const [], 0, 0);
+  } on PathNotFoundException {
+    // Only absence means there are no newer commits to replay.
+    return null;
   }
 }
 

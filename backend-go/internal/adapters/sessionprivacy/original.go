@@ -78,6 +78,29 @@ func purgeOriginals(ctx context.Context, tx pgx.Tx, uid, key string, remove func
 	return err
 }
 
+// DiscardRetry checks ownership by generation. The old receipt and failed
+// chunk already exist, even if this particular upload never committed.
+func (s Store) DiscardRetry(ctx context.Context, uid string, created map[session.IdempotencyKey]session.ObjectRef, remove func(session.IdempotencyKey) error) error {
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+ownerLockKey+")", uid); err != nil {
+			return err
+		}
+		for k, ref := range created {
+			var used bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND chunk_key=$2 AND object_generation=$3)
+ OR EXISTS (SELECT FROM session_external_parts WHERE uid=$1 AND chunk_key=$2)`, uid, k, ref.Generation).Scan(&used); err != nil {
+				return err
+			}
+			if !used {
+				if err := remove(k); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
 // Save the debit in the same transaction that removes its only evidence.
 // The session is already fenced, so use its last flushed revision here.
 const savePurgeReceiptSQL = `WITH part AS (

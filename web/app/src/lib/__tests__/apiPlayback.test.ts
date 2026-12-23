@@ -68,3 +68,20 @@ it('does not guess a combined timeline when the server omits its spans', async (
   expect(playbackTime(file.spans, 2)).toBeNull();
   expect(transcriptTime(file.spans, 2)).toBeUndefined();
 });
+
+it('returns the combined timeline and reports the separate originals only to the active request', async () => {
+  const report = vi.fn();
+  respond({ audio_files: [], conversation_audio: audio, original_file_ids: ['held'] });
+  expect(await getConversationAudioUrls('first', undefined, report)).toMatchObject([
+    audio,
+  ]);
+  expect(report).toHaveBeenCalledWith(['held']);
+  const controller = new AbortController();
+  const late = getConversationAudioUrls('late', controller.signal, report);
+  controller.abort();
+  await late;
+  expect(report).toHaveBeenCalledTimes(1);
+  respond({ audio_files: [legacy] });
+  expect(await getConversationAudioUrls('next', undefined, report)).toEqual([legacy]);
+  expect(report).toHaveBeenLastCalledWith([]);
+});
