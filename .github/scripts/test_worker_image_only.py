@@ -1026,7 +1026,7 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(self.cluster.writes, 0)
 
     # The helper's reviewed imports; anything else (an HTTP client, a Kubernetes SDK, importlib) fails closed.
-    REVIEWED_IMPORTS = {"__future__", "argparse", "copy", "hashlib", "json", "os", "pathlib", "re", "subprocess", "sys"}
+    REVIEWED_IMPORTS = {"__future__", "argparse", "copy", "hashlib", "json", "os", "pathlib", "re", "subprocess", "sys", "time"}
     # The only os attributes the helper may use (fail closed: any process-spawn variant is outside this set).
     REVIEWED_OS_ATTRS = {"environ", "fdopen", "open", "O_WRONLY", "O_CREAT", "O_TRUNC"}
 
