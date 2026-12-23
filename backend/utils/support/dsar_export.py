@@ -46,6 +46,7 @@ from config.record_wal_storage import canonical_regional_bucket, private_archive
 from database._client import get_customer_firestore_client, get_data_plane_firestore_client, get_firestore_client
 from database.audio_timeline import get_extension_for_path
 from database.support_actions import ActionContext, ActionRecord
+from utils.other.audio_manifest_codec import MANIFEST_ENCODING, decode_manifest
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
 from utils.support import dsar_export_audio
 
@@ -680,20 +681,28 @@ def _build_zip(
             audio_sources += [(blob, blob.name.split("/", 1)[0]) for blob in custody_blobs]
             for blob, category in audio_sources:
                 encrypted = blob.name.endswith(".enc")
-                if encrypted:
+                encoded = category == "audio-outbox" and MANIFEST_ENCODING in (blob.metadata or {})
+                if encrypted or encoded:
                     stored = blob.download_as_bytes()
-                    try:
-                        payload, decrypted = _decrypt_audio(stored, uid), True
-                    except Exception:  # noqa: BLE001 - keep the object, flag it in README
-                        payload, decrypted = stored, False
-                        undecryptable.append(_audio_member_name(blob.name, uid, False))
+                    payload, decrypted = stored, False
+                    if encrypted:
+                        try:
+                            payload, decrypted = _decrypt_audio(stored, uid), True
+                        except Exception:  # noqa: BLE001 - keep the object, flag it in README
+                            undecryptable.append(_audio_member_name(blob.name, uid, False))
                     del stored
                     name = _audio_member_name(blob.name, uid, decrypted)
+                    if encoded and decrypted == encrypted:
+                        try:
+                            payload = decode_manifest(payload, blob.metadata)
+                        except ValueError:
+                            name += ".gz"  # Still export an unreadable manifest, as stored.
                     with archive.open(name, "w", force_zip64=True) as member:
                         writer = _HashingWriter(member)
                         writer.write(payload)
                     del payload
                     audio_decrypted += int(decrypted)
+                    audio_raw += int(not encrypted)
                 else:
                     decrypted = False
                     name = _audio_member_name(blob.name, uid, False)
