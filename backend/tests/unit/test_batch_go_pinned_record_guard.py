@@ -406,6 +406,7 @@ def test_the_language_an_upload_carries_into_go(monkeypatch, target, user, expec
     admitted, reads = [], []
     baseline, baseline_reads = [], []
     _pinned_intake(monkeypatch, target, baseline, baseline_reads)
+    baseline_reads = list(baseline_reads)  # the second call reads through the first one's recorder
     response = _pinned_intake(monkeypatch, target, admitted, reads, user=user)
     assert response is not None and response.status_code == 202
     assert json.loads(bytes(response.body))['language'] == expected

@@ -15,6 +15,7 @@ import struct
 import pytest
 from prometheus_client import REGISTRY
 
+from config import go_batch
 from config.policy import BatchUnitPolicy
 from database import sync_record_wait_cache as cache
 from database.batch_engine_pin import EnginePin
@@ -105,7 +106,8 @@ def go_world(monkeypatch, tmp_path):
     monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid, **_: True)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(go_session_intake, 'session_receipt_lookup_enabled', lambda: False)
     monkeypatch.setattr(
         go_session_intake.go_session, '_call', lambda *a, **k: pytest.fail('undecodable audio reached the Go wire')

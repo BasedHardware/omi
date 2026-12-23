@@ -34,6 +34,8 @@ func TestSessionLineAcrossChunksSurvivesEitherFinishOrder(t *testing.T) {
 		a := queuetest.Admitting(t, testSessionOwner)
 		row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 120, Revision: 1}
 		row.Metadata.ClientDeviceID = "ios_01234567"
+		match := "live"
+		row.DeviceTarget = &match
 		target, err := writer.Initialize(ctx, a, row)
 		if err != nil || target.ID != "live" {
 			t.Fatalf("initialize: %+v %v", target, err)
