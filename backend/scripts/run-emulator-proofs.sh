@@ -160,6 +160,8 @@ run_proof "lifecycle properties (real Firestore, named producer exits)" \
 
 run_proof "sync/live overlap admission race (coarse hint, contention retry, no twin)" \
   "$PYTHON" scripts/sync_live_overlap_contention_emulator_test.py
+run_proof "recording-session transactions (expired and contended retries, single effect)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_recording_session_transactions_emulator.py
 run_proof "canonical apply-control read retry (transient / exhausted / wipe race)" \
   "$PYTHON" scripts/canonical_apply_control_retry_emulator_test.py
 run_proof "memory visibility contention (materialization, fresh transactions and commit readback)" \
@@ -184,6 +186,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
+  run_proof "record retry write (concurrent deletion and privacy fences)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_conversation_batch_purge_emulator.py \

@@ -104,7 +104,8 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
 
   bool get _isEditing => widget.goal != null;
 
-  static String _rawNum(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+  // Both fields are parsed on every save, even when only the title or icon changed.
+  static String _rawNum(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
   @override
   void initState() {

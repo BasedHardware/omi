@@ -1512,7 +1512,7 @@ def issue_zapier_connection(app_id: str, request: Request):
             integration.get('app_home_url'),
             *(step.get('url') for step in integration.get('auth_steps') or [] if isinstance(step, dict)),
         ]
-        if not any(url and all(claims.get(k) == v for k, v in transport.launch_binding(url).items()) for url in urls):
+        if not transport.grant_matches(claims, urls):
             raise ValueError('Grant does not match the app setup URL')
     except (ValueError, jwt.PyJWTError):
         raise HTTPException(status_code=401, detail='Invalid or expired Zapier setup credential') from None

@@ -5,6 +5,48 @@ zero edge audio. The protected first-install workflow still pins the relay and
 paired receiver, and its inverse only removes the untouched dark revision.
 This chart never writes a URL map. No external writer or activation is enabled here.
 
+## Direct admission remains at zero
+
+The chart only accepts `directPercent: 0`. It omits the environment variable
+so image-only upgrades keep the pinned manifest and the binary defaults to
+zero. It provisions no identity, credentials, deployment policy or direct
+clients. Image and LEP1 operations reject positive, indirect or ambiguous
+direct settings on the Deployment and pods. Neither operation can authorize
+a direct canary. They keep the external route and their existing inverses.
+
+For a full 24-hour window after all ready replicas expose the new counters,
+compare successful starts with elapsed socket minutes using the same scrape
+targets and window. Exclude web and live words for the relay's mobile
+`/v4/listen` denominator. Include failed local handshake classes in that
+denominator. A rejected upstream upgrade contributes neither counter.
+
+```promql
+sum by (class) (increase(omi_listend_socket_starts_total{job="prod-omi-listend",class!~"web|live_words"}[24h]))
+sum by (class) (increase(omi_listend_socket_seconds_total{job="prod-omi-listend",class!~"web|live_words"}[24h])) / 60
+```
+
+Each successful upgrade has one class. `candidate` passes the local mobile
+wire checks using an unverified subject. `custom_stt`, `unsupported`,
+`no_receipt`, `subject` and `mobile_shape` explain local exclusions.
+`direct_batch` counts actual direct upgrades. The counters include active
+sockets through the last scrape and restart with the process. The candidate
+fraction at zero is an upper bound among observed relay sockets. It cannot
+prove Firebase, cohort, account, policy or custody eligibility. It excludes
+traffic bypassing this relay. Do not use STT decisions as socket minutes.
+
+Require fresh, complete scrapes and successful readiness on every expected
+replica. At zero, `omi_listend_direct_percent`, `omi_listend_direct_ready`
+and `omi_listend_active_sessions{admission="direct_batch"}` must all be
+zero, with zero new direct starts. Missing samples are unknown. A positive
+percentage requires installed adapters and the current
+[policy snapshot](../../internal/adapters/listenbatch/README.md#deployment-policy).
+Local readiness alone cannot prove remote permissions or a successful write.
+If evidence is missing or mismatched, stop promotion. For an image regression
+use the previous pinned digest through the existing image inverse. Verify
+the old pods drain, the route and LEP1 percentage are unchanged and the
+proxy serves new sockets. A future direct rollout needs its own protected
+return to zero and confirmation that existing direct sockets have drained.
+
 ## Prepare, advance and reverse the relay canary
 
 1. Save the deployed Helm revision and image, then prepare the candidate with a
@@ -107,19 +149,60 @@ or historical Helm rollback for this switch.
 
 ### Arm before edge-one
 
-Release runs this observer from the reviewed public checkout under its
-existing writer custody. Use the production Helm context, read-only GMP
-and Grafana access (the existing `OMI_PROMETHEUS_TOKEN`), GitHub dispatch
-access, Python 3.11 with PyYAML and the reviewed release workspace's
-`infra/rollout/bin/canary_comparator.py` on `PYTHONPATH`. Set the four
-pins from step 1 above. Use a fresh absolute stop-file path secured to
-the operator. Keep the process supervised until it exits.
+On omi-control-01 use a durable, reviewed main checkout and the reviewed
+Release workspace. Keep the writer slot, existing GitHub dispatch custody,
+Python 3.11 with PyYAML, and a lingering systemd user manager for the
+whole run. This unit is separate from the m5 URL-map guard.
 
-```sh
-PYTHONPATH="$RELEASE_WORKSPACE/infra/rollout/bin" python3 .github/scripts/listend_edge_guard.py \
-  --image "$LIVE_IMAGE" --source "$LIVE_SOURCE_SHA" --control "$REVIEWED_MAIN_SHA" \
-  --revision "$LIVE_HELM_REVISION" --kill-file "$GUARD_STOP_FILE"
+Gatekeeper must expose an operator-only, no-argument executable at
+`/usr/local/libexec/omi-listend-readback`. It must use a trusted current
+Helm projection for prod-omi-backend/prod-omi-listend only. Each invocation
+returns exactly one JSON object keyed by `prod-omi-backend/prod-omi-listend`
+whose value contains only integer `revision`, string `status`, digest
+`image` and integer `edgePercent`. Fail on stale, ambiguous or unavailable
+state. The observer supplies only PATH. Never give it Helm credentials,
+namespace Secret list/watch or raw release data. Before use, verify the
+helper rejects an argument naming another release with nonzero exit and
+empty stdout, and the runner identity still cannot list namespace Secrets.
+Bind only the existing read-only Grafana `OMI_PROMETHEUS_TOKEN` via the
+operator's protected systemd environment file (`GRAFANA_BINDING` below).
+Do not copy tokens into command arguments or the user manager environment.
+
+Set the four verified pins from step 1. In Bash, run this preflight first.
+A missing binding or failed read blocks promotion. Preflight has no
+dispatch path. It checks the pinned zero, both scrape sources and baseline.
+
+```bash
+source "$HOME/.local/bin/gcp-agent-env.sh" ro-prod || exit 1
+umask 077
+guard_dir=$(mktemp -d "${XDG_RUNTIME_DIR:?}/lep1.XXXXXXXX") || exit 1
+GUARD_STOP_FILE="$guard_dir/stop"
+printf 'Keep stop path %s\n' "$GUARD_STOP_FILE"
+service=(systemd-run --user --collect --same-dir -p Restart=no -p UMask=0077
+  -p "EnvironmentFile=${GRAFANA_BINDING:?}" --setenv=CLOUDSDK_CONFIG
+  --setenv=CLOUDSDK_CORE_DISABLE_FILE_LOGGING --setenv=CLOUDSDK_PYTHON
+  --setenv="PYTHONPATH=${RELEASE_WORKSPACE:?}/infra/rollout/bin")
+observer=("$(command -v python3.11)" .github/scripts/listend_edge_guard.py
+  --image "${LIVE_IMAGE:?}" --source "${LIVE_SOURCE_SHA:?}" --control "${REVIEWED_MAIN_SHA:?}"
+  --revision "${LIVE_HELM_REVISION:?}" --kill-file "$GUARD_STOP_FILE")
+"${service[@]}" --unit=omi-lep1-preflight --wait --pipe -p RuntimeMaxSec=4min "${observer[@]}" --preflight
 ```
+
+Only after exit 0 and separate pre-live clearance, Release runs in the
+same shell (150 minutes includes baseline, arm, observation and final reads).
+Never restart automatically after an uncertain dispatch.
+
+```bash
+"${service[@]}" --unit=omi-lep1-guard -p RuntimeMaxSec=150min "${observer[@]}" --watch
+systemctl --user status omi-lep1-guard
+journalctl --user -u omi-lep1-guard --since "5 minutes ago" -f
+```
+
+Check the current invocation's logs and pins. To revoke, `touch "$GUARD_STOP_FILE"`,
+reconcile queued runs and the live revision, then stop the unit with
+`systemctl --user stop omi-lep1-guard`. Release owns the pinned
+`listend-edge-zero` inverse in step 2 and verification in steps 3–4. Retire this runner by reverting
+its change only after reconciliation. Never resume with the same stop path.
 
 Wait for `ARMED` before dispatching edge-one with those pins. Confirm
 `OBSERVED` for the next deployed revision within 20 minutes. An expired

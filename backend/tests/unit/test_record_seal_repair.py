@@ -167,6 +167,7 @@ def test_plan_digest_binds_source_generations_and_refuses_stale_approval(source,
     [
         {'record_upload_failed': True},
         {'record_upload_sessions': {'p': True}},
+        {'retained_without_transcription_at': None},
         {'finished_at': datetime.fromtimestamp(105, timezone.utc)},
     ],
 )

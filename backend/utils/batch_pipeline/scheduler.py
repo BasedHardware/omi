@@ -20,7 +20,7 @@ from database.batch_engine_pin import require_python_admission
 from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_recovery_fence import RecoveryFence
+from database.batch_pipeline_recovery_fence import RecoveryFence, RetainedCapture, check_record_retention
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
@@ -889,6 +889,9 @@ class Scheduler:
                         try:
                             if job['segment_id'] != privacy_checked_segment:
                                 probe_queue_head(tx, job)
+                            # Legacy leases can dispatch without a compute RPC.
+                            if not job.get('requires_compute_admission'):
+                                check_record_retention(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             # Move pre-rollout ready stock on its first visit, under
                             # the same privacy fence, without consuming a lease.
@@ -908,7 +911,7 @@ class Scheduler:
                                 tx.put('jobs', job['segment_id'], job)
                                 continue
                             allowed = _pool_allows(job, max_seconds)
-                        except BatchPrivacyBlocked:
+                        except (BatchPrivacyBlocked, RetainedCapture):
                             allowed, park = False, 'privacy'
                         if allowed:
                             if protected_phase:

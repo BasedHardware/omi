@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import threading
@@ -14,9 +15,11 @@ import pytest
 import pytz
 
 import utils.other.silent_device_push as push
+import utils.other.wear_sequence_config as config
 from database.notifications import NewestConversation
 from utils.executors import run_blocking as real_run_blocking
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
+from utils.omi_flags import FlagRule, Snapshot
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 
@@ -73,6 +76,9 @@ class World:
         self.sent: List[Any] = []
         self.delivered = 1
         self.reads: List[str] = []
+        # The Omi rules as the flag store serves them; none written unless a test writes one.
+        self.rules: Dict[str, FlagRule] = {}
+        monkeypatch.setattr(push.push_rule.omi_flags, 'snapshot', lambda: Snapshot(rules=dict(self.rules)))
 
         async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
             return fn(*args)
@@ -149,6 +155,17 @@ class World:
         if at is not None:
             self.now = at
         return asyncio.run(push.run_silent_device_push(self.now))
+
+    def rule(self, active: bool = True, variant: Optional[str] = None, **payload: Any) -> None:
+        """Write this push's rule, its payload carrying the given fields."""
+        key = push.RULE_KEY
+        self.rules[key] = FlagRule(
+            key,
+            active=active,
+            rollout_percentage=100.0,
+            variant=variant,
+            payload=json.dumps(payload) if payload else None,
+        )
 
 
 @pytest.fixture
@@ -532,7 +549,7 @@ def test_the_first_day_on_leaves_the_backlog_of_long_silent_owners_alone(world: 
 
 
 def test_no_more_than_the_daily_cap_goes_out_in_one_utc_day(world: World, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     world.newest[UID] = NOW - timedelta(hours=30)
     for index in range(2, 26):
         world.add_silent_owner(f'uid-{index}')
@@ -554,7 +571,7 @@ def test_no_more_than_the_daily_cap_goes_out_in_one_utc_day(world: World, monkey
 
 
 def test_a_dry_run_stops_at_the_daily_cap_too_and_spends_none_of_it(world: World, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     monkeypatch.setenv(push.MODE_ENV, 'dry_run')
     for index in range(2, 26):
         world.add_silent_owner(f'uid-{index}')
@@ -567,7 +584,7 @@ def test_the_cap_is_counted_in_redis_so_a_second_runner_cannot_go_past_it(
     world: World, monkeypatch: pytest.MonkeyPatch
 ):
     """The day's count moved after this pass read it: the atomic reserve still refuses."""
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     world.add_silent_owner('uid-2')
     world.day_counts[NOW.strftime('%Y-%m-%d')] = 9
     monkeypatch.setattr(push.claims, 'daily_count', lambda day: 0)
@@ -677,7 +694,7 @@ def test_a_pass_that_runs_over_utc_midnight_takes_from_the_new_days_pushes(
     world: World, monkeypatch: pytest.MonkeyPatch, step: str
 ):
     """Adelaide is 10:29 at 23:59 UTC. The push is taken 40 s later, on the next UTC date, and counts there."""
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     start = datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc)
     world.users[UID] = _user(time_zone='Australia/Adelaide')
     world.newest[UID] = start - timedelta(hours=30)
@@ -700,7 +717,7 @@ def test_the_room_left_is_the_new_days_once_the_pass_crosses_utc_midnight(
     world: World, monkeypatch: pytest.MonkeyPatch
 ):
     """Two of yesterday's three used, none of today's: the accounts reached after midnight get today's three."""
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 3)
+    world.rule(daily_cap=3)
     monkeypatch.setattr(push, '_BATCH_SIZE', 1)
     start = datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc)
     world.users.clear()
@@ -1198,13 +1215,15 @@ def test_trial_day_one_is_the_first_send_hour_after_the_trial_started():
 
 
 def test_lessons_are_eight_distinct_days_then_the_use_case_tips_rotate():
+    built_in = config.BUILT_IN_LESSONS
+    count, tips = len(built_in.lessons), [(tip.title, tip.body) for tip in built_in.tips]
     lessons = [
         push.morning.lesson_for(TRIAL_START, NOW + timedelta(days=offset), 'America/Los_Angeles')
-        for offset in range(push.morning.LESSON_COUNT + 2 * len(push.morning.TIPS))
+        for offset in range(count + 2 * len(tips))
     ]
     assert [lesson.number for lesson in lessons] == list(range(1, len(lessons) + 1))
-    first = lessons[: push.morning.LESSON_COUNT]
-    assert push.morning.LESSON_COUNT >= 8
+    first = lessons[:count]
+    assert count >= 8 and (built_in.send_hour_local, built_in.window_days) == (10, 31)
     assert len({lesson.slug for lesson in first}) == len({lesson.title for lesson in first}) == len(first)
     assert [lesson.slug for lesson in first][:7] == [
         'wear_all_day',
@@ -1215,8 +1234,8 @@ def test_lessons_are_eight_distinct_days_then_the_use_case_tips_rotate():
         'connect_ai',
         'habit',
     ]
-    later = lessons[push.morning.LESSON_COUNT :]
-    assert [(lesson.title, lesson.body) for lesson in later] == list(push.morning.TIPS) * 2
+    later = lessons[count:]
+    assert [(lesson.title, lesson.body) for lesson in later] == tips * 2
     assert {lesson.navigate_to for lesson in later} == {'/settings/device'}
     for lesson in lessons:
         # Plain copy: nothing an owner said, no long dash, no price or offer.
@@ -1228,9 +1247,11 @@ def test_lessons_are_eight_distinct_days_then_the_use_case_tips_rotate():
 
 def test_lesson_links_are_routes_the_app_opens():
     routes = (ROOT_DIR / 'app/lib/pages/home/home_deep_links.dart').read_text()
-    for slug, _title, _body, navigate_to in push.morning._LESSONS:
-        alias = navigate_to.strip('/').split('/')[0]
-        assert f"case '{alias}':" in routes or f"'{alias}' ||" in routes, slug
+    for route in sorted(config.ALLOWED_ROUTES):
+        alias = route.strip('/').split('/')[0]
+        assert f"case '{alias}':" in routes or f"'{alias}' ||" in routes, route
+    for message in config.BUILT_IN_LESSONS.lessons + config.BUILT_IN_LESSONS.tips:
+        assert message.route in config.ALLOWED_ROUTES, message.id
 
 
 @pytest.fixture
@@ -1240,13 +1261,20 @@ def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
 
     digest = hashlib.sha256(f'{UID}:sub_1'.encode()).hexdigest()
     members = {digest: [TRIAL_START, int((NOW + timedelta(days=2, hours=1)).timestamp())]}
-    state = SimpleNamespace(arm='test', members=members, events=[], sent_days=set(), assigned=set(), accept=True)
-    monkeypatch.setattr(push.morning, 'roster', lambda at: state.members)
-    monkeypatch.setattr(
-        push.morning.omi_flags,
-        'resolve',
-        lambda k, uid: SimpleNamespace(enabled=True) if k == push.morning.MORNING_FLAG_KEY else None,
+    state = SimpleNamespace(
+        arm='test', members=members, events=[], sent_days=set(), assigned=set(), accept=True, payload=None, had=[]
     )
+    monkeypatch.setattr(push.morning, 'roster', lambda at: state.members)
+
+    def snapshot() -> Snapshot:
+        # The rule as the store serves it: on for everyone, with whatever payload the test wrote.
+        key = push.morning.MORNING_FLAG_KEY
+        morning_rule = FlagRule(key, active=True, rollout_percentage=100.0, payload=state.payload)
+        return Snapshot(rules={**world.rules, key: morning_rule})
+
+    monkeypatch.setattr(push.morning.omi_flags, 'snapshot', snapshot)
+    monkeypatch.setattr(push.claims, 'lessons_had', lambda uid: list(state.had))
+    monkeypatch.setattr(push.claims, 'keep_lesson', lambda uid, lesson_id: state.had.append(lesson_id))
     monkeypatch.setattr(push.morning, 'arm_for', lambda key: state.arm)
     monkeypatch.setattr(push.morning, 'edu_arm_for', lambda uid: state.arm)
     monkeypatch.setattr(push.claims, 'morning_assigned', lambda uid, key: (uid, key) in state.assigned)
@@ -1360,6 +1388,144 @@ def test_a_trial_that_runs_for_months_gets_a_month_of_lessons(world, morning_wor
     assert world.sent[-1].body == push.PUSH_BODY and not morning_world.events
 
 
+# ------------------------------------------------------------------ the lessons' payload
+
+
+def _lesson(lesson_id: str, title: str, route: str = '/conversations', **more: Any) -> Dict[str, Any]:
+    return {'id': lesson_id, 'title': title, 'body': f'{title}, in a sentence.', 'route': route, **more}
+
+
+def test_the_payload_says_which_lessons_go_and_when(world, morning_world, caplog):
+    morning_world.payload = json.dumps(
+        {
+            'send_hour_local': 9,
+            'window_days': 2,
+            'lessons': [_lesson('first', 'A first lesson', '/chat'), _lesson('second', 'A second lesson')],
+            'tips': [],
+        }
+    )
+    # 10:30 is no longer this member's hour; 09:30 is.
+    assert world.run()['not_send_hour'] == 1 and not world.sent
+    with caplog.at_level(logging.INFO):
+        assert world.run(NOW - timedelta(hours=1))['morning_sent'] == 1
+    assert (world.sent[0].title, world.sent[0].body) == ('A first lesson', 'A first lesson, in a sentence.')
+    assert world.sent[0].data['navigate_to'] == '/chat'
+    assert 'wear_morning config source=payload fingerprint=' in caplog.text
+    assert ' lessons=2 tips=0 send_hour_local=9 window_days=2' in caplog.text
+    assert world.run(NOW + timedelta(hours=23))['morning_sent'] == 1 and world.sent[-1].title == 'A second lesson'
+    # Two days of lessons, as the payload says: the third morning it is an ordinary account.
+    world.claims.clear()
+    world.newest[UID] = NOW + timedelta(days=2)
+    outcomes = world.run(NOW + timedelta(days=2, hours=-1))
+    assert outcomes['morning_sent'] == 0 and len(world.sent) == 2
+    assert morning_world.had == ['first', 'second']
+
+
+def test_the_same_lessons_written_out_change_nothing(world, morning_world, caplog):
+    written = config.lessons_payload(config.BUILT_IN_LESSONS)
+    morning_world.payload = json.dumps(written)
+    plan = push.morning.plan()
+    assert plan.source == config.PAYLOAD
+    assert (plan.lessons, plan.tips) == (config.BUILT_IN_LESSONS.lessons, config.BUILT_IN_LESSONS.tips)
+    with caplog.at_level(logging.INFO):
+        for days in range(3):
+            world.run(NOW + timedelta(days=days))
+    assert [s.title for s in world.sent] == ['Wear Omi all day', 'Ask Omi about yesterday', 'Omi keeps your tasks']
+    assert f'wear_morning config source=payload fingerprint={config.fingerprint(written)} ' in caplog.text
+
+
+def test_an_edited_list_never_sends_a_lesson_again(world, morning_world):
+    assert world.run()['morning_sent'] == 1
+    assert morning_world.had == ['wear_all_day']
+    # The list is turned round: the lesson this member had is now the second day's.
+    morning_world.payload = json.dumps(
+        {
+            'lessons': [
+                _lesson('tasks', 'Tasks'),
+                _lesson('wear_all_day', 'Wear it, in new words'),
+                _lesson('memories', 'Memories'),
+            ],
+            'tips': [_lesson('tip_a', 'A tip', '/settings/device')],
+        }
+    )
+    assert world.run(NOW + timedelta(days=1))['morning_sent'] == 1
+    assert world.sent[-1].title == 'Memories'
+    # Day three's lesson was sent yesterday and nothing comes after it: a tip, not a lesson again.
+    assert world.run(NOW + timedelta(days=2))['morning_sent'] == 1
+    assert [s.title for s in world.sent] == ['Wear Omi all day', 'Memories', 'A tip']
+    assert morning_world.had == ['wear_all_day', 'memories', 'tip_a']
+
+
+def test_a_trial_from_before_the_ids_were_kept_had_the_lessons_of_its_earlier_days(morning_world):
+    assert push.morning.IDS_KEPT_FROM == int(datetime(2026, 12, 23, tzinfo=timezone.utc).timestamp())
+    had = push.morning.lessons_had
+    assert had(UID, push.morning.IDS_KEPT_FROM - 1, 1) == set()
+    assert had(UID, push.morning.IDS_KEPT_FROM - 1, 3) == {'wear_all_day', 'ask_about_yesterday'}
+    assert had(UID, push.morning.IDS_KEPT_FROM, 3) == set()
+    morning_world.had.append('tasks')
+    assert had(UID, push.morning.IDS_KEPT_FROM, 3) == {'tasks'}
+
+
+def test_a_moved_send_hour_sends_no_second_lesson_the_same_day(world, morning_world):
+    assert world.run()['morning_sent'] == 1
+    morning_world.payload = json.dumps({'send_hour_local': 11})
+    assert world.run(NOW + timedelta(hours=1))['morning_claim_declined'] == 1
+    assert len(world.sent) == 1 and morning_world.had == ['wear_all_day']
+    # The next day, in the new hour, the next lesson.
+    assert world.run(NOW + timedelta(days=1))['not_send_hour'] == 1
+    assert world.run(NOW + timedelta(days=1, hours=1))['morning_sent'] == 1
+    assert world.sent[-1].title == 'Ask Omi about yesterday'
+
+
+def test_a_lesson_is_in_the_account_language_when_the_payload_has_it(world, morning_world):
+    text = {'es': {'title': 'Lleva Omi todo el dia', 'body': 'Ponte Omi esta manana.'}}
+    morning_world.payload = json.dumps({'lessons': [_lesson('wear_all_day', 'Wear Omi all day', text=text)]})
+    world.users[UID] = _user(language='es')
+    world.run()
+    assert (world.sent[0].title, world.sent[0].body) == ('Lleva Omi todo el dia', 'Ponte Omi esta manana.')
+    # Any other language, and an account with none, reads the default text.
+    morning_world.payload = json.dumps(
+        {
+            'lessons': [
+                _lesson('wear_all_day', 'Wear Omi all day', text=text),
+                _lesson('next', 'The next one', text=text),
+            ]
+        }
+    )
+    world.users[UID] = _user(language='de')
+    world.run(NOW + timedelta(days=1))
+    assert world.sent[-1].title == 'The next one'
+
+
+@pytest.mark.parametrize(
+    'payload, field',
+    [
+        ('{', 'payload'),
+        ('{"send_hour": 9}', 'payload'),
+        ('{"send_hour_local": 23}', 'send_hour_local'),
+        ('{"window_days": 0}', 'window_days'),
+        ('{"lessons": []}', 'lessons'),
+        (json.dumps({'lessons': [_lesson('a', 'A page the app does not open', '/billing')]}), 'lessons[0].route'),
+        (json.dumps({'lessons': [_lesson('a', 'One'), _lesson('a', 'Two')]}), 'lessons'),
+    ],
+)
+def test_a_lessons_payload_that_does_not_read_is_refused_whole(
+    world, morning_world, monkeypatch, caplog, payload, field
+):
+    fallbacks = []
+    monkeypatch.setattr(push.morning, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    morning_world.payload = payload
+    with caplog.at_level(logging.INFO):
+        assert world.run()['morning_sent'] == 1
+    # The built-in lessons at the built-in hour, said at error level and counted.
+    assert world.sent[0].title == 'Wear Omi all day'
+    assert f'wear_morning payload_refused field={field}' in caplog.text
+    assert 'wear_morning config source=built_in' in caplog.text and 'does not open' not in caplog.text
+    assert [(f['component'], f['from_mode'], f['to_mode'], f['outcome']) for f in fallbacks] == [
+        ('feature_flags', 'wear_trial_lessons_payload', 'wear_trial_lessons_built_in', 'degraded')
+    ]
+
+
 def test_cutover_is_december_18_utc():
     assert push.morning.EDU_CUTOVER == int(datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp())
 
@@ -1468,3 +1634,120 @@ def test_morning_transport_expires_and_replaces_yesterdays_lesson_only(world, mo
     assert 'ttl' not in usual['android']
     assert 'apns-expiration' not in usual['apns']['headers']
     assert 'TTL' not in usual['webpush']['headers']
+
+
+# ------------------------------------------------------------------ the rule: the switch and the payload
+
+_BUILT_IN_FINGERPRINT = push.push_config.fingerprint_of(push.RULE_KEY, push.BUILT_IN)
+
+
+def test_with_no_rule_the_pass_says_it_ran_on_the_built_in_values(world: World, caplog):
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert (
+        f'silent_device_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} '
+        'send_hour_local=10 daily_cap=300 silent_hours=24-72'
+    ) in caplog.text
+
+
+def test_the_built_in_values_written_as_a_payload_send_the_same_push(world: World, caplog):
+    world.rule(**push.push_config.silent_device_payload(push.BUILT_IN))
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    (intent,) = world.sent
+    assert (intent.title, intent.body) == ("Omi hasn't heard anything for 2 days", 'Tap to check it.')
+    assert dict(intent.data) == push.PUSH_DATA
+    assert f'silent_device_push config source=payload fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+
+
+def test_the_payload_sets_what_the_push_says_and_where_it_opens(world: World):
+    world.rule(
+        title_one_day='A quiet day', title_days='{days} quiet days', body='Open the device page.', route='/settings'
+    )
+    world.add_silent_owner('uid-2')
+    world.run()
+    said = {intent.user_id: (intent.title, intent.body, dict(intent.data)) for intent in world.sent}
+    opens = {'type': 'silent_device', 'navigate_to': '/settings'}
+    assert said == {
+        UID: ('2 quiet days', 'Open the device page.', opens),
+        'uid-2': ('A quiet day', 'Open the device page.', opens),
+    }
+
+
+def test_an_account_gets_the_push_in_its_language_when_the_payload_has_it(world: World):
+    world.rule(text={'es': {'title_one_day': 'Un día', 'title_days': '{days} días', 'body': 'Toca para revisarlo.'}})
+    world.users[UID] = _user(language='es-MX')
+    world.add_silent_owner('uid-2')
+    world.users['uid-2'] = _user(language='fr')
+    world.run()
+    said = {intent.user_id: (intent.title, intent.body) for intent in world.sent}
+    assert said == {
+        UID: ('2 días', 'Toca para revisarlo.'),
+        'uid-2': ("Omi hasn't heard anything for a day", 'Tap to check it.'),
+    }
+
+
+def test_the_payload_moves_the_send_hour(world: World):
+    world.rule(send_hour_local=11)
+    assert world.run() == {'not_send_hour': 1}
+    assert world.run(NOW + timedelta(hours=1))[push.SENT] == 1
+
+
+def test_a_send_hour_moved_during_the_day_sends_no_second_push(world: World):
+    assert world.run()[push.SENT] == 1
+    world.rule(send_hour_local=12, body='Second copy.')
+    assert world.run(NOW + timedelta(hours=2)) == {'already_sent': 1}
+    assert len(world.sent) == 1
+
+
+def test_the_payload_moves_the_hours_of_silence(world: World):
+    world.rule(silent_after_hours=48, silent_until_hours=120)
+    world.add_silent_owner('uid-2', timedelta(hours=30))
+    world.add_silent_owner('uid-3', timedelta(hours=100))
+    outcomes = world.run()
+    assert outcomes[push.SENT] == 2 and outcomes['recorded_recently'] == 1
+    assert sorted(intent.user_id for intent in world.sent) == [UID, 'uid-3']
+    assert {intent.user_id: intent.title for intent in world.sent}['uid-3'] == "Omi hasn't heard anything for 4 days"
+
+
+def test_a_payload_that_does_not_read_leaves_the_push_as_it_was(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
+    fallbacks: List[Dict[str, Any]] = []
+    monkeypatch.setattr(push.push_rule, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    # One field reads and one does not: none of it is used.
+    world.rule(body='New body.', send_hour_local=23)
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert world.sent[0].body == 'Tap to check it.'
+    assert 'silent_device_push payload_refused field=send_hour_local' in caplog.text
+    assert f'silent_device_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+    assert [(f['component'], f['from_mode'], f['to_mode'], f['outcome']) for f in fallbacks] == [
+        ('feature_flags', 'silent_device_push_payload', 'silent_device_push_built_in', 'degraded')
+    ]
+
+
+def test_an_inactive_rule_turns_the_push_off(world: World):
+    world.rule(active=False)
+    assert push.mode() == 'off' and world.run() is None
+    assert world.reads == [] and world.sent == [] and world.claims == {}
+
+
+def test_a_dry_run_rule_makes_the_pass_a_dry_run(world: World):
+    world.rule(variant='dry_run', daily_cap=100)
+    assert push.mode() == 'dry_run'
+    assert world.run()[push.WOULD_SEND] == 1
+    assert world.sent == [] and world.claims == {} and world.day_counts == {}
+
+
+@pytest.mark.parametrize('variant', [None, 'dry_run'])
+def test_the_env_var_off_is_off_whatever_the_rule_says(world: World, monkeypatch: pytest.MonkeyPatch, variant):
+    world.rule(variant=variant)
+    monkeypatch.setenv(push.MODE_ENV, 'off')
+    assert push.mode() == 'off' and world.run() is None
+    assert world.reads == [] and world.sent == []
+
+
+def test_an_active_rule_never_raises_a_dry_run_env_to_on(world: World, monkeypatch: pytest.MonkeyPatch):
+    world.rule()
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    assert push.mode() == 'dry_run'
+    assert world.run()[push.WOULD_SEND] == 1 and world.sent == []

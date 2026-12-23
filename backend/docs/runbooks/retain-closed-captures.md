@@ -15,7 +15,8 @@ finish clocks remain separate (SCA-9678, SCA-6701).
    repair runners. Verify actual 100% serving revisions and worker image digests,
    drain older consumers, use the same reviewed source for manual repair.
    Verify a fresh gauge timestamp and run readback before any writes.
-3. Dry-run with a new private checkpoint. Compare eligible to the readback
+3. Establish the [Python dispatch drain](#python-dispatch-drain) below.
+   Dry-run with a new private checkpoint. Compare eligible to the readback
    residual. Reconcile any drift with Pipeline including preexisting markers,
    unexpected post-cutoff markers, pending work, reader errors or changing
    traffic. Stop before apply on any discrepancy. Do not target a fixed quota.
@@ -30,6 +31,68 @@ finish clocks remain separate (SCA-9678, SCA-6701).
    post-cutoff marker. Near-zero closed over two hours supports the migration.
    All remaining overdue rows still count toward the parent target. Only then
    may Pipeline consider SCA-9808 separately.
+
+## Python dispatch drain
+
+**Stop before writes unless Release can maintain exclusion for the entire
+operation.** A marker update conflicts with a transactional conversation
+read. It cannot recall an issued GPU grant, a cached dispatch receipt or
+a provider request. The workerd fence below covers a separate authority.
+
+1. Obtain batch-custody approval for the reviewed commit. Release must show
+   that the serving revisions or image digests include both sets of guards
+   on backend, backend-sync, backend-sync-backfill, backend-integration,
+   backend-listen, pusher, record-seal-worker and batch-pipeline-worker.
+   Include scheduled seal repair, sweepers, manual redrives and every queue
+   destination. Verify 100% traffic and no old pods, tasks or running jobs
+   using older code. Resolve any other deployment gap with Release.
+2. Pause new processing for the candidate set, including admission,
+   promotion, seal repair, GPU pulls, provider and recovery dispatch,
+   projection, summaries and cleanup. If isolation is unavailable, require
+   a coordinated pause of those consumers or keep writes off. Preserve
+   upload custody and durable queues. Turning off the token lease flag
+   alone leaves promotion active.
+3. Drain all in-flight work. Reconcile the exact candidates against original
+   and recovery jobs, partial children, outstanding leases and grants,
+   provider intents, retry queues, results and follow-ups. Require zero
+   unresolved matches. Stop on any ambiguous vendor outcome, active work,
+   unavailable evidence or count drift. A waiting-count sample cannot
+   establish exclusion. Never delete a job or audio to clear this gate.
+4. Maintain the pause through apply and readback, including each restart
+   and any authorized rollback. Recheck exclusion and serving before
+   resuming a writer. Resume guarded consumers only after reconciliation.
+   Never roll back a guard while any marker remains. Keep SCA-9808 off.
+
+## Required writer coordination
+
+Keep the operation off until Release has the schema and writer approval
+for migration `018_record_retention.sql`. Confirm all serving workerd
+revisions use that migration and the coordinated privacy endpoint. Drain
+older workers and writers. Exclude any cohort with existing unseeded
+sessions, pre-existing markers or another marker writer until reconciled.
+The native ramp, pins, tag writes and SCA-9808 stay off.
+
+Apply and rollback require the existing authorized Python privacy caller,
+its existing `GO_BATCH_WORKERD_URL` and `GO_BATCH_WORKERD_AUDIENCE`, and
+the operator gate below. A local operator login alone does not grant this
+identity. Stop if that environment is unavailable. Never provision a jobs
+database credential or change IAM for the script. Dry-run and readback
+do not require the writer.
+
+The script sends the checkpoint timestamp, path components and document
+version to `POST /internal/batch/privacy/record-retention`. A block must
+return 204 for every row before the Firestore page can commit. A grant
+with an unknown outcome keeps the block in place even after lease expiry.
+Pause on any refusal. Resume the same apply checkpoint to reconcile a lost
+acknowledgement before requesting rollback. Do not override a block after
+drift or an ambiguous dispatch. Keep the affected recording excluded and
+reconcile provider receipts and the exact document version with Pipeline.
+
+Rollback first checks ownership of the block, then removes the exact
+marker with a version precondition. The worker verifies the later unmarked
+version before reopening. Retry the same rollback after a lost response.
+Go retains any unacknowledged summary through upload handback and wakes
+it from SQL on removal. Keep the worker and fence running during rollback.
 
 ## Operator commands
 
@@ -82,7 +145,11 @@ acknowledgement is reconciled by the pending paths and unique run timestamp.
 Only one field is masked. The tool refuses writes if the privacy fence would
 rotate a token. For N examined and E eligible rows, budget N projected reads
 for discovery, E reads and at most E writes for apply, plus retries, query
-charges and readback. Rollback adds one read and at most one write per tag.
+charges and readback. Rollback adds one operator read and at most one write per tag.
+Workerd adds no Firestore reads on block or ownership check. Each undo
+verification adds two reads (deletion and conversation) and no writes.
+Recovery repeats the page read and any unconfirmed verification. Report
+those separately from the two reads to seed a new native recording.
 
 The stock sampler uses one read-only transaction. For each query, order by
 the marker last to count field presence M (including explicit null). Reject

@@ -198,10 +198,12 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// This reader's onboarding paywall test arms (`backend/utils/onboarding_paywall_tests.py`). [assign]
 /// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
 /// An older backend without this route has no experiments. Null means the read failed.
-Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests({required bool assign}) async {
+/// `paywall_plan=true` says this build places and locks the onboarding paywall as the answer tells
+/// it; the server assigns the hard/soft, start/end test only to builds that say so.
+Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests({required bool assign}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign',
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=true',
       headers: {},
       method: 'POST',
       body: '',
@@ -213,12 +215,33 @@ Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests(
   }
 }
 
-wire.GeneratedOnboardingPaywallTestsResponse? onboardingPaywallTestsFromResponse(int status, String body) {
+/// One answer of the onboarding paywall tests endpoint. The last three are the hard/soft, start/end
+/// fields. They are read from the body here, not from [arms]: a Dart patch runs on store builds
+/// whose generated response model predates them.
+typedef OnboardingPaywallTestsAnswer = ({
+  wire.GeneratedOnboardingPaywallTestsResponse arms,
+  String? hardPosition,
+  String? paywallPosition,
+  bool? paywallDismissible,
+});
+
+OnboardingPaywallTestsAnswer? onboardingPaywallTestsFromResponse(int status, String body) {
   if (status != 200 && status != 404) return null;
   final decoded = jsonDecode(body);
   if (decoded is! Map<String, dynamic>) return null;
-  if (status == 200) return wire.GeneratedOnboardingPaywallTestsResponse.fromJson(decoded);
-  return decoded['detail'] == 'Not Found' ? const wire.GeneratedOnboardingPaywallTestsResponse() : null;
+  if (status != 200 && decoded['detail'] != 'Not Found') return null;
+  final arms = wire.GeneratedOnboardingPaywallTestsResponse.fromJson(status == 200 ? decoded : const {});
+  T? field<T>(String name) {
+    final value = status == 200 ? decoded[name] : null;
+    return value is T ? value : null;
+  }
+
+  return (
+    arms: arms,
+    hardPosition: field<String>('hard_position'),
+    paywallPosition: field<String>('paywall_position'),
+    paywallDismissible: field<bool>('paywall_dismissible'),
+  );
 }
 
 /// The decline-moment arm for this reader, asked once they are back from the yearly checkout without

@@ -135,7 +135,6 @@ def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests,
         ".github/workflows/gcp_llm_gateway.yml": "tests/unit/test_preflight_cloud_run_deploy.py",
         ".github/workflows/gcp_diarizer.yml": "tests/unit/test_record_seal_cluster_repair_deploy.py",
         "backend/jobs/short_term_lifecycle_worker.py": "tests/unit/test_ws_b_short_term_lifecycle.py",
-        "backend/utils/memory_ingestion/export_runner.py": "tests/unit/test_memory_ingestion_pipeline.py",
     }
 
     for source_path, expected_test in selected_cases.items():
@@ -1762,6 +1761,39 @@ def test_firestore_readiness_gate_covers_every_backend_image_shipment():
     assert policy._yaml_document.cache_info().hits > 0
 
 
+def _firestore_local_actions(repo):
+    actions_dir = repo / '.github/actions'
+    return {
+        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
+        for pattern in ('action.yml', 'action.yaml')
+        for path in actions_dir.rglob(pattern)
+    }
+
+
+def test_pushd_route_stop_cannot_authorize_an_image_shipment():
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    name = 'gcp_backend.yml'
+    original = (repo / '.github/workflows' / name).read_text()
+    dockerfiles = policy._runtime_images(repo)
+    actions = _firestore_local_actions(repo)
+
+    def violations(text, workflow=name):
+        return policy.workflow_gate_violations(text, name=workflow, local_actions=actions, dockerfiles=dockerfiles)
+
+    assert not violations(original)
+    assert any('only valid in the manual backend' in error for error in violations(original, 'other.yml'))
+    assert violations(original.replace(policy.PUSHD_ROUTE_STOP_GUARD, "inputs.mode != 'pushd-serve'", 1))
+    prefix, deploy = original.split('\n  deploy:\n', 1)
+    for mode_check in (
+        "github.event.inputs.mode == 'pushd-python'",
+        'true',
+        "(inputs.mode == 'pushd-python' || github.event.inputs.mode == 'deploy')",
+    ):
+        changed = prefix + '\n  deploy:\n' + deploy.replace("github.event.inputs.mode == 'deploy'", mode_check, 1)
+        assert any(':deploy: image shipment' in error for error in violations(changed))
+
+
 def test_mobile_priority_call_cannot_forward_deployment_credentials():
     policy = _workflow_policy()
     name = '.github/workflows/mobile-pr-checks.yml'
@@ -2655,12 +2687,7 @@ def test_no_customer_data_gate_for_central_or_qa():
     policy = _workflow_policy()
     repo = BACKEND_DIR.parent
     dockerfiles = policy._runtime_images(repo)
-    actions_dir = repo / '.github/actions'
-    local_actions = {
-        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
-        for pattern in ('action.yml', 'action.yaml')
-        for path in actions_dir.rglob(pattern)
-    }
+    local_actions = _firestore_local_actions(repo)
     for workflow_name in (
         'gcp_backend.yml',
         'gcp_backend_auto_dev.yml',

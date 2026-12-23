@@ -27,6 +27,36 @@ def _in_percent_cohort(digest: str, entry: str) -> bool:
     return int(digest[:8], 16) % 100 < int(raw)
 
 
+# Closed admission labels, most specific first: an owner listed by tag and also in the
+# hash bucket or under ``*`` counts as ``fixed_tag``; a bucket owner under ``*`` counts as
+# ``percent``. ``other`` is everyone the setting does not admit.
+FIXED_TAG, PERCENT, WILDCARD, OTHER = 'fixed_tag', 'percent', 'wildcard', 'other'
+ADMISSIONS = (FIXED_TAG, PERCENT, WILDCARD)
+COHORTS = (*ADMISSIONS, OTHER)
+
+
+def custody_keep_admission(uid: str) -> str | None:
+    """Which entry of the keep-source setting admits ``uid``, or None when none does.
+
+    The same rule as ``sync_bridge_custody_keeps_source``; the label only names the entry.
+    """
+    listed = {tag.strip().lower() for tag in os.getenv(CUSTODY_KEEPS_SOURCE_OWNERS_ENV, '').split(',')}
+    listed.discard('')
+    if not uid or not listed:
+        return None
+    digest = hashlib.sha256(str(uid).encode()).hexdigest()
+    if digest[:12] in listed:
+        return FIXED_TAG
+    if any(_in_percent_cohort(digest, entry) for entry in listed if entry.startswith('pct:')):
+        return PERCENT
+    return WILDCARD if '*' in listed else None
+
+
+def custody_keep_cohort(uid: str) -> str:
+    """Closed cohort label for aggregate guard counters; never an identifier."""
+    return custody_keep_admission(uid) or OTHER
+
+
 def sync_bridge_custody_keeps_source(uid: str) -> bool:
     """Owners whose pending live bridge keeps the source when v3 custody refuses the fold.
 
@@ -35,13 +65,4 @@ def sync_bridge_custody_keeps_source(uid: str) -> bool:
     everyone keeps the re-raise until an owner is admitted, so old stuck receipts move only in
     pilot steps.
     """
-    listed = {tag.strip().lower() for tag in os.getenv(CUSTODY_KEEPS_SOURCE_OWNERS_ENV, '').split(',')}
-    listed.discard('')
-    if not uid:
-        return False
-    if '*' in listed:
-        return True
-    digest = hashlib.sha256(str(uid).encode()).hexdigest()
-    return digest[:12] in listed or any(
-        _in_percent_cohort(digest, entry) for entry in listed if entry.startswith('pct:')
-    )
+    return custody_keep_admission(uid) is not None

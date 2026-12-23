@@ -31,9 +31,9 @@ checks:
     reason: "SCA-7488: reject new backend OpenAI SDK access and direct API URLs outside the gateway"
   - id: openai-gateway-boundary-tests
     command: ["python3", ".github/scripts/test_check_openai_gateway_boundary.py"]
-    triggers: [".github/scripts/check_openai_gateway_boundary.py", ".github/scripts/test_check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/scripts/rag/_shared.py", "backend/scripts/stt/h_brainstorming.py", "backend/scripts/smoke-llm-gateway-openai-schemas.py", "backend/tests/eval/test_proactive_tools_eval.py", ".github/scripts/check_openai_gateway_boundary.py", ".github/scripts/test_check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-7488: direct LangChain client imports from submodules must count against the gateway boundary"
+    reason: "SCA-7488: verify dedicated workload credentials and direct LangChain submodule detection"
   - id: notifications-job-image-only-tests
     command: ["python3", ".github/scripts/test_notifications_job_image_only.py"]
     triggers: ["backend/scripts/notifications_job_image_only*.py", "backend/scripts/render_backend_runtime_env.py", "backend/scripts/verify-llm-gateway-serving.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/**", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
@@ -266,6 +266,11 @@ checks:
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
     lanes: ["local", "ci"]
     reason: "#19941/#20113: undeclared serving queries fail in production; advisory Backend unit suite can be merged over. Run only the selector-owned hermetic guard so the exact offending main SHA cannot acquire Release Eligibility proof. @firestore-index-guard reuses the serving inventory and guard inputs instead of a second path list"
+  - id: traffic-predicates
+    command: ["python3", "scripts/test_check_traffic_predicates.py"]
+    triggers: ["scripts/check_traffic_predicates.py", "scripts/test_check_traffic_predicates.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "K-087 (#29406) routed zero sync uploads. Run declared predicates against the measured 24h shape and verify the excluded route fails."
   - id: feature-flag-registry
     command: ["python3", "scripts/check_feature_flag_registry.py"]
     triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
@@ -489,6 +494,11 @@ checks:
     triggers: ["Makefile", "scripts/check_spine_contracts.py", "contracts/spine/**", "scripts/dev-harness/**", "scripts/git_test_env.py", "app/ios/test/phone_mic_probe/**", "app/ios/test/audio_interruption_driver/**", "app/integration_test/journeys/run_journeys.sh", "contracts/session/**", "desktop/macos/scripts/omi-fault-inject.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the hermetic dev-harness stack backs local desktop tests; the Jul 22 2026 Typesense runtime must stay behaviorally covered, and the mobile-verify selection/discovery contract (SCA-490) executes here — journey runner, session evidence contract, and Makefile edits must keep it selected"
+  - id: windows-release-artifact-tests
+    command: ["python3", ".github/scripts/test_verify_windows_release.py"]
+    triggers: [".github/scripts/verify_windows_release.py", ".github/scripts/test_verify_windows_release.py", ".github/workflows/desktop_windows_release.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "v1.0.1-windows served a different installer from latest.yml after the emergency replacement in #10240. Keep the alias and updater tied to one verified artifact before publication."
   - id: windows-update-feed-probe-tests
     command: ["python3", ".github/scripts/test_probe_windows_update_feed.py"]
     triggers: [".github/scripts/probe_windows_update_feed.py", ".github/scripts/test_probe_windows_update_feed.py", ".github/workflows/desktop_windows_release.yml", ".github/checks-manifest.yaml"]
@@ -1789,6 +1799,11 @@ checks:
     triggers: [".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_prepare_mobile_patch.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Replaying #28521 against iOS 1762 must exclude the intervening native changes and stop on conflicts."
+  - id: mobile-shorebird-release
+    command: ["python3", "app/scripts/shorebird_release_test.py"]
+    triggers: ["app/scripts/shorebird_release.sh", "app/scripts/shorebird_release_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "The iOS 1870 and 1874 worker crashes require a fixed store engine. Validate the engine pins against the matching store script, independent of OTA admission."
   - id: mobile-release-admission
     command: ["python3", ".github/scripts/test_verify_mobile_release_admission.py"]
     triggers: ["app/scripts/admit_android_source.sh", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/collect_mobile_release_admission.py", ".github/scripts/test_collect_mobile_release_admission.py", ".github/workflows/mobile-app-checks.yml", "codemagic.yaml", ".github/checks-manifest.yaml"]
@@ -2022,6 +2037,11 @@ checks:
     triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_auto_dev.yml", ".github/actions/deploy-backend-stack/**", ".github/actions/firestore-readiness/**", ".github/scripts/verify_backend_release_admission.py", ".github/scripts/verify_auto_backend_release_admission.py", ".github/scripts/check_backend_deploy_source_admission.py", ".github/scripts/test_check_backend_deploy_source_admission.py", ".github/scripts/test_verify_auto_backend_release_admission.py", ".github/scripts/workflow_composite_contract.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#9991 mutation-tests workflow-run event, result, branch, SHA, repository, and manual proof drift"
+  - id: pushd-release-fixtures
+    command: ["python3", ".github/scripts/test_pushd_release.py"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/scripts/pushd_release.py", ".github/scripts/test_pushd_release.py", "backend-go/deploy/pushd/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-8182 checks writer readiness, cohort promotion, Python rollback and drained teardown"
   - id: workerd-chart-release-identity
     command: ["bash", "backend-go/deploy/workerd/test-render.sh"]
     triggers: ["backend-go/deploy/workerd/**", ".github/checks-manifest.yaml"]
@@ -2062,6 +2082,17 @@ checks:
     triggers: ["backend-go/scripts/check-dockerignore.py", "backend-go/scripts/test_dockerignore.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#28241 fixture tests for the Docker COPY/ADD source guard: missing and excluded sources, JSON-form and continued instructions, the repository-root listend context, remote and local ADD, and per-Dockerfile ignore files"
+  - id: backend-go-migrations-additive
+    command: ["python3", "backend-go/scripts/migrations_additive.py", "{base}"]
+    triggers: ["backend-go/**/migrations/*.sql", "backend-go/scripts/migrations_additive.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    requires_pr_body: true
+    reason: "David's ruling ANX ev_e278407d08dca124e343212db88251e8 (2026-12-20, amends R-20261202-01): a Go migration merges with no per-change approval only when a fail-closed classifier proves it additive (a nullable built-in ADD COLUMN the workerd installer applies on its own) and its name sorts after every applied migration in its directory (a new 015 below applied 016/017, as in #29332, is not); anything else needs deploy-approved, which approves its content hash"
+  - id: backend-go-migrations-additive-tests
+    command: ["python3", "backend-go/scripts/test_migrations_additive.py"]
+    triggers: ["backend-go/scripts/migrations_additive.py", "backend-go/scripts/test_migrations_additive.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Fixture tests for the additive-migration check: the allow-list, the sort-after-applied rule (#29332), the deploy-approved label and the push and merge-queue skip"
   - id: go-batch-step0-runner-fixtures
     command: ["python3", ".github/scripts/test_run_go_batch_step0.py"]
     triggers: [".github/scripts/run_go_batch_step0.sh", ".github/scripts/test_run_go_batch_step0.py", ".github/workflows/gcp_backend.yml", ".github/checks-manifest.yaml"]

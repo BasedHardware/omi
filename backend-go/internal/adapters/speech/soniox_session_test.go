@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
@@ -61,6 +62,16 @@ type memoryStaging struct {
 	mu        sync.Mutex
 	paths     map[string]bool
 	recordErr func(path string) error
+	job       string
+	savedJob  func()
+}
+
+func (m *memoryStaging) RecordVendorJob(_ context.Context, _ queue.Admitting, _, _, job string) error {
+	m.job = job
+	if m.savedJob != nil {
+		m.savedJob()
+	}
+	return nil
 }
 
 func (m *memoryStaging) RecordSonioxStaging(_ context.Context, path string) error {
@@ -315,5 +326,79 @@ func TestReservedModulateCountsOnlyHTTP429(t *testing.T) {
 	}
 	if limited.Load() != 1 {
 		t.Fatalf("HTTP 429 count = %d, want 1", limited.Load())
+	}
+}
+
+// A job already paid for is read again after a 5xx or a dropped connection.
+func TestReservedSonioxKeepsPollingAPaidJob(t *testing.T) {
+	var polls, reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count, reply := &polls, `{"status":"completed"}`
+		if r.URL.Path == "/job/transcript" {
+			count, reply = &reads, `{"text":"","tokens":[]}`
+		}
+		switch count.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		case 2:
+			panic(http.ErrAbortHandler)
+		}
+		if _, err := w.Write([]byte(reply)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	client := &ReservedSoniox{origin: server.URL, http: server.Client(), clock: &sonioxPollClock{}}
+	if _, err := client.readTranscript(t.Context(), "/job", sonioxState{Status: "queued"}, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if polls.Load() < 3 || reads.Load() < 3 {
+		t.Fatalf("polls %d, reads %d", polls.Load(), reads.Load())
+	}
+}
+
+// A call cut off after its job was saved leaves the job at Soniox. The next call
+// reads it without creating another.
+func TestReservedSonioxResumesASavedJob(t *testing.T) {
+	const id = "6d644ac2-4406-4c0c-9216-f42c460f3138"
+	var paid, removed atomic.Int32
+	call, cut := context.WithCancel(t.Context())
+	defer cut()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply := `{"id":"` + id + `","status":"processing"}`
+		switch {
+		case r.Method == http.MethodDelete:
+			removed.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case r.Method == http.MethodPost && r.URL.Path == "/transcriptions":
+			paid.Add(1)
+		case r.URL.Path == "/transcriptions/"+id && call.Err() != nil:
+			reply = `{"status":"completed"}`
+		case r.URL.Path == "/transcriptions/"+id+"/transcript":
+			reply = `{"text":"","tokens":[]}`
+		}
+		if _, err := w.Write([]byte(reply)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	staging := &memoryStaging{}
+	client := &ReservedSoniox{origin: server.URL, key: "synthetic", http: server.Client(), clock: &sonioxPollClock{}, staging: staging}
+	a := queuetest.Admitting(t, "owner")
+	staging.savedJob = cut
+	_, err := client.SendReserved(call, a, Request{Audio: []byte("fixture"), ChunkKey: "chunk", Reservation: "1"})
+	job := staging.job
+	if !errors.Is(err, ErrJobPending) || job != "/transcriptions/"+id || removed.Load() != 0 {
+		t.Fatalf("job %q, %d removed, %v", job, removed.Load(), err)
+	}
+	out, err := client.SendReserved(t.Context(), a, Request{Audio: []byte("fixture"), Job: job})
+	if err != nil || paid.Load() != 1 {
+		t.Fatalf("%d paid jobs, %v", paid.Load(), err)
+	}
+	out.Release()
+	if removed.Load() != 1 {
+		t.Fatalf("%d removed", removed.Load())
 	}
 }

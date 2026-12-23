@@ -30,12 +30,14 @@ from utils.encryption import ENCRYPTION_SECRET
 from utils.home_feed.projection import stamp, reveal_display, seal_display, utc
 from utils.home_feed.paging import decode_cursor, encode_cursor, merge_page
 from utils.conversations import home_step
+from utils.conversations.v3.policy import END_RECORD
 
 PREPARE_LIMIT = 50
 MAX_PREPARE_READS = 400
 MAX_PREPARE_BYTES = 2 * 1024 * 1024
 # Never read transcripts, photos, member lists or the episode's full content on GET.
 FEED_FIELDS = [
+    END_RECORD,
     'home_sort_at',
     'home_display',
     'home_display_version',
@@ -422,6 +424,17 @@ def feed(
         if display is None or row.get('home_projection_schema') != SCHEMA:
             raise PreparationRequired('home_feed_preparation_required')
         locked = bool(row.get('home_is_locked'))
+        # Compact reads never fetch transcripts. The first stored landing or
+        # a verified notes write clears END_RECORD and replaces the old card.
+        status = row.get('home_status') or 'completed'
+        step = row.get('home_step')
+        waiting = row.get(END_RECORD) and status == 'completed'
+        if waiting:
+            status = 'processing'
+            step = home_step.classify(
+                {'status': status, 'finished_at': row.get('home_finished_at')}, count_processing_age=False
+            )
+            display = {'title': conversations.effective_user_title(row.get('user_title')) or ''}
         title = display.get('title', '')
         if kind == 'conversation' and not conversations.effective_user_title(row.get('user_title')):
             ready_receipt = bool(
@@ -445,11 +458,11 @@ def feed(
             'title': '' if locked else title,
             'emoji': '' if locked else display.get('emoji', ''),
             'preview': '' if locked else display.get('preview', ''),
-            'status': row.get('home_status') or 'completed',
-            'home_step': row.get('home_step'),
+            'status': status,
+            'home_step': step,
             'starred': bool(row.get('home_starred')),
             'is_locked': locked,
-            'has_tasks': bool(row.get('home_has_tasks')),
+            'has_tasks': not waiting and bool(row.get('home_has_tasks')),
             'member_count': row.get('home_member_count', 1),
             'sources': row.get('home_sources') or [],
             'summary_available': bool(display.get('summary_available')) and not locked,

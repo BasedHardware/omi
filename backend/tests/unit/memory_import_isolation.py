@@ -76,6 +76,8 @@ def make_database_client_stub() -> ModuleType:
     client_mod.delete_collection_recursive = MagicMock()
     client_mod.get_firestore_client = lambda: client_mod.db
     client_mod.get_customer_firestore_client = lambda: client_mod.db
+    client_mod.firestore_failure_reason = lambda error: type(error).__name__
+    client_mod.is_retryable_firestore_transaction_error = lambda error: False
     in_body = ContextVar("memory_test_transaction_body", default=False)
 
     @contextmanager
@@ -91,6 +93,7 @@ def make_database_client_stub() -> ModuleType:
             return operation(client.transaction(), *args, **kwargs)
 
     client_mod.run_transactional = run_transactional
+    client_mod.run_in_transaction = run_transactional
     client_mod.transaction_body = transaction_body
     client_mod.in_transaction_body = in_body.get
 

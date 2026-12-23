@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from config import conversations_v3, reliability_experiments
-from config.conversations_v3 import WAKE_COALESCE_ENV, pass_wakes_coalesced, wake_coalesce_enabled
+from config.conversations_v3 import WAKE_COALESCE_ENV, pass_wakes_coalesced, wake_coalesce_cohort
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_transactions import R, strict  # noqa: F401
 from utils.conversations.v3 import outline, service, triggers, wake_attribution, wake_coalesce
@@ -59,6 +59,7 @@ class Clock(datetime):
 
 @pytest.fixture
 def tasks(monkeypatch):
+    monkeypatch.setenv(conversations_v3.WAKE_COALESCE_ON_PERCENT_ENV, '100')
     fake = Queue()
     monkeypatch.setattr(triggers, 'enqueue_named_task', fake.enqueue)
     monkeypatch.setattr(triggers, 'task_base', lambda: 'https://tasks.test')
@@ -100,14 +101,31 @@ def wakes(source, result):
 
 
 def test_the_switch_is_off_unless_set_on(monkeypatch):
+    monkeypatch.setenv(conversations_v3.WAKE_COALESCE_ON_PERCENT_ENV, '100')
     monkeypatch.delenv(WAKE_COALESCE_ENV, raising=False)
-    assert not wake_coalesce_enabled()
+    assert wake_coalesce_cohort('r') is None
     for value in ('off', 'false', '0', 'OFF', 'maybe'):
         monkeypatch.setenv(WAKE_COALESCE_ENV, value)
-        assert not wake_coalesce_enabled() and not pass_wakes_coalesced()
+        assert wake_coalesce_cohort('r') is None and not pass_wakes_coalesced()
     for value in ('on', 'true', '1', 'ON'):
         monkeypatch.setenv(WAKE_COALESCE_ENV, value)
-        assert wake_coalesce_enabled() and pass_wakes_coalesced()
+        assert wake_coalesce_cohort('r') == 'on' and pass_wakes_coalesced()
+
+
+@pytest.mark.parametrize('mode', ['passes', 'on'])
+def test_c1_stable_conversation_buckets_and_rollback(monkeypatch, mode):
+    monkeypatch.setenv(WAKE_COALESCE_ENV, mode)
+    key = conversations_v3.WAKE_COALESCE_ON_PERCENT_ENV
+    monkeypatch.delenv(key, raising=False)
+    assert pass_wakes_coalesced() and wake_coalesce_cohort('r') == 'passes'
+    for percent in ('0', '-1', '101', 'invalid'):
+        monkeypatch.setenv(key, percent)
+        assert pass_wakes_coalesced() and wake_coalesce_cohort('r') == 'passes'
+    # Fixed SHA-256 buckets: r=9, a=99. Re-read the threshold on each write.
+    for percent, expected in [(9, False), (10, True), (25, True), (0, False), (100, True)]:
+        monkeypatch.setenv(key, str(percent))
+        assert wake_coalesce_cohort('r') == ('on' if expected else 'passes')
+        assert wake_coalesce_cohort('a') == ('on' if percent == 100 else 'passes')
 
 
 def test_unset_every_minute_of_writes_wakes_as_on_main(tasks, marks, monkeypatch):
@@ -537,10 +555,11 @@ def test_scheduled_wakes_never_chain_follow_ups(tasks, monkeypatch):
 def test_passes_coalesces_only_the_builders_own_wakes(tasks, marks, monkeypatch):
     """``passes`` (the reconcile runtime's first stage): C2 and C3 on; C1 stays with the writers' own ``on``."""
     monkeypatch.setenv(WAKE_COALESCE_ENV, 'passes')
+    monkeypatch.setenv(conversations_v3.WAKE_COALESCE_ON_PERCENT_ENV, '0')
     evaluations = []
     monkeypatch.setattr(conversations_v3, 'record_evaluation', lambda name, on: evaluations.append((name, on)))
-    assert pass_wakes_coalesced() and not wake_coalesce_enabled()
-    assert evaluations == [(WAKE_COALESCE_ENV, True)] * 2  # the canary is visible in omi_flag_evaluations_total
+    assert pass_wakes_coalesced() and wake_coalesce_cohort('r') == 'passes'
+    assert evaluations == [(WAKE_COALESCE_ENV, True)] * 2 + [(conversations_v3.WAKE_COALESCE_ON_PERCENT_ENV, False)]
     assert wake_coalesce.OrdinaryWakes(derive=False).coalesce  # C2
     assert wake_coalesce.continuation_name('unvisited', 'token') == {'continuation': 'unvisited'}  # C3
     marks.owed_since = NOW - timedelta(minutes=5)

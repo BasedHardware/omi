@@ -117,6 +117,17 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 	p.legacyEmptyWire(row, step == stepNoise)
 }
 
+// CardHold applies transcribing_hold.project to a caller-owned card and its
+// structured map. Cards do not run detail history or load job admissions.
+func CardHold(row readmodel.Row, now time.Time) error {
+	p := newProjector(nil, now)
+	p.holdProject(row, false, nil)
+	if p.err != nil {
+		return p.err
+	}
+	return nil
+}
+
 // DetailHold is the detail route's transcribing hold and historical projection. It returns
 // a *RaiseError where Python raises.
 func DetailHold(

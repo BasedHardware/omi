@@ -15,6 +15,9 @@ import (
 //go:embed summary_cohort.sql
 var cohortSQL string
 
+//go:embed summary_cohort_deletions.sql
+var cohortDeletionsSQL string
+
 // CohortRow contains only the aggregate columns of the reviewed query.
 // A null revision preserves missing coverage for Pipeline's decision.
 type CohortRow struct {
@@ -34,12 +37,24 @@ type CohortRow struct {
 
 var cohortRevision = regexp.MustCompile("^[0-9a-f]{40}$")
 
+// CohortSnapshot keeps the query result and its erasure evidence together.
+// DeletedObligations is the `deleted_in_window` count: sessions deleted in the
+// window, from migration 020's identifier-free counter, read by one fixed
+// statement in the same snapshot after the cohort rows. It is nil only when
+// that read failed, which must be treated as unknown.
+type CohortSnapshot struct {
+	Rows               []CohortRow
+	DeletedObligations *int64
+}
+
 // ReadSummaryCohort observes one snapshot. Even on success the only exit
 // from this transaction is rollback, before any output can be published.
-func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (report []CohortRow, err error) {
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (report CohortSnapshot, err error) {
+	// One snapshot for both reads. A delete that commits after the first
+	// statement is invisible to the second, so rows and counter cannot disagree.
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
 	defer func() {
 		cleanup, cancel := pg.Cleanup(ctx, 3*time.Second)
@@ -47,25 +62,30 @@ func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (re
 		err = errors.Join(err, tx.Rollback(cleanup))
 	}()
 	if _, err = tx.Exec(ctx, "SET LOCAL statement_timeout = '30s'; SET LOCAL lock_timeout = '2s'"); err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
 	rows, err := tx.Query(ctx, cohortSQL, start)
 	if err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
-	report, err = pgx.CollectRows(rows, pgx.RowToStructByPos[CohortRow])
+	report.Rows, err = pgx.CollectRows(rows, pgx.RowToStructByPos[CohortRow])
 	if err != nil {
-		return nil, err
+		return CohortSnapshot{}, err
 	}
-	for i := range report {
-		r := &report[i]
+	for i := range report.Rows {
+		r := &report.Rows[i]
 		r.Cutoff = r.Cutoff.UTC()
 		if r.Kind != "external_upload" && r.Kind != "native_record" && r.Kind != "wal" {
-			return nil, errors.New("invalid cohort kind")
+			return CohortSnapshot{}, errors.New("invalid cohort kind")
 		}
 		if r.Revision != nil && !cohortRevision.MatchString(*r.Revision) {
-			return nil, errors.New("invalid cohort revision")
+			return CohortSnapshot{}, errors.New("invalid cohort revision")
 		}
 	}
+	var deleted int64
+	if err = tx.QueryRow(ctx, cohortDeletionsSQL, start).Scan(&deleted); err != nil {
+		return CohortSnapshot{}, err
+	}
+	report.DeletedObligations = &deleted
 	return report, nil
 }
