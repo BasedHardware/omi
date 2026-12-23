@@ -3757,7 +3757,7 @@ def update_conversation(
         from utils.conversations.v3.triggers import changed
 
         try:
-            changed(uid, conversation_id, source='audio_rearm')
+            changed(uid, conversation_id, source='audio_rearm', capture_open=before.get('status') == 'in_progress')
         except Exception as error:  # the write committed; opening the conversation rebuilds its pieces
             logger.warning('v3 audio re-arm deferred exception_type=%s', type(error).__name__)
     return True
@@ -5559,6 +5559,7 @@ def update_conversation_segments(
     doc_ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
 
     v3_recording = [False]
+    v3_speech_landed = [False]
     tail_language: list[str | None] = [None]
 
     @track_queue_transaction(firestore.transactional)
@@ -5569,6 +5570,7 @@ def update_conversation_segments(
         current = doc_snapshot.to_dict() or {}
         tail_language[0] = None
         v3_recording[0] = bool(current.get('recording'))
+        v3_speech_landed[0] = False
         if current.get('record_projection_revision') and segment_update_fields is None:
             # The durable record owns the finalized capture. A delayed socket
             # flush cannot append its provisional twin after projection.
@@ -5774,6 +5776,7 @@ def update_conversation_segments(
                 speech = ('id', 'start', 'end', 'text')
                 if [[r.get(k) for k in speech] for r in before] != [[r.get(k) for k in speech] for r in accepted]:
                     update_payload[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                    v3_speech_landed[0] = True
         prepared_payload = _prepare_conversation_for_write(
             update_payload,
             uid,
@@ -5820,7 +5823,7 @@ def update_conversation_segments(
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed
 
-            changed(uid, conversation_id, source='speech_write')
+            changed(uid, conversation_id, source='speech_write', **({} if v3_speech_landed[0] else {'speech': False}))
     return result
 
 

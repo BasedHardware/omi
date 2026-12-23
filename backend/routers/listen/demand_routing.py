@@ -19,6 +19,8 @@ from config.live_stt_recovery import session_recovery_enabled
 from utils.stt.live_rollout import managed_chain_enabled
 from utils.stt.demand_consumers import realtime_consumer_active
 from utils.stt.demand_presence import update_presence
+from utils.conversations.v3 import hidden_wait, triggers as v3_triggers
+from utils.executors import db_executor, run_blocking
 
 # Presence entries lease for 30s in Redis. A single missed heartbeat is bridged
 # with the last good answer for at most this long; anything longer or repeated
@@ -98,6 +100,7 @@ class LiveDemandRouting:
         self._presence_misses = 0
         self._presence_good: tuple[float, bool] | None = None
         self._presence_published: float | None = None
+        self._published_state: str | None = None
         self._served_window = False
         self.policy = DemandPolicy()
         self.socket_id = uuid.uuid4().hex
@@ -130,9 +133,8 @@ class LiveDemandRouting:
 
     async def publish(self, *, tolerate_miss: bool = True) -> bool:
         async with self._presence_lock:
-            snapshot = await update_presence(
-                self.receiver.host.request.uid, self.socket_id, 'close' if self.closed else self.policy.state
-            )
+            uid, state = self.receiver.host.request.uid, 'close' if self.closed else self.policy.state
+            snapshot = await update_presence(uid, self.socket_id, state)
             now = time.monotonic()
             if not snapshot.unavailable:
                 # Only a landed write consumes the heartbeat slot; a failed one
@@ -141,6 +143,12 @@ class LiveDemandRouting:
                 self._presence_misses = 0
                 self._presence_good = (now, snapshot.visible)
                 self._presence_unavailable = False
+                if state == 'visible' and self._published_state != 'visible' and hidden_wait.enabled(uid):
+                    # Speech that waited while nobody could see it is planned now, not at the next write.
+                    self.receiver.host.spawn(
+                        run_blocking(db_executor, v3_triggers.hidden_requested, uid), name='v3_hidden_requested'
+                    )
+                self._published_state = state
                 return snapshot.visible
             self._presence_misses += 1
             good = self._presence_good

@@ -25,7 +25,7 @@ from config.conversations_v3 import (
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
-from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
+from utils.conversations.v3 import card_trace, finish_landing, handoff, hidden_wait, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
 from utils.stt.demand_presence import owner_presence
 
@@ -155,12 +155,14 @@ def enqueue(
     c1_cohort=None,
     continuation=None,
     outline_open_id=None,
+    hidden_deadline=False,
 ):
     """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
     create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
 
     ``owed_since`` (C1): the owed epoch of a write to already-owed work, named ``-owed-<epoch>-<slot>``.
-    ``continuation`` (C3): ``'unvisited'`` (``-<minute>-unvisited``) or ``'backoff'`` (``-backoff-<second>``)."""
+    ``continuation`` (C3): ``'unvisited'`` (``-<minute>-unvisited``) or ``'backoff'`` (``-backoff-<second>``).
+    ``hidden_deadline`` (``hidden_wait``): ``-hidden-<second>``. A revision that predates the field runs a full pass."""
     if settlement and not settle_older_enabled(uid):
         return  # #26771 is off for this owner: no settlement wake is dispatched, as on main
     # A fractional silence deadline must have elapsed when reconcile runs.
@@ -195,6 +197,9 @@ def enqueue(
         # only at the same delivery second, including across repeated builder passes.
         task_id = f'{prefix}-settle-{scheduled}'
         payload['trigger'] = 'settlement_deadline'
+    elif hidden_deadline:
+        task_id = f'{prefix}-hidden-{scheduled}'
+        payload['hidden_deadline'] = True
     elif owed_since is not None:
         task_id = f'{prefix}-owed-{int(owed_since.timestamp())}-{scheduled // OWED_SLOT_SECONDS}'
     elif continuation is not None:
@@ -453,13 +458,56 @@ def _wake_held_finish(uid, cid, landed_at):
     return created
 
 
-def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_key=None):
-    """``wake_key`` names a wake that must not share this minute's task name with an earlier one.
+def _hidden_deadline_task(uid):
+    return lambda at: enqueue(uid, source='hidden_silence', at=at, hidden_deadline=True)
+
+
+def hidden_deadline_due(uid):
+    return hidden_wait.due(uid, _hidden_deadline_task(uid))
+
+
+def hold_hidden_group(uid, **group):
+    return hidden_wait.group(uid, _hidden_deadline_task(uid), **group)
+
+
+def hidden_requested(uid):
+    """Someone asked to see speech that waits for a hidden owner's silence deadline: plan it at today's pace."""
+    if not hidden_wait.pending_speech(uid):
+        return
+    try:
+        if not enqueue(uid, source='hidden_request'):
+            # This minute's task may have run before the speech; no later write is certain to wake the owner.
+            enqueue(uid, source='hidden_request', at=datetime.now(timezone.utc) + timedelta(minutes=1))
+    except Exception as error:
+        logger.warning('event=v3_hidden_request outcome=enqueue_failed exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='conversations_v3',
+            from_mode='hidden_request',
+            to_mode='silence_deadline',
+            reason='enqueue_failed',
+            outcome='degraded',
+        )
+
+
+def _hidden_waits(uid, cid, source, *, speech, capture_open):
+    """Only a live capture's own writes wait. Batch, sync, repair, close and End wakes are never held."""
+    if source == 'speech_write':
+        return hidden_wait.write(uid, cid, _hidden_deadline_task(uid), speech=speech)
+    return source == 'audio_rearm' and capture_open and hidden_wait.audio(uid, cid)
+
+
+def changed(
+    uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_key=None, speech=True, capture_open=False
+):
+    """``speech`` False: the write changed no words. ``capture_open``: the recording is still capturing.
+    ``wake_key`` names a wake that must not share this minute's task name with an earlier one.
     ``source`` attributes the wake (``enqueue``); a held End's own wake is ``finish_landed``."""
     eligible = source in OWED_COALESCE_SOURCES and not manual_end and not wake_key
     cohort = wake_coalesce_cohort(cid) if eligible else None
     owed = {} if cohort == 'on' else None
     if store.mark_pending(uid, cid, manual_end=manual_end, **({'owed': owed} if owed is not None else {})):
+        if not manual_end and _hidden_waits(uid, cid, source, speech=speech, capture_open=capture_open):
+            return
         owed_since = (owed or {}).get('since')
         if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
             return

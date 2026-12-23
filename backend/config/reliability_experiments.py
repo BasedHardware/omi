@@ -59,6 +59,7 @@ SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
+HIDDEN_SILENCE_PLANNING_FLAG_KEY = 'hidden_silence_planning'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -412,6 +413,16 @@ EXPERIMENTS = {
         'the rule admits gets up to 100 of their explicit, learned and People spellings (about 3 document reads per '
         '15 minutes fleet-wide) and that owner\'s windows decode boosted. Off, the owner gets the empty entry with no '
         'read, so the worker forgets any phrases it held and decodes that owner exactly as before.'
+    ),
+    HIDDEN_SILENCE_PLANNING_FLAG_KEY: (
+        'While every live listen session of the owner hides the transcript (utils/stt/demand_presence.py), speech '
+        'only marks the recording pending and one builder task per owner waits for the silence deadline '
+        '(utils/conversations/v3/hidden_wait.py). When speech continued, that task moves itself without loading or '
+        'planning. Silence, End, Finish, the window cap, a visible transcript, and a Home, live or open-detail '
+        'request plan as before. Audio changes on an open recording wait for the wake at its close. An open '
+        'conversation is stored later for every reader that sends none of those requests, so turning it on needs '
+        'the product owner\'s approval. Off, or on any other presence answer, every write wakes the builder as '
+        'before, and a waiting task runs a full pass.'
     ),
 }
 

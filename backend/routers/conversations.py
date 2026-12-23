@@ -141,6 +141,7 @@ from utils.conversations import share_email
 from utils.conversations.meeting_receipt import record_finalized_meeting_receipt
 from utils.integration_telemetry import emit_posthog_event
 from utils.executors import (
+    ExecutorSaturatedError,
     conversation_list_executor,
     db_executor,
     llm_executor,
@@ -240,13 +241,31 @@ from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
 from utils.conversations.v3 import first_open as v3_first_open, unopened as v3_unopened
-from utils.conversations.v3 import service as v3_service
+from utils.conversations.v3 import hidden_wait, service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
 from utils.conversations import list_page_headers
 
 router = APIRouter()
+
+
+def _show_hidden_speech(uid: str) -> None:
+    """Experiment hidden_silence_planning: a reader asked, so speech waiting for silence is planned at today's pace.
+    The answer in hand is unchanged; the next read has it."""
+    if not hidden_wait.enabled(uid):
+        return
+    try:
+        submit_with_context(db_executor, v3_triggers.hidden_requested, uid)
+    except ExecutorSaturatedError as error:
+        logger.warning('event=v3_hidden_request outcome=not_submitted exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='conversations_v3',
+            from_mode='hidden_request',
+            to_mode='silence_deadline',
+            reason='capacity_full',
+            outcome='degraded',
+        )
 
 
 @router.get('/v1/conversations/live', response_model=ConversationsLiveResponse, response_model_exclude_unset=True)
@@ -260,6 +279,7 @@ def get_live_conversation(
     enabled = conversations_v3_enabled(uid)
     if not enabled:
         return {'v3': False, 'conversation': None}
+    _show_hidden_speech(uid)
     now = datetime.now(timezone.utc)
     row, complete = conversations_v3_live.live_window_lookup(
         uid, now=now, max_idle=v3_live.MAX_IDLE, pick=v3_live.active
@@ -1541,6 +1561,8 @@ def get_conversations(
     page: Dict[str, Any] = {}
     reveal = include_discarded or sources or folder_id or starred is not None or statuses != 'processing,completed'
     default_home = not (reveal or start_date or end_date)
+    if default_home and offset == 0 and not cursor:
+        _show_hidden_speech(uid)
     accepts_compact = bool(request and request.headers.get(list_transcript.HEADER) == list_transcript.VERSION)
     # A v3 Home is built from derived rows. Intake holdouts stay on legacy Home,
     # which also shows their v3-derived cards and legacy pieces held for notes.
@@ -1962,6 +1984,8 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
+    if conversation.get('v3_derived') and conversation.get('status') == 'in_progress':
+        _show_hidden_speech(uid)
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))

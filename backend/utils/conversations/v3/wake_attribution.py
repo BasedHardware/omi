@@ -53,6 +53,8 @@ WAKE_SOURCES = frozenset(
         'summary_open',  # unopened.promote: an explicit GUI open releases a deferred first summary
         'outline_open',  # routers/conversations.py hands off recovery when an explicit detail open finds a busy builder
         # The builder's own continuations (service.py)
+        'hidden_silence',  # hidden_wait: the one deadline task of an owner whose transcript is hidden
+        'hidden_request',  # triggers.hidden_requested: a visible transcript, Home or an open detail wants its speech
         'self_group',  # one wake per unfinished group after a committed pass
         'self_hold',  # a held manual-end cut's wait ends
         'self_settle',  # a held older stretch's settlement deadline
@@ -131,6 +133,7 @@ NAME_CLASSES = (
     ('settle', re.compile(rf'{_OWNER}-settle-\d+')),
     # SCA-6050 Phase 1: a write's wake for owed work (C1) and a paged pass's coalesced continuation (C3).
     ('owed', re.compile(rf'{_OWNER}-owed-\d+-\d+')),
+    ('hidden', re.compile(rf'{_OWNER}-hidden-\d+')),  # SCA-10535: a hidden owner's silence deadline
     ('unvisited', re.compile(rf'{_OWNER}-\d+-unvisited')),
     ('backoff', re.compile(rf'{_OWNER}-backoff-\d+')),
     ('continue', re.compile(rf'{_OWNER}-continue-{_HEX}')),  # triggers.enqueue_continuation
@@ -162,6 +165,7 @@ DELIVERY_OUTCOMES = frozenset(
         'raced',
         'done',
         'memory_owed',
+        'hidden_wait',  # a hidden owner's deadline task: speech continued, nothing was loaded or planned
         'busy',
         'deferred',
         'budget_yield',

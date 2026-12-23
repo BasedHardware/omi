@@ -113,9 +113,13 @@ def _log_unavailable(kind: str) -> None:
     logger.warning('demand_presence_unavailable error_class=%s', kind)
 
 
-def _key(uid: str) -> str:
+def owner_key(name: str, uid: str) -> str:
     digest = hashlib.sha256(uid.encode()).hexdigest()
-    return f'omi:live-stt:demand-v1:{stage()}:{digest}'
+    return f'omi:live-stt:{name}:{stage()}:{digest}'
+
+
+def _key(uid: str) -> str:
+    return owner_key('demand-v1', uid)
 
 
 async def update_presence(uid: str, socket_id: str, state: str) -> PresenceSnapshot:

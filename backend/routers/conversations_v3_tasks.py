@@ -42,7 +42,8 @@ SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 class ReconcileRequest(BaseModel):
     """A builder task. ``stage`` and ``cid`` can target one summary or outline recovery. ``lane`` routes
     split-queue accounts (utils/conversations/v3/handoff.py). ``finish_landed_at`` carries the
-    speech timestamp for a held End's post-commit wake."""
+    speech timestamp for a held End's post-commit wake. ``hidden_deadline`` marks a hidden owner's silence
+    deadline (utils/conversations/v3/hidden_wait.py)."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
@@ -52,6 +53,7 @@ class ReconcileRequest(BaseModel):
     finish_landed_at: AwareDatetime | None = None
     card_wake_ms: tuple[int, int] | None = None
     c1_cohort: Literal['on', 'passes'] | None = None
+    hidden_deadline: bool = False
     c1_wake_ms: int | None = Field(default=None, ge=0, le=2**63 - 1)
 
     @field_validator('trigger', mode='wrap')
@@ -86,6 +88,9 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     elif body.trigger == SETTLEMENT_DEADLINE:
         # A held older stretch's settlement deadline (#26771): a background pass the queue retries while the
         # owner is busy, so the deadline is never acknowledged unplanned.
+        outcome = await service.reconcile(body.uid, background=True)
+    elif body.hidden_deadline:
+        # Speech ended: the same retry while busy, because no later write is certain to wake this owner.
         outcome = await service.reconcile(body.uid, background=True)
     elif body.trigger != 'native_manual_ready':
         seen['outcome'] = await service.reconcile(body.uid, background=True)
@@ -125,7 +130,7 @@ async def _continue_now(
     ``conversations-v3`` (without ``lane='user'``) when a user-queue delivery yielded after its manual Ends."""
     queue_name = request.headers.get('x-cloudtasks-queuename')
     # Charge the extra delivery to the original cohort. Only the write wake supplies latency.
-    payload = body.model_dump(mode='json', exclude_none=True, exclude={'c1_wake_ms'})
+    payload = body.model_dump(mode='json', exclude_none=True, exclude={'c1_wake_ms', 'hidden_deadline'})
     if hand_back_to_builder and queue_name == triggers.queue(handoff.USER):
         queue_name = triggers.queue()
         payload.pop('lane', None)
@@ -157,6 +162,14 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
         with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
             body.uid, request.headers, _retry, body.card_wake_ms
         ):
+            # A retried delivery already owed its pass: it never waits again.
+            if (
+                body.hidden_deadline
+                and not _retry
+                and not await run_blocking(db_executor, triggers.hidden_deadline_due, body.uid)
+            ):
+                seen['outcome'] = 'hidden_wait'
+                return {'outcome': 'hidden_wait'}
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
                 return await _builder_task(body, seen)
             with pass_budget.limit() as budget:

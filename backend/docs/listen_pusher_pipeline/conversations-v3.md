@@ -256,6 +256,8 @@ wake per committed pass and every settlement deadline. An earlier settlement rep
 C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
 Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
 for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Budget continuations keep only the cohort.
+The `hidden_silence_planning` rule (default off) plans a hidden recording at its silence deadline through
+`hidden_deadline` tasks, not per write. [Contract](changes/2026-12-23-v3-hidden-silence-planning.md).
 
 At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
 Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.

@@ -89,6 +89,7 @@ from utils.conversations.v3 import (
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
+from utils.conversations.v3 import hidden_wait
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.conversations.v3 import outline_replay, outline_reuse, size_park
@@ -1138,6 +1139,22 @@ async def _reconcile_outlines(
     return outlines, cache
 
 
+async def _forget_hidden_wait(uid: str, derive: bool, on_open: bool) -> None:
+    if not (derive or on_open) and hidden_wait.enabled(uid):
+        await run_blocking(db_executor, hidden_wait.clear, uid)
+
+
+async def _still_pending(uid, deferred, unlocked_page, derive) -> bool:
+    # Size-quarantined recordings stay pending for repair; they must not keep the owner's pass chain hot.
+    skip = {*deferred, *(unlocked_page.quarantined if unlocked_page is not None else ())}
+    if not derive and hidden_wait.enabled(uid):
+        # Speech written since the pass loaded waits for the hidden owner's silence deadline.
+        skip |= await run_blocking(db_executor, hidden_wait.covered, uid)
+    if skip:
+        return await run_blocking(db_executor, has_pending, uid, skip)
+    return await run_blocking(db_executor, has_pending, uid)
+
+
 async def _after_projection(
     uid,
     key,
@@ -1156,7 +1173,9 @@ async def _after_projection(
     now,
 ):
     wakes = wake_coalesce.OrdinaryWakes(derive)  # SCA-6050 C2: only the earliest ordinary wake is created
-    if moved:
+    hides = not (derive or on_open) and hidden_wait.enabled(uid)
+    holds = [r[outline.HOLD_UNTIL] for r in recordings.values() if r.get(outline.HOLD_UNTIL) is not None]
+    if moved and not (hides and moved <= await run_blocking(db_executor, hidden_wait.covered, uid)):
         # Live speech arrived during the pass: the snapshot's windows are committed and the moved
         # recordings stay owed. Wake the owner at the next minute instead of an immediate re-pass,
         # which would race the same live recording again.
@@ -1170,8 +1189,25 @@ async def _after_projection(
             delay = lock_delay if group['outline_ready'] else min(silence_gap, lock_delay)
             settle_from = group.get('settle_from', group['end'])
             at = max(settle_from + delay, now + timedelta(minutes=1))
+            if (
+                hides
+                and not (group['outline_ready'] or holds)
+                and any(recordings[rid].get('status') == 'in_progress' for rid in outline.group_rids(group))
+                and await run_blocking(
+                    db_executor,
+                    partial(
+                        triggers.hold_hidden_group,
+                        uid,
+                        at=at,
+                        settle_from=settle_from,
+                        start=group['lines'][0]['start'],
+                    ),
+                )
+            ):
+                # The conversation a hidden capture is still adding to. Kept out of ``wakes``: that wait can move
+                # without a pass, so it must not stand in for a finished conversation's own deadline.
+                continue
             await wakes.add(at, partial(enqueue, uid, source='self_group', at=at))
-    holds = [r[outline.HOLD_UNTIL] for r in recordings.values() if r.get(outline.HOLD_UNTIL) is not None]
     if holds and not derive:
         # A held manual-end cut applies when its wait ends, even if no transcript lands.
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
@@ -1954,6 +1990,7 @@ async def reconcile(
         # The reliability experiments below are read on this event loop, which answers from what was last
         # learned for the account. Learn it on a worker thread first, so a pass never misses a switch.
         await reliability_experiments.warm(uid)
+        await _forget_hidden_wait(uid, derive, on_open)  # before the load: see hidden_wait
         cohesion = stretch_cohesion_enabled()
         silence_seconds, lock_seconds = boundary_seconds(cohesion=cohesion and not derive)
         if historical_timing is not None:
@@ -2440,13 +2477,7 @@ async def reconcile(
     pass_timing.mark('summaries')
     if moved:
         return 'committed'
-    # Size-quarantined recordings stay pending for repair; they must not keep the owner's pass chain hot.
-    skip = {*deferred, *(unlocked_page.quarantined if unlocked_page is not None else ())}
-    pending = (
-        await run_blocking(db_executor, has_pending, uid, skip)
-        if skip
-        else await run_blocking(db_executor, has_pending, uid)
-    )
+    pending = await _still_pending(uid, deferred, unlocked_page, derive)
     # A held row whose settlement wake could not be created keeps the chain going until a pass creates it.
     pending = pending or settlement_unscheduled
     pass_timing.mark('tail')
@@ -2996,6 +3027,10 @@ async def sweep():
                 metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc(skipped))
             if ids <= held:
                 continue
+            ids -= held
+        if ids <= await run_blocking(db_executor, hidden_wait.covered, uid):
+            wake_attribution.wake('sweep', 'skipped')
+            continue
         users.add(uid)
         await run_blocking(db_executor, enqueue, uid, source='sweep')
     cursor = None
