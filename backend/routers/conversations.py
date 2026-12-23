@@ -36,6 +36,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
+from database.conversation_disclosure import disclose
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -116,6 +117,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from utils.conversations import media_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -336,19 +338,34 @@ def _get_valid_conversation_by_id(
         conversation = conversations_db.get_sync_redirected_conversation(
             uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
         )
-        if (
-            not conversation
-            or conversations_db.is_soft_deleted(conversation)
-            or is_pre_pairing_quarantined(conversation)
-        ):
+        if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
-    if conversation.get('recording') and not allow_recording:
+    visible = (
+        media_disclosure.is_visible(uid, conversation.get('id'), conversation)
+        if follow_sync_bridge
+        else media_disclosure.pairing_allows(uid, conversation)
+    )
+    if not visible:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    # Finalization can return a source on a retry, including after losing the admission race.
+    # A reduced transcript is output-only and cannot authorize a new projection.
+    if (conversation.get('recording') and not allow_recording) or (
+        allow_recording and disclose(uid, conversation, capture=True).row is not conversation
+    ):
         raise HTTPException(status_code=404, detail="Conversation not found")
     _heal_locked_conversations_if_eligible(uid, [conversation])
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
+    if follow_sync_bridge:
+        card = media_disclosure.project_card(uid, conversation['id'], conversation, owner=True)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if card is not conversation:
+            _assert_detail_visible(conversation, None)
+            return card
     return conversation
 
 
@@ -1962,6 +1979,8 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
+    if isinstance(conversation, media_disclosure.IntervalView):
+        return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
@@ -2514,6 +2533,9 @@ def _delete_privacy_audio_after_response(
     uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
 ) -> None:
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+    from database.firestore_transaction_retry import FirestoreContentionExhausted
+    from google.api_core.exceptions import Aborted, InvalidArgument
+    from utils.other.firestore_contention import is_contention
 
     try:
         delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
@@ -2532,6 +2554,22 @@ def _delete_privacy_audio_after_response(
             'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
             sanitize(error),
         )
+        return
+    except (
+        DestructiveOperationInProgress,
+        DestructiveGateTakeover,
+        LegalHoldAuthorityUnavailable,
+        FirestoreContentionExhausted,
+        Aborted,
+        InvalidArgument,
+        ValueError,
+    ) as error:
+        if isinstance(error, (InvalidArgument, ValueError)) and not is_contention(error):
+            raise
+        # The 204 is already sent. Leave the runner's revision intact or arm a retry.
+        if owed_revision is None:
+            conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
+        logger.info('event=conversation_audio_purge outcome=gate_busy')
         return
     if owed_revision is not None:
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
@@ -3263,25 +3301,21 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     if not uid:
         raise HTTPException(status_code=404, detail="Conversation is private")
 
+    # A deletion marker revokes the link even while the card still exists.
     try:
-        if account_deletion_blocks_user_work(uid):
-            raise HTTPException(status_code=404, detail="Conversation is private")
+        revoked = account_deletion_blocks_user_work(uid) or conversation_tombstones.is_deleted(uid, conversation_id)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-
-    # A delete that failed after its tombstone leaves the row: the tombstone still revokes the link.
-    # Checked before the full read, so a revoked link answers like a private one.
-    try:
-        tombstoned = conversation_tombstones.is_deleted(uid, conversation_id)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    if tombstoned:
+    if revoked:
         raise HTTPException(status_code=404, detail="Conversation is private")
 
     try:
         conversation = _get_valid_conversation_by_id(uid, conversation_id)
+        conversation = media_disclosure.project_card(uid, conversation_id, conversation)
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
         if exc.status_code == 404:
             raise HTTPException(status_code=404, detail="Conversation is private") from exc

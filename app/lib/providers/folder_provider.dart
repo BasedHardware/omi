@@ -133,6 +133,7 @@ class FolderProvider extends ChangeNotifier {
         return true;
       } else {
         await loadFolders();
+        if (generation != _sessionGeneration) return false;
         _error = 'Failed to delete folder';
         notifyListeners();
       }
@@ -140,6 +141,7 @@ class FolderProvider extends ChangeNotifier {
       if (generation != _sessionGeneration) return false;
       Logger.debug('Error deleting folder: $e');
       await loadFolders();
+      if (generation != _sessionGeneration) return false;
       _error = 'Failed to delete folder';
       notifyListeners();
     }
@@ -216,13 +218,10 @@ class FolderProvider extends ChangeNotifier {
   /// Get the default folder
   Folder? get defaultFolder => _folders.firstWhereOrNull((f) => f.isDefault);
 
-  void clearUserData() {
+  @override
+  void dispose() {
     _sessionGeneration++;
-    _folders = [];
-    _selectedFolderId = null;
-    _isLoading = false;
-    _error = null;
-    notifyListeners();
+    super.dispose();
   }
 
   void clearError() {

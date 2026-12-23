@@ -84,7 +84,11 @@ from database.ports.folders import FolderCreate
 from database.ports.people import PersonDraft
 from database.memories import MemoryListIndexState
 from database.funded_usage_session import LegacyUsageSession
-from database.memory_outbox_worker import CanonicalMemoryOutboxSideEffects, CanonicalMemoryOutboxWorkerConfig
+from database.memory_outbox_worker import (
+    CanonicalMemoryOutboxSideEffects,
+    CanonicalMemoryOutboxWorkerConfig,
+    ExactCandidate,
+)
 from utils.other.list_budget import ListReadBudget
 from database.memory_vector_repair_outbox_worker import VectorRepairOutboxWorkerTickConfig
 
@@ -469,6 +473,7 @@ for _entry in task_filter_entries():
     _add(_entry)
 
 
+_add(DriverEntry("utils.support.dsar_export._require_audio_clearance", base={"uid": UID, "sections": {}}))
 _add(DriverEntry('database._client.get_users_uid'))
 _add(
     DriverEntry(
@@ -3041,7 +3046,10 @@ _add(
                 vector_delete=lambda *a, **k: True,
             ),
         },
-        domains={'now': [None, T0]},
+        domains={
+            'now': [None, T0],
+            'candidate': [None, ExactCandidate(event_id='evt-1', expired=False, clock=lambda: T0, guard=noop)],
+        },
     )
 )
 _add(

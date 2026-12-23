@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Iterable, List, Optional, Protocol, Sequence
 
+from config.memory_l1_admission import memory_l1_owner_inference_enabled
 from config.refactor_modes import serving_for
 from utils.conversations.transcript_repeats import canonical_prompt_segments
 from database.auth import get_user_name
@@ -210,6 +211,14 @@ def conversation_action_item_speaker_labels(
     return labels
 
 
+def owner_voice_unlabelled(segments: Sequence[Any]) -> bool:
+    """No segment carries an owner label and the extractor may judge who the owner is (kill switch).
+
+    Weak or contradictory labels are not "unlabelled": they keep the untrusted-identity path.
+    """
+    return memory_l1_owner_inference_enabled() and not any(_owner_evidence_view(s).is_user for s in segments)
+
+
 def memory_transcript_from_segments(
     segments: List[TranscriptSegment],
     *,
@@ -222,6 +231,10 @@ def memory_transcript_from_segments(
     existing presentation and the original transcript segments are untouched.
     """
     rendered_segments, owner_note = owner_safe_transcript_segments(segments)
+    if owner_note and owner_voice_unlabelled(segments):
+        owner_note = (
+            '[No voice is labelled as the account owner: the voice match is missing, so any speaker may be the owner]'
+        )
     transcript = TranscriptSegment.segments_as_string(rendered_segments, user_name=user_name, people=people)
     return f"{owner_note}\n{transcript}" if owner_note and transcript else transcript
 
