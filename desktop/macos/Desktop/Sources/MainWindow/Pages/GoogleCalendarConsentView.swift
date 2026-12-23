@@ -1,6 +1,7 @@
 import OmiTheme
 import SwiftUI
 
+/// Explains the data imported before opening the Google consent flow.
 /// Shared by the Calendar sheet in Apps, onboarding and Settings.
 struct GoogleCalendarConsentView: View {
   let connect: () -> Void

@@ -594,11 +594,11 @@ actor APIClient {
     let endpoint = endpointLabel(for: request)
     let (data, response) = try await session.data(for: request)
     try validateExpectedOwner(authPolicy)
-    guard let httpResponse = response as? HTTPURLResponse else {
-      throw APIError.invalidResponse
-    }
-
+    guard let httpResponse = response as? HTTPURLResponse else { throw APIError.invalidResponse }
     if httpResponse.statusCode == 401 {
+      if Self.isCalendarReconnect(endpoint: endpoint, data: data) {
+        throw CalendarReaderError.sessionExpired
+      }
       guard authPolicy.allowsAuthRetry else {
         throw APIError.unauthorized
       }

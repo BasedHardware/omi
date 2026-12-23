@@ -12,6 +12,15 @@ private let googleCalendarReadKey = "google_calendar_read"
 private let googleCalendarAppKey = "google_calendar"
 
 extension APIClient {
+  /// A revoked Google grant is independent of Omi login. Recognize only
+  /// the Calendar router's explicit reconnect response before Firebase retry.
+  static func isCalendarReconnect(endpoint: String, data: Data) -> Bool {
+    guard endpoint.hasSuffix("/v1/calendar/google/events") || endpoint.hasSuffix("/v1/calendar/google/calendars")
+    else { return false }
+    return OmiHTTPTransport.extractErrorDetail(from: data)
+      == "Google Calendar authentication expired. Please reconnect."
+  }
+
   func googleCalendarSelection(
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
   ) async throws -> GoogleCalendarSelection {

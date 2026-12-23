@@ -343,6 +343,10 @@ import XCTest
       }
       let status = await reader.verifyConnection()
       XCTAssertEqual(status, .needsSignIn(message: CalendarReaderError.sessionExpired.localizedDescription))
+      XCTAssertEqual(AuthRetryURLStub.attempts, 2, "A Google revocation must not trigger Firebase refresh")
+      XCTAssertFalse(
+        APIClient.isCalendarReconnect(
+          endpoint: "/v1/calendar/google/events", data: Data(#"{"detail":"Invalid Firebase token"}"#.utf8)))
       XCTAssertTrue(RuntimeOwnerIdentity.isAuthorizationCurrent(owner))
     }
 

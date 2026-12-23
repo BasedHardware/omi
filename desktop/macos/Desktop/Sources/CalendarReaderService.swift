@@ -87,12 +87,7 @@ actor CalendarReaderService {
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
       return events.sorted { $0.startTime > $1.startTime }
     } catch APIError.httpError(400, "Google Calendar not connected") {
-      // The first attempt may have invalidated the grant during token refresh.
-      throw CalendarReaderError.sessionExpired
-    } catch APIError.unauthorized where RuntimeOwnerIdentity.isAuthorizationCurrent(owner) {
-      // Provider revocation can arrive between the status check and event read.
-      // A failing Omi session must still propagate as an authentication error.
-      _ = try await calendarAPI.googleCalendarGrantStatus(authorizationSnapshot: owner)
+      // The grant was removed between the status check and the read.
       throw CalendarReaderError.sessionExpired
     }
   }
