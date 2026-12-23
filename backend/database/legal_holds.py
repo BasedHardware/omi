@@ -1160,6 +1160,7 @@ class UnitAuthority:
         self._ceiling = ceiling
         self.unresolved = False
         self.remote_ran = False
+        self.retry_seconds = 0.0  # Spent by audio purge retries under this token.
 
     def fence(self, transaction: Any) -> None:
         """Re-prove, in the caller's erasing transaction, no active hold and this unit's gate token."""

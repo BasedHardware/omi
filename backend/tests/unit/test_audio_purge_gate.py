@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
-from google.api_core.exceptions import Forbidden, PreconditionFailed
+from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
 
 from database import audio_purge, legal_holds as holds, raw_live_route_writes as routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -283,6 +283,92 @@ def test_definitive_rejection_releases_failed_gate(db):
     assert db.rows[GATE]['state'] == 'failed'
     assert not db.rows[GATE]['remote_inflight']
     assert write(db) == 'admitted'
+
+
+def busy():
+    return ServiceUnavailable('busy', response=Mock())
+
+
+def test_one_storage_503_does_not_lock_the_account(db, monkeypatch):
+    monkeypatch.setattr('time.sleep', Mock())
+    item = blob()
+
+    def delete(**kwargs):
+        if item.delete.call_count == 1:
+            raise busy()
+        # The longest retry still ends before recovery may claim this delete.
+        Clock.advance(60)
+        storage.reconcile_audio_purges()
+        excluded(db)
+
+    item.delete.side_effect = delete
+    with storage.audio_purge_gate(UID):
+        audio_purge.delete_generation(item)
+    first, second = item.delete.call_args_list
+    assert first == second
+    assert first.kwargs['if_generation_match'] == 17 and first.kwargs['if_metageneration_match'] == 3
+    assert db.rows[GATE]['state'] == 'completed'
+    assert write(db) == 'admitted'
+
+
+def test_missing_version_after_unanswered_delete_counts_as_deleted(db, monkeypatch):
+    monkeypatch.setattr('time.sleep', Mock())
+    item, following = blob(), blob('raw-live/owner/c/next')
+    item.delete.side_effect = [busy(), NotFound('gone', response=Mock())]
+    with storage.audio_purge_gate(UID):
+        audio_purge.delete_generation(item)
+        audio_purge.delete_generation(following)
+    following.delete.assert_called_once()
+    assert db.rows[GATE]['state'] == 'completed'
+    assert write(db) == 'admitted'
+
+
+def test_changed_version_after_unanswered_delete_is_never_deleted(db, monkeypatch):
+    monkeypatch.setattr('time.sleep', Mock())
+    item = blob()
+    item.delete.side_effect = [busy(), PreconditionFailed('newer version', response=Mock())]
+    with pytest.raises(PreconditionFailed):
+        with storage.audio_purge_gate(UID):
+            audio_purge.delete_generation(item)
+    assert item.delete.call_count == 2
+    assert all(call.kwargs['if_generation_match'] == 17 for call in item.delete.call_args_list)
+    assert write(db) == 'admitted'
+
+
+def test_other_rejection_cannot_settle_an_unanswered_delete(db, monkeypatch):
+    monkeypatch.setattr('time.sleep', Mock())
+    item = blob()
+    item.delete.side_effect = [busy(), Forbidden('protected', response=Mock())]
+    with pytest.raises(Forbidden):
+        with storage.audio_purge_gate(UID):
+            audio_purge.delete_generation(item)
+    excluded(db)
+
+
+def test_retry_time_is_shared_by_the_whole_sweep(db, monkeypatch):
+    elapsed = [0.0]
+    monkeypatch.setattr('time.monotonic', lambda: elapsed[0])
+    monkeypatch.setattr('time.sleep', Mock())
+    items = [blob(f'raw-live/owner/c/{n}') for n in range(5)]
+
+    def slow(outcomes):
+        def delete(**kwargs):
+            elapsed[0] += 10
+            if outcome := outcomes.pop(0):
+                raise outcome
+
+        return delete
+
+    for item in items:
+        item.delete.side_effect = slow([busy(), None])
+    with pytest.raises(ServiceUnavailable):
+        with storage.audio_purge_gate(UID):
+            for item in items:
+                audio_purge.delete_generation(item)
+    # The first delete spends 20 seconds, the second reaches 30 and may not retry.
+    assert [item.delete.call_count for item in items] == [2, 1, 0, 0, 0]
+    assert elapsed[0] == 30
+    excluded(db)
 
 
 def test_due_scan_from_prior_owner_cannot_retire_replacement(db, monkeypatch):

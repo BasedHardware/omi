@@ -3,16 +3,21 @@
 import json
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed
+from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed, RetryError
 from google.cloud import firestore
+from google.cloud.storage.retry import DEFAULT_RETRY
 
 from database import legal_holds as holds
 
 logger = logging.getLogger(__name__)
 _DELETE_TIMEOUT = 10
+# Shared by every delete under one token. Each mark renews the 90-second recovery
+# time, so one delete's retries always end before recovery may claim it.
+_RETRY_SECONDS = 30
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
 )
@@ -51,6 +56,15 @@ def _check_target(uid, path, generation, metageneration):
         raise ValueError('invalid audio purge generation')
 
 
+def _rejected(error):
+    return (
+        isinstance(error, GoogleAPICallError)
+        and error.response is not None
+        and isinstance(error.code, int)
+        and 400 <= error.code < 500
+    )
+
+
 def _delete(blob, generation, metageneration):
     blob.delete(
         if_generation_match=generation,
@@ -61,7 +75,7 @@ def _delete(blob, generation, metageneration):
 
 
 def delete_generation(blob):
-    """One synchronous, version-specific mutation. Never release on a lost response."""
+    """One version-specific mutation, retried in place. Never release on a lost response."""
     authority = holds.audio_purge_authority()
     if authority is None:
         blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
@@ -71,14 +85,31 @@ def delete_generation(blob):
     target = json.dumps([blob.bucket.name, blob.name, generation, metageneration])
     owner = dict(kind=authority.kind, token=authority.token, firestore_client=authority.client)
     holds.mark_remote_erasure(authority.uid, **owner, inflight=True, target=target)
+    unanswered: list[Exception] = []
+    retried: list[Exception] = []
+
+    def on_error(error):
+        retried.append(error)
+        if not _rejected(error):
+            unanswered.append(error)
+
+    retry = DEFAULT_RETRY.with_timeout(max(0.0, _RETRY_SECONDS - authority.retry_seconds))
+    started = time.monotonic()
     try:
-        _delete(blob, generation, metageneration)
-    except GoogleAPICallError as error:
-        # No SDK retry: a definitive rejection ends the only request. A timeout,
+        retry(_delete, on_error=on_error)(blob, generation, metageneration)
+    except (GoogleAPICallError, RetryError) as failure:
+        error = failure.cause if isinstance(failure, RetryError) else failure
+        # A missing or advanced version settles every attempt. Any other rejection
+        # settles only itself, so an earlier unanswered attempt stays marked. A timeout,
         # cancellation or transport break leaves the exact version for recovery.
-        if error.response is not None and isinstance(error.code, int) and 400 <= error.code < 500:
+        if _rejected(error) and (not unanswered or isinstance(error, (NotFound, PreconditionFailed))):
             holds.mark_remote_erasure(authority.uid, **owner, inflight=False)
-        raise
+            if unanswered and isinstance(error, NotFound):
+                return  # The unanswered attempt deleted this version.
+        raise error from None
+    finally:
+        if retried:
+            authority.retry_seconds += time.monotonic() - started
     holds.mark_remote_erasure(authority.uid, **owner, inflight=False)
 
 

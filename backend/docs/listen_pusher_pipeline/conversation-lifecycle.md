@@ -1391,10 +1391,11 @@ due time only schedules recovery. It never permits a write past a live gate.
 Non-cascade and developer deletes hand the running gate to a recoverable token for the prefix sweep, then take
 it back before deleting frames. Neither handoff admits writes or holds.
 
-Each delete records its bucket, path, generation and metageneration first, then runs with a 10-second timeout
-and no SDK retry. A timeout does not prove the server stopped, so recovery rotates the token and repeats that
-exact version. Success, absence or a failed precondition settles it. Otherwise the gate stays closed and a
-later tick retries. A late worker cannot clear the mark, delete another object or commit a route deletion.
+Each delete records its bucket, path, generation and metageneration first, then runs with a 10-second timeout.
+Transient storage errors retry that exact version in place, within 30 seconds shared by the whole sweep. A
+timeout does not prove the server stopped, so recovery rotates the token and repeats that exact version.
+Success, absence or a failed precondition settles it. Otherwise the gate stays closed and a later tick retries.
+A late worker cannot clear the mark, delete another object or commit a route deletion.
 
 Unmarked gates, broader outer operations and canonical pack rewrites keep the six-hour bound. Before rolling
 back past the last recovery-capable worker, drain marked requests: older workers cannot settle a remote mark.
