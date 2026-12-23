@@ -253,8 +253,22 @@ func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, au
 		return err
 	}
 	chunk.State = Pending
+	prior := chunk.Object
 	chunk.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
+	if err != nil || chunk.Object != prior {
+		return err
+	}
+	// Staging found the failed chunk's own object. A new hold counts its
+	// deadline from the object's age, so that age must start again.
+	if refresher, ok := s.Objects.(Refresher); ok {
+		chunk.Object, err = refresher.Refresh(ctx, a, chunk.Key, prior, audio)
+	}
 	return err
+}
+
+// Refresher rewrites a staged object in place, so its age starts again.
+type Refresher interface {
+	Refresh(context.Context, queue.Admitting, IdempotencyKey, ObjectRef, []byte) (ObjectRef, error)
 }
 
 // UploadHandle binds a session receipt to the complete set of decoded chunk keys.

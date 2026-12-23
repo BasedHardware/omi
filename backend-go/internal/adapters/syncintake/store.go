@@ -322,6 +322,16 @@ func (s *staging) Stage(ctx context.Context, a queue.Admitting, k session.Idempo
 	return ref, err
 }
 
+// Refresh replaces an existing generation, so it is never this admission's to
+// roll back.
+func (s *staging) Refresh(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, ref session.ObjectRef, data []byte) (session.ObjectRef, error) {
+	refresher, ok := s.Originals.(session.Refresher)
+	if !ok {
+		return ref, nil
+	}
+	return refresher.Refresh(ctx, a, k, ref, data)
+}
+
 // LookupUpload never claims an owner. Resolve only a live owner's exact
 // committed content ID and recheck the same pin before releasing the handle.
 func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (api.Status, error) {

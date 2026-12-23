@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -212,5 +213,51 @@ func TestResendKeepsOtherHeldFailuresClosed(t *testing.T) {
 			}
 			f.want(session.Failed, session.GPU)
 		})
+	}
+}
+
+// reusedObjects finds the failed chunk's own staged object, as the create-only
+// store does while the old audio is still kept, and refreshes it in place.
+type reusedObjects struct {
+	restagedObjects
+	old, fresh int64
+	refreshed  int
+}
+
+func (m *reusedObjects) Stage(_ context.Context, a queue.Admitting, key session.IdempotencyKey, _ []byte) (session.ObjectRef, error) {
+	return session.ObjectRef{URI: handoverURI(a.Tenant(), key), Generation: m.old}, nil
+}
+
+func (m *reusedObjects) Refresh(_ context.Context, _ queue.Admitting, _ session.IdempotencyKey, ref session.ObjectRef, _ []byte) (session.ObjectRef, error) {
+	if ref.Generation != m.old {
+		return session.ObjectRef{}, errors.New("refreshed the wrong generation")
+	}
+	m.refreshed++
+	return session.ObjectRef{URI: ref.URI, Generation: m.fresh}, nil
+}
+
+// A resend that finds the old staged audio still holds for six days from now,
+// not from when that audio was first staged.
+func TestResendWithTheOldStagedAudioGetsAFreshHold(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.holdOwner(true)
+	f.admit()
+	old := time.Now().Add(-7 * 24 * time.Hour).UnixMicro()
+	f.exec(fmt.Sprintf("UPDATE session_chunks SET object_generation=%d", old))
+	f.expireHold()
+	objects := &reusedObjects{old: old, fresh: time.Now().UnixMicro()}
+	intake := session.Intake{Queue: f.gpu.queue, Store: f.gpu.store, Objects: objects}
+	receipt, err := intake.AdmitUpload(t.Context(), "owner", []session.Audio{{Bytes: []byte("clip"),
+		CaptureStart: handoverKeyStart, Duration: 10, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":1}`)}},
+		session.UploadDetails{Files: 1, Lane: "fresh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := f.want(session.Pending, session.GPU)
+	if !receipt.Inserted || objects.refreshed != 1 || row.Object.Generation != objects.fresh {
+		t.Fatalf("reopen: %+v refreshed %d object %+v", receipt, objects.refreshed, row.Object)
+	}
+	if h := f.hold(); !h.held || !h.deadline {
+		t.Fatalf("hold counted from the old audio: %+v", h)
 	}
 }

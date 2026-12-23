@@ -68,6 +68,31 @@ func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key
 	return session.ObjectRef{URI: "gs://" + s.Bucket + "/" + name, Generation: created.Generation}, fresh, nil
 }
 
+// Refresh writes the same audio over ref's generation, so the object's age,
+// which the staging lifecycle and a hold's deadline count, starts again. It
+// replaces only that generation and never deletes it first; if another upload
+// already replaced it, the current generation is returned.
+func (s SessionObjects) Refresh(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef, audio []byte) (session.ObjectRef, error) {
+	loc, err := s.reference(a, key, ref, false)
+	if err != nil || len(audio) == 0 || len(audio) > maxSessionObject/2 {
+		return session.ObjectRef{}, ErrObjectRef
+	}
+	sealed, err := s.Codec.Seal(a.Tenant(), append([]byte("audio:"+string(key)+":"), audio...))
+	if err != nil {
+		return session.ObjectRef{}, err
+	}
+	object := &gcs.Object{Name: loc.name, ContentType: "application/octet-stream"}
+	written, err := s.Objects.Insert(s.Bucket, object).IfGenerationMatch(ref.Generation).
+		Media(strings.NewReader(sealed), googleapi.ChunkSize(0)).Context(ctx).Do()
+	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusPreconditionFailed {
+		written, err = s.Objects.Get(s.Bucket, loc.name).Context(ctx).Do()
+	}
+	if err != nil || written == nil || written.Generation <= 0 {
+		return session.ObjectRef{}, ErrStorageCall
+	}
+	return session.ObjectRef{URI: ref.URI, Generation: written.Generation}, nil
+}
+
 func validSessionKey(key session.IdempotencyKey) bool {
 	return len(key) == 64 && strings.Trim(string(key), "0123456789abcdef") == ""
 }
