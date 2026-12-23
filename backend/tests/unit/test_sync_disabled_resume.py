@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import socket
 from unittest.mock import Mock
 
 import pytest
@@ -89,6 +90,18 @@ def counted(action):
     before = read()
     action()
     return {result: value - before[result] for result, value in read().items() if value != before[result]}
+
+
+@pytest.mark.parametrize('handoff', ['false', 'true'])
+def test_the_upload_it_allows_beside_a_saved_original_is_accepted(rollover, check, monkeypatch, handoff):
+    # Production pins the general handoff off (runtime_env.yaml); the code default is on.
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', handoff)
+    # Optional Redis memos fail open.
+    monkeypatch.setattr(socket.socket, 'connect', Mock(side_effect=ConnectionRefusedError))
+    rollover.rows[ROW_PATH][ORIGINAL_FIELD] = 1
+    assert check().json() == {'allowed': True}
+    response = rollover.post()
+    assert (response.status_code, response.json()['status']) == (202, 'completed'), response.text
 
 
 @pytest.mark.parametrize('key', [FIRST, ROW_PATH])
