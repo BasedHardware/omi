@@ -1418,3 +1418,14 @@ Live flushes on a v3 recording row skip the search-index sync: [change note](cha
 * `CONVERSATION_BINARY_EXTENSIONS` is an empty-by-default comma-separated list. Only admit opaque, unindexed top-level byte extensions with no raw consumers. Never list a domain field or a field with its own codec. A large compressible extension stays under its own key as a single-entry `_omi_binary_zlib_v1` map. Python restores it within a shared 1 MiB expansion limit. No production fields are admitted here.
 * Verify the Python conversation detail, list, export, search, agent and v3 builder, Notes, delivery, edit, migration, retirement and erasure paths on every serving and rollback image. Verify Go standard owner detail and list, plus any raw readers or maintenance jobs for admitted fields. Enhanced Go projection remains outside the standard adapter's support. Block activation where a reader cannot resolve a manifest, including pre-multipart Python and old Go detail. Do not use the historical binary for rollback.
 * Roll back by turning off headroom writes and keeping compatible readers. Do not rewrite parents, delete children or change retention. Existing conversation recursive erasure, v3 removal and account wipe cover the same child collection. Confirm full readback and erasure on an above-limit seed and both error-count windows after serving.
+
+## Lost device matches
+
+Go Batch checks deletion records inside the transaction that would publish a
+reopened upload. New conversation tombstones include `started_at` and mark
+`has_merged_sources` when the survivor may hide an earlier donor. A null start
+keeps the text hidden. Only a legacy record without that field can use
+`created_at` more than one hour after capture end. An exact start must be
+strictly later than capture end. Both paths require a valid creation time.
+See the [timing sample and retry tests](changes/2026-12-23-lost-device-match.md)
+for the basis of the legacy margin.

@@ -807,10 +807,15 @@ def test_accept_transaction_reads_before_it_writes_and_keeps_the_first_tombstone
     else:
         monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', enabled)
     path = ('users', UID, 'conversations', 'c1')
-    store = StrictFirestore({path: {'created_at': 'original', 'sync_merged_from': ['donor'], 'status': 'processing'}})
+    start = datetime.now(timezone.utc)
+    row = {'created_at': 'original', 'started_at': start, 'sync_merged_from': ['donor'], 'status': 'processing'}
+    store = StrictFirestore({path: row})
     monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda *a, **k: None)
     conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store, expected_exists=True)
     first = dict(store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')])
+    assert first['started_at'] == start and first['has_merged_sources'] is True
+    assert 'sync_merged_from' not in first
+    store.rows[path].pop('started_at')
     conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store)
     assert store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')] == first
     assert store.rows[path]['deleted'] is True

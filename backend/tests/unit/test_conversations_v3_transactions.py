@@ -281,9 +281,10 @@ def test_pending_recording_audio_is_retained(strict):
 
 def test_purge_closes_recording_owner_before_storage_delete(strict):
     strict.rows[R] = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
+    strict.rows[R]['started_at'] = AT
     assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
     assert strict.rows[R]['deleted'] is True
-    assert ('users', 'synthetic', 'deleted_conversations', 'r') in strict.rows
+    assert strict.rows[_tombstone('r')]['started_at'] == AT
 
 
 def test_delete_subtracts_surviving_claim_from_merged_window(strict):

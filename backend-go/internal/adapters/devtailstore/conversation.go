@@ -64,7 +64,9 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 }
 
 func tombstoneConversation(tx *docstore.Tx, ref, tomb docstore.Ref, row doc, id, op string, now time.Time) error {
-	payload := doc{"cleanup_pending": op, "conversation_id": id, "deleted_at": now, "created_at": row["created_at"], "client_session_id": nested(row, "external_data")["from_segments_client_session_id"]}
+	payload := docstore.ConversationTombstone(id, row, now)
+	payload["cleanup_pending"] = op
+	payload["client_session_id"] = nested(row, "external_data")["from_segments_client_session_id"]
 	if err := tx.Create(tomb, payload); err != nil {
 		return err
 	}

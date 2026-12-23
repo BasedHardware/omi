@@ -32,6 +32,10 @@ func TestF36MergeCleanupRetainsSourcesAfterSurvivorLoss(t *testing.T) {
 	if bench.Exists(t, base+"a") || retractions["a"] != 1 {
 		t.Fatal("source replay spent retraction again")
 	}
+	marker := read(t, bench, "users/"+claimed.Owner+"/deleted_conversations/a")
+	if marker["started_at"] != store.Clock.Now().UTC() || marker["sync_merged_into"] != claimed.Target {
+		t.Fatal("merge cleanup lost donor evidence")
+	}
 	if _, err := bench.Raw.Doc(base + claimed.Target).Delete(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +81,7 @@ func cleanupFixture(t *testing.T) (Store, docstoretest.Bench, queue.Admitting, f
 	base := "users/" + owner + "/conversations/"
 	a := queuetest.Admitting(t, owner)
 	for _, id := range []string{"a", "b"} {
-		put(t, bench, base+id, document{"status": "completed"})
+		put(t, bench, base+id, document{"status": "completed", "started_at": store.Clock.Now().UTC()})
 	}
 	job, err := store.AdmitMerge(t.Context(), a, finalization.MergeRequest{Owner: owner, Sources: []string{"a", "b"}})
 	if err != nil {

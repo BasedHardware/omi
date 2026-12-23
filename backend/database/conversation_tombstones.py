@@ -73,14 +73,25 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
         _DEFERRED_BATCH_PURGES.reset(token)
 
 
+def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
+    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    marker = {
+        'conversation_id': conversation_id,
+        'deleted_at': now,
+        'created_at': row.get('created_at'),
+        'started_at': row.get('started_at'),
+    }
+    if row.get('sync_merged_from'):
+        marker['has_merged_sources'] = True
+    return marker
+
+
 def _tombstone_payload(conversation_id: str, row: dict) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
-        'conversation_id': conversation_id,
-        'deleted_at': datetime.now(timezone.utc),
+        **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
-        'created_at': row.get('created_at'),
     }
 
 
@@ -130,6 +141,7 @@ def accept_deletion(
             field_paths=[
                 'external_data',
                 'created_at',
+                'started_at',
                 'deleted',
                 'sync_merged_from',
                 'sync_merged_into',
