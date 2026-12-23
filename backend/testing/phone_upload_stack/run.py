@@ -35,7 +35,7 @@ class PhoneStack(BatchStack):
     """Redis and the API on the shared clock.
 
     ``pipeline`` adds the serving and batch worker processes. ``go`` adds the real Go session
-    service and puts the API in the production stage, the only one that routes owners to it.
+    service, then puts the API in the production stage, the only one that routes owners to it.
     """
 
     def __init__(self, state_dir: Path, *, pipeline: bool, go: bool):
@@ -51,8 +51,6 @@ class PhoneStack(BatchStack):
         if self.go:
             settings.update(
                 {
-                    'OMI_ENV_STAGE': 'prod',
-                    'BATCH_PIPELINE_NAMESPACE': 'batch_pipeline_prod',
                     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': 'true',
                     'GO_BATCH_SESSION_EDGE_KEY': 'phone-stack-synthetic-edge-key-0123456789',  # pragma: allowlist secret
                     'GO_BATCH_WORKERD_AUDIENCE': 'https://workerd.local',
@@ -86,6 +84,11 @@ class PhoneStack(BatchStack):
         _wait_for_port(self.redis_port, label='Redis')
         self._start_api()
         self._assert_health(self.admission_url, role='admission')
+        if self.go:
+            # Startup in the production stage demands every production dispatcher, so switch after it.
+            stage = {'OMI_ENV_STAGE': 'prod', 'BATCH_PIPELINE_NAMESPACE': 'batch_pipeline_prod'}
+            url = self.admission_url + '/__phone/settings'
+            self.http.post(url, json=stage, headers=self.control_headers).raise_for_status()
 
     def _start_api(self) -> None:
         command = [str(PYTHON), '-m', 'uvicorn', 'testing.phone_upload_stack.app:app']

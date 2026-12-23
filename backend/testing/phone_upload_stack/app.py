@@ -39,7 +39,6 @@ if os.getenv('OMI_PHONE_STACK_GO_DIR'):
 
 ADMIN_KEY = os.environ['ADMIN_KEY']
 CONTROL_TOKEN = os.environ['OMI_SYNC_STACK_CONTROL_TOKEN']
-NAMESPACE = os.environ['BATCH_PIPELINE_NAMESPACE']
 _log: list[dict[str, Any]] = []
 _edge: dict[str, Any] = {}
 
@@ -104,6 +103,11 @@ def _seed_conversation(args: dict) -> None:
     client.collection('users').document(uid).collection('conversations').document(conversation_id).set(encoded)
 
 
+def _owner_row(uid: str) -> Any:
+    owners = get_firestore_client().collection(os.environ['BATCH_PIPELINE_NAMESPACE'] + '_owners')
+    return owners.document(privacy_owner_key(uid))
+
+
 def _control(op: str, args: dict) -> Any:
     client = get_firestore_client()
     if op == 'user':
@@ -117,12 +121,10 @@ def _control(op: str, args: dict) -> Any:
             ).get('conversation_id')
         )
     if op == 'owner_pin':
-        client.collection(f'{NAMESPACE}_owners').document(privacy_owner_key(args['uid'])).set(
-            _decode(args['fields']), merge=True
-        )
+        _owner_row(args['uid']).set(_decode(args['fields']), merge=True)
         return None
     if op == 'owner':
-        row = client.collection(f'{NAMESPACE}_owners').document(privacy_owner_key(args['uid'])).get().to_dict() or {}
+        row = _owner_row(args['uid']).get().to_dict() or {}
         return {key: row.get(key) for key in ('batch_engine', 'batch_engine_epoch')}
     if op == 'doc_update':
         client.document(args['path']).set(_decode(args['fields']), merge=True)
