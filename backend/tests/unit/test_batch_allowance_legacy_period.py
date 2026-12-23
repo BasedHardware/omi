@@ -253,7 +253,8 @@ FRESH = {'enqueued_at': DEC_ENQUEUE, 'capture_at': DEC_ENQUEUE}
         ({'a': LEGACY}, None, None, '2026-10-31-23'),
         # The recorded decision survives a later switch flip.
         ({'a': {**LEGACY, FIELD: '2026-10'}}, None, 'off', '2026-10-31-23'),
-        ({'a': LEGACY}, None, 'off', '2026-12-01-06'),
+        # The switch governs admission; a unit this late bills its own month either way.
+        ({'a': LEGACY}, None, 'off', '2026-10-31-23'),
         ({'a': FRESH}, None, None, '2026-12-01-06'),
         # The job's capture month wins over a cap-hold intake period.
         ({'a': {**LEGACY, FIELD: '2026-10'}}, '2026-11', None, '2026-10-31-23'),

@@ -14,6 +14,10 @@ no flag. Existing stuck rows are reached by the ordinary attempt; nothing is rew
 a week-old conversation got full processing. Now a follow-up whose text is itself past the gate (`content_at`) leaves
 the row parked. Newer text reopens it with a full window, as before.
 
+**A late close spends nothing from this month.** Speech received over 72 h before its upload closes is billed to its
+capture month (`late_period`), whatever `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED` says, and stays out of the live fair-use
+windows. A month the owner chose to spend still pays. An upload that closes within 72 h is billed as before.
+
 **Limit.** A row whose attempt is refused still stays open. Most are the v3 custody refusal (SCA-9980).
 
 **Rollback.** Revert the commit. `BATCH_PIPELINE_PROJECTION_FOLLOWUP_BACKOFF_SECONDS=0` also stops seeding, with

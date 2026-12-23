@@ -82,7 +82,7 @@ from database.batch_pipeline_projection_usage import (
     usage_stamp,
     billing_parts,
 )
-from database.batch_pipeline_legacy_period import stamped_period, legacy_period
+from database.batch_pipeline_legacy_period import bill_late, late_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -774,6 +774,7 @@ class ProjectionStore:
         sibling_jobs = []
         nonidle_seconds: dict[str, float] = {}
         idle_execution_seconds = 0.0
+        late_seconds: dict[str, float] = {}
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -801,7 +802,8 @@ class ProjectionStore:
             job = self.ref('jobs', sid).get().to_dict() or {}
             marker = job.get('idle_backlog')
             period = stamped_period(job)
-            if marker:
+            late = late_period(job, now)
+            if marker or late:  # Not speech spoken now: stays out of the live fair-use windows.
                 idle_execution_seconds += value
             if marker and period is None:
                 period = marker['period']
@@ -810,8 +812,10 @@ class ProjectionStore:
                 idle_seconds[period] = idle_seconds.get(period, 0.0) + value
             else:
                 # Older unmarked admissions may predate legacy stamps. The empty key uses intake attribution.
-                period = period or legacy_period(job) or 'intake'
-                nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
+                period = period or legacy_period(job)
+                months = nonidle_seconds if period else late_seconds
+                period = period or late or 'intake'
+                months[period] = months.get(period, 0.0) + value
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
@@ -859,6 +863,10 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
+        if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
+            late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
+        for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
+            nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
         deltas = billing_parts(
             stamp,
             intake.get('usage_period'),
