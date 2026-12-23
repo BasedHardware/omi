@@ -7,10 +7,17 @@ import pytest
 from database import chat_edits, people, person_aliases, speaker_learning, users
 from database.people_generation import bump_people_generation
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database import owner_data_registry
 
 PERSON = ('users', 'owner', 'people', 'p')
 GENERATION = ('users', 'owner', 'people_meta', 'generation')
 NOW = datetime(2026, 10, 26, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 @pytest.fixture

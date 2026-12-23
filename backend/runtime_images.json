@@ -1637,6 +1637,8 @@
         "google.cloud.firestore_v1.services.firestore",
         "google.cloud.firestore_v1.services.firestore.FirestoreAsyncClient",
         "google.cloud.firestore_v1.services.firestore.FirestoreClient",
+        "google.cloud.firestore_v1.services.firestore.transports.grpc",
+        "google.cloud.firestore_v1.services.firestore.transports.grpc.FirestoreGrpcTransport",
         "google.cloud.firestore_v1.transaction",
         "google.cloud.firestore_v1.transaction.Transaction",
         "google.cloud.firestore_v1.transaction._Transactional",
@@ -1671,6 +1673,7 @@
         "google.rpc",
         "google.rpc.status_pb2",
         "google_crc32c",
+        "grpc",
         "httpx",
         "jsonschema",
         "jsonschema.ValidationError",
@@ -1809,7 +1812,8 @@
         "typing_extensions",
         "typing_extensions.TypeAliasType",
         "ulid",
-        "ulid.ULID"
+        "ulid.ULID",
+        "yaml"
       ],
       "dependency_probe_exclusions": {
         "omi_plugin_sdk": "models.structured imports the SDK only when a full checkout is present; job images use its built-in fallback."

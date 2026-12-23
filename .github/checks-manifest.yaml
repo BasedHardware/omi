@@ -1498,7 +1498,7 @@ checks:
     reason: "offline fixtures pin both directions on both surfaces: an unbudgeted new queue/job/lease collection fails, a budgeted one passes, an existing collection is grandfathered, and a computed name fails until its family budget is declared"
   - id: storage-retention-registry
     command: ["python3", ".github/scripts/check_storage_retention_registry.py", "--changed-files", "{changed_files}", "--base", "{base}"]
-    triggers: ["backend/database/**/*.py", "backend/deploy/storage-lifecycle/**/*.json", "backend/config/storage_retention_registry.yaml", ".github/scripts/check_storage_retention_registry.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/**/*.py", "backend/deploy/storage-lifecycle/**/*.json", "backend/config/storage_retention_registry.yaml", ".github/scripts/check_storage_retention_registry.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Require every new Firestore collection literal in backend/database/ and every new GCS prefix in backend/deploy/storage-lifecycle/ to declare a retention_class (user_data | internal_ttl:<Nd> | coldline:<Nd>) in backend/config/storage_retention_registry.yaml"
   - id: storage-retention-registry-tests
@@ -1676,7 +1676,7 @@ checks:
     reason: "SCA-6366: the live listen socket caches its row; every writer of status, deletion, closed flags or the producer token must bump the epoch or be classified not live"
   - id: desktop-swift-ci-contract
     command: ["python3", ".github/scripts/test_desktop_swift_ci_contract.py"]
-    triggers: [".github/workflows/desktop-swift-ci.yml", "scripts/pre_push_ci_prediction.py", "scripts/pre-push", ".github/scripts/test_desktop_swift_ci_contract.py", "desktop/macos/ci/xcode-pin.json", "desktop/macos/scripts/run-swift-ci.sh", "desktop/macos/scripts/swift-test-suites.sh", "desktop/macos/tests/test-run-swift-ci.sh", "codemagic.yaml"]
+    triggers: [".github/workflows/desktop-swift-ci.yml", "scripts/pre_push_ci_prediction.py", "scripts/pre-push", ".github/scripts/test_desktop_swift_ci_contract.py", ".github/checks-manifest.yaml", "desktop/macos/ci/xcode-pin.json", "desktop/macos/scripts/run-swift-ci.sh", "desktop/macos/scripts/swift-test-suites.sh", "desktop/macos/tests/test-run-swift-ci.sh", "codemagic.yaml"]
     lanes: ["local", "ci"]
     reason: "#9843 Rung-0: desktop Swift CI must pin its toolchain and cache on Package.resolved; the pin (version+build+app path) lives only in desktop/macos/ci/xcode-pin.json and the workflow, runner script, and the two Codemagic desktop Swift workflows must agree with it (#12867/#13548 ship-vs-CI divergence class)"
   - id: desktop-windows-ci-contract
@@ -1691,7 +1691,7 @@ checks:
     reason: "SCA-2225: push reconcile 43613610960 held the production schema queue for three hours ahead of the release owner's pinned dispatch; local validation must not reserve writer concurrency, and all schema writers must retain matching noncancelling environment locks"
   - id: main-push-ci-economy-contract
     command: ["python3", ".github/scripts/test_main_push_ci_economy.py"]
-    triggers: [".github/workflows/backend-checks.yml", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-checks.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/workflows/repo-checks.yml", ".github/workflows/web-checks.yml", ".github/workflows/gcp_backend.yml", ".github/workflows/gcp_firestore_indexes.yml", ".github/workflows/main_nightly_full.yml", ".github/workflows/release-eligibility.yml", ".github/scripts/test_main_push_ci_economy.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/backend-checks.yml", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-checks.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/workflows/repo-checks.yml", ".github/workflows/web-checks.yml", ".github/workflows/gcp_backend.yml", ".github/workflows/gcp_firestore_indexes.yml", ".github/workflows/main_nightly_full.yml", ".github/workflows/release-eligibility.yml", ".github/actions/detect-changes/action.yml", ".github/scripts/test_main_push_ci_economy.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-9202 (2026-12-18): Mobile App Checks no longer runs in the merge queue (no ruleset requires it) and supplies exact-SHA release evidence from a SHA-keyed, never-cancelled main push run, keeping workflow_dispatch for manual re-minting; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
   - id: mobile-ci-infra-guards

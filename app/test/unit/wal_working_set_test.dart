@@ -1142,7 +1142,7 @@ void main() {
         final sync = await startLedger();
         await pumpEventQueue(times: 50);
         sync.clearUserData();
-        await pumpEventQueue(times: 50);
+        await WalFileManager.readColdRows(const WalColdQuery(limit: 1));
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'the stamp failed');
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
