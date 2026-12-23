@@ -40,6 +40,7 @@ def transfer(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
             raise store.ReviewConflict('Account deletion fences correction transfer')
+        job = {}
         merge_ref = None
         retention_plan = {}
         if merge_job_id is not None:
@@ -49,7 +50,7 @@ def transfer(
             job = merge_ref.get(transaction=tx).to_dict() or {}
             if not conversation_merge_jobs.owned(job, merge_lease_epoch, datetime.now(timezone.utc)):
                 raise store.ReviewConflict('Merge lease expired before correction transfer')
-            if set(job.get('conversation_ids', ())) != set(source_ids):
+            if listen_audio_writers.REVISIONS in job and set(job.get('conversation_ids', ())) != set(source_ids):
                 raise store.ReviewConflict('Merge source set changed')
             if job.get('merge_target_id') != destination_id or job.get('uid') != uid:
                 raise store.ReviewConflict('Merge target does not match admission')

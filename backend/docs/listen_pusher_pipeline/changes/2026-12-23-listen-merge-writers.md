@@ -3,33 +3,80 @@
 A refused reservation can leave no route at all. A private bucket reservation has no regional
 pending marker. Both can outlive session completion. The [manual merge contract](../conversation-lifecycle.md#manual-merge-and-live-audio)
 now covers each socket, including reconnects. If registration fails, Listen rolls over to a
-fresh generation with a writer in the create. An ambiguous registration stays blocking.
+fresh generation with a writer in the create. An ambiguous registration retains its token.
 
 On ordinary rollover or transcript decode failure, Listen redirects late frames to the
 successor and flushes only the old recording. Its writer retires after the last held pack
 settles and all storage calls return, even if the socket stays open. Shutdown drains held
-packs first, then waits for writer settlements before background cancellation and client
-closure. Settlements share the remaining drain budget with a two-second minimum. A timeout
-leaves unresolved writers protected.
+packs and waits for settlements. The hold registry owns the settlements so generic task
+cancellation cannot cancel a waiter for a storage thread. Shutdown gives outstanding
+settlements a final two seconds before closing clients. A timeout or process exit with
+unresolved storage leaves the token in place.
 
-## Rollout and rollback
+## Stage 1 · Register writers
 
-1. Drain old manual merge workers and outstanding jobs before switching versions. In particular,
-   jobs already in source cleanup lack the revision snapshot. Keep manual admission paused
-   during the switch. Deploy the guarded API and workers with the legacy guard on.
-2. Roll out registration to all Listen instances. Verify that every process able to accept
-   unregistered originals has stopped, including draining instances. Reconcile outstanding
-   uploads from those processes. Verify every serving writer path participates before disabling
-   the legacy guard. A quiet interval, a session end or a Pusher pod list cannot establish this.
-3. Set `LISTEN_MERGE_LEGACY_GUARD_ENABLED=false` on merge workers and then the API.
-   Monitor `event=conversation_merge_audio_wait` and `event=listen_audio_writer`.
-   The merge retries every 30 seconds. Exhaustion releases the source claims and preserves
-   the originals. The wait budget never authorizes deletion.
-4. To roll back, restore the legacy guard on the API and workers before reverting Listen
-   or disabling the durable outbox. Keep the
-   guarded merge path in place while writers or uploads are outstanding. Pause manual merges
-   entirely before reverting that guard. Preserve tokens, pending routes and original objects.
-   Reverify coverage before enabling merges again.
+Ship the empty `backend/config/listen_merge_drain.json` (`{}`) across Listen, the API and
+merge workers. Keep the durable outbox enabled. Existing manual merges continue, including
+those for recordings made before registration. This stage still has the original merge race.
+Neither a recording timestamp nor the 300-second disconnected hold bounds a connected hold
+or an already submitted storage request. There is no age exemption.
+
+## Release verification
+
+For one Firestore database, prepare a JSON receipt from independent fleet, termination and
+storage evidence. Use opaque process incarnation IDs and internal audit references only.
+Keep private records, object names and account or conversation IDs out of the repository.
+
+1. Set `database` to the full Firestore resource name. Record the immutable evidence
+   references in `inventory_ref`, `termination_ref` and `uploads_ref`. Cover the entire
+   replacement window and all ingress paths sharing this database, including old slots,
+   draining pods, Cloud Run revisions, alternate deployments and any restart.
+2. List every legacy process in `legacy`. Independently list the processes with confirmed
+   exit in `terminated`. Match container incarnation and worker PID, close old traffic
+   and prevent old revisions restarting. Zero traffic alone cannot establish exit.
+   Compare `serving` with `registered` for the new fleet. Confirm each serving path uses
+   durable registration before intake and observe a canary registration and settlement.
+   Correlate `listen_audio_writer_started` with each serving incarnation.
+3. After exit, reconcile every legacy storage attempt, including retries, refused reservations,
+   holds with no route and calls that outlived cancellation. Match each submitted call to
+   its terminal outcome at storage and check publication or a definitive failure with no
+   retry outstanding. For both `private` and `regional`, provide a map keyed by every
+   legacy incarnation, each with integer `submitted` and `terminal` counts. Include explicit
+   zeroes only with complete coverage. Check pending reservations and receipts separately.
+   Require `unknown_writers`, `open_holds` and `unresolved_uploads` to be integer zero.
+4. From `backend/`, validate the candidate with the same checks admission uses.
+
+```sh
+python -m config.listen_merge_drain receipt.json --database 'projects/PROJECT/databases/DATABASE'
+```
+
+The [synthetic fixture](../../../tests/unit/fixtures/listen_merge_drain.py) shows the schema.
+The checker compares inventories and totals offline. Release must validate the original records
+and their completeness. Missing audit coverage, unmatched calls, an unverified writer path or
+any other uncertainty means **stay in stage 1**. Neither a quiet interval nor an empty route
+query proves that private uploads settled.
+
+## Stage 2 · Enforce at admission
+
+After verification, review the receipt in a separate change to the empty JSON file. Ensure all
+merge workers understand the revision snapshot before deploying the verified API. Drain older
+jobs through cleanup and confirm that every API replica has switched before declaring coverage.
+An absent, malformed or mismatched receipt leaves new admissions in stage 1. The verified
+image caches the receipt per process. No deployment binding changes in this PR.
+
+For a new job with a snapshot, check writers and regional reservations before listing any
+source for copy. Retry every 30 seconds for up to 360 seconds. Exhaustion releases the claims
+and preserves the originals. Monitor `event=conversation_merge_audio_wait` and
+`event=listen_audio_writer`. Settlement remains mandatory even after the wait expires.
+
+## Rollback
+
+Restore the registration-only API image with the empty receipt. New admissions resume
+stage 1 behavior. Keep compatible merge workers, registration and the durable outbox running
+until every job with a snapshot finishes or releases its claims. A retry retains its original
+checks through cleanup. Preserve tokens and pending routes. Before reintroducing any legacy
+writer, retire the verified image and invalidate its evidence. Reconcile the new fleet and all
+outstanding uploads again before a future activation.
 
 ## Uncertain writer
 

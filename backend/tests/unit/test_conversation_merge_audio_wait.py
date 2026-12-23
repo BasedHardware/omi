@@ -8,6 +8,7 @@ import pytest
 
 from database import conversation_merge_jobs as store
 from database.conversation_merge_policy import UploadPending
+from tests.unit.fixtures.listen_merge_drain import DATABASE, drain as drain
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import cloud_tasks
 from utils.conversations import merge_conversations, merge_conversations_job as merge_jobs
@@ -17,13 +18,15 @@ UID, SOURCES = 'owner', ['a', 'b']
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, drain):
     state = SimpleNamespace(now=datetime(2026, 12, 23, tzinfo=timezone.utc), pending=False, runs=[], tasks=[])
     state.db = StrictFirestore({('users', UID, 'conversations', cid): {'status': 'completed'} for cid in SOURCES})
+    state.db._database_string = DATABASE
     monkeypatch.setattr(store, 'get_firestore_client', lambda: state.db)
     monkeypatch.setattr(store, '_now', lambda: state.now)
 
     def perform(uid, ids, **kwargs):
+        assert kwargs['enforce_audio']
         state.runs.append(state.now)
         if state.pending:
             raise UploadPending('reserved regional audio may still be uploading')

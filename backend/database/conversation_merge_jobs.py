@@ -19,6 +19,7 @@ from models.finalization_owner import python_owns_finalization
 from database.quiet_check_retirement import stop_quiet_checks_for_job
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database._client import get_firestore_client
+from config import listen_merge_drain
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import plan_retention, RetainedMergeDeferred
 from database import listen_audio_writers as writers
@@ -43,10 +44,16 @@ def _source(client: Any, uid: str, cid: str) -> Any:
     return client.collection('users').document(uid).collection('conversations').document(cid)
 
 
+def enforces_audio(job: dict) -> bool:
+    """Keep the mode selected at admission through retries and sealed cleanup."""
+    return writers.REVISIONS in job
+
+
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')
     client = client_for(firestore_client)
+    enforce_audio = listen_merge_drain.verified(client)
     job_id = 'merge-' + str(uuid4())
     job_ref = client.collection(COLLECTION).document(job_id)
     refs = [_source(client, uid, cid) for cid in conversation_ids]
@@ -60,7 +67,6 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         ) or any(
             not python_owns_finalization(row)
             or row.get('status') != 'completed'
-            or not writers.covered(row)
             or row.get('deleted')
             or row.get('is_locked')
             or row.get('merge_job_id')
@@ -93,7 +99,8 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         )
         # The claim and all writer revisions belong to the same read set.
         # Already attached writers may settle, but no reconnect can join a claimed source.
-        job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
+        if enforce_audio:
+            job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
         stage_queue_rows(transaction, 'conversation_finalization', 'in')

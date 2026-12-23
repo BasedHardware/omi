@@ -44,9 +44,19 @@ def attempt(recording, monkeypatch):
         lambda uid, cid: [AudioFile(id='file', uid=uid, conversation_id=cid, chunk_timestamps=[1000], duration=1)],
     )
 
-    def remove(uid, cid, *, merged_into, merge_claim, **kwargs):
+    def remove(uid, cid, *, merged_into, merge_claim=None, **kwargs):
         # Keep the real audio and document fences without purging any objects.
         assert not fence_record_audio_removal(uid, cid, firestore_client=db, merge_claim=merge_claim)
+        source = db.rows[conversations.document(cid).path]
+        job = db.rows[(jobs.COLLECTION, source['merge_job_id'])]
+        assert (merge_claim is not None) == jobs.enforces_audio(job)
+        if merge_claim is None:
+            # The baseline Go redirect projection is outside StrictFirestore's field masks.
+            # These synthetic sources have no Go binding and their transfer already committed.
+            row = db.rows.pop(conversations.document(cid).path)
+            assert go_conversation_purge.GO_SESSION_BINDING not in row
+            assert row['transcript_corrections_moved_to'] == merged_into
+            return
         go_conversation_purge.delete_document(
             db, conversations.document(cid), uid, cid, merged_into, merge_claim=merge_claim
         )
@@ -70,6 +80,7 @@ def attempt(recording, monkeypatch):
                 merge_job_id=job['job_id'],
                 merge_lease_epoch=claimed['lease_epoch'],
                 merge_target_id=target,
+                enforce_audio=jobs.enforces_audio(claimed),
             )
         except UploadPending:
             assert all(conversations.document(cid).get().exists for cid in SOURCES)

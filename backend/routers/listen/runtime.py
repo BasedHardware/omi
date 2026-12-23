@@ -1188,7 +1188,7 @@ class ListenSessionRuntime:
             current_recovery_enabled.reset(token)
             if not self._receive_scheduled:
                 archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
-                if getattr(archive, 'durable', False) is True:
+                if archive is not None and getattr(archive, 'durable', False) is True:
                     archive.finish_idle_writers()
 
     async def _run(self) -> None:

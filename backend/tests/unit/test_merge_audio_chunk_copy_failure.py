@@ -254,7 +254,9 @@ def test_merge_keeps_every_source_when_audio_arrives_after_the_copy(monkeypatch)
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', lambda *a, **_k: deleted.append(a))
 
     def perform():
-        return merge.perform_merge_async('u1', ['conv_a', 'conv_b'], reprocess=False, merge_job_id='merge-1')
+        return merge.perform_merge_async(
+            'u1', ['conv_a', 'conv_b'], reprocess=False, merge_job_id='merge-1', enforce_audio=True
+        )
 
     assert perform() is False  # Recovery removes the target and releases the sources.
     assert deleted == []

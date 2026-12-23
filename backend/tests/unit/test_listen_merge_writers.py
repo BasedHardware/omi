@@ -8,12 +8,14 @@ from unittest.mock import AsyncMock
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
+from config import listen_merge_drain
 from database import _client, conversation_tombstones, go_conversation_purge, raw_live_route_writes, raw_live_routes
 from database import conversation_merge_jobs as jobs, listen_audio_writers as writers, recording_sessions
 from database.conversation_merge_policy import UploadPending
 from database.record_audio import fence_record_audio_removal
 from routers.listen.conversations import _LifecyclePlan
 from tests.unit.fixtures.listen_merge import SOURCES, attempt as attempt
+from tests.unit.fixtures.listen_merge_drain import DATABASE, drain as drain, receipt
 from tests.unit.test_audio_durable_outbox import remote  # noqa: F401
 from tests.unit.test_listen_process_pending_shutdown import _CreateConversationController, _CreateConversationHost
 from tests.unit.test_live_audio_hold import (
@@ -28,21 +30,22 @@ from tests.unit.test_live_audio_hold import (
     until,
 )  # noqa: F401
 from tests.unit.test_raw_live_receipt_recovery import CID, UID, _route, world  # noqa: F401
+from utils.executors import drain_background_tasks, start_background_task
 from utils.conversations import merge_conversations_job as coordinator
 from utils.other import live_audio_hold, storage
 from utils.other.live_audio_archive import LiveAudioArchive
 from utils.transcribe_decisions import ConversationLifecycleAction
 
-LEGACY_GUARD = 'LISTEN_MERGE_LEGACY_GUARD_ENABLED'
+DEFAULT_RECEIPT = listen_merge_drain.RECEIPT
 
 
 @pytest.fixture
-def recording(world, monkeypatch):
+def recording(world, monkeypatch, drain):
     db = world.db
     world.rows = db.rows
     conversations = db.collection('users').document(UID).collection('conversations')
     world.ref = conversations.document(CID)
-    monkeypatch.setenv(LEGACY_GUARD, 'false')
+    db._database_string = DATABASE
     monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: db)
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: False)
     for module in (writers, jobs):
@@ -243,23 +246,114 @@ async def test_cancellation_waits_for_storage_thread(recording, stalled, quick):
     await settled(archive)
     quick(DRAIN_SECONDS_AFTER_SIGTERM=0, DRAIN_FLOOR_SECONDS=0.01, WRITER_DRAIN_FLOOR_SECONDS=0.01)
     await asyncio.wait_for(live_audio_hold.drain_held_audio(), timeout=1)
-    assert stalled.running == 1
+    ordinary = start_background_task(asyncio.Event().wait(), name='test_shutdown')
+    await drain_background_tasks(timeout=1)
+    assert ordinary.cancelled() and stalled.running == 1
     assert not archive.uncommitted and recording.source[writers.WRITERS]
     job = recording.admit()
     assert jobs.claim(job['job_id'])
     with pytest.raises(UploadPending):
         jobs.renew(job['job_id'], 1, phase='target_started')
     stalled.release.set()
-    await until(lambda: not recording.source[writers.WRITERS])
+    await live_audio_hold.drain_writer_settlements(1)
+    assert not recording.source[writers.WRITERS]
     assert stalled.running == 0 and jobs.renew(job['job_id'], 1, phase='target_started')
 
 
-def test_rollout_and_crash_uncertainty(recording, monkeypatch):
-    monkeypatch.delenv(LEGACY_GUARD)
-    assert recording.admit() is None
+@pytest.mark.asyncio
+async def test_registration_only_keeps_manual_merge_and_skips_new_route_checks(recording, attempt, monkeypatch):
+    monkeypatch.setattr(listen_merge_drain, 'RECEIPT', DEFAULT_RECEIPT)
+    assert not listen_merge_drain.verified(recording.db)
+    archive = LiveAudioArchive(host())
+    assert await archive.resume_writer(CID)
+    await speak(archive, 0, 1, CID)
+    await archive.leave()
+    await live_audio_hold.drain_held_audio()
+    assert recording.source[writers.WRITERS] == {}
+    recording.source['external_data'] = {'recording_session_id': 'session'}
+    assert writers.register(UID, CID, 'another-socket')
+    job = recording.admit()
+    assert writers.REVISIONS not in job
+    monkeypatch.setattr(coordinator, 'regional_pack_paths', lambda *a, **kw: pytest.fail('unexpected route read'))
+    assert attempt(job) == 'merged'
+    writers.settle(UID, CID, 'another-socket')
+    assert not recording.ref.get().exists
+
+
+@pytest.mark.parametrize('verified', [False, True])
+def test_legacy_recording_without_tokens_is_mergeable_in_both_stages(recording, drain, verified):
+    recording.source['external_data'] = {'recording_session_id': 'session'}
+    if not verified:
+        drain({})
+    job = recording.admit()
+    assert (writers.REVISIONS in job) is verified
+    assert jobs.claim(job['job_id'])
+    assert jobs.renew(job['job_id'], 1, phase='target_started')
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'database': 'projects/test/databases/other'},
+        {'registered': []},
+        {'terminated': ['different']},
+        {'legacy': [], 'terminated': [], 'private': {}, 'regional': {}},
+        {'unknown_writers': 1},
+        {'open_holds': 1},
+        {'unresolved_uploads': 1},
+        {'private': {}},
+        {'regional': {'old': {'submitted': 2, 'terminal': 1}}},
+        {'uploads_ref': ''},
+    ],
+)
+def test_incomplete_drain_keeps_registration_only(recording, drain, change):
+    drain(receipt() | change)
+    recording.source.update(writers.initial('active'))
+    job = recording.admit()
+    assert writers.REVISIONS not in job
+    assert jobs.claim(job['job_id'])
+    assert jobs.renew(job['job_id'], 1, phase='target_started')
+
+
+@pytest.mark.asyncio
+async def test_registration_only_tracks_a_refused_pack_without_delaying_merge(recording, drain):
+    drain({})
+    archive = LiveAudioArchive(host())
+    assert await archive.resume_writer(CID)
+    gate_up(recording, UID)
+    try:
+        await speak(archive, 0, 1, CID)
+        await archive.leave()
+        assert archive.uncommitted and recording.source[writers.WRITERS]
+        job = recording.admit()
+        assert jobs.claim(job['job_id'])
+        assert jobs.renew(job['job_id'], 1, phase='target_started')
+    finally:
+        gate_down(recording, UID)
+        archive._retry_now.set()
+        await settled(archive)
+    await live_audio_hold.drain_writer_settlements(1)
+    assert not recording.source[writers.WRITERS]
+
+
+def test_rollback_keeps_existing_claim_protected_and_new_admissions_unchanged(recording, drain):
+    recording.source.update(writers.initial('held'))
+    job = recording.admit()
+    drain({})
+    assert not listen_merge_drain.verified(recording.db)
+    assert jobs.claim(job['job_id'])
+    with pytest.raises(UploadPending):
+        jobs.renew(job['job_id'], 1, phase='target_started')
+    writers.settle(UID, CID, 'held')
+    assert jobs.renew(job['job_id'], 1, phase='target_started')
+    other = recording.ref.parent
+    for cid in ('a', 'b'):
+        other.document(cid).create({'status': 'completed', **writers.initial('active')})
+    assert writers.REVISIONS not in jobs.admit(UID, ['a', 'b'], False)
+
+
+def test_crash_uncertainty(recording, monkeypatch):
     recording.source.update(writers.initial('orphan'))
-    assert recording.admit() is None
-    monkeypatch.setenv(LEGACY_GUARD, 'false')
     monkeypatch.setattr(writers, '_process', lambda pid: 'replacement')
     writers.settle(UID, CID, 'orphan')
     assert 'orphan' in recording.source[writers.WRITERS]

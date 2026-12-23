@@ -5,19 +5,17 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 
-from database import conversation_merge_jobs as store
+from database import conversation_merge_jobs as store, conversation_merge_policy, raw_live_routes
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
 from utils.other import live_audio_hold
 from config.record_wal_storage import raw_live_regional_bucket
-from database import raw_live_routes
-from database.conversation_merge_policy import UploadPending
 
 logger = logging.getLogger(__name__)
 
-# Live audio that storage refused retries for HOLD_SECONDS after its session ends. Its last write can
-# start just before that and makes a few storage calls of at most 10 seconds each.
+# This only limits queue retries. A late storage thread can outlive the wait budget.
+# Exhaustion releases the merge claim without copying or deleting the originals.
 LAST_WRITE_SECONDS = 60
 AUDIO_WAIT = timedelta(seconds=live_audio_hold.HOLD_SECONDS + LAST_WRITE_SECONDS)
 AUDIO_WAIT_STEP = timedelta(seconds=30)
@@ -43,7 +41,7 @@ def regional_pack_paths(uid: str, cid: str, *, before_copy: bool) -> set[str]:
         raise RuntimeError('source audio inventory exceeds merge budget')
     if (routes and not raw_live_regional_bucket()) or any(not row.get('receipt') for row in routes):
         if before_copy:
-            raise UploadPending('regional audio upload pending')
+            raise conversation_merge_policy.UploadPending('regional audio upload pending')
         raise RuntimeError('source audio changed during merge')
     return {row['path'] for row in routes}
 
@@ -108,12 +106,13 @@ async def run(job_id: str, generation: int | None = None) -> str:
                 merge_job_id=job_id,
                 merge_lease_epoch=epoch,
                 merge_target_id=job['merge_target_id'],
+                enforce_audio=store.enforces_audio(job),
             )
         _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:
             return 'completed' if await run_blocking(db_executor, store.finish, job_id, epoch) else 'fenced'
         return 'recovery_pending'
-    except UploadPending:
+    except conversation_merge_policy.UploadPending:
         return await run_blocking(db_executor, _wait_for_audio, job)
     finally:
         stop.set()
@@ -182,7 +181,10 @@ def resume_source_cleanup(job: dict) -> bool:
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
             # The prior delivery already replaced this Go-bound source with its redirect.
             continue
-        claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
-        merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
+        if store.enforces_audio(job):
+            claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
+            merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
+        else:
+            merge_conversations.delete_merged_source(owner, cid, target)
     dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True

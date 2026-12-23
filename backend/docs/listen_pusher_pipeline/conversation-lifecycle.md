@@ -6,15 +6,14 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 Each durable Listen socket that can store originals registers before intake. The source maps
 opaque writer tokens to process incarnations in `listen_audio_writers`. Registration increments
-`listen_audio_revision`. The manual merge transaction claims all sources and snapshots
-`listen_audio_revisions` on the job. Reconnects cannot join a claimed source. Only the owning
-process clears its token after intake ends, held packs settle and storage calls return.
-Copy, transfer and source cleanup require unchanged revisions and no writers. Regional uploads
-without receipts block regardless of age.
+`listen_audio_revision`. Reconnects cannot join a claimed source. Only the owning process
+clears its token after intake ends, held packs settle and storage calls return.
 
-`LISTEN_MERGE_LEGACY_GUARD_ENABLED` defaults on. Manual merges involving Listen sources
-return a conflict until Release verifies [coverage and rollback safety](changes/2026-12-23-listen-merge-writers.md).
-Recording and privacy deletion remain independent of this switch.
+Registration alone preserves existing manual merges. After [Release verifies drainage](changes/2026-12-23-listen-merge-writers.md),
+admission snapshots `listen_audio_revisions` on the job while claiming the sources. The
+snapshot persists across retries and rollback. Copy, transfer and source cleanup require
+unchanged revisions and no writers. Regional uploads without receipts block regardless of age.
+Privacy deletion remains independent.
 
 ## Empty recording retention log
 

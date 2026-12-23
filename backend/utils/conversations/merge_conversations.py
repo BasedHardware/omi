@@ -226,6 +226,7 @@ def perform_merge_async(
     merge_job_id: str | None = None,
     merge_lease_epoch: int = 0,
     merge_target_id: str | None = None,
+    enforce_audio: bool = False,
 ) -> bool | None:
     """
     Background task to perform conversation merge.
@@ -320,6 +321,7 @@ def perform_merge_async(
         packs_before_copy = {
             c['id']: lifecycle_service.merge_jobs.regional_pack_paths(uid, c['id'], before_copy=True)
             for c in copy_sources
+            if enforce_audio
         }
         merged_audio_files = (
             _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, strict=True, skip_existing=True)
@@ -527,19 +529,18 @@ def perform_merge_async(
                 failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
 
             checkpoint()
+            claim = None
+            if enforce_audio and merge_job_id:
+                claim = lifecycle_service.merge_jobs.store.CleanupClaim(
+                    merge_job_id, merge_lease_epoch, new_conversation_id
+                )
             _delete_conversation_and_related_data(
                 uid,
                 conv["id"],
                 on_authoritative_retraction=mark_source_deletion_started,
                 historical_source_ids=historical_source_ids,
                 merged_into=new_conversation_id,
-                merge_claim=(
-                    lifecycle_service.merge_jobs.store.CleanupClaim(
-                        merge_job_id, merge_lease_epoch, new_conversation_id
-                    )
-                    if merge_job_id
-                    else None
-                ),
+                **({'merge_claim': claim} if claim else {}),
             )
 
         # 10. Send FCM notification

@@ -6,6 +6,7 @@ finalization:
   - backend/config/conversation_processing_retry.py
   - backend/config/home_processing.py
   - backend/config/listen_finalization.py
+  - backend/config/listen_merge_drain.py
   - backend/config/listen_quiet_finalization.py
   - backend/config/merge_before_processing.py
   - backend/config/occasion_conversations.py

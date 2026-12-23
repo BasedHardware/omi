@@ -195,11 +195,14 @@ async def drain_held_audio() -> None:
     deadline = time.monotonic() + timeout
     if _holding:
         await _drain_packs(timeout)
+    await drain_writer_settlements(deadline - time.monotonic())
+
+
+async def drain_writer_settlements(remaining: float = 0) -> None:
+    """Also join late completions just before clients close. Never cancel or infer success on timeout."""
     if _settlements:
-        # Share the process budget, leaving one final DB round trip even when holds used it up.
-        # A timeout never authorizes clearing a token with an outstanding storage call.
-        remaining = max(WRITER_DRAIN_FLOOR_SECONDS, deadline - time.monotonic())
-        _, pending = await asyncio.wait(tuple(_settlements), timeout=remaining)
+        timeout = max(WRITER_DRAIN_FLOOR_SECONDS, remaining)
+        _, pending = await asyncio.wait(tuple(_settlements), timeout=timeout)
         if pending:
             logger.warning('event=listen_audio_writer outcome=drain_timeout pending=%d', len(pending))
 

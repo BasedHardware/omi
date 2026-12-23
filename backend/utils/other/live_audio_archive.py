@@ -25,6 +25,7 @@ from utils import omi_flags
 from utils.async_tasks import wait_for_event
 from utils.executors import (
     ExecutorFutureTracker,
+    create_task_with_read_origin,
     db_executor,
     get_rollout_executor,
     run_blocking,
@@ -140,13 +141,15 @@ class LiveAudioArchive:
 
         async def finish():
             # _expire cancels the coroutine, but a storage thread can still be writing.
-            await tracker.wait()
             try:
+                await tracker.wait()
                 await run_blocking(db_executor, listen_audio_writers.settle, uid, cid, token)
             except Exception as error:
                 logger.warning('event=listen_audio_writer outcome=settlement_uncertain type=%s', type(error).__name__)
 
-        hold.track_settlement(start_background_task(finish(), name='listen_audio_writer_settlement'))
+        # The hold registry owns this task. Generic shutdown cancels background work
+        # even when its storage thread is still running.
+        hold.track_settlement(create_task_with_read_origin(finish(), origin='task:listen_audio_writer_settlement'))
 
     async def _negotiate_shared_receipts(self) -> bool:
         query = getattr(getattr(self.host.request, 'websocket', None), 'query_params', {})

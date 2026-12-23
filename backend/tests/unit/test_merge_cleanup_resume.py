@@ -16,6 +16,7 @@ def test_cleanup_failure_withholds_completion_and_retry_uses_same_survivor(monke
         'lease_epoch': 2,
         'merge_target_id': 'target',
         'conversation_ids': ['a', 'b'],
+        'listen_audio_revisions': {'a': 0, 'b': 0},
     }
     rows = {
         'target': {'id': 'target', 'status': 'completed'},
