@@ -460,21 +460,22 @@ jobs:
         run: |
           # Download the emulator once; concurrent first starts would race for it.
           firebase setup:emulators:firestore
-          run_deal() {
-            local deal="$1" port="$2" name="${1%/*}"
+          # A subshell, so its EXIT trap stops this deal's Redis however the deal ends.
+          run_deal() (
+            deal="$1" port="$2" name="${1%/*}"
+            trap 'exit 143' INT TERM
             jq --argjson port "$port" \
               '.emulators = {firestore: {host: "127.0.0.1", port: $port, websocketPort: ($port + 100)}, hub: {host: "127.0.0.1", port: ($port + 200)}, logging: {host: "127.0.0.1", port: ($port + 300)}, ui: {enabled: false}}' \
-              firebase.json > "firebase.proof-deal-$name.json" || return 1
-            redis-server --bind 127.0.0.1 --port "$(( port + 400 ))" --save '' --daemonize yes > /dev/null || return 1
+              firebase.json > "firebase.proof-deal-$name.json" || exit 1
+            redis-server --bind 127.0.0.1 --port "$(( port + 400 ))" --save '' > /dev/null &
+            redis_pid=$!
+            trap 'kill "$redis_pid" 2> /dev/null || true' EXIT
             EMULATOR_PROOF_SHARD="$deal" REDIS_DB_PORT="$(( port + 400 ))" firebase emulators:exec \
               --config "firebase.proof-deal-$name.json" \
               --only firestore \
               --project demo-omi-isolated-tests \
               'bash backend/scripts/run-emulator-proofs.sh'
-            local status=$?
-            redis-cli -p "$(( port + 400 ))" shutdown nosave || true
-            return "$status"
-          }
+          )
           failed=0
           pids=()
           for deal in 1 2 3; do

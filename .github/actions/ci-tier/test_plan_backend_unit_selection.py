@@ -328,6 +328,7 @@ class PlanTests(unittest.TestCase):
             ".github/actions/ci-tier/merge_group_fast_lane.py",
             # Unit tests read these, and no workflow contract selects them.
             ".github/scripts/provision_grafana_dashboards.py",
+            ".github/workflows/openapi-contract.yml",
             ".github/workflows/gcp_storage_lifecycle.yml",
         ):
             with self.subTest(path=path):
@@ -347,7 +348,6 @@ class PlanTests(unittest.TestCase):
             "scripts/backend_test_imports_prod_baseline.txt",
             "backend-go/deploy/pushd/test-render.sh",
             # ci_file_readers_* contracts select every unit test that reads these.
-            ".github/workflows/openapi-contract.yml",
             ".github/scripts/deploy_diarizer_batch.py",
             ".github/workflows/backend-emulator-proofs.yml",
             ".github/workflows/gcp_backend.yml",
