@@ -337,6 +337,28 @@
       "source": "backend/services/selfheal_pilot.py: one invocation reads at most 5,000 cohort rows, admits at most 10 rows, and performs state/row reservation transactions; preparation renews one state lease per 2,000 scanned conversations (at most 750 for the 1.5M scan ceiling). Planning uses the documented 15-minute operator schedule (96 invocations/day), up to 5,000 rows per invocation until admission/readback settles, and rounds 480,000 row reads/day plus state transactions to 500,000. The cohort itself is one-time and capped at 5,000; no production read or schedule is added by this PR.",
       "retention": "Retain aggregate run state to prevent a second cohort. Account erasure removes each owned manifest row and nested cost events. No TTL cleanup.",
       "reviewed": "2026-12-17"
+    },
+    {
+      "collection": "go_session_erase_gates",
+      "owner": "Goal: Pipeline (SCA-7612 Go Batch session privacy)",
+      "unit": "one slice of Go session cleanup for one owner",
+      "reads_per_unit_budget": 6,
+      "reads_per_day_budget": 600000,
+      "basis": "planning-bound",
+      "source": "Code bound: each slice reads the hold and the gate to acquire and the gate to release (3 document reads), doubled for one transaction retry. The daily budget allows 100,000 slices. A held owner is retried hourly. One support hold placement adds one read. No queries.",
+      "retention": "Deleted when the slice commits. A gate left by a crash expires after 20 s and is replaced and deleted by the owner's next cleanup, which stays queued until it finishes.",
+      "reviewed": "2026-12-22"
+    },
+    {
+      "collection": "go_usage_cursor",
+      "owner": "Goal: Pipeline (SCA-7612 Go Batch usage)",
+      "unit": "one settlement delivery or v3 wake for one Go owner",
+      "reads_per_unit_budget": 8,
+      "reads_per_day_budget": 1600000,
+      "basis": "planning-bound",
+      "source": "Code bound for utils/batch_pipeline/go_usage.publish_owner: the start document and at most two month cursors, read once outside and once inside the transaction, plus one retry. The daily budget allows 200,000 deliveries. Point reads only, no queries.",
+      "retention": "One small document per owner per month plus one start document; erased with the owner.",
+      "reviewed": "2026-12-22"
     }
   ],
   "dynamic": [

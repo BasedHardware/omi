@@ -60,3 +60,17 @@ def _selected_owner(uid: str, key: str) -> bool:
         and os.getenv(PACKET_DIFF_MODE_ENV, '').strip().lower() == 'enforce'
         and _percent() > 0
     )
+
+
+def selected_original_owner(uid: str) -> bool:
+    """Separate opt-in for the signed QA owner. No percent or unsigned inheritance."""
+    return selected_s1_owner(uid) and _selected_owner(uid, os.getenv('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', ''))
+
+
+def selected_old_original_owner(uid: str) -> bool:
+    """Require the same QA owner on both custody gates. Never authorize unsigned replay."""
+    return (
+        _selected_owner(uid, os.getenv('RECORD_WAL_RETAIN_UNSIGNED_ORIGINAL_OWNER_KEY', ''))
+        and selected_original_owner(uid)
+        and not os.getenv('RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY', '')
+    )

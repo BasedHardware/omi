@@ -13,7 +13,6 @@ RUNTIME_DOCKERFILES = (
     ROOT / "backend" / "modal" / "Dockerfile",
     ROOT / "backend" / "modal" / "Dockerfile.notifications_job",
     ROOT / "backend" / "diarizer" / "Dockerfile",
-    ROOT / "backend" / "nllb_translation" / "Dockerfile",
     ROOT / "plugins" / "Dockerfile",
     ROOT / "plugins" / "Dockerfile.datadog",
     ROOT / "plugins" / "hume-ai" / "Dockerfile",

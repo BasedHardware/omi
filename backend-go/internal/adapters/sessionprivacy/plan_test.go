@@ -31,8 +31,8 @@ func TestPrivacyPollPlans(t *testing.T) {
  INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at,conversation_id,revision,flushed,summary_at)
  SELECT uid,'session',1,2,now(),CASE WHEN uid::int>100 THEN 'published' END,1,1,
  CASE WHEN uid::int>100 THEN now() END FROM queue_tenants;
- INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,route,state)
- SELECT uid,'session','chunk',1,2,'gpu',CASE WHEN uid::int<=100 THEN 'pending' ELSE 'complete' END FROM queue_tenants;
+ INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,route,state,object_uri,object_generation)
+ SELECT uid,'session','chunk',1,2,'gpu',CASE WHEN uid::int<=100 THEN 'pending' ELSE 'complete' END,'gs://fixture/kept',1 FROM queue_tenants;
  INSERT INTO session_privacy_purges(uid,conversation_id,retry_at) SELECT uid,'other',now()+interval '1 day' FROM queue_tenants;
  ANALYZE queue_tenants; ANALYZE sessions; ANALYZE session_chunks; ANALYZE session_privacy_purges;`)
 	if err != nil {
@@ -41,7 +41,7 @@ func TestPrivacyPollPlans(t *testing.T) {
 	now := time.Now()
 	pgtest.CheckPlan(t, s.pool, "page", publicationPageSQL, now, "", "", time.Time{}, now)
 	pgtest.CheckPlan(t, s.pool, "purge", purgeDueSQL)
-	pgtest.CheckPlan(t, s.pool, "refresh", refreshOwnersSQL)
+	pgtest.CheckPlan(t, s.pool, "refresh", refreshOwnersSQL, int64(3))
 }
 
 func TestPurgeChunksPlan(t *testing.T) {

@@ -181,15 +181,43 @@ pass of each UTC hour, so they cost about 111,000 reads per hour or
 2.7 million per day. The pass that claims the hour issues 81 counts; the other
 passes issue 65. Those passes republish the stored exact count
 (`batch-census:exact-count-value:<key>`, logged as `count_age_s`) with a fresh
-oldest-row age. A count from an earlier UTC hour, a malformed value or a
-Redis outage fails those two stocks closed, and their observation timestamp
-goes stale. A failed or missed hourly count therefore fails them closed until
-an hourly count succeeds. No earlier hour's count is carried forward. A stock
-with a clock adds 144 single-row lookups. The frame, vector, playback marker,
-and Dream stocks use only COUNT. At two million playback markers the marker
-stock costs approximately 288,000 reads per day. Closed provider receipts and
-delivered memory events incur zero census reads. The account-deletion cohort
-costs 288 reads/day while at or below 1,000 matching rows.
+oldest-row age. If a terminal stock has no valid count for the current UTC
+hour, the first later scheduler pass at least ten minutes after the hourly
+reservation may claim one full-count recovery for that stock. Redis admits at
+most one recovery claim per stock and hour, so concurrent workers cannot
+duplicate it. The count restarts all eight disjoint ranges at one new read
+time; partial ranges from the failed attempt are never combined. A valid
+current-hour cache skips the recovery. If the initial count and its one retry
+both fail, that stock stays closed for the rest of the hour and its observation
+timestamp goes stale. A count from an earlier UTC hour, a malformed value or a
+Redis outage is never published.
+
+The normal hourly allocation remains 81 count RPCs on the claiming pass and 65
+on each ordinary pass. A recovery pass can add up to eight RPCs per failed
+terminal stock, so the two stocks can add at most 16 RPCs in an hour. The
+six-pass hourly ceiling is therefore 422 RPCs (81 initial + four ordinary
+passes at 65 + one 65-RPC pass with up to 16 recovery RPCs). Each terminal
+stock can issue at most 16 range requests per UTC hour: eight for the initial
+attempt and eight for its one retry. Conservatively treating a failed full
+attempt as if all its ranges were billed, the terminal pair costs at most
+about 222,000 reads per hour or 5.4 million per day with a recovery every hour,
+compared with the current 111,000 per hour or 2.7 million per day without
+retries. This is an additional upper bound of 2.7 million reads per day and
+was approved by the Pipeline batch-custody owner in SCA-10341 comment
+`01a29c92-bbcc-7ea8-a59c-a639d70827e4` for PR #29557 at head
+`64350439ea35eeceb82846c996b292d6bda76aaa`. The owner extended that approval
+to this documentation-only successor; the runtime and test files are
+unchanged. The approved ceiling is one recovery attempt per missing terminal
+stock per UTC hour after ten minutes, at most 16 extra count RPCs/hour across
+both stocks and about 5.4 million terminal reads/day at current volumes. Revert
+PR #29557 to restore the prior budget.
+
+A stock with a clock adds 144 single-row lookups. The frame, vector, playback
+marker, and Dream stocks use only COUNT. At two million playback markers the
+marker stock costs approximately 288,000 reads per day. Closed provider
+receipts and delivered memory events incur zero census reads. The
+account-deletion cohort costs 288 reads/day while at or below 1,000 matching
+rows.
 
 The hourly scan adds 89 range COUNTs over 30 waiting stocks. The deep-backlog
 predicate already requires age over seven days, so its one-day and seven-day

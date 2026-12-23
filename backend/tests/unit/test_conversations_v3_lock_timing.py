@@ -331,3 +331,19 @@ def test_locked_refinement_does_not_move_note_claim_targets(card):
     existing[card]['structured']['note_claims'] = [{'target': '/sections/0/body_markdown'}]
 
     assert refinement.candidate([window], existing, recordings) is None
+
+
+def test_refinement_with_independent_claims_preserves_later_original():
+    from config.record_wal_duplicate import PROJECTED_ORIGINAL_IDS_FIELD
+    from utils.conversations.v3 import refinement
+
+    window, cards, recordings = _locked_pair()
+    first = recordings['r']
+    recordings['second'] = dict(first, id='second', claims=[first['claims'].pop()])
+    window['lines'][1]['conversation_id'] = 'second'
+    later = cards['late']
+    later['v3_recording_ids'] = ['second']
+    later['recording_pieces'][0]['recording_id'] = 'second'
+    assert refinement.candidate([window], cards, recordings)[1]['_v3_absorbed'] == ['late']
+    later[PROJECTED_ORIGINAL_IDS_FIELD] = ['bp_wh_' + 'a' * 64]
+    assert refinement.candidate([window], cards, recordings) is None
