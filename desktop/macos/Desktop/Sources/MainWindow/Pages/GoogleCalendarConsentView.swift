@@ -49,3 +49,43 @@ struct GoogleCalendarConsentView: View {
     }
   }
 }
+
+struct GoogleCalendarActions: View {
+  let status: CalendarConnectionStatus?
+  let running: Bool
+  let disconnecting: Bool
+  let canDisconnect: Bool
+  let start: () -> Void
+  let dismiss: () -> Void
+  let disconnect: () -> Void
+  let retry: () -> Void
+
+  var body: some View {
+    switch status {
+    case .connected:
+      Button(action: start) {
+        ConnectionModalActionButton(title: running ? "Importing…" : "Sync now", isConnected: true)
+      }
+      .buttonStyle(.plain)
+      .disabled(running || disconnecting)
+      GoogleCalendarSelectionEditor()
+        .disabled(running || disconnecting)
+    case .needsSignIn:
+      if !running {
+        GoogleCalendarConsentView(connect: start, dismiss: dismiss).disabled(disconnecting)
+      }
+    case .error(let message):
+      Text(message).scaledFont(size: OmiType.body).foregroundStyle(Ink.secondary)
+      Button("Try again", action: retry)
+        .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+    case nil:
+      ProgressView("Checking Calendar access…")
+    }
+    if canDisconnect {
+      Button("Disconnect…", action: disconnect)
+        .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+        .disabled(running || disconnecting)
+        .accessibilityIdentifier("calendar-import-disconnect")
+    }
+  }
+}

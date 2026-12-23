@@ -12,7 +12,7 @@ import Foundation
 ///
 /// NOTE: Deepgram, Gemini, Anthropic keys are NO LONGER fetched from the backend —
 /// they are proxied server-side (issues #5861, #6594).
-/// Firebase and Calendar keys are still served via /v1/config/api-keys.
+/// The Mac still requests the Firebase key via /v1/config/api-keys.
 
 /// Keys that participate in the BYOK free-plan flow.
 enum BYOKProvider: String, CaseIterable {

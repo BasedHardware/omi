@@ -1814,45 +1814,18 @@ struct ImportConnectorSheet: View {
           .foregroundColor(Ink.secondary)
       }
 
-      if connector.id == "calendar" && !calendarGrantConnected {
-        if !isRunning {
-          switch calendarStatus {
-          case .needsSignIn:
-            GoogleCalendarConsentView(connect: startConnectorImport, dismiss: onDismiss)
-              .disabled(isDisconnecting)
-          case .error(let message):
-            Text(message).scaledFont(size: OmiType.body).foregroundStyle(Ink.secondary)
-            Button("Try again") { Task { await refreshCalendarGrantState() } }
-              .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
-          default:
-            ProgressView("Checking Calendar access…")
-          }
-        }
+      if connector.id == "calendar" {
+        GoogleCalendarActions(
+          status: calendarStatus, running: isRunning, disconnecting: isDisconnecting,
+          canDisconnect: calendarHasRevocableGrant,
+          start: startConnectorImport, dismiss: onDismiss, disconnect: beginCalendarDisconnectConfirmation,
+          retry: { Task { await refreshCalendarGrantState() } })
       } else {
-        Button {
-          startConnectorImport()
-        } label: {
-          ConnectionModalActionButton(
-            title: primaryActionTitle,
-            isConnected: connector.id == "calendar" ? calendarGrantConnected : snapshot.isConnected
-          )
+        Button(action: startConnectorImport) {
+          ConnectionModalActionButton(title: primaryActionTitle, isConnected: snapshot.isConnected)
         }
         .buttonStyle(.plain)
         .disabled(isRunning || isDisconnecting)
-        if connector.id == "calendar" {
-          GoogleCalendarSelectionEditor()
-        }
-      }
-
-      if connector.id == "calendar", calendarHasRevocableGrant {
-        Button {
-          beginCalendarDisconnectConfirmation()
-        } label: {
-          Text("Disconnect…")
-        }
-        .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
-        .disabled(isRunning || isDisconnecting)
-        .accessibilityIdentifier("calendar-import-disconnect")
       }
 
       if connector.id == "local-files" {
@@ -1936,8 +1909,6 @@ struct ImportConnectorSheet: View {
 
   private var primaryActionTitle: String {
     switch connector.id {
-    case "calendar":
-      return isRunning ? "Importing…" : (calendarHasRevocableGrant ? "Sync now" : "Connect Calendar")
     case "email":
       return isRunning ? "Importing…" : (snapshot.isConnected ? "Sync now" : "Connect Gmail")
     case "apple-notes":
