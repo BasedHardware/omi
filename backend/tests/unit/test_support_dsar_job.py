@@ -1,5 +1,6 @@
 """Hermetic exercise of the separate DSAR job and ordinary visibility decisions."""
 
+import base64
 from datetime import datetime, timezone, timedelta
 import hashlib
 import io
@@ -10,7 +11,7 @@ import pytest
 
 from scripts.support import dsar_job as job
 from tests.unit.test_pre_pairing_quarantine_export import _doc, export_env
-from tests.unit.test_support_dsar_export import FakeClient, _data_plane_clients
+from tests.unit.test_support_dsar_export import FakeClient, _data_plane_clients, _seal_omibp1
 from utils.support import dsar_export as ds, dsar_parts as parts
 
 NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
@@ -35,6 +36,10 @@ class Blob:
         self.source = source
         self.generation = None if client.fault == "unknown" else 123
         self.size = parts._MAX_SEALED + 1 if client.fault == "sealed" and name.endswith(".enc") else len(source)
+
+    def download_as_bytes(self, *, raw_download, if_generation_match):
+        assert raw_download and if_generation_match == self.generation
+        return self.source
 
     def download_to_file(self, writer, *, raw_download, if_generation_match):
         assert raw_download and if_generation_match == 123
@@ -285,3 +290,58 @@ def test_staging_limits_abort_before_completion(setup, monkeypatch, case):
     assert not client.completed()
     if case == "upload":
         assert any(name.endswith("0001.zip") for name in client.store)
+
+
+@pytest.mark.parametrize(
+    "case", ["valid", "mixed", "invalid", "empty", "malformed", "wrong_hash", "record_manifest", "plan"]
+)
+def test_staging_wrapper_is_all_or_nothing(setup, monkeypatch, case):
+    from utils.encryption import derive_key
+
+    a, client, _, _ = setup
+    a = a.model_copy(update={"include_staging_audio": True})
+    valid = {
+        "name": "test.bin",
+        "body": base64.b64encode(b"recorded").decode(),
+        "sha256": hashlib.sha256(b"recorded").hexdigest(),
+    }
+    invalid = {"name": "other.bin", "body": "!"}
+    files = {
+        "valid": [valid, {"body": "eHl6", "name": "test.opus"}],
+        "mixed": [valid, invalid],
+        "invalid": [invalid],
+        "empty": [],
+        "malformed": [None],
+        "wrong_hash": [dict(valid, sha256="0" * 64)],
+    }.get(case)
+    payload = json.dumps({"files": files, "arguments": {"internal": "private-marker"}}).encode()
+    if case == "record_manifest":
+        payload = b'OMIRECORD1private-marker'
+    if case == "plan":
+        payload = b'{"fingerprint":"private-marker","units":[]}'
+    ns = "batch_pipeline_prod"
+    job_data = dict(conversation_id="control", capture_at=10, duration_seconds=12, privacy_generation=1)
+    sealed = _seal_omibp1(derive_key(a.uid), payload, uid=a.uid, namespace=ns, segment_id="seg", **job_data)
+    item = dict(
+        blob=Blob("wrapper.enc", client, sealed),
+        namespace=ns,
+        segment_id="seg",
+        filename="bundle.enc",
+        job=job_data,
+        artifact=None,
+    )
+    monkeypatch.setattr(ds, "_staging_audio_selection", lambda *args, **kw: {"staging_items": [item]})
+    if case not in {"valid", "record_manifest", "plan"}:
+        with pytest.raises(ds.DsarExportError, match="Incomplete staging audio"):
+            ds.prepare_parts(a)
+        assert not client.completed()
+    else:
+        ds.prepare_parts(a)
+        assert len(client.completed()) == 1
+    for name, data in client.store.items():
+        if not name.endswith(".zip"):
+            continue
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            assert all(b"private-marker" not in z.read(n) for n in z.namelist())
+            staged = [z.read(n) for n in z.namelist() if n.startswith("audio/staging/")]
+            assert staged == ([b"recorded", b"xyz"] if case == "valid" else [])

@@ -875,9 +875,14 @@ def _build_zip(
                         decrypted = False
                     del stored
                     if decrypted:
-                        payload_kind, unpacked = dsar_export_audio.unpack_staging_payload(payload)
+                        try:
+                            payload_kind, unpacked = dsar_export_audio.unpack_staging_payload(payload)
+                        except ValueError:
+                            raise DsarExportError(
+                                "Incomplete staging audio. Review required before delivery."
+                            ) from None
                         del payload
-                        if payload_kind == "manifest" or not unpacked:
+                        if payload_kind == "manifest":
                             staging_manifests_skipped += 1
                             continue
                         multi = payload_kind == "coalesced" and len(unpacked) > 1
