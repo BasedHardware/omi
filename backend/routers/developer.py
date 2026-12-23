@@ -2753,6 +2753,7 @@ def create_conversation_from_segments(
 )
 def delete_conversation_endpoint(
     conversation_id: str,
+    cascade: bool = False,
     uid: str = Depends(get_uid_with_conversations_write),
 ):
     """
@@ -2761,6 +2762,7 @@ def delete_conversation_endpoint(
     This also deletes any associated photos in the conversation's subcollection.
 
     - **conversation_id**: The ID of the conversation to delete
+    - **cascade**: If True, also retract memories extracted from this conversation (defaults to False)
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
     if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
@@ -2799,14 +2801,44 @@ def delete_conversation_endpoint(
 
     try:
         with deferred_batch_purges(uid):
+            if cascade:
+                import database._client as db_client_module
+                from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
+                from utils.memory.memory_service import MemoryService
+                from utils.memory.retraction_scope import retraction_can_be_skipped
+
+                db_client = getattr(db_client_module, 'db', None)
+                memory_service = MemoryService(db_client=db_client)
+                with destructive_operation_gate(
+                    uid,
+                    kind='explicit_memory_deletion',
+                    firestore_client=db_client,
+                    wait_seconds=20.0,
+                    peer_kinds=frozenset({'audio_conversation_deletion'}),
+                ):
+                    conversation_tombstones.record_deletion(uid, conversation_id)
+                    delete_owner_prompt_embedding_cache(uid, conversation_id)
+                    if not retraction_can_be_skipped(
+                        uid, conversation_id, memory_service=memory_service, db_client=db_client
+                    ):
+                        try:
+                            memory_service.retract_conversation_memories(uid, conversation_id)
+                        except ConversationReplacementConflictError as error:
+                            logger.exception('event=conversation_delete outcome=retraction_conflict')
+                            raise HTTPException(
+                                status_code=503,
+                                detail='Conversation memory retraction is busy, please retry',
+                            ) from error
+
             with destructive_operation_gate(
                 uid,
                 kind='audio_conversation_deletion',
                 wait_seconds=20.0,
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
-                conversation_tombstones.record_deletion(uid, conversation_id)
-                delete_owner_prompt_embedding_cache(uid, conversation_id)
+                if not cascade:
+                    conversation_tombstones.record_deletion(uid, conversation_id)
+                    delete_owner_prompt_embedding_cache(uid, conversation_id)
                 source_ids = list(conversation.get('sync_merged_from') or [])
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):
                     try:

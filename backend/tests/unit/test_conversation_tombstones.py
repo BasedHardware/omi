@@ -586,7 +586,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'services.conversation_frame_evidence': frame_evidence,
         }
     ):
-        result = delete('c', 'u')
+        result = delete('c', False, 'u')
 
     assert result == {"success": True}
     assert calls == ['prompt', 'audio', 'frames', 'parent']
@@ -638,7 +638,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         }
     ):
         with pytest.raises(RuntimeError, match='cleanup failed'):
-            delete('c', 'u')
+            delete('c', False, 'u')
     assert tombstones.is_deleted('u', 'c')
 
 
