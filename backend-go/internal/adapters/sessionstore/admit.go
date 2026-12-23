@@ -65,7 +65,8 @@ func validateChunk(a queue.Admitting, c session.Chunk) error {
 		return nil
 	case session.Pending, session.Reserved, session.Complete, session.Failed:
 		hasObject := c.Object.Generation > 0 && c.Object.URI != ""
-		purgedReceipt := c.State == session.Failed && c.Object == (session.ObjectRef{})
+		// A privacy purge clears the object of a settled chunk but keeps its receipt.
+		purgedReceipt := (c.State == session.Failed || c.State == session.Complete) && c.Object == (session.ObjectRef{})
 		if !(c.CaptureEnd > c.CaptureStart && (hasObject || purgedReceipt) &&
 			(c.Route == session.GPU || c.Route == session.Modulate || c.Route == session.Soniox)) {
 			return session.ErrChunkObject

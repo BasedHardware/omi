@@ -228,7 +228,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
 		return err
 	}
-	return s.objects.Delete(ctx, a, c.Key, c.Object)
+	return s.releaseStaged(ctx, a, c)
 }
 
 // emptyHandover settles an empty reply for audio the GPU failed as Python
@@ -250,7 +250,7 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
 		return err
 	}
-	return s.objects.Delete(ctx, a, c.Key, c.Object)
+	return s.releaseStaged(ctx, a, c)
 }
 
 type vendorWord struct {

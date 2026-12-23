@@ -43,7 +43,7 @@ a GCS Delete rule at age seven days for
 `batch-pipeline/<namespace>/session-staging/` across all versions, without
 other filters. Failed admission leaves deterministic generations intact
 because another request may share them. The lifecycle rule cleans up
-abandoned generations. Vendor routes use the
+abandoned generations and the source audio of settled chunks. Vendor routes use the
 configured managed Modulate or Soniox credential. Summary wakes reuse the
 sync enrichment handler and its full Cloud Tasks queue name, handler and
 invoker at `GO_BATCH_SESSION_SUMMARY_QUEUE`, `GO_BATCH_SESSION_SUMMARY_HANDLER`
