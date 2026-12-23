@@ -47,7 +47,7 @@ from database import conversation_tombstones, conversations as conversations_db,
 from utils import encryption
 from utils.batch_pipeline.live import retained_record_units
 from utils.batch_pipeline.source_audio import MAGIC, fetch_decode_failure_reason, materialize, read_reference
-from utils.other import raw_audio_read, storage
+from utils.other import raw_audio_read, raw_live_source, storage
 from utils.other.audio_raw_read_metrics import EXCLUSIONS
 
 RATE = 16000
@@ -327,6 +327,8 @@ class ReplayClient:
                 patch.object(raw_audio_read, 'receipt_for_path', receipt_for_path),
                 patch.object(raw_live_routes, 'receipt_for_path', receipt_for_path),
                 patch.object(raw_live_routes, 'committed_receipts', committed_receipts),
+                # Admission's strict listing would publish lost receipts. A replay writes nothing.
+                patch.object(raw_live_source, 'raw_live_receipt_recovery_enabled', lambda: False),
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(io.StringIO()),
             ):

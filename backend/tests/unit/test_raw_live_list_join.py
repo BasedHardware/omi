@@ -179,7 +179,12 @@ def world(monkeypatch):
         assert (uid, cid) == (UID, CID)
         return state.receipts[:limit]
 
+    def committed_and_pending(uid, cid, *, limit, timeout):
+        rows = committed(uid, cid, limit=limit, timeout=timeout)
+        return [{'path': receipt['path'], 'receipt': receipt} for receipt in rows]
+
     monkeypatch.setattr(raw_live_routes, 'committed_receipts', committed)
+    monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', committed_and_pending)
     return state
 
 
