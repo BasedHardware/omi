@@ -17,6 +17,10 @@ PHONE_EXPLORE='go ' backend/testing/phone_upload_stack/run.sh --go \
   --test test/harness/phone_sync/real_server_explore.dart
 ```
 
+`--go` also gives the API production's upload switches (read from `backend/deploy/runtime_env.yaml`), opens Go intake and
+puts every owner in its percent, so all cases run the way production does. Leave `PHONE_EXPLORE` out for the full sweep.
+`--show-log <pattern>` prints matching lines from each process log.
+
 `PHONE_EXPLORE` keeps cases whose name contains the text. `PHONE_FUZZ_SEED` moves the 200 random sequences.
 No CI job runs the stack, and a plain `flutter test` skips the test.
 
@@ -37,4 +41,5 @@ No CI job runs the stack, and a plain `flutter test` skips the test.
 - A restart is simulated in one Dart process. The harness repeats the app's cold-start steps in `Phone.boot`; keep
   them in step with `main.dart`, `SyncProvider` and `UserProvider`.
 - The app's sync coordinator, Wi-Fi rules, background windows and on-device transcription do not run.
-- Without `--pipeline`, accepted audio is not transcribed. The Go service admits uploads but never transcribes.
+- Without `--pipeline`, accepted audio is not transcribed. The Go service admits uploads to a real Postgres
+  and an in-memory object store but never transcribes.
