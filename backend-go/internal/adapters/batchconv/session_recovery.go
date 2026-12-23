@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -174,10 +176,43 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 	}
 	since := row.DeviceUnsavedSince.Add(-5 * time.Minute) // allow for clock skew
 	end := partTime(row.CaptureEnd)
+	var legacy []string
 	for _, marker := range deleted {
 		at := value[time.Time](marker.Fields, "deleted_at")
-		if at.IsZero() || (!at.Before(since) && !startsAfterUpload(marker.Fields, end)) {
+		if at.IsZero() {
 			return waiting
+		}
+		if at.Before(since) {
+			continue
+		}
+		if !startsAfterUpload(marker.Fields, end) {
+			return waiting
+		}
+		if _, exact := marker.Fields["started_at"]; !exact {
+			id, ok := strings.CutPrefix(marker.Path, "users/"+row.UID+"/deleted_conversations/")
+			if !ok || id == "" {
+				return waiting
+			}
+			legacy = append(legacy, id)
+		}
+	}
+	return s.checkLegacyDonors(tx, path, user, legacy)
+}
+
+// A legacy survivor has no merge flag. Until delete_conversation_with_sync_sources
+// tombstones each donor and removes it, its redirect is still in conversations.
+// Check both sides in the same snapshot, even if the survivor is already gone.
+func (s SessionWriter) checkLegacyDonors(tx *docstore.Tx, path string, user docstore.Ref, ids []string) error {
+	for group := range slices.Chunk(ids, 30) { // Firestore IN limit
+		donors, err := s.scan(tx, path, user, docstore.GroupScan{
+			Collection: "conversations", Limit: 1, Fields: []string{mergedInto},
+			Filters: []docstore.Filter{{Field: mergedInto, Operator: "in", Value: group}},
+		})
+		if err != nil {
+			return err
+		}
+		if len(donors) != 0 {
+			return errors.Join(session.ErrMissingBinding, session.ErrInitializeRefused)
 		}
 	}
 	return nil

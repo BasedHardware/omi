@@ -287,3 +287,31 @@ func TestLostMatchMergedThenDeleted(t *testing.T) {
 		}
 	}
 }
+
+// A legacy survivor alone looks unrelated. Its redirect must protect the
+// original recording until deletion writes the donor's own tombstone.
+func TestLostMatchLegacySurvivorDuringCleanup(t *testing.T) {
+	f, _ := openDeviceUpload(t)
+	f.runtime.writer.Clock = clock.System{}
+	f.closeEmpty(true)
+	f.reopenHidden()
+	donor := f.recording()
+	f.setConversation("survivor", map[string]any{"created_at": time.Now(), "sync_merged_from": []any{"recording"}})
+	// Closing as empty cleared the session binding before the merge.
+	f.setConversation("recording", map[string]any{"deleted": true, "sync_merged_into": "survivor"})
+	markers := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations")
+	for _, deleted := range []struct {
+		id      string
+		created any
+	}{{"survivor", time.Now()}, {"recording", donor["created_at"]}} {
+		legacy := map[string]any{"created_at": deleted.created, "deleted_at": time.Now()}
+		if _, err := markers.Doc(deleted.id).Set(t.Context(), legacy); err != nil {
+			t.Fatal(err)
+		}
+		f.removeConversation(deleted.id)
+		if err := f.publishExternal(f.runtime.writer); !errors.Is(err, session.ErrMissingBinding) ||
+			f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+			t.Fatalf("published after deleting %s: %v", deleted.id, err)
+		}
+	}
+}

@@ -15,3 +15,7 @@ start by 121.22 seconds at p99 and 1,649.94 seconds at most. One hour leaves
 more than twice the largest observed delay. This is an empirical margin.
 `TestLostMatchMergedThenDeleted` also checks the interval before the donor
 receives its deletion marker.
+
+`TestLostMatchLegacySurvivorDuringCleanup` covers an older survivor with no
+merge flag. The worker checks retained redirects in groups of 30 deleted IDs,
+at most three additional lookups for 64 legacy records.
