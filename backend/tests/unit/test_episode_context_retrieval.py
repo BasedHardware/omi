@@ -9,16 +9,15 @@ from google.cloud.firestore_v1 import Client, CollectionReference, DocumentRefer
 
 from database import vector_db
 from utils.memory import canonical_memory_adapter as canonical
+from utils.memory import read_resilience
 from utils.memory.memory_service import CanonicalMemoryBackend, MemoryService
 from utils.memory.product_memory_read_service import fetch_authoritative_product_memory_items_by_ids
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 
 @pytest.fixture(autouse=True)
-def fresh_read_allowance(monkeypatch):
-    # Other searches in the same CI process can spend the burst before this case starts.
-    from utils.memory import read_resilience
-
+def _isolate_memory_read_allowance(monkeypatch):
+    # Searches share a process-wide burst that earlier tests can exhaust.
     monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
 
 

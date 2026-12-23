@@ -20,7 +20,18 @@ const (
 	publicationBatch   = 32
 	publicationWorkers = 4
 	publicationRetry   = 30 * time.Second
+	// A conversation that never landed is looked for at most this far apart.
+	publicationRetryMax = 15 * time.Minute
 )
+
+// publicationDelay spaces attempts on a missing conversation by how long the
+// session has waited, so the wait roughly doubles. Other failures retry steadily.
+func publicationDelay(err error, waited time.Duration) time.Duration {
+	if errors.Is(err, session.ErrMissingBinding) {
+		return min(max(waited, publicationRetry), publicationRetryMax)
+	}
+	return publicationRetry
+}
 
 // One publish loop owns the cursors and cooldowns. Losing them can repeat a
 // fenced attempt, never acknowledge a revision or change its eligibility.
@@ -181,7 +192,8 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 		default:
 			s.observeStep("publish", result)
 			if result != nil {
-				s.records.deferUntil(target, time.Now().Add(publicationRetry))
+				failed := time.Now()
+				s.records.deferUntil(target, failed.Add(publicationDelay(result, failed.Sub(targets[i].Since))))
 				if s.records.retries != nil {
 					s.records.retries.Inc()
 					s.records.failures.WithLabelValues(sessionFailureCause(result)).Inc()
@@ -194,7 +206,9 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 }
 
 func (s *sessionRuntime) publishOne(ctx context.Context, target sessionprivacy.PublicationTarget, now time.Time) error {
-	work, cancel := context.WithTimeout(ctx, 4*time.Second)
+	// A shutdown stops new attempts but lets this one finish. Its four seconds
+	// fit in the pod's grace period, and serve waits for it before closing the stores.
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer cancel()
 	return s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 		return scope.Subject(work, "session.publish", target.ID, func() error {

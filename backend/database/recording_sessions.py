@@ -418,6 +418,38 @@ def tombstone_and_delete_empty_conversation(
     return deleted
 
 
+def _phase_update(phase: RecordingPhase, sequence: int, now: datetime) -> dict[str, Any]:
+    return {'lifecycle_phase': phase, 'lifecycle_sequence': sequence + 1, 'updated_at': now}
+
+
+def prepare_recovered_completion(
+    client: Any, transaction: Any, uid: str, cid: str, sid: str, token: str, now: datetime
+) -> tuple[Any, dict[str, Any]] | None:
+    """Prepare a terminal envelope for a drained producer. The projection transaction owns its write."""
+    ref = _session_ref(client, uid, sid)
+    session = ref.get(transaction=transaction).to_dict() or {}
+    sequence = session.get('lifecycle_sequence')
+    expiry = session.get('lease_expires_at')
+    if (
+        session.get('uid') != uid
+        or session.get('recording_session_id') != sid
+        or session.get('conversation_id') != cid
+        or session.get('mapping_conflict')
+        or TOKEN in session
+        or session.get('listen_producer_token') != token
+        or session.get('schema_version') != RECORDING_SESSION_SCHEMA_VERSION
+        or session.get('lifecycle_version') != LIFECYCLE_ENVELOPE_VERSION
+        or session.get('lifecycle_phase') not in ('in_progress', 'processing')
+        or type(sequence) is not int
+        or not 0 <= sequence < 2**63 - 1
+        or not isinstance(expiry, datetime)
+        or expiry.tzinfo is None
+        or expiry > now
+    ):
+        return None
+    return ref, _phase_update('completed', sequence, now)
+
+
 def _record_lifecycle_event_txn(
     transaction: Any,
     session_ref: Any,
@@ -482,17 +514,14 @@ def _record_lifecycle_event_txn(
             'discard_reason': None,
         }
 
-    next_sequence = sequence + 1
-    transaction.update(
-        session_ref,
-        {'lifecycle_phase': phase, 'lifecycle_sequence': next_sequence, 'updated_at': _now()},
-    )
+    update = _phase_update(phase, sequence, _now())
+    transaction.update(session_ref, update)
     return {
         'recording_session_id': recording_session_id,
         'conversation_id': bound_conversation_id,
         'lifecycle_version': version,
         'lifecycle_phase': phase,
-        'lifecycle_sequence': next_sequence,
+        'lifecycle_sequence': update['lifecycle_sequence'],
         'accepted': True,
         'discard_reason': None,
     }

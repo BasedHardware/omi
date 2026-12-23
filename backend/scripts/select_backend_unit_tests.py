@@ -131,7 +131,6 @@ MEMORY_POLICY_CORE_TESTS = (
 # drift apart and silently stop selecting the monitoring unit contracts.
 MONITORING_CONTRACT_SOURCES = (
     'backend/charts/monitoring/core-features/recording-rules.yaml',
-    'backend/charts/monitoring/batch-cost/auto-floor-recording-rules.yaml',
     'backend/charts/backend-secrets/',
     'backend/charts/monitoring/prometheus-adapter/',
     'backend/scripts/diff_prod_adapter.py',
@@ -140,7 +139,6 @@ MONITORING_CONTRACT_SOURCES = (
     'backend/charts/pusher/',
     'backend/charts/vad/',
     'backend/charts/diarizer/',
-    'backend/charts/nllb-translation/',
     'backend/charts/batch-pipeline-worker/',
     'backend/scripts/alert_backtest.py',
     'backend/charts/monitoring/metric-inventory.prod.json',
