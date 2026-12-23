@@ -1184,6 +1184,12 @@ before deploying.
 Caller deploy order, route requirements and independent rollback are documented
 in [the Gateway caller runbook](../internal-gateway-callers.md).
 
+### L1 evidence trial
+
+`MEMORY_L1_JUDGEMENTS_ENABLED` defaults off. Only canonical transcript extraction with an active
+[Release permit](changes/2026-12-22-l1-evidence-judgements.md) can use the judged prompt. The same
+assignment controls parsing and the memory gate. Imported text retains the usual guards.
+
 ### Memory call reuse
 
 `MEMORY_MODEL_CALL_REUSE_ENABLED` defaults on. Set it to false to restore the

@@ -121,6 +121,9 @@ class CanonicalL1MemoryCandidate(BaseModel):
     source_signal: str = "transcription"
     lineage_id: Optional[str] = None
     independence_group: Optional[str] = None
+    # The extractor's judgements (``MEMORY_L1_JUDGEMENTS_ENABLED``); None when off.
+    owner_voice: Optional[str] = None
+    support: Optional[str] = None
     attribution: Optional[
         Literal["unknown", "assistant", "inferred", "third_party", "screen", "user_spoken", "user_written"]
     ] = None
@@ -178,6 +181,7 @@ def extract_canonical_l1_memory_candidates(
     prompt_prefix: Optional[ConversationPromptPrefix] = None,
     rejected_memory_examples: Sequence[str] = (),
     before_model_call: Callable[[], None] | None = None,
+    judged: bool = False,
 ) -> List[CanonicalL1MemoryCandidate]:
     """Run the broad, source-aware L1 extractor without persisting archive routes.
 
@@ -223,6 +227,7 @@ def extract_canonical_l1_memory_candidates(
         prompt_prefix=prompt_prefix,
         prompt_cache_enabled=shared_conversation_cache_supported(),
         rejected_memory_examples=tuple(rejected_memory_examples),
+        judged=judged,
         before_model_call=before_model_call,
     )
     # Deferred for the same reason as the transcript renderer above.
@@ -254,6 +259,8 @@ def extract_canonical_l1_memory_candidates(
                 speaker_scope=item.speaker_scope,
                 about=item.about,
                 subject_scope=item.subject_scope,
+                owner_voice=getattr(item, 'owner_voice', None),
+                support=getattr(item, 'support', None),
                 valid_to=item.valid_to,
                 predicate=getattr(item, "predicate", None),
                 arguments=_scoped_claim_arguments(getattr(item, "arguments", {})),

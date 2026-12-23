@@ -224,8 +224,10 @@ def test_claim_dedupe_switch_off_keeps_restatements(monkeypatch):
 # --- canonical extraction wiring --------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(('seconds', 'stored'), [(2.0, 0), (4.5, 1)])
-def test_canonical_extraction_hands_the_gate_each_candidates_quoted_segments(monkeypatch, pc, seconds, stored):
+@pytest.mark.parametrize(
+    ('seconds', 'judged', 'stored'), [(2.0, False, 0), (4.5, False, 1), (2.0, True, 0), (4.5, True, 1)]
+)
+def test_canonical_extraction_hands_the_gate_each_candidates_quoted_segments(monkeypatch, pc, seconds, judged, stored):
     monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'false')
     quote = GARBLED_QUOTE
     segments = [
@@ -258,19 +260,25 @@ def test_canonical_extraction_hands_the_gate_each_candidates_quoted_segments(mon
         source='omi',
         transcript_segments=segments,
     )
+    assignment = pc.l1_trial.Assignment(1, judged)
+    assign = MagicMock(return_value=assignment)
+    saved = MagicMock()
+    monkeypatch.setattr(pc.l1_trial, 'assign', assign)
+    monkeypatch.setattr(pc.l1_trial, 'record_saves', saved)
     service = MagicMock()
+    committed = ['committed'] if stored else []
+    service.replace_conversation_memories.return_value = {'committed_memory_ids': committed}
     monkeypatch.setattr(pc, 'MemoryService', lambda **_kwargs: service)
     monkeypatch.setattr(pc, 'get_user_name', lambda *_args, **_kwargs: 'Marta')
     monkeypatch.setattr(transcript_for_llm, 'get_user_name', lambda *_args, **_kwargs: 'Marta')
     monkeypatch.setattr(pc, '_stored_meeting_context', lambda _conversation: None)
     monkeypatch.setattr(pc, 'build_conversation_prompt_prefix', lambda **kwargs: object())
     monkeypatch.setattr(pc.quality_levers.memories_db, 'get_non_filtered_memories', lambda uid, **kw: [])
-    monkeypatch.setattr(
-        pc,
-        'extract_canonical_l1_memory_candidates',
-        lambda *_args, **_kwargs: [
+    extract = MagicMock(
+        return_value=[
             SimpleNamespace(
                 content=RESIDENCE,
+                support='asserted',
                 about='user',
                 speaker_label='SPEAKER_00',
                 evidence_quotes=[quote],
@@ -279,11 +287,17 @@ def test_canonical_extraction_hands_the_gate_each_candidates_quoted_segments(mon
             )
         ],
     )
+    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', extract)
     result = pc._extract_memories_canonical('u', conversation, db_client=MagicMock())
     assert result.count == stored
+    assign.assert_called_once_with('u')
+    assert extract.call_args.kwargs['judged'] is judged
+    saved.assert_called_once_with('u', assignment, committed)
 
 
-def test_imported_text_knows_the_owner_by_name(monkeypatch, pc):
+@pytest.mark.parametrize('judgements', ['false', 'true'])
+def test_imported_text_knows_the_owner_by_name(monkeypatch, pc, judgements):
+    monkeypatch.setenv('MEMORY_L1_JUDGEMENTS_ENABLED', judgements)
     # Imported text names the owner as written; a prescription about the owner is a fact, not a spec.
     monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'false')
     from models.memories import Memory, MemoryCategory

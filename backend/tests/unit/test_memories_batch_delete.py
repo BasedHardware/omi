@@ -141,3 +141,18 @@ def test_memory_delete_routes_map_transaction_fence_with_retry_after(monkeypatch
     assert response.status_code == 409
     assert response.json() == {"detail": "account_gate_busy"}
     assert response.headers["Retry-After"] == "2"
+
+
+def test_trial_observes_only_successful_id_mutations(monkeypatch):
+    service = _service(monkeypatch)
+    changed = MagicMock()
+    monkeypatch.setattr(mem_mod.l1_trial, 'record_changes', changed)
+    service.delete.side_effect = ValueError('not found')
+    with pytest.raises(HTTPException):
+        mem_mod.delete_memory('missing', uid='u')
+    changed.assert_not_called()
+    service.delete.side_effect = None
+    mem_mod.edit_memory('a', request=mem_mod.MemoryValueRequest(value='updated'), uid='u')
+    mem_mod.delete_memory('b', uid='u')
+    mem_mod.delete_memories_batch(mem_mod.BatchDeleteMemoriesRequest(memory_ids=['a', 'c', 'c']), uid='u')
+    assert [call.args for call in changed.call_args_list] == [('u', ['a']), ('u', ['b']), ('u', ['a', 'c'])]

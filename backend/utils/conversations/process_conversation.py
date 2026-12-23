@@ -96,6 +96,7 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
+from utils.memory import l1_trial
 from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
 from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
@@ -1804,10 +1805,12 @@ def _extract_memories_canonical(
     from utils.conversations import llm_input_dedupe
 
     l1_digest = None
+    trial = None if conversation.source == ConversationSource.external_integration else l1_trial.assign(uid)
     memory_gate = quality_levers.MemoryGate(
         uid,
         conversation.id,
         db_client,
+        judged=trial is not None and trial.judged,
         canonical_reader=getattr(_memory_service_module, 'iter_authoritative_product_memory_items_newest_first', None),
     )
     source = source_for_conversation(conversation)
@@ -1822,6 +1825,7 @@ def _extract_memories_canonical(
     source_captured_at = getattr(conversation, "started_at", None) or getattr(conversation, "created_at", None)
     capture_candidates: List[Tuple[Memory, List[str], str, List[str], bool]] = []
     capture_decisions_by_memory_object: Dict[int, Tuple[str, bool]] = {}
+    support_by_memory_object: Dict[int, Optional[str]] = {}
     gate_user_name: Optional[str] = None
 
     # Relative dates in delayed external content must resolve against capture
@@ -1946,6 +1950,7 @@ def _extract_memories_canonical(
                 strict=True,
                 prompt_prefix=prompt_prefix,
                 rejected_memory_examples=rejected_examples,
+                judged=memory_gate.judged,
                 before_model_call=before_model_call,
             )
         except MemoryExtractionError as exc:
@@ -2002,6 +2007,10 @@ def _extract_memories_canonical(
             )
             if speaker_role_projection(conversation.transcript_segments) is not None:
                 source_attribution = quote_source_attribution(evidence_quotes, conversation.transcript_segments)
+            # The speaker label stays authoritative; the model can only withdraw an owner-spoken claim.
+            if getattr(candidate, 'owner_voice', None) == 'not_owner' and source_attribution == 'user_spoken':
+                source_attribution = 'unknown'
+            support_by_memory_object[id(memory)] = getattr(candidate, 'support', None)
             memory.capture_context = MemoryCaptureContext(
                 source_type="conversation",
                 captured_at=source_captured_at,
@@ -2097,6 +2106,7 @@ def _extract_memories_canonical(
                 candidate_attribution,
                 candidate_subject_entity_id,
                 user_name=gate_user_name,
+                support=support_by_memory_object.get(id(memory)),
                 evidence_segments=(
                     _l1_quote_matched_segments(evidence_quotes, conversation.transcript_segments)
                     if has_candidate_subject
@@ -2156,12 +2166,14 @@ def _extract_memories_canonical(
             sensitivity_labels,
         ) in parsed_memories
     ]
-    memory_service.replace_conversation_memories(
+    receipt = memory_service.replace_conversation_memories(
         uid,
         conversation.id,
         replacement_payloads,
         **({"effect_source": effect_source} if effect_source is not None else {}),
     )
+    if trial is not None:
+        l1_trial.record_saves(uid, trial, receipt['committed_memory_ids'])
     # Decision work starts only after durable capture. Failure retains the source
     # and is observable; Dream's paid/allowlist cleanup ramp cannot gate intake.
     if replacement_payloads and not is_locked:
