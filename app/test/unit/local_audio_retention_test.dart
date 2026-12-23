@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -47,6 +48,8 @@ Wal _wal(
     status: status,
     storage: storage,
     holdForUser: hold,
+    custodyDigest: confirmedDigest([1]),
+    audioEvidence: status == WalStatus.synced && !onDevice ? WalAudioEvidence.serverAudio : null,
     filePath: 'retention_${end}_$offset.bin',
     syncedAt: syncedAt >= 0 ? syncedAt : _now - ((confirmedDaysAgo ?? daysAgo) * _day).round(),
   );
@@ -75,7 +78,7 @@ void main() {
     }
     expect(eligible(_wal(80, confirmedDaysAgo: 7)), isTrue);
     expect(eligible(_wal(80, confirmedDaysAgo: 60)..markSpeechDetectedNoText()), isTrue);
-    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isFalse);
   });
 
   group('selection', () {
@@ -518,6 +521,7 @@ void main() {
       row
         ..filePath = name
         ..liveFileWriteId = id;
+      row.custodyDigest = confirmedDigest([7]);
       final file = await File('${documents.path}/$name').writeAsBytes([7]);
       final receipts = await LiveWalReceipt.directory(documents).create();
       final pending = await File('${receipts.path}/$name.json').writeAsString('{}');
@@ -539,7 +543,7 @@ void main() {
     for (final flag in ['true', 'absent', 'unreadable', 'false']) {
       test('existing install retention off=$flag, real file and export/playback leases', () async {
         SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-        final row = _wal(8);
+        final row = _wal(8)..custodyDigest = confirmedDigest();
         final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
         final ledger = LocalWalSyncImpl(_Listener(),
             now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
@@ -570,7 +574,9 @@ void main() {
 
     test('reclaimed confirmed onDeviceOnly row clears local-only flags in inventory (F2)', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-      final row = _wal(8)..onDeviceOnly = true;
+      final row = _wal(8)
+        ..onDeviceOnly = true
+        ..custodyDigest = confirmedDigest();
       await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
       final ledger = LocalWalSyncImpl(_Listener(),
           now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),

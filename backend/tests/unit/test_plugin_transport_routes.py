@@ -16,6 +16,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import routers.apps as apps
 import utils.app_integrations as integrations
 import utils.plugin_backup_audio as backup_audio
+from database import conversation_tombstones
 from testing.plugin_transport_test_keys import config_for
 from utils.plugin_transport import BACKUP_AUDIO, ZAPIER_CONNECTION, PluginTransport
 from utils.plugin_transport_wire import b64encode, decode_base64url, nonce_key, query_digest
@@ -188,6 +189,8 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
 
 
 def test_head_and_get_recheck_current_backup_audio_capability(config, monkeypatch):
+    removed = set()
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid in removed)
     monkeypatch.setattr(backup_audio, 'enforce_account_deletion_http_access', lambda uid: None)
     monkeypatch.setattr(backup_audio, 'get_available_app_by_id', lambda app, uid: app_record())
     monkeypatch.setattr(backup_audio, 'is_user_app_enabled', lambda uid, app: True)
@@ -205,6 +208,11 @@ def test_head_and_get_recheck_current_backup_audio_capability(config, monkeypatc
         playback.assert_not_called()
         assert client.get(path, headers=headers).json() == {'audio_files': []}
         playback.assert_called_once()
+        removed.add('conversation-a')
+        assert client.head(path, headers=headers).status_code == 404
+        assert client.get(path, headers=headers).status_code == 404
+        playback.assert_called_once()
+        removed.clear()
         _registry(monkeypatch, [ZAPIER_CONNECTION])
         assert client.head(path, headers=headers).status_code == 401
         assert client.get(path, headers=headers).status_code == 401

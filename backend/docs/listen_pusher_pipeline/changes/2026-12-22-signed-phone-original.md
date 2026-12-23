@@ -43,3 +43,45 @@ emulator tests](../../../tests/unit/test_record_wal_handoff_emulator.py)
 exercise contention and deletion during late writes. Release requires two
 playable device successes with local cleanup after acceptance, plus a forced
 failure with the local file intact. Unsigned uploads stay out of scope.
+
+The [old unsigned original trial](2026-12-22-old-phone-original.md) adds a separate, default-off selector and requires one full file.
+
+## Playing a separate original
+
+Deploy the playback and erasure readers before enabling the single-owner
+writer. At most 128 original files (including reservations) can occupy a
+conversation. Further uploads stay on the phone. Acceptance publishes the
+handle on the target in the receipt transaction. Audio removal clears the
+index. A missing or inconsistent index prevents completion.
+
+The signed-in web conversation panel lists these handles from
+`GET /v1/sync/audio/{conversation_id}/urls` under `original_file_ids`.
+Opening a file requests WAV through the authenticated download endpoint.
+The server verifies the receipt and both conversations again after decoding.
+The response is private and uncached. The player releases its local URL on
+switch or unmount. The file stays separate from live playback, transcript
+timings and billing. Previously shipped mobile clients ignore the extra
+field. Clearing the writer key retains access to verified copies.
+
+A hidden V3 recording must have exactly one distinct claimant, a completed
+visible card with a matching recording ID and piece. The same transaction
+publishes its handle on that card. The hidden source cannot serve playback.
+Missing, split or inconsistent links refuse admission. Removal of the link
+or its card invalidates later polling and downloads. Quarantine or partial
+deletion on either recording blocks the entire original because a deleted
+time interval cannot safely be mapped to the original packet bytes.
+
+## Keep rollover originals within the recording that owns their erasure
+
+The [separate original](../sync-and-recovery.md#signed-phone-original-retention)
+is stored and erased under the later recording. The manifest freshness check
+allows a file timestamp up to 30 minutes outside that recording. Before
+reserving storage or acknowledging custody, require both recording windows
+in order, the full file duration from its Opus samples inside the later
+window, and a start more than 60 seconds after the first recording ends.
+This leaves room for trailing audio after the last recognized word.
+
+[Both upload routes and status polling](../../../tests/unit/test_record_wal_original.py)
+reject ambiguous intervals, including changes during upload or readback.
+The phone keeps its copy. Existing playback privacy checks, packet replay,
+erasure scope and the default-off writer key are unchanged.
