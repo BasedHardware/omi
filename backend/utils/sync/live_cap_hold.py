@@ -206,7 +206,6 @@ class LiveHeldAudio:
         self.capacity: live_cap_capacity.Capacity | None = None
         self.capacity_identity: str | None = None
         self._quota_refusal_recorded = False
-        self.refused = False  # Storage quota full and nothing to retry: hold no more.
         self._summary_ready = False
         self._charged: set[str] = set()
         self._publications: dict[str, Publication] = {}
@@ -245,8 +244,6 @@ class LiveHeldAudio:
         from calendar import timegm
         from math import ceil
 
-        if self.refused:
-            return
         if len(data) % 2 or rate <= 0:
             raise ValueError('held PCM requires whole samples and a positive rate')
         while data:
@@ -315,7 +312,7 @@ class LiveHeldAudio:
         # published. Custody itself never accepts a straddle tail above 60s.
         if rate <= 0 or len(data) % 2:
             raise ValueError('held PCM requires whole samples and a positive rate')
-        while data and not self.refused:
+        while data:
             available = min(self.bound - self.buffered_seconds(), MAX_POD_PENDING_SECONDS - pod_pending_seconds())
             frames = int(available * rate + 1e-6)
             if frames <= 0:
@@ -396,8 +393,7 @@ class LiveHeldAudio:
         self._group_seconds = 0.0
         self._group_parts = 0
 
-    async def _reserve_capacity(self, month: str) -> bool:
-        """False once a full quota has ended holding for this session."""
+    async def _reserve_capacity(self, month: str) -> None:
         if self.capacity is not None and self.capacity.month != month:
             await run_blocking(db_executor, live_cap_capacity.release, self.capacity)
             self.capacity = None
@@ -419,30 +415,8 @@ class LiveHeldAudio:
                     self._quota_refusal_recorded = True
                     record_live_storage_quota_refusal()
                     logger.warning('event=stt_cap_live_held outcome=storage_quota_refused')
-                # Desktop keeps no copy to upload later, so an error close only
-                # reconnects it into the same refusal. Others must see the close.
-                if getattr(self.host.request, 'source', None) != 'desktop':
-                    raise
-                await self._stop_holding()
-                return False
+                raise
             self.capacity_identity = None
-        return True
-
-    async def _stop_holding(self) -> None:
-        """Drop what cannot be stored; cloud-sync audio storage is a separate path."""
-        self.refused = True
-        if self._group_parts:
-            await self._seal_group()  # Already staged parts stay held.
-        if self.buffered_seconds():
-            record_capture('lost')
-        self.pending.clear()
-        self.pending_bytes = 0
-        self.buffers.clear()
-        self._capture = OrderedCapture()
-        self._tails = TailGrace()
-        self._publications.clear()
-        self._charged.clear()
-        pod_pending_seconds()
 
     async def _flush(self, *, force: bool = False, seal: bool = True, final: bool = False) -> None:
         async with self._lock:
@@ -498,8 +472,7 @@ class LiveHeldAudio:
                 retry = identity in self._charged
                 # Reconcile an ambiguous block rollover even when this
                 # fragment already owns a retry marker.
-                if not await self._reserve_capacity(month):
-                    return
+                await self._reserve_capacity(month)
                 if not retry:
                     # Capacity is reserved before IO, consumed only once a
                     # durable receipt is known. An uncertain attempt cannot
@@ -529,8 +502,7 @@ class LiveHeldAudio:
                         # Only never-committed fragments roll into a fresh group;
                         # duplicate IDs (even purged) were reconciled above.
                         await self._seal_group()
-                        if not await self._reserve_capacity(month):
-                            return
+                        await self._reserve_capacity(month)
                         capacity = self.capacity
                         if capacity is None:
                             raise RuntimeError('live held audio lacks reserved capacity')
@@ -598,8 +570,6 @@ class LiveHeldAudio:
         await self.flush(force=True)
 
     async def notice(self, *, paused: bool | None = None) -> None:
-        if self.refused:
-            return  # Nothing is being held, so do not report a hold.
         if paused is False:
             await self.seal()
         if paused is not None:
@@ -627,8 +597,6 @@ class LiveHeldAudio:
     def observe(self, receiver: Any, data: bytes, rate: int, start: int, admitted: bool) -> None:
         # The adapter reports capture coordinates, before replay can repeat them.
         # Keep a bounded union, preserving holes (e.g. VAD-dropped silence).
-        if self.refused:
-            return
         end = start + len(data) // 2
         spans = receiver._cap_decided_spans
         cursor = start

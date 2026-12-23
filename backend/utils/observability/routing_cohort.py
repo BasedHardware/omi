@@ -29,7 +29,7 @@ COHORT_WINDOW_FIRST_TEXT = Histogram(
 )
 _SIGNALS = {
     'terminal': ('success', 'failure', 'cancelled'),
-    'transcript': ('transcribed', 'no_transcript', 'too_short', 'storage_full'),
+    'transcript': ('transcribed', 'no_transcript', 'too_short'),
     'fallback_exhausted': ('yes', 'no'),
     'terminal_after_text': ('yes', 'no'),
 }
