@@ -974,6 +974,10 @@ class AnalyticsManager {
   void signInFailed(String provider, {Object? error, bool cancelled = false}) =>
       signInFailureEvents(provider, error: error, cancelled: cancelled).forEach(const TypedEvents().emit);
 
+  /// Whether the web fallback after Apple's error 1000 was used and how it ended.
+  void appleWebFallback(SignInFailureDetailErrorCode step) =>
+      const TypedEvents().emit(SignInFailureDetail(provider: SignInFailureDetailProvider.apple, errorCode: step));
+
   void onboardingPermissionResult({
     required OnboardingPermissionResultPermission permission,
     required bool granted,

@@ -231,10 +231,7 @@ void main() {
     tearDown(() => ReliabilityExperiments.overrideForTesting(null));
 
     for (final on in [false, true]) {
-      test(
-          on
-              ? 'on: a result is not applied to a file that moved to another job during the GET'
-              : 'off (baseline): a result is applied under the handle the first file holds after the GET', () async {
+      test('GET never settles a recording reassigned to a different job (long poll $on)', () async {
         ReliabilityExperiments.overrideForTesting(on ? {'receipt_long_poll'} : {});
         late final LocalWalSyncImpl sync;
         sync = LocalWalSyncImpl(_Listener(),
@@ -246,8 +243,8 @@ void main() {
             });
         sync.testWals = [pending(0)];
         await sync.reconcileUploadedWals();
-        expect(sync.testWals.single.status, on ? WalStatus.uploaded : WalStatus.synced);
-        expect(sync.testWals.single.jobId, on ? 'job-reclaimed' : isNull);
+        expect(sync.testWals.single.status, WalStatus.uploaded);
+        expect(sync.testWals.single.jobId, 'job-reclaimed');
       });
     }
 
