@@ -62,7 +62,6 @@ type Work struct {
 	Generation, OwnerEpoch, Epoch, RetryCount                            int64
 	Trigger, Lane, Phase, RunID, Step                                    string
 	Partition                                                            int
-	Finish                                                               time.Time
 	Payload                                                              Object
 	Operation, BlobURI                                                   string
 	FinalAttempt                                                         bool

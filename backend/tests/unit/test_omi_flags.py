@@ -102,8 +102,8 @@ def store(monkeypatch):
 
 def test_rollout_hash_matches_posthog_so_imported_cohorts_do_not_move():
     for uid in ('uid-a', 'uid-b', 'Zx81'):
-        assert omi_flags.rollout_hash('screen_activity_lossless_sync_kill', uid) == posthog_hash(
-            'screen_activity_lossless_sync_kill', uid
+        assert omi_flags.rollout_hash('screen_activity_lossless_sync', uid) == posthog_hash(
+            'screen_activity_lossless_sync', uid
         )
 
 
