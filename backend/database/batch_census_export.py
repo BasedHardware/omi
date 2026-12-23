@@ -3,11 +3,12 @@
 One pass over ``config.batch_census.ENTRIES``: each stock costs one non-retrying
 ``count()`` aggregation, except for the three approved large stocks, which use
 stock-specific bounded ranges at one Firestore read time. Two of those, the
-terminal ``HOURLY_COUNT_STOCKS``, are counted once per UTC hour; the scheduler
-samples only their oldest row on the other passes (``sample_oldest``). Each
-clocked stock has at most one oldest-row projection read of that clock field. No document content,
-transcript, audio reference, uid or email is read: the oldest read selects only
-the clock path.
+terminal ``HOURLY_COUNT_STOCKS``, have one initial exact-count claim per UTC
+hour and at most one later recovery claim per stock when its current-hour cache
+is missing. Other passes sample only their oldest row (``sample_oldest``). Each
+clocked stock has at most one oldest-row projection read of that clock field.
+No document content, transcript, audio reference, uid or email is read: the
+oldest read selects only the clock path.
 
 A failure on one stock is isolated. The caller publishes the stocks that
 succeeded and counts the failures; a stock that never sampled has no series, so
