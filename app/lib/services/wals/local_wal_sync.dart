@@ -641,7 +641,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
     final signingOut = ownerUid ?? _currentWalOwnerUid(), coldBefore = _coldBefore;
     unawaited(WalFileManager.stampOwnerlessCold(signingOut,
-        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
+        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore),
+        signOut: true,
+        admissionPending: _initialIndexAdmissionPending));
     for (final wal in _wals) {
       wal.ownerUid ??= signingOut;
     }

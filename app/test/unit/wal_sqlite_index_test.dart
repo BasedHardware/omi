@@ -300,6 +300,30 @@ void main() {
       expect(WalFileManager.pendingOwnerStamp, isEmpty);
     }, skip: Platform.isWindows);
 
+    test('JSON fallback remembers an outgoing owner when the first load is locked', () async {
+      writeIndex('wals.json', [_row(0)..ownerUid = null]);
+      final main = file('wals.json');
+      await boot(sqliteOn: false);
+      expect((await Process.run('chmod', ['000', main.path])).exitCode, 0);
+      try {
+        final oldSession = LocalWalSyncImpl(_Listener());
+        await expectLater(oldSession.loadForOnDeviceWorker(), throwsStateError);
+        oldSession.clearUserData(ownerUid: _owner);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+      } finally {
+        await Process.run('chmod', ['600', main.path]);
+      }
+      SharedPreferencesUtil().uid = 'next';
+      await boot(sqliteOn: false);
+      final next = LocalWalSyncImpl(_Listener());
+      await next.loadForOnDeviceWorker();
+      expect(next.testWals, isEmpty);
+      expect(WalFileManager.pendingOwnerStamp, _owner);
+      await boot();
+      expect((await WalFileManager.loadWals()).single.ownerUid, _owner);
+      expect(WalFileManager.pendingOwnerStamp, isEmpty);
+    }, skip: Platform.isWindows);
+
     test('upgrade preserves every unsent file in a large queue through restart and rollback', () async {
       final rows = [for (var i = 0; i < 2700; i++) _row(i)];
       writeIndex('wals.json', rows);

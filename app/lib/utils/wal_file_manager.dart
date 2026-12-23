@@ -668,11 +668,11 @@ class WalFileManager {
   /// only that stamp clears the marker (the ledger's warm rows carry the outgoing
   /// uid in memory until its next save).
   static Future<void> stampOwnerlessCold(String uid,
-      {Set<String> exclude = const {}, bool signOut = false, bool everywhere = false}) {
+      {Set<String> exclude = const {}, bool signOut = false, bool admissionPending = false, bool everywhere = false}) {
     final path = _sqlitePath, before = everywhere ? null : _coldBefore;
     // During a deferred import the outgoing account's rows may still be
     // unreadable. Preserve its identity until a complete load can stamp them.
-    if (signOut && (path != null || _indexStoreResolvedFor == null) && uid != 'legacy') {
+    if (signOut && (path != null || admissionPending || _indexStoreResolvedFor == null) && uid != 'legacy') {
       final pending = pendingOwnerStamp;
       if (pending.isEmpty) {
         unawaited(SharedPreferencesUtil().saveString(ownerStampPendingKey, uid));
