@@ -10,6 +10,10 @@ The [retention log](changes/2026-12-18-record-read-cost.md) reports
 `RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
 Neither mode deletes audio.
 
+Empty-row cleanup never deletes a row that carries `sync_batch_session_id`. Go sets that field
+before an upload's first words land and clears it when the upload held none, so the
+[row waits](changes/2026-12-23-go-bound-empty-row.md) for one or the other.
+
 
 ## Conversation ownership after End
 
