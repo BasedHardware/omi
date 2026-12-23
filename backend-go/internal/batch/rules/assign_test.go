@@ -338,3 +338,52 @@ func TestAssignmentRetainedWALFields(t *testing.T) {
 		t.Error("an empty marker held the conversation")
 	}
 }
+
+// SCA-9435: a conversation with saved phone audio keeps its own id, and new audio
+// beside it is never refused. Mirrors test_sync_cross_job_assignment.py.
+func TestAssignmentLeavesSavedPhoneAudioInPlace(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1700000400, 0).UTC()
+	line := func(id string, offset time.Duration) AssignmentRow {
+		return AssignmentRow{"id": id, "started_at": at.Add(offset), "finished_at": at.Add(offset + 10*time.Second), "source": "omi",
+			"client_device_id": "pendant", "data_protection_level": "standard", "status": "completed",
+			"transcript_segments": []any{map[string]any{"id": id + "-line", "text": "Words spoken in " + id + ".", "start": 0.0, "end": 9.5, "speaker_id": int64(0)}}}
+	}
+	for _, tc := range []struct {
+		name, incoming, want string
+		offset               time.Duration
+		saved                any
+		absorbed             bool
+	}{
+		{"unmarked is absorbed", "late", "plain", 30 * time.Second, nil, true},
+		{"marked stays", "late", "plain", 30 * time.Second, int64(1), false},
+		{"its own retry returns to it", "held", "held", time.Minute, int64(1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rows := map[string]AssignmentRow{}
+			for id, offset := range map[string]time.Duration{"plain": 0, "held": time.Minute} {
+				row := line(id, offset)
+				row["sync_content_revision"] = int64(1)
+				rows["conversations/"+id] = row
+			}
+			rows["conversations/held"]["record_wal_device_original_v1"] = tc.saved
+			rows[assignRecent] = AssignmentRow{"entries": []any{map[string]any(rows["conversations/plain"]), map[string]any(rows["conversations/held"])}}
+			plan, err := PlanAssignment(AssignmentInput{Incoming: line(tc.incoming, tc.offset), Rows: rows, CandidateID: "plain", Now: at,
+				UUIDv5URL: assignmentTestUUID, Policy: AssignmentPolicy{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.ConversationID != tc.want {
+				t.Fatalf("audio landed in %s, want %s", plan.ConversationID, tc.want)
+			}
+			if tc.want == "plain" {
+				if _, moved := plan.Changes["conversations/held"]; moved != tc.absorbed {
+					t.Fatalf("absorbed = %v, want %v", moved, tc.absorbed)
+				}
+			} else if _, touched := plan.Changes["conversations/plain"]; touched {
+				t.Fatal("the retry changed its neighbour")
+			}
+		})
+	}
+}

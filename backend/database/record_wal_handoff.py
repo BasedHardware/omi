@@ -22,6 +22,8 @@ from config.account_cloud_sync import account_cloud_sync_setting
 from config.record_wal_duplicate import (
     MAX_ORIGINALS,
     MERGE_TARGET_FIELD,
+    DEVICE_ORIGINAL_FIELD,
+    DEVICE_ORIGINAL_IDS_FIELD,
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
     PROJECTED_ORIGINAL_IDS_FIELD,
@@ -702,7 +704,7 @@ def published_ids(row):
 def original_ids(row, field=ORIGINAL_IDS_FIELD):
     """Only list accepted handles. The count also covers in-flight reservations."""
     ids = row.get(field, [])
-    count = row.get(ORIGINAL_FIELD, 0)
+    count = row.get(DEVICE_ORIGINAL_FIELD if field == DEVICE_ORIGINAL_IDS_FIELD else ORIGINAL_FIELD, 0)
     if (
         type(count) is not int
         or not isinstance(ids, list)

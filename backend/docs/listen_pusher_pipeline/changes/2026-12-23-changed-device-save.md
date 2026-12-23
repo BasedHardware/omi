@@ -30,9 +30,18 @@ read-back, capacity limits, cleanup and erasure. Three things differ:
   compared, so another id change finds the same copy.
 - A file already in that list is not stored or read again.
 
-`record_wal_original_v1` marks the conversation, so it **cannot be merged** and skips some repair paths until the
-recovery step or deletion clears it. Go's three merge paths now honour the marker too. **Deploy them before
-raising the percent.**
+## What the mark changes
+
+`record_wal_device_original_v1` counts the copies. Only erasure and merges read it, so **finishing, retries and
+repairs run as before**. #29729's `record_wal_original_v1` does stop some of them, which is why this has its own
+field.
+
+Until the recovery step or deletion clears it, the conversation **cannot be merged into another one**, because
+erasing the other would not reach the copy. New audio beside it is never refused: it joins the marked conversation
+when it would have before, or else its neighbour, and only the merge of the two is left out.
+
+Go's merge paths honour both marks. **Deploy Go and every Python service before raising the percent.** Before
+rolling either back past this change, set the percent to 0; conversations marked by then could be merged again.
 
 ## Rollout
 

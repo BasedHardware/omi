@@ -16,7 +16,7 @@ from prometheus_client import Counter
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline_record_wal_handoff import device_save_selected
 from config.record_audio import record_identity
-from config.record_wal_duplicate import DEVICE_ORIGINAL_IDS_FIELD, MAX_ORIGINALS, ORIGINAL_FIELD
+from config.record_wal_duplicate import DEVICE_ORIGINAL_FIELD, DEVICE_ORIGINAL_IDS_FIELD, MAX_ORIGINALS
 from database import record_wal_handoff as receipts
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from database.record_wal_capacity import CapacityExceeded
@@ -157,7 +157,7 @@ async def _save(*, store, uid, cid, content_id, paths, source, device, session_i
         return 'already', digests
     if not begin:
         return 'repeat', ()
-    if row.get(ORIGINAL_FIELD, 0) + len(missing) > MAX_ORIGINALS:
+    if row.get(DEVICE_ORIGINAL_FIELD, 0) + len(missing) > MAX_ORIGINALS:
         return 'conversation_full', ()
     for path, original in missing:
         if time.monotonic() >= deadline:

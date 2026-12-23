@@ -3,11 +3,13 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
+from pathlib import Path
 
 from google.api_core.exceptions import PreconditionFailed
 import pytest
 
 from config.record_audio import record_identity
+from config.record_wal_duplicate import has_retained_custody, holds_original
 from database import conversations_v3, record_wal_capacity as capacity, record_wal_handoff as receipts, record_wal_merge
 from tests.unit.test_record_wal_device_shadow import NEW_ID, counts, phone  # noqa: F401
 from tests.unit.test_record_wal_handoff import CID, NS, ROW_PATH, UID, Blob, world  # noqa: F401
@@ -18,7 +20,7 @@ from utils.sync.lanes import parse_sync_filename_timestamp
 
 REFUSAL = {'code': 'record_capture_conflict', 'detail': 'Retain local audio', 'retryable': False}
 IDS = 'record_wal_device_original_ids_v1'
-MARK = 'record_wal_original_v1'
+MARK = 'record_wal_device_original_v1'
 PERCENT = 'RECORD_WAL_DEVICE_SAVE_PERCENT'
 # Packets the recording never received.
 MISSED = _make_opus_pack_bytes([bytes((0xF8, 200 + i)) for i in range(10)])
@@ -299,6 +301,38 @@ def test_removing_the_audio_clears_the_saved_copies(changed):
     # The fake client keeps the sentinel; Firestore removes the field.
     deleted = conversations_v3.firestore.DELETE_FIELD
     assert changed.rows[ROW_PATH][MARK] is deleted and changed.rows[ROW_PATH][IDS] is deleted
+
+
+def test_only_merges_and_erasure_see_the_mark(changed):
+    """Finishing, retry and repair paths ask ``has_retained_custody`` or read #29729's own count. Neither may see a
+    saved copy, or the conversation could be left unfinished."""
+    changed.send()
+    row = changed.rows[ROW_PATH]
+    assert holds_original(row) and not has_retained_custody(row) and 'record_wal_original_v1' not in row
+    receipts._require_unsettled(row)
+
+    root = Path(save.__file__).parents[2]
+    names = ('DEVICE_ORIGINAL', 'has_device_original', 'holds_original', 'record_wal_device_original')
+    readers = {
+        str(path.relative_to(root))
+        for folder in ('config', 'database', 'models', 'routers', 'services', 'utils')
+        for path in (root / folder).rglob('*.py')
+        if any(name in path.read_text() for name in names)
+    }
+    assert readers == {
+        # The fields, the store, its cleanup and the save itself.
+        'config/record_wal_duplicate.py',
+        'database/record_wal_handoff.py',
+        'utils/batch_pipeline/record_wal_original.py',
+        'utils/batch_pipeline/record_wal_cleanup.py',
+        'utils/batch_pipeline/record_wal_device_save.py',
+        # Erasure and merges. Add a path here only if refusing it cannot lose audio or leave a conversation unfinished.
+        'database/conversations_v3.py',
+        'database/record_audio.py',
+        'database/record_wal_merge.py',
+        'database/smart_merge.py',
+        'utils/sync/assignment.py',
+    }
 
 
 def test_limits_leave_the_audio_on_the_phone(changed, monkeypatch):

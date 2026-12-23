@@ -10,6 +10,7 @@ from typing import Callable
 from google.cloud import firestore
 
 from config.record_wal_duplicate import (
+    DEVICE_ORIGINAL_FIELD,
     DEVICE_ORIGINAL_IDS_FIELD,
     MAX_ORIGINALS,
     ORIGINAL_FIELD,
@@ -55,7 +56,11 @@ class Original:
         """Reserve before writing. Re-read both conversations and the complete job at commit."""
         uid, cid = self.uid, self.cid
         key, device_changed = self.key, self.upload is not None
-        index = DEVICE_ORIGINAL_IDS_FIELD if device_changed else ORIGINAL_IDS_FIELD
+        index, counter = (
+            (DEVICE_ORIGINAL_IDS_FIELD, DEVICE_ORIGINAL_FIELD)
+            if device_changed
+            else (ORIGINAL_IDS_FIELD, ORIGINAL_FIELD)
+        )
         job = receipts.JOB_PREFIX + key
         ref = FirestoreTransaction.intake_reference(store.client, store.namespace, job)
         identity = dict(
@@ -89,10 +94,7 @@ class Original:
             bound = dict(identity, original_card_id=card['id'] if card else cid)
             published = receipts.published_ids(card) if card else []
             ids = receipts.original_ids(current, index)
-            listed = len(receipts.original_ids(current)) + len(
-                receipts.original_ids(current, DEVICE_ORIGINAL_IDS_FIELD)
-            )
-            count = current.get(ORIGINAL_FIELD, 0)
+            count = current.get(counter, 0)
             if not snap.exists:
                 if receipt is not None:
                     raise receipts.HandoffConflict('reservation missing')
@@ -115,7 +117,7 @@ class Original:
                     quota_bytes=self.file['size'] + capacity.ENCRYPTION_OVERHEAD,
                     **({'device_changed_upload': self.upload} if device_changed else {}),
                 )
-                tx.update(target, {ORIGINAL_FIELD: count + 1})
+                tx.update(target, {counter: count + 1})
                 tx.set(ref, row)
                 return row
             row = snap.to_dict()
@@ -150,7 +152,7 @@ class Original:
                 raise receipts.HandoffConflict('original route changed')
             # Publish a discoverable handle in the same transaction as the receipt.
             # This list never participates in the merged conversation's playback timeline.
-            if listed >= count or len(published) >= MAX_ORIGINALS or job in ids or job in published:
+            if len(ids) >= count or len(published) >= MAX_ORIGINALS or job in ids or job in published:
                 raise receipts.HandoffConflict('invalid original index')
             refs, counts = capacity.read_ledgers(store.client, tx, uid)
             capacity.write_release(tx, refs, counts, [row.pop('quota_bytes')])

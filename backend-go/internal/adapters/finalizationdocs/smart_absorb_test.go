@@ -2,6 +2,7 @@ package finalizationdocs
 
 import (
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -99,8 +100,11 @@ func TestAbsorbRefusesSeparateOriginal(t *testing.T) {
 	if !absorbPairRow(row) {
 		t.Fatal("fixture donor is not absorbable")
 	}
-	row["record_wal_original_v1"] = int64(1)
-	if absorbPairRow(row) {
-		t.Fatal("absorbed a conversation with its own archived audio")
+	for _, mark := range []string{"record_wal_original_v1", "record_wal_device_original_v1"} {
+		held := maps.Clone(row)
+		held[mark] = int64(1)
+		if absorbPairRow(held) {
+			t.Errorf("absorbed a conversation marked %s", mark)
+		}
 	}
 }

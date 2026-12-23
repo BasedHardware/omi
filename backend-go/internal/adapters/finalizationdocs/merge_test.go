@@ -134,6 +134,7 @@ func TestMergeRefusesConversationWithSeparateOriginal(t *testing.T) {
 	t.Parallel()
 	for name, held := range map[string]document{
 		"recording": {"record_wal_original_v1": int64(1)},
+		"device":    {"record_wal_device_original_v1": int64(1)},
 		"card":      {"record_wal_projected_original_ids_v1": []any{"bp_wh_held"}},
 	} {
 		t.Run(name, func(t *testing.T) {

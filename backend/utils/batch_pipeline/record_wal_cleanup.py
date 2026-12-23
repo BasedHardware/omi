@@ -5,7 +5,7 @@ import time
 
 from google.cloud import firestore
 
-from config.record_wal_duplicate import ORIGINAL_FIELD
+from config.record_wal_duplicate import DEVICE_ORIGINAL_FIELD, ORIGINAL_FIELD
 from database import batch_pipeline_staging, record_wal_capacity as capacity, record_wal_handoff as receipts
 from database._client import run_transactional
 from database.batch_pipeline_store import FirestoreTransaction
@@ -46,11 +46,12 @@ def discard(store, row):
         if ref.get(transaction=tx).to_dict() != retiring:
             return
         target = store.client.collection('users').document(uid).collection('conversations').document(cid)
-        count = (target.get(transaction=tx).to_dict() or {}).get(ORIGINAL_FIELD, 0)
+        counter = DEVICE_ORIGINAL_FIELD if 'device_changed_upload' in row else ORIGINAL_FIELD
+        count = (target.get(transaction=tx).to_dict() or {}).get(counter, 0)
         refs, counts = capacity.read_ledgers(store.client, tx, uid)
         capacity.write_release(tx, refs, counts, [row['quota_bytes']])
         if type(count) is int and count > 0:
-            tx.update(target, {ORIGINAL_FIELD: count - 1 if count > 1 else firestore.DELETE_FIELD})
+            tx.update(target, {counter: count - 1 if count > 1 else firestore.DELETE_FIELD})
         tx.delete(ref)
 
     run_transactional(store.client, release, transient=True)

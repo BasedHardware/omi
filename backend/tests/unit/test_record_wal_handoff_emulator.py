@@ -1609,7 +1609,7 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
     ],
 )
 def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase, device_changed):
-    from config.record_wal_duplicate import DEVICE_ORIGINAL_IDS_FIELD
+    from config.record_wal_duplicate import DEVICE_ORIGINAL_FIELD, DEVICE_ORIGINAL_IDS_FIELD
     from database import conversations_v3
 
     if device_changed and erase == 'projected':
@@ -1654,6 +1654,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
     upload = {'client_device_id': 'synthetic-new-device'} if device_changed else None
     item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True, upload=upload)
     index = DEVICE_ORIGINAL_IDS_FIELD if device_changed else ORIGINAL_IDS_FIELD
+    counter = DEVICE_ORIGINAL_FIELD if device_changed else ORIGINAL_FIELD
     from utils.batch_pipeline.record_wal_slots import slot_checkpoint
 
     checkpoint = client.collection(namespace + '_control').document(slot_checkpoint('synthetic-wal-private'))
@@ -1726,7 +1727,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
         assert not list(handoff.intake_collection(client, namespace).stream())
         assert capacity.sample(client) == {'bytes': 0, 'files': 0}
-        assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert counter not in conversation.get().to_dict()
         assert index not in conversation.get().to_dict()
         return
     slot = bucket.blob(path)
@@ -1766,7 +1767,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         assert capacity.sample(client)['files'] == 0
         conversation.update(dict(status='completed', recording=True, v3_audio_purge_pending=True))
         assert conversations_v3.claim_audio_purge(uid, cid, firestore_client=client).intakes == 'inline'
-        assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert counter not in conversation.get().to_dict()
         assert index not in conversation.get().to_dict()
     elif erase == 'conversation':
         client.collection('users').document(uid).collection('deleted_conversations').document(cid).set(
