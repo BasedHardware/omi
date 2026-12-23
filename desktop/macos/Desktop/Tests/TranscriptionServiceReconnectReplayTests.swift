@@ -379,7 +379,7 @@ import XCTest
 
     func testLongBufferLimitDropsOnlyTheOldestAudio() throws {
       let log = FrameLog()
-      let service = try makeConversationService(log)
+      let service = try makeSignedInService(log)
       let next = capture(service, from: 0, seconds: 372)
       service.handleWebSocketOpen()
       service.stop(drainsTail: true)  // final stop: sends the rest at once
