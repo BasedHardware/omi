@@ -5,13 +5,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -316,5 +321,92 @@ func TestMCPPostForwardsRankedSearch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A forwarded search must reach backend-integration itself. The public host
+// weights POST /v1/mcp back to apid, so a caller-chosen host would loop. The
+// request crosses real sockets: hops counts entries to apid, dialed records
+// where the proxy actually connects.
+func TestMCPPostSearchForwardNeverReentersApid(t *testing.T) {
+	f := newRPC(t)
+	t.Setenv("OMI_GO_MCP_SEARCH_FORWARD", "")
+	var hops atomic.Int32
+	type arrival struct{ host, uri, auth, session, forwarded, body string }
+	arrivals, dialed := make(chan arrival, 1), make(chan string, 1)
+	incumbent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		arrivals <- arrival{r.Host, r.RequestURI, strings.Join(r.Header.Values("Authorization"), "|"), r.Header.Get("Mcp-Session-Id"), r.Header.Get("X-Forwarded-Host") + r.Header.Get("Forwarded"), string(raw)}
+		if _, err = io.WriteString(w, "ranked by python"); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer incumbent.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(incumbent.Certificate())
+	direct := singleUseTransport()
+	direct.TLSClientConfig = &tls.Config{RootCAs: roots, ServerName: "example.com", MinVersion: tls.VersionTLS12}
+	direct.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialed <- addr
+		return new(net.Dialer).DialContext(ctx, network, incumbent.Listener.Addr().String())
+	}
+	f.routed(t, direct.RoundTrip)
+	apid := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hops.Add(1)
+		f.h.ServeHTTP(w, r)
+	}))
+	defer apid.Close()
+	// Going through apid as an HTTP proxy puts an absolute public URL on the
+	// request line and the public name in Host.
+	front, err := url.Parse(apid.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(front), DisableKeepAlives: true}, Timeout: 10 * time.Second}
+
+	// An API key, an OAuth token and an account Go has never seen. Go must not
+	// authenticate, normalize or swap any of them: Python derives the account.
+	credentials := []string{"Bearer " + f.key, "Bearer " + f.oauth, "bearer omi_mcp_another-account"}
+	const read = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_goals","arguments":{}}}`
+	sent := int32(0)
+	for _, tool := range []string{"search_conversations", "search_memories"} {
+		single := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":{"query":"Q3 budget"}}}`, tool)
+		for _, body := range []string{single, "[" + single + "]", "[ " + read + ", " + single + " ]", "[" + single + "," + read + "]"} {
+			for _, credential := range credentials {
+				for _, path := range []string{"/v1/mcp", "/v1/mcp/sse?x=1&x=%2B"} {
+					req, e := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://api.omi.me"+path, strings.NewReader(body))
+					if e != nil {
+						t.Fatal(e)
+					}
+					req.Header = http.Header{"Authorization": {credential}, "Content-Type": {"application/json"}, "Mcp-Session-Id": {"client-session"}, "X-Forwarded-Host": {"api.omi.me"}, "Forwarded": {"host=api.omi.me"}}
+					resp, e := client.Do(req)
+					if e != nil {
+						t.Fatal(e)
+					}
+					reply, e := io.ReadAll(resp.Body)
+					closeMCPStream(t, resp.Body)
+					if e != nil || resp.StatusCode != 200 || string(reply) != "ranked by python" {
+						t.Fatal(tool, path, resp.StatusCode, string(reply), e)
+					}
+					sent++
+					if addr := <-dialed; addr != integrationHost+":443" {
+						t.Fatal("dialed", addr)
+					}
+					if got, want := <-arrivals, (arrival{integrationHost, path, credential, "client-session", "", body}); got != want {
+						t.Fatalf("incumbent received %+v, want %+v", got, want)
+					}
+					if hops.Load() != sent || len(dialed) != 0 || len(arrivals) != 0 {
+						t.Fatal("request re-entered apid or was sent twice", hops.Load(), sent)
+					}
+				}
+			}
+		}
+	}
+	// Go did no part of the work: no rate slot for the account, no index query.
+	if _, found, e := f.b.redis.Get(t.Context(), "rl:mcp:sse:"+f.uid); e != nil || found || f.calls.Load() != 0 {
+		t.Fatal("Go admitted a forwarded search", found, f.calls.Load(), e)
 	}
 }
