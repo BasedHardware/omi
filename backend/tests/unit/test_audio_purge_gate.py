@@ -38,6 +38,9 @@ def db(monkeypatch):
     monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
     monkeypatch.setattr(routes, 'get_firestore_client', lambda: client)
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    client.gcs = Mock()
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: client.gcs)
+    monkeypatch.setattr('time.sleep', Mock())
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage, 'canonical_regional_bucket', lambda: '')
 
@@ -160,7 +163,7 @@ def test_live_sweep_renews_across_every_prefix(db, monkeypatch):
 
     bucket.list_blobs.side_effect = listing
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
-    monkeypatch.setattr(storage, '_get_storage_client', lambda: Mock(bucket=lambda _: bucket))
+    db.gcs.bucket.return_value = bucket
     storage.delete_privacy_conversation_audio(UID, 'c')
     gate = db.rows[GATE]
     assert not pending and seen == {gate['token']}
@@ -180,11 +183,11 @@ def test_stale_scan_cannot_send_next_delete_or_finish_successor(db):
     assert db.rows[GATE]['token'] == 'successor' and db.rows[GATE]['state'] == 'running'
 
 
-def test_outstanding_delete_blocks_until_generation_proof_even_if_worker_resumes(db, monkeypatch):
+def test_outstanding_delete_blocks_until_generation_proof_even_if_worker_resumes(db):
     original, replay = blob(), blob()
     bucket = Mock()
     bucket.blob.return_value = replay
-    monkeypatch.setattr(storage, '_get_storage_client', lambda: Mock(bucket=lambda _: bucket))
+    db.gcs.bucket.return_value = bucket
     replay.delete.side_effect = [TimeoutError(), PreconditionFailed('generation advanced')]
 
     def paused(**kwargs):
@@ -207,7 +210,7 @@ def test_outstanding_delete_blocks_until_generation_proof_even_if_worker_resumes
     assert db.rows[GATE]['token'] == 'successor' and db.rows[GATE]['state'] == 'running'
 
 
-def test_cancel_during_unknown_delete_keeps_hold_and_write_out(db, monkeypatch):
+def test_cancel_during_unknown_delete_keeps_hold_and_write_out(db):
     item = blob()
     item.delete.side_effect = asyncio.CancelledError
     with pytest.raises(asyncio.CancelledError):
@@ -215,10 +218,8 @@ def test_cancel_during_unknown_delete_keeps_hold_and_write_out(db, monkeypatch):
             audio_purge.delete_generation(item)
     excluded(db)
     Clock.advance(90)
-    client = Mock()
-    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     storage.reconcile_audio_purges()
-    client.bucket.return_value.blob.return_value.delete.assert_called_once()
+    db.gcs.bucket.return_value.blob.return_value.delete.assert_called_once()
     assert write(db) == 'admitted'
 
 
@@ -289,8 +290,7 @@ def busy():
     return ServiceUnavailable('busy', response=Mock())
 
 
-def test_one_storage_503_does_not_lock_the_account(db, monkeypatch):
-    monkeypatch.setattr('time.sleep', Mock())
+def test_one_storage_503_does_not_lock_the_account(db):
     item = blob()
 
     def delete(**kwargs):
@@ -311,8 +311,7 @@ def test_one_storage_503_does_not_lock_the_account(db, monkeypatch):
     assert write(db) == 'admitted'
 
 
-def test_missing_version_after_unanswered_delete_counts_as_deleted(db, monkeypatch):
-    monkeypatch.setattr('time.sleep', Mock())
+def test_missing_version_after_unanswered_delete_counts_as_deleted(db):
     item, following = blob(), blob('raw-live/owner/c/next')
     item.delete.side_effect = [busy(), NotFound('gone', response=Mock())]
     with storage.audio_purge_gate(UID):
@@ -323,8 +322,7 @@ def test_missing_version_after_unanswered_delete_counts_as_deleted(db, monkeypat
     assert write(db) == 'admitted'
 
 
-def test_changed_version_after_unanswered_delete_is_never_deleted(db, monkeypatch):
-    monkeypatch.setattr('time.sleep', Mock())
+def test_changed_version_after_unanswered_delete_is_never_deleted(db):
     item = blob()
     item.delete.side_effect = [busy(), PreconditionFailed('newer version', response=Mock())]
     with pytest.raises(PreconditionFailed):
@@ -335,8 +333,7 @@ def test_changed_version_after_unanswered_delete_is_never_deleted(db, monkeypatc
     assert write(db) == 'admitted'
 
 
-def test_other_rejection_cannot_settle_an_unanswered_delete(db, monkeypatch):
-    monkeypatch.setattr('time.sleep', Mock())
+def test_other_rejection_cannot_settle_an_unanswered_delete(db):
     item = blob()
     item.delete.side_effect = [busy(), Forbidden('protected', response=Mock())]
     with pytest.raises(Forbidden):
@@ -348,7 +345,6 @@ def test_other_rejection_cannot_settle_an_unanswered_delete(db, monkeypatch):
 def test_retry_time_is_shared_by_the_whole_sweep(db, monkeypatch):
     elapsed = [0.0]
     monkeypatch.setattr('time.monotonic', lambda: elapsed[0])
-    monkeypatch.setattr('time.sleep', Mock())
     items = [blob(f'raw-live/owner/c/{n}') for n in range(5)]
 
     def slow(outcomes):
@@ -401,9 +397,7 @@ def test_recovery_rejects_cross_owner_target(db):
 
 
 @pytest.mark.parametrize('inflight', [True, False])
-def test_delegated_cancellation_preserves_only_unresolved_work(db, monkeypatch, inflight):
-    client = Mock()
-    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
+def test_delegated_cancellation_preserves_only_unresolved_work(db, inflight):
     item = blob()
     item.delete.side_effect = asyncio.CancelledError
     with pytest.raises(asyncio.CancelledError):
@@ -416,5 +410,5 @@ def test_delegated_cancellation_preserves_only_unresolved_work(db, monkeypatch, 
         excluded(db)
         Clock.advance(90)
         storage.reconcile_audio_purges()
-        client.bucket.return_value.blob.assert_called_once_with(item.name, generation=17)
+        db.gcs.bucket.return_value.blob.assert_called_once_with(item.name, generation=17)
     assert db.rows[GATE]['state'] == 'failed' and write(db) == 'admitted'
