@@ -205,6 +205,23 @@ def test_unsigned_cannot_replay_even_a_match(phone, world, monkeypatch):
     assert not world.bucket.attempts and phone.rows == before
 
 
+@pytest.mark.parametrize('edge', ['before', 'after', 'trailing', 'overlap', 'boundary'])
+def test_unsigned_original_does_not_cross_recordings(phone, world, edge):
+    first, target = phone.rows[cases.FIRST], phone.rows[ROW_PATH]
+    if edge == 'before':
+        target['started_at'] = phone.capture + timedelta(milliseconds=1)
+    elif edge == 'after':
+        target['finished_at'] = phone.capture + timedelta(milliseconds=199)
+    elif edge == 'overlap':
+        first['finished_at'] = target['started_at'] + timedelta(milliseconds=1)
+    else:
+        first['finished_at'] = phone.capture - timedelta(seconds=60 if edge == 'boundary' else 59)
+        target['started_at'] = phone.capture - timedelta(seconds=30)
+    before = deepcopy(phone.rows)
+    assert phone.unsigned(s1=True).status_code == 409
+    assert not world.bucket.attempts and phone.rows == before
+
+
 @pytest.mark.parametrize('shift', [-120, 120])
 def test_file_outside_recording_window_is_refused(phone, world, shift):
     row = phone.rows[ROW_PATH]
@@ -237,3 +254,15 @@ def test_lost_publish_response_then_disable_preserves_accepted_copy(phone, world
     monkeypatch.setenv(OLD_KEY, QA_KEY)
     assert phone.unsigned(s1=True).json()['job_id'] == job
     assert world.bucket.attempts == 1
+
+
+@pytest.mark.parametrize('shift', [0, 120])
+def test_unsigned_receipt_clocks_must_agree(phone, world, shift):
+    start = int(phone.capture.timestamp())
+    phone.name = f"audio_omi_opus_16000_1_fs320_{start}.547125_wr{'b' * 32}_{start + shift}.547125.bin"
+    before = deepcopy(phone.rows)
+    response = phone.unsigned(s1=True)
+    if shift:
+        assert response.status_code == 409 and world.bucket.attempts == 0 and phone.rows == before
+    else:
+        assert response.status_code == 202 and world.bucket.attempts == 1

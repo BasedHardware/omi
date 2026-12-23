@@ -1,6 +1,7 @@
 """Signed chunk-only uploads on both real multipart routes with synthetic stores."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import hashlib
 
@@ -11,7 +12,16 @@ from tests.unit.test_record_wal_handoff import Blob
 from database import record_wal_handoff as receipts
 from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.test_record_wal_handoff import UID, CID, ROW_PATH, NS, world  # noqa: F401
-from tests.unit.test_record_wal_rollover import UNIT, SEGMENT, ORIGIN, OWNER, rollover, outcomes, conflict  # noqa: F401
+from tests.unit.test_record_wal_rollover import (
+    UNIT,
+    SEGMENT,
+    ORIGIN,
+    OWNER,
+    FIRST,
+    rollover,
+    outcomes,
+    conflict,
+)  # noqa: F401
 from tests.unit.test_record_wal_rollover_s1 import archived, selected_s1, claim, evidence  # noqa: F401
 from tests.unit.test_record_wal_packet_diff import (
     _stage_record_job,
@@ -21,6 +31,7 @@ from tests.unit.test_record_wal_packet_diff import (
 )
 from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
 from utils.batch_pipeline import record_wal_original as original
+from utils.sync.lanes import parse_sync_filename_timestamp
 
 KEY = 'RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY'
 
@@ -47,6 +58,13 @@ def chunks(selected_s1, monkeypatch):
 
     monkeypatch.setattr(Blob, 'upload_from_string', write)
     case = selected_s1
+    case.capture = datetime.fromtimestamp(parse_sync_filename_timestamp(case.name), timezone.utc)
+    case.rows[FIRST].update(
+        started_at=case.capture - timedelta(hours=1), finished_at=case.capture - timedelta(minutes=3)
+    )
+    case.rows[ROW_PATH].update(
+        started_at=case.capture - timedelta(minutes=1), finished_at=case.capture + timedelta(minutes=1)
+    )
     ref = dict(
         bucket=case.pack.bucket.name,
         path=f"chunks/{UID}/{CID}/original",
@@ -173,7 +191,9 @@ def test_no_archive_outside_signed_trial(chunks, world, monkeypatch, change):
     assert chunks.rows == before
 
 
-@pytest.mark.parametrize('change', ['consent', 'delete', 'session', 'engine', 'uploader', 'revision', 'first'])
+@pytest.mark.parametrize(
+    'change', ['consent', 'delete', 'session', 'engine', 'uploader', 'revision', 'first', 'interval']
+)
 def test_race_during_upload_never_acknowledges(chunks, world, change):
     def mutate():
         if change == 'consent':
@@ -187,6 +207,8 @@ def test_race_during_upload_never_acknowledges(chunks, world, change):
             chunks.rows[ROW_PATH]['client_device_id'] = 'another'
         elif change == 'revision':
             chunks.rows[ROW_PATH]['record_upload_revision'] += 1
+        elif change == 'interval':
+            chunks.rows[FIRST]['finished_at'] = chunks.capture
         else:
             chunks.rows[ROW_PATH]['external_data']['recording_session_id'] = 'new'
 
@@ -469,7 +491,6 @@ def test_play_original_separately_from_live_audio(chunks, world, client, monkeyp
 )
 def test_original_playback_refusals(chunks, world, client, monkeypatch, original_audio, change):
     from routers import sync
-    from tests.unit.test_record_wal_rollover import FIRST
 
     job = chunks.post(headers=chunks.signed).json()['job_id']
     url = original_audio(job)
@@ -523,8 +544,6 @@ def test_original_playback_refusals(chunks, world, client, monkeypatch, original
 def test_partial_deletion_or_quarantine_blocks_acceptance_and_readback(
     chunks, world, original_audio, client, monkeypatch, field, side
 ):
-    from tests.unit.test_record_wal_rollover import FIRST
-
     row = chunks.rows[FIRST if side == 'first' else ROW_PATH]
     value = [{'start': 1, 'end': 2}] if field == 'deleted_spans' else True
     row[field] = value
