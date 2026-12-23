@@ -846,6 +846,9 @@ owner or legacy owner gets a paced wait until the custody deadline above.
 Signed retry and recovery requests grant no new cross-engine custody. This
 path never seals an epoch, transfers ownership, or submits audio to Go. See [external Go Record retries](changes/2026-12-17-external-record-replay.md).
 
+Ordinary uploads reach Go with their declared language, or `multi` when `pin_untrusted` rejects a language Parakeet
+supports, and proven undecodable audio answers 400 `audio_decode_failed` ([note](changes/2026-12-22-go-upload-language.md)).
+
 `GO_BATCH_RECORD_WAL_ROUTE=on` additionally enables [new WAL handling](changes/2026-12-18-go-record-wal.md)
 in the external settlement cohort. Unset and all other values are off.
 Only fresh, trusted, matching non-desktop `batch_sync_v1` uploads with
