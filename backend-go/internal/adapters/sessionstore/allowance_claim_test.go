@@ -378,8 +378,8 @@ func TestConcurrentAdmissionAndProcessNeverPassTheSignedDecision(t *testing.T) {
 // The release when an owner becomes paid carries no decision and must work as it
 // did before: every held chunk is released, never "waiting_choice".
 func TestAPaidReleaseWithNoDecisionStillReleasesEverything(t *testing.T) {
-	s := claimStore(t, map[string]map[string]any{"becameplus": plusPlan})
-	admitClaimed(t, s, "becameplus", 1000, 600, nil) // held, and no decision was ever recorded
+	s := claimStore(t, map[string]map[string]any{"becameplus": {}}) // free in Go's eyes while its chunk was held
+	admitClaimed(t, s, "becameplus", 1000, 600, nil)                // held, and no decision was ever recorded
 	var state string
 	var seconds float64
 	err := s.queue.Tenant(t.Context(), "becameplus", func(sc *queue.Scope) error {

@@ -76,6 +76,22 @@ func audioRequest(t *testing.T, h http.Handler, uid, key string, code int) users
 	return v
 }
 
+// storeDecision records the edge's latest signed decision for the owner, as an
+// admission under a claim does.
+func storeDecision(t *testing.T, s *Store, uid string, seconds float64, at time.Time) {
+	t.Helper()
+	period := at.UTC().Format("2006-01")
+	for _, q := range []string{`INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING`} {
+		if _, err := s.pool.Exec(t.Context(), q, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ($1,$2,$4,'none',$5),($1,$3,$4,'none',$6)`, uid, claimKey+period, claimAtKey+period, period, seconds, float64(at.Unix())); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLifecycleOnDemandAudio(t *testing.T) {
 	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 	s, h := audioStore(t, now)
@@ -83,6 +99,8 @@ func TestLifecycleOnDemandAudio(t *testing.T) {
 		admitRecording(t, s, "existing", float64(i*1000), 2)
 	}
 	admitRecording(t, s, "existing", 22004, 3)
+	// Python's allowance decision for the month: the whole 18000 seconds are left.
+	storeDecision(t, s, "existing", 18000, now)
 	v := audioRequest(t, h, "existing", "", 200)
 	held := v.Held
 	if held == nil || held.Count != 22 || held.Seconds != 47 || len(held.Recordings) != 20 || held.Recordings[0].StartedAt != 22000 || held.Recordings[0].Seconds != 5 || held.Recordings[19].StartedAt != 3000 || held.ResetAt != now.Unix()+1 || v.SecondsLimit != 18000 {
