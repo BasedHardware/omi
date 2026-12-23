@@ -714,3 +714,16 @@ def test_protected_pusher_rollback_is_pinned_to_recorded_preroll_and_forward_tra
     ):
         assert step in MANUAL
     assert "PUSHER_ROLLBACK == 'true'" in MANUAL
+
+
+def test_protected_pusher_rollback_rechecks_drift_after_canary_before_writes():
+    assert "--verify-rollback-evidence" in MANUAL
+    assert "--after-config-changes" in MANUAL
+    assert "Recheck rollback drift immediately before config write" in MANUAL
+    assert "Recheck rollback drift immediately before Helm" in MANUAL
+    config_check = MANUAL.index("Recheck rollback drift immediately before config write")
+    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
+    helm = MANUAL.index('helm -n ${{ vars.ENV }}-omi-backend upgrade --install')
+    helm_check = MANUAL.index("Recheck rollback drift immediately before Helm")
+    assert MANUAL.index("Remove isolated production Pusher canary") < config_check < apply_config < helm_check < helm
+    assert "--win" not in MANUAL  # no accidental local-only flag

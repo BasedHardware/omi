@@ -870,6 +870,7 @@ def admit_source(repository: Path, *, release_sha: str, workflow_sha: str) -> st
 
 ROLLBACK_PACKET_FIELDS = {
     "schema",
+    "forward_run_id",
     "forward_source_sha",
     "forward_digest",
     "forward_deployment_uid",
@@ -941,6 +942,10 @@ def _validate_rollback_packet(packet: Any, expected_digest: str, expected_qualif
             raise SourceAdmissionError(f"rollback packet {key} is missing")
     if packet["schema"] != 1 or packet["traffic_distribution"] != "":
         raise SourceAdmissionError("rollback packet must restore an empty Service trafficDistribution (no PreferClose)")
+    if type(packet.get("forward_run_id")) is not int or packet["forward_run_id"] <= 0:
+        raise SourceAdmissionError("rollback packet forward_run_id must be a positive signed run id")
+    if packet["forward_deployment_uid"] != packet["prior_deployment_uid"]:
+        raise SourceAdmissionError("rollback packet prior UID must equal the forward Deployment UID")
     if not DIGEST_RE.fullmatch(str(packet.get("prior_config_sha256") or "")):
         raise SourceAdmissionError("rollback packet prior_config_sha256 must be an exact sha256 digest")
 
@@ -1002,6 +1007,95 @@ def verify_rollback_live(packet: Any, deployment: Any, service: Any) -> list[str
     except (AttributeError, KeyError, StopIteration, TypeError) as exc:
         errors.append(f"could not read live Pusher Deployment or Service state: {exc}")
     return errors
+
+
+def verify_forward_receipt(
+    packet: Any, run_json: Any, receipt: Any, live_receipt: Any, service: Any, *, after_config_changes: bool = False
+) -> list[str]:
+    """Bind the rollback to the verified forward run receipt and re-recorded live identity."""
+    errors = []
+    try:
+        if receipt.get("schema_version") != 1 or receipt.get("environment") != "prod":
+            errors.append("forward deployment receipt has an unexpected schema or environment")
+        if receipt.get("run_id") != packet["forward_run_id"]:
+            errors.append("forward deployment receipt run_id does not match the rollback packet")
+        if receipt.get("source_sha") != packet["forward_source_sha"]:
+            errors.append("forward deployment receipt source does not match the rollback packet")
+        image = receipt.get("image") if isinstance(receipt.get("image"), dict) else {}
+        if image.get("digest") != packet["forward_digest"]:
+            errors.append("forward deployment receipt digest does not match the rollback packet")
+        live_identity = receipt.get("live_identity") if isinstance(receipt.get("live_identity"), dict) else {}
+        if live_identity.get("deployment_uid") != packet["forward_deployment_uid"]:
+            errors.append("forward deployment receipt UID does not match the rollback packet")
+        if live_identity.get("deployment_uid") != packet["prior_deployment_uid"]:
+            errors.append("forward receipt UID does not equal the recorded prior UID")
+        if type(live_identity.get("generation")) is not int or live_identity.get("generation") <= 0:
+            errors.append("forward deployment receipt lacks an expected generation")
+        if receipt.get("live_pod_template_sha256") != receipt.get("expected_pod_template_sha256"):
+            errors.append("forward deployment receipt template mismatch")
+        if not str(receipt.get("live_pod_template_sha256") or "").startswith("sha256:"):
+            errors.append("forward deployment receipt lacks a template sha256")
+        if not str(receipt.get("config_sha256") or "").startswith("sha256:"):
+            errors.append("forward deployment receipt lacks a ConfigMap sha256")
+        for key, expected in (
+            ("workflow_path", ".github/workflows/gcp_backend_pusher.yml"),
+            ("event", "workflow_dispatch"),
+            ("head_branch", "main"),
+            ("run_attempt", 1),
+            ("status", "completed"),
+        ):
+            actual = run_json.get("path") if key == "workflow_path" else run_json.get(key)
+            if actual != expected:
+                errors.append(f"forward workflow run {key} does not match {expected}")
+        if run_json.get("id") != packet["forward_run_id"]:
+            errors.append("forward workflow run id does not match the rollback packet")
+        if (run_json.get("head_repository") or {}).get("full_name") != "BasedHardware/omi":
+            errors.append("forward workflow run is not in BasedHardware/omi")
+        # Re-recorded live identity must still equal the forward receipt.
+        for key in ("live_pod_template_sha256", "config_sha256"):
+            if after_config_changes and key == "config_sha256":
+                continue
+            if live_receipt.get(key) != receipt.get(key):
+                errors.append(f"live {key} drifted from the forward deployment receipt")
+        live = live_receipt.get("live_identity") if isinstance(live_receipt.get("live_identity"), dict) else {}
+        for key in ("deployment_uid", "generation", "namespace", "deployment_name"):
+            if live.get(key) != live_identity.get(key):
+                errors.append(f"live Deployment {key} drifted from the forward deployment receipt")
+        if live_receipt.get("source_sha") != receipt.get("source_sha"):
+            errors.append("live deployment receipt source drifted from the forward receipt")
+        if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
+            errors.append("live Pusher Service trafficDistribution drifted from the recorded empty state")
+    except (AttributeError, KeyError, TypeError) as exc:
+        errors.append(f"could not verify forward deployment evidence: {exc}")
+    return errors
+
+
+def _verify_rollback_evidence_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rollback-packet", type=Path, required=True)
+    parser.add_argument("--forward-run-json", type=Path, required=True)
+    parser.add_argument("--forward-receipt", type=Path, required=True)
+    parser.add_argument("--live-receipt", type=Path, required=True)
+    parser.add_argument("--service-json", type=Path, required=True)
+    parser.add_argument("--after-config-changes", action="store_true")
+    args = parser.parse_args(arguments)
+    try:
+        errors = verify_forward_receipt(
+            load_json(args.rollback_packet),
+            load_json(args.forward_run_json),
+            load_json(args.forward_receipt),
+            load_json(args.live_receipt),
+            load_json(args.service_json),
+            after_config_changes=args.after_config_changes,
+        )
+    except (OSError, EvidenceError) as exc:
+        errors = [str(exc)]
+    if errors:
+        for failure in errors:
+            print(f"FAIL: {failure}")
+        return 1
+    print("OK: rollback matches the verified forward deployment evidence and live state.")
+    return 0
 
 
 def _admit_rollback_main(arguments: list[str]) -> int:
@@ -1071,6 +1165,8 @@ def main() -> int:
         return _admit_rollback_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-rollback-live"]:
         return _verify_rollback_live_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--verify-rollback-evidence"]:
+        return _verify_rollback_evidence_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--deployment-receipt", type=Path, required=True)

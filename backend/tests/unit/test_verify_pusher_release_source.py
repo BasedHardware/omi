@@ -405,6 +405,7 @@ def _rollback_fixture(tmp_path: Path):
     prior_sha = verifier.canonical_sha256(verifier.pusher_runtime_env_projection(prior_path))
     packet = {
         "schema": 1,
+        "forward_run_id": 123,
         "forward_source_sha": workflow,
         "forward_digest": "sha256:" + "2" * 64,
         "forward_deployment_uid": "deploy-uid-1",
