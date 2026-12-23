@@ -759,6 +759,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/conversations/media_disclosure.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped masked recording metadata and claim checks before disclosing derived conversation intervals."
+  },
   "backend/utils/conversations/capture_group_meeting_context.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."

@@ -74,3 +74,10 @@ def selected_old_original_owner(uid: str) -> bool:
         and selected_original_owner(uid)
         and not os.getenv('RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY', '')
     )
+
+
+def selected_python_record_owner(uid: str) -> bool:
+    """Extend old-original custody only to completed Python recordings after a route change."""
+    return _selected_owner(
+        uid, os.getenv('RECORD_WAL_RETAIN_PYTHON_RECORD_OWNER_KEY', '')
+    ) and selected_old_original_owner(uid)

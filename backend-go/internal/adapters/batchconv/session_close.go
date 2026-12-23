@@ -1,6 +1,7 @@
 package batchconv
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -38,12 +39,14 @@ func refused(tx *docstore.Tx, row session.Session, stored map[string]any, chunks
 			closed.Rest = true
 			continue
 		}
-		closed.Keys = append(closed.Keys, c.Key)
+		if err := classifyRefusal(&closed, c); err != nil {
+			return err
+		}
 	}
 	if row.Live || closed.Rest {
 		closed.Untouched = false
 	}
-	if len(closed.Keys) == 0 && !merged(stored) {
+	if len(closed.Keys) == 0 && len(closed.BlockedRetries) == 0 && !merged(stored) {
 		return nil
 	}
 	return closed
@@ -74,4 +77,18 @@ func withinRecording(stored map[string]any, row session.Session, c session.Chunk
 	}
 	start, finish := value[time.Time](stored, "started_at"), value[time.Time](stored, "finished_at")
 	return !partTime(c.CaptureEnd).Before(start) && (finish.IsZero() || !partTime(c.CaptureStart).After(finish))
+}
+
+// Retried speech was authorized for this session only.
+func classifyRefusal(closed *session.ClosedError, c session.Chunk) error {
+	var meta session.Metadata
+	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+		return session.ErrInvalid
+	}
+	if meta.PhoneRetry {
+		closed.BlockedRetries = append(closed.BlockedRetries, c.Key)
+	} else {
+		closed.Keys = append(closed.Keys, c.Key)
+	}
+	return nil
 }
