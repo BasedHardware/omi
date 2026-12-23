@@ -35,8 +35,8 @@ from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_retained_custody
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -387,20 +387,6 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def _current_attestation(intake, row):
-    """The intake's admitted-slice attestation, only while it describes this record revision and
-    exactly these units (the duplicate ledger's own test); otherwise None."""
-    attestation = intake.get(SOURCE_FIELD)
-    if (
-        not isinstance(attestation, dict)
-        or intake.get('coalesce_group')
-        or attestation.get('revision') != row.get('record_upload_revision')
-        or intake.get('segment_ids') != attestation.get('units')
-    ):
-        return None
-    return attestation
-
-
 def _covered(paths, jobs, artifacts):
     # Input bundles and raw captures can have different chunk boundaries. Match
     # their actual sample intervals and bytes, never just timestamps or text.
@@ -524,7 +510,7 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
         alias = None
         if prior and RECEIPT_FIELD not in prior and prior.get('engine') != 'go':
             intake = tx.get('intakes', job)
-            if not revision or not _current_attestation(intake, row):
+            if not revision or not record_wal_packet_diff.current_attestation(intake, row):
                 raise _Mismatch(ReplayMismatch.ATTESTATION_STALE)
             # Polling durable_status can redrive work. Only read a completed canonical receipt.
             alias = duplicate_ledger.completed_alias_status(tx, uid, cid, content, intake, generation)
@@ -971,7 +957,8 @@ async def _registered_record_response(
                 now=datetime.fromtimestamp(time(), timezone.utc),
             )
         )
-        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer), job_route
+        attested = record_wal_packet_diff.current_attestation(intake, row)
+        return prior, jobs, attested, coalesced, bool(can_defer), job_route
 
     try:
         prior, jobs, attestation, coalesced, can_defer, job_route = await run_blocking(db_executor, store.run, read)
@@ -1046,7 +1033,7 @@ async def _registered_record_response(
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif rollover_unsigned is not None and not (rollover_s1 and selected_unsigned_owner(uid)):
+            elif rollover_unsigned is not None and not (rollover_s1 and rollover_unsigned.selected(uid)):
                 outcome = 'skip_not_selected'
             elif (
                 rollover_unsigned is None
@@ -1066,8 +1053,18 @@ async def _registered_record_response(
                     unsigned=rollover_unsigned,
                     proof=proof,
                 )
+                if outcome == 'privacy_blocked':
+                    return _privacy_blocked()
+                if outcome == 'storage_failed':
+                    return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content, path='retain_original')
                 if status:
                     response = start_response(status)
+                    if outcome == 'stored':
+                        handoff_committed()
+                        upload_response_attribution.mark_rollover(
+                            response, 'stored', s1=True, unsigned=rollover_unsigned is not None
+                        )
+                        return response
                     receipt_replayed()
                     upload_response_attribution.mark_rollover(
                         response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
