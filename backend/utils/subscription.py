@@ -949,11 +949,14 @@ def free_plan_has_monthly_minutes(uid: str, plan: PlanType) -> bool:
     return not (plan == PlanType.basic and _cloud_admission_covers(uid, uploads=False))
 
 
-def free_plan_uploads_use_monthly_minutes(uid: str, plan: PlanType) -> bool:
+def free_plan_uploads_use_cloud(uid: str, plan: PlanType, allowance: 'TranscriptionAllowance') -> bool:
     """False when uploaded or kept recordings are refused and stay on the phone.
 
     A percentage stage refuses only phone-first uploads, so there this is False while live minutes stay.
+    Support credit, the declined-charge grace and the user's own key still pay for a free account's uploads.
     """
+    if allowance.managed and allowance.reason != 'plan_within_allowance':
+        return True
     return not (plan == PlanType.basic and _cloud_admission_covers(uid, uploads=True))
 
 

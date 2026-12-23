@@ -523,11 +523,25 @@ def test_free_plan_features_without_monthly_cloud_minutes_name_phone_transcripti
     ) == subscription_module.get_plan_features(PlanType.unlimited)
 
 
+def _uploads_use_cloud(module, uid, plan, mode='managed', reason='plan_within_allowance'):
+    return module.free_plan_uploads_use_cloud(uid, plan, module.TranscriptionAllowance(mode, 0, reason))
+
+
+def test_a_free_account_something_else_pays_for_still_uploads(subscription_module, monkeypatch):
+    """Panel F3: support credit, grace and BYOK are admitted under the gate, so uploads are not "refused"."""
+    monkeypatch.setattr(subscription_module, '_cloud_admission_covers', lambda uid, uploads: True)
+    for reason in ('support_credit', 'trial_charge_declined', 'byok'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, reason=reason) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic) is False
+    for reason in ('plan_allowance_exhausted', 'allowance_unavailable'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, 'on_device', reason) is False
+
+
 def test_only_an_enforced_free_plan_loses_monthly_cloud_minutes(subscription_module, monkeypatch):
     """The env switch on main today: one answer for every account and for live audio and uploads."""
     monkeypatch.delattr(subscription_module.kill_switches, 'cloud_admission_upload_scope', raising=False)
     live = subscription_module.free_plan_has_monthly_minutes
-    uploads = subscription_module.free_plan_uploads_use_monthly_minutes
+    uploads = lambda uid, plan: _uploads_use_cloud(subscription_module, uid, plan)
     for enforced in (False, True):
         monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda value=enforced: value)
         assert live('u', PlanType.basic) is uploads('u', PlanType.basic) is not enforced
@@ -548,8 +562,8 @@ def test_the_per_account_gate_is_asked_with_the_uid(subscription_module, monkeyp
     monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', enabled)
     monkeypatch.setattr(subscription_module.kill_switches, 'cloud_admission_upload_scope', upload_scope, raising=False)
     assert subscription_module.free_plan_has_monthly_minutes(uid, PlanType.basic) is live
-    assert subscription_module.free_plan_uploads_use_monthly_minutes(uid, PlanType.basic) is uploads
-    assert subscription_module.free_plan_uploads_use_monthly_minutes(uid, PlanType.unlimited) is True
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.basic) is uploads
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.unlimited) is True
 
 
 def test_the_pairing_window_end_is_sent_only_when_known():

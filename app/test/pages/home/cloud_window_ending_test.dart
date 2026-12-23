@@ -92,6 +92,7 @@ void main() {
     final known = parse(at.millisecondsSinceEpoch ~/ 1000);
     expect(known.pairingCloudWindowEndsAt, at);
     expect(known.withTrialEligible(true).pairingCloudWindowEndsAt, at);
+    expect(UserSubscriptionResponse.fromJson(known.toJson()).pairingCloudWindowEndsAt, at);
   });
 
   test('due only in the last 24 hours, on the free plan, once this phone knows what it can do', () {

@@ -20,12 +20,16 @@ class TranscriptionAllowanceSnapshot {
   /// False: uploaded or kept recordings are refused and stay on the phone, whatever minutes remain.
   final bool uploadsUseCloudMinutes;
 
+  /// Unix seconds; null while unknown.
+  final int? pairingCloudWindowEndsAt;
+
   const TranscriptionAllowanceSnapshot({
     required this.mode,
     required this.reason,
     this.remainingSeconds,
     this.monthlyCloudMinutes = true,
     this.uploadsUseCloudMinutes = true,
+    this.pairingCloudWindowEndsAt,
   });
 
   bool get isManaged => mode == modeManaged;
@@ -39,6 +43,7 @@ class TranscriptionAllowanceSnapshot {
       remainingSeconds: generated.remainingSeconds,
       monthlyCloudMinutes: generated.monthlyCloudMinutes,
       uploadsUseCloudMinutes: generated.uploadsUseCloudMinutes,
+      pairingCloudWindowEndsAt: generated.pairingCloudWindowEndsAt,
     );
   }
 
@@ -49,6 +54,7 @@ class TranscriptionAllowanceSnapshot {
       remainingSeconds: remainingSeconds,
       monthlyCloudMinutes: monthlyCloudMinutes,
       uploadsUseCloudMinutes: uploadsUseCloudMinutes,
+      pairingCloudWindowEndsAt: pairingCloudWindowEndsAt,
     );
   }
 

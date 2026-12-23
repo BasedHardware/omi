@@ -139,7 +139,7 @@ from utils.subscription import (
     get_plan_limits,
     plan_uses_overage,
     free_plan_has_monthly_minutes,
-    free_plan_uploads_use_monthly_minutes,
+    free_plan_uploads_use_cloud,
     get_plan_features,
     get_monthly_usage_for_subscription,
     neo_grandfather_until,
@@ -1402,7 +1402,7 @@ def _attach_subscription_allowance(
     response.transcription_allowance = TranscriptionAllowanceSnapshot(
         **allowance.as_dict(),
         monthly_cloud_minutes=free_plan_has_monthly_minutes(uid, response.subscription.plan),
-        uploads_use_cloud_minutes=free_plan_uploads_use_monthly_minutes(uid, response.subscription.plan),
+        uploads_use_cloud_minutes=free_plan_uploads_use_cloud(uid, response.subscription.plan, allowance),
     )
     # A closed result with no resolved total is not an unlimited allowance.
     # Keep the already-built finite snapshot instead of emitting the wire's
