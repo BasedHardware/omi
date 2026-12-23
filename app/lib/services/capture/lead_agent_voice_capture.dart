@@ -1,3 +1,6 @@
+// Owns TestFlight-only Lead Agent pendant voice-command capture policy (60 s cap and silence auto-stop).
+// Upholds INV-CAP-1: only stops the copied voice-command buffer, never pauses or drops ambient pendant audio.
+
 import 'dart:typed_data';
 
 import 'package:opus_dart/opus_dart.dart';
