@@ -484,6 +484,36 @@ void main() {
     report('40 refused files, 10 uploads a day', arrived, [old], const []);
   });
 
+  for (final reply in ['413 proxy', '400 audio_decode_failed', '400 generic', '200 partial']) {
+    life('batch of three, one $reply', () async {
+      final wals = [for (var i = 0; i < 3; i++) await phone.record(conversationId: 'c', session: 's')];
+      await server!.edge(answers[reply]!);
+      final seen = await phone.pass(maxRequests: 1);
+      await server.edge(null);
+      print('ROW   first request carried ${seen.where((s) => s.isUpload).map((s) => s.files.length).toList()} files');
+      await settle('batch of three, $reply once', wals, days: 20);
+    });
+  }
+  life('batch of three, one undecodable', () async {
+    final wals = [for (var i = 0; i < 3; i++) await phone.record(conversationId: 'c', session: 's')];
+    File('${dir.path}/${wals[1].filePath}').writeAsBytesSync(List.filled(4000, 255));
+    await settle('batch of three, one undecodable', wals, days: 20);
+  });
+  for (final fields in [
+    {'deleted': true},
+    {'deleted': true, 'sync_merged_into': 'target'},
+  ]) {
+    life('changed between two files ${fields.length}', () async {
+      await server!.conversation(phone.uid, 'target', nowSeconds - 9000, nowSeconds - 7000);
+      await server.conversation(phone.uid, 'c', nowSeconds - 3000, nowSeconds - 60);
+      final one = await phone.record(conversationId: 'c', session: 's');
+      await phone.pass();
+      await server.control('doc_update', {'path': 'users/${phone.uid}/conversations/c', 'fields': fields});
+      final two = await phone.record(conversationId: 'c', session: 's');
+      await settle('ordinary recording ${fields.length == 1 ? 'deleted' : 'merged'} between two files', [one, two]);
+    });
+  }
+
   life('answer lost', () async {
     final wal = await phone.record();
     await phone.pass();
