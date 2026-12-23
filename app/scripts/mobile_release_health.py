@@ -1419,8 +1419,8 @@ def evaluate_build(
             play = CheckResult(
                 "play_vitals", "proceed",
                 f"Android {build_str} thin Play Vitals ({play.details['distinct_users']} users), "
-                f"one hop supported by {firebase.details['installs']} clean Firebase installs",
-                {**play.details, "firebase_fallback": True},
+                f"minimum met by {firebase.details['installs']} Firebase installs in 24h",
+                {**play.details, "firebase_installs": firebase.details["installs"]},
             )
         checks.extend((firebase, play))
     else:

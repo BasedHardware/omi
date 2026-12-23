@@ -185,6 +185,8 @@ class ListReadBudget:
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
         self.strict_documents = strict_documents
+        # Opt in only for routes whose nested SDK queries all have known bounds.
+        self.require_bounded_queries = False
 
     @classmethod
     def for_request(
@@ -262,6 +264,10 @@ class ListReadBudget:
         """Keep part of the search allowance for a later read stage."""
         self._scan_reserve = max(0, int(documents))
 
+    def mark_partial(self) -> None:
+        """A bounded source has more candidates. Other stages can still read."""
+        self._scan_truncated = True
+
     def mark_scan_truncated(self) -> None:
         """Record a partial search page when a stage uses its reserved allowance."""
         if self._scan_cap is not None:
@@ -270,6 +276,10 @@ class ListReadBudget:
     @property
     def exhaustion_reason(self) -> Optional[BudgetExhaustionReason]:
         return self._exhaustion
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return max(0.0, self._clock() - self._started)
 
     @property
     def remaining_seconds(self) -> float:
@@ -362,7 +372,7 @@ class ListReadBudget:
 
         if not self.route:
             return
-        elapsed = max(0.0, self._clock() - self._started)
+        elapsed = self.elapsed_seconds
         LIST_READ_REQUEST_TOTAL.labels(route=self.route, outcome=outcome).inc()
         LIST_READ_DOCUMENTS_TOTAL.labels(route=self.route).inc(self.docs_scanned)
         LIST_READ_SECONDS.labels(route=self.route).observe(elapsed)

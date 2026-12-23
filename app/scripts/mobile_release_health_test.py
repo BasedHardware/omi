@@ -364,6 +364,20 @@ class AndroidNativeTests(unittest.TestCase):
             bq_query=lambda *_: [firebase_row(build)] if rows is None else rows,
         )
 
+    def test_thin_play_hop_needs_twenty_clean_firebase_installs(self):
+        thin = FakePlayVitalsClient(hourly_crash_rows=[_vitals_row("1901", "userPerceivedCrashRate", 0.0, 10)])
+        covered = self.evaluate(thin, build="1901", rows=[firebase_row("1901", installs=35)])
+        self.assertEqual(covered.action, "proceed")
+        self.assertFalse(covered.overridden)
+        self.assertIn("minimum met by 35 Firebase installs", covered.summary)
+        for row in (firebase_row("1901", installs=19), firebase_row("1901", installs=400, anr_installs=1)):
+            held = self.evaluate(thin, build="1901", rows=[row])
+            self.assertEqual(held.action, "hold")
+            self.assertTrue(train.hop_held(held, 48))
+        unreadable = self.evaluate(FakePlayVitalsClient(error=RuntimeError("503")), build="1901",
+                                   rows=[firebase_row("1901", installs=35)])
+        self.assertTrue(train.hop_held(unreadable, 48))
+
     def test_quiet_thin_vitals_can_use_fresh_clean_installs_for_one_hop(self):
         for users in (0, 10, 19):
             rows = [_vitals_row("1783", "userPerceivedCrashRate", 0, users)] if users else []
@@ -373,8 +387,8 @@ class AndroidNativeTests(unittest.TestCase):
                 self.assertEqual(verdict.action, "proceed")
                 self.assertFalse(verdict.overridden)
                 self.assertIn(f"{users} users", verdict.summary)
-                self.assertIn("20 clean Firebase installs", verdict.summary)
-                self.assertNotIn("one hop", self.evaluate(client, stage="admit").summary)
+                self.assertIn("minimum met by 20 Firebase installs", verdict.summary)
+                self.assertNotIn("minimum met by", self.evaluate(client, stage="admit").summary)
 
     def test_thin_vitals_needs_independent_clean_firebase_evidence(self):
         for sample in (dict(installs=19), dict(age_minutes=121), dict(session_age_minutes=121),
@@ -618,10 +632,12 @@ class EvaluateAndOverrideTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 self.assertTrue(train.hop_held(verdict, 48))
                 self.assertEqual(output.getvalue(), "")
-        both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient())
-        with redirect_stdout(io.StringIO()) as output:
-            self.assertTrue(train.hop_held(both, 12))
-            self.assertEqual(output.getvalue(), "")
+        for installs in (19, 100):
+            both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient(),
+                                         bq_query=lambda *_: [firebase_row(installs=installs)])
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertTrue(train.hop_held(both, 12))
+                self.assertEqual(output.getvalue(), "")
 
     def test_capture_breach_halts_both_platforms_even_after_deadline_and_thin_data_passes(self):
         client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])

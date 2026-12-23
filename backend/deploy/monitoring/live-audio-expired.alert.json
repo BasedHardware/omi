@@ -1,0 +1,34 @@
+{
+  "displayName": "Live audio expired before it could be stored",
+  "enabled": true,
+  "combiner": "OR",
+  "notificationChannels": [],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Listen held audio that storage refused and gave up at the end of its bound or at process shutdown. `reason=hold_expired` means the audio is lost; `hold_expired_client_copy` means the client got no receipt and still keeps its copy. See backend/docs/runbooks/audio-durable-outbox.md. Bind the environment's notification channels before applying. This declaration does not create resources."
+  },
+  "conditions": [
+    {
+      "displayName": "Held live audio expired (GKE)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/live_audio_expired\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "900s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.reason"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ]
+}
