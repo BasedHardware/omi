@@ -150,7 +150,7 @@ def _cloud_admission_rule():
         from utils import omi_flags
 
         rule = omi_flags.snapshot().rules.get(CLOUD_ADMISSION_ROLLOUT_KEY)
-        # A failed refresh keeps the last good snapshot; this policy must not outlive an "off" that way.
+        # A failed refresh keeps the last good snapshot for other flags. Here it reads as off (age is inf).
         if omi_flags.snapshot_age_seconds() > CLOUD_ADMISSION_MAX_SNAPSHOT_AGE_SECONDS:
             return None
     except Exception:

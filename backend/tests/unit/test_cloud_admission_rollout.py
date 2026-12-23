@@ -96,7 +96,37 @@ def test_snapshot_age_tracks_last_successful_refresh(monkeypatch):
     monkeypatch.setattr(omi_flags.store, 'read_all', boom)
     monkeypatch.setattr(omi_flags.store, 'read_version', boom)
     cache._refresh(500.0)
-    assert cache.age_seconds() == 900.0  # failed refresh does not freshen the snapshot
+    assert cache.age_seconds() == float('inf')  # an unreadable store is off at once
+    cache._refresh(500.0 + omi_flags.REDIS_CHECK_SECONDS)
+    assert cache.age_seconds() == float('inf')  # a pass that read nothing confirms nothing
+    monkeypatch.setattr(omi_flags.store, 'read_redis_version', lambda: 1)
+    cache._refresh(500.0 + 2 * omi_flags.REDIS_CHECK_SECONDS)
+    assert cache.age_seconds() < 500.0  # Redis confirmed the loaded version
+
+
+def test_active_rule_goes_off_when_the_store_becomes_unreadable(monkeypatch):
+    rule = {'active': True, 'rollout_percentage': 100, 'allow_uids': ['named']}
+    clock = {'now': 1000.0}
+    monkeypatch.setattr(omi_flags, '_cache', omi_flags._SnapshotCache())
+    monkeypatch.setattr(omi_flags.time, 'monotonic', lambda: clock['now'])
+    monkeypatch.setattr(omi_flags.store, 'store_target', lambda: ('p', 'd'))
+    monkeypatch.setattr(omi_flags.store, 'read_redis_version', lambda: None)
+    monkeypatch.setattr(omi_flags.store, 'flags_client', lambda: object())
+    monkeypatch.setattr(omi_flags.store, 'read_all', lambda c: (1, {KEY: rule}))
+    monkeypatch.setattr(omi_flags.store, 'read_version', lambda c: 1)
+    assert cloud_admission_enabled('named') and cloud_admission_upload_scope('u', True) == 'percent'
+
+    def down(client):
+        raise RuntimeError('down')
+
+    monkeypatch.setattr(omi_flags.store, 'read_version', down)
+    clock['now'] += omi_flags.STORE_POLL_SECONDS
+    assert not cloud_admission_enabled('named') and cloud_admission_upload_scope('u', True) is None
+    assert omi_flags.snapshot().rules[KEY].active  # every other flag still serves the last good snapshot
+
+    monkeypatch.setattr(omi_flags.store, 'read_version', lambda c: 1)
+    clock['now'] += omi_flags.STORE_POLL_SECONDS
+    assert cloud_admission_enabled('named')
 
 
 # --- the 7-day first-pairing window (R-20261223-01), through the real resolver ---------------
