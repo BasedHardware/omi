@@ -316,15 +316,21 @@ def perform_merge_async(
         # strict: step 9 deletes every source's audio, so a failure to build the
         # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
-        copy_sources = [c for c in sorted_convs if not c.get('v3_derived')]
-        merged_audio_files = (
-            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, strict=True, skip_existing=True)
-            if copy_sources
-            else []
+        # Every source's own folder is listed and copied, because step 9 erases all of them. A v3 source
+        # mostly references its recordings' audio, but it can hold audio of its own, with or without a record.
+        merged_audio_files = _copy_audio_chunks_for_merge(
+            uid, sorted_convs, new_conversation_id, strict=True, skip_existing=True
         )
-        v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or []]
+        # Pieces of a source's own audio are rebuilt below from the copied files.
+        v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or [] if p['recording_id'] != c['id']]
         if v3_merge:
-            v3_files = [af for c in sorted_convs if c.get('v3_derived') for af in c.get('audio_files') or []]
+            v3_files = [
+                af
+                for c in sorted_convs
+                if c.get('v3_derived')
+                for af in c.get('audio_files') or []
+                if not _owns_audio_file(c, af)
+            ]
             from models.audio_file import AudioFile
 
             v3_pieces.extend(
@@ -723,6 +729,11 @@ def _collect_all_photos(uid: str, conversations: List[Dict]) -> List[Dict]:
     # created_at values are retained and ordered first, with structured metrics.
     all_photos.sort(key=_photo_created_at_sort_key)
     return all_photos
+
+
+def _owns_audio_file(conversation: Dict, audio_file: Dict) -> bool:
+    """The file's chunks are stored under the conversation itself, not under a recording it references."""
+    return not audio_file.get('recording_id') and audio_file.get('conversation_id') == conversation['id']
 
 
 def _copy_audio_chunks_for_merge(
