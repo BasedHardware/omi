@@ -1870,7 +1870,7 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
     assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
-    assert "rollout_timeout=900s" in verify_step["run"]
+    assert "rollout_budget=900" in verify_step["run"]
     assert "hpa/$TARGET_RELEASE" not in verify_step["run"]
     assert "/apis/external.metrics.k8s.io/" not in verify_step["run"]
     deploy_helper = (BACKEND_DIR.parent / ".github/scripts/deploy_diarizer_batch.py").read_text(encoding="utf-8")
