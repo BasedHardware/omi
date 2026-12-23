@@ -172,7 +172,11 @@ def _jobs(monkeypatch, rows):
                 continue
             if seen is not None and (owner, index) <= (seen['owner_key'], seen['segment_id']):
                 continue
-            job = {'owner_key': owner, 'owner_id': owner, 'capture_at': 1, 'segment_id': index}
+            job = {'owner_key': owner, 'owner_id': owner, 'segment_id': index}
+            if state not in ('record_pending', 'record_recovery_waiting'):
+                job['capture_at'] = 1  # like the real rows, uncaptured ones have none
+            if seen is not None:
+                seen['capture_at']  # the real cursor needs it
             last = {'reason': hold[0]} if hold else None
             return {**job, 'enqueued_at': enqueued_at, 'compute_decision': decision, 'last_policy_hold': last}
         return None
@@ -195,6 +199,13 @@ def _held(state):
 def test_an_unordered_state_uses_the_owners_oldest_job(monkeypatch):
     _jobs(monkeypatch, [('record_pending', '0a', NOW, None), ('record_pending', '0a', NOW - 44 * DAY, None)])
     assert _held('record_pending') == {'0a': NOW - 44 * DAY}
+
+
+@pytest.mark.parametrize('state', ['record_pending', 'record_recovery_waiting'])
+def test_a_limit_held_row_without_a_capture_time_does_not_drop_the_count(monkeypatch, state):
+    fair_use = {'outcome': 'held', 'reason': 'fair_use_restricted'}
+    _jobs(monkeypatch, [(state, '0a', NOW - 9 * DAY, fair_use), (state, '0b', NOW - 5 * DAY, None)])
+    assert _held(state) == {'0b': NOW - 5 * DAY}
 
 
 def test_a_limit_held_job_does_not_hide_the_same_persons_stuck_job(monkeypatch):
