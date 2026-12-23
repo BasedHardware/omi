@@ -296,7 +296,7 @@ func (s SessionWriter) reclaimOwn(tx *docstore.Tx, row session.Session) (session
 	if !found || !cleared || link != nil || truthy(fields["deleted"]) {
 		return session.Conversation{}, session.ErrInitializeAbsent
 	}
-	if err := s.checkNeverDeleted(tx, recoveryPath, row); err != nil {
+	if err = s.checkNeverDeleted(tx, recoveryPath, row); err != nil {
 		return session.Conversation{}, err
 	}
 	s.count(recoveryPath, "write", 1)
