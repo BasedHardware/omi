@@ -120,18 +120,15 @@ manifest pins. A bare transcript range carries no audio release authority. If av
 `AUDIO_DURABLE_OUTBOX_ENABLED=false` is the emergency legacy rollback.
 `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true`
 enables optional lossless FLAC for new mono PCM16 custody writes. Other values
-retain PCM. Both formats retain the same decoded samples and frame positions;
-media hashes pin stored plaintext, while `pcm_sha256` pins original samples.
-Existing FLAC readers remain available with this writer switch off.
+retain PCM. Media hashes pin stored plaintext, while `pcm_sha256` pins original samples.
 `AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT` (default `0`) gzips new manifests; digests cover plain JSON.
-`AUDIO_CUSTODY_FRAMED_PERCENT` defaults to `0`, independently of archive percent.
+`AUDIO_CUSTODY_FRAMED_PERCENT` defaults to `0`.
 Admitted v2 16 kHz pusher windows retain frame starts, sample counts and gap
 markers across send pauses. The 60 s / 16 MiB and 4096-frame bounds still
 apply. Raw/PCM discovery exposes frame spans with decoded sample offsets;
 receipt-based WAL release remains per part, with both immutable generations
 and plaintext digests. Readers continue walking old framed objects at percent 0.
-See [custody, recovery, metrics, acceptance](../runbooks/audio-durable-outbox.md)
-and [one stored PCM copy](../runbooks/audio-durable-outbox.md#one-stored-pcm-copy).
+See [custody, recovery, metrics and the single PCM copy](../runbooks/audio-durable-outbox.md).
 
 ## 5. Private Cloud Sync (Audio Upload)
 
@@ -237,7 +234,7 @@ for raw-only history. Archive tail flushing runs after STT drain, outside its de
 Regional cache routing never relocates canonical capture. Account and conversation
 deletion purge live and noncurrent generations across configured buckets.
 
-The original cannot always replace that PCM: see the [replay runbook](../runbooks/raw-audio-replay.md).
+Limits of replacing that PCM: [replay runbook](../runbooks/raw-audio-replay.md).
 
 The [archive runbook](../runbooks/sync-ingest-archive.md) owns flag phases, bucket
 provisioning, C023 estimates, playback/byte/deletion canaries and the per-phase

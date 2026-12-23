@@ -16,11 +16,10 @@ def framed_pack(uid: str) -> bool:
 
 def gzip_manifest(uid: str) -> bool:
     """Writer only. Stay at 0 until every serving reader can decode gzip manifests."""
-    try:
-        percent = float(os.getenv('AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT', '0'))
-    except ValueError:
-        return False
-    return bool(uid) and 0 < percent <= 100 and cohort_bucket(uid, 'audio-custody-manifest-gzip', bits=64) < percent
+    percent = parse_percent(os.getenv('AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT', '0'))
+    selected = bool(uid and percent and cohort_bucket(uid, 'audio-custody-manifest-gzip', bits=64) < percent)
+    record_evaluation('AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT', selected)
+    return selected
 
 
 def single_pcm_copy(uid: str) -> bool:
