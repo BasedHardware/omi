@@ -552,6 +552,37 @@ def test_partial_accessory_refund_preserves_free_month_while_hardware_refund_rev
     assert grant['status'] == 'revoked'
 
 
+def test_device_refund_preserves_separately_paid_two_year_plan_until_plan_refund(env):
+    device = item('omi', 10)
+    plan = dict(item(None, 12), variant_id=68684239995172)
+    # Seed the paid line as stored by the variant catalog, independent of the rollout mode.
+    grant_id = '5550001_12_1'
+    grants_db.create_grant(
+        grant_id,
+        {
+            'order_id': '5550001',
+            'sku': f"shopify-variant:{plan['variant_id']}",
+            'days': 730,
+            'status': 'unclaimed',
+        },
+    )
+    assert grants_db.claim_grant(grant_id, UID, method='token')[0] == 'claimed'
+
+    assert refunded({'id': 901, 'order_id': 5550001, 'refund_line_items': [{'line_item': device}]}) == {
+        'status': 'ignored',
+        'grants': 0,
+    }
+    assert env.store.grants()[grant_id]['status'] == 'claimed'
+    assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
+
+    assert refunded({'id': 902, 'order_id': 5550001, 'refund_line_items': [{'line_item': plan}]}) == {
+        'status': 'revoked',
+        'grants': 1,
+    }
+    assert env.store.grants()[grant_id]['status'] == 'revoked'
+    assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'revoked'
+
+
 def test_partial_refund_revokes_only_the_refunded_units_unclaimed_first(env):
     paid(order(item('omi-q4-free-month', 12, quantity=3)))
     token = token_from(env.emails[0])
