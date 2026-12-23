@@ -340,6 +340,7 @@ BODY_DIGEST = {
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
+    'services.users.data_export_iterators.iter_user_child_collections': 'c133a6dde502864dbd469a117e3052f1e28230005133d49072040ae3af50f2d7',
     # Open-loop store: whole-subcollection stream by document id, filtered in Python.
     'database.open_loops.get_loops': 'f4d9bd449d4e45fbe81ce42d21c7f80d026dcb56369cf95cded23374b6828e2e',
     'database.memory_ledger._append_commit_transaction': 'a30c4549844f8f10865249fc2c4444476c92a4d901191c69d2bac89a657ee7a8',
@@ -4294,6 +4295,15 @@ _add(
         'llm_gateway.gateway.idempotency._request_body',
         reason='FastAPI Request.stream() reads incoming HTTP body bytes, without a Firestore query.',
         body_digest=BODY_DIGEST['llm_gateway.gateway.idempotency._request_body'],
+    )
+)
+
+_add(
+    SkipEntry(
+        'services.users.data_export_iterators.iter_user_child_collections',
+        reason='Export walk: streams whole subcollections of one owner, named at run time by '
+        'DocumentReference.collections(); no filter or order, so no composite index.',
+        body_digest='c133a6dde502864dbd469a117e3052f1e28230005133d49072040ae3af50f2d7',
     )
 )
 
