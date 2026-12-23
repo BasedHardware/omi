@@ -29,6 +29,7 @@ MIXED_SHARE = 0.1  # a window with more than this share of a second voice is mix
 FRAME_SECONDS = 0.02
 BRIDGE_SECONDS = 0.4  # a breath or a stop; on public-libri 0.5 s starts to join two speakers
 ABOVE_FLOOR_DB = 12.0
+LOUDEST_FLOOR_DB = -40.0  # with no pause in the clip even its quietest frames are speech, not a floor
 QUIETEST_SPEECH_DB = -55.0
 
 Window = tuple[float, float]
@@ -43,7 +44,8 @@ def speech_runs(pcm: bytes, sample_rate: int = corpus_mod.SAMPLE_RATE) -> list[W
         return []
     power = np.mean(samples[: count * frame].reshape(count, frame) ** 2, axis=1)
     level = 10 * np.log10(np.maximum(power, 1e-10))
-    active = np.flatnonzero(level > max(np.percentile(level, 10) + ABOVE_FLOOR_DB, QUIETEST_SPEECH_DB))
+    floor = min(np.percentile(level, 10), LOUDEST_FLOOR_DB)
+    active = np.flatnonzero(level > max(floor + ABOVE_FLOOR_DB, QUIETEST_SPEECH_DB))
     if not len(active):
         return []
     breaks = np.flatnonzero(np.diff(active) - 1 > round(BRIDGE_SECONDS / FRAME_SECONDS))

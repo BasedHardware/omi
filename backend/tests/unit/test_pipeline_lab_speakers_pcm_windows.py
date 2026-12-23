@@ -26,6 +26,16 @@ def test_a_short_pause_does_not_split_a_window():
     assert np.allclose(pcm_windows.pcm_windows(pcm), [(1.0, 4.2)], atol=0.03)
 
 
+def test_speech_without_a_pause_is_still_found():
+    assert np.allclose(pcm_windows.pcm_windows(_audio((6.0, 0.3))), [(0.0, 3.0), (3.0, 6.0)], atol=0.03)
+
+
+def test_steady_background_noise_is_not_speech():
+    assert pcm_windows.pcm_windows(_audio((6.0, 0.03))) == []
+    pcm = _audio((1.0, 0.03), (3.0, 0.3), (1.0, 0.03))
+    assert np.allclose(pcm_windows.pcm_windows(pcm), [(1.0, 4.0)], atol=0.03)
+
+
 def test_the_minimum_is_the_live_matchers():
     assert pcm_windows.MIN_SECONDS == ListenLimits().speaker_id_min_audio
 
