@@ -21,6 +21,7 @@
 | Purging a named recording after an unacknowledged initialization retires all untouched placeholders and preserves edits across cleanup retries | `TestNamedPurgeAfterLostInitialize` in workerd |
 | A notice or Firestore tombstone for an unacknowledged standalone retires its transcript and keeps the original recording. | `TestStandaloneDeletedBeforeInitializeAcknowledgement` in workerd |
 | An ambiguous request with no binding keeps its speech and attempt marker. Only a proven pre-commit refusal allows initialization to start over. | `TestExternalInitializeUnavailable` and `TestExternalInitializePolicyRefusal` in workerd |
+| An inferred purge follows a merged conversation: a live survivor drops the purge row and keeps the session, and deleting the survivor or the account still erases it | `TestMergedConversationIsNotPurged` and `TestInferredPurgeErasesRealDeletions` in workerd |
 | A standalone purge blocks replay of every admitted chunk before, during and after removal. The existing time window applies to targetless captures. | `TestNamedStandaloneReplayAfterLostReply` in workerd |
 
 A device match commits only the native conversation ID under
