@@ -1219,6 +1219,69 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("bash .github/deploy-inputs/.github/scripts/validate_deploy_inputs.sh", step["run"])
         return "bash " + shlex.quote(str(Path(__file__).resolve().parent / "validate_deploy_inputs.sh"))
 
+    def test_rollback_checks_running_images_before_accepting_gpu_wait(self):
+        rollout = self.step("Verify rollout")
+        verify = self.step("Verify preserved worker runtime and sibling bindings")
+        report = self.step("Verify worker rollback pod images and health")
+        self.assertLess(self.steps.index(rollout), self.steps.index(verify))
+        self.assertLess(self.steps.index(verify), self.steps.index(report))
+        self.assertIn("worker_image_only.py verify", verify["run"])
+        self.assertIn("inputs.worker_rollback_receipt != ''", rollout["env"]["WORKER_ROLLBACK"])
+        self.assertIn("inputs.worker_rollback_receipt != ''", report["if"])
+        self.assertIn("inputs.worker_dry_run != true", report["if"])
+        self.assertEqual(report["env"]["IMAGE_DIGEST"], "${{ steps.promote.outputs.image_digest }}")
+
+        labels = {"app": worker.TARGET}
+        digest = OLD.split("@")[1]
+        primary = deployment()
+        primary["spec"]["replicas"] = 3
+        primary["metadata"]["generation"] = 7
+        primary["status"] = {"observedGeneration": 7, "updatedReplicas": 3, "readyReplicas": 2,
+                             "availableReplicas": 2, "unavailableReplicas": 1}
+        running = {"metadata": {"name": "one", "labels": labels}, "status": {
+            "phase": "Running", "containerStatuses": [{"name": "worker", "ready": True, "imageID": OLD}]}}
+        second = copy.deepcopy(running)
+        second["metadata"]["name"] = "two"
+        pending = {"metadata": {"name": "three", "labels": labels},
+                   "spec": {"containers": [{"name": "worker", "image": OLD}]},
+                   "status": {"phase": "Pending", "conditions": [
+                       {"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                        "message": "0/5 nodes are available: 1 Insufficient nvidia.com/gpu"}]}}
+        state = {"deployments": [primary], "pods": [running, second, pending]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github").mkdir()
+            (root / ".github/firestore-workflow").symlink_to(Path(__file__).resolve().parents[2])
+            kubectl = root / "kubectl"
+            kubectl.write_text('#!/bin/bash\nif [[ "$4" == "deploy/$TARGET_RELEASE" ]]; then echo "$PIN"; fi\n')
+            kubectl.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], SERVICE="batch-pipeline-worker",
+                       TARGET_RELEASE=worker.TARGET, DEPLOY_NAMESPACE=worker.NAMESPACE, DEPLOY_ENV="prod",
+                       WORKER_ROLLBACK="true", PRESERVE_LIVE="true", IMAGE_DIGEST=digest, EXPECTED_DIGEST=digest, PIN=OLD)
+            # No runtime-source report exists here. A premature report fails this command.
+            subprocess.run(["bash", "-ec", rollout["run"]], cwd=root, env=env, check=True)
+
+            def inspect(rollback=True):
+                (root / "state.json").write_text(json.dumps(state))
+                script = report["run"].strip() + " --k8s-state state.json"
+                if not rollback:
+                    script = script.replace(' --worker-rollback-digest "${IMAGE_DIGEST:?}"', '')
+                return subprocess.run(["bash", "-ec", script], cwd=root, env=env, capture_output=True, text=True)
+
+            result = inspect()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("waiting for GPU", result.stdout)
+            self.assertEqual(inspect(rollback=False).returncode, 1)
+            for image_id in (NEW, ""):
+                with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=image_id):
+                    self.assertIn("FAIL [two]", inspect().stdout)
+            with mock.patch.dict(primary["status"], observedGeneration=6):
+                self.assertEqual(inspect().returncode, 1)
+            with mock.patch.dict(pending["spec"]["containers"][0], image=NEW):
+                self.assertEqual(inspect().returncode, 1)
+            pending["status"]["conditions"][0]["message"] = "Insufficient cpu"
+            self.assertEqual(inspect().returncode, 1)
+
     def test_default_helm_path_and_success_only_writer_keep_existing_controls(self):
         helm = self.step("Deploy Diarizer to GKE cluster using Helm")
         writer = self.step("Deploy worker image preserving live runtime")
@@ -1583,7 +1646,7 @@ class WorkflowTests(unittest.TestCase):
         ('deploy', 16, 'Verify promoted worker digest'): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
         ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
         ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 28, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 29, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -1631,8 +1694,8 @@ class WorkflowTests(unittest.TestCase):
         ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
         ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 30, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 31, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 31, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 32, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
