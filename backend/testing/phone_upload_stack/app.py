@@ -1,0 +1,235 @@
+"""The real API for the phone upload harness, reached over loopback HTTP.
+
+Everything the phone calls is the production FastAPI app from the Sync stack
+(``testing.sync_cloud_tasks_stack.app``): routes, Firestore emulator, Redis and
+the no-egress guard. This wrapper only
+
+* turns ``/u/<uid>/...`` into an authenticated request, because the phone strips
+  Authorization from an overridden base URL;
+* logs each phone request, with virtual time, status and refusal code;
+* offers ``POST /__phone/<op>`` so a scenario can seed owners and conversations,
+  flip server settings and put a load balancer answer in front of the app.
+
+An answer from ``edge`` is injected, not produced by the server. The log marks it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from testing.sync_cloud_tasks_stack.app import app as api
+
+from database import conversations as conversations_db
+from database import recording_sessions
+from database._client import get_firestore_client
+from database.batch_pipeline_privacy import privacy_owner_key
+
+ADMIN_KEY = os.environ['ADMIN_KEY']
+CONTROL_TOKEN = os.environ['OMI_SYNC_STACK_CONTROL_TOKEN']
+NAMESPACE = os.environ['BATCH_PIPELINE_NAMESPACE']
+_log: list[dict[str, Any]] = []
+_edge: dict[str, Any] = {}
+
+
+def _decode(value: Any) -> Any:
+    """``{"$ts": seconds}`` is a timestamp, ``{"$del": true}`` a field deletion."""
+    if isinstance(value, dict):
+        if set(value) == {'$ts'}:
+            return datetime.fromtimestamp(value['$ts'], timezone.utc)
+        return {key: _decode(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_decode(item) for item in value]
+    return value
+
+
+def _seed_user(args: dict) -> None:
+    user = get_firestore_client().collection('users').document(args['uid'])
+    user.set(
+        {
+            'id': args['uid'],
+            'language': 'en',
+            'private_cloud_sync_enabled': True,
+            'data_protection_level': 'enhanced',
+            'transcription_preferences': {'uses_custom_stt': False},
+            'subscription': {'plan': 'basic', 'status': 'active'},
+            **_decode(args.get('fields') or {}),
+        }
+    )
+    user.collection('fair_use_state').document('current').set({'stage': 'none'})
+
+
+def _seed_conversation(args: dict) -> None:
+    """A server recording for ``conversation_id``, through the production encoder."""
+    uid, conversation_id = args['uid'], args['conversation_id']
+    start = datetime.fromtimestamp(args['start'], timezone.utc)
+    end = datetime.fromtimestamp(args['end'], timezone.utc)
+    row = {
+        'id': conversation_id,
+        'created_at': start,
+        'started_at': start,
+        'finished_at': end,
+        'source': 'omi',
+        'language': 'en',
+        'structured': {
+            'title': '',
+            'overview': '',
+            'emoji': '',
+            'category': 'other',
+            'action_items': [],
+            'events': [],
+        },
+        'transcript_segments': [],
+        'private_cloud_sync_enabled': True,
+        'status': 'completed',
+        'discarded': False,
+        'is_locked': False,
+        'data_protection_level': 'enhanced',
+        **_decode(args.get('fields') or {}),
+    }
+    encoded = conversations_db.encode_conversation_for_write(uid, row, level='enhanced')
+    client = get_firestore_client()
+    client.collection('users').document(uid).collection('conversations').document(conversation_id).set(encoded)
+
+
+def _control(op: str, args: dict) -> Any:
+    client = get_firestore_client()
+    if op == 'user':
+        return _seed_user(args)
+    if op == 'conversation':
+        return _seed_conversation(args)
+    if op == 'bind_session':
+        return str(
+            recording_sessions.create_or_get_recording_session(
+                args['uid'], args['recording_session_id'], args['conversation_id']
+            ).get('conversation_id')
+        )
+    if op == 'owner_pin':
+        client.collection(f'{NAMESPACE}_owners').document(privacy_owner_key(args['uid'])).set(
+            _decode(args['fields']), merge=True
+        )
+        return None
+    if op == 'doc_update':
+        client.document(args['path']).set(_decode(args['fields']), merge=True)
+        return None
+    if op == 'doc_delete':
+        client.document(args['path']).delete()
+        return None
+    if op == 'docs':
+        return [snapshot.id for snapshot in client.collection(args['path']).stream()]
+    if op == 'env':
+        for key, value in args.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        return None
+    if op == 'edge':
+        _edge.clear()
+        _edge.update(args)
+        return None
+    if op == 'log':
+        rows = list(_log)
+        _log.clear()
+        return rows
+    raise ValueError(f'unknown op {op}')
+
+
+async def _reply(send, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
+    raw = [(b'content-type', b'application/json'), (b'content-length', str(len(body)).encode())]
+    raw += [(key.lower().encode(), str(value).encode()) for key, value in (headers or {}).items()]
+    await send({'type': 'http.response.start', 'status': status, 'headers': raw})
+    await send({'type': 'http.response.body', 'body': body})
+
+
+async def _read(receive) -> bytes:
+    body = b''
+    while True:
+        message = await receive()
+        body += message.get('body', b'')
+        if not message.get('more_body'):
+            return body
+
+
+def _is_upload(scope) -> bool:
+    return scope['method'] == 'POST' and scope['path'] == '/v2/sync-local-files'
+
+
+async def app(scope, receive, send):
+    if scope['type'] != 'http':
+        return await api(scope, receive, send)
+    path = scope['path']
+    if path.startswith('/__phone/'):
+        token = dict(scope['headers']).get(b'x-omi-sync-stack-control', b'').decode()
+        if token != CONTROL_TOKEN:
+            return await _reply(send, 403, b'{}')
+        from utils.executors import db_executor, run_blocking
+
+        args = json.loads(await _read(receive) or b'{}')
+        try:
+            result = await run_blocking(db_executor, _control, path.removeprefix('/__phone/'), args)
+        except Exception as error:  # The scenario prints it; synthetic data only.
+            return await _reply(send, 500, json.dumps({'error': repr(error)}).encode())
+        return await _reply(send, 200, json.dumps({'result': result}).encode())
+    if not path.startswith('/u/'):
+        return await api(scope, receive, send)
+
+    _, _, uid, rest = path.split('/', 3)
+    headers = [(key, value) for key, value in scope['headers'] if key != b'authorization']
+    headers.append((b'authorization', f'Bearer {ADMIN_KEY}{uid}'.encode()))
+    scope = {**scope, 'path': f'/{rest}', 'raw_path': f'/{rest}'.encode(), 'headers': headers}
+    entry = {'at': time.time(), 'method': scope['method'], 'path': f'/{rest}', 'uid': uid, 'injected': False}
+    names: list[str] = []
+    entry['files'] = names
+    _log.append(entry)
+    if _edge and (_is_upload(scope) or _edge.get('all')):
+        body = await _read(receive)
+        names += _filenames(body)
+        entry.update(status=_edge['status'], code=_code(_edge.get('body', '').encode()), injected=True)
+        return await _reply(send, _edge['status'], _edge.get('body', '').encode(), _edge.get('headers'))
+
+    seen = b''
+
+    async def spy_receive():
+        nonlocal seen
+        message = await receive()
+        if _is_upload(scope):
+            seen += message.get('body', b'')
+            if not message.get('more_body'):
+                names.extend(_filenames(seen))
+                seen = b''
+        return message
+
+    async def spy_send(message):
+        if message['type'] == 'http.response.start':
+            entry['status'] = message['status']
+            entry['headers'] = {
+                key.decode(): value.decode()
+                for key, value in message['headers']
+                if key.lower() in (b'retry-after', b'x-omi-record-retry')
+            }
+        elif message['type'] == 'http.response.body' and message.get('body') and 'code' not in entry:
+            entry['code'] = _code(message['body'])
+        await send(message)
+
+    await api(scope, spy_receive, spy_send)
+
+
+def _filenames(body: bytes) -> list[str]:
+    return [part.split(b'"', 1)[0].decode() for part in body.split(b'filename="')[1:]]
+
+
+def _code(body: bytes) -> str | None:
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return body[:80].decode('utf-8', 'replace') or None
+    if not isinstance(value, dict):
+        return None
+    detail = value.get('detail')
+    if isinstance(detail, dict):
+        value = detail
+    return str(value.get('code') or value.get('status') or detail or '')[:120] or None
