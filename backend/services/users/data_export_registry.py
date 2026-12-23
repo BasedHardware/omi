@@ -75,6 +75,13 @@ def _phone_number(uid: str, row: Row) -> Row:
     return row
 
 
+def _chat_file(uid: str, row: Row) -> Row:
+    video = row.get('video')
+    if isinstance(video, dict) and video.get('transcript'):
+        return {**row, 'video': {**video, 'transcript': _decrypted(uid, video['transcript'])}}
+    return row
+
+
 # Screen-use statistics a daily summary computes from screen captures.
 _SCREEN_STATS = (
     'watching_minutes',
@@ -250,9 +257,9 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'knowledge_nodes': _OTHER,
     'knowledge_edges': _OTHER,
     'memory_graph_assertions': _OTHER,
-    'entity_pages': _OTHER,
+    'entity_pages': Export(decode=_review),
     'short_term': _DERIVED,  # retired shadow of memory_items
-    'files': _OTHER,
+    'files': Export(decode=_chat_file),
     'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
     'daily_summaries': Export(decode=_daily_summary, speech='row'),
     'wrapped': _OTHER,

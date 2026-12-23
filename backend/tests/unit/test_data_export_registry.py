@@ -4,7 +4,10 @@ import ast
 import re
 from pathlib import Path
 
+from database import review_store
 from services.users import data_export_registry as registry
+from utils import encryption
+from utils.other.portability_read import PortabilityReadContext, portability_read_scope
 
 BACKEND = Path(__file__).resolve().parents[2]
 SKIP_DIRS = {'.venv', '.openapi-venv', 'node_modules', 'tests', 'testing', 'scripts', '__pycache__'}
@@ -87,3 +90,23 @@ def test_screen_data_is_not_exported():
         entry = registry.USER_COLLECTIONS[path]
         assert isinstance(entry, registry.Export)
         assert registry.decode_row('uid', entry, row) == kept
+
+
+def test_encrypted_entity_summaries_and_video_transcripts_are_readable():
+    video = {'duration_seconds': 3, 'transcript': encryption.encrypt('spoken words', 'uid')}
+    for path, stored, readable in (
+        ('entity_pages', review_store.encode_doc('uid', {'summary': 'about Ada'}), {'summary': 'about Ada'}),
+        ('files', {'video': video}, {'video': {'duration_seconds': 3, 'transcript': 'spoken words'}}),
+        ('files', {'name': 'a.pdf', 'video': None}, {'name': 'a.pdf', 'video': None}),
+    ):
+        entry = registry.USER_COLLECTIONS[path]
+        assert isinstance(entry, registry.Export)
+        assert registry.decode_row('uid', entry, stored) == readable
+
+
+def test_a_damaged_video_transcript_leaves_no_ciphertext():
+    entry = registry.USER_COLLECTIONS['files']
+    assert isinstance(entry, registry.Export)
+    with portability_read_scope(PortabilityReadContext()):
+        row = registry.decode_row('uid', entry, {'id': 'f', 'video': {'transcript': 'not-decryptable'}})
+    assert row == {'id': 'f', '$undecodable': True}
