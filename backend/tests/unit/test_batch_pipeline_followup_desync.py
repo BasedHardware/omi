@@ -831,6 +831,7 @@ class KeyedQuery(ResultQuery):
 def firestore_runner(rows, monkeypatch, *, now):
     followups, _ = runner(rows, monkeypatch, fraction=0.5, now=now)
     query = KeyedQuery(rows)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     followups.discovery.store = FirestoreStore('batch_pipeline_dev', firestore_client=query)
     return followups, query
 

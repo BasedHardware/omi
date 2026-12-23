@@ -1354,7 +1354,8 @@ the kill switch; negative, NaN or above 3600 keeps 900):
   head, so offset, backoff and pass bounds stay off.
 - **Offset.** A process's first discovery page starts at the commit time of a
   random persisted/ready row (one 1-row read in key order), so every open row is
-  equally likely to be read however many rows its day committed. A store without
+  equally likely to be read however many rows its day committed
+  ([why](listen_pusher_pipeline/changes/2026-12-22-followup-random-row-start.md)). A store without
   that read uses a hashed point between the oldest commit and now. The page still
   wraps to the head at its end, and every pass also wraps as soon as its cursor
   reaches rows committed after that pass began (a high-water mark, re-armed
