@@ -2,13 +2,11 @@
 
 import pytest
 
-from database import conversation_merge_jobs as jobs, go_conversation_purge, raw_live_routes
+from database import conversation_merge_jobs as jobs, go_conversation_purge
 from database.conversation_merge_policy import UploadPending
 from database.record_audio import fence_record_audio_removal
 from models.audio_file import AudioFile
-from tests.unit.fixtures.single_pcm_world import CountingBlob
-from tests.unit.test_audio_durable_outbox import Blob
-from tests.unit.test_raw_live_receipt_recovery import CID, UID
+from tests.unit.fixtures.listen_merge_routes import CID, UID
 from utils import notification_dispatch
 from utils.conversations import merge_conversations as merge, merge_conversations_job as coordinator
 from utils.other import storage
@@ -19,9 +17,15 @@ SOURCES = [CID, 'other']
 @pytest.fixture
 def attempt(recording, monkeypatch):
     db = recording.db
-    monkeypatch.setattr(Blob, 'open', CountingBlob.open, raising=False)
-    monkeypatch.setattr(Blob, '_stored', lambda blob: None, raising=False)
     conversations = recording.ref.parent
+    recording.listed = []
+    listing = merge.list_audio_chunks
+
+    def observe_listing(uid, cid, **kwargs):
+        recording.listed.append(cid)
+        return listing(uid, cid, **kwargs)
+
+    monkeypatch.setattr(merge, 'list_audio_chunks', observe_listing)
     monkeypatch.setattr(merge, '_get_storage_client', lambda: recording.private.client)
     monkeypatch.setattr(merge, 'private_cloud_sync_bucket', recording.private.name)
     monkeypatch.setattr(merge, 'firestore_db', db)
@@ -62,12 +66,6 @@ def attempt(recording, monkeypatch):
         )
 
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', remove)
-    # The reused route fixture knows only the first source.
-    for name in ('committed_receipts', 'committed_and_pending_routes'):
-        lookup = getattr(raw_live_routes, name)
-        monkeypatch.setattr(
-            raw_live_routes, name, lambda uid, cid, lookup=lookup, **kw: lookup(uid, cid, **kw) if cid == CID else []
-        )
 
     def run(job):
         claimed = jobs.claim(job['job_id'])
@@ -83,6 +81,7 @@ def attempt(recording, monkeypatch):
                 enforce_audio=jobs.enforces_audio(claimed),
             )
         except UploadPending:
+            assert not recording.listed
             assert all(conversations.document(cid).get().exists for cid in SOURCES)
             assert not conversations.document(target).get().exists
             assert jobs.wait_for_audio(

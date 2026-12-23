@@ -48,8 +48,6 @@ REQUIRED_IDENTICAL_LITERALS = (
     # switch; a listen-only value would leave pusher-hosted direct-provider
     # spend invisible to llm_gateway_attempts (free-tier program, Move 1).
     "LLM_GATEWAY_ACCOUNTING_ENABLED",
-    # Listen confirms originals and Pusher waits for them; one side alone only adds delay.
-    "AUDIO_CUSTODY_SINGLE_PCM_PERCENT",
 )
 
 # Explained listen-only residuals. New listen-only keys fail until added here
@@ -246,7 +244,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "GEMINI_API_KEY",
             "GROQ_API_KEY",
             "HOSTED_PUSHER_API_URL",
-            "HOSTED_TRANSLATION_API_URL",
             "HOSTED_VAD_API_URL",
             "LISTEN_FINALIZATION_BYOK_ABANDONMENT_ENABLED",
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",

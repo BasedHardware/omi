@@ -13,6 +13,13 @@ vi.mock('./preferences', () => ({ getPreferences: () => ({ language: 'en' }) }))
 // Node test env has no window.localStorage / WebCrypto subtle for the real hash.
 vi.mock('./clientDevice', () => ({ getWindowsDeviceIdHash: vi.fn(async () => 'abcd1234') }))
 
+const h = vi.hoisted(() => ({ trackEvent: vi.fn(), longBuffer: true }))
+vi.mock('./analytics', () => ({ trackEvent: h.trackEvent }))
+vi.mock('./longReconnectBuffer', () => ({
+  longReconnectBufferEnabled: () => h.longBuffer,
+  refreshLongReconnectBuffer: vi.fn(async () => {})
+}))
+
 import { startOmiListen } from './omiListenClient'
 
 type Bridge = {
@@ -44,6 +51,8 @@ function callbacks() {
 }
 
 beforeEach(() => {
+  h.trackEvent.mockClear()
+  h.longBuffer = true
   bridge = {
     listenStart: vi.fn(async () => {}),
     listenStop: vi.fn(async () => {}),
@@ -199,6 +208,62 @@ describe('startOmiListen', () => {
     // Unsubscribed — a late message must not reach the callbacks.
     emitMsg({ sessionId, kind: 'segments', segments: [] })
     expect(cb.onSegments).not.toHaveBeenCalled()
+  })
+})
+
+describe('startOmiListen reconnect buffer', () => {
+  it.each([true, false])('passes the switch to the main process (enabled=%s)', async (enabled) => {
+    h.longBuffer = enabled
+    const handle = await startOmiListen('mic', callbacks())
+    expect(bridge.listenStart.mock.calls[0][0].longReconnectBuffer).toBe(enabled)
+    h.longBuffer = !enabled // a later refresh does not change an open session
+    expect(handle.longReconnectBuffer).toBe(enabled)
+    handle.stop()
+  })
+
+  it('reports a completed replay, audio dropped at the limit, and audio lost on stop', async () => {
+    const handle = await startOmiListen('mic', callbacks())
+    const sessionId = startedSessionId()
+    emitMsg({ sessionId, kind: 'replayed', replayedSeconds: 180, droppedSeconds: 0 })
+    emitMsg({ sessionId, kind: 'replayed', replayedSeconds: 360, droppedSeconds: 12 })
+    bridge.listenStop.mockResolvedValueOnce(7)
+    handle.stop()
+    await Promise.resolve()
+    const base = { component: 'stt_live_session', from: 'live' }
+    expect(h.trackEvent.mock.calls).toEqual([
+      [
+        'fallback_triggered',
+        {
+          ...base,
+          to: 'replay',
+          reason: 'offline',
+          outcome: 'recovered',
+          replayed_seconds: 180,
+          dropped_seconds: 0
+        }
+      ],
+      [
+        'fallback_triggered',
+        {
+          ...base,
+          to: 'none',
+          reason: 'buffer_full',
+          outcome: 'degraded',
+          replayed_seconds: 360,
+          dropped_seconds: 12
+        }
+      ],
+      [
+        'fallback_triggered',
+        {
+          ...base,
+          to: 'none',
+          reason: 'session_stopped',
+          outcome: 'degraded',
+          dropped_seconds: 7
+        }
+      ]
+    ])
   })
 })
 

@@ -116,9 +116,6 @@ env:
     value: "100"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S
     value: ""
-  # SCA-10532: keep equal on backend-listen and pusher.
-  - name: AUDIO_CUSTODY_SINGLE_PCM_PERCENT
-    value: "0"
   - name: PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED
     value: "true"
   - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
@@ -533,10 +530,7 @@ env:
     value: "http://vad.omiapi.com:80/v1/vad"
   - name: HOSTED_SPEAKER_EMBEDDING_API_URL
     value: "http://diarizer.omiapi.com:80"
-  - name: HOSTED_TRANSLATION_API_URL
-    value: "http://nllb.omiapi.com"
-  # Mirrors prod (Luna only). The dev NLLB service stays reachable at
-  # HOSTED_TRANSLATION_API_URL for experiments: set this to "nllb,luna".
+  # Mirrors prod (Luna only).
   - name: TRANSLATION_SERVICE_MODELS
     value: "luna"
   - name: TRANSLATION_CACHE_TTL

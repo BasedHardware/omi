@@ -39,7 +39,6 @@ from utils.other.audio_raw_read_metrics import log_failure
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_frame_table import has_frame_receipt
-from utils.other.audio_manifest_codec import encode_manifest
 from utils.other.gcs_audio_discovery import list_chunk_inventory
 from utils.other.audio_frame_playback import group_frame_jobs, read_frame_fragments
 from utils.other.raw_audio_read import (
@@ -67,8 +66,8 @@ from database.redis_db import (
     get_cached_signed_url_ttl,
     delete_cached_signed_url,
 )
-from database.legal_holds import external_write_fence, destructive_operation_gate
-from database import live_privacy_lease
+from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
+from database import audio_purge, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -1015,7 +1014,7 @@ def chunk_source_bucket(name: Optional[str]) -> Any:
     return _get_storage_client().bucket(name or private_cloud_sync_bucket)
 
 
-def chunk_bucket_names(primary: str) -> List[str]:
+def _chunk_bucket_names(primary: str) -> List[str]:
     """``primary`` first, then every other bucket a chunk path can live in."""
     others = (private_cloud_sync_bucket, audio_archive.derived_chunk_bucket())
     return [primary, *dict.fromkeys(name for name in others if name and name != primary)]
@@ -1157,7 +1156,7 @@ def upload_audio_chunks_batch(
                     # bucket (a replay across a regional ramp step): readers
                     # resolve one object per path, so check every bucket.
                     committed = False
-                    for candidate in chunk_bucket_names(bucket_name):
+                    for candidate in _chunk_bucket_names(bucket_name):
                         probe = blob if candidate == bucket_name else _get_storage_client().bucket(candidate).blob(path)
                         try:
                             exists = probe.exists()
@@ -1368,18 +1367,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
-            # Original sync files may span conversations; deleting a linked
-            # conversation removes the shared original too, so its audio cannot
-            # remain in another conversation's canonical object.
-            for prefix in ('raw-sync', 'raw-mobile-batch'):
-                for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
-                    metadata = blob.metadata or {}
-                    try:
-                        links = json.loads(metadata.get('conversation_ids', '[]'))
-                    except (TypeError, ValueError):
-                        links = []
-                    if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                        blob.delete()
+            audio_purge.delete_linked_originals(bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket))
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
@@ -2733,16 +2721,17 @@ def archive_capture_bytes(
     manifest_identity: Optional[str] = None,
     bucket: Any = None,
 ) -> str:
-    """Shared canonical writer: plaintext identity, owner fencing, payload in the form its metadata names."""
-    bucket = bucket or get_private_cloud_sync_bucket()
+    """Shared canonical writer: plaintext identity, owner fencing, unchanged payload."""
+    if bucket is None:
+        bucket = get_private_cloud_sync_bucket()
     protection = data_protection_level or users_db.get_data_protection_level(uid)
     digest = hashlib.sha256(raw).hexdigest()
     encrypted = protection == 'enhanced'
-    stored = encode_manifest(raw, metadata)
-    payload = encryption.encrypt_audio_chunk(stored, uid) if encrypted else stored
+    payload = encryption.encrypt_audio_chunk(raw, uid) if encrypted else raw
+    suffix = '.enc' if encrypted else ''
     if manifest_identity is not None and (prefix != 'audio-outbox' or len(manifest_identity) != 64):
         raise ValueError('invalid deterministic manifest identity')
-    path = f'{prefix}/{uid}/{name}/{manifest_identity or digest}.bin{".enc" if encrypted else ""}'
+    path = f'{prefix}/{uid}/{name}/{manifest_identity or digest}.bin{suffix}'
     blob = bucket.blob(path)
     blob.metadata = provenance(raw, {**metadata, 'encrypted': str(encrypted).lower()})
     custody_conversation = (
@@ -3028,13 +3017,23 @@ def get_canonical_audio_bucket() -> Any:
         return bucket
 
 
+def reconcile_audio_purges():
+    buckets = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip(), canonical_regional_bucket()}
+    audio_purge.reconcile(_get_storage_client, buckets - {None, ''})
+
+
+def audio_purge_gate(uid: str):
+    return destructive_operation_gate(
+        uid, kind='audio_conversation_deletion', recoverable_audio=audio_purge.recoverable()
+    )
+
+
 def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_ids: List[str] | None = None) -> None:
-    """Erase conversation audio under one legal-hold gate for packs and prefixes."""
-    with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
+    """Keep the account fenced across pack rewrites and replayable prefix deletes."""
+    with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
-            conversation_ids: List[str] = [conversation_id]
-            conversation_ids.extend(source_ids or [])
-            for cid in set(conversation_ids):
+            for cid in {conversation_id, *(source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
-        delete_conversation_audio_files(uid, conversation_id)
+        with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
+            delete_conversation_audio_files(uid, conversation_id)

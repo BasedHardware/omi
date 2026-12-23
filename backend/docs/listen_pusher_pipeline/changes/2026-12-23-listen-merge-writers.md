@@ -21,6 +21,19 @@ those for recordings made before registration. This stage still has the original
 Neither a recording timestamp nor the 300-second disconnected hold bounds a connected hold
 or an already submitted storage request. There is no age exemption.
 
+### Pending regional uploads
+
+Python, Go Listen and Go Pusher set `pending_for` to the source ID when they reserve a
+regional route. Publication clears it in the same transaction that sets `published_for`
+and the receipt. This metadata follows the route across a cohort change. Writers always
+record it, independently of receipt recovery. Private routes never publish, so they never
+receive this marker. Python Listen uses its socket token for private or refused writes.
+
+Only the verified admission stage enables the merge wait. It queries both fields before
+listing any source. An outstanding reservation on a later source blocks copying the first.
+If regional discovery is disabled with routes outstanding, a verified job keeps waiting.
+A pending marker does not expire. Investigate a stranded reservation before clearing it.
+
 ## Release verification
 
 For one Firestore database, prepare a JSON receipt from independent fleet, termination and
@@ -36,6 +49,9 @@ Keep private records, object names and account or conversation IDs out of the re
    and prevent old revisions restarting. Zero traffic alone cannot establish exit.
    Compare `serving` with `registered` for the new fleet. Confirm each serving path uses
    durable registration before intake and observe a canary registration and settlement.
+   Verify the regional marker on Python, Go Listen and Go Pusher. Verify separate producer
+   fences for any path without socket tokens, including private uploads. If an untracked
+   writer can still append to a mergeable source, keep enforcement disabled.
    Correlate `listen_audio_writer_started` with each serving incarnation.
 3. After exit, reconcile every legacy storage attempt, including retries, refused reservations,
    holds with no route and calls that outlived cancellation. Match each submitted call to

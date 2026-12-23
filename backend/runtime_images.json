@@ -6,7 +6,6 @@
     "messaging-maintenance": "backend",
     "diarizer": "diarizer",
     "batch-pipeline-worker": "batch-pipeline-worker",
-    "nllb-translation": "nllb-translation",
     "pusher": "pusher",
     "parakeet": "parakeet",
     "vad": "models"
@@ -42,8 +41,7 @@
     "gpu-live": {
       "images": {
         "parakeet": "backend/parakeet/Dockerfile",
-        "models": "backend/modal/requirements.txt",
-        "nllb-translation": "backend/nllb_translation/requirements.txt"
+        "models": "backend/modal/requirements.txt"
       }
     }
   },
@@ -1049,21 +1047,6 @@
         "backend/utils/__init__.py",
         "backend/utils/logging_config.py"
       ]
-    },
-    "nllb-translation": {
-      "platform": "gke",
-      "role": "gpu-live",
-      "image": "nllb-translation",
-      "current_image": "nllb-translation",
-      "current_deploy": [
-        ".github/workflows/gcp_nllb_translation.yml"
-      ],
-      "installed": false,
-      "deploy_policy": "nllb-translation",
-      "source_paths": [
-        "backend/nllb_translation",
-        "backend/omi_logging.py"
-      ]
     }
   },
   "non_runtime_files": [
@@ -1654,6 +1637,8 @@
         "google.cloud.firestore_v1.services.firestore",
         "google.cloud.firestore_v1.services.firestore.FirestoreAsyncClient",
         "google.cloud.firestore_v1.services.firestore.FirestoreClient",
+        "google.cloud.firestore_v1.services.firestore.transports.grpc",
+        "google.cloud.firestore_v1.services.firestore.transports.grpc.FirestoreGrpcTransport",
         "google.cloud.firestore_v1.transaction",
         "google.cloud.firestore_v1.transaction.Transaction",
         "google.cloud.firestore_v1.transaction._Transactional",
@@ -1688,6 +1673,7 @@
         "google.rpc",
         "google.rpc.status_pb2",
         "google_crc32c",
+        "grpc",
         "httpx",
         "jsonschema",
         "jsonschema.ValidationError",
@@ -1826,7 +1812,8 @@
         "typing_extensions",
         "typing_extensions.TypeAliasType",
         "ulid",
-        "ulid.ULID"
+        "ulid.ULID",
+        "yaml"
       ],
       "dependency_probe_exclusions": {
         "omi_plugin_sdk": "models.structured imports the SDK only when a full checkout is present; job images use its built-in fallback."
@@ -1985,26 +1972,6 @@
         "utils.logging_config": "The parakeet checkout shim omi_logging_config.py re-exports this module. The image overwrites that shim with logging_config.py because the NeMo image already binds the name utils, and the -I probe cannot see /app.",
         "utils.speakers.policy": "The parakeet checkout shim omi_speaker_policy.py re-exports this module. The image overwrites that shim with utils/speakers/policy.py (Dockerfile COPY) because the NeMo image already binds the name utils, and the -I probe cannot see /app."
       },
-      "pull_request_smoke": false
-    },
-    {
-      "name": "nllb-translation",
-      "dockerfile": "backend/nllb_translation/Dockerfile",
-      "deployment_workflows": [
-        ".github/workflows/gcp_nllb_translation.yml"
-      ],
-      "build_context": ".",
-      "source_root": "backend/nllb_translation",
-      "dependency_probe_exclusions": {
-        "omi_logging": "Standalone first-party module copied into /app; the isolated dependency probe cannot see /app."
-      },
-      "workdir": "/app",
-      "entrypoints": [
-        "main"
-      ],
-      "image_import_smoke": true,
-      "smoke_python": "python3",
-      "dependency_probe_smoke": true,
       "pull_request_smoke": false
     },
     {

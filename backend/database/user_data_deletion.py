@@ -30,6 +30,7 @@ from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
 from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
 from database.plugin_user_state import purge_plugin_user_state
+from database.owner_data_registry import erase_owner_records
 from database import transcript_multipart
 from database.staged_promote_cache import invalidate_around_write
 from database.apps import (
@@ -244,6 +245,10 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
     _purge_outbox_matches(enrichment_outbox, data_plane, RECEIPT_OWNER_FIELD, receipt_owner_key(uid))
     purge_keyed_notes_attempts(uid, data_plane)
+    # Everything else the storage registry declares outside users/{uid}. Both planes: they can
+    # be different projects, and these stores are reached through either.
+    for plane in (client,) if data_plane is client else (client, data_plane):
+        erase_owner_records(uid, plane, delete_collection)
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 
 

@@ -1,12 +1,11 @@
 import argparse
-import gzip
 import hashlib
 import io
 import json
 import zipfile
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -138,7 +137,8 @@ def _ctx(apply):
 
 
 def _data_plane_clients(project="based-hardware", database="omi-uc1"):
-    client = SimpleNamespace(project=project, _database=database)
+    client = SimpleNamespace(project=project, _database=database, collection=MagicMock())
+    client.collection.return_value.select.return_value.limit.return_value.stream.return_value = []
     return {"default": client, "customer": client, "data_plane": client}
 
 
@@ -335,31 +335,6 @@ def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
     by_path = {e["archive_path"]: e for e in json.loads(archive.read("audio/audio_manifest.json"))["entries"]}
     assert by_path["audio/audio-outbox/conv7/receipt.bin"]["category"] == "audio-outbox"
     assert by_path["audio/raw-live/conv7/1/0/sess/0/digest2.bin"]["conversation_id"] == "conv7"
-
-
-@pytest.mark.parametrize("encrypted", [False, True])
-@pytest.mark.parametrize("damaged", [False, True])
-def test_gzip_custody_manifest_is_exported_as_plain_json(seams, monkeypatch, encrypted, damaged):
-    seams.objects.clear()
-    body = b"damaged" if damaged else gzip.compress(b'{"frames":[]}')
-    name = f"audio-outbox/{UID}/conv7/receipt.bin" + (".enc" if encrypted else "")
-    seams.objects[name] = body
-    monkeypatch.setattr(dsar_export, "_decrypt_audio", lambda data, uid: data)
-    listed = FakeClient.list_blobs
-
-    def list_blobs(self, bucket, prefix):
-        blobs = listed(self, bucket, prefix)
-        for blob in blobs:
-            blob.metadata = {"manifest_encoding": "gzip"}
-        return blobs
-
-    monkeypatch.setattr(FakeClient, "list_blobs", list_blobs)
-    archive = _zip(seams, "a-gzip-manifest")
-    member = "audio/audio-outbox/conv7/receipt.bin"
-    if damaged:
-        assert archive.read(member + ".gz") == body
-    else:
-        assert archive.read(member) == b'{"frames":[]}'
 
 
 def test_raw_live_is_exported_even_when_chunks_exist_for_its_conversation(seams):
@@ -657,6 +632,10 @@ class _FakeColRef:
 
     def document(self, doc_id):
         return _FakeDocRef(self._store, f"{self._path}/{doc_id}")
+
+    def select(self, fields):
+        assert fields == []
+        return self.order_by("__name__")
 
     def order_by(self, field):
         prefix = f"{self._path}/"
@@ -1325,3 +1304,34 @@ def test_cli_parses_new_optional_flags():
     assert opt_args.include_speech_profile is True
     assert opt_args.readme_note == "custom note"
     assert opt_args.workdir == "/tmp"
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("in_json", [False, True])
+def test_no_raw_audio_when_deletion_cannot_be_excluded(seams, apply, in_json):
+    clients = _data_plane_clients()
+    if in_json:
+        dsar_export._export_chunks.side_effect = lambda uid: iter(['{"recording_redactions":{"applied":true}}'])
+    else:
+        clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.return_value = [
+            object()
+        ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients), patch.object(
+        dsar_export, "_audio_blobs"
+    ) as read:
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=apply), ActionRecord(action_id="partial"))
+        read.assert_not_called()
+    assert not seams.created
+
+
+def test_deletion_after_audio_enumeration_stops_publication(seams):
+    clients = _data_plane_clients()
+    clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.side_effect = [
+        [],
+        [object()],
+    ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients):
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id="late"))
+    assert not seams.created

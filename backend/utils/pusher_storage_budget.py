@@ -73,5 +73,3 @@ class RetainedPcmWindow:
     frames: list[dict]
     conversation_id: str | None
     start: float | None
-    # Monotonic deadline for Listen's confirmation of this window's original; 0 never waits.
-    confirm_by: float = 0.0

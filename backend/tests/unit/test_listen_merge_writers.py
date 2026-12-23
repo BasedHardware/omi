@@ -29,7 +29,7 @@ from tests.unit.test_live_audio_hold import (
     stalled as stalled,
     until,
 )  # noqa: F401
-from tests.unit.test_raw_live_receipt_recovery import CID, UID, _route, world  # noqa: F401
+from tests.unit.fixtures.listen_merge_routes import CID, UID, route, world as world
 from utils.executors import drain_background_tasks, start_background_task
 from utils.conversations import merge_conversations_job as coordinator
 from utils.other import live_audio_hold, storage
@@ -116,9 +116,9 @@ async def test_merge_preserves_sources_until_retry_commits(recording, attempt, m
             assert not any('raw_live_routes' in key for key in recording.rows)
             gate_down(recording, UID)
         elif fault == 'private':
-            assert _route(recording)['bucket'] == recording.private.name and 'pending_for' not in _route(recording)
+            assert route(recording)['bucket'] == recording.private.name and 'pending_for' not in route(recording)
         else:
-            assert _route(recording)['pending_for'] == CID
+            assert route(recording)['pending_for'] == CID
             if fault == 'regional_old':
                 query = raw_live_routes.committed_and_pending_routes
                 old = datetime.now(timezone.utc) - timedelta(hours=2)
@@ -136,8 +136,20 @@ async def test_merge_preserves_sources_until_retry_commits(recording, attempt, m
         archive._retry_now.set()
         await settled(archive)
     assert account.delta() == {'received': 1, 'committed': 1}
+    if fault != 'private':
+        published = route(recording)
+        assert 'pending_for' not in published and published['published_for'] == CID and published['receipt']
     await until(lambda: not recording.source[writers.WRITERS])
     assert attempt(job) == 'merged'
+
+
+def test_pending_regional_route_on_second_source_blocks_all_listing_without_a_socket(recording, attempt):
+    path = f'raw-live/{UID}/other/pack'
+    raw_live_route_writes.reserve(UID, 'other', path, lambda: recording.regional.name)
+    assert route(recording)['pending_for'] == 'other'
+    job = recording.admit()
+    assert attempt(job) == 'wait'
+    assert not recording.listed
 
 
 @pytest.mark.asyncio
@@ -385,8 +397,7 @@ def test_atomic_deletion_rejects_changed_revision_or_claim(recording):
 
 
 @pytest.mark.parametrize('hours', [0, 2])
-def test_pending_route_alone_blocks_even_after_switch_rollback(recording, monkeypatch, hours):
-    monkeypatch.setenv('RAW_LIVE_RECEIPT_RECOVERY_ENABLED', 'false')
+def test_pending_route_alone_blocks_even_after_regional_rollback(recording, monkeypatch, hours):
     route = {'path': 'pending', 'reserved_at': datetime.now(timezone.utc) - timedelta(hours=hours)}
     monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', lambda *a, **kw: [route])
     with pytest.raises(UploadPending):

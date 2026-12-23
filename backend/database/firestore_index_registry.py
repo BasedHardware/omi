@@ -21,7 +21,7 @@ from database.batch_pipeline_indexes import (
     BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
-from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS
+from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS, RETAINED_AT
 from .firestore_query_types import (
     FieldIndexRequirement,
     FirestoreIndexField,
@@ -2156,7 +2156,7 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('transcript_parts', 'blob'),
     # Internal, bounded metadata read by document ID only; descendants inherit.
     ('conversations', 'owner_recognition_diagnostics'),
-    # Route lookups use document ID, conversation_id (erase), published_for or pending_for (discovery).
+    # Route lookups use document ID, conversation_id (erase) or published_for (discovery).
     # Playback projects path/receipt. No filter or sort uses these fields or receipt descendants.
     ('raw_live_routes', 'bucket'),
     ('raw_live_routes', 'path'),
@@ -2216,6 +2216,10 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement('conversations_id_group_ascending', 'conversations', 'id', ('ASCENDING',)),
     FieldIndexRequirement('conversations_source_group_ascending', 'conversations', 'source', ('ASCENDING',)),
     FieldIndexRequirement('conversations_status_group_ascending', 'conversations', 'status', ('ASCENDING',)),
+    # Guard rollback counts every marker, including conversations with no status.
+    FieldIndexRequirement(
+        'conversations_retention_marker_group_ascending', 'conversations', RETAINED_AT, ('ASCENDING',)
+    ),
     FieldIndexRequirement(
         'fair_use_events_case_ref_group_both', 'fair_use_events', 'case_ref', ('ASCENDING', 'DESCENDING')
     ),

@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 from prometheus_client import Counter, Gauge
 
+from config import audio_outbox
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.account_deletion_policy import (
     ACCOUNT_DELETION_INVALID_STATUS,
@@ -39,7 +40,7 @@ RETRY_MAX_SECONDS = 5.0
 # How long a finished session's audio keeps retrying, including a write that never returns.
 # A connected session has no time limit, only the byte limits below. Process shutdown cuts
 # this short (drain_held_audio), and so does a full process (SETTLE_WAIT_SECONDS instead).
-HOLD_SECONDS = 300.0
+HOLD_SECONDS = audio_outbox.HOLD_SECONDS
 # How long a caller that needs proof of storage waits before it is told "still pending".
 SETTLE_WAIT_SECONDS = 15.0
 # One session may already have four MAX_PACK_BYTES commits in memory; waiting uses half of that.

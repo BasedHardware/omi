@@ -46,7 +46,6 @@ from config.record_wal_storage import canonical_regional_bucket, private_archive
 from database._client import get_customer_firestore_client, get_data_plane_firestore_client, get_firestore_client
 from database.audio_timeline import get_extension_for_path
 from database.support_actions import ActionContext, ActionRecord
-from utils.other.audio_manifest_codec import MANIFEST_ENCODING, decode_manifest
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
 from utils.support import dsar_export_audio
 
@@ -631,6 +630,15 @@ def _session_staging_member_name(namespace: str, segment_id: str, *, ext: str) -
     return f"audio/session_staging/{ns_prefix}{segment_id}{ext}"
 
 
+def _require_audio_clearance(client: Any, uid: str, sections: dict[str, Any]) -> None:
+    # The raw storage walk includes unlinked and multi-conversation objects. A filtered
+    # JSON transcript cannot certify that those attachments exclude an erased range.
+    if "recording_redactions" in sections or list(
+        client.collection(f"users/{uid}/deleted_conversations").select([]).limit(1).stream()
+    ):
+        raise DsarExportError("Cannot certify raw audio after a deletion. Export with --no-audio.")
+
+
 def _build_zip(
     uid: str,
     zip_path: str,
@@ -663,6 +671,7 @@ def _build_zip(
 
         if include_audio:
             assert client is not None
+            _require_audio_clearance(firestore_client, uid, counter.counts)
             base_blobs = _audio_blobs(client, uid)
             custody_blobs = _custody_audio_blobs(client, uid)
             needed_cids: set[str] = set()
@@ -681,28 +690,20 @@ def _build_zip(
             audio_sources += [(blob, blob.name.split("/", 1)[0]) for blob in custody_blobs]
             for blob, category in audio_sources:
                 encrypted = blob.name.endswith(".enc")
-                encoded = category == "audio-outbox" and MANIFEST_ENCODING in (blob.metadata or {})
-                if encrypted or encoded:
+                if encrypted:
                     stored = blob.download_as_bytes()
-                    payload, decrypted = stored, False
-                    if encrypted:
-                        try:
-                            payload, decrypted = _decrypt_audio(stored, uid), True
-                        except Exception:  # noqa: BLE001 - keep the object, flag it in README
-                            undecryptable.append(_audio_member_name(blob.name, uid, False))
+                    try:
+                        payload, decrypted = _decrypt_audio(stored, uid), True
+                    except Exception:  # noqa: BLE001 - keep the object, flag it in README
+                        payload, decrypted = stored, False
+                        undecryptable.append(_audio_member_name(blob.name, uid, False))
                     del stored
                     name = _audio_member_name(blob.name, uid, decrypted)
-                    if encoded and decrypted == encrypted:
-                        try:
-                            payload = decode_manifest(payload, blob.metadata)
-                        except ValueError:
-                            name += ".gz"  # Still export an unreadable manifest, as stored.
                     with archive.open(name, "w", force_zip64=True) as member:
                         writer = _HashingWriter(member)
                         writer.write(payload)
                     del payload
                     audio_decrypted += int(decrypted)
-                    audio_raw += int(not encrypted)
                 else:
                     decrypted = False
                     name = _audio_member_name(blob.name, uid, False)
@@ -1045,6 +1046,8 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             counter, _, export_bytes = _spool_export(uid, scratch)
         sections = _section_totals(counter.counts)
         account_meta = _account_metadata(firestore_client, uid)
+        if include_audio:
+            _require_audio_clearance(firestore_client, uid, counter.counts)
         blobs = _audio_blobs(client, uid) if include_audio else []
         custody_blobs = _custody_audio_blobs(client, uid) if include_audio else []
         base_audio_bytes = sum(int(getattr(blob, "size", 0) or 0) for blob in [*blobs, *custody_blobs])
@@ -1119,6 +1122,8 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             readme_note=readme_note,
         )
         zip_sha, zip_bytes = _file_sha256(zip_path)
+        if include_audio:
+            _require_audio_clearance(firestore_client, uid, built["sections"])
         stamp = built["generated_at"].strftime("%Y%m%dT%H%M%SZ")
         object_name = f"{ctx.ticket}/{uid[:6]}-{stamp}.zip"
         assert client is not None  # resolved above whenever ctx.apply

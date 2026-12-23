@@ -9,7 +9,7 @@ from database import conversation_merge_jobs as store, conversation_merge_policy
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
-from utils.other import live_audio_hold
+from config.audio_outbox import HOLD_SECONDS
 from config.record_wal_storage import raw_live_regional_bucket
 
 logger = logging.getLogger(__name__)
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 # This only limits queue retries. A late storage thread can outlive the wait budget.
 # Exhaustion releases the merge claim without copying or deleting the originals.
 LAST_WRITE_SECONDS = 60
-AUDIO_WAIT = timedelta(seconds=live_audio_hold.HOLD_SECONDS + LAST_WRITE_SECONDS)
+AUDIO_WAIT = timedelta(seconds=HOLD_SECONDS + LAST_WRITE_SECONDS)
 AUDIO_WAIT_STEP = timedelta(seconds=30)
 
 
@@ -35,7 +35,7 @@ def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:
 
 
 def regional_pack_paths(uid: str, cid: str, *, before_copy: bool) -> set[str]:
-    """Read pending reservations even during rollback of receipt recovery."""
+    """Keep checking pending reservations across regional routing rollback."""
     routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=10001, timeout=10)
     if len(routes) > 10000:
         raise RuntimeError('source audio inventory exceeds merge budget')
