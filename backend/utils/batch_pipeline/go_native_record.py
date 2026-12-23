@@ -583,7 +583,7 @@ def _claim(
     """
 
     # Resolve the runtime bucket outside the Firestore transaction.
-    external = external_native_record_enabled(uid)
+    external = external_native_record_enabled(uid, go_owns=not enroll)
     protected = protected_native_record_enabled(uid)
 
     def body(tx):
@@ -601,6 +601,9 @@ def _claim(
         owner = tx.get('owners', privacy_owner_key(uid))
         pin = read_pin(owner)
         if enroll:
+            quota = tx.get('coalesce_quota', 'global')
+            if (quota or {}).get('owners', {}).get(privacy_owner_key(uid)):
+                return 'stale'  # A held Python group must drain first; as begin_go_handoff refuses.
             if (
                 pin.engine != 'python'
                 or pin.epoch + 1 != marker['engine_epoch']
@@ -1079,7 +1082,7 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
     if not go_owned(fence):
         return None
     if fence.get('submit_state') == 'retry' or fence.get('upload_revision') != current.get('record_upload_revision'):
-        can_route = native_record_cohort_contains(uid) and not current.get('record_audio_partial')
+        can_route = native_record_cohort_contains(uid, go_owns=True) and not current.get('record_audio_partial')
         declared = fence.get('server_batch_only') is True
         if declared and not declared_server_batch_native_record_enabled():
             can_route = False
@@ -1143,7 +1146,8 @@ async def route(
     other Go fence belongs to a live claim and this drain holds.
     """
     uid = pending['owner_id']
-    if not native_record_cohort_contains(uid):
+    reseal = verified_terminal_handle is not None  # Go already owns this recording
+    if not native_record_cohort_contains(uid, go_owns=reseal):
         _count(_RECHECK_SKIP)
         return None
     now = time.time() if now is None else now
@@ -1178,7 +1182,7 @@ async def route(
     external_evidence = None
     admission_time = _admission_time(fence, current.get('record_upload_revision'), now, current.get('finished_at'))
     if (
-        external_native_record_enabled(uid)
+        external_native_record_enabled(uid, go_owns=reseal)
         and not provider_finish
         and record_intake_priority(current.get('finished_at'), admission_time, gpu=True) == Priority.FRESH
     ):

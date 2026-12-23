@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 
@@ -15,8 +16,10 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/device.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/utils/device.dart';
@@ -31,6 +34,9 @@ import 'package:omi/utils/manifest/manifest.dart';
 enum FirmwareUpdateFailure {
   /// The firmware file could not be downloaded (network).
   download,
+
+  /// iOS confirmed the radio is off before starting the transfer.
+  bluetoothOff,
 
   /// The device did not accept the update (connection lost, device rejected it).
   install,
@@ -227,7 +233,24 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     } catch (error) {
       Logger.debug('DFU disconnect failed: $error');
       attempt.failed(failureClass: 'disconnected');
-      if (identical(attempt, _firmwareTelemetry)) _fail(FirmwareUpdateFailure.install);
+      final off = mounted && defaultTargetPlatform == TargetPlatform.iOS && await _isBluetoothOff();
+      if (identical(attempt, _firmwareTelemetry)) {
+        _fail(off ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
+      }
+      return false;
+    }
+  }
+
+  // The iOS plugin can return an unusable manager after reporting a powered-off radio.
+  // An accessory grant can still work without app-wide authorization.
+  Future<bool> _isBluetoothOff() async {
+    try {
+      return await BleHostApi().getBluetoothState().timeout(const Duration(seconds: 1)) == 'off';
+    } catch (error) {
+      recordFallback(ApiFallbackEvent(
+        reason: error is TimeoutException ? ApiFallbackReason.timeout : ApiFallbackReason.error,
+        outcome: ApiFallbackOutcome.degraded,
+      ));
       return false;
     }
   }
@@ -283,6 +306,15 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       final images = await processZipFile(bytes);
       await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
       for (var attempt = 0; mounted; attempt++) {
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          final off = await _isBluetoothOff();
+          if (!mounted || !identical(telemetry, _firmwareTelemetry)) return;
+          if (off) {
+            telemetry.failed(failureClass: 'disconnected');
+            _fail(FirmwareUpdateFailure.bluetoothOff);
+            return;
+          }
+        }
         final manager = await managerFactory!.getUpdateManager(target.id);
         if (!mounted) {
           await _releaseMcuManager(manager, []);

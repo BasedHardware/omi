@@ -9,6 +9,8 @@ import 'package:provider/provider.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/pages/home/home_navigation.dart';
+import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -34,7 +36,6 @@ typedef SiriListeningCapture = ({
   Future<void> Function() start,
   Future<void> Function() stop,
   bool Function() listening,
-  bool Function() deviceConnected,
 });
 
 typedef SiriMemoryPageFetcher = Future<GetMemoriesResult> Function(
@@ -1046,6 +1047,10 @@ class SiriIntegration extends SiriEventsApi {
 
   @override
   Future<void> setListening(bool enabled) async {
+    // A cold start reaches this before the app is up; the record button exists once Home does.
+    if (enabled && _testListeningCapture == null && !await HomeNavigation.whenMounted()) {
+      throw StateError('Omi is not ready');
+    }
     final capture = _testListeningCapture ??
         (() {
           final context = globalNavigatorKey.currentContext;
@@ -1055,7 +1060,18 @@ class SiriIntegration extends SiriEventsApi {
           return (
             start: () async {
               if (provider.liveCaptureSource == null) {
-                await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice);
+                if (device.isConnected) {
+                  await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice);
+                } else {
+                  // The record button's own start. Where the button is hidden, the pill asks for a device.
+                  if (!provider.canStartPhoneMic) {
+                    throw PlatformException(
+                        code: 'device_required', message: 'Connect an Omi device to record conversations.');
+                  }
+                  final error = await startPhoneMicFrom(context);
+                  if (error is MicrophonePermissionDenied) throw PlatformException(code: 'mic_permission_denied');
+                  if (error != null) throw error;
+                }
               }
               if (provider.isPaused) await provider.resumeDeviceRecording(source: CaptureMuteSource.siri);
             },
@@ -1065,13 +1081,9 @@ class SiriIntegration extends SiriEventsApi {
                 (provider.liveCaptureSource != null ||
                     provider.isPendantBatchRecording ||
                     (!enabled && provider.isPendantAwaitingReconnect)),
-            deviceConnected: () => device.isConnected,
           );
         })();
     if (enabled) {
-      if (!capture.deviceConnected()) {
-        throw PlatformException(code: 'device_required', message: 'Connect an Omi device to record conversations.');
-      }
       if (!capture.listening()) {
         await capture.start();
         if (!capture.listening()) throw PlatformException(code: 'recording_off');

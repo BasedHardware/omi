@@ -155,7 +155,7 @@ func TestDevicePurgeBeforeFirstFlushRetriesCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.db.Mark(t, f.uid, map[string]any{"wipe_status": "pending"})
-	if err := f.purgePass(); !errors.Is(err, session.ErrDeleted) || !f.db.Exists(t, path) ||
+	if err := f.purgePass(); err != nil || !f.waitsForOwner() || !f.db.Exists(t, path) ||
 		f.count("SELECT count(*) FROM sessions WHERE deleted_at IS NOT NULL") != 1 {
 		t.Fatalf("lost fenced cleanup: %v", err)
 	}

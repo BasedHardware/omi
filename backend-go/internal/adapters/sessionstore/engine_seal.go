@@ -41,13 +41,15 @@ func (s *Store) SealEpoch(ctx context.Context, uid string, epoch int64) (bool, e
 		}
 		// A retained, fully published recording keeps its Go summary obligation.
 		// The receipt transfer neither dispatches it nor marks it accepted.
+		// A purge waiting on a live conversation erases nothing and may wait for
+		// good, so it does not hold the epoch open.
 		return tx.QueryRow(ctx, `SELECT NOT (
 			EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND state IN ('pending','reserved')) OR
 			EXISTS (SELECT FROM sessions s WHERE uid=$1 AND deleted_at IS NULL AND empty_at IS NULL
 			    AND (revision<>flushed OR (summary_at IS NULL AND NOT (
 			        kind='native_record' AND revision>0 AND conversation_id IS NOT NULL AND conversation_id=target_conversation_id
 			        AND EXISTS (SELECT FROM session_record_retention r WHERE `+recordingKey+` AND r.blocked))))) OR
-			EXISTS (SELECT FROM session_privacy_purges WHERE uid=$1 AND finished_at IS NULL))`, uid).Scan(&drained)
+			EXISTS (SELECT FROM session_privacy_purges WHERE uid=$1 AND finished_at IS NULL AND wait_reason IS DISTINCT FROM 'restore'))`, uid).Scan(&drained)
 	})
 	if err != nil {
 		return false, err
