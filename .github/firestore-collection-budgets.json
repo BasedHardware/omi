@@ -38,10 +38,10 @@
       "collection": "object_manifests",
       "owner": "Support / legal holds",
       "unit": "one object version or lease acquisition attempt",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 100000,
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 200000,
       "basis": "planning-bound",
-      "source": "backend/utils/support/hold_objects.py uses a create-only manifest and one point read on conflict or release. Lease contention costs one point read per attempt. The estimate allows 100,000 versions in a day of operator work. No background scan.",
+      "source": "backend/utils/support/hold_objects.py uses a create-only manifest, one point read on conflict or refresh, and two on release (precheck and patch). Lease contention costs one point read per attempt. The estimate allows 100,000 versions in a day of operator work. No background scan.",
       "retention": "Remove the operation lock on exit. Preserve immutable content-free manifest receipts with the corresponding legal hold audit history.",
       "reviewed": "2026-12-23"
     },

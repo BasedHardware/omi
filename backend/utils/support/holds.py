@@ -29,6 +29,7 @@ import os
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Callable, Iterator
 
+from google.api_core.exceptions import PreconditionFailed
 from google.cloud import storage
 
 from config.audio_archive import derived_audio_bucket
@@ -78,7 +79,16 @@ def _playback_buckets() -> tuple[str, ...]:
     if not private:
         raise HoldCommandError("missing private archive bucket")
     derived = derived_audio_bucket()
-    return (private, derived) if derived and derived != private else (private,)
+    if not derived or derived == private:
+        raise HoldCommandError("configure a distinct BUCKET_AUDIO_DERIVED before managing playback holds")
+    prod = (
+        _staging_bucket() == DEFAULT_STAGING_BUCKET,
+        private == "omi-private-cloud-sync",
+        derived == "omi-audio-derived-uc1",
+    )
+    if any(prod) and not all(prod):
+        raise HoldCommandError("production playback bucket configuration mismatch")
+    return private, derived
 
 
 def _exact(prefix: str) -> bool:
@@ -317,16 +327,34 @@ def _accumulate_counts(
             counts["custom_time_objects"] += 1
 
 
+def _marker_valid(client: Any, uid: str, bucket: str, blob: Any) -> bool:
+    metadata: dict[str, Any] = blob.metadata or {}
+    if not _ours(blob, uid):
+        # An unrelated holder may reuse its own owner key. Never treat our damaged case as unrelated.
+        return not (
+            metadata.get(STAGING_MARKER_KEY) == STAGING_MARKER
+            or any(key in metadata for key in STAGING_METADATA_KEYS[2:])
+            or ("legal_hold_uid" in metadata and STAGING_MARKER_KEY not in metadata)
+        )
+    marker = {key: metadata.get(key) for key in STAGING_METADATA_KEYS}
+    if _exact(blob.name):
+        return hold_objects.verified(client, uid, bucket, blob, marker)
+    return blob.temporary_hold is True and all(marker.values()) and marker[STAGING_PRIOR_HOLD_KEY] in ("True", "False")
+
+
 def _scan_bucket_counts(
     client: Any,
     uid: str,
     bucket: str,
     prefixes: tuple[str, ...],
     *,
+    proof_client: Any,
+    guard: hold_objects.Guard | None = None,
     include_custom_time: bool = False,
     blob_allowed: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     counts = _empty_bucket_counts(bucket, include_custom_time=include_custom_time)
+    counts["unverified"] = 0
     for page, capped in _iter_limited_pages(
         client,
         bucket,
@@ -335,8 +363,13 @@ def _scan_bucket_counts(
         scan_limit=STAGING_SCAN_LIMIT,
         blob_allowed=blob_allowed,
     ):
+        if guard is not None:
+            guard.check()
         if page:
             _accumulate_counts(counts, uid, page, include_custom_time=include_custom_time)
+            with _patch_pool() as pool:
+                _, failures = _run_patch_batch(page, lambda b: _marker_valid(proof_client, uid, bucket, b), pool)
+            counts["unverified"] += len(failures)
         if capped:
             counts["capped"] = True
             break
@@ -371,10 +404,16 @@ def _patch_blob(
             return hold_objects.patch(guard, bucket, blob, marker, release=placement is None)
         blob.metadata = marker if placement else {key: None for key in STAGING_METADATA_KEYS}
         blob.temporary_hold = True if placement else marker[STAGING_PRIOR_HOLD_KEY] == "True"
-        guard.check()
-        blob.patch(
-            if_generation_match=blob.generation, if_metageneration_match=blob.metageneration, retry=None, timeout=30
-        )
+        guard.begin_writes()
+        try:
+            blob.patch(
+                if_generation_match=blob.generation, if_metageneration_match=blob.metageneration, retry=None, timeout=30
+            )
+        except PreconditionFailed:
+            return False
+        except BaseException:
+            guard.uncertain = True
+            raise
     except Exception:  # noqa: BLE001 - fail the action after protecting independent objects
         return False
     return True
@@ -442,12 +481,13 @@ def _hold_prefixes_into(
                     if count_scan:
                         _accumulate_counts(state, uid, page, include_custom_time=include_custom_time)
                     to_patch: list[Any] = []
+                    marked: list[Any] = []
                     for blob in page:
                         if skip_names and blob.name in skip_names:
                             continue
                         if _ours(blob, uid) and getattr(blob, "temporary_hold", False):
                             if count_scan:
-                                state["already_held"] += 1
+                                marked.append(blob)
                             continue
                         if urgent_only:
                             if getattr(blob, "custom_time", None) is not None:
@@ -456,6 +496,12 @@ def _hold_prefixes_into(
                                 has_deferred = True
                         else:
                             to_patch.append(blob)
+                    verified, missing = _run_patch_batch(
+                        marked, lambda b: _marker_valid(guard.client, uid, bucket, b), pool
+                    )
+                    state["already_held"] += verified
+                    state["failed"] += len(missing)
+                    state["unverified"] = state.get("unverified", 0) + len(missing)
                     ok, failed_names = _run_patch_batch(
                         to_patch,
                         lambda b: _patch_blob(b, uid, bucket, guard, placement=(ctx, now)),
@@ -510,7 +556,14 @@ def _release_bucket_prefixes(
                 guard.check()
                 if page:
                     _accumulate_counts(state, uid, page, include_custom_time=include_custom_time)
-                    to_release = [blob for blob in page if _ours(blob, uid)]
+                    to_release: list[Any] = []
+                    for blob in page:
+                        owned = _ours(blob, uid)
+                        # Exact releases verify their manifest inside patch(), immediately before writing.
+                        if not (owned and _exact(blob.name)) and not _marker_valid(guard.client, uid, bucket, blob):
+                            state["failed"] += 1
+                        elif owned:
+                            to_release.append(blob)
                     ok, failed_names = _run_patch_batch(to_release, lambda b: _patch_blob(b, uid, bucket, guard), pool)
                     state["released"] += ok
                     state["failed"] += len(failed_names)
@@ -523,10 +576,16 @@ def _release_bucket_prefixes(
     return state
 
 
-def _playback_counts(storage_client: Any, uid: str) -> dict[str, Any]:
+def _playback_counts(
+    storage_client: Any, uid: str, *, proof_client: Any, guard: hold_objects.Guard | None = None
+) -> dict[str, Any]:
     counts = _empty_bucket_counts("playback")
+    counts["unverified"] = 0
     for bucket in _playback_buckets():
-        part = _scan_bucket_counts(storage_client, uid, bucket, (f"playback/{uid}/",))
+        part = _scan_bucket_counts(
+            storage_client, uid, bucket, (f"playback/{uid}/",), proof_client=proof_client, guard=guard
+        )
+        counts["unverified"] += part["unverified"]
         for key in ("objects", "bytes", "legal_held", "marked_without_hold", "operational_temporary_holds"):
             counts[key] += part[key]
         counts["capped"] |= part["capped"]
@@ -580,16 +639,19 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     storage_client = _storage_client()
     state = _state(client, args.uid)
     hold = state["hold"] or {}
-    staging = _scan_bucket_counts(storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid))
+    staging = _scan_bucket_counts(
+        storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid), proof_client=client
+    )
     syncing_local = _scan_bucket_counts(
         storage_client,
         args.uid,
         _syncing_local_bucket(),
         _syncing_local_prefixes(args.uid),
+        proof_client=client,
         include_custom_time=True,
         blob_allowed=lambda name: _syncing_local_blob_owned(name, args.uid),
     )
-    playback = _playback_counts(storage_client, args.uid)
+    playback = _playback_counts(storage_client, args.uid, proof_client=client)
     record.summary = {
         "playback_objects": playback["objects"],
         "playback_legal_held": playback["legal_held"],
@@ -611,6 +673,7 @@ def _record_place_bucket_summary(
 ) -> None:
     record.summary[f"{prefix}_objects"] = state["objects"]
     record.summary[f"{prefix}_already_held"] = state["already_held"]
+    record.summary[f"{prefix}_unverified"] = state.get("unverified", 0)
     record.summary[f"{prefix}_held"] = state["held"]
     record.summary[f"{prefix}_failed"] = state["failed"]
     record.summary[f"{prefix}_capped"] = state["capped"]
@@ -625,10 +688,29 @@ def _record_release_bucket_summary(record: ActionRecord, prefix: str, state: dic
     record.summary[f"{prefix}_capped"] = state["capped"]
 
 
+def _write_fence(guard: hold_objects.Guard, ctx: ActionContext, now: datetime, *, review_by: datetime | None) -> None:
+    guard.begin_writes()
+    try:
+        legal_holds.place_legal_hold(
+            guard.uid,
+            issuer=HOLD_ISSUER,
+            active=not guard.releasing,
+            firestore_client=guard.client,
+            now=now,
+            audit=_audit(ctx, review_by),
+        )
+    except legal_holds.DestructiveOperationInProgress:
+        raise
+    except BaseException:
+        guard.uncertain = True
+        raise
+
+
 def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     client = _firestore_client()
     if not args.uid or "/" in args.uid:
         raise HoldCommandError("invalid hold owner")
+    _playback_buckets()
     with hold_objects.serialize(client, args.uid, record.action_id) if ctx.apply else nullcontext() as guard:
         return _place(args, ctx, record, client, guard)
 
@@ -643,13 +725,16 @@ def _place(
     record.before_digest = digest(before["hold"])
     sync_allowed: Callable[[str], bool] = lambda name: _syncing_local_blob_owned(name, args.uid)  # noqa: E731
     if not ctx.apply:
-        playback = _playback_counts(storage_client, args.uid)
-        staging = _scan_bucket_counts(storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid))
+        playback = _playback_counts(storage_client, args.uid, proof_client=client)
+        staging = _scan_bucket_counts(
+            storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid), proof_client=client
+        )
         syncing_local = _scan_bucket_counts(
             storage_client,
             args.uid,
             _syncing_local_bucket(),
             _syncing_local_prefixes(args.uid),
+            proof_client=client,
             include_custom_time=True,
             blob_allowed=sync_allowed,
         )
@@ -682,10 +767,7 @@ def _place(
         "review_days": (review_by - now).days,
     }
     assert guard is not None
-    guard.check()
-    legal_holds.place_legal_hold(
-        args.uid, issuer=HOLD_ISSUER, active=True, firestore_client=client, now=now, audit=_audit(ctx, review_by)
-    )
+    _write_fence(guard, ctx, now, review_by=review_by)
     record.summary["hold_written"] = True
     after = _state(client, args.uid)
     record.after_digest = digest(after["hold"])
@@ -806,6 +888,10 @@ def _place(
     total_failed = staging_applied["failed"] + syncing_applied["failed"] + playback["failed"]
     any_capped = staging_applied["capped"] or syncing_applied["capped"] or playback["capped"]
     if total_failed or any_capped or bucket_errors:
+        if any(record.summary.get(f"{label}_unverified") for label in ("staging", "playback", "syncing_local")):
+            raise HoldCommandError("unverified existing markers or missing manifest; reconcile before retry")
+        if guard.uncertain:
+            raise HoldCommandError("uncertain storage hold outcome; reconcile before retry")
         err_suffix = f" and storage errors on {', '.join(bucket_errors)}" if bucket_errors else ""
         raise HoldCommandError(
             f"the account hold is placed but {playback['failed']} playback, {staging_applied['failed']} staging and "
@@ -826,6 +912,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
     client = _firestore_client()
     if not args.uid or "/" in args.uid:
         raise HoldCommandError("invalid hold owner")
+    _playback_buckets()
     with hold_objects.serialize(client, args.uid, record.action_id) if ctx.apply else nullcontext() as guard:
         return _release(args, ctx, record, client, guard)
 
@@ -840,9 +927,11 @@ def _release(
     record.before_digest = digest(hold)
     sync_allowed: Callable[[str], bool] = lambda name: _syncing_local_blob_owned(name, args.uid)  # noqa: E731
 
-    if not ctx.apply:
-        playback = _playback_counts(storage_client, args.uid)
-        staging = _scan_bucket_counts(storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid))
+    try:
+        playback = _playback_counts(storage_client, args.uid, proof_client=client, guard=guard)
+        staging = _scan_bucket_counts(
+            storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid), proof_client=client, guard=guard
+        )
         syncing_local = _scan_bucket_counts(
             storage_client,
             args.uid,
@@ -850,11 +939,27 @@ def _release(
             _syncing_local_prefixes(args.uid),
             include_custom_time=True,
             blob_allowed=sync_allowed,
+            proof_client=client,
+            guard=guard,
         )
-        playback_marked = playback["legal_held"] + playback["marked_without_hold"]
-        staging_marked = staging["legal_held"] + staging["marked_without_hold"]
-        syncing_marked = syncing_local["legal_held"] + syncing_local["marked_without_hold"]
-        any_capped = staging["capped"] or syncing_local["capped"] or playback["capped"]
+    except Exception as exc:
+        record.summary["precheck_error"] = type(exc).__name__
+        raise HoldCommandError("release precheck incomplete; account hold unchanged") from None
+    playback_marked = playback["legal_held"] + playback["marked_without_hold"]
+    staging_marked = staging["legal_held"] + staging["marked_without_hold"]
+    syncing_marked = syncing_local["legal_held"] + syncing_local["marked_without_hold"]
+    any_capped = staging["capped"] or syncing_local["capped"] or playback["capped"]
+    if playback["unverified"] or staging["unverified"] or syncing_local["unverified"]:
+        record.summary.update(
+            playback_unverified=playback["unverified"],
+            staging_unverified=staging["unverified"],
+            syncing_local_unverified=syncing_local["unverified"],
+        )
+        raise HoldCommandError(
+            f"unverified hold evidence for {playback['unverified']} playback, {staging['unverified']} staging and "
+            f"{syncing_local['unverified']} syncing-local object(s); reconcile before release"
+        )
+    if not ctx.apply:
         # A released hold whose storage cleanup did not finish (or was capped) can be released again for cleanup alone.
         if not active and not (staging_marked + syncing_marked + playback_marked) and not any_capped:
             raise HoldCommandError("no active legal hold to release")
@@ -877,15 +982,15 @@ def _release(
             **before,
         }
 
+    if any_capped:
+        raise HoldCommandError("release precheck hit its scan cap; account hold unchanged")
     if not active and (not hold or not hold.get("released_at")):
         raise HoldCommandError("no active legal hold to release")
     assert guard is not None
     guard.authorize_release()
     record.summary = {"was_active": active}
     if active:
-        legal_holds.place_legal_hold(
-            args.uid, issuer=HOLD_ISSUER, active=False, firestore_client=client, now=_now(), audit=_audit(ctx, None)
-        )
+        _write_fence(guard, ctx, _now(), review_by=None)
         record.summary["hold_written"] = True
         after = _state(client, args.uid)
     else:
@@ -945,9 +1050,13 @@ def _release(
     total_failed = staging_cleared["failed"] + syncing_cleared["failed"] + playback["failed"]
     any_capped = staging_cleared["capped"] or syncing_cleared["capped"] or playback["capped"]
 
+    if total_marked != playback_marked + staging_marked + syncing_marked:
+        bucket_errors.append("marker count changed after precheck")
     if not active and total_marked == 0 and not any_capped and not bucket_errors:
         raise HoldCommandError("no active legal hold to release")
     if total_failed or any_capped or bucket_errors:
+        if guard.uncertain:
+            raise HoldCommandError("uncertain storage hold outcome; reconcile before retry")
         err_suffix = f" and storage errors on {', '.join(bucket_errors)}" if bucket_errors else ""
         raise HoldCommandError(
             f"the account hold is released but {playback['failed']} playback, {staging_cleared['failed']} staging and "

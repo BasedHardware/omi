@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from google.api_core.exceptions import AlreadyExists
+from google.api_core.exceptions import AlreadyExists, PreconditionFailed
 
 from database import legal_holds, support_actions
 from database.account_deletion_operational_holds import OperationalStorageHoldBlocked, assert_no_protected_object_hold
@@ -42,6 +42,11 @@ class _Reference:
         if self.path in self.client.docs:
             raise AlreadyExists("occupied")
         self.set(payload)
+        return SimpleNamespace(update_time=NOW)
+
+    def update(self, fields, option):
+        assert option._last_update_time == NOW
+        self.set(fields, merge=True)
         return SimpleNamespace(update_time=NOW)
 
     def delete(self, option):
@@ -132,7 +137,7 @@ class _Blob:
         assert retry is None and timeout == 30
         assert if_generation_match == self.generation
         if self.name in self.storage.fail_patch:
-            raise RuntimeError("412 precondition failed")
+            raise PreconditionFailed("412 precondition failed")
         assert if_metageneration_match == self.metageneration
         merged = dict(self._stored["metadata"])
         for key, value in (self.metadata or {}).items():
@@ -205,7 +210,7 @@ def client(monkeypatch):
     fake.storage = _Storage()
     monkeypatch.setattr(holds, "_storage_client", lambda: fake.storage)
     monkeypatch.delenv("BUCKET_PRIVATE_CLOUD_SYNC", raising=False)
-    monkeypatch.delenv("BUCKET_AUDIO_DERIVED", raising=False)
+    monkeypatch.setenv("BUCKET_AUDIO_DERIVED", "omi-audio-derived-uc1")
     monkeypatch.delenv(holds.STAGING_BUCKET_ENV, raising=False)
     monkeypatch.delenv(holds.SYNCING_LOCAL_BUCKET_ENV, raising=False)
     monkeypatch.setattr(holds, "_firestore_client", lambda: fake)
@@ -822,14 +827,12 @@ def test_capped_release_cleanup_retry_does_not_claim_no_active_hold(client, monk
     monkeypatch.setattr(holds, "STAGING_SCAN_LIMIT", 1)
     with pytest.raises(holds.HoldCommandError, match="cap"):
         _run(holds.release, _ctx(apply=True, ticket="ic-cap-r1"))
-    # Hold is now inactive, b1 is released, b2 is still held beyond STAGING_SCAN_LIMIT=1.
-    assert client.docs[f"legal_holds/{UID}"]["active"] is False
-    assert b1._stored["temporary_hold"] is False and b2._stored["temporary_hold"] is True
-
-    # A capped retry (with 0 marked inside the cap) must report the cap, NOT "no active legal hold".
+    # A partial plan cannot authorize lifting the account fence or clearing either object.
+    assert client.docs[f"legal_holds/{UID}"]["active"] is True
+    assert b1._stored["temporary_hold"] is True and b2._stored["temporary_hold"] is True
     with pytest.raises(holds.HoldCommandError, match="cap"):
         _run(holds.release, _ctx(apply=True, ticket="ic-cap-r2"))
-    # Dry-run on capped inactive hold also reports capped rather than "no active legal hold".
+    # Dry run also reports the cap.
     dry, _ = _run(holds.release, _ctx(apply=False, ticket="ic-cap-dry"))
     assert dry["staging"]["capped"] is True
 
@@ -867,10 +870,10 @@ MANIFESTS = f"legal_holds/{UID}/object_manifests/"
 
 
 def test_playback_versions_are_scoped_by_owner_and_bucket_and_preserve_prior_holds(client, monkeypatch):
-    monkeypatch.setenv("BUCKET_AUDIO_DERIVED", "regional")
+    monkeypatch.setenv("BUCKET_AUDIO_DERIVED", "omi-audio-derived-uc1")
     monkeypatch.setattr(holds, "STAGING_PAGE_SIZE", 1)
     first = client.storage.add(PLAYBACK, bucket=PRIVATE, temporary_hold=True, metadata={"other": "keep"})
-    second = client.storage.add(PLAYBACK, bucket="regional")
+    second = client.storage.add(PLAYBACK, bucket="omi-audio-derived-uc1")
     untouched = [
         client.storage.add(name, bucket=PRIVATE)
         for name in (f"playback/{UID}2/object", f"merged/{UID}/object", f"chunks/{UID}/object")
@@ -1086,7 +1089,7 @@ def test_wrong_generation_after_commit_is_reported_and_never_retried_blindly(cli
         blob.generation += 1
 
     monkeypatch.setattr(blob, "patch", changed)
-    with pytest.raises(holds.HoldCommandError, match="1 playback"):
+    with pytest.raises(holds.HoldCommandError, match="uncertain"):
         _run(holds.place, _ctx(True), review_by=None)
     assert client.storage.patches == [PLAYBACK]
 
@@ -1103,3 +1106,164 @@ def test_wrong_release_audit_refuses_before_lifting_fence(client):
     )
     with support_actions.record_action(_ctx(True), "hold release", ops._command_args(args)) as record:
         assert holds.release(args, _ctx(True), record)["playback"]["released"] == 1
+
+
+@pytest.mark.parametrize("derived", [None, "", PRIVATE, "wrong-bucket"])
+def test_missing_or_invalid_derived_binding_cannot_change_fence(client, monkeypatch, derived):
+    regional = client.storage.add(PLAYBACK, bucket="omi-audio-derived-uc1")
+    _run(holds.place, _ctx(True), review_by=None)
+    before = client.docs[f"legal_holds/{UID}"].copy()
+    if derived is None:
+        monkeypatch.delenv("BUCKET_AUDIO_DERIVED")
+    else:
+        monkeypatch.setenv("BUCKET_AUDIO_DERIVED", derived)
+    with pytest.raises(holds.HoldCommandError):
+        _run(holds.release, _ctx(True))
+    with pytest.raises(holds.HoldCommandError):
+        _run(holds.place, _ctx(True, "different"), review_by=None)
+    assert regional._stored["temporary_hold"] and client.docs[f"legal_holds/{UID}"] == before
+
+
+@pytest.mark.parametrize(
+    "drift", [None, "legal_hold_uid", "legal_hold_owner", "legal_hold_placed_at", "legal_hold_ticket"]
+)
+def test_legacy_or_damaged_session_marker_blocks_release_before_any_write(client, drift):
+    session = client.storage.add(SESSION)
+    other = client.storage.add(PLAYBACK, bucket=PRIVATE)
+    _run(holds.place, _ctx(True), review_by=None)
+    if drift is None:
+        (path,) = [
+            k
+            for k, v in client.docs.items()
+            if k.startswith(MANIFESTS) and v["identity"]["bucket"] == holds.DEFAULT_STAGING_BUCKET
+        ]
+        del client.docs[path]
+    elif drift == "legal_hold_ticket":
+        del session._stored["metadata"][drift]
+    else:
+        session._stored["metadata"][drift] = "changed"
+    prior = {k: v for k, v in client.docs.items() if k.startswith(MANIFESTS)}
+    assert _run(holds.status, _ctx())[0]["staging"]["unverified"] == 1
+    assert _run(holds.place, _ctx(), review_by=None)[0]["staging"]["unverified"] == 1
+    with pytest.raises(holds.HoldCommandError):
+        _run(holds.place, _ctx(True), review_by=None)
+    before = client.docs[f"legal_holds/{UID}"].copy()
+    with pytest.raises(holds.HoldCommandError, match="unverified"):
+        _run(holds.release, _ctx(True))
+    assert client.docs[f"legal_holds/{UID}"] == before and before["active"]
+    assert prior == {k: v for k, v in client.docs.items() if k.startswith(MANIFESTS)}
+    assert session._stored["temporary_hold"] and other._stored["temporary_hold"]
+    assert len(client.storage.patches) == 2
+
+
+@pytest.mark.parametrize("release", [False, True])
+def test_uncertain_gcs_prevents_opposite_operation_even_after_stale_timeout(client, monkeypatch, release):
+    blob = client.storage.add(PLAYBACK, bucket=PRIVATE)
+    if release:
+        _run(holds.place, _ctx(True), review_by=None)
+    delayed = []
+    original = blob.patch
+
+    def timeout(**kwargs):
+        delayed.append(lambda: original(**kwargs))
+        raise TimeoutError()
+
+    monkeypatch.setattr(blob, "patch", timeout)
+    with pytest.raises(holds.HoldCommandError, match="uncertain"):
+        if release:
+            _run(holds.release, _ctx(True))
+        else:
+            _run(holds.place, _ctx(True), review_by=None)
+    assert client.docs[MANIFESTS + "operation"]["writing"] is True
+    get = _Reference.get
+
+    def stale(self, *args, **kwargs):
+        row = get(self, *args, **kwargs)
+        row.read_time += timedelta(hours=2)
+        return row
+
+    monkeypatch.setattr(_Reference, "get", stale)
+    with pytest.raises(holds.HoldCommandError, match="reconcile"):
+        if release:
+            _run(holds.place, _ctx(True), review_by=None)
+        else:
+            _run(holds.release, _ctx(True))
+    delayed[0]()
+    assert client.docs[f"legal_holds/{UID}"]["active"] is blob._stored["temporary_hold"] is (not release)
+
+
+def test_uncertain_account_write_pins_operation_until_reconciliation(client, monkeypatch):
+    _run(holds.place, _ctx(True), review_by=None)
+
+    def timeout(*args, **kwargs):
+        assert client.docs[MANIFESTS + "operation"]["writing"] is True
+        raise TimeoutError()
+
+    monkeypatch.setattr(legal_holds, "place_legal_hold", timeout)
+    with pytest.raises(TimeoutError):
+        _run(holds.release, _ctx(True))
+    with pytest.raises(holds.HoldCommandError, match="reconcile"):
+        _run(holds.place, _ctx(True), review_by=None)
+
+
+def test_release_paused_during_audit_cannot_overtake_new_owner(client, monkeypatch):
+    _run(holds.place, _ctx(True), review_by=None)
+    original = hold_objects.Guard.authorize_release
+
+    def interrupted(self):
+        original(self)
+        client.docs[MANIFESTS + "operation"] = {"action_id": "successor"}
+        client.docs[f"legal_holds/{UID}"]["ticket"] = "new hold"
+
+    def reject_stale(self, *args, **kwargs):
+        raise PreconditionFailed("version changed")
+
+    monkeypatch.setattr(hold_objects.Guard, "authorize_release", interrupted)
+    monkeypatch.setattr(_Reference, "update", reject_stale)
+    monkeypatch.setattr(_Reference, "delete", reject_stale)
+    with pytest.raises(PreconditionFailed):
+        _run(holds.release, _ctx(True))
+    assert client.docs[f"legal_holds/{UID}"]["active"]
+    assert client.docs[f"legal_holds/{UID}"]["ticket"] == "new hold"
+    assert client.docs[MANIFESTS + "operation"]["action_id"] == "successor"
+
+
+def test_unreadable_regional_listing_blocks_release_before_lifting_owner_fence(client, monkeypatch):
+    blob = client.storage.add(SESSION)
+    _run(holds.place, _ctx(True), review_by=None)
+    listing = client.storage.list_blobs
+
+    def unavailable(bucket, **kwargs):
+        if bucket == "omi-audio-derived-uc1":
+            raise PermissionError()
+        return listing(bucket, **kwargs)
+
+    monkeypatch.setattr(client.storage, "list_blobs", unavailable)
+    with pytest.raises(holds.HoldCommandError, match="precheck incomplete"):
+        _run(holds.release, _ctx(True))
+    assert blob._stored["temporary_hold"] and client.docs[f"legal_holds/{UID}"]["active"]
+
+
+def test_wrong_private_binding_cannot_strand_existing_hold(client, monkeypatch):
+    blob = client.storage.add(PLAYBACK, bucket=PRIVATE)
+    _run(holds.place, _ctx(True), review_by=None)
+    monkeypatch.setenv("BUCKET_PRIVATE_CLOUD_SYNC", "wrong-bucket")
+    with pytest.raises(holds.HoldCommandError, match="production playback"):
+        _run(holds.release, _ctx(True))
+    assert blob._stored["temporary_hold"] and client.docs[f"legal_holds/{UID}"]["active"]
+
+
+@pytest.mark.parametrize("name,field", [(SESSION, "legal_hold_uid"), (STAGED, "legal_hold_prior_temporary_hold")])
+def test_marker_drift_between_release_passes_is_reported(client, monkeypatch, name, field):
+    blob = client.storage.add(name)
+    _run(holds.place, _ctx(True), review_by=None)
+    original = holds._write_fence
+
+    def mutate_after_precheck(*args, **kwargs):
+        original(*args, **kwargs)
+        blob._stored["metadata"][field] = "changed"
+
+    monkeypatch.setattr(holds, "_write_fence", mutate_after_precheck)
+    with pytest.raises(holds.HoldCommandError, match="1 staging"):
+        _run(holds.release, _ctx(True))
+    assert blob._stored["temporary_hold"] and len(client.storage.patches) == 1

@@ -88,14 +88,20 @@ temporary hold remains set.
   Reconcile older markers against the original trusted placement manifests
   and register matching receipts under the audited case before release.
   Never create proof from the current listing alone. Missing or changed
-  evidence leaves that hold in place and fails the action. The dry run
-  counts candidate markers. Apply verifies the receipts.
+  evidence fails refresh. Release verifies all listings and receipts before
+  lifting the account fence, then rechecks each proof at patch time. An
+  incomplete plan leaves the account hold and storage markers in place.
+  Both playback buckets must be configured, including for CLI commands.
 - **Concurrency:** Applied commands exclusively create the per-account
   `object_manifests/operation` document. Daily writers must honor the same
-  lock. It renews during a run and can be reclaimed after five minutes by
-  comparing the last server update version. Restart the audited command
-  from the current hold state after a crash. Reconcile ambiguous writes
-  against the exact generation, metadata version and placement manifest.
+  lock. Read-only preparation can be reclaimed after five minutes by
+  comparing the last server update version. Before writing the fence or
+  changing GCS, the operation pins that version with `writing=true`.
+  Interrupted or indeterminate writes block automatic takeover in both
+  directions. Under the case audit, confirm the old worker has stopped,
+  resolve outstanding requests against the fence, event history, exact
+  generations and manifests, then clear only the observed operation
+  version before retrying. Elapsed time alone cannot settle a late write.
 - **Backfill existing holds after the first deploy:** run `POST /holds/{uid}/place`
   with `apply: true` for each uid that `GET /holds` lists as active. It is
   idempotent: objects already held are skipped and the Firestore hold only gets

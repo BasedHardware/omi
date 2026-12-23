@@ -520,6 +520,7 @@ def test_unknown_body_fields_are_rejected(api, monkeypatch):
 
 
 def test_hold_release_dry_run_through_the_real_handler_writes_nothing(api, monkeypatch):
+    monkeypatch.setenv("BUCKET_AUDIO_DERIVED", "omi-audio-derived-uc1")
     state = {
         'hold': {'active': True, 'ticket': 'old'},
         'deletion_gate': None,

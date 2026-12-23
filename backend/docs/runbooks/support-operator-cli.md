@@ -37,6 +37,8 @@ their behalf, and every run is attributable.
 cd backend
 export OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
 export OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1
+export BUCKET_PRIVATE_CLOUD_SYNC=omi-private-cloud-sync
+export BUCKET_AUDIO_DERIVED=omi-audio-derived-uc1
 python scripts/support/ops.py --ticket 215476871538429 --actor "Aryan Gupta" \
   --reason "DSAR litigation hold" --agent support-vm hold status <uid>
 ```
