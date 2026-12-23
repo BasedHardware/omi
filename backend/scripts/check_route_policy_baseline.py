@@ -19,7 +19,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         '--base-ref',
-        help='Git ref whose legacy missing-route baseline is the comparison boundary.',
+        help='Git ref whose merge-base with HEAD holds the legacy missing-route baseline to compare with.',
     )
     return parser.parse_args()
 
@@ -56,18 +56,18 @@ def bash_command(
     return [executable, *(str(arg) for arg in args)]
 
 
-def base_baseline(ref: str, destination: Path) -> Path:
-    result = subprocess.run(
-        ['git', 'show', f'{ref}:{BASELINE_PATH}'],
-        cwd=ROOT,
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+def _git(ref: str, *args: str) -> bytes:
+    result = subprocess.run(['git', *args], cwd=ROOT, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
         detail = result.stderr.decode(errors='replace').strip()
         raise RuntimeError(f'could not load route-policy baseline from {ref}: {detail}')
-    destination.write_bytes(result.stdout)
+    return result.stdout
+
+
+def base_baseline(ref: str, destination: Path) -> Path:
+    """The baseline this change started from. ``ref`` itself may since have dropped entries the change never touched."""
+    merge_base = _git(ref, 'merge-base', 'HEAD', ref).decode().strip()
+    destination.write_bytes(_git(ref, 'show', f'{merge_base}:{BASELINE_PATH}'))
     return destination
 
 
