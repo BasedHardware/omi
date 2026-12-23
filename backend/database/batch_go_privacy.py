@@ -195,7 +195,9 @@ def push_owner_privacy(client, uid: str) -> None:
         logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
 
 
-def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
+def push_conversation_deletion(
+    uid: str, conversation_id: str, *, required: bool = False, v3_source: bool = False
+) -> bool:
     # A durable notice for recorded Go custody still requires delivery after cohort handback.
     try:
         if not required and not in_privacy_scope(uid):
@@ -203,7 +205,8 @@ def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool
         target = _target()
         if target is not None:
             url, audience = target
-            _send((url + '/conversation-delete', audience), {'uid': uid, 'conversation_id': conversation_id})
+            path = '/v3-source-delete' if v3_source else '/conversation-delete'
+            _send((url + path, audience), {'uid': uid, 'conversation_id': conversation_id})
         return target is not None or not required
     except Exception as error:
         logger.warning('Go batch conversation deletion push failed (%s)', type(error).__name__)

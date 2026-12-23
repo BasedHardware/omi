@@ -51,6 +51,9 @@ type Eraser struct {
 	// Begin takes the owner's erase gate unless a legal hold is active. It must fail when the hold
 	// state cannot be read. No hold can be placed until release, or until the gate expires.
 	Begin func(ctx context.Context, uid string) (held bool, release func(context.Context) error, err error)
+	// AwaitSource defers even explicit initialization purges until a recorded
+	// V3 source notice has quarantined its shared originals.
+	AwaitSource func(ctx context.Context, uid, conversation string, enqueued time.Time) (bool, error)
 	// Verify reads the conversation behind an inferred purge.
 	Verify func(ctx context.Context, uid, conversation string) (Verdict, error)
 	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix. It stops

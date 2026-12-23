@@ -127,9 +127,12 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	privacyAuth := batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
 	}
-	registerSessionPrivacy(mux, privacyAuth, privacy)
-	registerRecordRetention(mux, privacyAuth, store)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
+	if v3SourcePurge {
+		store.AwaitDeviceSource = purger.awaitDeviceSource
+	}
+	registerSessionPrivacy(mux, privacyAuth, purger)
+	registerRecordRetention(mux, privacyAuth, store)
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
 		closeRuntime()
@@ -247,7 +250,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session log schema is unavailable")
 	}
 	privacy := sessionprivacy.New(privacyPool)
-	if readyErr := errors.Join(privacy.Ready(startup), privacy.PurgeReady(startup)); readyErr != nil {
+	if readyErr := checkPrivacySchema(startup, privacy, v3SourcePurge); readyErr != nil {
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
@@ -388,4 +391,14 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
+}
+
+func checkPrivacySchema(ctx context.Context, privacy sessionprivacy.Store, sourceNotices bool) error {
+	if err := errors.Join(privacy.Ready(ctx), privacy.PurgeReady(ctx)); err != nil {
+		return err
+	}
+	if sourceNotices {
+		return privacy.SourceReady(ctx)
+	}
+	return nil
 }

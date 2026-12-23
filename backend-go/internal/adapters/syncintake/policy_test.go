@@ -67,3 +67,31 @@ func TestRecheckComparesCustody(t *testing.T) {
 		}
 	}
 }
+
+// A mixed receipt can wait indefinitely. The tombstone must deny the
+// deleted target even when a retained row could otherwise be resolved.
+func TestV3SourceAwaitingCleanupCannotResolve(t *testing.T) {
+	b := docstoretest.Open(t)
+	const uid = "owner"
+	for id, data := range map[string]row{
+		"conversations/source":         {"language": "en"},
+		"deleted_conversations/source": {"v3_source_notice": true, "v3_source_card": "card"},
+		"conversations/neighbour":      {"language": "en"},
+	} {
+		if _, err := b.Raw.Doc("users/"+uid+"/"+id).Set(t.Context(), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := b.Store.FencedRead(t.Context(), liveTenant(uid), uid, func(tx *docstore.Tx) error {
+		if _, _, lookupErr := targetPolicy(tx, row{}, uid, "source"); !errors.Is(lookupErr, api.ErrPrivacyBlocked) {
+			t.Errorf("source readable: %v", lookupErr)
+		}
+		if _, id, lookupErr := targetPolicy(tx, row{}, uid, "neighbour"); lookupErr != nil || id != "neighbour" {
+			t.Errorf("neighbour changed: %q %v", id, lookupErr)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

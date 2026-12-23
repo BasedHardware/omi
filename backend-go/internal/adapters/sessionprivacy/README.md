@@ -2,6 +2,7 @@
 
 | Contract | Test |
 | --- | --- |
+| A V3 source notice defers mixed or incomplete originals unchanged and checks older session identities even without receipts | `TestV3SourceKeepsNeighbourAndSharedOriginal`, `TestV3SourceDefersPartialUpload`, `TestV3SourceRejectsLegacySessionEvenWithoutAReceipt` |
 | Newer Firestore revisions win over late notices of the same generation | `TestLatestNoticeWins` |
 | The backstop visits owners with unpublished work or deferred staging cleanup, including a paid chunk fenced by a legacy notice on a published session | `TestRefreshSelectsOnlyInflightOwners` |
 | An owner whose settled chunks keep staged audio is read once every four hours, so a lost refusal still erases that audio | `TestRefreshFindsLostRefusalForRetainedAudio` |

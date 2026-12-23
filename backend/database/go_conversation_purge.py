@@ -25,14 +25,75 @@ REDIRECT_FIELDS = (
 def arm(writer, client, uid, conversation_id, row):
     if not row.get(GO_SESSION_BINDING):
         return
+    _arm(writer, client, uid, conversation_id, 'go_notice_due_at')
+
+
+def fresh_sources(tx, tombstones, recordings, card_id, cascade):
+    # A new card may retain a link to an earlier independent deletion.
+    # Leave those sources on their existing path. All reads precede writes.
+    return {
+        rid
+        for rid, recording in recordings.items()
+        if cascade
+        and recording.get('recording')
+        and not recording.get('deleted')
+        and not recording.get('v3_audio_erased')
+        and recording.get('claims')
+        and all(c['conversation_id'] == card_id for c in recording['claims'])
+        and not tombstones.document(rid).get(transaction=tx).exists
+    }
+
+
+def release_fields(recording, card_id, remaining, cascade):
+    # A stale link does not own the source. Persist a real last release
+    # even if processing must complete before the purge.
+    if recording.get('v3_backfill_run') or len(remaining) == len(recording.get('claims') or []):
+        return {}
+    if cascade and not remaining:
+        return {'v3_go_source_release': card_id}
+    if 'v3_go_source_release' in recording:
+        return {'v3_go_source_release': firestore.DELETE_FIELD}
+    return {}
+
+
+def source_closure_matches(row, intent):
+    # A new card can still point to an older, separately deleted source.
+    # Only create a new closure or retry the very same marked release.
+    if not intent.exists:
+        return not row.get('deleted') and not row.get('v3_audio_erased')
+    marker = intent.to_dict() or {}
+    return marker.get('v3_source_notice') is True and marker.get('v3_source_card') == row['v3_go_source_release']
+
+
+def close_recording(writer, client, uid, rid, row, tombstones, exists, now):
+    # The inferred Go purge reads the marker before acting on a deleted row.
+    source = row.get('v3_go_source_release')
+    if not exists:
+        intent = {'conversation_id': rid, 'deleted_at': now, 'created_at': row.get('created_at')}
+        if source:
+            intent.update({'v3_source_notice': True, 'v3_source_card': source})
+        writer.set(tombstones.document(rid), intent)
+    if source:
+        arm_source(writer, client, uid, rid)
+    else:
+        arm(writer, client, uid, rid, row)
+
+
+def arm_source(writer, client, uid, recording_id):
+    # Old dispatchers must never send a recording as an ordinary conversation.
+    _arm(writer, client, uid, recording_id, 'go_source_due_at')
+
+
+def _arm(writer, client, uid, conversation_id, due):
     from database.conversation_batch_purge_jobs import COLLECTION
 
     # Older dispatchers query due_at/post_window_due_at. Coalescers query uid.
     # This distinct row has none of those fields, so they cannot complete it.
-    key = hashlib.sha256(f'go-conversation-notice\x00{uid}\x00{conversation_id}'.encode()).hexdigest()
+    kind = 'go-conversation-notice' if due == 'go_notice_due_at' else 'go-source-notice'
+    key = hashlib.sha256(f'{kind}\x00{uid}\x00{conversation_id}'.encode()).hexdigest()
     writer.set(
         client.collection(COLLECTION).document(key),
-        {'go_owner': uid, 'conversation_id': conversation_id, 'go_notice_due_at': firestore.SERVER_TIMESTAMP},
+        {'go_owner': uid, 'conversation_id': conversation_id, due: firestore.SERVER_TIMESTAMP},
     )
 
 
@@ -97,7 +158,7 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
     run_transactional(client, commit, transient=True)
 
 
-def reconcile(limit: int = 4) -> int:
+def reconcile(limit: int = 4, *, sources: bool = False) -> int:
     """Only a 204 completes the notice; SQL coalesces duplicate deliveries."""
     if not workerd_url():
         return 0
@@ -109,11 +170,9 @@ def reconcile(limit: int = 4) -> int:
 
     client = get_firestore_client()
     now = datetime.now(timezone.utc)
+    field = 'go_source_due_at' if sources else 'go_notice_due_at'
     due = (
-        client.collection(COLLECTION)
-        .where(filter=firestore.FieldFilter('go_notice_due_at', '<=', now))
-        .order_by('go_notice_due_at')
-        .limit(limit)
+        client.collection(COLLECTION).where(filter=firestore.FieldFilter(field, '<=', now)).order_by(field).limit(limit)
     )
     completed = 0
     for snapshot in list(due.stream(timeout=3, retry=None)):
@@ -123,7 +182,10 @@ def reconcile(limit: int = 4) -> int:
         wait = timedelta(minutes=5)
         try:
             assert_account_deletion_permitted(uid)
-            acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
+            if sources:
+                acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True, v3_source=True)
+            else:
+                acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
         except LegalHoldActive:
             wait = timedelta(hours=1)
 
@@ -134,7 +196,7 @@ def reconcile(limit: int = 4) -> int:
                 snapshot.reference.delete(option=version, timeout=3, retry=None)
                 completed += 1
             else:
-                snapshot.reference.update({'go_notice_due_at': now + wait}, option=version, timeout=3, retry=None)
+                snapshot.reference.update({field: now + wait}, option=version, timeout=3, retry=None)
         except (FailedPrecondition, NotFound):
             continue
     return completed

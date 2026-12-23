@@ -239,6 +239,7 @@ class StrictFirestoreDocument:
                     'created_at',
                     'deleted',
                     'sync_merged_from',
+                    'v3_derived',
                     'sync_merged_into',
                     'status',
                     'sync_batch_session_id',

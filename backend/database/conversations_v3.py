@@ -3167,13 +3167,8 @@ def release_claims(uid, row, *, firestore_client=None):
 
     @firestore.transactional
     def remove(tx):
-        intent = (
-            client.collection('users')
-            .document(uid)
-            .collection('deleted_conversations')
-            .document(row['id'])
-            .get(transaction=tx)
-        )
+        tombstones = client.collection('users').document(uid).collection('deleted_conversations')
+        intent = tombstones.document(row['id']).get(transaction=tx)
         if not intent.exists:
             raise Conflict('delete_intent_required')
         # The delete caller may have read the card before a sync custody move
@@ -3184,15 +3179,16 @@ def release_claims(uid, row, *, firestore_client=None):
         ids = set(current.get('v3_recording_ids') or []) | {
             p['recording_id'] for p in current.get('recording_pieces') or []
         }
-        snapshots = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
-        for rid, snapshot in snapshots:
-            recording = snapshot.to_dict() or {}
+        recordings = {rid: coll.document(rid).get(transaction=tx).to_dict() or {} for rid in ids}
+        cascade = (intent.to_dict() or {}).get('v3_source_cascade') is True and not current.get('sync_merged_into')
+        fresh = go_conversation_purge.fresh_sources(tx, tombstones, recordings, row['id'], cascade)
+        for rid, recording in recordings.items():
             if not recording.get('recording'):
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] != row['id']]
             spans = list(recording.get('deleted_spans') or [])
+            removed = [c for c in recording.get('claims') or [] if c['conversation_id'] == row['id']]
             if not any(s.get('conversation_id') == row['id'] for s in spans):
-                removed = [c for c in recording.get('claims') or [] if c['conversation_id'] == row['id']]
                 intervals = [
                     (c.get('start', row['started_at']), c.get('end', row['finished_at'])) for c in removed
                 ] or [(row['started_at'], row['finished_at'])]
@@ -3222,6 +3218,7 @@ def release_claims(uid, row, *, firestore_client=None):
                 {
                     'claims': claims,
                     'deleted_spans': spans,
+                    **go_conversation_purge.release_fields(recording, row['id'], claims, rid in fresh),
                     **({'v3_backfill_deleted_copies': deleted_copies} if deleted_copies else {}),
                     # A backfill donor is a legacy conversation hidden only for the spot check: deleting
                     # a backfilled copy never erases the donor's audio or tombstones it; undo restores it.
@@ -3673,6 +3670,14 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         if (
             not row.get('recording')
             or not row.get('v3_audio_purge_pending')
+            or (
+                row.get('v3_go_source_release')
+                and (
+                    row.get('sync_merged_into')
+                    or row.get('v3_claims_transferred_to')
+                    or not go_conversation_purge.source_closure_matches(row, intent)
+                )
+            )
             or row.get('v3_backfill_run')
             or row.get('claims')
             or row.get('v3_pending')
@@ -3706,11 +3711,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         )
         successor = (successor_ref.get(transaction=tx).to_dict() or {}) if successor_ref is not None else {}
         now = datetime.now(timezone.utc)
-        if not intent.exists:
-            tx.set(
-                tombstones.document(rid),
-                {'conversation_id': rid, 'deleted_at': now, 'created_at': row.get('created_at')},
-            )
+        go_conversation_purge.close_recording(tx, client, uid, rid, row, tombstones, intent.exists, now)
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
@@ -3734,8 +3735,6 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         if lineage:
             # The erased donor leaves its successor's lineage, so no later delete or merge resolves it.
             tx.update(successor_ref, lineage)
-        # Go Batch keeps its own copy of the words it published to this recording.
-        go_conversation_purge.arm(tx, client, uid, rid, row)
         updates: dict[str, Any] = {'deleted': True, 'v3_audio_erased': True}
         if custody:
             updates.update(_custody_clear(row))

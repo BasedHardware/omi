@@ -91,7 +91,7 @@ func (p sessionPurger) pass(ctx context.Context) error {
 }
 
 func (p sessionPurger) eraser() sessionprivacy.Eraser {
-	return sessionprivacy.Eraser{
+	eraser := sessionprivacy.Eraser{
 		Begin:  p.gate,
 		Verify: p.verify,
 		Remove: p.remove,
@@ -99,6 +99,10 @@ func (p sessionPurger) eraser() sessionprivacy.Eraser {
 			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()
 		},
 	}
+	if v3SourcePurge {
+		eraser.AwaitSource = p.awaitSource
+	}
+	return eraser
 }
 
 func (p sessionPurger) remove(ctx context.Context, uid, chunk string) error {
@@ -141,4 +145,93 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 		return sessionprivacy.VerdictDeleted, nil
 	}
 	return sessionprivacy.VerdictLive, nil
+}
+
+// Initialization can independently enqueue a non-inferred deletion when it
+// encounters a fresh tombstone. Wait for its source notice on either path.
+func (p sessionPurger) awaitSource(ctx context.Context, uid, id string, enqueued time.Time) (bool, error) {
+	var waiting bool
+	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+		var checkErr error
+		waiting, checkErr = p.awaitDeviceSource(ctx, scope.Admitting(), id, enqueued)
+		return checkErr
+	})
+	if errors.Is(err, queue.ErrErased) {
+		return false, nil
+	}
+	return waiting, err
+}
+
+// Publication already owns an admitting scope. Read the same marker there
+// without opening another queue tenant transaction.
+func (p sessionPurger) awaitDeviceSource(ctx context.Context, a docstore.Live, id string, enqueued time.Time) (bool, error) {
+	uid := a.Tenant()
+	var created time.Time
+	var marker struct {
+		Source bool `firestore:"v3_source_notice"`
+	}
+	err := p.docs.Fenced(ctx, a, uid, func(tx *docstore.Tx) error {
+		ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
+		if err != nil {
+			return err
+		}
+		created, _, err = tx.GetTimestamps(ref, &marker)
+		return err
+	})
+	// A tie proves neither order. Do not run an ordinary erase on a
+	// possibly shared source or let the new path adopt the prior job.
+	if err == nil && marker.Source && created.Equal(enqueued) {
+		return false, errors.New("ambiguous source deletion order")
+	}
+	// A later marker must not change an existing deletion or its retry schedule.
+	return marker.Source && !created.IsZero() && created.Before(enqueued), err
+}
+
+// A notice is only a delivery hint. Require the exact new release and its
+// originating cascade under this owner, including on redelivery. Use the
+// source's server creation time, never a timestamp supplied in the POST.
+func (p sessionPurger) enqueueSource(ctx context.Context, uid, id string) error {
+	var created time.Time
+	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
+			ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
+			if err != nil {
+				return err
+			}
+			var source struct {
+				Notice bool   `firestore:"v3_source_notice"`
+				Card   string `firestore:"v3_source_card"`
+			}
+			created, _, err = tx.GetTimestamps(ref, &source)
+			if err != nil {
+				return err
+			}
+			if created.IsZero() || !source.Notice || !sessionprivacy.ValidID(source.Card) || source.Card == id {
+				return errors.New("missing source release")
+			}
+			return checkSourceCascade(tx, uid, source.Card, created)
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return p.store.EnqueueV3Source(ctx, uid, id, created)
+}
+
+func checkSourceCascade(tx *docstore.Tx, uid, cardID string, created time.Time) error {
+	card, err := docstore.Doc("users", uid, "deleted_conversations", cardID)
+	if err != nil {
+		return err
+	}
+	var intent struct {
+		Cascade bool `firestore:"v3_source_cascade"`
+	}
+	start, _, err := tx.GetTimestamps(card, &intent)
+	if err != nil {
+		return err
+	}
+	if start.IsZero() || start.After(created) || !intent.Cascade {
+		return errors.New("missing source cascade")
+	}
+	return nil
 }

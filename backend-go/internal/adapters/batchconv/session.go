@@ -3,7 +3,6 @@ package batchconv
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
@@ -232,6 +231,11 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 	err := tx.ScanChildrenEach(user, overlap, func(match docstore.ScanRow) (bool, error) {
 		reads++
 		if found := relativeConversation(match.Path); match.Fields[sessionBinding] != found {
+			// A retry without the saved device target must not create a
+			// replacement for its own source while cleanup is pending.
+			if row.MatchesDevice() && match.Fields[sessionBinding] == row.ID && match.Fields["deleted"] == true {
+				return true, s.checkBoundSource(tx, path, row, found)
+			}
 			if liveOverlap(match.Fields, row) {
 				id, fields = found, match.Fields
 			}
@@ -293,11 +297,6 @@ func liveOverlap(doc map[string]any, row session.Session) bool {
 	from, to := partTime(row.CaptureStart), partTime(row.CaptureEnd)
 	start, finish := value[time.Time](doc, "started_at"), value[time.Time](doc, "finished_at")
 	return !start.IsZero() && !start.After(to) && (finish.IsZero() || !finish.Before(from))
-}
-
-func relativeConversation(path string) string {
-	_, id, _ := strings.Cut(path, "/conversations/")
-	return id
 }
 
 // Flush publishes a session revision while the selected conversation still exists.

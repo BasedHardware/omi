@@ -182,10 +182,7 @@ func probeSessionSchema(ctx context.Context, databaseURL string) error {
 		return sessionSchemaError(err)
 	}
 	privacy := sessionprivacy.New(pool)
-	if err := privacy.Ready(ctx); err != nil {
-		return sessionSchemaError(err)
-	}
-	if err := privacy.PurgeReady(ctx); err != nil {
+	if err := checkPrivacySchema(ctx, privacy, v3SourcePurge); err != nil {
 		return sessionSchemaError(err)
 	}
 	return nil

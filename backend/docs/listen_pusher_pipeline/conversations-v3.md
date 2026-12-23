@@ -2,6 +2,10 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
 
+## Deleting the final claim on a recording
+
+[Go source cleanup](changes/2026-12-23-v3-source-erasure.md) defaults off. After a cascade releases the last claim, closing the recording also queues its source ID. HTTP 204 acknowledges SQL enqueue.
+
 ## Day pagination and reconcile reads
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.

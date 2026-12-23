@@ -431,6 +431,7 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 
 
 def _reconcile_batch_erasure():
+    from database import conversation_tombstones
     from database.go_conversation_purge import reconcile
 
     try:
@@ -444,6 +445,11 @@ def _reconcile_batch_erasure():
         reconcile()
     except Exception as error:
         logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
+    try:
+        if conversation_tombstones.V3_SOURCE_DISPATCH:
+            reconcile(sources=True)
+    except Exception as error:
+        logger.warning("Go source purge reconciliation failed (%s)", type(error).__name__)
     return result
 
 

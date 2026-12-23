@@ -2591,7 +2591,7 @@ def _delete_conversation_under_gate(
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
-        conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists, cascade=True)
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 

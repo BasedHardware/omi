@@ -220,7 +220,7 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
 	}
-	err = initializeTarget(ctx, tx, a, row, attempted, writer)
+	err = s.initializeTarget(ctx, tx, a, row, attempted, writer)
 	if err == nil {
 		return tx.Commit(ctx)
 	}
@@ -264,7 +264,7 @@ func clearInitialization(ctx context.Context, tx pgx.Tx, row session.Session) er
 	return err
 }
 
-func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
+func (s *Store) initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
 	var target session.Conversation
 	var err error
 	if attempted {
@@ -275,13 +275,13 @@ func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row ses
 		target, err = recoverer.Recover(ctx, a, row)
 	} else {
 		if row.DeviceTarget != nil {
-			err = deviceNotice(ctx, tx, row, session.Conversation{ID: *row.DeviceTarget, Live: true}, nil)
+			err = s.deviceNotice(ctx, tx, a, row, session.Conversation{ID: *row.DeviceTarget, Live: true}, nil)
 		}
 		if err == nil {
 			target, err = writer.Initialize(ctx, a, row)
 		}
 	}
-	err = deviceNotice(ctx, tx, row, target, err)
+	err = s.deviceNotice(ctx, tx, a, row, target, err)
 	if errors.Is(err, session.ErrDeleted) {
 		return deleteInitialization(ctx, tx, row, err)
 	}
@@ -293,24 +293,6 @@ func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row ses
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4,protection_level=NULLIF($5,''),conversation_version=$6
         WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live, target.Protection, nonzero(target.Version))
-	return err
-}
-
-// A device match can outlive the native purge. A witnessed target plus
-// an explicit notice is conclusive even if the document is gone.
-func deviceNotice(ctx context.Context, tx pgx.Tx, row session.Session, target session.Conversation, err error) error {
-	if row.Kind != session.ExternalUpload || row.Metadata.ConversationID != "" || !target.Live ||
-		target.ID == "" || (err != nil && !errors.Is(err, session.ErrMissingBinding)) {
-		return err
-	}
-	var noticed bool
-	if readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_privacy_purges
-		WHERE uid=$1 AND conversation_id=$2 AND NOT inferred)`, row.UID, target.ID).Scan(&noticed); readErr != nil {
-		return readErr
-	}
-	if noticed {
-		return session.InitializationDeletionError{ID: row.ID}
-	}
 	return err
 }
 

@@ -61,7 +61,9 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 	})
 }
 
-const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
+// Existing workers can start on privacy schema 008. Read optional flags
+// by name from the matching row until 009 is installed and source writes begin.
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred,enqueued_at,(to_jsonb(p)->>'v3_source')::boolean IS TRUE FROM session_privacy_purges p
 			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
 			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -77,8 +79,9 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	var wait error
 	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var fenced, inferred bool
-		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
+		var fenced, inferred, source bool
+		var enqueued time.Time
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred, &enqueued, &source)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -86,6 +89,11 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 			return err
 		}
 		found = true
+		if conversation != "" && !source && e.AwaitSource != nil {
+			if pending, sourceErr := awaitSource(ctx, tx, e, uid, conversation, enqueued); pending || sourceErr != nil {
+				return sourceErr
+			}
+		}
 		if inferred {
 			var deleted bool
 			deleted, wait, err = s.verify(ctx, tx, e, uid, conversation)
@@ -94,7 +102,7 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 			}
 		}
 		// A failure after some chunks are gone keeps that progress.
-		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, work)
+		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, source, work)
 		return err
 	})
 	work.end(ctx, err)
@@ -196,7 +204,7 @@ func tryOwner(ctx context.Context, tx pgx.Tx, uid string) (locked bool, err erro
 }
 
 // runPurge returns wait for an erase that stopped with the transaction still usable.
-func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, work *slice) (wait, err error) {
+func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced, source bool, work *slice) (wait, err error) {
 	locked, err := tryOwner(ctx, tx, uid)
 	if err != nil {
 		return nil, err
@@ -212,7 +220,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
 	}
-	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
+	done, err := purgeObjects(ctx, tx, uid, conversation, source, work.remove)
 	if errors.Is(err, ErrStorage) {
 		return err, nil
 	}
@@ -221,7 +229,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	}
 	if !done {
 		// Let the rows that came due meanwhile go first.
-		_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
+		_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=GREATEST(retry_at,clock_timestamp()) WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 		return nil, err
 	}
 	if conversation != "" {
@@ -295,7 +303,7 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	_, err = tx.Exec(ctx, `UPDATE session_external_receipts r SET cancelled=true
 		WHERE r.uid=$1 AND NOT r.committed AND EXISTS (
 			SELECT FROM session_external_parts part JOIN session_privacy_purges p USING(uid)
-			WHERE part.uid=r.uid AND part.content_id=r.content_id AND part.epoch=r.epoch AND p.conversation_id=$2
+			WHERE (to_jsonb(p)->>'v3_source')::boolean IS NOT TRUE AND part.uid=r.uid AND part.content_id=r.content_id AND part.epoch=r.epoch AND p.conversation_id=$2
 			  AND (part.payload->'metadata'->>'conversation_id'=$2
 			    OR (COALESCE(part.payload->'metadata'->>'conversation_id','')=''
 			      AND (part.payload->>'capture_start')::double precision <= p.capture_end_s+120
@@ -306,29 +314,14 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 // purgeChunksSQL lists one page of a conversation's chunks. Each branch is
 // keyed by the owner, so neither joins nor sorts the whole chunk table; an OR
 // across a LEFT JOIN did both and spilled to disk on every page.
-const purgeChunksSQL = `SELECT chunk_key FROM (
+const sourceKeysSQL = `SELECT chunk_key FROM (
 	SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge + `
 	UNION
 	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
 		AND c.metadata->>'conversation_id'=$2
-) page ORDER BY chunk_key LIMIT $3`
+) page`
 
-// Save the debit in the same transaction that removes its only evidence.
-// The session is already fenced, so use its last flushed revision here.
-const savePurgeReceiptSQL = `WITH part AS (
- SELECT c.metadata,c.speech_seconds,c.upload_ids,
- c.state='silent' OR (c.state='complete' AND (c.result IS NULL OR
- (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
- FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
- WHERE c.uid=$1 AND c.chunk_key=$2)
- UPDATE session_external_receipts r SET cancelled=true,
- purged_count=COALESCE(purged_count,0)+1,
- purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
- purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
- AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
- purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
- AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
- FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
+const purgeChunksSQL = sourceKeysSQL + ` ORDER BY chunk_key LIMIT $3`
 
 // A chunk row is the only evidence of what its month's reservation holds for it
 // (sessionstore's settleReservedSQL), so the row that goes gives back what it did
@@ -340,7 +333,7 @@ const returnReservedSQL = `UPDATE session_audio_reservations r
 			FROM removed WHERE r.uid=$1 AND r.request_key='monthly:'||(removed.metadata->>'free_period')
 			AND NOT removed.metadata ? 'free_settled'`
 
-func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
+func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, source bool, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
@@ -353,6 +346,11 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return false, err
+	}
+	if source && len(keys) > 0 {
+		if pending, err := deferLeasedPage(ctx, tx, uid, conversation, keys); pending || err != nil {
+			return false, err
+		}
 	}
 	for i, key := range keys {
 		if i > 0 && SliceSpent(ctx) {
