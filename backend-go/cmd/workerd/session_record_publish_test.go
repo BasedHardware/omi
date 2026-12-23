@@ -144,7 +144,11 @@ func (f *recordFixture) recording() map[string]any {
 
 func (f *recordFixture) transcript() []string {
 	f.t.Helper()
-	stored := f.recording()
+	return f.texts(f.recording())
+}
+
+func (f *recordFixture) texts(stored map[string]any) []string {
+	f.t.Helper()
 	raw, err := json.Marshal(map[string]any{"base64": stored["transcript_segments"]})
 	if err != nil {
 		f.t.Fatal(err)
@@ -192,34 +196,6 @@ func (f *recordFixture) summaryDue() bool {
 		}
 	}
 	return false
-}
-
-func TestNativeRecordKeepsTheReleasedMark(t *testing.T) {
-	for name, released := range map[string]bool{"released from a hold": true, "never held": false} {
-		t.Run(name, func(t *testing.T) {
-			f := openRecordFixture(t, nil)
-			if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
-				t.Fatalf("native admission = %d", code)
-			}
-			if released {
-				if _, err := f.pool.Exec(t.Context(), `UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"cover_release": true}'`); err != nil {
-					t.Fatal(err)
-				}
-			}
-			f.settle()
-			for range 2 {
-				if err := f.runtime.publish(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if got := f.transcript(); len(got) != 1 || got[0] != "Batch words." {
-				t.Fatalf("record transcript: %v", got)
-			}
-			if got := f.recording()["go_batch_cover_released"] == true; got != released {
-				t.Fatalf("marked = %v, want %v", got, released)
-			}
-		})
-	}
 }
 
 func TestNativeRecordPublishesWithoutDebounceAndPromotesOnce(t *testing.T) {

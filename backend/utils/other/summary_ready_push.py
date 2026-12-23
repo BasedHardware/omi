@@ -22,7 +22,6 @@ Who gets it:
   (``source == 'onboarding'``). A locked one takes its place in the three but is never pushed;
 - its first usable summary was committed (``summary_completed_at``) within the last hour, so a
   summary from before the switch went on, or one the night hid, is never announced late;
-- none of its audio was released from a Go Batch allowance hold (``go_batch_cover_released``);
 - notifications are on, the account has a usable time zone and it is 08:00 to 22:00 there.
 
 An account is first asked one cheap question (any summary committed in the last hour, one
@@ -212,8 +211,6 @@ def conversation_refusal(row: Optional[summary_db.EarlyConversation], now: datet
         return 'conversation_gone'
     if _excluded(row):
         return 'conversation_excluded'
-    if row.cover_released:
-        return 'released_from_hold'
     if row.locked:
         return 'conversation_locked'
     if row.status != 'completed':

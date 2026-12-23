@@ -103,15 +103,8 @@ class CrashlyticsManager {
     Object exception,
     StackTrace stackTrace, {
     Map<String, String>? userAttributes,
-  }) async {
-    if (!_deliverable) return;
-    if (userAttributes != null) {
-      for (final entry in userAttributes.entries) {
-        await FirebaseCrashlytics.instance.setCustomKey(entry.key, entry.value);
-      }
-    }
-    await FirebaseCrashlytics.instance.recordError(exception, stackTrace);
-  }
+  }) =>
+      reportNonFatal(exception, stackTrace, userAttributes: userAttributes ?? const {});
 
   Future<void> reportNonFatal(
     Object exception,

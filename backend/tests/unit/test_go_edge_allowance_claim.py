@@ -30,15 +30,25 @@ def managed(seconds, reason='plan_within_allowance'):
         (managed(None, 'marketplace_reviewer'), ('funded', PERIOD)),
         (managed(None, 'trial_charge_declined'), ('funded', PERIOD)),
         (managed(None, 'plan_unlimited_promo'), ('funded', PERIOD)),
-        (managed(0), None),
+        (managed(0), (0, PERIOD)),
         (managed(None, 'byok'), None),
-        (TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', limit_seconds=18000), None),
-        (TranscriptionAllowance('on_device', 0, 'allowance_unavailable', limit_seconds=0), None),
+        (TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', limit_seconds=18000), (0, PERIOD)),
+        (TranscriptionAllowance('on_device', 0, 'usage_budget_exhausted', limit_seconds=0), (0, PERIOD)),
         (None, None),
     ],
 )
 def test_the_edge_signs_its_whole_allowance_decision(allowance, want):
     assert go_session_intake.allowance_claim(allowance, PERIOD) == want
+
+
+@pytest.mark.parametrize('reason', ['allowance_unavailable', 'usage_invalid'])
+def test_an_unresolved_answer_is_a_retryable_error_never_left_for_go_to_work_out(reason):
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable):
+        go_session_intake.allowance_claim(TranscriptionAllowance('on_device', 0, reason, limit_seconds=0), PERIOD)
+
+
+def test_an_old_edge_or_a_path_with_no_decision_signs_nothing():
+    assert go_session_intake.allowance_claim(None, PERIOD) is None
 
 
 def test_the_ops_kill_stops_the_claim(monkeypatch):
@@ -60,7 +70,7 @@ def sync_post(client, monkeypatch, *, gate, allowance):
         '/v2/sync-local-files', files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))]
     )
     assert response.status_code == 202
-    return accept.await_args.kwargs['allowance_claim']
+    return accept.await_args.kwargs['allowance_claim']()
 
 
 def test_the_sync_edge_hands_go_its_own_allowance_resolution(client, monkeypatch):

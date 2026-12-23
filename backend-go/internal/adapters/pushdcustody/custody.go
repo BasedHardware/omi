@@ -169,13 +169,18 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 	if fenceErr := w.Fence.CheckWrite(ctx, o.uid, o.conversationID); fenceErr != nil {
 		return committed{}, fenceErr
 	}
-	generation, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)
+	generation, fresh, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)
 	if err != nil {
 		return committed{}, err
 	}
 	// A purge may list this prefix while the upload is in flight: re-check after the
 	// commit and never issue custody for data deleted during the write.
 	deleted, err := w.Fence.CheckCommitted(ctx, o.uid, o.conversationID)
+	if fresh && errors.Is(err, docstore.ErrOwnerDeleting) {
+		// The account purge may already have swept this prefix. Remove only what this call
+		// wrote: a reused generation has a receipt, and a cancelled deletion keeps it.
+		return committed{}, errors.Join(err, w.erase(context.WithoutCancel(ctx), path, generation))
+	}
 	if err != nil {
 		return committed{}, err
 	}
@@ -207,29 +212,31 @@ func (w Writer) verifyPinned(ctx context.Context, path, digest, pinned string, m
 
 // create uploads with ifGenerationMatch=0. An object already at the path is reused only
 // when its recorded digest matches: a retry never rotates ciphertext or adds a generation.
-func (w Writer) create(ctx context.Context, path string, payload []byte, metadata map[string]string, digest string, manifest bool) (int64, error) {
+// fresh reports that this call wrote the object.
+func (w Writer) create(ctx context.Context, path string, payload []byte, metadata map[string]string, digest string, manifest bool) (generation int64, fresh bool, err error) {
 	call, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	const contentType = "application/octet-stream"
 	created, err := w.Objects.Insert(w.Bucket, &gcs.Object{Name: path, Metadata: metadata, ContentType: contentType}).
 		IfGenerationMatch(0).Media(bytes.NewReader(payload), googleapi.ContentType(contentType)).Context(call).Do()
+	fresh = err == nil
 	if status(err) == http.StatusPreconditionFailed {
 		existing, getErr := w.Objects.Get(w.Bucket, path).Context(call).Do()
 		if getErr != nil {
-			return 0, storageError(getErr)
+			return 0, false, storageError(getErr)
 		}
 		created, err = existing, nil
 	}
 	if err != nil {
-		return 0, storageError(err)
+		return 0, false, storageError(err)
 	}
 	if created.Metadata["sha256"] != digest || (manifest && w.Bucket == w.RegionalBucket && (created.Size == 0 || created.Size > maxManifestBytes)) {
-		return 0, ErrCollision
+		return 0, false, ErrCollision
 	}
 	if created.Generation <= 0 {
-		return 0, fmt.Errorf("%w: no immutable generation", ErrStorage)
+		return 0, false, fmt.Errorf("%w: no immutable generation", ErrStorage)
 	}
-	return created.Generation, nil
+	return created.Generation, fresh, nil
 }
 
 // erase deletes exactly the generation this writer saw; a concurrent purge that already

@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -463,55 +462,6 @@ def test_stored_row_is_read_with_the_app_visibility_rule():
     assert unsummarized is not None and not unsummarized.summary_stored
 
 
-def test_the_released_mark_reaches_a_card_made_from_the_recording():
-    from database import summary_ready_push as db
-
-    base = {'created_at': NOW, 'status': 'completed', 'source': 'omi'}
-    docs = {
-        'released': {**base, 'recording': True, 'go_batch_cover_released': True},
-        'plain': {**base, 'recording': True},
-        'card': {**base, 'v3_recording_ids': ['plain', 'released']},
-        'other': {**base, 'v3_recording_ids': ['plain']},
-    }
-
-    class Client:
-        path = ''
-
-        def collection(self, _name: str) -> Client:
-            return self
-
-        def order_by(self, _field: str) -> Client:
-            return self
-
-        def limit(self, _count: int) -> Client:
-            return self
-
-        def document(self, doc_id: str) -> Client:
-            ref = Client()
-            ref.path = doc_id
-            return ref
-
-        def snapshot(self, doc_id: str) -> SimpleNamespace:
-            return SimpleNamespace(id=doc_id, exists=doc_id in docs, to_dict=lambda: docs.get(doc_id))
-
-        def get(self) -> SimpleNamespace:
-            return self.snapshot(self.path)
-
-        def stream(self) -> List[SimpleNamespace]:
-            return [self.snapshot(doc_id) for doc_id in docs]
-
-        def get_all(self, refs: List[Client], field_paths: List[str]) -> List[SimpleNamespace]:
-            assert field_paths == ['go_batch_cover_released']
-            return [self.snapshot(ref.path) for ref in refs]
-
-    want = {'released': True, 'plain': False, 'card': True, 'other': False}
-    rows = db.get_first_conversations(UID, 10, firestore_client=Client())
-    assert {row.id: row.cover_released for row in rows} == want
-    for doc_id, released in want.items():
-        row = db.get_early_conversation(UID, doc_id, firestore_client=Client())
-        assert row is not None and row.cover_released is released
-
-
 # ------------------------------------------------------------------ the pass cutoff and send-time checks
 
 CUTOFF = push.PASS_BUDGET_SECONDS + push._CLAIM_GRACE_SECONDS
@@ -835,20 +785,6 @@ def test_a_row_back_in_processing_after_the_claims_is_not_sent(world: World):
 
 def test_a_stamp_in_the_future_is_not_fresh():
     assert push.conversation_refusal(_conv('c1', summary_ago=timedelta(seconds=-5)), NOW) == 'summary_not_fresh'
-
-
-@pytest.mark.parametrize('age', [timedelta(hours=2), timedelta(days=9)])
-def test_only_audio_released_from_a_hold_is_kept_quiet(world: World, age: timedelta):
-    world.rows[UID] = [_conv('c1', created_ago=age, cover_released=True)]
-    assert world.run()[push.SENT] == 0 and not world.sent
-    world.rows[UID] = [_conv('c1', created_ago=age)]
-    assert world.run()[push.SENT] == 1
-
-
-def test_a_released_summary_does_not_block_the_next_one(world: World):
-    world.rows[UID] = [_conv('c1', cover_released=True), _conv('c2', created_ago=timedelta(hours=1))]
-    assert world.run()[push.SENT] == 1
-    assert world.sent[0].data['conversation_id'] == 'c2'
 
 
 def test_the_row_read_running_out_is_counted(world: World, monkeypatch: pytest.MonkeyPatch):

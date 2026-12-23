@@ -97,9 +97,6 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		}
 		wakes = append(wakes, ids...)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"cover_release": true}' WHERE capture_start_s=101`); err != nil {
-		t.Fatal(err)
-	}
 	leases, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
 	if setupErr != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 {
 		t.Fatalf("lease order: %+v %v", leases, setupErr)
@@ -152,9 +149,6 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		t.Fatal(setupErr)
 	}
 	stored := snapshot.Data()
-	if placeholder.Data()["go_batch_cover_released"] != nil || stored["go_batch_cover_released"] != true {
-		t.Fatalf("released mark: %v, then %v", placeholder.Data()["go_batch_cover_released"], stored["go_batch_cover_released"])
-	}
 	closeAt := time.Unix(102, 0).UTC()
 	if stored["finished_at"] != closeAt || stored["sync_recorded_end_at"] != closeAt || stored["capture_time_trust"] != "untrusted" {
 		t.Fatalf("published clock: finish=%v close=%v trust=%v", stored["finished_at"], stored["sync_recorded_end_at"], stored["capture_time_trust"])
@@ -276,7 +270,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		t.Fatal("parked chunk opened a processing placeholder")
 	}
 	freeScope(func(a queue.Admitting) error {
-		backlog, err := s.ProcessHeld(ctx, a, "release", sessionstore.AudioPlan{Plan: "basic", Now: now})
+		backlog, err := s.ProcessHeld(ctx, a, "release", sessionstore.AudioPlan{Plan: "basic", NewFree: true, Now: now})
 		if err == nil && backlog.State != "processing" {
 			t.Fatalf("release state = %q", backlog.State)
 		}

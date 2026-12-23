@@ -11,8 +11,6 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 _USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at', 'language']
-# Written by workerd's session publication (backend-go/internal/adapters/batchconv/session.go).
-_COVER_RELEASED = 'go_batch_cover_released'
 
 
 class EarlyConversation(NamedTuple):
@@ -33,8 +31,6 @@ class EarlyConversation(NamedTuple):
     title: str
     topics: int
     tasks: int
-    # Holds audio Go Batch released from an allowance hold, on this row or on a recording a v3 card was made from.
-    cover_released: bool = False
 
 
 def _client(firestore_client: Any) -> Any:
@@ -81,13 +77,7 @@ def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyCo
         title=title.strip() if isinstance(title, str) else '',
         topics=len(sections) if isinstance(sections, list) else 0,
         tasks=len(action_items) if isinstance(action_items, list) else 0,
-        cover_released=bool(fields.get(_COVER_RELEASED)),
     )
-
-
-def _recording_ids(fields: Dict[str, Any]) -> List[str]:
-    ids = fields.get('v3_recording_ids')
-    return [rid for rid in ids if isinstance(rid, str) and rid] if isinstance(ids, list) else []
 
 
 def get_recent_signups(
@@ -138,35 +128,14 @@ def get_first_conversations(uid: str, limit: int, *, firestore_client: Any = Non
     """The account's ``limit`` oldest conversations of any kind, oldest first."""
     client = _client(firestore_client)
     query = client.collection('users').document(uid).collection('conversations').order_by('created_at').limit(limit)
-    stored = {str(doc.id): _fields(doc) for doc in query.stream()}
-    released = {doc_id for doc_id, fields in stored.items() if fields.get(_COVER_RELEASED)}
-    rows: List[EarlyConversation] = []
-    for doc_id, fields in stored.items():
-        row = _early_conversation(doc_id, fields)
-        if row is not None:
-            rows.append(
-                row._replace(cover_released=doc_id in released or not released.isdisjoint(_recording_ids(fields)))
-            )
-    return rows
+    rows = (_early_conversation(str(doc.id), _fields(doc)) for doc in query.stream())
+    return [row for row in rows if row is not None]
 
 
 def get_early_conversation(
     uid: str, conversation_id: str, *, firestore_client: Any = None
 ) -> Optional[EarlyConversation]:
-    """One conversation as ``get_first_conversations`` reads it, fresh; None when it is gone.
-
-    A v3 card also costs one read for each recording it was made from.
-    """
+    """One conversation as ``get_first_conversations`` reads it, fresh; None when it is gone."""
     client = _client(firestore_client)
-    conversations = client.collection('users').document(uid).collection('conversations')
-    doc = conversations.document(conversation_id).get()
-    if not doc.exists:
-        return None
-    fields = _fields(doc)
-    row = _early_conversation(conversation_id, fields)
-    recordings = _recording_ids(fields)
-    if row is None or row.cover_released or not recordings:
-        return row
-    refs = [conversations.document(rid) for rid in recordings]
-    released = any(_fields(found).get(_COVER_RELEASED) for found in client.get_all(refs, field_paths=[_COVER_RELEASED]))
-    return row._replace(cover_released=released)
+    doc = client.collection('users').document(uid).collection('conversations').document(conversation_id).get()
+    return _early_conversation(conversation_id, _fields(doc)) if doc.exists else None

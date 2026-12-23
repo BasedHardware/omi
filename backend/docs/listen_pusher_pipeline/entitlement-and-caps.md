@@ -359,35 +359,29 @@ remain off; this source change does not activate the cap cohort.
 
 ## Paid-plan release of parked Go chunks
 
-workerd parks an uncovered owner's Go session chunks at admission and fails them six days
-later. `utils/batch_pipeline/go_paid_release.py` releases them once the owner is covered, and
-`resolve_transcription_allowance` is the only answer to who is covered. The answer goes to
-workerd in the signed `X-Omi-Allowance` header, so no second plan rule exists. No limit
-(paid, trial, prepaid, promotion, reviewer, declined-charge grace) releases everything; a finite
-allowance (Plus, support credit) releases the oldest audio that fits and is charged once to the
-owner's monthly receipt. The Free plan's monthly minutes are not cover: that audio waits for the
-owner's own Process choice.
-
-**Asked for in the same commit.** `users_db.update_user_subscription`, the prepaid Shopify
-claim, support credit and both grace grants write a `go_paid_releases` intent in the transaction
-that stores the cover. A crash cannot separate them, and when an app refresh and a webhook race,
-only the one that changes the plan writes an intent. `reconcile_go_paid_releases` (60 s, own
-lease, only where the Go transport is configured) answers due intents and retries with backoff
-for six days. An owner who is no longer covered releases nothing.
-
-**Reviewed before expiry.** Every six hours the same loop pages the owners workerd lists at
-`POST /internal/batch/session-cover-due`: held audio due within a day, or expired audio that is
-still stored. It resolves each owner again, so a writer that never asked cannot lose audio.
-
-**Expired audio.** workerd reopens a chunk that only ran out its hold. It stays closed when the
-audio is gone, the conversation was deleted, privacy changed, a recording retention hold applies,
-or the handback to Python may have finished.
-
-**Before any group is turned on**, workerd must keep the staged audio of a released chunk. Today it
-deletes that only server copy once the chunk settles.
-
-**Bounds.** Released audio is paced at 4 seconds per second, at most 8 h per call (a plan save asks again for the rest) and about 100 h
-a day for plan saves and the review together; past that the audio waits for a later pass. `BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs
-`event=go_cover_review` totals per group. `BATCH_GO_COVER_RELEASE_GROUPS` limits it to named groups
-(`billed`, `prepaid`, `granted`, `metered_plan`, `support_credit`, `marketplace_reviewer`,
-`trial_charge_declined`).
+workerd parks a free owner's Go session chunks at admission and re-reads the plan only
+for new chunks. When a Stripe checkout, subscription event, immediate plan change or
+Google Play grant stores a plan that workerd will read as paid (a paid plan with a future
+`current_period_end`, trial included) over one it read as unpaid, comparing the stored
+`users/{uid}.subscription` before and after the write (workerd never reads a promotion),
+`utils/batch_pipeline/go_paid_release.py` records an intent in `go_paid_releases`
+(one Firestore create, 3 s timeout) and returns; a background task then calls workerd
+`POST /internal/batch/session-paid-release` (workerd checks the owner HMAC; 2 s identity
+token, 5 s call). The intent is recorded right after the subscription write, before any
+other post-write step, so a webhook that fails later and is retried against the stored paid
+plan still owes the release. workerd reads the plan itself and, only when it sees the owner
+as paid, runs `ProcessHeld` paced oldest first at 4 seconds of audio per second. An unpaid
+owner gets `unpaid` and nothing is recorded, so the free allowance is untouched; an erased
+or deleting owner gets 410, which ends the intent. The key
+(`paid-release:<checkout|subscription|plan-change|play source>`) makes a retry return its
+first state; released chunks are no longer held, so a later key finds `none`.
+A failed call stays in `go_paid_releases` for its own leased loop
+(`reconcile_go_paid_releases`, every 60 s), started only where the Go session transport is
+configured, which retries with backoff up to the 6-day park window. A 404 (workerd without
+the route) is retried, not done.
+Owners who were already paid when this shipped go through `scripts/go_paid_release_backfill.py`,
+which calls the same `after_paid_save` with key `paid-release:backfill:<uid>` and refuses an
+owner workerd would not read as paid. Its default dry run sends `dry_run: true`: workerd runs
+the same statement in a transaction it rolls back and answers what it would release.
+Released chunks sort ahead of live audio while they drain, so `--apply` takes one owner at
+a time and waits out each paced release before the next.

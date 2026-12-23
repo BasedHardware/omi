@@ -20,9 +20,9 @@ import (
 
 var grantSecret = []byte("synthetic-edge-key-at-least-32-bytes")
 
-func signAllowance(method, path, subject, claim string) string {
+func signAllowance(subject, claim string) string {
 	mac := hmac.New(sha256.New, grantSecret)
-	mac.Write([]byte("allowance\n" + method + "\n" + path + "\n" + subject + "\n" + claim))
+	mac.Write([]byte("allowance\n" + http.MethodPost + "\n" + sessionAdmissionPath + "\n" + subject + "\n" + claim))
 	return claim + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
@@ -45,12 +45,12 @@ func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 		}
 		return r
 	}
-	good := signAllowance(http.MethodPost, sessionAdmissionPath, subject, "600:2026-12")
+	good := signAllowance(subject, "600:2026-12")
 	for name, tc := range map[string]struct {
 		request *http.Request
 		want    *session.AllowanceClaim
 	}{
-		"funded":         {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "funded:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
+		"funded":         {build(sessionAdmissionPath, subject, signAllowance(subject, "funded:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
 		"signed":         {build(sessionAdmissionPath, subject, good), &session.AllowanceClaim{Seconds: 600, Period: "2026-12"}},
 		"absent":         {build(sessionAdmissionPath, subject, ""), nil},
 		"other seconds":  {build(sessionAdmissionPath, subject, "6000:2026-12"+good[len("600:2026-12"):]), nil},
@@ -58,12 +58,12 @@ func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 		"other proof":    {build(sessionAdmissionPath, owner+":126:platform", good), nil},
 		"other owner":    {build(sessionAdmissionPath, base64.RawURLEncoding.EncodeToString([]byte("other"))+":125:platform", good), nil},
 		"no signature":   {build(sessionAdmissionPath, subject, "600:2026-12"), nil},
-		"zero seconds":   {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "0:2026-12")), nil},
-		"negative":       {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "-1:2026-12")), nil},
-		"not a number":   {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "x:2026-12")), nil},
-		"long period":    {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "600:2026-123")), nil},
+		"zero seconds":   {build(sessionAdmissionPath, subject, signAllowance(subject, "0:2026-12")), &session.AllowanceClaim{Period: "2026-12"}},
+		"negative":       {build(sessionAdmissionPath, subject, signAllowance(subject, "-1:2026-12")), nil},
+		"not a number":   {build(sessionAdmissionPath, subject, signAllowance(subject, "x:2026-12")), nil},
+		"long period":    {build(sessionAdmissionPath, subject, signAllowance(subject, "600:2026-123")), nil},
 		"another route":  {build(sessionPaidRelease, subject, good), nil},
-		"byok":           {build(sessionAdmissionPath, owner+":125:byok", signAllowance(http.MethodPost, sessionAdmissionPath, owner+":125:byok", "600:2026-12")), nil},
+		"byok":           {build(sessionAdmissionPath, owner+":125:byok", signAllowance(owner+":125:byok", "600:2026-12")), nil},
 		"garbage header": {build(sessionAdmissionPath, subject, "....."), nil},
 	} {
 		got := s.owner(tc.request)
@@ -89,7 +89,7 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	now := time.Now().UTC()
 	db := docstoretest.Open(t)
-	for _, uid := range []string{"free-a", "free-b", "free-c", "free-d"} {
+	for _, uid := range []string{"free-a", "free-b", "free-c", "free-d", "free-e"} {
 		if _, err := db.Raw.Collection("users").Doc(uid).Set(ctx, map[string]any{}); err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, sessionAdmissionPath, bytes.NewReader(raw))
 		request.Header.Set("X-Omi-Session-Owner", signOwner(http.MethodPost, sessionAdmissionPath, subject))
 		if grant != "" {
-			request.Header.Set(sessionAllowanceHeader, signAllowance(http.MethodPost, sessionAdmissionPath, subject, grant))
+			request.Header.Set(sessionAllowanceHeader, signAllowance(subject, grant))
 		}
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, request)
@@ -129,11 +129,12 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 		}
 		return seconds
 	}
-	// 90 seconds left: the first minute runs, the second does not fit and waits.
+	// 90 seconds left: the second minute crosses the limit and runs with its upload; the third finds nothing left.
 	post("free-a", 1000, "90:"+period)
 	post("free-a", 2000, "90:"+period)
-	if got := claimable("free-a"); got != 60 {
-		t.Fatalf("granted owner claimable = %v, want 60", got)
+	post("free-a", 3000, "90:"+period)
+	if got := claimable("free-a"); got != 120 {
+		t.Fatalf("granted owner claimable = %v, want 120", got)
 	}
 	// A funded decision admits an owner Go reads as plain Basic (a promo, say), unmetered.
 	post("free-d", 1000, "funded:"+period)
@@ -144,7 +145,8 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 	// No claim, an old edge, or another month: held, as before.
 	post("free-b", 1000, "")
 	post("free-c", 1000, "90:2020-01")
-	for _, uid := range []string{"free-b", "free-c"} {
+	post("free-e", 1000, "0:"+period) // a signed zero holds
+	for _, uid := range []string{"free-b", "free-c", "free-e"} {
 		if got := claimable(uid); got != 0 {
 			t.Fatalf("%s claimable = %v, want 0", uid, got)
 		}

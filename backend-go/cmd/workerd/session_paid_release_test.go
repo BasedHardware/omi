@@ -71,7 +71,7 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	secret := []byte("synthetic-edge-key-at-least-32-bytes")
 	states := map[string]int{}
 	edge := sessionHTTP{queue: h.Store, store: store, secret: secret, clock: clock.Fixed{T: now},
-		observeRelease: func(r sessionstore.PaidRelease) { states[r.State]++ }}
+		observeRelease: func(state string) { states[state]++ }}
 	mux := http.NewServeMux()
 	edge.mount(mux)
 	call := func(owner, body string) (int, paidReleaseReply) {

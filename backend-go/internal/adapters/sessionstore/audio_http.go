@@ -11,7 +11,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // PlanReader reads the owner's server-side subscription under the deletion
@@ -57,32 +56,49 @@ func (s *Store) Subscription(ctx context.Context, c apix.Call, _ userstail.Clien
 		v.Plan = map[string]any{"plan": plan.Plan, "limits": map[string]any{}}
 		v.Allowance = &userstail.Allowance{Mode: "managed"}
 		if !plan.paid() {
-			remaining, err := available(ctx, s.pool, a.Tenant(), plan, false)
+			remaining, known, err := releasable(ctx, s.pool, a.Tenant(), plan)
 			if err != nil {
 				return err
 			}
-			v.SecondsUsed = userstail.FreeSeconds - int64(remaining)
-			v.Allowance.Limit = new(int64(userstail.FreeSeconds))
-			v.Allowance.Remaining = new(int64(remaining))
-			if remaining < 1 {
-				v.Allowance.Mode = "on_device"
-				v.Allowance.Reason = "plan_allowance_exhausted"
+			// Without a current decision from the edge the figure would be Go's own
+			// reservations alone, which ignore minutes used in Python: name the limit
+			// and leave the remainder unknown. No limit would read as no monthly cap.
+			if !known {
+				v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+			} else if remaining < fundedSeconds/10 {
+				showRemaining(&v, remaining)
 			}
 		}
 		if held.Count > 0 {
-			held.State = "paused"
-			held.RetainLive = v.Allowance.Mode == "on_device"
-			held.ResetAt = time.Date(plan.Now.Year(), plan.Now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Unix()
-			v.Held = &held
-			v.Backlog = &userstail.Backlog{Count: held.Count, Seconds: held.Seconds, State: "waiting_choice"}
-			if held.RetainLive {
-				v.Backlog.State = "capped"
-				v.Backlog.Exhausted = true
-			}
+			showHeld(&v, held, plan.Now)
 		}
 		return nil
 	})
 	return v, err
+}
+
+// showRemaining fills the finite allowance figures.
+func showRemaining(v *userstail.Subscription, remaining float64) {
+	v.SecondsUsed = userstail.FreeSeconds - int64(min(remaining, userstail.FreeSeconds))
+	v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+	v.Allowance.Remaining = new(int64(remaining))
+	if remaining < 1 {
+		v.Allowance.Mode = "on_device"
+		v.Allowance.Reason = "plan_allowance_exhausted"
+	}
+}
+
+// showHeld fills the held audio and what the owner can do about it.
+func showHeld(v *userstail.Subscription, held userstail.HeldAudio, now time.Time) {
+	held.State = "paused"
+	held.RetainLive = v.Allowance.Mode == "on_device"
+	held.ResetAt = time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	v.Held = &held
+	v.Backlog = &userstail.Backlog{Count: held.Count, Seconds: held.Seconds, State: "waiting_choice"}
+	if held.RetainLive {
+		v.Backlog.State = "capped"
+		v.Backlog.Exhausted = true
+	}
 }
 
 // Process is the only HTTP call that can unpark existing chunks.
@@ -114,8 +130,6 @@ type PaidRelease struct {
 	State   string
 	Chunks  int64
 	Seconds float64
-	// The rest is counted only for a release under the edge's allowance claim.
-	Held, Reopened, OverLimit, NoAudio, Blocked int64
 }
 
 // ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
@@ -123,10 +137,7 @@ type PaidRelease struct {
 // for an unpaid owner, so it cannot spend the free allowance. A repeated key
 // returns its first state and releases nothing. A dry run reports the same
 // answer and writes nothing.
-//
-// With the edge's signed allowance decision, that decision replaces the plan
-// read here, and audio that expired while held is released too.
-func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
+func (s *Store) ReleasePaid(ctx context.Context, uid, key string, dryRun bool) (PaidRelease, error) {
 	out := PaidRelease{State: "unpaid"}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -134,15 +145,8 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session
 		if errors.Is(err, rules.ErrSubscription) {
 			return nil
 		}
-		if err != nil {
+		if err != nil || !plan.paid() {
 			return err
-		}
-		if bindClaim(&plan, claim); plan.Claim != nil {
-			out, err = s.releaseCovered(ctx, a, key, plan, dryRun)
-			return err
-		}
-		if !plan.paid() {
-			return nil
 		}
 		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
 		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}

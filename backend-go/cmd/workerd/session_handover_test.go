@@ -149,7 +149,7 @@ func (f *handoverFixture) vendor(route session.Route, vendor *countingVendor) bo
 	if len(leases) == 0 {
 		return false
 	}
-	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
+	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
 		f.t.Fatal(err)
 	}
 	return true
@@ -342,7 +342,7 @@ func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
 	}
 }
 
-// A failed Modulate send goes on to Soniox once, and is metered only if it may have been billed.
+// A failed Modulate send goes on to Soniox once. The owner is metered once, for the completed chunk.
 func TestHandoverModulateRefusal(t *testing.T) {
 	for name, paid := range map[string]bool{"unbilled": false, "maybe billed": true} {
 		t.Run(name, func(t *testing.T) {
@@ -358,16 +358,13 @@ func TestHandoverModulateRefusal(t *testing.T) {
 				// A real client with an unusable input refuses before any send.
 				refusal = &speech.Modulate{}
 			}
-			if err := f.gpu.executeVendor(t.Context(), t.Context(), leases[0], refusal); err == nil {
+			if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), leases[0], refusal); err == nil {
 				t.Fatal("refusal hidden")
 			}
 			f.want(session.Pending, session.Soniox)
 			f.vendor(session.Soniox, &countingVendor{words: heardWords()})
 			f.want(session.Complete, session.Soniox)
 			calls, want := 0, 1
-			if paid {
-				want = 2
-			}
 			if err := f.pool.QueryRow(t.Context(), "SELECT paid_calls FROM owner_usage").Scan(&calls); err != nil || calls != want {
 				t.Fatalf("paid calls = %d, want %d: %v", calls, want, err)
 			}

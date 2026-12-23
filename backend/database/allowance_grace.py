@@ -5,7 +5,6 @@ from typing import Any
 from google.cloud import firestore
 
 from config.support_credit import FIELD
-from database import go_paid_release
 from database._client import get_data_plane_firestore_client
 from database.account_deletion_marker import account_deletion_document
 
@@ -33,7 +32,6 @@ def write_grant(uid: str, grant_id: str, entry: dict[str, int], *, firestore_cli
         if not snapshot.exists or (snapshot.to_dict() or {}).get(FIELD):
             return False
         transaction.update(ref, {FIELD: {grant_id: entry}})
-        go_paid_release.owe(transaction, client, uid)
         return True
 
     return write(client.transaction(max_attempts=1))

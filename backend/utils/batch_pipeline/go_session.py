@@ -78,6 +78,7 @@ class Upload:
 
     def __init__(self, uid):
         self.uid = uid
+        self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
         self._journal = {}
@@ -109,6 +110,13 @@ class Upload:
 
     def handle(self):
         return upload_handle(self.keys())
+
+    def bind_capture(self, facts):
+        """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
+        encoded = _json_bytes(facts)
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
+            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        self._capture = encoded
 
     def bind_journal(self, bucket, claim):
         self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
@@ -172,6 +180,7 @@ class Upload:
                         send_by=send_by,
                         byok=byok,
                         grant=grant,
+                        capture=self._capture,
                     )
                     or accepted
                 )
@@ -180,7 +189,15 @@ class Upload:
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
         accepted = (
-            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok, grant=grant)
+            _submit(
+                self.uid,
+                b''.join([head, b','.join(part), tail]),
+                handle,
+                send_by=send_by,
+                byok=byok,
+                grant=grant,
+                capture=self._capture,
+            )
             or accepted
         )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
@@ -242,8 +259,11 @@ def _submit_failure(status, phase, error, detail=None):
     return AdmissionFailure.TRANSPORT
 
 
+# A workerd built before these facts ignores the header. Its body decoder would refuse them.
+CAPTURE_HEADER = 'X-Omi-Session-Capture'
+MAX_CAPTURE_BYTES = 4096
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
-COVER_DUE_PATH = '/internal/batch/session-cover-due'
+USAGE_PATH = '/internal/batch/session-usage'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
@@ -258,6 +278,7 @@ def _call(
     timeout=HTTP_TIMEOUT_SECONDS,
     token_timeout=None,
     grant=None,
+    capture=None,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -283,7 +304,7 @@ def _call(
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     grant_header = {}
-    if grant is not None and byok is not True:
+    if grant is not None and byok is False:
         # Its own header, signed over the proof's subject: an older workerd never reads it.
         claim = f'{grant[0]}:{grant[1]}'
         signature = _b64(
@@ -311,6 +332,7 @@ def _call(
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 **grant_header,
                 'Content-Type': 'application/json',
+                **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },
             timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
@@ -349,34 +371,14 @@ def _call(
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
-def cover_due(after, limit):
-    """Owners whose held audio is due within a day or expired with its audio kept, in uid order."""
-    origin, audience = workerd_endpoint()
-    try:
-        response = httpx.post(
-            origin + COVER_DUE_PATH,
-            json={'version': 1, 'after': after, 'limit': limit},
-            headers={'Authorization': 'Bearer ' + fetch_id_token(partial(GoogleRequest(), timeout=2), audience)},
-            timeout=30,
-            follow_redirects=False,
-        )
-        response.raise_for_status()
-        reply = response.json()
-        if reply['version'] != 1:
-            raise ValueError
-        return [owner['uid'] for owner in reply['owners'] or []]
-    except Exception as error:
-        raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
-
-
-def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):
-    """Release a covered owner's held audio. ``grant`` is the signed allowance decision; without it workerd reads the plan.
+def release_paid_held(uid, key, *, timeout, dry_run=False):
+    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
 
     A dry run answers what the release would do and writes nothing. None when workerd has
     erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
     """
     body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
-    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, grant=grant)
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
     if reply is None:
         return None
     if (
@@ -387,6 +389,20 @@ def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):
     ):
         raise GoAdmissionUnavailable('paid release receipt mismatch')
     return reply
+
+
+def usage(uid):
+    """``{'periods': {period: seconds}, 'fresh': {...}, 'metered': {...}}`` of ordinary speech workerd settled for the owner, or None."""
+    reply = _call('GET', USAGE_PATH, uid, timeout=5, token_timeout=2)
+    if not (isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('periods'), dict)):
+        return None
+    fresh = reply.get('fresh')
+    metered = reply.get('metered')
+    return {
+        'periods': reply['periods'],
+        'fresh': fresh if isinstance(fresh, dict) else {},
+        'metered': metered if isinstance(metered, dict) else {},
+    }
 
 
 def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
@@ -417,10 +433,12 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None, capture=None):
     bound = {} if send_by is None else {'send_by': send_by}
     if grant is not None:
         bound['grant'] = grant
+    if capture:
+        bound['capture'] = capture
     reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
