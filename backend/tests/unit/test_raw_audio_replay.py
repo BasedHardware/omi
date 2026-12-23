@@ -508,6 +508,7 @@ def test_each_list_page_is_charged_before_it_is_requested(bucket):
 
 
 def test_replay_never_publishes_a_lost_receipt(bucket, monkeypatch):
+    Recording(bucket, codec='opus').capture(noise(2))
     # The regional bucket is a separate one, so a strict listing consults the receipt routes.
     monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'canonical-regional')
     monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED', 'true')
@@ -515,7 +516,6 @@ def test_replay_never_publishes_a_lost_receipt(bucket, monkeypatch):
     monkeypatch.setattr(replay.raw_live_routes, 'committed_receipts', query)
     recovery = Mock(side_effect=AssertionError('replay attempted a recovery'))
     monkeypatch.setattr(replay.raw_live_source, 'receipts_after_recovery', recovery)
-    Recording(bucket, codec='opus').capture(noise(2))
     run(bucket)
     assert query.called
     recovery.assert_not_called()
