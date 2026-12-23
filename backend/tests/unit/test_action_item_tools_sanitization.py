@@ -43,6 +43,7 @@ def action_tools_module(monkeypatch):
         'send_action_item_created_notification',
         'send_action_item_data_message',
         'sync_action_item_reminder',
+        'queue_created_task_export',
     ):
         monkeypatch.setattr(tools, name, MagicMock())
     return SimpleNamespace(

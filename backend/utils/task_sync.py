@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -5,7 +6,8 @@ import httpx
 
 import database.users as users_db
 import database.action_items as action_items_db
-from utils.executors import db_executor, run_blocking
+from utils.executor_marks import no_provider_call
+from utils.executors import db_executor, postprocess_executor, run_blocking, submit_with_context
 from utils.notifications import send_apple_reminders_sync_push_async
 from utils.observability.fallback import record_fallback
 from utils.task_integrations_ops import create_task_internal
@@ -278,3 +280,30 @@ async def auto_sync_action_items_batch(uid: str, action_items: List[Dict[str, An
     except Exception as e:
         logger.error(f"Auto-sync batch failed for user {uid}: {e}")
         return [{"synced": False, "error": _AUTO_SYNC_ERROR}] * len(action_items)
+
+
+def queue_created_task_export(uid: str, action_item: Dict[str, Any]) -> None:
+    """Export a task the user just asked Omi to create by voice or chat, without delaying the reply.
+
+    ``POST /v1/action-items`` lets the phone write Apple Reminders itself. Here the server made
+    the task, so Apple Reminders needs the device push that conversation tasks also use. The task
+    is already saved: a full queue is recorded and never becomes a failed create.
+    """
+    if action_item.get('completed'):
+        return
+
+    @no_provider_call  # a task-integration export: never holds the chat turn's permit drain
+    def _run_auto_sync() -> None:
+        asyncio.run(auto_sync_action_item(uid, action_item))
+
+    try:
+        submit_with_context(postprocess_executor, _run_auto_sync)
+    except Exception as e:
+        logger.error('Task export not queued user=%s item=%s: %s', uid, action_item.get('id'), type(e).__name__)
+        record_fallback(
+            component='other',
+            from_mode='created_task_export',
+            to_mode='task_write_only',
+            reason='enqueue_failed',
+            outcome='degraded',
+        )
