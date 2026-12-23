@@ -374,6 +374,27 @@ describe('startLiveMicSession in-place reconnect', () => {
     ctrl.stop()
   })
 
+  // The test above covers a one-off live view and the kill switch: canResume() is false.
+  it('with resuming available, only the resume starts a session, not the silence', async () => {
+    const ctrl = startLiveMicSession(() => true)
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    speak()
+    latest().cb.onError(closed())
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS; i++) {
+      await vi.advanceTimersByTimeAsync(32_000)
+      latest().cb.onError(closed())
+    }
+    await vi.advanceTimersByTimeAsync(RESUME_INTERVAL_MS - 1)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls).toHaveLength(2)
+    latest().cb.onBackend('omi')
+    await vi.advanceTimersByTimeAsync(2 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(2)
+    ctrl.stop()
+  })
+
   it('a session the next silence restarted is not replaced when resuming is turned on', async () => {
     let canResume = false
     const ctrl = startLiveMicSession(() => canResume)
