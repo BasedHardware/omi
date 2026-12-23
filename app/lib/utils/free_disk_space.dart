@@ -1,4 +1,4 @@
-// The app's only reader of free disk space, so capture paths share one answer instead of each asking iOS.
+// Free disk space for capture, storage and export, so they share one answer instead of each asking iOS.
 // A kept answer must never hide a floor: near one, every call asks the volume again.
 import 'dart:io';
 
@@ -22,7 +22,7 @@ Future<int?> freeDiskBytesForPath(String path, {required bool isIOS}) async {
   return mb == null || !mb.isFinite ? null : (mb * 1024 * 1024).round();
 }
 
-/// The one way app code asks how much space the phone has left.
+/// How background and storage code asks how much space the phone has left.
 ///
 /// iOS answers by asking the CacheDelete daemon what it could purge. Three capture paths each asked every
 /// ten seconds or so, all night, on phones with hundreds of gigabytes free. An answer is reused only for as

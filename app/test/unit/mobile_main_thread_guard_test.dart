@@ -18,6 +18,8 @@ void main() {
   test('free space is read only through the cached helper', () {
     const allowed = {
       'lib/utils/free_disk_space.dart',
+      // Read once, when the user taps to download a model.
+      'lib/pages/settings/transcription_settings_page.dart',
     };
     final imports = RegExp(r'''\bimport\s+['"]package:disk_space_2/''');
     final added = Directory('lib')
