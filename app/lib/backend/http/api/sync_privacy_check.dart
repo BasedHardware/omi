@@ -15,7 +15,6 @@ enum SyncPrivacyAnswer { allowed, refused, none }
 
 /// Only for a file parked by a build that kept no reason. The server then reads a cloud sync setting the
 /// account never chose as on, like an ordinary upload. Never use it for a known privacy refusal.
-
 Future<SyncPrivacyAnswer> askUnexplainedPark(String conversation, String session, bool Function() current,
         {ApiSend? send}) =>
     _ask(conversation, session, current, noStoredReason: true, send: send);
