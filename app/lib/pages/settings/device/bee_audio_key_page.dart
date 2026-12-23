@@ -69,6 +69,8 @@ String beeFetchFailureText(AppLocalizations l10n, BeeFetchFailure failure) => sw
       BeeFetchFailure.serverError => l10n.beeFetchServerError,
     };
 
+Timer? _beeKeyExpiryTimer;
+
 /// Expire the key even if the page closes. iOS can do this without a paste prompt.
 Future<void> copyBeeKey(BuildContext context, String text) async {
   if (Platform.isIOS) {
@@ -77,11 +79,18 @@ Future<void> copyBeeKey(BuildContext context, String text) async {
     return;
   }
   if (!await OmiClipboard.copy(context, text)) return;
-  unawaited(Future<void>.delayed(const Duration(minutes: 1), () async {
-    if ((await Clipboard.getData(Clipboard.kTextPlain))?.text == text) {
-      await Clipboard.setData(const ClipboardData(text: '')); // omi-ux-allow: raw-clipboard -- expire only the Bee key
+  _beeKeyExpiryTimer?.cancel();
+  late final Timer expiry;
+  expiry = Timer(const Duration(minutes: 1), () async {
+    final current = await Clipboard.getData(Clipboard.kTextPlain);
+    if (_beeKeyExpiryTimer != expiry) return;
+    _beeKeyExpiryTimer = null;
+    // Android may deny clipboard reads while Omi is in the background.
+    if (current == null || current.text == text) {
+      await Clipboard.setData(const ClipboardData(text: '')); // omi-ux-allow: raw-clipboard -- expire the Bee key
     }
-  }));
+  });
+  _beeKeyExpiryTimer = expiry;
 }
 
 class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {

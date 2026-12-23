@@ -240,7 +240,7 @@ final class QuickActionsIconPatcher: NSObject {
     FlutterMethodChannel(name: "com.omi/bee_clipboard", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "copy", let key = call.arguments as? String else { return result(FlutterMethodNotImplemented) }
       UIPasteboard.general.setItems([["public.utf8-plain-text": key]],
-                                    options: [.expirationDate: Date().addingTimeInterval(60)])
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
       result(nil)
     }
     FlutterMethodChannel(name: "com.omi/disk_space", binaryMessenger: messenger).setMethodCallHandler { call, result in
