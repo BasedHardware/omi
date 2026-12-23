@@ -186,6 +186,49 @@ def test_media_without_a_manifest_is_counted_kept_and_recovered_by_its_writer(wo
     assert {pack['path'] for pack in _strict(world)} == {receipt.path}
 
 
+def test_gzip_manifest_is_recovered_like_a_plain_one(world):
+    world.monkeypatch.setenv('AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT', '100')
+    _die(world, 'before_receipt')
+    (manifest,) = [blob for name, blob in world.regional.blobs.items() if name.startswith('audio-outbox/')]
+    assert manifest.data[:2] == b'\x1f\x8b'
+    packs = _strict(world)
+    assert packs and raw_audio_read.read_pack(world.private, packs[0]['path'], UID) == MEDIA * 2
+    assert _commit().to_dict() == _route(world)['receipt']
+
+
+@pytest.mark.parametrize('point, empty', [(None, True), ('before_media', False), ('before_receipt', False)])
+def test_quiet_check_never_calls_a_recording_empty_while_a_pack_is_pending(world, point, empty):
+    from utils.conversations import quiet_finalization
+
+    world.monkeypatch.setattr(quiet_finalization, 'assert_batch_write_allowed', lambda *a, **kw: None)
+    if point:
+        _die(world, point)
+    assert quiet_finalization._empty_storage_proof(None, UID, CID, firestore_client=world.db) is empty
+
+
+def test_merge_publishes_a_stopped_writers_pack_or_stops_before_the_sources_are_deleted(world):
+    from utils.other.raw_live_source import publish_pending_packs
+
+    _die(world, 'before_receipt')
+    with world.monkeypatch.context() as patch:
+
+        def refuse(*args):
+            raise ServiceUnavailable('down')
+
+        patch.setattr(raw_live_route_writes, 'publish', refuse)
+        with pytest.raises(RuntimeError, match='could not be published yet'):
+            publish_pending_packs(world.private, UID, CID)
+    publish_pending_packs(world.private, UID, CID)
+    assert _route(world)['published_for'] == CID
+
+
+def test_merge_is_not_blocked_for_good_by_media_without_a_manifest(world):
+    from utils.other.raw_live_source import publish_pending_packs
+
+    _die(world, 'after_media')
+    publish_pending_packs(world.private, UID, CID)
+
+
 def test_reservation_without_media_is_not_a_lost_pack(world):
     _die(world, 'before_media')
     counts = _counts()

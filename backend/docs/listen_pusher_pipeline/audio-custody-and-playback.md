@@ -234,7 +234,7 @@ for raw-only history. Archive tail flushing runs after STT drain, outside its de
 Regional cache routing never relocates canonical capture. Account and conversation
 deletion purge live and noncurrent generations across configured buckets.
 
-Limits of replacing that PCM: [replay runbook](../runbooks/raw-audio-replay.md).
+Replacing that PCM: [replay runbook](../runbooks/raw-audio-replay.md).
 
 The [archive runbook](../runbooks/sync-ingest-archive.md) owns flag phases, bucket
 provisioning, C023 estimates, playback/byte/deletion canaries and the per-phase

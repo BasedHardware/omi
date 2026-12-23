@@ -22,9 +22,12 @@ from utils.other.audio_outbox_metrics import (
     RegionalPackRecoveryReason as Reason,
     record_unrecovered_pack,
 )
+from utils.other.audio_manifest_codec import decode_manifest
 from utils.other.gcs_read_reuse import discovery_fields
 
 MAX_RECOVERY_SECONDS = 60
+# Stored bytes that no retry here can place. Every other failure can pass.
+PERMANENT = frozenset({Reason.MISSING_MANIFEST, Reason.INVALID})
 
 
 class _Unrecovered(Exception):
@@ -33,8 +36,11 @@ class _Unrecovered(Exception):
         self.reason = reason
 
 
-def receipts_after_recovery(bucket, uid, cid, *, deadline, timeout, limit):
-    """Committed receipts, including those this call publishes. No pending route means no storage call."""
+def receipts_after_recovery(bucket, uid, cid, *, deadline, timeout, limit, require=False):
+    """Committed receipts, including those this call publishes. No pending route means no storage call.
+
+    ``require`` raises when a pack may still be recoverable, for a caller that deletes the source next.
+    """
     routes = raw_live_routes.committed_and_pending_routes(
         uid, cid, limit=limit + 1, timeout=io_timeout(deadline, timeout)
     )
@@ -45,7 +51,10 @@ def receipts_after_recovery(bucket, uid, cid, *, deadline, timeout, limit):
     if pending:
         # Leave at least half of the caller's time for its own reads.
         stop = time.monotonic() + io_timeout(deadline, MAX_RECOVERY_SECONDS) / 2
-        receipts.extend(_recover(bucket, uid, cid, pending, stop=stop, timeout=timeout, limit=limit))
+        recovered, failures = _recover(bucket, uid, cid, pending, stop=stop, timeout=timeout, limit=limit)
+        if require and not PERMANENT.issuperset(failures):
+            raise RuntimeError('stored regional audio could not be published yet')
+        receipts.extend(recovered)
     return receipts
 
 
@@ -75,7 +84,7 @@ def _recover(bucket, uid, cid, pending, *, stop, timeout, limit):
             reason='timeout' if Reason.TIMEOUT in failures else 'other',
             outcome='degraded',
         )
-    return recovered
+    return recovered, failures
 
 
 def _reason(error) -> Reason:
@@ -104,6 +113,7 @@ def _read(blob, uid, generation, *, stop, timeout):
     metadata = blob.metadata or {}
     if metadata.get('encrypted') == 'true':
         raw = encryption.decrypt_audio_file(raw, uid)
+    raw = decode_manifest(raw, metadata, MAX_MANIFEST_BYTES)  # Plain bytes unless a manifest names an encoding.
     digest = hashlib.sha256(raw).hexdigest()
     if digest != metadata.get('sha256'):
         raise ValueError('stored custody object checksum mismatch')
