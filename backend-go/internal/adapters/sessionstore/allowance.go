@@ -338,15 +338,13 @@ func releaseFitting(ctx context.Context, tx pgx.Tx, uid, period string, left flo
 	return reserve(ctx, tx, uid, grantKey+period, period, "processing", seconds)
 }
 
-// releaseSettled gives the seconds a settled chunk did not use to the owner's
-// held audio, on the word of the latest signed decision while it is current.
-// It runs after the settlement committed and never undoes it: what it misses,
-// the owner's next settlement or upload releases.
+// releaseSettled gives the seconds a settled chunk did not use to the owner's held audio, while the latest
+// signed decision is current. It never undoes the settlement: the next one, or an upload, retries a miss.
 func (s *Store) releaseSettled(ctx context.Context, uid string) {
 	if s.Plans == nil || s.Plans.Clock == nil {
 		return
 	}
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	if err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
@@ -360,9 +358,8 @@ func (s *Store) releaseSettled(ctx context.Context, uid string) {
 			return err // a funded owner's held audio has its own release
 		}
 		return releaseFitting(ctx, tx, uid, period, left)
-	})
-	if err != nil {
-		return // the audio stays held, and the next settlement or upload tries again
+	}); err != nil {
+		return // the audio stays held
 	}
 }
 
