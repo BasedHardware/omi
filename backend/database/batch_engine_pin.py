@@ -422,7 +422,9 @@ def _project_external_receipts(
     project(client.transaction(max_attempts=1) if seal_only else client.transaction())
 
 
-def advance_seal_only_handback(store, uid, epoch, after, page, *, token, guard, proof=None, reclaim_after=None):
+def advance_seal_only_handback(
+    store, uid, epoch, after, page, *, token, guard, proof=None, reclaim_after=None, until=None
+):
     """Advance the dedicated import with SQL already fenced by the trusted caller.
 
     None parks the owner. Only a verified empty terminal page releases it.
@@ -440,6 +442,7 @@ def advance_seal_only_handback(store, uid, epoch, after, page, *, token, guard, 
             operator_check=guard,
             reclaim_after=reclaim_after,
             seal_only=True,
+            operator_until=until,
         )
     if page:
         return _project_external_receipts(
@@ -469,6 +472,7 @@ def _transition_handback(
     operator_proof=None,
     reclaim_after=None,
     seal_only=False,
+    operator_until=None,
 ) -> EnginePin:
     from google.cloud import firestore
 
@@ -502,13 +506,15 @@ def _transition_handback(
                     raise GoCohortRefused('handback receipts or privacy generation changed')
             elif pin.engine != 'to_go' or HANDBACK_LEASE in owner:
                 raise GoCohortRefused('cannot claim handback lease')
+            maximum = snap.read_time + timedelta(minutes=15)
+            if seal_only and not (isinstance(operator_until, datetime) and snap.read_time < operator_until <= maximum):
+                raise GoCohortRefused('invalid dedicated handback deadline')
             lease_update[HANDBACK_LEASE] = {
                 'token': operator_token,
                 'proof': operator_proof,
                 **({'seal_only': True} if seal_only else {}),
                 'epoch': pin.epoch,
-                # Longer than the private child's ten minute lifetime, no renewal.
-                'until': snap.read_time + timedelta(minutes=15),
+                'until': operator_until if seal_only else maximum,
             }
         else:
             _check_handback_writer(owner, snap.read_time, operator_token)

@@ -60,7 +60,9 @@ WHERE NOT (p.refused OR p.deleting OR p.purge_staging)
  AND (SELECT count(*)=1 AND count(erasure_salt)=1 FROM queue_settings)
  AND NOT EXISTS (SELECT FROM queue_erasure WHERE tenant_hash=(
    SELECT sha256(erasure_salt || convert_to(q.uid,'UTF8')) FROM queue_settings))
- AND NOT EXISTS (SELECT FROM session_privacy_purges WHERE uid=q.uid AND finished_at IS NULL)
+ AND NOT EXISTS (SELECT FROM session_privacy_purges WHERE uid=q.uid
+                  AND (finished_at IS NULL OR greatest(enqueued_at, fenced_at, finished_at)
+                       >= TIMESTAMPTZ '2026-12-23 02:38:00+00'))
 """
 
 # Row versions catch replacements without reading media, text or paths.
@@ -82,6 +84,7 @@ class OwnerSnapshot(TypedDict):
     active: bool
     privacy_generation: int
     binding: bytes
+    digest: str
 
 
 def _guard(conn, uid, deadline=None, *, reserve=0):
@@ -141,7 +144,6 @@ def _read(conn, uid: str, epoch: int) -> OwnerSnapshot:
     material = [
         uid,
         epoch,
-        pid,
         generation,
         privacy,
         tenant,
@@ -149,6 +151,7 @@ def _read(conn, uid: str, epoch: int) -> OwnerSnapshot:
         rows,
         [(s, n, v.hex() if v else '') for s, n, v in versions],
     ]
+    digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
     return {
         'at': at,
         'sealed_through': sealed,
@@ -156,7 +159,8 @@ def _read(conn, uid: str, epoch: int) -> OwnerSnapshot:
         'receipts': receipts,
         'active': bool(active or unfinished or busy or counts.get('pending') or counts.get('reserved')),
         'privacy_generation': generation,
-        'binding': hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).digest(),
+        'binding': hashlib.sha256(f'{pid}:{digest}'.encode()).digest(),
+        'digest': digest,
     }
 
 

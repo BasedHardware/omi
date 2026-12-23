@@ -20,7 +20,8 @@ Resolve the following only in the trusted process.
   operator approval through the controller. Pin the only serving Sync
   revision at 100%. Inventory all API, workers and all-role Python revisions
   including tags, backfill, integration and outstanding requests, plus every
-  apid pod and operator. Confirm every Python and Go writer runs the dedicated
+  apid pod and operator. Include backend-listen, pusher, listend,
+  pushd and workerd with all tagged and draining instances. Confirm every Python and Go writer runs the dedicated
   lease guard, older revisions have drained, and other operators are stopped.
   Refuse any extra, missing, stale or ambiguous writer. Freeze deployments
   until the attempt and independent verification end.
@@ -30,10 +31,21 @@ Resolve the following only in the trusted process.
   approved (UID, epoch) pairs in `Approval.allowed` in immutable order. First
   come 31 previous owners with 110 to 4,002 receipts, then 29 previous and
   five new owners with 0 to 100. Exclude the protected and personal owners.
-  At the frozen 02:38 UTC screen on 23 December, pin all 65 counts in
-  `Evidence.frozen_counts` and independently approve
-  `roster(snapshot, allowed, frozen_counts)` as `Evidence.approved_roster`.
-  Set `Approval.count` to the selected owner's original count. Never
+  The 02:38 UTC snapshot on 23 December proves membership and group
+  ranges only. Approve `roster(snapshot, allowed)` as `Evidence.approved_roster`.
+  Permanently exclude the one erased owner in the first 31, bound to both
+  `Approval.excluded` and `Evidence.excluded`. Never inspect that owner,
+  recreate a record, count them as confirmed or replace their roster slot.
+  Stop on any pending SQL purge, or one queued, fenced or completed since
+  02:38 UTC, at each read, including recovery.
+* In a separate UTC preflight cycle before selection, freeze new committed
+  counts from primary for the other 64 owners in roster order. Keep a
+  single null at the erased slot in `Evidence.frozen_counts`. Authenticate
+  `receipt_pin(approved_roster, screened_at, frozen_counts, excluded)`
+  as both `Approval.counts_pin` and `Evidence.approved_counts_pin` for
+  every wave and recovery. The separate screen must finish strictly before
+  `Approval.selected_at`, both in UTC epoch seconds. Set `Approval.count` to
+  the selected owner's pinned count. Never
   recompute an approval from a fresh observation or move an owner between
   groups to make the counts agree.
 * Obtain one private, non-pooled psycopg3 connection to the verified workerd
@@ -67,13 +79,23 @@ The host must implement these operations, with no network retries.
   nonnegative generation that changes on every new recording or upload,
   or None for a currently busy owner. Missing, stale or partial coverage
   must raise. A process-local Listen registry cannot establish this.
+* `writer_fence(approval, limit)` must provide a verified exclusive guard
+  shared with every activity, account, privacy and receipt writer before
+  parking and through the SQL commit. Call `held(approval, limit)` on the
+  guard at each boundary. It must guarantee exclusion until context exit,
+  including loss of the client's response. Require a verified PESSIMISTIC
+  database. The service holds a one-attempt read-write Firestore transaction
+  over the owner, authority, activity and approved ledger reads across the
+  SQL seal. Never substitute a read-only snapshot or a process-local mutex.
+  A real shared fence and complete activity coverage are activation blockers.
 * `claim_once(approval, backup)` atomically compares and consumes the exact
   approved attempt, reserving the sole active slot and durably storing the
   private preimage. It returns literal true only for the first success.
   `read_backup(attempt)` must independently return those exact bytes. This
   encrypted incident record contains only the owner key, epoch, engine,
   prior attempt, seal, cursor, original receipt triples, existing ledger
-  keys, status counts and privacy/activity generations. Scope it to the
+  keys, exact lease proof, token and deadline, counts pin, SQL row digest,
+  status counts and privacy/activity generations. Scope it to the
   approved operators, enforce erasure and expiry, and never print it.
 * `fresh_reader()` opens a new verified primary session. Between sessions
   the durable active slot still excludes other attempts. After comparing
@@ -81,7 +103,7 @@ The host must implement these operations, with no network retries.
   `mark_verified_once(approval, proof)` records the result atomically.
   It must not authorize any other owner. Require independent replay,
   no new errors and separate approval before each wave. Start with one
-  of the 31, then five, then the remaining 25, then the 34. Only one
+  of the eligible 30, then five, then the remaining 24, then the 34. Only one
   owner can run at a time. Remove temporary access when finished.
 
 ## Failure and recovery
@@ -92,7 +114,7 @@ missing response or process exit stops the entire queue. Alert the incident
 operator with counts only. Check the private active slot before any restart.
 
 The first Firestore mutation parks the exact epoch at `to_python` and takes
-a 15-minute non-renewable lease. A lost reply may follow a committed park.
+a non-renewable lease ending at the approved deadline within 15 minutes. A lost reply may follow a committed park.
 **The first forward-only SQL change is the commit of the dedicated seal.**
 Never lower the watermark, reopen a prior epoch, delete a receipt, reset
 the cursor, clear a lease manually or change any chunk. SQL and Firestore
@@ -107,7 +129,11 @@ explicitly audited recovery after lease expiry and termination of the old
 process may claim a new attempt. Set `prior` to the previous attempt and
 `reclaim_after` to the exact observed cursor or the empty string before
 page one. Recheck the original approval, generation, full SQL evidence and
-imported ledger prefix. A changed cancellation, activity generation,
+imported ledger prefix. Each check reads every ID from the approved SQL
+manifest with a field mask. Only the original existing IDs plus the exact
+committed prefix may exist. Compare the PID-independent SQL version digest
+across attempts and independent sessions. A second binding also enforces
+same-session continuity during SQL work. A changed cancellation, activity generation,
 missing receipt, competing writer or expired approval stops recovery.
 If Python is already at the next epoch, independently reconcile the final
 ledger and SQL readback. Never repeat the transfer to recover a lost reply.

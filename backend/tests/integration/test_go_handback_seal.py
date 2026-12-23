@@ -431,3 +431,19 @@ def test_explicitly_empty_receipts_require_existing_tenant_and_authority(pair):
     assert result['sealed_through'] == 7 and not result['receipts']
     with handback.frozen_owner(db, UID, EPOCH, result, expires()):
         assert db.execute('SELECT count(*) FROM session_external_receipts').fetchone() == (0,)
+
+
+@pytest.mark.parametrize('finished', ['2026-12-01 00:00:01+00', '2026-12-23 02:38:00+00', '2026-12-23 03:00:00+00'])
+def test_purge_since_roster_is_never_replayed(pair, finished):
+    db, other = pair
+    other.execute(
+        """INSERT INTO session_privacy_purges(uid,enqueued_at,finished_at)
+                     SELECT uid,'2026-12-01 00:00:00+00',%s FROM queue_tenants""",
+        (finished,),
+    )
+    if finished.startswith('2026-12-01'):
+        assert seal(db, observed(db))['sealed_through'] == 7
+    else:
+        with pytest.raises(ValueError):
+            observed(db)
+        assert not other.execute('SELECT FROM session_engine_seals').fetchall()

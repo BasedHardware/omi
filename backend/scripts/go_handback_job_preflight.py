@@ -7,6 +7,7 @@ by Release. A passing comparison cannot authorize a job or a database login.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -16,7 +17,20 @@ from scripts.go_handback_screen import member
 
 JOB = 'backend-sync-handback-29267'
 IDENTITY = 'handback-29267@based-hardware.iam.gserviceaccount.com'
-SERVICES = frozenset({'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'apid'})
+SERVICES = frozenset(
+    {
+        'backend',
+        'backend-sync',
+        'backend-sync-backfill',
+        'backend-integration',
+        'apid',
+        'backend-listen',
+        'pusher',
+        'listend',
+        'pushd',
+        'workerd',
+    }
+)
 WINDOW = ('2026-12-22T11:15:00Z', '2026-12-22T13:15:00Z')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 
@@ -44,6 +58,10 @@ class Approval:
     allowed: tuple[tuple[str, int], ...]
     wave: str
     count: int
+    screened_at: int
+    selected_at: int
+    counts_pin: str
+    excluded: tuple[str, int]
     # An explicitly re-approved recovery names the immutable prior attempt.
     prior: str | None = None
     reclaim_after: str | None = None
@@ -68,14 +86,30 @@ class Evidence:
     confirmed: frozenset[tuple[str, int]]
     blocked: bool
     personal_owner: str
-    frozen_counts: tuple[int, ...]
+    frozen_counts: tuple[int | None, ...]
     approved_roster: str
+    excluded: tuple[str, int]
+    approved_counts_pin: str
 
 
-def roster(snapshot, allowed, counts):
-    require(len(counts) == len(allowed) == 65)
-    require(all(type(n) is int and (110 <= n <= 4002 if i < 31 else 0 <= n <= 100) for i, n in enumerate(counts)))
-    material = json.dumps(['2026-12-23T02:38:00Z', snapshot, allowed, counts], separators=(',', ':'))
+def roster(snapshot, allowed):
+    require(len(allowed) == 65)
+    material = json.dumps(['2026-12-23T02:38:00Z', snapshot, allowed], separators=(',', ':'))
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def receipt_pin(membership, screened_at, counts, excluded):
+    require(type(screened_at) is int and screened_at > datetime(2026, 12, 23, 2, 38, tzinfo=timezone.utc).timestamp())
+    require(len(counts) == 65)
+    require(counts.count(None) == 1 and counts.index(None) < 31)
+    require(
+        all(
+            type(n) is int and (110 <= n <= 4002 if i < 31 else 0 <= n <= 100)
+            for i, n in enumerate(counts)
+            if n is not None
+        )
+    )
+    material = json.dumps([membership, screened_at, counts, excluded], separators=(',', ':'))
     return hashlib.sha256(material.encode()).hexdigest()
 
 
@@ -137,7 +171,17 @@ def check(approval, evidence, groups, env, *, project, account, now):
         require(
             pair[0] not in (protected, evidence.personal_owner) and member(groups, pair[0]) == _positive_epoch(pair)
         )
-    require(evidence.approved_roster == roster(approval.snapshot, approval.allowed, evidence.frozen_counts))
+    require(evidence.approved_roster == roster(approval.snapshot, approval.allowed))
+    excluded = _positive_epoch(approval.excluded)
+    require(excluded == _positive_epoch(evidence.excluded) and excluded in approval.allowed[:31])
+    require(excluded != target and excluded not in evidence.confirmed)
+    require(
+        approval.counts_pin
+        == evidence.approved_counts_pin
+        == receipt_pin(evidence.approved_roster, approval.screened_at, evidence.frozen_counts, excluded)
+    )
+    require(evidence.frozen_counts[approval.allowed.index(excluded)] is None)
+    require(type(approval.selected_at) is int and approval.screened_at < approval.selected_at <= evidence.observed)
     require(approval.count == evidence.frozen_counts[approval.allowed.index(target)])
     confirmed = evidence.confirmed
     require(evidence.blocked is False and confirmed <= set(approval.allowed) and target not in confirmed)
@@ -145,6 +189,7 @@ def check(approval, evidence, groups, env, *, project, account, now):
     first = set(approval.allowed[:31])
     require(all(uid in groups['previous'] for uid, _ in first))
     require(sum(uid in groups['new'] for uid, _ in approval.allowed[31:]) == 5)
+    first.remove(excluded)
     require(type(approval.count) is int and 0 <= approval.count <= 4002)
     require(approval.count >= 110 if target in first else approval.count <= 100)
     if approval.wave == 'canary':
@@ -154,7 +199,7 @@ def check(approval, evidence, groups, env, *, project, account, now):
         if approval.wave == 'five':
             require(confirmed <= first and len(confirmed) in range(1, 6) and target in first)
         elif approval.wave == 'remaining':
-            require(confirmed <= first and len(confirmed) in range(6, 31) and target in first)
+            require(confirmed <= first and len(confirmed) in range(6, len(first)) and target in first)
         else:
             require(approval.wave == 'unstarted' and first <= confirmed and target in approval.allowed[31:])
     require(member(groups, target[0]) == target)

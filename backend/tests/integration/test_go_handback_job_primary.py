@@ -17,7 +17,9 @@ from tests.unit.test_go_handback_job import task, start, plane, owner_clock, gro
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize('case', ['complete', 'concurrent', 'active', 'wrong_privacy', 'interrupted'])
+@pytest.mark.parametrize(
+    'case', ['complete', 'concurrent', 'active', 'wrong_privacy', 'interrupted', 'changed_version', 'new_purge']
+)
 def test_private_job_over_real_sql(task, pair, cluster, case, monkeypatch):
     db, other = pair
     db.execute('SELECT pg_advisory_unlock_all()')
@@ -47,10 +49,15 @@ def test_private_job_over_real_sql(task, pair, cluster, case, monkeypatch):
         count=111,
     )
     counts = (111, *task.evidence.frozen_counts[1:])
+    membership = controls.roster(approval.snapshot, approval.allowed)
+    approval = replace(
+        approval, counts_pin=controls.receipt_pin(membership, approval.screened_at, counts, approval.excluded)
+    )
     task.evidence = replace(
         task.evidence,
         frozen_counts=counts,
-        approved_roster=controls.roster(approval.snapshot, approval.allowed, counts),
+        approved_roster=membership,
+        approved_counts_pin=approval.counts_pin,
     )
 
     def reader():
@@ -71,19 +78,39 @@ def test_private_job_over_real_sql(task, pair, cluster, case, monkeypatch):
             return None if task.fire.rows[owner].get('go_batch_handback_cursor') else 1
 
         task.idle_generation = idle
+    if case == 'changed_version':
+
+        def changed_reader():
+            other.execute("UPDATE session_chunks SET state=state")
+            return reader()
+
+        task.fresh_reader = changed_reader
+    if case == 'new_purge':
+        idle_before = task.idle_generation
+
+        def purge(approval, tx):
+            if task.fire.rows[owner]['batch_engine'] == 'to_python':
+                other.execute("INSERT INTO session_privacy_purges(uid,finished_at) SELECT uid,now() FROM queue_tenants")
+            return idle_before(approval, tx)
+
+        task.idle_generation = purge
     before = unchanged(other)
 
     def apply():
         return job.execute(task.fire.store, db, task, approval, selected)
 
-    if case in ('concurrent', 'wrong_privacy', 'interrupted'):
+    if case in ('concurrent', 'wrong_privacy', 'interrupted', 'changed_version', 'new_purge'):
         with pytest.raises(job.ReconciliationRequired):
             apply()
     elif case == 'active':
         assert apply() == 'deferred'
     else:
         assert apply() == 'verified'
-    assert unchanged(other) == before
+    if case == 'new_purge':
+        assert other.execute('SELECT count(finished_at) FROM session_privacy_purges').fetchone() == (1,)
+        assert unchanged(other)[:-1] == before[:-1]
+    else:
+        assert unchanged(other) == before
     task.fire.seal.assert_not_called()
     seals = other.execute('SELECT uid,sealed_through FROM session_engine_seals').fetchall()
     if case == 'complete':
@@ -91,6 +118,12 @@ def test_private_job_over_real_sql(task, pair, cluster, case, monkeypatch):
         assert task.fire.rows[owner] == {'batch_engine': 'python', 'batch_engine_epoch': 8}
         assert task.fire.rows[('users', UID, 'sync_content_ledger', '2'.zfill(64))]['status'] == 'owner_cancelled'
         assert len(task.confirmations) == 1
+    elif case == 'new_purge':
+        assert not seals and task.fire.rows[owner]['batch_engine'] == 'to_python'
+        assert not task.confirmations
+    elif case == 'changed_version':
+        assert seals == [(UID, 7)] and task.fire.rows[owner]['batch_engine'] == 'python'
+        assert not task.confirmations
     elif case == 'interrupted':
         assert seals == [(UID, 7)]
         assert task.fire.rows[owner]['batch_engine'] == 'to_python'

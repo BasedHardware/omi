@@ -12,6 +12,8 @@ import sys
 import time
 from uuid import uuid4
 
+from google.cloud import firestore
+
 from database import batch_engine_pin as pins
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.sync_content_documents import sync_content_document
@@ -39,6 +41,7 @@ def summary(row: sql.OwnerSnapshot, epoch):
     require(row['active'] is False)
     require(type(row['privacy_generation']) is int and row['privacy_generation'] >= 0)
     require(type(row['binding']) is bytes and row['binding'])
+    require(valid_cursor(row['digest']))
     counts = row['chunks_by_status']
     require(type(counts) is dict and all(type(v) is int and v >= 0 for v in counts.values()))
     require(not counts.get('pending') and not counts.get('reserved'))
@@ -52,14 +55,14 @@ def summary(row: sql.OwnerSnapshot, epoch):
             raise ValueError('invalid metadata')
         require(valid_cursor(key) and key > previous and is_handle(handle) and type(cancelled) is bool)
         previous = key
-    return {key: row[key] for key in ('chunks_by_status', 'privacy_generation', 'receipts')}
+    return {key: row[key] for key in ('chunks_by_status', 'privacy_generation', 'receipts', 'digest')}
 
 
 def encode(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
-def ledger(store, tx, uid, epoch, rows, through):
+def ledger(store, tx, uid, epoch, rows):
     existing = []
     for offset in range(0, len(rows), PAGE):
         batch = {k: (h, c) for k, h, c in rows[offset : offset + PAGE]}
@@ -69,7 +72,6 @@ def ledger(store, tx, uid, epoch, rows, through):
         ):
             handle, cancelled = batch.pop(snap.id)
             if not snap.exists:
-                require(snap.id > through)
                 continue
             data = snap.to_dict()
             require(data.get('engine') == 'go' and type(data.get('engine_epoch')) is int)
@@ -112,7 +114,13 @@ def _transfer(store, conn, host, approval, groups, role):
     offset = 0 if not cursor else [r[0] for r in rows].index(cursor) + 1
     require(offset == len(rows) or offset % PAGE == 0)
 
-    def verify(tx, owner, pin, after, subset, *, original=False):
+    limit = datetime.fromtimestamp(deadline, timezone.utc)
+    saved = json.loads(host.read_backup(approval.prior)) if prior else None
+    original_ids = None if saved is None else set(saved['existing'])
+    expected_ids = None if original_ids is None else original_ids.union(row[0] for row in rows[:offset])
+    proof = None
+
+    def verify(tx, owner, pin, after, *, original=False):
         require(read_control(store, REVISION, transaction=tx)['locked_by'] == 'lead')
         require(pins.read_pin(owner) == pin)
         require(owner.get(CURSOR) == (after or None) and (CURSOR in owner) == bool(after))
@@ -122,34 +130,50 @@ def _transfer(store, conn, host, approval, groups, role):
             require(owner.get(pins.EXTERNAL_PIN) is True)
         lease = owner.get(pins.HANDBACK_LEASE)
         if pin == parked:
-            require(lease['seal_only'] is True and lease['epoch'] == epoch)
+            require(lease['seal_only'] is True and type(lease['epoch']) is int and lease['epoch'] == epoch)
             if original:
+                if saved is None:
+                    raise ValueError('missing audited prior')
                 require(prior and lease['until'].timestamp() <= time.time())
+                require(lease['token'] == saved['token'] and lease['proof'] == saved['proof'])
+                require(lease['until'] == datetime.fromtimestamp(saved['until'], timezone.utc))
             else:
-                require(lease['token'] == token and lease['until'].timestamp() - time.time() > 20)
+                require(lease['token'] == token and lease['proof'] == proof and lease['until'] == limit)
         else:
             require(pins.HANDBACK_LEASE not in owner)
         require(pins.read_seal_only_authority(store.client, tx, uid) == before['privacy_generation'])
-        seen = ledger(store, tx, uid, epoch, subset, rows[-1][0] if pin == final and rows else after)
+        seen = ledger(store, tx, uid, epoch, rows)
+        if expected_ids is not None:
+            require(seen == sorted(expected_ids))
         observed = host.idle_generation(approval, tx)
         if activity is not None:
             require(observed == activity and type(observed) is int)
         gate()
         return observed, seen
 
-    def observe(pin, after, subset, *, original=False):
+    def observe(pin, after, *, original=False):
         def read(view):
             snap = ref.get(transaction=view.transaction, field_paths=pins.JOB_OWNER_FIELDS, timeout=2, retry=None)
-            return verify(view.transaction, snap.to_dict() or {}, pin, after, subset, original=original)
+            return verify(view.transaction, snap.to_dict() or {}, pin, after, original=original)
 
         return store.run_read_only(read)
 
     source = parked if prior else initial
-    activity, existing = observe(source, cursor, rows, original=True)
+    activity, existing = observe(source, cursor, original=True)
     if activity is None and not prior:
         return 'deferred'
     require(type(activity) is int and activity >= 0)
-    evidence = dict(owner=privacy_owner_key(uid), epoch=epoch, activity=activity, **baseline)
+    if original_ids is None:
+        original_ids = set(existing)
+        expected_ids = set(existing)
+    evidence = dict(
+        owner=privacy_owner_key(uid),
+        epoch=epoch,
+        activity=activity,
+        counts_pin=approval.counts_pin,
+        existing=sorted(original_ids),
+        **baseline
+    )
     proof = hashlib.sha256(encode(evidence)).hexdigest()
     backup = encode(
         dict(
@@ -157,13 +181,15 @@ def _transfer(store, conn, host, approval, groups, role):
             seal=before['sealed_through'],
             engine=source.engine,
             cursor=cursor,
-            existing=existing,
+            existing=sorted(original_ids),
+            token=token,
+            proof=proof,
+            until=deadline,
             prior=approval.prior,
         )
     )
-    if prior:
-        saved = json.loads(host.read_backup(approval.prior))
-        require(saved['evidence'] == evidence and set(saved['existing']) <= set(existing))
+    if saved is not None:
+        require(saved['evidence'] == evidence and saved['proof'] == proof)
         require(before['sealed_through'] in (saved['seal'], epoch))
     gate()
     # Atomic compare and consume of this exact approved attempt and its private
@@ -173,48 +199,60 @@ def _transfer(store, conn, host, approval, groups, role):
 
     def park_guard(tx, owner, page):
         require(page is None)
-        require(verify(tx, owner, source, cursor, rows, original=True)[1] == existing)
+        require(verify(tx, owner, source, cursor, original=True)[1] == existing)
+        require(fence.held(approval, limit) is True)
 
-    initial_limit = datetime.fromtimestamp(deadline, timezone.utc)
-    with sql.frozen_owner(conn, uid, epoch, before, initial_limit, before_park=True) as current, bounded():
-        require(summary(current, epoch) == baseline and current['sealed_through'] == before['sealed_through'])
-        pins.advance_seal_only_handback(
-            store,
-            uid,
-            epoch,
-            cursor,
-            None,
-            token=token,
-            proof=proof,
-            guard=park_guard,
-            reclaim_after=approval.reclaim_after,
-        )
-    observe(parked, cursor, rows)
-    lease = ref.get(field_paths=pins.JOB_OWNER_FIELDS, timeout=2, retry=None).to_dict()[pins.HANDBACK_LEASE]
-    require(lease['token'] == token)
-    deadline = min(deadline, lease['until'].timestamp())
-    gate()
-    limit = datetime.fromtimestamp(deadline, timezone.utc)
+    # Hold a one-shot, pessimistic read-write transaction across the SQL
+    # commit. Also require the shared writer fence, including activity outside
+    # Firestore. A read-only transaction would release us with just a snapshot.
+    @firestore.transactional
+    def seal(tx):
+        def check_parked():
+            snap = ref.get(transaction=tx, field_paths=pins.JOB_OWNER_FIELDS, timeout=2, retry=None)
+            verify(tx, snap.to_dict() or {}, parked, cursor)
+            return fence.held(approval, limit) is True
 
-    def check_parked():
+        result = sql.seal_owner(conn, uid, epoch, before, limit, check_parked=check_parked)
+        require(fence.held(approval, limit) is True)
+        return result
+
+    with host.writer_fence(approval, limit) as fence:
+        require(fence.held(approval, limit) is True)
+        with sql.frozen_owner(conn, uid, epoch, before, limit, before_park=True) as current, bounded():
+            require(summary(current, epoch) == baseline and current['sealed_through'] == before['sealed_through'])
+            pins.advance_seal_only_handback(
+                store,
+                uid,
+                epoch,
+                cursor,
+                None,
+                token=token,
+                proof=proof,
+                guard=park_guard,
+                reclaim_after=approval.reclaim_after,
+                until=limit,
+            )
+        observe(parked, cursor)
+        gate()
+
         with bounded():
-            observe(parked, cursor, rows)
-            return True
-
-    sealed = sql.seal_owner(conn, uid, epoch, before, limit, check_parked=check_parked)
+            require(fence.held(approval, limit) is True)
+            sealed = seal(store.client.transaction(max_attempts=1))
+        require(fence.held(approval, limit) is True)
 
     def compare(row):
         require(row['sealed_through'] == epoch and summary(row, epoch) == baseline)
 
     compare(sealed)
+    if expected_ids is None:
+        raise ValueError('missing initial receipt set')
     for pos in range(offset, len(rows) + PAGE, PAGE):
         part = rows[pos : pos + PAGE]
         expected = [tuple(row) for row in part]
-        subset = rows[max(0, pos - 1) : pos + PAGE] if part else rows
 
         def guard(tx, owner, page):
             require(page == expected)
-            verify(tx, owner, parked, cursor, subset)
+            verify(tx, owner, parked, cursor)
 
         gate()
         with sql.frozen_owner(conn, uid, epoch, sealed, limit) as current, bounded():
@@ -222,7 +260,8 @@ def _transfer(store, conn, host, approval, groups, role):
             pins.advance_seal_only_handback(store, uid, epoch, cursor, expected, token=token, guard=guard)
             if part:
                 cursor = part[-1][0]
-        observe(parked if part else final, cursor if part else '', subset)
+                expected_ids.update(row[0] for row in part)
+        observe(parked if part else final, cursor if part else '')
     compare(sql.inspect_owner(conn, uid, epoch))
 
     # A second, independently opened connection and Firestore read transaction.
@@ -232,7 +271,7 @@ def _transfer(store, conn, host, approval, groups, role):
         require(reader is not conn)
         with exclusive(reader):
             compare(sql.inspect_owner(reader, uid, epoch))
-            require(observe(final, '', rows)[1] == [row[0] for row in rows])
+            require(observe(final, '')[1] == [row[0] for row in rows])
             require(host.mark_verified_once(approval, proof) is True)
         return 'verified'
 
