@@ -260,7 +260,10 @@ enum SignInFailureDetailErrorCode {
   firebaseOther("firebase_other"),
   network("network"),
   timeout("timeout"),
-  other("other");
+  other("other"),
+  appleWebFallbackStarted("apple_web_fallback_started"),
+  appleWebFallbackSucceeded("apple_web_fallback_succeeded"),
+  appleWebFallbackFailed("apple_web_fallback_failed");
   const SignInFailureDetailErrorCode(this.wireName);
   final String wireName;
 }

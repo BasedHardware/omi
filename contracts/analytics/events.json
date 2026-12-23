@@ -370,7 +370,10 @@
             "firebase_other",
             "network",
             "timeout",
-            "other"
+            "other",
+            "apple_web_fallback_started",
+            "apple_web_fallback_succeeded",
+            "apple_web_fallback_failed"
           ]
         }
       },
