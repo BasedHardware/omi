@@ -48,8 +48,9 @@ PROCESS_HELD_BYTES = 256 * 1024 * 1024
 FRAME_OVERHEAD_BYTES = 512
 # The listen chart allows 360 s from the start of preStop. Its drain ends within 285 s
 # (20 s deregister + 240 s jitter + 25 s acknowledgement), which leaves 75 s after SIGTERM.
-# Held audio may use 60 s of that; the rest is for the remaining shutdown steps. The floor
-# gives sessions that uvicorn itself kept until the last moment one real attempt.
+# Held audio keeps retrying through uvicorn's graceful shutdown, which can use its whole
+# 60 s before the shutdown hook runs. The hook then gets what is left of these 60 s, or
+# the floor: one last real attempt that still leaves time for the remaining steps.
 DRAIN_SECONDS_AFTER_SIGTERM = 60.0
 DRAIN_FLOOR_SECONDS = 8.0
 

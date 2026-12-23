@@ -213,8 +213,9 @@ storage or database error, as "wait":
   the frame in hand is kept and the socket closes with 1011. The client keeps unsent and unacknowledged frames.
 - Any other refusal, such as a permission error or a replaced producer, also closes the socket with 1011. The
   packs still get their retries.
-- Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 285 s of the 360 s grace,
-  so held audio may use the first 60 s after SIGTERM, with a floor of 8 s. What is left is then counted as expired.
+- Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 285 s of the 360 s grace.
+  Retries keep running through uvicorn's graceful shutdown, which can use its whole 60 s; the drain then waits for the
+  rest of the first 60 s after SIGTERM, but at least 8 s. What is left is then counted as expired.
 
 `omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
 `expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use. When a session settles,
@@ -234,9 +235,17 @@ storage or database error, as "wait":
 Undecodable frames are stored but have no duration, so they do not appear in these seconds. Alert
 `omi-live-audio-not-stored` fires on any of the last four reasons. A pod in shutdown is no longer scraped, so its last
 counts never reach Prometheus. Every expiry also logs `event=live_audio_hold outcome=expired`, and the log metric and
-alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. An operator has to apply those two
-files; no workflow does. After a release, storage recoveries without loss
-look like this:
+alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. No workflow applies those two files, so an operator with log-metric and
+alert-policy write access runs this once, from the repository root:
+
+```bash
+gcloud logging metrics create live_audio_expired --project "$PROJECT" \
+  --config-from-file=backend/deploy/monitoring/live-audio-expired.metric.json
+gcloud monitoring policies create --project "$PROJECT" --notification-channels="$CHANNELS" \
+  --policy-from-file=backend/deploy/monitoring/live-audio-expired.alert.json
+```
+
+After a release, storage recoveries without loss look like this:
 
 ```promql
 sum by (event) (increase(omi_listen_audio_hold_total{job="backend-listen-metrics"}[1h]))
