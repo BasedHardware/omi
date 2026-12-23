@@ -19,9 +19,10 @@ import (
 
 // agedObjects is the create-only bucket: a name keeps its first copy, and a generation is its creation time.
 type agedObjects struct {
-	mu       sync.Mutex
-	staged   map[session.IdempotencyKey]int64
-	replaced int
+	mu        sync.Mutex
+	staged    map[session.IdempotencyKey]int64
+	replaced  int
+	onReplace func()
 }
 
 func (o *agedObjects) ref(a queue.Admitting, key session.IdempotencyKey) session.ObjectRef {
@@ -43,6 +44,9 @@ func (o *agedObjects) Restage(_ context.Context, a queue.Admitting, key session.
 	if o.staged[key] == 0 || o.staged[key] == old.Generation {
 		o.staged[key] = time.Now().UnixMicro()
 		o.replaced++
+		if o.onReplace != nil {
+			o.onReplace()
+		}
 	}
 	return o.ref(a, key), nil
 }
@@ -72,13 +76,13 @@ func clipAt(start float64) session.Audio {
 }
 
 func (f *resendFixture) send(left int64, clips ...session.Audio) (session.UploadReceipt, error) {
-	return f.sendBy(time.Time{}, left, clips...)
+	return f.sendBy(f.t.Context(), time.Time{}, left, clips...)
 }
 
-func (f *resendFixture) sendBy(acceptBy time.Time, left int64, clips ...session.Audio) (session.UploadReceipt, error) {
+func (f *resendFixture) sendBy(ctx context.Context, acceptBy time.Time, left int64, clips ...session.Audio) (session.UploadReceipt, error) {
 	now := time.Now().UTC()
 	intake := session.Intake{Queue: f.gpu.queue, Store: f.gpu.store, Objects: f.objects}
-	return intake.AdmitUpload(f.t.Context(), "owner", clips, session.UploadDetails{Files: len(clips), Lane: "backfill", AcceptBy: acceptBy,
+	return intake.AdmitUpload(ctx, "owner", clips, session.UploadDetails{Files: len(clips), Lane: "backfill", AcceptBy: acceptBy,
 		Plan: &session.PlanObservation{Plan: "basic", Now: now}, Allowance: &session.AllowanceClaim{Seconds: left, Period: now.Format("2006-01")}})
 }
 
@@ -278,12 +282,25 @@ func TestConcurrentResendsOfAnExpiredHoldMakeOneJob(t *testing.T) {
 // The new copy is in the bucket before the upload is admitted. If that fails, the row still names it, so a
 // deletion and the lost-notice check find it, and the next resend takes it as it is.
 func TestFailedResendLeavesTheRowOnTheNewCopy(t *testing.T) {
+	t.Run("too late to admit", func(t *testing.T) {
+		failedResend(t, session.ErrExpired, time.Now().Add(-time.Second), false)
+	})
+	t.Run("phone hung up", func(t *testing.T) { failedResend(t, context.Canceled, time.Time{}, true) })
+}
+
+func failedResend(t *testing.T, want error, acceptBy time.Time, hangUp bool) {
+	t.Helper()
 	f := newResendFixture(t)
 	f.mustSend(0, clipAt(handoverKeyStart))
 	f.expireHolds()
 	before := f.want(session.Failed, session.GPU)
-	if _, err := f.sendBy(time.Now().Add(-time.Second), 600, clipAt(handoverKeyStart)); !errors.Is(err, session.ErrExpired) {
-		t.Fatalf("late resend: %v", err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if hangUp {
+		f.objects.onReplace = cancel
+	}
+	if _, err := f.sendBy(ctx, acceptBy, 600, clipAt(handoverKeyStart)); !errors.Is(err, want) {
+		t.Fatalf("failed resend: %v", err)
 	}
 	after := f.want(session.Failed, session.GPU)
 	if f.objects.replaced != 1 || after.Object.Generation == before.Object.Generation || after.Object.Generation != f.objects.staged[after.Key] {

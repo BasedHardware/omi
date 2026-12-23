@@ -3,9 +3,11 @@ package sessionstore
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -29,11 +31,14 @@ const replaceCopySQL = `SELECT COALESCE(` + expiredHold + ` AND to_timestamp(c.o
 
 // Replaced records an expired chunk's new copy before its upload is admitted. The
 // row then names the audio in the bucket even if that admission fails, so a
-// deletion or a lost privacy notice still finds it.
+// deletion or a lost privacy notice still finds it. It runs even if the phone has
+// hung up, because the bucket has already changed.
 func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, old, now session.ObjectRef) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
+	ctx, cancel := pg.Cleanup(ctx, 5*time.Second)
+	defer cancel()
 	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET object_uri=$4,object_generation=$5
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.object_generation=$3 AND `+expiredHold, a.Tenant(), key, old.Generation, now.URI, now.Generation)
 	return err
