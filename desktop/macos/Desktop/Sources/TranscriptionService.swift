@@ -173,15 +173,6 @@ class TranscriptionService: @unchecked Sendable {
   var reconnectAttempts = 0
   let maxReconnectAttempts = 10
   private var reconnectTask: Task<Void, Never>?
-  /// When the current socket opened. Opening is not proof of health: a server that accepts
-  /// and then closes must keep climbing the backoff, so only a socket that stayed open for
-  /// `stableConnectionSeconds`, or a delivered segment, restores the reconnect budget.
-  var connectedAt: Date?
-  static let stableConnectionSeconds: TimeInterval = 120
-
-  /// See `LongReconnectBuffer`. Conversation sessions only: a PTT stream must flush everything ahead of "finalize".
-  /// Read once per session. Internal so tests can exercise both settings.
-  var longReconnectBuffer = false
 
   // Watchdog: detect stale connections where WebSocket dies silently
   private var watchdogTask: Task<Void, Never>?
@@ -196,51 +187,16 @@ class TranscriptionService: @unchecked Sendable {
 
   /// Reconnect replay buffer: PCM that arrived while the socket was down or still
   /// handshaking, sent in order on the next open before any live audio. Guarded by
-  /// `audioBufferLock`. Past `pendingAudioLimit` the oldest chunks are dropped so a long
-  /// outage cannot grow memory unboundedly.
+  /// `audioBufferLock`. Same byte cap as `RealtimeOmniService` (~120 s at 16 kHz s16le);
+  /// past it the oldest chunks are dropped so a long outage cannot grow memory unboundedly.
   /// `handleDisconnection` / `cleanupAndReconnect` keep it; `stop(discardBufferedAudio: true)` clears it.
   private var pendingAudio: [Data] = []
   private var pendingAudioBytes = 0
   private var pendingAudioTruncatedBytes = 0
-  private var pendingAudioReplayedBytes = 0
-  /// 360 s at 16 kHz s16le, 11.52 MB. Covers all ten reconnect attempts: 222 s of backoff
-  /// plus a 10 s connect timeout each. Same limit as the Windows client.
-  static let maxPendingAudioBytes = 11_520_000
-  /// The limit with the kill switch set: ~120 s, as in `RealtimeOmniService`.
-  static let shortPendingAudioBytes = 3_840_000
-  private var pendingAudioLimit: Int {
-    longReconnectBuffer ? Self.maxPendingAudioBytes : Self.shortPendingAudioBytes
-  }
+  static let maxPendingAudioBytes = 3_840_000
   /// Replayed chunks are coalesced into frames of at most this size (1 s) so a long
   /// replay is a bounded number of socket sends.
   private static let pendingAudioFlushFrameBytes = 32_000
-  /// Replay pace: 5 s goes out when the socket opens, then 1 s every 0.5 s. That is twice
-  /// real time, the rate the server itself catches up at; sent all at once, a long outage
-  /// would overrun the server's 90 s transcription replay window.
-  static let replayBurstBytes = 160_000
-  private static let replayTickSeconds: TimeInterval = 0.5
-  /// How long finalization waits for a stopped recording to send its last audio. Sending
-  /// goes on after that, see `startTailDrain`.
-  static let tailDrainSeconds: TimeInterval = 10
-  private(set) var tailDrain: Task<Void, Never>?
-  /// Finishes when the stopped session has nothing left to send and is closed.
-  private(set) var tailDelivery: Task<Void, Never>?
-  /// The user signed in right now. Internal so tests can sign in without shared defaults.
-  var signedInUserId: () -> String? = {
-    let id = UserDefaults.standard.string(forKey: .authUserId)?.trimmingCharacters(in: .whitespacesAndNewlines)
-    return id?.isEmpty == false ? id : nil
-  }
-  /// The signed-in user when this session started.
-  private var sessionOwnerId: String?
-  /// Set once the recording has stopped and only its tail is left to send. Only this user's
-  /// credentials may send it.
-  private var tailOwnerId: String?
-  /// The server closed with a policy violation, e.g. the conversation was deleted.
-  private var tailRefused = false
-  private var tailClosed = false
-  /// True while a replay is draining. Guarded by `audioBufferLock`, as is the task.
-  private var replayPacerRunning = false
-  private var replayPacerTask: Task<Void, Never>?
   #if DEBUG
     /// Test seam: when set, receives each outgoing audio frame instead of the socket.
     /// Returning `false` simulates a failed send. Every completion (success or failure)
@@ -249,8 +205,6 @@ class TranscriptionService: @unchecked Sendable {
     let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
     /// Test seam: when set, `connect()` calls this instead of fetching auth and opening a socket.
     var connectHookForTesting: (() -> Void)?
-    /// Test seam: the test calls `sendNextPacedReplay()` itself instead of waiting for ticks.
-    var replayPacerIsManualForTesting = false
     /// Test seam: replaces the exponential reconnect backoff delay.
     var reconnectDelayOverrideForTesting: TimeInterval?
   #endif
@@ -268,19 +222,9 @@ class TranscriptionService: @unchecked Sendable {
   /// everything the new socket sends.
   private final class ReplayBatch: @unchecked Sendable {  // mutated only under audioBufferLock
     let generation: Int
-    /// Frames handed to the socket whose send has not reported back, in send order.
-    private(set) var inFlight: [(id: Int, frame: Data)] = []
+    var outstanding = 0
     var restoredCount = 0
-    private var lastFrameId = 0
     init(generation: Int) { self.generation = generation }
-
-    func add(_ frame: Data) -> Int {
-      lastFrameId += 1
-      inFlight.append((lastFrameId, frame))
-      return lastFrameId
-    }
-
-    func remove(_ id: Int) { inFlight.removeAll { $0.id == id } }
   }
   private var unsettledReplayBatch: ReplayBatch?
 
@@ -309,7 +253,6 @@ class TranscriptionService: @unchecked Sendable {
     self.contextKeywords = Self.sanitizedContextKeywords(contextKeywords)
     self.clientConversationId = clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.conversationRole = conversationRole
-    self.longReconnectBuffer = mode == .conversation && LongReconnectBuffer.isEnabled
     log(
       "TranscriptionService: Initialized for \(mode == .conversation ? "/v4/listen" : "/v2/voice-message/transcribe-stream"), language=\(language), contextKeywords=\(self.contextKeywords.count)"
     )
@@ -379,23 +322,16 @@ class TranscriptionService: @unchecked Sendable {
     self.onDisconnected = onDisconnected
     self.shouldReconnect = true
     self.reconnectAttempts = 0
-    self.sessionOwnerId = signedInUserId()
 
     connect()
   }
 
-  /// Stop the transcription service. Returns the PCM it could not send (WS-1), so a caller
-  /// that starts a replacement session can hand it over with `enqueueReplayPrefix`: the
-  /// replay buffer and partial chunk when the socket is down, and with the long buffer also
-  /// a replay this stop cuts short and frames still being sent. Empty when everything was
-  /// sent or when `discardBufferedAudio` is set.
-  ///
-  /// `drainsTail` is for a stop with no replacement session: this session keeps that tail and
-  /// sends it itself, reconnecting if it has to. `tailDrain` finishes when it is sent, or
-  /// after `tailDrainSeconds`.
+  /// Stop the transcription service. Returns the PCM it could not send (WS-1): the
+  /// replay buffer and partial chunk when the socket is down, so a caller that starts a
+  /// replacement session can hand it over with `enqueueReplayPrefix`. Empty when
+  /// connected (everything was flushed) or when `discardBufferedAudio` is set.
   @discardableResult
-  func stop(discardBufferedAudio: Bool = false, drainsTail: Bool = false) -> Data {
-    if drainsTail, !discardBufferedAudio, startTailDrain() { return Data() }
+  func stop(discardBufferedAudio: Bool = false) -> Data {
     // Flush or take before `shouldReconnect` drops and before `disconnect()` clears
     // `isConnected`: a connected stop must still send on this socket.
     let unsent = discardBufferedAudio ? Data() : flushOrTakePendingAudio()
@@ -412,7 +348,6 @@ class TranscriptionService: @unchecked Sendable {
       pendingAudio.removeAll()
       pendingAudioBytes = 0
       pendingAudioTruncatedBytes = 0
-      pendingAudioReplayedBytes = 0
       unsettledReplayBatch = nil
       audioBufferLock.unlock()
     }
@@ -421,130 +356,33 @@ class TranscriptionService: @unchecked Sendable {
     return unsent
   }
 
-  /// Audio captured but not known to be sent. Caller holds `audioBufferLock`.
-  private var hasUnsentTailLocked: Bool {
-    !pendingAudio.isEmpty || !(unsettledReplayBatch?.inFlight.isEmpty ?? true)
-  }
-
-  /// Move the partial live chunk behind the replay buffer; it is the newest audio.
-  /// Caller holds `audioBufferLock`.
-  private func queuePartialChunkLocked() {
-    guard !audioBuffer.isEmpty else { return }
-    pendingAudio.append(audioBuffer)
-    pendingAudioBytes += audioBuffer.count
-    audioBuffer = Data()
-  }
-
-  /// Connected and caught up: send the partial chunk on this socket and return empty.
-  /// Otherwise: take everything not known to be sent, oldest first, and clear it. The caller
-  /// cancels the socket next, which would throw away a tail handed to it now.
+  /// Connected: send the partial chunk and anything still pending on this socket and
+  /// return empty. Otherwise: take the partial chunk and the replay buffer, oldest
+  /// first, and clear them.
   private func flushOrTakePendingAudio() -> Data {
     audioBufferLock.lock()
-    if isConnected && !awaitingStaleReplayLocked && !(longReconnectBuffer && hasUnsentTailLocked) {
-      queuePartialChunkLocked()
-      flushPendingAudioLocked(maxBytes: .max)  // releases audioBufferLock
+    if isConnected && !awaitingStaleReplayLocked {
+      if !audioBuffer.isEmpty {
+        // The partial chunk is the newest audio.
+        pendingAudio.append(audioBuffer)
+        pendingAudioBytes += audioBuffer.count
+        audioBuffer = Data()
+      }
+      flushPendingAudioLocked()  // releases audioBufferLock
       return Data()
     }
-    // Frames restored after a failure are older than those still being sent, and those are
-    // older than the rest. Any deferral moves the partial chunk into pendingAudio first, so
-    // a partial still here is the newest.
-    let batch = longReconnectBuffer ? unsettledReplayBatch : nil
-    let restoredCount = min(batch?.restoredCount ?? 0, pendingAudio.count)
     var unsent = Data(capacity: pendingAudioBytes + audioBuffer.count)
-    for chunk in pendingAudio.prefix(restoredCount) { unsent.append(chunk) }
-    for sending in batch?.inFlight ?? [] { unsent.append(sending.frame) }
-    for chunk in pendingAudio.dropFirst(restoredCount) { unsent.append(chunk) }
+    // Any deferral moves the partial chunk into pendingAudio first, so a partial still
+    // here only follows restored failed frames, which are older.
+    for chunk in pendingAudio { unsent.append(chunk) }
     unsent.append(audioBuffer)
     audioBuffer = Data()
     pendingAudio.removeAll()
     pendingAudioBytes = 0
-    let truncatedBytes = pendingAudioTruncatedBytes
     pendingAudioTruncatedBytes = 0
-    pendingAudioReplayedBytes = 0
     unsettledReplayBatch = nil
-    stopReplayPacerLocked()
     audioBufferLock.unlock()
-    if truncatedBytes > 0 { reportReplay(replayedBytes: 0, truncatedBytes: truncatedBytes) }
     return unsent
-  }
-
-  /// Keep this session until its unsent tail is sent, then close it. The audio stays in
-  /// memory, so it survives an outage but not quitting the app. It rejoins its own
-  /// conversation, or a new one if the server has already finished that. Returns `false`,
-  /// changing nothing, when there is no tail or the user it belongs to is not signed in.
-  private func startTailDrain() -> Bool {
-    guard longReconnectBuffer, let owner = sessionOwnerId, owner == signedInUserId() else { return false }
-    audioBufferLock.lock()
-    let needed = hasUnsentTailLocked
-    if needed { queuePartialChunkLocked() }
-    audioBufferLock.unlock()
-    guard needed else { return false }
-    // The recording is over: this session must not report errors or add text. Before the
-    // send below, whose failure can report back at once.
-    tailOwnerId = owner
-    shouldReconnect = true
-    onBackendSegments = nil
-    onListenEvent = nil
-    onError = nil
-    if isConnected {
-      sendWholeTail()
-    } else if webSocketTask == nil {
-      scheduleReconnect(after: 2)  // the last attempt may already have been spent
-    }
-    let deadline = Date(timeIntervalSinceNow: Self.tailDrainSeconds)
-    let delivery = Task {  // holds this service until the tail is sent
-      while tailCanBeSent {
-        try? await Task.sleep(nanoseconds: Date() < deadline ? 50_000_000 : 1_000_000_000)
-      }
-      shouldReconnect = false
-      reconnectTask?.cancel()
-      reconnectTask = nil
-      let lost = flushOrTakePendingAudio()
-      if !lost.isEmpty {
-        log("TranscriptionService: audio_unsent_on_terminal_stop bytes=\(lost.count)")
-      }
-      disconnect()
-      tailClosed = true
-    }
-    tailDelivery = delivery
-    // Not a race against `delivery.value`: awaiting a task cannot be cut short.
-    tailDrain = Task {
-      while !tailClosed, Date() < deadline { try? await Task.sleep(nanoseconds: 50_000_000) }
-    }
-    return true
-  }
-
-  /// There is still audio to send, and it may still be sent.
-  private var tailCanBeSent: Bool {
-    guard !tailRefused, tailOwnerId == signedInUserId() else { return false }
-    audioBufferLock.lock()
-    defer { audioBufferLock.unlock() }
-    return hasUnsentTailLocked
-  }
-
-  /// Hand the socket everything at once. While an older socket's sends settle it stays
-  /// queued, and the ordinary paced replay sends it.
-  private func sendWholeTail() {
-    audioBufferLock.lock()
-    guard !awaitingStaleReplayLocked else {
-      audioBufferLock.unlock()
-      return
-    }
-    flushPendingAudioLocked(maxBytes: .max)  // releases audioBufferLock
-  }
-
-  /// Delay before the next reconnect, or `nil` when this session has no attempt left. A live
-  /// session gives up after `maxReconnectAttempts` so its caller can fall back; a stopped one
-  /// has no fallback and keeps trying, at most 10 minutes apart. Internal for unit tests.
-  var nextReconnectDelay: TimeInterval? {
-    guard shouldReconnect else { return nil }
-    let backoff = pow(2.0, Double(reconnectAttempts + 1))
-    if tailOwnerId != nil { return min(backoff, 600) }
-    return reconnectAttempts < maxReconnectAttempts ? min(backoff, 32) : nil
-  }
-
-  func noteCloseCode(_ code: URLSessionWebSocketTask.CloseCode) {
-    if tailOwnerId != nil, code == .policyViolation { tailRefused = true }
   }
 
   /// Queue PCM from a previous session ahead of this one's audio; it is sent first on
@@ -554,14 +392,8 @@ class TranscriptionService: @unchecked Sendable {
     audioBufferLock.lock()
     defer { audioBufferLock.unlock() }
     guard !isConnected else { return }
-    // In frame-sized chunks: a single chunk could not be paced, and hitting the limit
-    // would drop all of it at once.
-    var rest = data[...]
-    while !rest.isEmpty {
-      let chunk = Data(rest.prefix(Self.pendingAudioFlushFrameBytes))
-      rest = rest.dropFirst(chunk.count)
-      appendPendingAudioLocked(chunk)
-    }
+    RealtimeOmniService.appendBoundedAudio(
+      data, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
   }
 
   /// Tell the live listen session why this recording is being closed before the
@@ -640,10 +472,10 @@ class TranscriptionService: @unchecked Sendable {
   /// Send audio data to the backend (buffered for efficiency)
   func sendAudio(_ data: Data) {
     audioBufferLock.lock()
-    guard isConnected, !awaitingStaleReplayLocked, !replayPacerRunning else {
-      // Socket down, reconnecting, mid-replay, or waiting for an older socket's replay to
-      // settle: keep the audio for replay instead of dropping or reordering it.
-      if shouldReconnect || isConnected { deferAudioLocked(data) }
+    guard isConnected, !awaitingStaleReplayLocked else {
+      // Socket down, reconnecting, or waiting for an older socket's replay to settle:
+      // keep the audio for replay instead of dropping or reordering it.
+      if shouldReconnect { deferAudioLocked(data) }
       audioBufferLock.unlock()
       return
     }
@@ -662,7 +494,11 @@ class TranscriptionService: @unchecked Sendable {
       // WS-3: live sends share this socket generation's in-flight batch so a failed live
       // frame goes back ahead of later audio, and a replacement socket waits for older
       // in-flight sends to settle before flushing newer audio.
-      if sendTrackedFrameLocked(chunk, batch: batch) {
+      let dispatched = sendAudioChunk(chunk) { [weak self] succeeded in
+        self?.settleReplayFrame(chunk, batch: batch, succeeded: succeeded)
+      }
+      if dispatched {
+        batch.outstanding += 1
         unsettledReplayBatch = batch
       } else if shouldReconnect {
         restoreReplayFrameLocked(chunk, batch: batch)
@@ -677,24 +513,21 @@ class TranscriptionService: @unchecked Sendable {
     // A partial live chunk from before the drop is older than `data`, so it goes first.
     let partial = audioBuffer
     audioBuffer = Data()
-    for chunk in [partial, data] where !chunk.isEmpty { appendPendingAudioLocked(chunk) }
+    for chunk in [partial, data] where !chunk.isEmpty {
+      let expectedBytes = pendingAudioBytes + chunk.count
+      RealtimeOmniService.appendBoundedAudio(
+        chunk, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      let dropped = expectedBytes - pendingAudioBytes
+      if dropped > 0 {
+        if pendingAudioTruncatedBytes == 0 {
+          log("TranscriptionService: audio_truncated replay buffer full, dropping oldest PCM")
+        }
+        pendingAudioTruncatedBytes += dropped
+      }
+    }
     if isNewGap {
       log("TranscriptionService: audio_deferred socket not connected, buffering PCM for replay")
     }
-  }
-
-  /// Append to the replay buffer, dropping and counting the oldest audio past the limit.
-  /// Caller holds `audioBufferLock`.
-  private func appendPendingAudioLocked(_ chunk: Data) {
-    let expectedBytes = pendingAudioBytes + chunk.count
-    RealtimeOmniService.appendBoundedAudio(
-      chunk, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: pendingAudioLimit)
-    let dropped = expectedBytes - pendingAudioBytes
-    guard dropped > 0 else { return }
-    if pendingAudioTruncatedBytes == 0 {
-      log("TranscriptionService: audio_truncated replay buffer full, dropping oldest PCM")
-    }
-    pendingAudioTruncatedBytes += dropped
   }
 
   /// Mark the socket open and replay deferred audio in order. Runs under
@@ -713,29 +546,16 @@ class TranscriptionService: @unchecked Sendable {
     flushPendingAudioLocked()
   }
 
-  /// Send the oldest `maxBytes` of `pendingAudio` on the current socket, pace out the rest,
-  /// and report the replay once it is drained. `nil` sends the opening burst (everything,
-  /// with the kill switch set). Caller holds `audioBufferLock`; this releases it.
-  private func flushPendingAudioLocked(maxBytes: Int? = nil) {
-    let budget = maxBytes ?? (longReconnectBuffer ? Self.replayBurstBytes : .max)
-    var replayBytes = 0
-    var replayCount = 0
-    while replayBytes < budget, replayCount < pendingAudio.count {
-      replayBytes += pendingAudio[replayCount].count
-      replayCount += 1
-    }
-    let replay = Array(pendingAudio.prefix(replayCount))
-    pendingAudio.removeFirst(replayCount)
-    pendingAudioBytes -= replayBytes
-    // One batch per socket, so a failed frame returns ahead of everything sent after it.
-    let batch: ReplayBatch
-    if let current = unsettledReplayBatch, current.generation == socketGeneration {
-      batch = current
-    } else {
-      batch = ReplayBatch(generation: socketGeneration)
-    }
-    // A frame restored below goes ahead of what this pass left behind.
-    let hasMore = !pendingAudio.isEmpty
+  /// Send `pendingAudio` on the current socket as one replay batch and log the replay.
+  /// Caller holds `audioBufferLock`; this releases it.
+  private func flushPendingAudioLocked() {
+    let replay = pendingAudio
+    let replayBytes = pendingAudioBytes
+    let truncatedBytes = pendingAudioTruncatedBytes
+    pendingAudio.removeAll()
+    pendingAudioBytes = 0
+    pendingAudioTruncatedBytes = 0
+    let batch = ReplayBatch(generation: socketGeneration)
     var frames: [Data] = []
     var frame = Data()
     for chunk in replay {
@@ -746,110 +566,39 @@ class TranscriptionService: @unchecked Sendable {
       frame.append(chunk)
     }
     if !frame.isEmpty { frames.append(frame) }
-    for replayFrame in frames where !sendTrackedFrameLocked(replayFrame, batch: batch) {
-      restoreReplayFrameLocked(replayFrame, batch: batch)
+    for replayFrame in frames {
+      let dispatched = sendAudioChunk(replayFrame) { [weak self] succeeded in
+        self?.settleReplayFrame(replayFrame, batch: batch, succeeded: succeeded)
+      }
+      if dispatched {
+        batch.outstanding += 1
+      } else {
+        restoreReplayFrameLocked(replayFrame, batch: batch)
+      }
     }
-    if !batch.inFlight.isEmpty { unsettledReplayBatch = batch }
-    pendingAudioReplayedBytes += replayBytes
-    if hasMore {
-      startReplayPacerLocked()
-      audioBufferLock.unlock()
-      return
-    }
-    let replayedBytes = pendingAudioReplayedBytes
-    let truncatedBytes = pendingAudioTruncatedBytes
-    pendingAudioReplayedBytes = 0
-    pendingAudioTruncatedBytes = 0
-    stopReplayPacerLocked()
+    if batch.outstanding > 0 { unsettledReplayBatch = batch }
     audioBufferLock.unlock()
-    reportReplay(replayedBytes: replayedBytes, truncatedBytes: truncatedBytes)
-  }
 
-  /// Keep draining `pendingAudio` until it is empty or the socket goes away. Live audio
-  /// queues behind it meanwhile. Caller holds `audioBufferLock`.
-  private func startReplayPacerLocked() {
-    guard !replayPacerRunning else { return }
-    replayPacerRunning = true
-    #if DEBUG
-      if replayPacerIsManualForTesting { return }
-    #endif
-    replayPacerTask = Task { [weak self] in
-      repeat {
-        try? await Task.sleep(nanoseconds: UInt64(Self.replayTickSeconds * 1_000_000_000))
-      } while !Task.isCancelled && self?.sendNextPacedReplay() == true
+    if replayBytes > 0 || truncatedBytes > 0 {
+      let bytesPerSecond = Double(sampleRate * 2)
+      log(
+        "TranscriptionService: audio_flushed replayed_bytes=\(replayBytes) truncated_bytes=\(truncatedBytes) "
+          + "truncated_gap_s=\(String(format: "%.1f", Double(truncatedBytes) / bytesPerSecond))")
     }
-  }
-
-  private func stopReplayPacerLocked() {
-    replayPacerRunning = false
-    replayPacerTask?.cancel()
-    replayPacerTask = nil
-  }
-
-  /// One pacer tick. Returns whether to keep ticking. Internal for unit tests.
-  func sendNextPacedReplay() -> Bool {
-    audioBufferLock.lock()
-    guard replayPacerRunning, isConnected, !pendingAudio.isEmpty else {
-      // Drained, or the socket went away: the next open restarts the replay.
-      stopReplayPacerLocked()
-      audioBufferLock.unlock()
-      return false
-    }
-    // Wait while an older socket's sends settle, or once a send on this one has failed:
-    // that socket is about to be dropped.
-    if awaitingStaleReplayLocked || (unsettledReplayBatch?.restoredCount ?? 0) > 0 {
-      audioBufferLock.unlock()
-      return true
-    }
-    flushPendingAudioLocked(maxBytes: Self.pendingAudioFlushFrameBytes)  // releases audioBufferLock
-    return true
-  }
-
-  /// Log a finished replay, and count the ones that matter: longer than the opening burst,
-  /// or with audio dropped at the limit.
-  private func reportReplay(replayedBytes: Int, truncatedBytes: Int) {
-    guard replayedBytes > 0 || truncatedBytes > 0 else { return }
-    let bytesPerSecond = Double(sampleRate * 2)
-    let replayedSeconds = Double(replayedBytes) / bytesPerSecond
-    let truncatedSeconds = Double(truncatedBytes) / bytesPerSecond
-    log(
-      "TranscriptionService: audio_flushed replayed_bytes=\(replayedBytes) truncated_bytes=\(truncatedBytes) "
-        + "truncated_gap_s=\(String(format: "%.1f", truncatedSeconds))")
-    guard longReconnectBuffer,
-      replayedBytes > Self.replayBurstBytes || truncatedBytes > 0
-    else { return }
-    DesktopDiagnosticsManager.shared.recordFallback(
-      area: "stt_live_session",
-      from: "live",
-      to: truncatedBytes > 0 ? "none" : "replay",
-      reason: truncatedBytes > 0 ? "buffer_full" : "offline",
-      outcome: truncatedBytes > 0 ? .degraded : .recovered,
-      extra: ["replayed_seconds": Int(replayedSeconds), "dropped_seconds": Int(truncatedSeconds.rounded(.up))])
-  }
-
-  /// Hand `frame` to the socket and track it in `batch` until its send reports back. Returns
-  /// `false`, tracking nothing, when there is no socket. Caller holds `audioBufferLock`.
-  private func sendTrackedFrameLocked(_ frame: Data, batch: ReplayBatch) -> Bool {
-    let id = batch.add(frame)
-    let dispatched = sendAudioChunk(frame) { [weak self] succeeded in
-      self?.settleReplayFrame(frame, id: id, batch: batch, succeeded: succeeded)
-    }
-    if !dispatched { batch.remove(id) }
-    return dispatched
   }
 
   /// A replay or live frame's send reported back. A failed frame is kept for the next
   /// replay. When the last in-flight frame of an older socket settles and a newer socket
   /// is already open, that socket's held audio is replayed now.
-  private func settleReplayFrame(_ frame: Data, id: Int, batch: ReplayBatch, succeeded: Bool) {
+  private func settleReplayFrame(_ frame: Data, batch: ReplayBatch, succeeded: Bool) {
     audioBufferLock.lock()
     guard unsettledReplayBatch === batch else {
       audioBufferLock.unlock()
       return
     }
     if !succeeded { restoreReplayFrameLocked(frame, batch: batch) }
-    batch.remove(id)
-    guard batch.inFlight.isEmpty else {
+    batch.outstanding -= 1
+    guard batch.outstanding == 0 else {
       audioBufferLock.unlock()
       return
     }
@@ -866,7 +615,7 @@ class TranscriptionService: @unchecked Sendable {
     pendingAudio.insert(frame, at: min(batch.restoredCount, pendingAudio.count))
     batch.restoredCount += 1
     pendingAudioBytes += frame.count
-    while pendingAudioBytes > pendingAudioLimit, pendingAudio.count > 1 {
+    while pendingAudioBytes > Self.maxPendingAudioBytes, pendingAudio.count > 1 {
       let dropped = pendingAudio.removeFirst()
       pendingAudioBytes -= dropped.count
       pendingAudioTruncatedBytes += dropped.count
@@ -953,20 +702,10 @@ class TranscriptionService: @unchecked Sendable {
       guard let self = self else { return }
       do {
         let authService = await MainActor.run { AuthService.shared }
-        let authHeader =
-          if let owner = self.tailOwnerId {
-            try await authService.getAuthHeader(
-              forceRefresh: self.reconnectAttempts > 0, expectedUserId: owner)
-          } else {
-            try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
-          }
+        let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
         self.connectToBackend(authHeader: authHeader)
       } catch {
         logError("TranscriptionService: Failed to get auth token", error: error)
-        if self.tailOwnerId != nil {
-          self.cleanupAndReconnect()  // offline, most likely
-          return
-        }
         self.onError?(TranscriptionError.connectionFailed(error))
       }
     }
@@ -1103,7 +842,6 @@ class TranscriptionService: @unchecked Sendable {
         WebSocketConnectionAttempt.matches(task, current: self.webSocketTask)
       else { return }
       log("TranscriptionService: WebSocket closed with code \(closeCode.rawValue)")
-      self.noteCloseCode(closeCode)
       if self.isConnected {
         self.handleDisconnection()
       } else if self.shouldReconnect {
@@ -1173,8 +911,7 @@ class TranscriptionService: @unchecked Sendable {
   func handleWebSocketOpen() {
     guard !isConnected else { return }
     openAndFlushPendingAudio()
-    connectedAt = Date()
-    if !longReconnectBuffer { reconnectAttempts = 0 }
+    reconnectAttempts = 0
     lastDataReceivedAt = Date()
     log("TranscriptionService: WebSocket opened (handshake complete)")
     startWatchdog()
@@ -1231,16 +968,10 @@ class TranscriptionService: @unchecked Sendable {
     webSocketDelegate = nil
     onDisconnected?()
 
-    if longReconnectBuffer, let connectedAt,
-      Date().timeIntervalSince(connectedAt) >= Self.stableConnectionSeconds
-    {
-      reconnectAttempts = 0
-    }
-    connectedAt = nil
-
     // Attempt reconnection if enabled
-    if let delay = nextReconnectDelay {
+    if shouldReconnect && reconnectAttempts < maxReconnectAttempts {
       reconnectAttempts += 1
+      let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)  // Exponential backoff, max 32s
       log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts))")
 
       scheduleReconnect(after: delay)
@@ -1266,7 +997,7 @@ class TranscriptionService: @unchecked Sendable {
     urlSession = nil
     webSocketDelegate = nil
 
-    guard let delay = nextReconnectDelay else {
+    guard shouldReconnect, reconnectAttempts < maxReconnectAttempts else {
       if reconnectAttempts >= maxReconnectAttempts {
         log(
           "TranscriptionService: Max reconnect attempts reached (pre-connect) "
@@ -1281,6 +1012,7 @@ class TranscriptionService: @unchecked Sendable {
     }
 
     reconnectAttempts += 1
+    let delay = min(pow(2.0, Double(reconnectAttempts)), 32.0)
     log("TranscriptionService: Reconnecting in \(delay)s (attempt \(reconnectAttempts), pre-connect failure)")
 
     scheduleReconnect(after: delay)
@@ -1302,7 +1034,6 @@ class TranscriptionService: @unchecked Sendable {
         // says *why* the socket went away; `handleDisconnection` drops the task
         // and its delegate, so it has to be read here or not at all.
         let task = self.webSocketTask
-        if let task { self.noteCloseCode(task.closeCode) }
         let reason = task?.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         logError(
           "TranscriptionService: Receive error (closeCode=\(task?.closeCode.rawValue ?? -1)"
@@ -1351,7 +1082,6 @@ class TranscriptionService: @unchecked Sendable {
         // JSON array = transcript segments
         let segments = try JSONDecoder().decode([BackendSegment].self, from: data)
         if !segments.isEmpty {
-          if longReconnectBuffer { reconnectAttempts = 0 }
           onBackendSegments?(segments)
         }
       } else if let dict = json as? [String: Any], let type = dict["type"] as? String {

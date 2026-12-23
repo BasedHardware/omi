@@ -976,8 +976,7 @@ extension AppState {
     let capturedBackendId = currentBackendConversationId ?? pendingBackendConversationId
     let bufferedSegments = takeSegmentsBufferedBeforeSession()
     captureCurrentFinishedRecordingForLifecycle()
-    let stoppedCloudService = transcriptionService
-    settleUnsent(stopAudioCapture(drainsTail: handoffUnsentPCM == nil))
+    settleUnsent(stopAudioCapture())
     clearTranscriptionState(
       finalizationReason: finalizationReason,
       runFinalizer: false,
@@ -1012,8 +1011,6 @@ extension AppState {
           return
         }
 
-        // A stop during a replay is still sending its last audio to this conversation.
-        await stoppedCloudService?.tailDrain?.value
         await ConversationFinalizationService.shared.finalizeSession(
           id: sessionId,
           reason: finalizationReason,
@@ -1515,10 +1512,9 @@ extension AppState {
   }
 
   /// Stop audio capture services (but keep transcript data for saving). Returns the
-  /// cloud PCM the socket could not send (WS-1); empty on the local path. Pass `drainsTail`
-  /// when no replacement session will take that PCM: see `TranscriptionService.stop`.
+  /// cloud PCM the socket could not send (WS-1); empty on the local path.
   @discardableResult
-  func stopAudioCapture(drainsTail: Bool = false) -> Data {
+  func stopAudioCapture() -> Data {
     // Cancel timers
     maxRecordingTimer?.invalidate()
     maxRecordingTimer = nil
@@ -1572,7 +1568,7 @@ extension AppState {
     vadGateService = nil
 
     // Stop transcription service
-    let unsent = transcriptionService?.stop(drainsTail: drainsTail) ?? Data()
+    let unsent = transcriptionService?.stop() ?? Data()
     transcriptionService = nil
 
     // Stop on-device Parakeet services (if active) — both flush their final tails.
