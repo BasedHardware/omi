@@ -4552,8 +4552,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           !clockRecoveryTurn || walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown;
       final lead = drain.pending(pending).where(inClockTurn).firstOrNull;
       if (lead == null) break;
-      // Refused files sort last. Until their turn they neither join a batch nor
-      // count as recordings waiting behind one.
+      // Refused files sort last, except near the server's age limit. Outside their
+      // turn they neither join a batch nor count as recordings waiting behind one.
       final refusedTurn = drain.refused(lead);
       bool inTurn(Wal wal) => inClockTurn(wal) && drain.refused(wal) == refusedTurn;
       // Deferred groups rejoin once all other groups in this turn have drained.
