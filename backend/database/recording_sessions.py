@@ -19,6 +19,7 @@ from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
 from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
@@ -62,9 +63,14 @@ class RecordingSessionEvent(TypedDict):
 
 
 def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
-    """An empty-row cleanup never authorizes deleting a registered recording."""
+    """An empty-row cleanup never authorizes deleting a registered recording.
+
+    Go binds a live row before its first words land, and drops the audio when the bound row is
+    missing. A silent upload clears the binding, so the row can be deleted again.
+    """
     return bool(
         conversation.get('audio_files')
+        or conversation.get(GO_SESSION_BINDING)
         or conversation.get('server_batch_audio_received') is True
         or conversation.get('server_batch_audio_start') is not None
         or conversation.get('server_batch_audio_end') is not None
@@ -418,6 +424,38 @@ def tombstone_and_delete_empty_conversation(
     return deleted
 
 
+def _phase_update(phase: RecordingPhase, sequence: int, now: datetime) -> dict[str, Any]:
+    return {'lifecycle_phase': phase, 'lifecycle_sequence': sequence + 1, 'updated_at': now}
+
+
+def prepare_recovered_completion(
+    client: Any, transaction: Any, uid: str, cid: str, sid: str, token: str, now: datetime
+) -> tuple[Any, dict[str, Any]] | None:
+    """Prepare a terminal envelope for a drained producer. The projection transaction owns its write."""
+    ref = _session_ref(client, uid, sid)
+    session = ref.get(transaction=transaction).to_dict() or {}
+    sequence = session.get('lifecycle_sequence')
+    expiry = session.get('lease_expires_at')
+    if (
+        session.get('uid') != uid
+        or session.get('recording_session_id') != sid
+        or session.get('conversation_id') != cid
+        or session.get('mapping_conflict')
+        or TOKEN in session
+        or session.get('listen_producer_token') != token
+        or session.get('schema_version') != RECORDING_SESSION_SCHEMA_VERSION
+        or session.get('lifecycle_version') != LIFECYCLE_ENVELOPE_VERSION
+        or session.get('lifecycle_phase') not in ('in_progress', 'processing')
+        or type(sequence) is not int
+        or not 0 <= sequence < 2**63 - 1
+        or not isinstance(expiry, datetime)
+        or expiry.tzinfo is None
+        or expiry > now
+    ):
+        return None
+    return ref, _phase_update('completed', sequence, now)
+
+
 def _record_lifecycle_event_txn(
     transaction: Any,
     session_ref: Any,
@@ -482,17 +520,14 @@ def _record_lifecycle_event_txn(
             'discard_reason': None,
         }
 
-    next_sequence = sequence + 1
-    transaction.update(
-        session_ref,
-        {'lifecycle_phase': phase, 'lifecycle_sequence': next_sequence, 'updated_at': _now()},
-    )
+    update = _phase_update(phase, sequence, _now())
+    transaction.update(session_ref, update)
     return {
         'recording_session_id': recording_session_id,
         'conversation_id': bound_conversation_id,
         'lifecycle_version': version,
         'lifecycle_phase': phase,
-        'lifecycle_sequence': next_sequence,
+        'lifecycle_sequence': update['lifecycle_sequence'],
         'accepted': True,
         'discard_reason': None,
     }

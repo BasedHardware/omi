@@ -163,6 +163,8 @@ class SyncUploadGate {
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  bool isDailyProbe(String? filePath) => _recordingWaits.isDailyProbe(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
@@ -427,6 +429,21 @@ class SyncUploadGate {
           httpStatus: queued ? 202 : 200,
           jobId: result.jobId,
         );
+        // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
+        if (result.jobId?.startsWith('bp_wh_') == true) {
+          final sent = <String, String>{};
+          for (final file in outgoing) {
+            final digest = file is SentWalFile
+                ? file.digest
+                : file is CheckedWalFile
+                    ? await sha256.bind(file.openRead()).first
+                    : null;
+            if (digest != null) sent[file.uri.pathSegments.last] = digest.toString();
+          }
+          if (sent.length == outgoing.length) {
+            return UploadFilesResult.queued(result.jobId!, pollAfterMs: result.pollAfterMs, sentDigests: sent);
+          }
+        }
         return result;
       } on SyncRateLimitedException catch (error) {
         if (error.statusCode == 503 && owner == SharedPreferencesUtil().uid) {

@@ -45,7 +45,12 @@ _CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=True
 _APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "b1334", "attributes": {"version": "1334"}})
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
+_PAYWALL_LOOKUP = train.ios_paywall_hidden
+_PAYWALL_CLEAR = patch.object(train, "ios_paywall_hidden", return_value=False)
+
+
 def setUpModule():
+    _PAYWALL_CLEAR.start()
     _RELEASE_HEALTH_GREEN.start()
     _BETA_SOAK_READY.start()
     _BETA_SOAK_STATUS.start()
@@ -55,6 +60,7 @@ def setUpModule():
 
 
 def tearDownModule():
+    _PAYWALL_CLEAR.stop()
     _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CANARY_SYNC_NOOP.stop()
@@ -519,7 +525,7 @@ class RunIOSTests(unittest.TestCase):
         self.assertIn("observation window", result)
         submit.assert_not_called()
 
-    def test_urgent_pin_bypasses_ramp_without_completing_old_phase(self):
+    def test_urgent_pin_expedites_review_but_requires_manual_release(self):
         env = {"TRAIN_IOS_URGENT": "customer-blocking", "TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
         with patch.dict(os.environ, env), patch.object(train, "ios_phased_release_action") as phase, patch.object(
             train, "check_ios_replacement"
@@ -527,11 +533,20 @@ class RunIOSTests(unittest.TestCase):
             train, "wait_for_version_state"
         ), patch.object(train, "ios_build_beta_soak_ready") as soak, redirect_stdout(io.StringIO()) as output:
             result = train.run_ios(dry_run=False, scoped_daily=True, release_date="2026-10-06", asc=FakeASC(live_responses()))
-        self.assertIn("AFTER_APPROVAL/unphased", result)
+        self.assertIn("MANUAL", result)
         self.assertIn("request expedited review at https://", output.getvalue())
         self.assertTrue(submit.call_args.kwargs["urgent"])
         phase.assert_not_called()
         soak.assert_not_called()
+
+    def test_urgent_hide_holds_before_submission(self):
+        env = {"TRAIN_IOS_URGENT": "customer-blocking", "TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
+        with patch.dict(os.environ, env), patch.object(train, "ios_paywall_hidden", side_effect=[False, True]), patch.object(
+            train, "submit_ios_candidate"
+        ) as submit:
+            result = train.run_ios(dry_run=False, scoped_daily=True, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("paywall hidden for 1.0.554/1334", result)
+        submit.assert_not_called()
 
     def test_cycle_retries_beta_for_reviewed_binary_when_newer_build_exists(self):
         reviewed = version("review", "1.0.554", "IN_REVIEW")
@@ -879,6 +894,54 @@ class RunIOSTests(unittest.TestCase):
                 extra={("GET", "/v1/builds/b1334/appStoreVersion"): None},
             )
         )
+
+    def test_approved_visibility_before_attach_and_again_before_release(self):
+        for answers, dry in [([False, True], False), ([False, None], True), ([False, False, True], False)]:
+            with self.subTest(answers=answers), _APPROVED_BUILD, patch.object(
+                train, "ios_phased_release", return_value=None
+            ), patch.object(train, "ios_paywall_hidden", side_effect=answers) as check, patch.object(
+                train, "_attach_phased_release"
+            ) as attach, patch.object(train, "_release_approved_version") as release:
+                result = train.run_ios(dry_run=dry, release_date="2026-10-06", asc=self._pending_asc())
+                self.assertIn("ios=hold", result)
+                self.assertIn("1.0.554/1334 ASC PENDING_DEVELOPER_RELEASE pend", result)
+                check.assert_called_with("1.0.554", "1334")
+                self.assertEqual(attach.call_count, len(answers) - 2)
+                release.assert_not_called()
+
+    def test_first_live_hide_holds_jump_and_allows_android(self):
+        with patch.object(train, "fetch_ios_state", return_value=train.fetch_ios_state(FakeASC(live_responses()))), patch.object(
+            train, "_live_version_id", return_value="live"
+        ), patch.object(train, "ios_paywall_hidden", return_value=True) as check, patch.object(
+            train, "ios_phased_release_action", return_value=("complete", "green")
+        ), patch.object(train, "_complete_phased_release") as complete, patch.object(
+            train, "run_android", return_value="android=ok"
+        ) as android, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(train.main(["--advance-rollouts"]), 0)
+        check.assert_called_once_with("1.0.553", "1")
+        self.assertIn("Release:", output.getvalue())
+        self.assertIn("1.0.553/1 ASC READY_FOR_SALE live", output.getvalue())
+        complete.assert_not_called()
+        android.assert_called_once()
+
+    def test_unverified_live_does_not_prevent_health_pause(self):
+        with patch.object(train, "ios_paywall_hidden", return_value=None), patch.object(
+            train, "ios_phased_release_action", return_value=("pause", "regression")
+        ), patch.object(train, "_pause_phased_release") as pause, self.assertRaises(train.TrainError):
+            train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        pause.assert_called_once_with("live")
+
+    def test_visibility_requires_authenticated_boolean(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(train.urllib.request, "build_opener") as opener:
+            self.assertIsNone(_PAYWALL_LOOKUP("1.0.619", "42"))
+            opener.assert_not_called()
+            os.environ["APP_REVIEW_CONFIG_SUBMISSION_TOKEN"] = "test"
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.read.side_effect = [b'{"hidden":false}', b'{"hidden":"false"}', TimeoutError()]
+            self.assertIs(_PAYWALL_LOOKUP("1.0.619", "42"), False)
+            self.assertIsNone(_PAYWALL_LOOKUP("1.0.619", "42"))
+            self.assertIsNone(_PAYWALL_LOOKUP("1.0.619", "42"))
 
     def test_an_already_attached_phased_rollout_still_releases_the_approved_version(self):
         # The train's own submit attaches the phased rollout, so Apple rejects

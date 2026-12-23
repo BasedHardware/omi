@@ -2802,6 +2802,7 @@ def delete_conversation_endpoint(
             with destructive_operation_gate(
                 uid,
                 kind='audio_conversation_deletion',
+                delegate_audio_prefixes=True,
                 wait_seconds=20.0,
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
@@ -2831,9 +2832,8 @@ def delete_conversation_endpoint(
                     raise HTTPException(
                         status_code=503, detail='Conversation storage deletion is busy, please retry'
                     ) from error
-                # Must run before delete_conversation_and_frame_evidence purges the parent doc
-                # below: Firestore does not cascade subcollection deletes, and the GCS objects
-                # have no other cleanup path once the parent doc is gone.
+                # Back under the original token. Delete frames before their parent disappears
+                # because Firestore does not cascade and the GCS objects have no other cleanup.
                 delete_conversation_screen_frames(uid, conversation_id)
 
             # Deletes the conversation doc itself (and any sync-merge sources) as its

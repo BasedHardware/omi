@@ -122,7 +122,8 @@ xdist `-n`) through the same worker pool so memory stays bounded while amortizin
 chunks. `tests/unit/conftest.py` snapshots and restores function-scope `sys.modules` / `sys.meta_path` / root
 logging mutations per test and guards `google.cloud.firestore_v1` / `google._upb._message` identity across
 collections. Chunks carry their own timeout budget (`BACKEND_UNIT_CHUNK_BUDGET_SECONDS`, default `3x`
-`BACKEND_UNIT_FILE_BUDGET_SECONDS`). Set `BACKEND_PYTEST_PARALLEL_SESSION=0` to revert to one process per file.
+`BACKEND_UNIT_FILE_BUDGET_SECONDS`). A file that fails in a chunk runs again in its own process, and that result
+counts; a file that then passes is reported as a warning. Set `BACKEND_PYTEST_PARALLEL_SESSION=0` to revert to one process per file.
 The runner also defaults the common BLAS/OpenMP thread-pool variables to `1`: process-level parallelism is
 already available, while nested native pools oversubscribe the machine and make CPU attribution depend on which
 test first initializes a numerical library. Explicit environment overrides remain available for native-kernel
@@ -174,6 +175,8 @@ hour, because nothing ran the pin. If you mark a **guardrail** `slow` — a code
 an exact-set pin — add its file to `tests/slow_guardrail_manifest.txt` so
 `scripts/run-slow-guardrails-ci.sh` runs it. That lane is unselected and unconditional by design: a check
 whose job is to notice a change nobody anticipated cannot be gated on the change set that triggered the run.
+It runs on in-scope merge groups, main pushes and nightly, not on pull requests, so run that script yourself
+when a change could trip a guardrail; otherwise the merge queue reports it.
 Stress and network tests still belong in `slow` with no manifest entry.
 
 ## Asana project chooser regression

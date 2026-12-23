@@ -9,6 +9,17 @@ from google.cloud import firestore
 from config.go_batch import workerd_url
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
+MAX_MERGE_HOPS = 16
+# Identity, policy and the merge job's own markers. Never words, titles or times.
+REDIRECT_FIELDS = (
+    'uid',
+    'data_protection_level',
+    'is_locked',
+    GO_SESSION_BINDING,
+    'sync_batch_session_revision',
+    'merge_job_id',
+    'transcript_corrections_moved_to',
+)
 
 
 def arm(writer, client, uid, conversation_id, row):
@@ -25,13 +36,70 @@ def arm(writer, client, uid, conversation_id, row):
     )
 
 
-def delete_document(client, conversation_ref, uid, conversation_id):
-    """Read the binding and remove the conversation in the same commit as the notice."""
+def go_bound(uid, conversation_id, *, firestore_client=None) -> bool:
+    """True while Go holds audio for this row or has published its words."""
+    from database._client import get_firestore_client
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+    return bool((ref.get(field_paths=[GO_SESSION_BINDING]).to_dict() or {}).get(GO_SESSION_BINDING))
+
+
+def _tombstoned(transaction, user_ref, conversation_id):
+    return user_ref.collection('deleted_conversations').document(conversation_id).get(transaction=transaction).exists
+
+
+def _living_survivor(transaction, user_ref, conversation_id):
+    """The live row that now holds a merge target's words, or None once it is deleted."""
+    for _ in range(MAX_MERGE_HOPS):
+        if _tombstoned(transaction, user_ref, conversation_id):
+            return None
+        ref = user_ref.collection('conversations').document(conversation_id)
+        snapshot = ref.get(field_paths=['deleted', 'sync_merged_into'], transaction=transaction)
+        row = snapshot.to_dict() or {}
+        if snapshot.exists and not row.get('deleted'):
+            return ref
+        conversation_id = row.get('sync_merged_into')
+        if not conversation_id:
+            return None
+    return None
+
+
+def delete_document(client, conversation_ref, uid, conversation_id, merged_into=None):
+    """Read the binding and remove the conversation in the same commit as the notice.
+
+    A merge is not a deletion. While the merged row lives, a Go-bound source keeps a redirect with
+    no content instead of owing a purge, and the merged row lists it so that deleting the merged
+    row also purges the source.
+    """
     from database._client import run_transactional
+
+    fields = [GO_SESSION_BINDING] if merged_into is None else [*REDIRECT_FIELDS, 'sync_content_revision']
 
     @firestore.transactional
     def commit(transaction):
-        row = conversation_ref.get(field_paths=[GO_SESSION_BINDING], transaction=transaction).to_dict() or {}
+        row = conversation_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+        survivor = None
+        if merged_into and row.get(GO_SESSION_BINDING):
+            user_ref = client.collection('users').document(uid)
+            # The owner can delete a source while its merge runs. That deletion wins.
+            if not _tombstoned(transaction, user_ref, conversation_id):
+                survivor = _living_survivor(transaction, user_ref, merged_into)
+        if survivor is not None:
+            # The shape of the redirects that automatic merges keep, so their readers follow it.
+            redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}
+            redirect.update(
+                {
+                    'id': conversation_id,
+                    'deleted': True,
+                    'discarded': True,
+                    'sync_merged_into': survivor.id,
+                    'sync_content_revision': (row.get('sync_content_revision') or 0) + 1,
+                }
+            )
+            transaction.set(conversation_ref, redirect)
+            transaction.update(survivor, {'sync_merged_from': firestore.ArrayUnion([conversation_id])})
+            return
         arm(transaction, client, uid, conversation_id, row)
         transaction.delete(conversation_ref)
 
