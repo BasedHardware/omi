@@ -513,7 +513,14 @@ def _forward_evidence(packet, *, receipt=True, shared_data=None):
     }
     jobs = {"jobs": [{"name": "deploy", "steps": [{"name": k, "conclusion": v} for k, v in steps.items()]}]}
     forward_receipt = dict(live_receipt) if receipt else None
-    return forward_receipt, live_receipt, deployment, {"spec": {}}, run, jobs
+    canary_receipt = {
+        "schema_version": 1,
+        "environment": "prod",
+        "run_id": packet["forward_run_id"],
+        "source_sha": packet["forward_source_sha"],
+        "image": {"repository": LAYER_REPO, "digest": FORWARD_DIGEST},
+    }
+    return forward_receipt, live_receipt, deployment, {"spec": {}}, run, jobs, canary_receipt
 
 
 def test_rollback_admission_accepts_recorded_preroll_under_independent_current_controls(tmp_path):
@@ -595,11 +602,11 @@ def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path,
 
 def test_forward_receipt_missing_receipt_and_equal_shared_config_hash(tmp_path):
     f = _rollback_fixture(tmp_path)
-    receipt, live, dep, svc, run, jobs = _forward_evidence(f.packet)
+    receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet)
     assert f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc) == []
-    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, None, live, dep, svc) == []
+    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, None, live, dep, svc, canary_receipt=canary) == []
     # Shared ConfigMap unchanged by forward: equality with the recorded pre-roll hash is exact and valid.
-    same_receipt, same_live, same_dep, same_svc, same_run, same_jobs = _forward_evidence(
+    same_receipt, same_live, same_dep, same_svc, same_run, same_jobs, same_canary = _forward_evidence(
         f.packet, shared_data={"UNRELATED_SETTING": "old"}
     )
     assert same_receipt["config_sha256"] == f.packet["prior_live_config_sha256"]
@@ -621,7 +628,7 @@ def test_forward_receipt_missing_receipt_and_equal_shared_config_hash(tmp_path):
 
 def test_missing_receipt_requires_helm_mutation_step_and_exact_config_hash(tmp_path):
     f = _rollback_fixture(tmp_path)
-    _, live, dep, svc, run, jobs = _forward_evidence(f.packet, receipt=False)
+    _, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet, receipt=False)
     bad_jobs = {
         "jobs": [
             {
@@ -700,3 +707,60 @@ def test_restored_state_restores_0_percent_template_policy_no_preferclose_and_un
             forward_config_sha256=forward_sha,
         )
     )
+
+
+def test_51209122376_missing_final_receipt_requires_matching_canary_and_saved_generation(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    receipt, live, dep, svc, run, jobs, canary = _forward_evidence(f.packet, receipt=False)
+    assert (
+        f.verifier.verify_forward_receipt(
+            f.packet, run, jobs, None, live, dep, svc, canary_receipt=canary, forward_generation=12
+        )
+        == []
+    )
+    bad_canaries = [
+        {**canary, "run_id": 999},
+        {**canary, "source_sha": "f" * 40},
+        {**canary, "image": {**canary["image"], "repository": "gcr.io/other/pusher"}},
+        {**canary, "image": {**canary["image"], "digest": "sha256:" + "9" * 64}},
+    ]
+    for bad in bad_canaries:
+        assert any(
+            "canary deployment receipt" in e
+            for e in f.verifier.verify_forward_receipt(
+                f.packet, run, jobs, None, live, dep, svc, canary_receipt=bad, forward_generation=12
+            )
+        )
+    assert any(
+        "canary deployment receipt" in e
+        for e in f.verifier.verify_forward_receipt(
+            f.packet, run, jobs, None, live, dep, svc, canary_receipt=None, forward_generation=12
+        )
+    )
+    # Generation drift between the first authenticated check and a later recheck is refused.
+    later = dict(live, live_identity={**live["live_identity"], "generation": 13})
+    later_dep = _deployment(
+        PRIOR_UID, 13, FORWARD_DIGEST, {**EXPECTED_ENV, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25"}, "forward"
+    )
+    assert any(
+        "generation drifted" in e
+        for e in f.verifier.verify_forward_receipt(
+            f.packet, run, jobs, None, later, later_dep, svc, canary_receipt=canary, forward_generation=12
+        )
+    )
+
+
+def test_stale_restore_generation_at_or_below_forward_is_refused(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    forward_cm = {"metadata": {"name": "prod-omi-backend-config"}, "data": {"UNRELATED_SETTING": "new-forward-value"}}
+    forward_sha = f.verifier.config_map_fingerprint(forward_cm)
+    stale = _deployment(PRIOR_UID, 12, PRIOR_DIGEST, EXPECTED_ENV, template_marker="prior")
+    errors = f.verifier.verify_rollback_restored(
+        f.packet, stale, {"spec": {}}, forward_cm, forward_generation=12, forward_config_sha256=forward_sha
+    )
+    assert any("strictly greater" in e for e in errors)
+    equal_prior = _deployment(PRIOR_UID, 10, PRIOR_DIGEST, EXPECTED_ENV, template_marker="prior")
+    errors = f.verifier.verify_rollback_restored(
+        f.packet, equal_prior, {"spec": {}}, forward_cm, forward_generation=12, forward_config_sha256=forward_sha
+    )
+    assert any("strictly greater" in e for e in errors)

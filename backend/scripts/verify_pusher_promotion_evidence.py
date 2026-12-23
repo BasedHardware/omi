@@ -1047,6 +1047,8 @@ def verify_forward_receipt(
     expected_config_sha256: str | None = None,
     forward_config_sha256: str | None = None,
     forward_template_sha256: str | None = None,
+    forward_generation: int | None = None,
+    canary_receipt: Any = None,
     after_config_changes: bool = False,
 ) -> list[str]:
     """Bind rollback to independently verified forward transition evidence and the re-recorded live state."""
@@ -1078,6 +1080,24 @@ def verify_forward_receipt(
                 errors.append("forward run has neither deployment receipt nor canary evidence upload")
         elif steps.get("Upload exact live production Pusher deployment receipt") != "success":
             errors.append("forward deployment receipt upload did not succeed")
+        if receipt is None:
+            canary_image = (
+                canary_receipt.get("image")
+                if isinstance(canary_receipt, dict) and isinstance(canary_receipt.get("image"), dict)
+                else {}
+            )
+            if not (
+                isinstance(canary_receipt, dict)
+                and canary_receipt.get("schema_version") == 1
+                and canary_receipt.get("environment") in {"prod", "development"}
+                and canary_receipt.get("run_id") == packet["forward_run_id"]
+                and canary_receipt.get("source_sha") == packet["forward_source_sha"]
+                and canary_image.get("repository") == packet["forward_repository"]
+                and canary_image.get("digest") == packet["forward_digest"]
+            ):
+                errors.append(
+                    "forward canary deployment receipt is missing or does not match run, source, repository and digest"
+                )
         reference = receipt if isinstance(receipt, dict) else live_receipt
         forward_config = (
             receipt.get("config_sha256")
@@ -1135,6 +1155,9 @@ def verify_forward_receipt(
         generation = live_identity.get("generation")
         if type(generation) is not int or generation <= packet["prior_generation"]:
             errors.append("live Deployment generation did not advance past the recorded prior generation")
+        if forward_generation is not None:
+            if type(forward_generation) is not int or generation != forward_generation:
+                errors.append("live Deployment generation drifted from the first authenticated forward generation")
         if forward_template != live_receipt.get("live_pod_template_sha256"):
             errors.append("live Deployment template drifted from the forward deployment evidence")
         meta = deployment.get("metadata") if isinstance(deployment.get("metadata"), dict) else {}
@@ -1178,10 +1201,8 @@ def verify_rollback_restored(
         meta = deployment.get("metadata") if isinstance(deployment.get("metadata"), dict) else {}
         if meta.get("uid") != packet["forward_deployment_uid"]:
             errors.append("restored Deployment UID does not match the recorded prior/forward UID")
-        if meta.get("generation") != packet["prior_generation"] and not (
-            type(meta.get("generation")) is int and meta["generation"] > forward_generation
-        ):
-            errors.append("restored Deployment generation did not advance past the forward generation")
+        if type(meta.get("generation")) is not int or meta["generation"] <= forward_generation:
+            errors.append("restored Deployment generation must be strictly greater than the forward generation")
         if deployment_template_sha256(deployment) != packet["prior_template_sha256"]:
             errors.append("restored Deployment template does not equal the recorded prior template")
         containers = (((deployment.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
@@ -1243,6 +1264,8 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
     parser.add_argument("--expected-config-sha256", default="")
     parser.add_argument("--forward-config-sha256", default="")
     parser.add_argument("--forward-template-sha256", default="")
+    parser.add_argument("--forward-generation", type=int)
+    parser.add_argument("--forward-canary-receipt", type=Path)
     parser.add_argument("--after-config-changes", action="store_true")
     args = parser.parse_args(arguments)
     try:
@@ -1257,6 +1280,8 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
             expected_config_sha256=args.expected_config_sha256 or None,
             forward_config_sha256=args.forward_config_sha256 or None,
             forward_template_sha256=args.forward_template_sha256 or None,
+            forward_generation=args.forward_generation,
+            canary_receipt=(load_json(args.forward_canary_receipt) if args.forward_canary_receipt else None),
             after_config_changes=args.after_config_changes,
         )
     except (OSError, EvidenceError) as exc:

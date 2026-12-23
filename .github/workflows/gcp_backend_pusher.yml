@@ -606,11 +606,39 @@ jobs:
           FORWARD_SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_source_sha"])' "$PACKET")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FORWARD_RUN_ID" > "$RUNNER_TEMP/forward-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FORWARD_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/forward-jobs.json"
-          mkdir -p "$RUNNER_TEMP/forward-receipt"
-          if ! gh run download "$FORWARD_RUN_ID" -R "$GITHUB_REPOSITORY" -n pusher-prod-deployment-receipt --dir "$RUNNER_TEMP/forward-receipt"; then
-            echo "Forward deployment receipt artifact is absent; requiring run-step and live-render transition evidence."
+          UPLOAD_CONCLUSION="$(python3 - "$RUNNER_TEMP/forward-jobs.json" <<'PY'
+          import json, sys
+          jobs = json.load(open(sys.argv[1]))
+          deploy = next((j for j in jobs.get("jobs", []) if j.get("name") == "deploy"), {})
+          print(next((s.get("conclusion") or "" for s in deploy.get("steps", [])
+                      if s.get("name") == "Upload exact live production Pusher deployment receipt"), ""))
+          PY
+          )"
+          mkdir -p "$RUNNER_TEMP/forward-receipt" "$RUNNER_TEMP/forward-canary"
+          if [[ "$UPLOAD_CONCLUSION" == "success" ]]; then
+            if ! gh run download "$FORWARD_RUN_ID" -R "$GITHUB_REPOSITORY" -n pusher-prod-deployment-receipt --dir "$RUNNER_TEMP/forward-receipt"; then
+              echo "Forward deployment receipt upload succeeded but artifact download failed." >&2
+              exit 1
+            fi
+          elif [[ "$UPLOAD_CONCLUSION" == "skipped" ]]; then
+            if ! gh run download "$FORWARD_RUN_ID" -R "$GITHUB_REPOSITORY" -n pusher-prod-canary-evidence --dir "$RUNNER_TEMP/forward-canary"; then
+              echo "Forward receipt upload was skipped and pusher-prod-canary-evidence is missing." >&2
+              exit 1
+            fi
+          else
+            echo "Forward deployment receipt upload step ended '${UPLOAD_CONCLUSION:-missing}'; refusing rollback." >&2
+            exit 1
           fi
           RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1 || true)"
+          CANARY_RECEIPT="$(find "$RUNNER_TEMP/forward-canary" -name '*deployment-receipt.json' | head -1 || true)"
+          if [[ "$UPLOAD_CONCLUSION" == "success" && -z "$RECEIPT" ]]; then
+            echo "Forward deployment receipt artifact download produced no receipt." >&2
+            exit 1
+          fi
+          if [[ -z "$RECEIPT" && -z "$CANARY_RECEIPT" ]]; then
+            echo "Forward run has no deployment receipt and no authenticated canary deployment receipt." >&2
+            exit 1
+          fi
           if [[ -n "$RECEIPT" ]]; then
             REPO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["repository"])' "$RECEIPT")"
             DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"]["digest"])' "$RECEIPT")"
@@ -645,8 +673,14 @@ jobs:
             --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json" --live-receipt "$RUNNER_TEMP/live-pusher-receipt.json" \
             --deployment-json "$RUNNER_TEMP/live-pusher-deployment.json" --service-json "$RUNNER_TEMP/live-pusher-service.json")
           if [[ -n "$RECEIPT" ]]; then ARGS+=(--forward-receipt "$RECEIPT"); fi
+          if [[ -z "$RECEIPT" ]]; then
+            CANARY="$(find "$RUNNER_TEMP/forward-canary" -name '*deployment-receipt.json' | head -1 || true)"
+            if [[ -z "$CANARY" ]]; then echo "Missing authenticated forward canary deployment receipt." >&2; exit 1; fi
+            ARGS+=(--forward-canary-receipt "$CANARY")
+          fi
           if [[ -s "$RUNNER_TEMP/forward-config-sha" ]]; then ARGS+=(--forward-config-sha256 "$(cat "$RUNNER_TEMP/forward-config-sha")"); fi
           if [[ -s "$RUNNER_TEMP/forward-template-sha" ]]; then ARGS+=(--forward-template-sha256 "$(cat "$RUNNER_TEMP/forward-template-sha")"); fi
+          if [[ -s "$RUNNER_TEMP/forward-generation" ]]; then ARGS+=(--forward-generation "$(cat "$RUNNER_TEMP/forward-generation")"); fi
           python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence "${ARGS[@]}"
           SH
           chmod +x "$RUNNER_TEMP/recheck_rollback.sh"

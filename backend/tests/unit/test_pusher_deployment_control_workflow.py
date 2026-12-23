@@ -737,7 +737,11 @@ def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_config
         "forward-generation",
         "forward-jobs.json",
         "forward-src/backend/scripts/pusher_release_receipt.py",
-        "Forward deployment receipt artifact is absent",
+        "pusher-prod-canary-evidence",
+        "--forward-canary-receipt",
+        "--forward-generation",
+        "Forward deployment receipt upload succeeded but artifact download failed",
+        "Forward receipt upload was skipped and pusher-prod-canary-evidence is missing",
         "service.trafficDistribution=",
     ):
         assert token in MANUAL
