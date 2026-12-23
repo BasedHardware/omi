@@ -425,6 +425,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   }.toList();
   final audio = <String, _Metadata>{}, metadata = <_SourceMetadata>[];
   final receiptReferences = <String>{};
+  final receiptOwners = <String, _OwnerEvidence>{};
   final directoryErrors = <int>[];
   final sourceDirectories = <String, FileStat>{};
   var statErrors = 0, linksSkipped = 0, receiptScanErrors = 0;
@@ -602,21 +603,20 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     try {
       // Bound one allocation; skipped/unreadable sources prevent certainty about orphans.
       if (meta.kind == 'live_receipt') {
-        final valid = meta.bytes <= LiveWalReceipt.maxInventoryReceiptBytes &&
-            await LiveWalReceipt.isValidPendingReceipt(File(meta.filePath));
+        final owner = meta.bytes <= LiveWalReceipt.maxInventoryReceiptBytes
+            ? await LiveWalReceipt.pendingReceiptOwner(File(meta.filePath))
+            : null;
         final after = await File(meta.filePath).stat();
         final unchanged = after.size == meta.bytes &&
             after.modified.microsecondsSinceEpoch == meta.modifiedUs &&
             after.changed.microsecondsSinceEpoch == meta.changedUs;
-        if (valid && unchanged) {
-          receiptReferences.add(
-            path.normalize(
-              path.join(
-                roots.first,
-                path.basename(meta.filePath).replaceFirst('.json', ''),
-              ),
-            ),
-          );
+        if (owner != null && unchanged) {
+          final name = path.basename(meta.filePath).replaceFirst('.json', '');
+          receiptReferences.add(path.normalize(path.join(roots.first, name)));
+          if (audit) {
+            receiptOwners.update(name.toLowerCase(), (_) => _OwnerEvidence.unknown,
+                ifAbsent: () => _ownerEvidence(owner, currentOwner));
+          }
         } else {
           // An invalid/changed sidecar grants no reference authority; its
           // managed audio is independently classified receiptless and held.
@@ -976,7 +976,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     try {
       final journalReadable = await _dryRunJournalReadable(documents);
       final report = withAllocationProbe((probe) => _dryRunCounts(census, audio, journalReadable, dryRunObservation,
-          probe, pace.checkpoint, roots.first, sqliteRows, buckets.values));
+          probe, pace.checkpoint, roots.first, sqliteRows, buckets.values, receiptOwners));
       try {
         report['wal_index_mix'] = indexMix?.json(audio, documents);
       } catch (_) {/* Losing the mix must not lose the dry-run report. */}

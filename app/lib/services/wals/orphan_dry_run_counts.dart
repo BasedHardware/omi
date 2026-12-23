@@ -86,7 +86,8 @@ Map<String, Object?> _dryRunCounts(
     void Function() checkpoint,
     String documents,
     List<RecordingInventoryRow>? sqliteRows,
-    Iterable<List<RecordingInventoryRow>> evidenceRows) {
+    Iterable<List<RecordingInventoryRow>> evidenceRows,
+    Map<String, _OwnerEvidence> receiptOwners) {
   // Compare physical files to all committed rows, including cold and other-owner
   // rows. A reference in an old JSON backup still protects the file from reclaim.
   final indexed = <String>{};
@@ -129,7 +130,7 @@ Map<String, Object?> _dryRunCounts(
         path.dirname(meta.filePath) == documents &&
         !indexed.contains(name.toLowerCase())) {
       final key = name.toLowerCase();
-      outside[key] = outside.containsKey(key) ? _OwnerEvidence.unknown : null;
+      outside[key] = outside.containsKey(key) ? _OwnerEvidence.unknown : receiptOwners[key];
       missing++;
     }
     final disk = allocated(meta.filePath);
@@ -173,7 +174,11 @@ Map<String, Object?> _dryRunCounts(
   }
   final ambiguous = outside.values.where((owner) => owner == _OwnerEvidence.same).length;
   final stable = census.sourcesUnchanged();
-  final reportable = sqliteRows != null && census.complete && stable;
+  final reportable = sqliteRows != null &&
+      census.complete &&
+      stable &&
+      summary['receipt_scan_errors'] == 0 &&
+      summary['receipt_scan_truncated'] == false;
   final gateNames = [
     if (off) 'reclaim_off',
     if (!journalReadable) 'journal_unavailable',

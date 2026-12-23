@@ -146,8 +146,9 @@ class OrphanDryRunReporter {
       if (!interrupted && counts['sources_stable'] == true && counts['offline_sync_coverage'] is Map) {
         try {
           final version = await (appVersion?.call() ?? PackageInfo.fromPlatform().then((p) => p.version));
-          if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version) || prefs.getBool('product_analytics_enabled') == false)
+          if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version) || prefs.getBool('product_analytics_enabled') == false) {
             return;
+          }
           final coverage = counts['offline_sync_coverage'] as Map;
           final event = OfflineSyncCoverage(
             provenUnsent: coverage['proven_unsent'] as int,

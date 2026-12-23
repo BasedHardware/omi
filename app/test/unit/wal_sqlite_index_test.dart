@@ -600,6 +600,32 @@ void main() {
       expect(file(batch(3)).existsSync(), isFalse, reason: 'unindexed audio of the deleted account');
     });
 
+    test('a live receipt supplies ownership without overriding another owner or authorizing cleanup', () async {
+      await boot();
+      await seedReceiptRow();
+      Future<Object?> coverage(String owner) async {
+        final census = await captureRecordingCensus(
+          documents: dir.path,
+          phoneSeconds: 1800000000,
+          memoryBuckets: {'active': []},
+          currentOwner: owner,
+          dryRunObservation: (at: DateTime.utc(2027), reclaimOff: true),
+        );
+        expect(census.orphans, isEmpty);
+        return census.dryRun!['offline_sync_coverage'];
+      }
+
+      const ambiguous = {'proven_unsent': 0, 'ambiguous': 1, 'unknown_owner': 0};
+      const unknown = {'proven_unsent': 0, 'ambiguous': 0, 'unknown_owner': 1};
+      expect(await coverage(_owner), ambiguous);
+      expect(await coverage('other'), unknown);
+      writeIndex('wals_backup.json', [_row(21, owner: 'other', file: wal.filePath)]);
+      expect(await coverage('other'), unknown);
+      expect(await coverage(_owner), unknown);
+      expect(await receipt.readAsBytes(), receiptBytes);
+      expect(store((s) => s.rowCount), 0);
+    });
+
     test('count disk audio outside SQLite independently of backup references and ownership', () async {
       Future<Map<String, Object?>> scan() async {
         final census = await captureRecordingCensus(
