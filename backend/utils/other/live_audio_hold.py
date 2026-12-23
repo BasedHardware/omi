@@ -11,6 +11,7 @@ import asyncio
 import logging
 import time
 from collections import Counter as Tally
+from collections.abc import Callable
 
 from prometheus_client import Counter, Gauge
 
@@ -159,7 +160,7 @@ class SessionAudio:
 
 
 _held_bytes = 0
-_holding: set[asyncio.Task] = set()
+_holding: dict[asyncio.Task[None], Callable[[], None]] = {}
 
 
 def charge(size: int) -> None:
@@ -172,16 +173,16 @@ def over_limit(session_bytes: int) -> bool:
     return session_bytes > SESSION_HELD_BYTES or _held_bytes > PROCESS_HELD_BYTES
 
 
-def track(task: asyncio.Task) -> None:
+def track(task: asyncio.Task[None], *, on_timeout: Callable[[], None]) -> None:
     """Make process shutdown wait for this session's held audio."""
-    _holding.add(task)
-    task.add_done_callback(_holding.discard)
+    _holding[task] = on_timeout
+    task.add_done_callback(_holding.pop)
 
 
 async def drain_held_audio() -> None:
     """Give held audio its last attempts before executors and clients close.
 
-    Cancelling a straggler makes it account for the audio it still holds.
+    Account for each straggler's remaining audio before cancelling it.
     """
     if not _holding:
         return
@@ -189,6 +190,7 @@ async def drain_held_audio() -> None:
     started = time.monotonic()
     done, late = await asyncio.wait(tuple(_holding), timeout=timeout)
     for task in late:
+        _holding[task]()
         task.cancel()
     if late:
         await asyncio.wait(late, timeout=1.0)

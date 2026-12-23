@@ -55,7 +55,7 @@ class LiveAudioArchive:
         # Keep refused packs and retry them, instead of ending the session (SCA-10543).
         self.hold = self.durable and live_audio_hold_enabled()
         self.audio = hold.SessionAudio()
-        self._settler: asyncio.Task | None = None
+        self._settler: asyncio.Task[None] | None = None
         self._retry_now = asyncio.Event()
         self._ends_at: float | None = None  # Set once the receiver has left.
         self._refusal: Exception | None = None  # Waiting alone will not clear this one.
@@ -392,7 +392,9 @@ class LiveAudioArchive:
     def _ensure_settler(self) -> None:
         if self._settler is None or self._settler.done():
             self._settler = start_background_task(self._settle(), name='live_audio_hold')
-            hold.track(self._settler)
+            # Disconnect can cancel both tasks before batch close retries the pack.
+            # Only the process drain deadline makes cancellation terminal.
+            hold.track(self._settler, on_timeout=lambda: self._expire(set(self.uncommitted)))
 
     async def _settle(self) -> None:
         """The one retry loop of this session. It outlives the socket until every pack is settled."""
@@ -422,9 +424,6 @@ class LiveAudioArchive:
                     self.failed, self._refusal, delay = False, None, hold.RETRY_FIRST_SECONDS
                     hold.HOLD_EVENTS.labels('recovered').inc()
                     logger.info('event=live_audio_hold outcome=recovered')
-        except asyncio.CancelledError:
-            self._expire(set(self.uncommitted))  # Process shutdown: this was the last chance.
-            raise
         finally:
             if self._ends_at is not None and not self.uncommitted:
                 self._report()
