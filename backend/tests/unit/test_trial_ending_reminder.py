@@ -442,6 +442,64 @@ def test_authenticated_trial_preview_returns_live_terms_without_mutating(monkeyp
     }
 
 
+def test_authenticated_trial_preview_uses_jpy_management_monthly_price(monkeypatch):
+    app = FastAPI()
+    app.include_router(payment.router)
+    app.dependency_overrides[payment.auth.get_current_user_uid] = lambda: 'user-trial'
+    client = TestClient(app)
+    monthly_price_id = 'price_1ULq501F8wnoWYvwwN56CHzO'
+    annual_price_id = 'price_1ULq5e1F8wnoWYvwQT8XQ4Uw'
+    trial = _trial(currency='jpy')
+    trial['items']['data'][0]['price'].update(
+        id=annual_price_id,
+        currency='jpy',
+        unit_amount=48_000,
+        recurring={'interval': 'year'},
+    )
+    retrieved_price_ids = []
+
+    monkeypatch.setattr(
+        payment.users_db,
+        'get_user_subscription',
+        lambda _uid, **_kwargs: SimpleNamespace(stripe_subscription_id='sub-trial', provider='stripe'),
+    )
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'retrieve',
+        lambda _subscription_id: SimpleNamespace(to_dict=lambda: trial),
+    )
+    monkeypatch.setattr(payment.prepaid_code_config, 'is_prepaid_subscription', lambda _subscription: False)
+    monkeypatch.setattr(payment.notification_db, 'resolve_user_timezone', lambda _uid: 'America/Los_Angeles')
+    monkeypatch.setattr(payment.time, 'time', lambda: NOW)
+    monkeypatch.setattr(
+        payment,
+        'get_paid_plan_definitions',
+        lambda: [{'plan_type': PlanType.unlimited_v2, 'monthly_price_id': 'price_default_monthly'}],
+    )
+
+    def retrieve_price(price_id, **_kwargs):
+        retrieved_price_ids.append(price_id)
+        assert price_id == monthly_price_id
+        return SimpleNamespace(
+            id=monthly_price_id,
+            currency='jpy',
+            unit_amount=4_800,
+            active=True,
+            livemode=False,
+            recurring=SimpleNamespace(interval='month', interval_count=1),
+        )
+
+    monkeypatch.setattr(payment.stripe.Price, 'retrieve', retrieve_price)
+
+    response = client.get('/v1/payments/trial-ending-reminder/preview', params={'expected_trial_end': NOW + 3 * DAY})
+    assert response.status_code == 200, response.text
+    assert retrieved_price_ids == [monthly_price_id]
+    assert response.json()['monthly_price_id'] == monthly_price_id
+    assert response.json()['monthly_terms'] == trial_reminder.recurring_terms(
+        4_800, 'jpy', 'month', payment.local_currency.display_money
+    )
+
+
 def test_authenticated_trial_preview_refuses_a_stale_trial(monkeypatch):
     app = FastAPI()
     app.include_router(payment.router)

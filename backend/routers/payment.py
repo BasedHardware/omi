@@ -59,6 +59,7 @@ from utils.subscription_state_machine import (
 from utils.billing_currency import (
     BillingCurrencyUnavailable,
     management_binding,
+    management_price_id_for,
     price_for_currency,
     subscription_currency,
 )
@@ -1756,11 +1757,6 @@ def trial_ending_reminder_preview(
     if _validate_trial_reminder_action(uid, stripe_sub, expected_trial_end) != 'year':
         raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
 
-    definition = next((row for row in get_paid_plan_definitions() if row['plan_type'] == PlanType.unlimited_v2), None)
-    monthly_price_id = definition.get('monthly_price_id') if definition else None
-    if not isinstance(monthly_price_id, str) or not monthly_price_id:
-        raise HTTPException(status_code=503, detail='Monthly plan pricing is unavailable. Please try again.')
-
     timezone_name = notification_db.resolve_user_timezone(uid)
     details = trial_reminder.trial_ending_reminder_details(
         uid,
@@ -1773,9 +1769,25 @@ def trial_ending_reminder_preview(
     if details is None or details['trial_end'] != expected_trial_end:
         raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
 
+    # Prefer the explicit same-currency management price when one is bound for
+    # this plan and interval. A JPY management subscription cannot switch to a
+    # USD base price with a JPY option: the upgrade endpoint validates the
+    # target against the corresponding management binding.
+    monthly_price_id = management_price_id_for(PlanType.unlimited_v2, 'month', details['currency'])
+    uses_management_price = monthly_price_id is not None
+    if monthly_price_id is None:
+        definition = next(
+            (row for row in get_paid_plan_definitions() if row['plan_type'] == PlanType.unlimited_v2),
+            None,
+        )
+        monthly_price_id = definition.get('monthly_price_id') if definition else None
+    if not isinstance(monthly_price_id, str) or not monthly_price_id:
+        raise HTTPException(status_code=503, detail='Monthly plan pricing is unavailable. Please try again.')
+
     try:
         monthly = stripe.Price.retrieve(monthly_price_id, expand=['currency_options'])
-        monthly = price_for_currency(monthly, details['currency'], allow_options=True)
+        if not uses_management_price:
+            monthly = price_for_currency(monthly, details['currency'], allow_options=True)
     except Exception as error:
         raise HTTPException(status_code=503, detail='Monthly plan pricing is unavailable. Please try again.') from error
     recurring = getattr(monthly, 'recurring', None)
