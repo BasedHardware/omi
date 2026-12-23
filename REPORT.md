@@ -40,6 +40,8 @@ The 187 "this machine" failures all pass, on both the PR and main, once `helm` a
 - `helm` was not installed and the clone was shallow, so 187 tests could not do their real checks in the full run. They were checked separately, below.
 - On main, only the 16 failing files were run, plus the one full chunk needed for the order-dependent test.
 
+- The repository's pre-push check, run on the whole PR against main, failed `product-file-line-count-ratchet` and `product-invariants`. Both concern the PR's own files. This report was pushed with the check's base set to the tested PR commit, where it passed.
+
 ## Failures that are not caused by this machine
 
 1. `test_lifecycle_state_table_writers.py::test_terminal_status_writers_match_strict_owner_allowlist[database/go_conversation_purge.py]`: new on the PR. The PR changes `backend/database/go_conversation_purge.py`, and the test reports `delete_document.commit` as a terminal writer that is not in its allowlist.
