@@ -63,6 +63,7 @@ import database.notifications as notification_db
 import database.users as users_db
 import database.goals as goals_db
 import database.action_items as action_items_db
+from database import finalization_tasks
 import database.folders as folders_db
 import database.calendar_meetings as calendar_db
 import database.screen_activity as screen_activity_db
@@ -166,6 +167,7 @@ from utils.conversations.projection_payload import (
     omit_null_processing_state,
     strip_client_processing,
 )
+from utils.conversations import demand_processing
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -276,7 +278,7 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
-from utils.conversations.action_item_identity import plan_replacement
+from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
     MIN_MEETING_DURATION_SECONDS,
@@ -2294,14 +2296,31 @@ def send_new_memories_notification(user_id: str, memories: List[MemoryDB]) -> No
     send_notification(user_id, "omi" + ' says', message, NotificationMessage.get_message_as_dict(ai_message))
 
 
-def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[ProcessingTrigger] = None):
-    """Preserve automatic-refresh tasks; use legacy replacement for all other processing."""
+def _write_action_items(
+    uid: str,
+    conversation: Conversation,
+    trigger: Optional[ProcessingTrigger] = None,
+    *,
+    finalization_job_id: str | None = None,
+):
+    """First capture, automatic refresh and replacement share the same extraction guards."""
     now = datetime.now(timezone.utc)
     action_items_data = action_items_for_write(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
     # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
     if skip_old_creation(conversation, trigger, action_items_data):
+        if finalization_job_id is None:
+            return
+        action_items_data = []
+
+    if finalization_job_id is not None:
+        # A retry must never enter the delete-and-replace path. The transaction
+        # consumes the marker even when policy filtered every item.
+        ids = finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, action_items_data)
+        if ids:
+            identity = plan_replacement(conversation.id, action_items_data, [], trigger)
+            _deliver_written_action_items(uid, conversation, identity, ids)
         return
 
     if preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
@@ -2334,6 +2353,12 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
         logger.error(f"Error cancelling replaced task reminders for {conversation.id}: {e}")
 
     action_item_ids = action_items_db.create_action_items_batch(uid, identity.items, **identity.create_kwargs())
+    _deliver_written_action_items(uid, conversation, identity, action_item_ids)
+
+
+def _deliver_written_action_items(
+    uid: str, conversation: Conversation, identity: ReplacementPlan, action_item_ids: list[str]
+) -> None:
     logger.info(f"Saved {len(action_item_ids)} action items for conversation {conversation.id}")
 
     emit_product_event(
@@ -2431,25 +2456,36 @@ def apply_eager_sync_enrichment(
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 
+def replay_finalization_tasks(uid: str, conversation: Conversation, trigger: ProcessingTrigger, job_id: str) -> None:
+    """Restore the desktop speaker context lost with the first delivery's closure."""
+    people = _conversation_people(uid, conversation) if _proposes_task_candidates(conversation) else ()
+    _save_action_items(uid, conversation, people, trigger, finalization_job_id=job_id)
+
+
 def _save_action_items(
-    uid: str, conversation: Conversation, people: Sequence[Person] = (), trigger: Optional[ProcessingTrigger] = None
+    uid: str,
+    conversation: Conversation,
+    people: Sequence[Person] = (),
+    trigger: Optional[ProcessingTrigger] = None,
+    *,
+    finalization_job_id: str | None = None,
 ):
-    """Persist a conversation's extracted action items.
+    """Persist admitted tasks directly except on desktop, which only proposes Candidates."""
+    # A reprocess can win the race with finalization replay. Both must use
+    # the same conditional transaction, even if this snapshot is now stale.
+    if finalization_job_id is None:
+        finalization_job_id = getattr(conversation, '_pending_task_capture', None)
+    if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
+        if not _proposes_task_candidates(conversation):
+            _write_action_items(uid, conversation, trigger, finalization_job_id=finalization_job_id)
+            return
+        # Proposals have per-item idempotency keys, so partial attempts can repeat.
+        _propose_action_items(uid, conversation, people, retryable=finalization_job_id is not None)
+    if finalization_job_id is not None:
+        finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, [])
 
-    Desktop conversations propose Candidates for its Suggested surface. Everywhere
-    else the conservative extraction prompt is the filter — it admits explicit
-    commands and the few real commitments, or nothing — and what it admits is
-    written as a task.
-    """
-    if exclude_from_derived(uid, conversation, consumer='action_items'):
-        return
-    if not conversation.structured:
-        return
 
-    if not _proposes_task_candidates(conversation):
-        _write_action_items(uid, conversation, trigger)
-        return
-
+def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
     conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
 
     try:
@@ -2470,6 +2506,8 @@ def _save_action_items(
     try:
         conversation_capture.process_conversation_before_legacy(uid, conversation, wake_word_gate)
     except Exception:
+        if retryable:
+            raise  # The finalizer owns the retry and emits a bounded failure diagnostic.
         # INV-TASK-2: a capture failure must not fall through to a writer. Defer
         # and retry; silence is the correct failure. #12014's evidence clamp
         # already stops the ValidationError that used to abort this path.
@@ -3353,6 +3391,26 @@ def _process_conversation_steps(
         payload[RELEVANCE_DECISION_FIELD] = relevance.as_record()
     if recovery_minimum_fallback or historical or empty_structure_minimum_applied:
         payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
+    lazy_effects = (
+        not discarded
+        and not is_server_minimum(conversation)
+        and not getattr(conversation, '_pending_task_capture', None)
+        and demand_processing.lazy_enrichment_enabled(uid)
+    )
+    # Persist the obligation with the notes. An unmarked completed row may be
+    # an older capture whose tasks the user already deleted.
+    if (
+        finalization_fence is not None
+        and not is_reprocess
+        and not lazy_effects
+        and not conversation.discarded
+        and not payload.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD)
+        and conversation.structured
+        and conversation.structured.action_items
+    ):
+        payload[finalization_tasks.PENDING_JOB] = finalization_fence[0]
+        payload[finalization_tasks.CAPTURE_OWNER] = finalization_fence[0]
+        conversation._pending_task_capture = finalization_fence[0]
     if conversation.processing_state is not None:
         # The payload merge-clears the stale state (an upgraded-then-reprocessed
         # minimum's local_pending); the object the caller returns must agree,
@@ -3398,11 +3456,8 @@ def _process_conversation_steps(
         for field, value in llm_hashes.items():
             setattr(conversation, field, value)
 
-    from utils.conversations.demand_processing import lazy_enrichment_enabled
-
     user_reprocess = trigger is ProcessingTrigger.USER_REPROCESS
     explicit_reprocess = user_reprocess and bool(app_id)
-    lazy_effects = lazy_enrichment_enabled(uid) and not discarded and not is_server_minimum(conversation)
 
     def mark_lazy_effects() -> None:
         from utils.sync.reprocess import mark_effects
@@ -3590,6 +3645,9 @@ def _process_conversation_steps(
                     conversations_db.update_conversation(
                         uid, conversation.id, {DERIVED_EFFECTS_TRANSCRIPT_FIELD: effects_transcript}
                     )
+            elif finalization_fence is not None:
+                if payload.get(finalization_tasks.PENDING_JOB):
+                    _save_action_items(uid, conversation, people, trigger, finalization_job_id=finalization_fence[0])
             else:
                 submit_with_context(postprocess_executor, _save_action_items, uid, conversation, people, trigger)
             if not (template_only or app_failed):

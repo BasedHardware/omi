@@ -1505,15 +1505,23 @@ def active_evidence_items(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]
     ]
 
 
-def get_memory_ids_for_conversation(uid: str, conversation_id: str, *, firestore_client: Any = None) -> List[str]:
+def get_memory_ids_for_conversation(
+    uid: str,
+    conversation_id: str,
+    *,
+    firestore_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
+    limit: Optional[int] = None,
+) -> List[str]:
     """Get all memory IDs associated with a conversation."""
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
     memories_ref = user_ref.collection(memories_collection)
     query = memories_ref.where(filter=FieldFilter('memory_id', '==', conversation_id))
 
-    memory_ids = [doc.id for doc in query.stream()]
-    return memory_ids
+    if limit is not None:
+        query = query.limit(limit)
+    return [doc.id for doc in budgeted_stream_list(query, budget)]
 
 
 def linked_conversation_ids(
