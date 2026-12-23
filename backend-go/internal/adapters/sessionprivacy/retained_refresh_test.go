@@ -25,7 +25,7 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,received_at)
 			SELECT uid,'chunk','s',1,2,
 				CASE uid WHEN 'failed' THEN 'failed' ELSE 'complete' END,now(),'gs://fixture/'||uid,7,
-				CASE uid WHEN 'expired' THEN now()-interval '16 days' ELSE now() END FROM queue_tenants`); err != nil {
+				CASE uid WHEN 'expired' THEN now()-interval '31 days' WHEN 'sync-off' THEN now()-interval '20 days' ELSE now() END FROM queue_tenants`); err != nil {
 		t.Fatal(err)
 	}
 	for uid, refused := range map[string]bool{"sync-off": true, "e2ee": true, "failed": true, "erased": false, "allowed": false} {

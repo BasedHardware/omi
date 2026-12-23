@@ -36,8 +36,8 @@ effective lifecycle configuration before enabling intake. This rule is the hard
 stop for staged objects, including results written by a late external worker.
 
 For [#29267](https://github.com/BasedHardware/omi/issues/29267), apid upload
-startup and workerd preflight also accept a 14-day Delete rule from December 22,
-2026 through January 5, 2027 UTC. It must cover only
+startup and workerd preflight also accept a 14-day or 21-day Delete rule from December 22,
+2026 through January 26, 2027 UTC. It must cover only
 `batch-pipeline/batch_pipeline_prod/session-staging/` in
 `based-hardware-batch-pipeline-staging` with no other condition. This covers
 all staged generations under the prefix, including results. Deploy compatible
@@ -45,9 +45,11 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days by January 5 at 14:00 UTC after checking for dependent
-inputs older than seven days. Seven days remains valid throughout. The
-exception ends January 6 at 00:00 UTC and does not itself modify GCS.
+Restore seven days only through SCA-10711, no earlier than January 5 at 18:00 UTC.
+First verify lasting copies of Go audio and check for dependent inputs older than
+seven days. Seven days remains valid throughout. The exception ends January 27
+at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
+It does not itself modify GCS.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
 
 ## Development
