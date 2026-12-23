@@ -78,10 +78,10 @@ void main() {
   CloudWindowEnding? due(UsageProvider provider, {DateTime? at}) =>
       withClock(Clock.fixed(at ?? now), () => CloudWindowEnding.of(provider));
 
-  test('the server field is read as Unix seconds or ISO 8601 and is optional', () {
+  test('the server field is Unix seconds and optional', () {
     final at = DateTime.utc(2026, 12, 28, 15);
     final json = usage(null).subscription!.toJson();
-    UserSubscriptionResponse parse(Object? value) => UserSubscriptionResponse.fromJson({
+    UserSubscriptionResponse parse(int? value) => UserSubscriptionResponse.fromJson({
           ...json,
           'transcription_allowance': {
             ...json['transcription_allowance'] as Map<String, dynamic>,
@@ -89,12 +89,10 @@ void main() {
           },
         });
     expect(UserSubscriptionResponse.fromJson(json).pairingCloudWindowEndsAt, isNull);
-    expect(parse(at.millisecondsSinceEpoch ~/ 1000).pairingCloudWindowEndsAt, at);
-    expect(parse('2026-12-28T15:00:00+00:00').pairingCloudWindowEndsAt, at);
-    for (final bad in [null, 'soon', 0, true]) {
-      expect(parse(bad).pairingCloudWindowEndsAt, isNull, reason: '$bad');
-    }
-    expect(parse('2026-12-28T15:00:00Z').withTrialEligible(true).pairingCloudWindowEndsAt, at);
+    expect(parse(null).pairingCloudWindowEndsAt, isNull);
+    final known = parse(at.millisecondsSinceEpoch ~/ 1000);
+    expect(known.pairingCloudWindowEndsAt, at);
+    expect(known.withTrialEligible(true).pairingCloudWindowEndsAt, at);
   });
 
   test('due only in the last 24 hours, on the free plan, once this phone knows what it can do', () {

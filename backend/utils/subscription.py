@@ -16,7 +16,7 @@ from utils.observability.stt_cap_dispatch import record_cloud_admission_shadow
 from dataclasses import dataclass, replace
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional, Set, Tuple, assert_never, overload
+from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple, assert_never, overload
 
 from fastapi import HTTPException
 import stripe
@@ -52,6 +52,7 @@ from utils.transcription_allowance import TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
+from config.policy import kill_switches
 from config import prepaid_code_redeem, prepaid_year
 from config.refactor_modes import default_on as refactor_default_on
 from config.stt_provider_policy import deepgram_cloud_serves_streaming
@@ -930,21 +931,30 @@ def get_plan_limits(plan: PlanType) -> PlanLimits:
     )
 
 
-def free_plan_has_monthly_minutes(plan: PlanType) -> bool:
-    """False once cloud admission is enforced for a free user: no monthly cloud minutes for live transcription.
+def _cloud_admission_covers(uid: str, *, uploads: bool) -> bool:
+    """Whether cloud admission is enforced for this account: for its uploads, or for all its audio.
 
-    The one per-user switch for free-plan wording. After the per-user gate lands, pass the uid through here.
+    The gate is one env switch until #29680 makes it per account and adds the upload-only scope. That scope is
+    looked up by name so either change can merge first; once #29680 is on main, call both functions directly.
     """
-    return not (plan == PlanType.basic and cloud_admission_enabled())
+    gate: Callable[..., bool] = cloud_admission_enabled
+    upload_scope = getattr(kill_switches, 'cloud_admission_upload_scope', None)
+    if upload_scope is None:
+        return gate()
+    return upload_scope(uid, phone_first=True) is not None if uploads else gate(uid)
 
 
-def free_plan_uploads_use_monthly_minutes(plan: PlanType) -> bool:
+def free_plan_has_monthly_minutes(uid: str, plan: PlanType) -> bool:
+    """False once cloud admission is enforced for a free user: no monthly cloud minutes for live transcription."""
+    return not (plan == PlanType.basic and _cloud_admission_covers(uid, uploads=False))
+
+
+def free_plan_uploads_use_monthly_minutes(uid: str, plan: PlanType) -> bool:
     """False when uploaded or kept recordings are refused and stay on the phone.
 
-    Equal to the live answer while enforcement is all-or-nothing. A percentage stage that refuses only phone-first
-    uploads (live minutes stay) must return False here and True above.
+    A percentage stage refuses only phone-first uploads, so there this is False while live minutes stay.
     """
-    return free_plan_has_monthly_minutes(plan)
+    return not (plan == PlanType.basic and _cloud_admission_covers(uid, uploads=True))
 
 
 def get_plan_features(plan: PlanType, simplified: bool = False, *, monthly_cloud_minutes: bool = True) -> List[str]:

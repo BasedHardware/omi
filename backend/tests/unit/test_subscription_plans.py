@@ -524,13 +524,40 @@ def test_free_plan_features_without_monthly_cloud_minutes_name_phone_transcripti
 
 
 def test_only_an_enforced_free_plan_loses_monthly_cloud_minutes(subscription_module, monkeypatch):
-    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda: False)
-    assert subscription_module.free_plan_has_monthly_minutes(PlanType.basic) is True
-    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda: True)
-    assert subscription_module.free_plan_has_monthly_minutes(PlanType.basic) is False
-    assert subscription_module.free_plan_uploads_use_monthly_minutes(PlanType.basic) is False
-    assert subscription_module.free_plan_has_monthly_minutes(PlanType.unlimited) is True
-    assert subscription_module.free_plan_uploads_use_monthly_minutes(PlanType.unlimited) is True
+    """The env switch on main today: one answer for every account and for live audio and uploads."""
+    monkeypatch.delattr(subscription_module.kill_switches, 'cloud_admission_upload_scope', raising=False)
+    live = subscription_module.free_plan_has_monthly_minutes
+    uploads = subscription_module.free_plan_uploads_use_monthly_minutes
+    for enforced in (False, True):
+        monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda value=enforced: value)
+        assert live('u', PlanType.basic) is uploads('u', PlanType.basic) is not enforced
+        assert live('u', PlanType.unlimited) is uploads('u', PlanType.unlimited) is True
+
+
+@pytest.mark.parametrize('uid,live,uploads', [('named', False, False), ('percent', True, False), ('other', True, True)])
+def test_the_per_account_gate_is_asked_with_the_uid(subscription_module, monkeypatch, uid, live, uploads):
+    """#29680: the gate requires a uid, and a percentage stage refuses uploads while live minutes stay."""
+
+    def enabled(uid: str) -> bool:
+        return uid == 'named'
+
+    def upload_scope(uid: str, phone_first: bool):
+        assert phone_first is True
+        return uid if uid in ('named', 'percent') else None
+
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', enabled)
+    monkeypatch.setattr(subscription_module.kill_switches, 'cloud_admission_upload_scope', upload_scope, raising=False)
+    assert subscription_module.free_plan_has_monthly_minutes(uid, PlanType.basic) is live
+    assert subscription_module.free_plan_uploads_use_monthly_minutes(uid, PlanType.basic) is uploads
+    assert subscription_module.free_plan_uploads_use_monthly_minutes(uid, PlanType.unlimited) is True
+
+
+def test_the_pairing_window_end_is_sent_only_when_known():
+    from models.users import TranscriptionAllowanceSnapshot
+
+    assert 'pairing_cloud_window_ends_at' not in TranscriptionAllowanceSnapshot(mode='managed').model_dump()
+    known = TranscriptionAllowanceSnapshot(mode='managed', pairing_cloud_window_ends_at=1_800_000_000)
+    assert known.model_dump()['pairing_cloud_window_ends_at'] == 1_800_000_000
 
 
 @pytest.mark.parametrize(

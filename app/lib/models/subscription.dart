@@ -893,8 +893,7 @@ class UserSubscriptionResponse {
         cloudHeldAudio,
       );
 
-  UserSubscriptionResponse _copy(Subscription currentSubscription, CloudHeldAudio? value,
-          {bool? trial, DateTime? pairingWindow}) =>
+  UserSubscriptionResponse _copy(Subscription currentSubscription, CloudHeldAudio? value, {bool? trial}) =>
       UserSubscriptionResponse(
         subscription: currentSubscription,
         transcriptionSecondsUsed: transcriptionSecondsUsed,
@@ -919,29 +918,19 @@ class UserSubscriptionResponse {
         prepaidCodeRedeem: prepaidCodeRedeem,
         cloudHeldAudio: value,
         freeMinutesWarning: freeMinutesWarning,
-        pairingCloudWindowEndsAt: pairingWindow ?? pairingCloudWindowEndsAt,
+        pairingCloudWindowEndsAt: pairingCloudWindowEndsAt,
       );
 
   factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) {
     final response = UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json));
-    final allowance = json['transcription_allowance'];
-    return response._copy(
-      response.subscription,
-      CloudHeldAudio.tryParse(json['cloud_held_audio']),
-      pairingWindow: allowance is Map ? _parseInstant(allowance['pairing_cloud_window_ends_at']) : null,
-    );
+    return response._copy(response.subscription, CloudHeldAudio.tryParse(json['cloud_held_audio']));
   }
 
-  /// Unix seconds or ISO 8601. Anything else is absent, never an error.
-  static DateTime? _parseInstant(Object? value) => switch (value) {
-        final num seconds when seconds > 0 =>
-          DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round(), isUtc: true),
-        final String text => DateTime.tryParse(text)?.toUtc(),
-        _ => null,
-      };
-
   factory UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse generated) {
+    final windowEnd = generated.transcriptionAllowance?.pairingCloudWindowEndsAt;
     return UserSubscriptionResponse(
+      pairingCloudWindowEndsAt:
+          windowEnd == null ? null : DateTime.fromMillisecondsSinceEpoch(windowEnd * 1000, isUtc: true),
       subscription: Subscription.fromGenerated(generated.subscription),
       processingBacklog:
           generated.processingBacklog == null ? null : ProcessingBacklog.fromGenerated(generated.processingBacklog!),

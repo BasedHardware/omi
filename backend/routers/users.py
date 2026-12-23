@@ -1401,8 +1401,8 @@ def _attach_subscription_allowance(
         funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(
         **allowance.as_dict(),
-        monthly_cloud_minutes=free_plan_has_monthly_minutes(response.subscription.plan),
-        uploads_use_cloud_minutes=free_plan_uploads_use_monthly_minutes(response.subscription.plan),
+        monthly_cloud_minutes=free_plan_has_monthly_minutes(uid, response.subscription.plan),
+        uploads_use_cloud_minutes=free_plan_uploads_use_monthly_minutes(uid, response.subscription.plan),
     )
     # A closed result with no resolved total is not an unlimited allowance.
     # Keep the already-built finite snapshot instead of emitting the wire's
@@ -1633,7 +1633,7 @@ async def _user_subscription_response(
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
-    monthly_cloud_minutes = free_plan_has_monthly_minutes(subscription.plan)
+    monthly_cloud_minutes = free_plan_has_monthly_minutes(uid, subscription.plan)
     subscription.features = get_plan_features(
         subscription.plan, simplified=is_mobile, monthly_cloud_minutes=monthly_cloud_minutes
     )

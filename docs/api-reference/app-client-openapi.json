@@ -41254,6 +41254,17 @@
             "title": "Monthly Cloud Minutes",
             "type": "boolean"
           },
+          "pairing_cloud_window_ends_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Cloud Window Ends At"
+          },
           "reason": {
             "default": "",
             "title": "Reason",
