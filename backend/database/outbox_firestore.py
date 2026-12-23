@@ -378,8 +378,11 @@ class FirestoreEnrichmentOutbox:
         eager_if_unheld: bool = False,
         processing_hold_deadline: bool = False,
         pending_writes: list | None = None,
+        content_at: float | None = None,
     ) -> EnqueueResult:
-        """``new_dispatch`` (Firestore enrichment only) supplies a new row's queue binding, e.g. backfill."""
+        """``content_at`` is when the text was written, if before ``now``; it dates a reopened age-gated row.
+
+        ``new_dispatch`` (Firestore enrichment only) supplies a new row's queue binding, e.g. backfill."""
         outbox = _outbox()
         if len(json.dumps(dict(payload), separators=(',', ':'), default=str).encode()) > _PAYLOAD_LIMIT:
             raise ValueError('outbox payload must be content-free and <= 4 KiB')
@@ -425,6 +428,7 @@ class FirestoreEnrichmentOutbox:
                 snapshot_summary=snapshot_summary,
                 first_week=first_week if isinstance(first_week, dict) else None,
                 stamps=stamps,
+                content_at=content_at,
             )(old)
             batch_accepted = payload.get('batch_rollout_accepted_at')
             if batch_accepted is not None and type(batch_accepted) in (int, float) and batch_accepted > 0:

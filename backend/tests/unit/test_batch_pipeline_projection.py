@@ -258,6 +258,28 @@ def test_projection_enrichment_and_receipt_share_transaction_on_unbound_host(bin
     )
 
 
+def test_late_follow_up_dates_reopened_notes_by_when_the_text_was_written(binding, monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.sync import reprocess
+
+    written, now = 1_000_000.0, 1_000_000.0 + 7 * 86400
+    client = StrictFirestore()
+    store = ProjectionStore(Mock(client=client))
+    row_id = reprocess.key(binding.owner_id, 'c')
+    client.collection(reprocess.COLLECTION).document(row_id).create(
+        {'uid': binding.owner_id, 'conversation_id': 'c', 'version': 1, 'dormant': True, 'age_gate_parked': True}
+    )
+    session = Mock(job={'priority': 0}, ledger={})
+    session.receipt.return_value = {'state': 'persisted', 'persisted_at': written}
+    monkeypatch.setattr(store, 'session', lambda *a, **k: session)
+    monkeypatch.setattr(store, 'run', lambda operation, **kwargs: operation(client.transaction()))
+    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
+    monkeypatch.setattr(reprocess, '_enqueue', Mock())
+    store.mark_enrichment('segment', binding, now, 'c', 'en', policy=ProjectionPolicy())
+    row = client.collection(reprocess.COLLECTION).document(row_id).get().to_dict()
+    assert row['version'] == 2 and row['age_gate_reopened_at'] == written
+
+
 @pytest.mark.parametrize('invalid_field', ['audience', 'invoker_sa'])
 def test_projection_cannot_override_mark_with_poison_backfill_binding(binding, monkeypatch, invalid_field):
     from database.batch_pipeline_projection import ProjectionBlocked

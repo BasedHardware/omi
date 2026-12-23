@@ -532,6 +532,7 @@ class ProjectionStore:
                         coalesce='min',
                         snapshot_summary=True,
                         eager_if_unheld=True,
+                        content_at=receipt.get('persisted_at'),
                     )
                     transaction.update(
                         session.ledger_ref,
@@ -561,6 +562,7 @@ class ProjectionStore:
                 now=now,
                 new_dispatch=self._backfill_dispatch if backfill else None,
                 snapshot_summary=True,
+                content_at=receipt.get('persisted_at'),
             )
             completed = [*completed, output_id]
             finished = len(completed) == len(output_ids)
@@ -1406,6 +1408,7 @@ class ProjectionStore:
                         eager_if_unheld=eager,
                         processing_hold_deadline=hold_owns_delay,
                         pending_writes=notes_writes,
+                        content_at=max((receipt.get('persisted_at') or 0 for receipt in receipts), default=0),
                     )
                     if wake.wake_token:
                         notes_wakes.append((outbox, wake.row_id, wake.wake_token))
