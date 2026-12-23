@@ -46,7 +46,11 @@ from utils.memory.retraction_scope import (
 )
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
-from utils.conversations.merge_skipped_audio import require_skipped_audio_covered
+from utils.conversations.merge_skipped_audio import (
+    SkippedAudioNotCovered,
+    require_skipped_audio_covered,
+    stored_chunk_pcm,
+)
 from utils.conversations.projection_payload import omit_null_processing_state
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -554,6 +558,8 @@ def perform_merge_async(
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
             logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
+            if isinstance(e, SkippedAudioNotCovered):
+                _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
         logger.error(f"Merge failed with exception: {e}")
         import traceback
@@ -565,6 +571,15 @@ def perform_merge_async(
             merged_conversation_id=new_conversation_id,
             failure_phase=failure_phase,
         )
+
+
+def _release_stopped_merge(job_id: str, epoch: int) -> None:
+    """Hand the sources back now: waiting out the lease can't change a stop on skipped audio."""
+    try:
+        lifecycle_service.merge_jobs.reconcile(job_id, owner_epoch=epoch)
+    except Exception as e:
+        # The sweeper still recovers the job when its lease expires.
+        logger.warning('event=conversation_merge outcome=release_failed exception_type=%s', type(e).__name__)
 
 
 def _merge_transcript_segments(conversations: List[Dict]) -> List[Dict]:
@@ -801,13 +816,17 @@ def _copy_audio_chunks_for_merge(
         identity = {'source_identity': True} if skip_existing else {}
         return list_audio_chunks(uid, conv_id, require_archive=True, **identity, **collect)
 
+    from utils.other.storage import chunk_source_bucket
+
     checked: List[Tuple[List[Dict], List[Dict]]] = []
     if deletion_attempt is not None:
         for conv in conversations:
             skipped: List[Dict] = []
             checked.append((listing(conv["id"], skipped=skipped), skipped))
         require_skipped_audio_covered(
-            checked, attempt=deletion_attempt, read_chunk=lambda chunk: _stored_chunk_pcm(uid, chunk)
+            checked,
+            attempt=deletion_attempt,
+            read_chunk=lambda chunk: stored_chunk_pcm(chunk_source_bucket(chunk.get('bucket')), uid, chunk),
         )
 
     for index, conv in enumerate(conversations):
@@ -851,16 +870,6 @@ def _copy_audio_chunks_for_merge(
         if strict and not files:
             raise RuntimeError('merge copied audio but produced no playable AudioFile')
     return files
-
-
-def _stored_chunk_pcm(uid: str, chunk: Dict) -> Optional[bytes]:
-    """The PCM of exactly the listed object, or None when it can't be read."""
-    from utils.other.storage import chunk_source_bucket, download_and_decode_chunk_blob
-
-    pinned = {'if_generation_match': int(chunk['generation'])} if chunk.get('generation') else {}
-    return download_and_decode_chunk_blob(
-        chunk_source_bucket(chunk.get('bucket')), chunk['path'], uid, 16000, download_kwargs=pinned
-    )
 
 
 def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:

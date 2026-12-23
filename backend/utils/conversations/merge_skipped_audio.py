@@ -6,7 +6,8 @@ import math
 from collections.abc import Callable
 from typing import Any
 
-from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span, span_valid
+from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span, get_extension_for_path, span_valid
+from utils import encryption
 from utils.other.raw_audio_read import LEFT_OUT_FOR_UNMEASURED_CHUNK, uncovered_raw_packs
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,29 @@ EDGE_TOLERANCE_SHARE = 0.1
 
 
 class SkippedAudioNotCovered(RuntimeError):
-    """The merge would delete the only copy of some stored audio."""
+    """The merge would delete the only copy of some stored audio. Another attempt can't change that."""
+
+
+def stored_chunk_pcm(bucket: Any, uid: str, chunk: dict[str, Any]) -> bytes | None:
+    """The PCM stored in exactly the listed object, or None when its bytes hold none.
+
+    The ordinary chunk reader may answer from the raw file, which is what needs proof here. A failed
+    download raises, so a timeout is never taken for missing audio.
+    """
+    extension = get_extension_for_path(chunk['path'])
+    if 'opus' in extension:
+        return None  # Lossy, so it can't match a digest.
+    pinned = {'if_generation_match': int(chunk['generation'])} if chunk.get('generation') else {}
+    data = bucket.blob(chunk['path']).download_as_bytes(**pinned)
+    if not extension.endswith('enc'):
+        return data
+    try:
+        return encryption.decrypt_audio_file(data, uid)
+    except Exception as error:
+        logger.warning(
+            'event=conversation_merge_chunk_read outcome=undecodable exception_type=%s', type(error).__name__
+        )
+        return None
 
 
 def _bounds(item: dict[str, Any]) -> tuple[float, float] | None:
@@ -69,9 +92,16 @@ def _held_in_projections(
         pcm = read_chunk(chunk) if first is not None else None
         if not pcm:
             continue
-        offset = 0
+        view, offset, digests = memoryview(pcm), 0, {}
         for _, size, digest, key in windows[first:]:
-            if offset + size <= len(pcm) and hashlib.sha256(pcm[offset : offset + size]).hexdigest() == digest:
+            if offset == len(pcm):
+                break
+            if offset + size > len(pcm):
+                continue
+            # Windows are mostly one size, so a mismatch costs one hash, not one per later window.
+            if (offset, size) not in digests:
+                digests[offset, size] = hashlib.sha256(view[offset : offset + size]).hexdigest()
+            if digests[offset, size] == digest:
                 held.add(key)
                 offset += size
     return held
