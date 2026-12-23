@@ -211,6 +211,15 @@ def test_info_severity_is_not_failure_even_with_a_failure_class():
         dream_feedback.store('invented', item, {}, [], firestore_client=None)
 
 
+def test_a_deleting_account_stores_no_feedback(monkeypatch):
+    monkeypatch.setenv('DREAM_AGENT_FEEDBACK_SALT', 's' * 32)
+    monkeypatch.setattr(dream_feedback, 'account_deletion_blocks_user_work', lambda *a, **k: True)
+    client = SimpleNamespace(collection=lambda name: pytest.fail('wrote for a deleting account'))
+    item = feedback('Synthetic empty heading remains blank after processing.', 'notes')
+    with pytest.raises(ValueError, match='feedback_account_deleting'):
+        dream_feedback.store('invented', item, {}, [], firestore_client=client)
+
+
 @pytest.mark.parametrize(
     'text',
     [

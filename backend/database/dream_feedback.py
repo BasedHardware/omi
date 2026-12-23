@@ -13,6 +13,7 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from database._client import get_firestore_client
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from models.dream_agent import Feedback
 from utils.agent_capabilities.guards import feedback_rejection
 
@@ -204,6 +205,9 @@ def store(uid, report: Feedback, inputs, vocabulary, *, now=None, firestore_clie
     distinct = _distinct(secret, epoch, uid)
     pattern = hashlib.sha256(json.dumps([report.component, report.failure_class, report.severity]).encode()).hexdigest()
     database = firestore_client if firestore_client is not None else get_firestore_client()
+    # A pass admitted before a deletion can report after the wipe has run; read the marker fresh.
+    if account_deletion_blocks_user_work(uid, fresh=True):
+        raise ValueError('feedback_account_deleting')
     # uid never appears in the document path or stored payload.
     database.collection('dream_feedback').document(str(uuid4())).set(
         {
