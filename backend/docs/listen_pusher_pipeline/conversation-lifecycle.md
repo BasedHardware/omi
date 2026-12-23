@@ -65,6 +65,8 @@ task before a later retry cannot cause recreation. Desktop capture reuses each p
 idempotency key and clears the marker after the proposals succeed. Unmarked notes have
 no capture obligation. Reprocessing a marked conversation consumes the same pending
 capture transaction. A stale writer cannot replace the winner's tasks.
+The [change note](changes/2026-12-22-finalization-task-capture.md) covers the rollout
+and regression cases.
 
 ## Duplicate captures across devices
 
