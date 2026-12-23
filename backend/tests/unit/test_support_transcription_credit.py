@@ -244,11 +244,11 @@ def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, re
 
     def read(uid, *, include_credit, **kwargs):
         if not include_credit:
-            return None, None
+            return None, None, None
         reads.append(uid)
         if read_error:
             raise read_error
-        return None, credit
+        return None, credit, None
 
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
     monkeypatch.setattr(sub.time, 'time', lambda: at('2026-11-28T00:00'))

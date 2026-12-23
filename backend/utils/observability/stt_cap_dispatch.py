@@ -3,6 +3,7 @@
 from enum import StrEnum
 
 from prometheus_client import Counter, Gauge, Histogram
+from config.plan_catalog import allocation_limit
 from config.stt_cap_dispatch import execution_admission_configured as enabled
 from config.stt_cap_dispatch import recovery_cohort_state
 import logging
@@ -42,6 +43,26 @@ def record_cloud_admission_refusal(reason: str, answer: str, scope: str) -> None
         ).inc()
     except Exception:
         logger.warning('event=cloud_admission_refusal outcome=metric_unavailable')
+
+
+PHONE_FIRST_UPLOADS = Counter(
+    'omi_sync_phone_first_uploads_total',
+    'Sync uploads that reached the allowance decision, by plan and X-Omi-Phone-First header; retries count again',
+    ['plan', 'header'],
+)
+
+
+def record_phone_first_upload(allowance, phone_first: bool) -> None:
+    """Fleet phone-first adoption from the allowance already resolved; counts with the gate off, reads nothing.
+
+    Only Basic carries Basic's finite limit. No resolved limit (a lookup failure) is ``unknown``.
+    """
+    try:
+        limit = 0 if allowance is None else allowance.limit_seconds
+        plan = 'unknown' if limit == 0 else 'basic' if limit == allocation_limit('basic', 'transcription') else 'other'
+        PHONE_FIRST_UPLOADS.labels(plan=plan, header='present' if phone_first else 'absent').inc()
+    except Exception:
+        logger.warning('event=sync_phone_first_upload outcome=metric_unavailable')
 
 
 AUDIO_SECONDS = Counter(

@@ -187,8 +187,9 @@ from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
 from config.policy.kill_switches import cloud_admission_upload_scope
-from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal
+from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal, record_phone_first_upload
 from config.firestore_read_levers import lever_enabled
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
@@ -1138,9 +1139,10 @@ async def sync_local_files_v2(
         if upload_scope is not None
         else None
     )
-    if gate is not None and (not gate.managed or upload_scope == 'named'):
+    if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
         should_lock = False
         allowance = gate
+        record_phone_first_upload(allowance, phone_first)
         if not allowance.managed:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
@@ -1188,6 +1190,7 @@ async def sync_local_files_v2(
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
             )
+        record_phone_first_upload(allowance, phone_first)
         claim_allowance = allowance
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap

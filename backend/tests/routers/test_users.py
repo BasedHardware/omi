@@ -1064,7 +1064,7 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
     ), patch.object(subscription_module.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
         subscription_module, 'get_byok_key', MagicMock(return_value=None)
     ), patch.object(
-        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
@@ -1109,7 +1109,7 @@ def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
     ), patch.object(
         subscription_module, 'get_monthly_usage_for_subscription', usage_reads
     ), patch.object(
-        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):

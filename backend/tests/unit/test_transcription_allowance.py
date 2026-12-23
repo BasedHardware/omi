@@ -79,7 +79,7 @@ def _situate(
         lambda uid: None if plan is None else SimpleNamespace(plan=plan),
         raising=False,
     )
-    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(sub.credits, 'read_credit', lambda *a, **k: None)
     record = usage_record if usage_record is not None else {'transcription_seconds': used_seconds}
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: record)
@@ -349,7 +349,7 @@ def test_noncohort_owner_keeps_legacy_launch_parity(sub, monkeypatch):
 def test_decline_grace_reaches_adapter_and_stops_exactly_at_expiry(sub, monkeypatch):
     _situate(monkeypatch, sub, plan=PlanType.basic)
     grace = dict(invoice_id='invoice', started_at=10, expires_at=172810, consumed_at=None)
-    read = MagicMock(return_value=(grace, None))
+    read = MagicMock(return_value=(grace, None, None))
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: pytest.fail('read free usage'))
     monkeypatch.setattr(sub.time, 'time', lambda: 172809)

@@ -226,3 +226,111 @@ def test_percentage_user_with_byok_keeps_todays_answer(monkeypatch, request_keys
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolver)
     assert sync._enrolled_upload_allowance('u', 'percent', request_keys) is None
     resolver.assert_not_called()
+
+
+@pytest.mark.parametrize('scope', ['named', 'percent'])
+@pytest.mark.parametrize('refused', [True, False])
+def test_a_gated_upload_never_reaches_go_batch_admission(client, monkeypatch, scope, refused):
+    """The account is pinned to Go. The refusal answers before the pin is even read; the same upload,
+    funded, is handed to Go, so the test cannot pass because the Go path was unreachable."""
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named, enroll_percent
+    from utils.batch_pipeline import go_session
+    from database.batch_engine_pin import EnginePin
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    enroll_everyone_named(monkeypatch) if scope == 'named' else enroll_percent(monkeypatch, 100)
+    answer = _answer(False, 'plan_allowance_exhausted') if refused else _answer(True, 'support_credit')
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', Mock(return_value=answer))
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
+    monkeypatch.setattr(sync, 'lever_enabled', lambda *args: True)
+    monkeypatch.setattr(sync, 'byok_held_on_python', lambda *args: False)
+    monkeypatch.setattr(sync, 'session_log_configured', lambda: True)
+    pin = AsyncMock(return_value=EnginePin('go', 1))
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'go'}))
+    wire = Mock(side_effect=AssertionError('no request may leave for workerd'))
+    monkeypatch.setattr(sync.go_session_intake, 'admission_pin', pin)
+    monkeypatch.setattr(sync, 'accept_batch_upload', accept)
+    monkeypatch.setattr(go_session, '_call', wire)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202, response.text
+    if refused:
+        assert response.json() == {'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
+        pin.assert_not_called()
+        accept.assert_not_called()
+    else:
+        assert response.json() == {'job_id': 'go'}
+        pin.assert_awaited_once()
+        assert accept.await_args.kwargs['routing_pin'].engine == 'go'
+    wire.assert_not_called()
+
+
+def test_percentage_user_inside_the_pairing_window_is_funded_and_unlocked(client, monkeypatch):
+    """The gate's window answer is the edge's decision: Go is told funded, and nothing is locked."""
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    enroll_percent(monkeypatch, 100)
+    resolve = Mock(return_value=TranscriptionAllowance('managed', None, 'first_pairing_window', limit_seconds=18000))
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'batch'}))
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(sync, 'accept_batch_upload', accept)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.json() == {'job_id': 'batch'}
+    assert accept.await_args.kwargs['should_lock'] is False
+    assert accept.await_args.kwargs['allowance_claim']()[0] == 'funded'
+    resolve.assert_called_once()
+
+
+@pytest.mark.parametrize('phone,header', [('1', 'present'), (None, 'absent'), ('0', 'absent')])
+@pytest.mark.parametrize(
+    'limit,single,plan',
+    [
+        (18000, True, 'basic'),
+        (None, True, 'other'),
+        (90000, True, 'other'),
+        (0, True, 'unknown'),
+        (18000, False, 'unknown'),
+    ],
+)
+def test_phone_first_adoption_is_counted_with_the_gate_off(client, monkeypatch, phone, header, limit, single, plan):
+    """One count per upload from the allowance today's path already resolved: no lookup is added."""
+    from prometheus_client import REGISTRY
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'false')
+    resolve = Mock(return_value=TranscriptionAllowance('managed', 5, 'plan_within_allowance', limit_seconds=limit))
+    wrapper = Mock(return_value=True)
+    subscription_read = Mock(side_effect=AssertionError('telemetry must not read the plan'))
+    monkeypatch.setattr(sync, 'lever_enabled', lambda *args: single)
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
+    monkeypatch.setattr(sync, 'has_transcription_credits', wrapper)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', subscription_read)
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(
+        sync, 'accept_batch_upload', AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'batch'}))
+    )
+    labels = {'plan': plan, 'header': header}
+
+    def count():
+        return REGISTRY.get_sample_value('omi_sync_phone_first_uploads_total', labels) or 0
+
+    before = count()
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={} if phone is None else {'X-Omi-Phone-First': phone},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202
+    assert count() == before + 1
+    assert (resolve.call_count, wrapper.call_count) == ((1, 0) if single else (0, 1))

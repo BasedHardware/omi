@@ -97,3 +97,80 @@ def test_snapshot_age_tracks_last_successful_refresh(monkeypatch):
     monkeypatch.setattr(omi_flags.store, 'read_version', boom)
     cache._refresh(500.0)
     assert cache.age_seconds() == 900.0  # failed refresh does not freshen the snapshot
+
+
+# --- the 7-day first-pairing window (R-20261223-01), through the real resolver ---------------
+
+PAIRED = 1_800_000_000
+WINDOW_END = PAIRED + 7 * 86400
+
+
+@pytest.fixture
+def pairing(monkeypatch):
+    """A Free account past its monthly credits, first paired at PAIRED. Returns (resolve_at, reads)."""
+    from types import SimpleNamespace
+
+    from utils import subscription as sub
+
+    monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'someone-else')
+    monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(sub, 'get_byok_key', lambda provider: None)
+    monkeypatch.setattr(sub.users_db, 'get_user_valid_subscription', lambda uid, **_: SimpleNamespace(plan='basic'))
+    monkeypatch.setattr(sub.credits, 'read_credit', lambda *a, **k: None)
+    monkeypatch.setattr(
+        sub, 'get_monthly_usage_for_subscription', lambda uid, **_: {'transcription_seconds': pairing_state['used']}
+    )
+    pairing_state = {'used': 10**6}
+    reads = []
+
+    def read(uid, **kwargs):
+        reads.append(uid)
+        return None, None, PAIRED
+
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+
+    def resolve_at(now, used=10**6, **kwargs):
+        pairing_state['used'] = used
+        monkeypatch.setattr(sub.time, 'time', lambda: now)
+        return sub.resolve_transcription_allowance('u', **kwargs)
+
+    return resolve_at, reads
+
+
+@pytest.mark.parametrize('enforce', [None, True, False])
+@pytest.mark.parametrize('scope', ['named', 'percent'])
+def test_window_funds_every_enrolled_free_user_and_ends_on_time(env_on, monkeypatch, pairing, scope, enforce):
+    resolve_at, _ = pairing
+    enroll_named(monkeypatch, 'u') if scope == 'named' else enroll_percent(monkeypatch, 100)
+    for now in (PAIRED, WINDOW_END - 1):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.mode, answer.remaining_seconds, answer.reason) == ('managed', None, 'first_pairing_window')
+    for now in (WINDOW_END, WINDOW_END + 365 * 86400):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.mode, answer.reason) == ('on_device', 'plan_allowance_exhausted')
+
+
+@pytest.mark.parametrize('off', ['env', 'rule', 'denied', 'zero percent'])
+def test_window_changes_nothing_and_reads_nothing_while_the_policy_is_off(monkeypatch, pairing, off):
+    resolve_at, reads = pairing
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'false' if off == 'env' else 'true')
+    if off == 'rule':
+        set_rule(monkeypatch, None)
+    elif off == 'denied':
+        set_rule(
+            monkeypatch,
+            omi_flags.FlagRule(key=KEY, active=True, rollout_percentage=100, deny_uids=frozenset({'u'})),
+        )
+    else:
+        enroll_percent(monkeypatch, 0 if off == 'zero percent' else 100)
+    assert resolve_at(PAIRED).reason == 'plan_allowance_exhausted'
+    assert reads == []
+
+
+def test_percentage_user_with_monthly_credits_left_costs_no_window_read(env_on, monkeypatch, pairing):
+    resolve_at, reads = pairing
+    enroll_percent(monkeypatch, 100)
+    assert resolve_at(PAIRED, used=0).reason == 'plan_within_allowance'
+    assert reads == []
+    resolve_at(PAIRED)
+    assert reads == ['u']

@@ -226,7 +226,7 @@ class TestTranscriptionCreditBYOKBypass:
 
         from database import cloud_admission_grace
 
-        with patch.object(cloud_admission_grace, 'read_funding', return_value=(None, None)), patch(
+        with patch.object(cloud_admission_grace, 'read_funding', return_value=(None, None, None)), patch(
             'utils.subscription.cloud_admission_enabled', return_value=True
         ):
             assert has_transcription_credits('fake-byok-uid') is False
