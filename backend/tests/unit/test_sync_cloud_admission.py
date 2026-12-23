@@ -334,3 +334,45 @@ def test_phone_first_adoption_is_counted_with_the_gate_off(client, monkeypatch, 
     assert response.status_code == 202
     assert count() == before + 1
     assert (resolve.call_count, wrapper.call_count) == ((1, 0) if single else (0, 1))
+
+
+def _off_loop(answer, seen):
+    """A rule read that fails the request if it runs on the event loop, where a flag refresh would block."""
+    import asyncio
+
+    def read(*args):
+        with pytest.raises(RuntimeError, match='no running event loop'):
+            asyncio.get_running_loop()
+        seen.append(args)
+        return answer
+
+    return read
+
+
+def test_the_upload_scope_is_read_off_the_event_loop(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sync, 'cloud_admission_upload_scope', _off_loop('named', seen))
+    monkeypatch.setattr(
+        sync, 'resolve_transcription_allowance', Mock(return_value=_answer(False, 'plan_allowance_exhausted'))
+    )
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.json()['status'] == 'kept_on_device'
+    assert seen == [('synthetic-uid', True)]
+
+
+async def test_the_listen_rule_is_read_off_the_event_loop(monkeypatch):
+    from utils import listen_session_bootstrap as bootstrap
+
+    seen = []
+    monkeypatch.setattr(bootstrap, 'cloud_admission_enabled', _off_loop(True, seen))
+    monkeypatch.setattr(bootstrap, 'has_transcription_credits', lambda uid, source=None: False)
+    monkeypatch.setattr(bootstrap.user_db, 'is_exists_user', lambda uid: True)
+    monkeypatch.setattr(bootstrap, 'get_user_transcription_preferences', lambda uid: {})
+    monkeypatch.setattr(bootstrap, 'FAIR_USE_ENABLED', False)
+    base = await bootstrap.load_listen_connect_base('uid', source='omi', use_custom_stt=False)
+    assert base.user_has_credits is False
+    assert seen == [('uid',)]

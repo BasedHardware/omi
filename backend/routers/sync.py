@@ -1133,7 +1133,8 @@ async def sync_local_files_v2(
     claim_allowance = None
     claim_period = datetime.now(timezone.utc).strftime('%Y-%m')  # before any allowance read
     phone_first = isinstance(x_omi_phone_first, str) and x_omi_phone_first.strip() == '1'
-    upload_scope = cloud_admission_upload_scope(uid, phone_first)
+    # Off the event loop: the rule read may refresh the flag snapshot from Redis and Firestore.
+    upload_scope = await run_blocking(critical_executor, cloud_admission_upload_scope, uid, phone_first)
     gate = (
         await run_blocking(critical_executor, _enrolled_upload_allowance, uid, upload_scope, has_byok_keys())
         if upload_scope is not None

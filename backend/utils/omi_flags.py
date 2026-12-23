@@ -172,8 +172,6 @@ class _SnapshotCache:
                 if docs is not None:
                     self._snapshot = Snapshot(version, {key: _rule_from_store(key, doc) for key, doc in docs.items()})
                 self._refreshed_ok_at = now
-            elif remote is not None:
-                self._refreshed_ok_at = now  # Redis confirmed the version; with neither read, nothing was confirmed.
         except Exception as exc:
             self._refreshed_ok_at = float('-inf')
             record_fallback(
@@ -211,8 +209,9 @@ def snapshot() -> Snapshot:
 
 
 def snapshot_age_seconds() -> float:
-    """Seconds since the snapshot was last confirmed; inf if never, or if the latest refresh failed. Other
-    flags keep serving the last good snapshot; a policy that must not outlive an "off" checks this."""
+    """Seconds since the flag store itself was last read; inf if never, or if the latest read failed. Redis
+    only hints when to read, and can lag an "off". Other flags keep serving the last good snapshot; a policy
+    that must not outlive an "off" checks this."""
     return _cache.age_seconds()
 
 
