@@ -868,6 +868,187 @@ def admit_source(repository: Path, *, release_sha: str, workflow_sha: str) -> st
     return source_sha
 
 
+ROLLBACK_PACKET_FIELDS = {
+    "schema",
+    "forward_source_sha",
+    "forward_digest",
+    "forward_deployment_uid",
+    "prior_source_sha",
+    "prior_qualification_run_id",
+    "prior_digest",
+    "prior_deployment_uid",
+    "prior_config_sha256",
+    "traffic_distribution",
+}
+ROLLBACK_POLICY_EXPECTED = {
+    "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "0",
+    "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": "1",
+    "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
+    "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
+    "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
+}
+
+
+def rollback_policy_errors(manifest_path: Path) -> list[str]:
+    """The recorded pre-roll Pusher policy must restore 0% raw-live, WAL, both buckets and discovery."""
+    try:
+        projection = pusher_runtime_env_projection(manifest_path)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError) as exc:
+        return [f"could not read the pre-roll Pusher runtime policy: {exc}"]
+    pusher_env = ((projection.get("prod") or {}).get("pusher") or {}).get("env") or {}
+    errors = []
+    for key, expected in ROLLBACK_POLICY_EXPECTED.items():
+        entry = pusher_env.get(key)
+        value = entry.get("value") if isinstance(entry, dict) else None
+        if value != expected:
+            errors.append(f"pre-roll Pusher policy {key} must be {expected!r}, got {value!r}")
+    return errors
+
+
+def _rollback_policy_sha256(repository: Path, sha: str) -> str:
+    shown = _git(repository, "show", f"{sha}:backend/deploy/runtime_env.yaml")
+    if shown.returncode:
+        raise SourceAdmissionError("could not read the pre-roll Pusher runtime policy")
+    with tempfile.TemporaryDirectory(prefix="pusher-rollback-policy-") as directory:
+        path = Path(directory) / "runtime_env.yaml"
+        path.write_text(shown.stdout, encoding="utf-8")
+        errors = rollback_policy_errors(path)
+        if errors:
+            raise SourceAdmissionError("; ".join(errors))
+        return canonical_sha256(pusher_runtime_env_projection(path))
+
+
+def _validate_rollback_packet(packet: Any, expected_digest: str, expected_qualification_run_id: int) -> None:
+    if not isinstance(packet, dict) or set(packet) != ROLLBACK_PACKET_FIELDS:
+        raise SourceAdmissionError("rollback packet has an unexpected schema")
+    for key in ("forward_source_sha", "prior_source_sha"):
+        if not SHA_RE.fullmatch(str(packet.get(key) or "")):
+            raise SourceAdmissionError(f"rollback packet {key} must be a full commit SHA")
+    for key in ("forward_digest", "prior_digest"):
+        if not DIGEST_RE.fullmatch(str(packet.get(key) or "")):
+            raise SourceAdmissionError(f"rollback packet {key} must be an exact sha256 digest")
+    if packet["forward_digest"] == packet["prior_digest"]:
+        raise SourceAdmissionError("rollback packet forward and prior digests must differ")
+    if packet["prior_digest"] != expected_digest:
+        raise SourceAdmissionError("rollback packet prior digest does not match the dispatched digest")
+    if (
+        type(packet["prior_qualification_run_id"]) is not int
+        or packet["prior_qualification_run_id"] != expected_qualification_run_id
+    ):
+        raise SourceAdmissionError("rollback packet qualification run does not match the dispatched qualification run")
+    for key in ("forward_deployment_uid", "prior_deployment_uid"):
+        if not isinstance(packet.get(key), str) or not packet[key]:
+            raise SourceAdmissionError(f"rollback packet {key} is missing")
+    if packet["schema"] != 1 or packet["traffic_distribution"] != "":
+        raise SourceAdmissionError("rollback packet must restore an empty Service trafficDistribution (no PreferClose)")
+    if not DIGEST_RE.fullmatch(str(packet.get("prior_config_sha256") or "")):
+        raise SourceAdmissionError("rollback packet prior_config_sha256 must be an exact sha256 digest")
+
+
+def admit_rollback(
+    repository: Path,
+    *,
+    release_sha: str,
+    workflow_sha: str,
+    packet: Any,
+    expected_digest: str,
+    expected_qualification_run_id: int,
+) -> str:
+    """Admit the recorded pre-roll source separately from independently pinned current controls."""
+    _validate_rollback_packet(packet, expected_digest, expected_qualification_run_id)
+    for label, sha in (("workflow", workflow_sha), ("release", release_sha)):
+        if not SHA_RE.fullmatch(sha) or sha == "0" * 40:
+            raise SourceAdmissionError(f"{label} SHA must be a full nonzero lowercase commit SHA")
+        if _git(repository, "cat-file", "-t", sha).stdout.strip() != "commit":
+            raise SourceAdmissionError(f"{label} SHA is not a known commit")
+    head = _git(repository, "rev-parse", "HEAD")
+    if head.returncode or head.stdout.strip() != workflow_sha:
+        raise SourceAdmissionError("rollback admission must run from the immutable workflow-control checkout")
+    for older, newer in ((workflow_sha, "origin/main"), (release_sha, "origin/main")):
+        if _git(repository, "merge-base", "--is-ancestor", older, newer).returncode:
+            raise SourceAdmissionError("rollback and control sources must be merged ancestors of fresh origin/main")
+    if packet["prior_source_sha"] != release_sha:
+        raise SourceAdmissionError("rollback packet prior source does not match the admitted release source")
+    # Pin current controls independently: the dispatching workflow controls must equal fresh main.
+    compared = _git(repository, "diff", "--quiet", workflow_sha, "origin/main", "--", *CONTROL_PATHS)
+    if compared.returncode:
+        raise SourceAdmissionError("Pusher deployment controls are not current with origin/main")
+    main_sha = _git(repository, "rev-parse", "origin/main").stdout.strip()
+    if _runtime_policy(repository, workflow_sha) != _runtime_policy(repository, main_sha):
+        raise SourceAdmissionError("Pusher runtime policy is not current with origin/main")
+    policy_sha = _rollback_policy_sha256(repository, release_sha)
+    if packet["prior_config_sha256"] != policy_sha:
+        raise SourceAdmissionError("rollback packet prior_config_sha256 does not match the pre-roll source policy")
+    return release_sha
+
+
+def verify_rollback_live(packet: Any, deployment: Any, service: Any) -> list[str]:
+    """Refuse a rollback unless live is still the exact authorized forward candidate and Service state."""
+    errors = []
+    try:
+        meta = deployment.get("metadata") or {}
+        template = (deployment.get("spec") or {}).get("template") or {}
+        containers = (template.get("spec") or {}).get("containers") or []
+        pusher = next(item for item in containers if item.get("name") == "pusher")
+        image = str(pusher.get("image") or "")
+        live_digest = image.partition("@")[2]
+        if meta.get("uid") != packet["forward_deployment_uid"]:
+            errors.append("live Deployment UID does not match the authorized forward transition")
+        if live_digest != packet["forward_digest"]:
+            errors.append("live Pusher image does not match the authorized forward digest")
+        traffic = (service.get("spec") or {}).get("trafficDistribution")
+        if traffic not in (None, ""):
+            errors.append("live Pusher Service still sets trafficDistribution")
+    except (AttributeError, KeyError, StopIteration, TypeError) as exc:
+        errors.append(f"could not read live Pusher Deployment or Service state: {exc}")
+    return errors
+
+
+def _admit_rollback_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", type=Path, default=Path("."))
+    parser.add_argument("--release-sha", required=True)
+    parser.add_argument("--workflow-sha", required=True)
+    parser.add_argument("--rollback-packet", type=Path, required=True)
+    parser.add_argument("--expected-digest", required=True)
+    parser.add_argument("--expected-qualification-run-id", type=int, required=True)
+    args = parser.parse_args(arguments)
+    try:
+        admit_rollback(
+            args.repository,
+            release_sha=args.release_sha,
+            workflow_sha=args.workflow_sha,
+            packet=load_json(args.rollback_packet),
+            expected_digest=args.expected_digest,
+            expected_qualification_run_id=args.expected_qualification_run_id,
+        )
+    except (OSError, EvidenceError, SourceAdmissionError) as exc:
+        print(f"Pusher rollback admission failed: {exc}", file=sys.stderr)
+        return 1
+    print(args.release_sha)
+    return 0
+
+
+def _verify_rollback_live_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rollback-packet", type=Path, required=True)
+    parser.add_argument("--deployment-json", type=Path, required=True)
+    parser.add_argument("--service-json", type=Path, required=True)
+    args = parser.parse_args(arguments)
+    try:
+        errors = verify_rollback_live(
+            load_json(args.rollback_packet), load_json(args.deployment_json), load_json(args.service_json)
+        )
+    except (OSError, EvidenceError) as exc:
+        errors = [str(exc)]
+    if errors:
+        for failure in errors:
+            print(f"FAIL: {failure}")
+        return 1
+    print("OK: live state matches the authorized forward transition for rollback.")
+    return 0
+
+
 def _admit_source_main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=Path, default=Path("."))
@@ -886,6 +1067,10 @@ def _admit_source_main(arguments: list[str]) -> int:
 def main() -> int:
     if sys.argv[1:2] == ["--admit-source"]:
         return _admit_source_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--admit-rollback"]:
+        return _admit_rollback_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--verify-rollback-live"]:
+        return _verify_rollback_live_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--deployment-receipt", type=Path, required=True)

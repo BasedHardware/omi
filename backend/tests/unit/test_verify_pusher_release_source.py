@@ -351,3 +351,189 @@ def test_admission_cli_does_not_relax_existing_evidence_requirements():
         )
         assert result.returncode == 2
         assert missing in result.stderr
+
+
+# SCA-10672: protected rollback admission binds recorded pre-roll state and the forward transition,
+# while pinning current controls independently from the rollback source.
+def _rollback_fixture(tmp_path: Path):
+    repo = tmp_path / "rollback-source"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    verifier_path = repo / SCRIPT_PATH
+    verifier_path.parent.mkdir(parents=True, exist_ok=True)
+    verifier_path.write_bytes((ROOT / SCRIPT_PATH).read_bytes())
+    control = repo / "backend/scripts/verify_pusher_cohost_env_diff.py"
+    control.parent.mkdir(parents=True, exist_ok=True)
+    control.write_text("# control v1\n")
+    values = repo / "backend/charts/pusher/prod_omi_pusher_values.yaml"
+    values.parent.mkdir(parents=True, exist_ok=True)
+    values.write_text("service:\n  trafficDistribution: PreferClose\n")
+    manifest = repo / "backend/deploy/runtime_env.yaml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    prior_env = {
+        "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": {"value": "0", "category": "rollout"},
+        "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": {"value": "1", "category": "rollout"},
+        "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": {"value": "true", "category": "rollout"},
+        "BUCKET_AUDIO_CANONICAL_REGIONAL": {"value": "omi-audio-canonical-uc1", "category": "rollout"},
+        "BUCKET_AUDIO_DERIVED": {"value": "omi-audio-derived-uc1", "category": "rollout"},
+    }
+    policy = {
+        "schema_version": 1,
+        "environments": {
+            name: {"gke": {"pusher": {"env": prior_env}, "config_map": {"env": {}}}, "region": "us-central1"}
+            for name in ("dev", "prod")
+        },
+    }
+    manifest.write_text(yaml.safe_dump(policy))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "recorded pre-roll source")
+    prior = _git(repo, "rev-parse", "HEAD")
+    # Main moves a deployment control and the live policy to 25%; the rollback source stays at 0%.
+    control.write_text("# control v2\n")
+    policy["environments"]["prod"]["gke"]["pusher"]["env"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"] = {
+        "value": "25",
+        "category": "rollout",
+    }
+    manifest.write_text(yaml.safe_dump(policy))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "current main controls and 25% policy")
+    workflow = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "update-ref", "refs/remotes/origin/main", workflow)
+    verifier = SimpleNamespace(**runpy.run_path(str(ROOT / SCRIPT_PATH)))
+    prior_path = tmp_path / "prior-manifest.yaml"
+    prior_path.write_text(_git(repo, "show", f"{prior}:backend/deploy/runtime_env.yaml"))
+    prior_sha = verifier.canonical_sha256(verifier.pusher_runtime_env_projection(prior_path))
+    packet = {
+        "schema": 1,
+        "forward_source_sha": workflow,
+        "forward_digest": "sha256:" + "2" * 64,
+        "forward_deployment_uid": "deploy-uid-1",
+        "prior_source_sha": prior,
+        "prior_qualification_run_id": 500,
+        "prior_digest": "sha256:" + "1" * 64,
+        "prior_deployment_uid": "deploy-uid-1",
+        "prior_config_sha256": prior_sha,
+        "traffic_distribution": "",
+    }
+    return SimpleNamespace(
+        repository=repo,
+        prior=prior,
+        workflow=workflow,
+        packet=packet,
+        verifier=verifier,
+        control=control,
+        manifest=manifest,
+    )
+
+
+def test_rollback_admission_accepts_recorded_preroll_under_independent_current_controls(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    assert (
+        f.verifier.admit_rollback(
+            f.repository,
+            release_sha=f.prior,
+            workflow_sha=f.workflow,
+            packet=f.packet,
+            expected_digest=f.packet["prior_digest"],
+            expected_qualification_run_id=500,
+        )
+        == f.prior
+    )
+    deployment = {
+        "metadata": {"uid": "deploy-uid-1"},
+        "spec": {
+            "template": {
+                "spec": {
+                    "containers": [
+                        {"name": "pusher", "image": "gcr.io/based-hardware/pusher@" + f.packet["forward_digest"]}
+                    ]
+                }
+            }
+        },
+    }
+    assert f.verifier.verify_rollback_live(f.packet, deployment, {"spec": {}}) == []
+
+
+@pytest.mark.parametrize(
+    "case", ["stale_contract", "forward_equals_prior", "stale_controls", "not_zero", "forged_live"]
+)
+def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path, case):
+    f = _rollback_fixture(tmp_path)
+    packet = dict(f.packet)
+    if case == "stale_contract":
+        packet["prior_config_sha256"] = "sha256:" + "9" * 64
+        with pytest.raises(f.verifier.SourceAdmissionError, match="prior_config_sha256"):
+            f.verifier.admit_rollback(
+                f.repository,
+                release_sha=f.prior,
+                workflow_sha=f.workflow,
+                packet=packet,
+                expected_digest=f.packet["prior_digest"],
+                expected_qualification_run_id=500,
+            )
+    elif case == "forward_equals_prior":
+        packet["forward_digest"] = packet["prior_digest"]
+        with pytest.raises(f.verifier.SourceAdmissionError, match="must differ"):
+            f.verifier.admit_rollback(
+                f.repository,
+                release_sha=f.prior,
+                workflow_sha=f.workflow,
+                packet=packet,
+                expected_digest=f.packet["prior_digest"],
+                expected_qualification_run_id=500,
+            )
+    elif case == "stale_controls":
+        f.control.write_text("# control v3 not in the pinned workflow controls\n")
+        _git(f.repository, "add", "-A")
+        _git(f.repository, "commit", "-qm", "main moves after dispatch controls")
+        newer = _git(f.repository, "rev-parse", "HEAD")
+        _git(f.repository, "reset", "-q", "--hard", f.workflow)
+        _git(f.repository, "update-ref", "refs/remotes/origin/main", newer)
+        with pytest.raises(f.verifier.SourceAdmissionError, match="not current"):
+            f.verifier.admit_rollback(
+                f.repository,
+                release_sha=f.prior,
+                workflow_sha=f.workflow,
+                packet=packet,
+                expected_digest=f.packet["prior_digest"],
+                expected_qualification_run_id=500,
+            )
+    elif case == "not_zero":
+        manifest = Path(f.manifest)
+        data = yaml.safe_load(manifest.read_text())
+        data["environments"]["prod"]["gke"]["pusher"]["env"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"][
+            "value"
+        ] = "25"
+        manifest.write_text(yaml.safe_dump(data))
+        errors = f.verifier.rollback_policy_errors(manifest)
+        assert any("RAW_LIVE_PERCENT" in message for message in errors)
+    else:
+        deployment = {
+            "metadata": {"uid": "forged-uid"},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {"name": "pusher", "image": "gcr.io/based-hardware/pusher@" + packet["forward_digest"]}
+                        ]
+                    }
+                }
+            },
+        }
+        errors = f.verifier.verify_rollback_live(packet, deployment, {"spec": {"trafficDistribution": "PreferClose"}})
+        assert any("Deployment UID" in message for message in errors)
+        assert any("trafficDistribution" in message for message in errors)
+
+
+def test_rollback_live_refuses_wrong_image_digest(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    deployment = {
+        "metadata": {"uid": "deploy-uid-1"},
+        "spec": {
+            "template": {
+                "spec": {"containers": [{"name": "pusher", "image": "gcr.io/based-hardware/pusher@sha256:" + "3" * 64}]}
+            }
+        },
+    }
+    errors = f.verifier.verify_rollback_live(f.packet, deployment, {"spec": {}})
+    assert any("forward digest" in message for message in errors)

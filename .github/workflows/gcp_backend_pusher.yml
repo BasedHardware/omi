@@ -77,6 +77,10 @@ on:
         description: 'Protected production Pusher image-only evidence: non-secret JSON of run and record ids (schema 2)'
         required: false
         default: ''
+      pusher_rollback_packet:
+        description: 'Protected production Pusher rollback only: non-secret JSON schema 1 binding recorded pre-roll state and the authorized forward transition'
+        required: false
+        default: ''
       pusher_verify_helm_revision:
         description: 'Verify-only on prod Pusher. Enter the stored Helm revision (not the Deployment revision).'
         required: false
@@ -116,6 +120,7 @@ jobs:
       # Every promote step below is gated on this, so no shared-config apply and no
       # Helm happen; a green conclusion means "canary qualified".
       CANARY_ONLY: ${{ inputs.pusher_canary_only }}
+      PUSHER_ROLLBACK: ${{ github.event.inputs.pusher_rollback_packet != '' }}
       # Free-form dispatch inputs reach run: blocks only as quoted shell
       # variables ($DISPATCH_ENVIRONMENT, $SERVICE), never inline expressions.
       DISPATCH_ENVIRONMENT: ${{ github.event.inputs.environment }}
@@ -138,7 +143,28 @@ jobs:
           CANARY_ONLY_QUALIFICATION: ${{ github.event.inputs.pusher_dev_qualification_run_id }}
           CANARY_ONLY_SKIP_CAPACITY: ${{ github.event.inputs.skip_live_capacity_gate }}
           CANARY_ONLY_SKIP_LOCK: ${{ github.event.inputs.break_glass_lock }}
+          PUSHER_ROLLBACK_PACKET_INPUT: ${{ github.event.inputs.pusher_rollback_packet }}
+          PUSHER_ROLLBACK_BRANCH: ${{ github.event.inputs.branch }}
+          PUSHER_ROLLBACK_DIGEST: ${{ github.event.inputs.pusher_image_digest }}
+          PUSHER_ROLLBACK_QUALIFICATION: ${{ github.event.inputs.pusher_dev_qualification_run_id }}
+          PUSHER_ROLLBACK_IMAGE_ONLY: ${{ github.event.inputs.pusher_image_only }}
+          PUSHER_ROLLBACK_CANARY_ONLY: ${{ github.event.inputs.pusher_canary_only }}
+          PUSHER_ROLLBACK_SKIP_CAPACITY: ${{ github.event.inputs.skip_live_capacity_gate }}
+          PUSHER_ROLLBACK_SKIP_LOCK: ${{ github.event.inputs.break_glass_lock }}
         run: |
+          if [[ -n "$PUSHER_ROLLBACK_PACKET_INPUT" ]]; then
+            if [[ "$DISPATCH_ENVIRONMENT" != "prod" || "$SERVICE" != "pusher" ||
+                  "$PUSHER_ROLLBACK_IMAGE_ONLY" != "disabled" || "$PUSHER_ROLLBACK_CANARY_ONLY" == "true" ||
+                  "$PUSHER_ROLLBACK_SKIP_CAPACITY" == "true" || "$PUSHER_ROLLBACK_SKIP_LOCK" == "true" ||
+                  ! "$PUSHER_ROLLBACK_BRANCH" =~ ^[0-9a-f]{40}$ ||
+                  ! "$PUSHER_ROLLBACK_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
+                  ! "$PUSHER_ROLLBACK_QUALIFICATION" =~ ^[1-9][0-9]*$ ||
+                  ${#PUSHER_ROLLBACK_PACKET_INPUT} -gt 8192 ]]; then
+              echo "pusher_rollback_packet requires a prod Pusher dispatch pinned to a full commit SHA with exact digest, qualification run, and no break-glass or image-only options." >&2
+              exit 1
+            fi
+            python3 -c 'import json,os,sys; value=json.loads(os.environ["PUSHER_ROLLBACK_PACKET_INPUT"]); sys.exit(0 if isinstance(value,dict) else 1)'
+          fi
           if [[ "${CANARY_ONLY_INPUT:-false}" == "true" ]]; then
             if [[ "$CANARY_ONLY_ENV" != "prod" || "$CANARY_ONLY_SERVICE" != "pusher" ||
                   ! "$CANARY_ONLY_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
@@ -220,6 +246,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH_INPUT: ${{ github.event.inputs.branch }}
           WORKFLOW_CONTROL_SHA: ${{ github.workflow_sha }}
+          ROLLBACK_PACKET_INPUT: ${{ github.event.inputs.pusher_rollback_packet }}
+          ROLLBACK_DIGEST: ${{ github.event.inputs.pusher_image_digest }}
+          ROLLBACK_QUALIFICATION: ${{ github.event.inputs.pusher_dev_qualification_run_id }}
         run: |
           set -euo pipefail
           if [[ "$DISPATCH_ENVIRONMENT" == prod ]]; then
@@ -239,8 +268,18 @@ jobs:
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             # Admission compares only the Pusher/shared ConfigMap projection.
             python3 -m pip install -q pyyaml
-            DEPLOY_SHA="$(python3 backend/scripts/verify_pusher_promotion_evidence.py --admit-source \
-              --release-sha "$PINNED_PUSHER_RELEASE_SHA" --workflow-sha "$WORKFLOW_CONTROL_SHA")"
+            cp backend/scripts/verify_pusher_promotion_evidence.py "$RUNNER_TEMP/verify_pusher_promotion_evidence.py"
+            if [[ -n "$ROLLBACK_PACKET_INPUT" ]]; then
+              ROLLBACK_PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
+              printf '%s' "$ROLLBACK_PACKET_INPUT" > "$ROLLBACK_PACKET"
+              DEPLOY_SHA="$(python3 backend/scripts/verify_pusher_promotion_evidence.py --admit-rollback \
+                --release-sha "$PINNED_PUSHER_RELEASE_SHA" --workflow-sha "$WORKFLOW_CONTROL_SHA" \
+                --rollback-packet "$ROLLBACK_PACKET" --expected-digest "$ROLLBACK_DIGEST" \
+                --expected-qualification-run-id "$ROLLBACK_QUALIFICATION")"
+            else
+              DEPLOY_SHA="$(python3 backend/scripts/verify_pusher_promotion_evidence.py --admit-source \
+                --release-sha "$PINNED_PUSHER_RELEASE_SHA" --workflow-sha "$WORKFLOW_CONTROL_SHA")"
+            fi
             if [[ -n "$PINNED_PUSHER_RELEASE_SHA" ]]; then
               PROOF="$RUNNER_TEMP/pusher-release-eligibility.json"
               gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}" > "$PROOF"
@@ -555,6 +594,18 @@ jobs:
 
       # A Listen roll observed during qualification fails the run by design.
       # Release re-dispatches qualification after the Listen roll completes.
+      - name: Verify live Pusher matches the authorized forward transition before rollback
+        if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        run: |
+          set -euo pipefail
+          PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
+          test -f "$PACKET"
+          kubectl -n prod-omi-backend get deployment prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-deployment.json"
+          kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-service.json"
+          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-live \
+            --rollback-packet "$PACKET" --deployment-json "$RUNNER_TEMP/live-pusher-deployment.json" \
+            --service-json "$RUNNER_TEMP/live-pusher-service.json"
+
       - name: Preflight the active production Listen slot
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
         run: |
@@ -695,7 +746,7 @@ jobs:
       # runtime source checkout; the runtime copies must also be byte-identical
       # (source admission binds the same paths) or the step refuses.
       - name: Stage the canary inverse helper from workflow controls
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')
         run: |
           set -euo pipefail
           helper_paths=(.github/scripts/pusher_canary_inverse.py .github/scripts/pusher_image_rehearsal.py)
@@ -714,7 +765,7 @@ jobs:
       # Secret and ConfigMap the canary will reference, its isolated runtime
       # ConfigMap included; the canary Deployment must not exist yet.
       - name: Snapshot canary dependency versions before the canary starts
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')
         run: |
           set -euo pipefail
           test -f "$PUSHER_CANARY_INVERSE"
@@ -814,7 +865,7 @@ jobs:
       # on the canary_only producer: a regular deploy may redeploy the serving
       # image, where a candidate→baseline inverse does not apply.
       - name: Prove the canary inverse admission at one replica
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')
         run: |
           set -euo pipefail
           test -n "$PUSHER_CANARY" -a -n "$PUSHER_CANARY_CONFIG" -a -n "$PUSHER_IMAGE_REPOSITORY" -a -n "$PUSHER_IMAGE_DIGEST"
@@ -909,7 +960,7 @@ jobs:
       # recorded before the canary started must still hold after the semantic probe.
       # Metadata only (UID and resourceVersion); no value is read.
       - name: Recheck canary dependency versions after the probe
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')
         run: |
           set -euo pipefail
           test -f "$PUSHER_CANARY_INVERSE"
@@ -938,7 +989,7 @@ jobs:
           retention-days: 90
 
       - name: Upload the canary inverse receipt
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')
         uses: actions/upload-artifact@v7
         with:
           name: pusher-prod-canary-inverse-receipt
@@ -1073,7 +1124,12 @@ jobs:
             python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service llm-gateway
           else
             echo "pusher_helm_attempted=true" >> "$GITHUB_OUTPUT"
-            helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-pusher ./backend/charts/pusher -f ./backend/charts/pusher/${{ vars.ENV }}_omi_pusher_values.yaml --set-string "image.repository=${PUSHER_IMAGE_REPOSITORY}" --set-string "image.digest=${PUSHER_IMAGE_DIGEST}" --set-string image.tag= --set-string image.pullPolicy=IfNotPresent
+            TRAFFIC_SETTING=()
+            if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+              # Recorded pre-roll Service state has no zone preference; the old values still carry PreferClose.
+              TRAFFIC_SETTING=(--set-string 'service.trafficDistribution=')
+            fi
+            helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-pusher ./backend/charts/pusher -f ./backend/charts/pusher/${{ vars.ENV }}_omi_pusher_values.yaml --set-string "image.repository=${PUSHER_IMAGE_REPOSITORY}" --set-string "image.digest=${PUSHER_IMAGE_DIGEST}" --set-string image.tag= --set-string image.pullPolicy=IfNotPresent "${TRAFFIC_SETTING[@]}"
             # Must cover the chart-derived Pusher rollout budget (fourteen
             # availability waves at the current production HPA ceiling).
             if ! kubectl -n ${{ vars.ENV }}-omi-backend rollout status deploy/${{ vars.ENV }}-omi-pusher --timeout=9600s; then
@@ -1290,7 +1346,7 @@ jobs:
           service: ${{ env.SERVICE }}
 
       - name: Summarize canary-only qualification
-        if: always() && inputs.pusher_canary_only
+        if: always() && (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')
         run: |
           # A green canary_only run means the isolated canary qualified; nothing was promoted.
           {

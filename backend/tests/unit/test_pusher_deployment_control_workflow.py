@@ -688,3 +688,29 @@ def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys,
     assert all(
         value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value', 'private-pool')
     )
+
+
+def test_protected_pusher_rollback_is_pinned_to_recorded_preroll_and_forward_transition():
+    assert "pusher_rollback_packet:" in MANUAL
+    assert "verify_pusher_promotion_evidence.py --admit-rollback" in MANUAL
+    assert "--verify-rollback-live" in MANUAL
+    assert "--rollback-packet \"$ROLLBACK_PACKET\"" in MANUAL
+    assert "--expected-digest \"$ROLLBACK_DIGEST\"" in MANUAL
+    assert "--expected-qualification-run-id \"$ROLLBACK_QUALIFICATION\"" in MANUAL
+    assert "service.trafficDistribution=" in MANUAL
+    # Current rollback admission remains unavailable to break-glass and image-only modes.
+    rollback_validation = MANUAL[
+        MANUAL.index("PUSHER_ROLLBACK_PACKET_INPUT") : MANUAL.index("- name: Bind shared record token lease")
+    ]
+    assert "PUSHER_ROLLBACK_IMAGE_ONLY" in rollback_validation
+    assert "PUSHER_ROLLBACK_SKIP_CAPACITY" in rollback_validation
+    assert "PUSHER_ROLLBACK_SKIP_LOCK" in rollback_validation
+    assert "pusher_rollback_packet requires a prod Pusher dispatch pinned" in rollback_validation
+    # Preserve the isolated canary/inverse receipt path for rollback.
+    for step in (
+        "Stage the canary inverse helper from workflow controls",
+        "Prove the canary inverse admission at one replica",
+        "Exercise isolated production Pusher finalization semantics",
+    ):
+        assert step in MANUAL
+    assert "PUSHER_ROLLBACK == 'true'" in MANUAL
