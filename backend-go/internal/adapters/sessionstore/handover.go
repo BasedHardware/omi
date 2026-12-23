@@ -98,16 +98,18 @@ const reopenScope = `c.kind='external_upload' AND s.uid=c.uid AND s.session_id=c
 const reopenable = `(` + gpuFailed + ` OR ` + expiredHold + `) AND ` + reopenScope
 
 // Reopenable reports whether a new upload of this chunk's audio may reopen it,
-// so intake knows to stage that audio again.
-func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (bool, error) {
-	if err := a.Err(); err != nil || !s.SecondTranscriber {
-		return false, err
+// so intake knows to stage that audio again, and whether that copy must be new.
+func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (reopen, replace bool, err error) {
+	if err = a.Err(); err != nil || !s.SecondTranscriber {
+		return false, false, err
 	}
-	_, err := s.checkedReopenable(ctx, a, key)
+	if _, err = s.checkedReopenable(ctx, a, key); err == nil {
+		err = s.pool.QueryRow(ctx, replaceCopySQL, a.Tenant(), key).Scan(&replace)
+	}
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, session.ErrDeleted) {
-		return false, nil
+		return false, false, nil
 	}
-	return err == nil, err
+	return err == nil, replace, err
 }
 
 func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (*int64, error) {
@@ -137,7 +139,7 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 		return false, err
 	}
 	for _, key := range keys {
-		if ok, err := s.Reopenable(ctx, a, key); ok || err != nil {
+		if ok, _, err := s.Reopenable(ctx, a, key); ok || err != nil {
 			return ok, err
 		}
 	}

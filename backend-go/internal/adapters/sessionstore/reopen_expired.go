@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -19,6 +20,24 @@ const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AN
 	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false))`
 
 const serverHeldKeys = "ARRAY['journal_generation','journal_content','hold_content']"
+
+// replaceCopySQL picks an expired hold whose copy is old. A newer copy belongs to
+// an upload that may still be on its way to admission, and an older worker may
+// still take a GPU failure's copy, so both stay.
+const replaceCopySQL = `SELECT COALESCE(` + expiredHold + ` AND to_timestamp(c.object_generation/1000000.0)<statement_timestamp()-interval '1 day',false)
+	FROM session_chunks c WHERE c.uid=$1 AND c.chunk_key=$2`
+
+// Replaced records an expired chunk's new copy before its upload is admitted. The
+// row then names the audio in the bucket even if that admission fails, so a
+// deletion or a lost privacy notice still finds it.
+func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, old, now session.ObjectRef) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET object_uri=$4,object_generation=$5
+		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.object_generation=$3 AND `+expiredHold, a.Tenant(), key, old.Generation, now.URI, now.Generation)
+	return err
+}
 
 // bindingKeys tie a chunk to its recording. A second attempt keeps them: a saved
 // match is what stops a deleted recording from coming back.

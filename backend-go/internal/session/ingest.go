@@ -243,16 +243,23 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 // when the store will reopen it. Arriving pending at admission is what asks for that.
 func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, offered Chunk, audio []byte) error {
 	store, ok := s.Store.(interface {
-		Reopenable(context.Context, queue.Admitting, IdempotencyKey) (bool, error)
+		Reopenable(context.Context, queue.Admitting, IdempotencyKey) (reopen, replace bool, err error)
+		Replaced(ctx context.Context, a queue.Admitting, key IdempotencyKey, old, now ObjectRef) error
 	})
 	if !ok || s.Objects == nil {
 		return nil
 	}
-	reopen, err := store.Reopenable(ctx, a, chunk.Key)
+	reopen, replace, err := store.Reopenable(ctx, a, chunk.Key)
 	if err != nil || !reopen {
 		return err
 	}
-	offered.Object, err = s.Objects.Restage(ctx, a, chunk.Key, chunk.Object, audio)
+	if replace {
+		if offered.Object, err = s.Objects.Restage(ctx, a, chunk.Key, chunk.Object, audio); err == nil {
+			err = store.Replaced(ctx, a, chunk.Key, chunk.Object, offered.Object)
+		}
+	} else {
+		offered.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
+	}
 	*chunk = offered
 	return err
 }

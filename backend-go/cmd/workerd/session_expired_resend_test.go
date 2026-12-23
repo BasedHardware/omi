@@ -72,9 +72,13 @@ func clipAt(start float64) session.Audio {
 }
 
 func (f *resendFixture) send(left int64, clips ...session.Audio) (session.UploadReceipt, error) {
+	return f.sendBy(time.Time{}, left, clips...)
+}
+
+func (f *resendFixture) sendBy(acceptBy time.Time, left int64, clips ...session.Audio) (session.UploadReceipt, error) {
 	now := time.Now().UTC()
 	intake := session.Intake{Queue: f.gpu.queue, Store: f.gpu.store, Objects: f.objects}
-	return intake.AdmitUpload(f.t.Context(), "owner", clips, session.UploadDetails{Files: len(clips), Lane: "backfill",
+	return intake.AdmitUpload(f.t.Context(), "owner", clips, session.UploadDetails{Files: len(clips), Lane: "backfill", AcceptBy: acceptBy,
 		Plan: &session.PlanObservation{Plan: "basic", Now: now}, Allowance: &session.AllowanceClaim{Seconds: left, Period: now.Format("2006-01")}})
 }
 
@@ -271,6 +275,29 @@ func TestConcurrentResendsOfAnExpiredHoldMakeOneJob(t *testing.T) {
 	}
 }
 
+// The new copy is in the bucket before the upload is admitted. If that fails, the row still names it, so a
+// deletion and the lost-notice check find it, and the next resend takes it as it is.
+func TestFailedResendLeavesTheRowOnTheNewCopy(t *testing.T) {
+	f := newResendFixture(t)
+	f.mustSend(0, clipAt(handoverKeyStart))
+	f.expireHolds()
+	before := f.want(session.Failed, session.GPU)
+	if _, err := f.sendBy(time.Now().Add(-time.Second), 600, clipAt(handoverKeyStart)); !errors.Is(err, session.ErrExpired) {
+		t.Fatalf("late resend: %v", err)
+	}
+	after := f.want(session.Failed, session.GPU)
+	if f.objects.replaced != 1 || after.Object.Generation == before.Object.Generation || after.Object.Generation != f.objects.staged[after.Key] {
+		t.Fatalf("replaced %d: row had %d, has %d, bucket has %d", f.objects.replaced, before.Object.Generation,
+			after.Object.Generation, f.objects.staged[after.Key])
+	}
+	if !f.mustSend(600, clipAt(handoverKeyStart)).Inserted || f.objects.replaced != 1 || f.reserved() != 10 {
+		t.Fatalf("next resend: replaced %d, reserved %v", f.objects.replaced, f.reserved())
+	}
+	if got := f.want(session.Pending, session.GPU); got.Object != after.Object || f.transcribe() != 1 {
+		t.Fatalf("transcribed another copy: %+v", got.Object)
+	}
+}
+
 func TestResendKeepsOtherFailuresOfHeldAudioClosed(t *testing.T) {
 	refuse := func(f *resendFixture, lift bool) {
 		for i, refused := range []bool{true, false} {
@@ -366,7 +393,8 @@ func TestResendRedoesAGPUFailureBesideAnExpiredHold(t *testing.T) {
 	f.expireHolds()
 	for range 2 {
 		f.mustSend(600, clipAt(handoverKeyStart), clipAt(handoverKeyStart+11))
-		if f.objects.replaced != 2 || f.reserved() != 20 {
+		// An older worker may still take the GPU failure's copy, so only the expired one is replaced.
+		if f.objects.replaced != 1 || f.reserved() != 20 {
 			t.Fatalf("replaced %d, reserved %v", f.objects.replaced, f.reserved())
 		}
 	}
