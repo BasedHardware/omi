@@ -53,7 +53,7 @@ class LogPrivacyTest(unittest.TestCase):
         main = (LIB / 'main.dart').read_text()
         self.check_logs(main, ['error.runtimeType', 'stack', 'breadcrumbs', 'number', 'peripheralUuids.length'])
         self.assertIn('final errorType = details.exception.runtimeType.toString();', main)
-        self.assertEqual(re.findall(r'talker\.handle\((.*?)\);', main, re.S), ['errorType, details.stack'])
+        self.assertEqual(re.findall(r'talker\.(\w+\(.*?)\);', main, re.S), ['error(errorType, null, details.stack'])
         self.assertEqual(re.findall(r'DebugLogManager\.logError\((.*?)\);', main, re.S),
                          ["errorType, details.stack, 'FlutterError'"])
         for source, expected in [
