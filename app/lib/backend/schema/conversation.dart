@@ -928,6 +928,7 @@ class ServerConversation {
 }
 
 class SyncLocalFilesResponse {
+  final bool heldAudio;
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
   final bool speechDetectedNoText;
   List<String> newConversationIds = [];
@@ -936,13 +937,10 @@ class SyncLocalFilesResponse {
   int totalSegments;
   List<String> errors;
 
-  /// Client-side batches that could not be uploaded. Unlike [failedSegments],
-  /// these failures leave WALs retryable locally and must re-arm foreground
-  /// recovery rather than presenting a completed sync.
+  /// Failed local batches require foreground recovery.
   int localUploadFailures;
 
-  /// Subset of [localUploadFailures] that are permanent server refusals
-  /// (HTTP 400/413, etc.). Soft-retry only applies when this stays zero.
+  /// Permanent [localUploadFailures] (HTTP 400/413, etc.) prevent soft retry.
   int localUploadPermanentFailures;
 
   /// Last permanent upload error message for SyncStatus.error surfacing.
@@ -952,6 +950,7 @@ class SyncLocalFilesResponse {
   bool localUploadHeldOnly;
 
   SyncLocalFilesResponse({
+    this.heldAudio = false,
     this.frameOutcomes,
     this.speechDetectedNoText = false,
     required this.newConversationIds,
@@ -973,6 +972,7 @@ class SyncLocalFilesResponse {
 
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
+      heldAudio: generated.heldAudio == true,
       frameOutcomes: generated.frameOutcomesV1,
       speechDetectedNoText: generated.speechDetectedNoText == true,
       newConversationIds: generated.newMemories ?? [],
@@ -1017,6 +1017,7 @@ class SyncJobStartResponse {
 class SyncJobStatusResponse {
   final String jobId;
   final String status;
+  final int totalFiles;
   final int totalSegments;
   final int processedSegments;
   final int successfulSegments;
@@ -1031,6 +1032,7 @@ class SyncJobStatusResponse {
   SyncJobStatusResponse({
     required this.jobId,
     required this.status,
+    this.totalFiles = 0,
     this.totalSegments = 0,
     this.processedSegments = 0,
     this.successfulSegments = 0,
@@ -1049,13 +1051,10 @@ class SyncJobStatusResponse {
   /// recording and transcribes it on device.
   bool get keptOnDevice => status == 'kept_on_device' || reasonCode == 'keep_on_device';
 
-  /// The server finished every unit it could and holds the rest for good (it heard audio, no
-  /// recognizer produced words). It keeps answering `processing` so the phone keeps its copy
-  /// (batch pipeline contract, held partial uploads); a later answer can still settle the job.
+  /// A held partial upload stays processing so the phone keeps its copy until settlement.
   bool get serverHeld => status == 'processing' && reasonCode == 'batch_unit_held';
 
-  /// The server's last word on this job, which a receipt wait may return: a terminal status, or
-  /// `kept_on_device` (contract §2: the receipt answers it like a poll does).
+  /// A receipt wait returns terminal statuses and keep-on-device decisions.
   bool get isSettled => isTerminal || keptOnDevice;
   bool get isSuccess => status == 'completed';
   bool get isPartialFailure => status == 'partial_failure';
@@ -1067,6 +1066,7 @@ class SyncJobStatusResponse {
     return SyncJobStatusResponse(
       jobId: generated.jobId,
       status: generated.status,
+      totalFiles: generated.totalFiles,
       totalSegments: generated.totalSegments,
       processedSegments: generated.processedSegments,
       successfulSegments: generated.successfulSegments,
