@@ -739,6 +739,8 @@ def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_config
     assert artifact_check < worktree < record_live
     assert "Apply immutable workflow controls to rollback runtime checkout" in MANUAL
     assert 'git worktree add --detach "$RUNNER_TEMP/control-src" "$WORKFLOW_CONTROL_SHA"' in MANUAL
+    assert 'cp -a "$RUNNER_TEMP/control-src/.github/actions/." .github/actions/' in MANUAL
+    assert 'cp -a "$RUNNER_TEMP/control-src/.github/actions/." "$RUNNER_TEMP/forward-src/.github/actions/"' in MANUAL
     assert 'git worktree add --detach "$RUNNER_TEMP/contract-src" "$DEPLOY_SHA"' in MANUAL
     assert "--contract-root" in MANUAL
     assert 'if [[ "$CANARY_ONLY" == \'true\' || "${PUSHER_ROLLBACK:-false}" == \'true\' ]]' in MANUAL

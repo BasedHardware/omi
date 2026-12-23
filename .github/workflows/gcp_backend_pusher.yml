@@ -434,6 +434,8 @@ jobs:
           test -d "$RUNNER_TEMP/contract-src"
           cp -a "$RUNNER_TEMP/control-src/backend/scripts/." backend/scripts/
           cp -a "$RUNNER_TEMP/control-src/.github/scripts/." .github/scripts/
+          mkdir -p .github/actions
+          cp -a "$RUNNER_TEMP/control-src/.github/actions/." .github/actions/
           cp -a "$RUNNER_TEMP/control-src/backend/config/." backend/config/
           cp -a "$RUNNER_TEMP/control-src/backend/deploy/"*.py backend/deploy/
           cp -a "$RUNNER_TEMP/control-src/backend/utils/pusher_storage_budget.py" backend/utils/pusher_storage_budget.py
@@ -733,6 +735,8 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/forward-src" "$FORWARD_SOURCE"
           cp -a "$RUNNER_TEMP/control-src/backend/scripts/." "$RUNNER_TEMP/forward-src/backend/scripts/"
           cp -a "$RUNNER_TEMP/control-src/.github/scripts/." "$RUNNER_TEMP/forward-src/.github/scripts/"
+          mkdir -p "$RUNNER_TEMP/forward-src/.github/actions"
+          cp -a "$RUNNER_TEMP/control-src/.github/actions/." "$RUNNER_TEMP/forward-src/.github/actions/"
           cp -a "$RUNNER_TEMP/control-src/backend/config/." "$RUNNER_TEMP/forward-src/backend/config/"
           cp -a "$RUNNER_TEMP/control-src/backend/deploy/"*.py "$RUNNER_TEMP/forward-src/backend/deploy/"
           cp -a "$RUNNER_TEMP/control-src/backend/utils/pusher_storage_budget.py" "$RUNNER_TEMP/forward-src/backend/utils/pusher_storage_budget.py"
