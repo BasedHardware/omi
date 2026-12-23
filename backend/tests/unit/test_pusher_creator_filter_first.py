@@ -1,8 +1,8 @@
 """SCA-3508 L2: realtime triggers check creator deletion only for the user's enabled apps.
 
 The kill switch PUSHER_CREATOR_FILTER_FIRST moves the enabled filter ahead of the per-creator
-deletion check. The app list a realtime caller acts on must be identical either way; only the
-number of creator checks changes.
+deletion check. Both modes must return the same apps. Filtering first limits both parent
+reads and creator checks to enabled apps.
 """
 
 import os
