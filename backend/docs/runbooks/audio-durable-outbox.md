@@ -207,7 +207,10 @@ storage or database error, as "wait":
 - Every attempt passes the gate and tombstone fences again. If the owner deleted the recording, or an account
   deletion can no longer be cancelled, its audio is dropped as `user_deleted`. An unreadable tombstone means wait.
 - A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
-- When the socket ends, the loop keeps the remaining packs for up to 300 s, outside the session's task supervisor.
+- When the socket ends, audio that was refused or is queued gets one retry at once, and the conversation completes
+  only after it is stored or refused again. Otherwise a merge could delete the source before a write that would have
+  succeeded. The session's shutdown deadline (about 30 s after an ordinary disconnect) still bounds this wait.
+- The loop then keeps the remaining packs for up to 300 s, outside the session's task supervisor.
   `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
 - Memory: 32 MiB for a session and 512 MiB for the process, counting open, waiting and running packs, their encoded
   copy and 512 bytes per frame. Every frame checks both while its session has a closed pack that is not stored yet, so

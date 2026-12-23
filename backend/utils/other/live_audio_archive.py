@@ -54,6 +54,7 @@ class LiveAudioArchive:
         self.inflight: set[asyncio.Task] = set()
         self._attempts: dict[int, asyncio.Task] = {}  # The held packs among them, by pack.
         self._tried: set[int] = set()  # Held packs that have had at least one attempt.
+        self._refused = 0  # Refused attempts of this session.
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
         # Keep refused packs and retry them, instead of ending the session (SCA-10543).
@@ -371,6 +372,7 @@ class LiveAudioArchive:
             else:
                 kind = hold.refusal_kind(error)
                 hold.HOLD_EVENTS.labels(f'refused_{kind}').inc()
+                self._refused += 1
                 if not self.failed:
                     logger.warning(
                         'event=live_audio_hold outcome=waiting reason=%s type=%s', kind, type(error).__name__
@@ -531,9 +533,12 @@ class LiveAudioArchive:
         self._ensure_settler()
 
     async def leave(self) -> None:
-        """The receiver is gone. Hand over, then wait only for the first commits.
+        """The receiver is gone. Hand over, then give waiting audio one more try before returning.
 
-        Callers that need proof of storage use `close`.
+        The conversation can complete once this returns, and a merge can then delete it, so a write
+        that would succeed has to land first. A second refusal ends the wait; the retry loop goes on.
+        A write that hangs is bounded by the session's shutdown deadline, which cancels this wait but
+        not the write. Callers that need proof of storage use `close`.
         """
         if not self.hold:
             try:
@@ -542,8 +547,13 @@ class LiveAudioArchive:
                 if self.durable:
                     self._report_refused()
             return
+        refused = self._refused
         self.hand_over()
-        if self.inflight:
+        if self.failed or any(key not in self.running for key in self.uncommitted):
+            self._retry_now.set()
+            while self.uncommitted and self._refused == refused:
+                await asyncio.sleep(0.05)
+        elif self.inflight:
             await asyncio.wait(tuple(self.inflight), timeout=hold.SETTLE_WAIT_SECONDS)
 
     def _report_refused(self) -> None:
