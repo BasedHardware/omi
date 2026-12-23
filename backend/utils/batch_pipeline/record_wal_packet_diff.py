@@ -22,11 +22,13 @@ from dataclasses import dataclass, field
 import functools
 import logging
 import math
+import re
 import threading
 import time
 from typing import Any
 
 from config.audio_archive import derived_audio_bucket
+from config.record_wal_duplicate import SOURCE_FIELD
 from config.record_wal_storage import private_archive_bucket
 from database import record_wal_sample as authority_reads
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -131,9 +133,12 @@ class PacketDiff:
     unmatched_seconds: float = 0.0
     # File name -> ((first_packet_index, packet_count), ...) of packets the live capture lacks.
     unmatched_runs: dict[str, tuple[tuple[int, int], ...]] = field(default_factory=dict)
+    only_processed_chunks: bool = False
 
 
-def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check) -> dict[int, tuple[int, int]]:
+def _extend(
+    wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check, *, repeats_only=False
+) -> dict[int, tuple[int, int]]:
     """Place unanchored packets one step from a placed neighbour, on its own run and diagonal."""
     placed = dict(anchored)
     for step in (1, -1):
@@ -142,6 +147,8 @@ def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, c
                 check(2)
             neighbour = placed.get(index - step)
             if index in placed or neighbour is None:
+                continue
+            if repeats_only and wal[index].identity != wal[index - step].identity:
                 continue
             run, position = neighbour[0], neighbour[1] + step
             live = runs[run]
@@ -154,6 +161,14 @@ def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, c
     ordered = [placed[index] for index in sorted(placed)]
     if any(left >= right for left, right in zip(ordered, ordered[1:])):
         return {}
+    if repeats_only and len(placed) > len(anchored):
+        # Keep overlap()'s two-millisecond bound over the whole expanded file.
+        # A per-step tolerance alone allows small clock errors to accumulate.
+        if len(placed) != len(wal):
+            return {}
+        offsets = [runs[r][p].start - wal[i].start for i, (r, p) in enumerate(ordered)]
+        if max(offsets) - min(offsets) > 96:
+            return {}
     return placed
 
 
@@ -187,9 +202,11 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, quali
             unsupported = True
             continue
         anchors = overlap(wal, runs, live_index, check)
-        if qualify is not None and not qualify(name, wal, anchors):
+        # Repeated Opus packets cannot each form a distinct four-packet anchor.
+        # S1 still has to prove every position, including each exact repeat.
+        placed = _extend(wal, runs, anchors, check, repeats_only=qualify is not None)
+        if qualify is not None and not qualify(name, wal, placed):
             return PacketDiff('not_attested')
-        placed = _extend(wal, runs, anchors, check)
         if admitted is not None:
             placed = {index: where for index, where in placed.items() if where in admitted}
         if claimed.intersection(placed.values()):
@@ -247,6 +264,20 @@ def _load_job_source_tables(
     return [(item, capture_at, refs) for item, (capture_at, refs) in zip(items, tables)]
 
 
+def current_attestation(intake, row):
+    """The intake's admitted-slice attestation, only while it describes this record revision and
+    exactly these units (the duplicate ledger's own test); otherwise None."""
+    attestation = intake.get(SOURCE_FIELD)
+    if (
+        not isinstance(attestation, dict)
+        or intake.get('coalesce_group')
+        or attestation.get('revision') != row.get('record_upload_revision')
+        or intake.get('segment_ids') != attestation.get('units')
+    ):
+        return None
+    return attestation
+
+
 def _derive_slices(
     uid: str,
     cid: str,
@@ -258,6 +289,7 @@ def _derive_slices(
     budget,
     *,
     allow_chunk_windows: bool = True,
+    proof=None,
 ):
     """Derive admitted slices at check time from committed jobs' AAD-authenticated OMIRECORD1 manifests.
 
@@ -288,10 +320,14 @@ def _derive_slices(
     raw_prefix = f'raw-live/{uid}/{cid}/'
     chunk_prefix = f'chunks/{uid}/{cid}/'
     allowed_chunk_buckets = {name for name in (archive_bucket, derived_audio_bucket()) if name}
+    saw_raw = saw_chunk = False
+    valid_chunks = True
     raw_slices = []
     chunk_windows: list[tuple[int, int]] = []
     slice_count = 0
     for item, capture_at, refs in loaded:
+        if not refs:
+            valid_chunks = False
         if (
             isinstance(capture_at, bool)
             or not isinstance(capture_at, (int, float))
@@ -318,6 +354,7 @@ def _derive_slices(
             if sample_rate != 16000:
                 return None
             if path.startswith(raw_prefix):
+                saw_raw = True
                 if ref.get('bucket') != archive_bucket:
                     continue
                 ref_gen = ref.get('generation')
@@ -345,20 +382,46 @@ def _derive_slices(
                     }
                 )
             elif path.startswith(chunk_prefix):
-                if not allow_chunk_windows:
-                    continue
-                if ref.get('bucket') not in allowed_chunk_buckets:
-                    return None
                 start_frame = ref.get('start_frame')
                 frames = ref.get('frames')
-                if type(start_frame) is not int or start_frame < 0 or type(frames) is not int or frames <= 0:
-                    return None
+                if (
+                    ref.get('bucket') not in allowed_chunk_buckets
+                    or type(start_frame) is not int
+                    or start_frame < 0
+                    or type(frames) is not int
+                    or frames <= 0
+                ):
+                    if allow_chunk_windows:
+                        return None
+                    saw_chunk = True
+                    valid_chunks = False
+                    continue
+                if not allow_chunk_windows:
+                    saw_chunk = True
+                    if (
+                        type(ref.get('generation')) is not int
+                        or ref['generation'] <= 0
+                        or type(ref.get('offset_frame')) is not int
+                        or ref['offset_frame'] < 0
+                        or not math.isfinite(item.duration_seconds)
+                        or start_frame + frames > round(item.duration_seconds * 16000)
+                        or not isinstance(ref.get('pcm_sha256'), str)
+                        or not re.fullmatch('[0-9a-f]{64}', ref['pcm_sha256'])
+                    ):
+                        valid_chunks = False
+                    continue
                 if slice_count >= MAX_SLICES:
                     raise ArtifactReadLimit('WAL packet diff slice limit')
                 slice_count += 1
                 chunk_windows.append((base_tick + start_frame * 3, base_tick + (start_frame + frames) * 3))
             else:
                 return None
+    if saw_chunk and not saw_raw:
+        if proof is not None:
+            proof.reason = 'chunks_only'
+        # An empty list distinguishes a complete inspection with no original
+        # references from a failed inspection (None). Neither proves coverage.
+        return [] if valid_chunks else None
     merged_windows: list[tuple[int, int]] = []
     for lo, hi in sorted(chunk_windows):
         if merged_windows and lo <= merged_windows[-1][1] + 1:
@@ -388,6 +451,8 @@ def verdict(
     source_claims=None,
     retained=None,
     allow_chunk_windows=True,
+    original_only=False,
+    proof=None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
@@ -413,6 +478,8 @@ def verdict(
             return PacketDiff('not_attested')
         try:
             if not _eligible_jobs(uid, cid, jobs):
+                if proof is not None:
+                    proof.reason = 'ineligible_jobs'
                 return PacketDiff('not_attested')
         except ArtifactReadLimit:
             return PacketDiff('timed_out' if time.monotonic() >= budget.deadline else 'over_limit')
@@ -430,8 +497,18 @@ def verdict(
                 private_archive_bucket(),
                 budget,
                 allow_chunk_windows=allow_chunk_windows,
+                proof=proof,
             )
-            if not derived or (has_attested and derived != slices):
+            if not derived:
+                if proof is not None and proof.reason is None:
+                    proof.reason = 'missing_raw_slices'
+                return PacketDiff('not_attested', only_processed_chunks=derived == [] and not has_attested)
+            if original_only:
+                # Only a chunks-only manifest qualifies. Do not load or compare raw archives.
+                return PacketDiff('not_attested')
+            if has_attested and derived != slices:
+                if proof is not None:
+                    proof.reason = 'attestation_mismatch'
                 return PacketDiff('not_attested')
             slices = derived
         if files is None:
@@ -457,7 +534,7 @@ def verdict(
                 return PacketDiff('not_attested')
             qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
         elif source_claims is not None:
-            qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget)
+            qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget, proof=proof)
         result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.

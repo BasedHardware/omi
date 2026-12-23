@@ -1,4 +1,4 @@
-"""Read-only proof for an expired WAL stamped with the first Listen session."""
+"""Check an expired WAL stamped with the first Listen session before replay or separate retention."""
 
 import json
 import math
@@ -9,9 +9,16 @@ from datetime import datetime, timezone
 from config import listen_reconnect, server_batch
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.capture_retention import RETAINED_AT
-from config.record_wal_packet_diff import selected_unsigned_owner
+from config.record_wal_packet_diff import selected_unsigned_owner, selected_original_owner
 from config.record_audio import record_identity, require_record_audio_barrier
-from config.record_wal_duplicate import MERGE_PLAN_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
+from config.record_wal_duplicate import (
+    MERGE_PLAN_FIELD,
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    RECEIPT_FIELD,
+    SOURCE_FIELD,
+    has_duplicate_custody,
+)
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
@@ -19,12 +26,20 @@ from database.batch_pipeline_record_lease_recovery import recovery_segment
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_sample import read_staged_packets
+from utils.batch_pipeline.record_wal_original import Original
 from utils.batch_pipeline.record_wal_unsigned import RetainedProof, unambiguous
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_READY
 from utils.sync import capture_end
 from utils.sync.content_id import sync_content_id_from_claims
 from utils.sync.files import detect_source_from_filenames
+
+
+@dataclass
+class ProofDiagnostics:
+    """First failed check in a single signed S1 attempt. Never used for admission."""
+
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -127,7 +142,8 @@ def _closed(row, cid, source, device, origin, session):
         and row.get('record_audio_closed') is True
         and row['finished_at'].tzinfo is not None
         and RETAINED_AT not in row
-        and not has_retained_custody(row)
+        and not receipts.original_blocked(row)
+        and not has_duplicate_custody(row)
         and not any(
             row.get(k)
             for k in (
@@ -140,6 +156,8 @@ def _closed(row, cid, source, device, origin, session):
                 'record_audio_partial',
                 'record_upload_failed',
                 'record_audio_removal_pending',
+                'v3_audio_purge_pending',
+                'v3_audio_purge_intakes',
                 'record_wal_handoff_present',
                 'sync_merged_into',
                 'sync_merged_from',
@@ -378,12 +396,31 @@ def strict_s1(request, claims, manifest):
 
 
 async def completed(
-    store, uid, cid, source, device, content_id, origin, first, paths, artifacts, *, claims=None, unsigned=None
+    store,
+    uid,
+    cid,
+    source,
+    device,
+    content_id,
+    origin,
+    first,
+    paths,
+    artifacts,
+    *,
+    claims=None,
+    unsigned=None,
+    proof=None,
 ):
     if not all(
         isinstance(key, str) and key.strip() and key != '-' and '/' not in key for key in (first, cid, origin, device)
     ):
         return None, 'invalid_identity'
+
+    old_original = unsigned if unsigned is not None and unsigned.original_only else None
+    if old_original is not None and (
+        not claims or len(paths) != 1 or old_original.receipt is not None or not old_original.selected(uid)
+    ):
+        return None, 'unsupported'
 
     def check(budget: ArtifactReadBudget):
         descriptors = {}
@@ -433,12 +470,73 @@ async def completed(
             files=staged,
             source_claims=claims,
             retained=(
-                RetainedProof(uid, unsigned, descriptors, before.authority['conversations'][cid]) if unsigned else None
+                RetainedProof(uid, unsigned, descriptors, before.authority['conversations'][cid])
+                if unsigned and old_original is None
+                else None
             ),
             artifacts=artifacts,
             allow_chunk_windows=False,
+            original_only=old_original is not None,
+            proof=proof,
             attestation=before.intake.get(SOURCE_FIELD),
         )
+        if (
+            result.only_processed_chunks
+            and result.state == 'not_attested'
+            and (unsigned is None or old_original is not None)
+            and claims
+            and len(files) == 1
+            and selected_original_owner(uid)
+        ):
+            budget.timeout(1)
+            row = before.authority['conversations'][cid]
+            # The reservation, retry and commit each compare the entire live snapshot to this one.
+            if not receipts.original_in_target(before.authority['conversations'][first], row, files[0]):
+                return packets.PacketDiff('authority_refused'), None
+
+            def authorized(view, reserved):
+                if old_original is not None and not old_original.selected(uid):
+                    return False
+                current = snapshot(view)
+                if current is None:
+                    return False
+                if reserved:
+                    # Concurrent writers can reserve or publish. Do not ignore removal or reordering.
+                    observed = current.authority['conversations'][cid]
+                    expected_ids = receipts.original_ids(row)
+                    current_ids = receipts.original_ids(observed)
+                    if current_ids[: len(expected_ids)] != expected_ids:
+                        return False
+                    observed.pop(ORIGINAL_IDS_FIELD, None)
+                    if ORIGINAL_IDS_FIELD in row:
+                        observed[ORIGINAL_IDS_FIELD] = expected_ids
+                    count = observed.pop(ORIGINAL_FIELD, None)
+                    if type(count) is not int or count <= 0:
+                        return False
+                    if ORIGINAL_FIELD in row:
+                        observed[ORIGINAL_FIELD] = row[ORIGINAL_FIELD]
+                return current == before
+
+            return result, Original(
+                uid,
+                cid,
+                before.generation,
+                before.authority['user'].get('data_protection_level', 'enhanced'),
+                files[0],
+                dict(
+                    first_conversation_id=first,
+                    recording_origin_id=origin,
+                    recording_session_id=row['external_data']['recording_session_id'],
+                    source=source,
+                    client_device_id=device,
+                    upload_revision=row['record_upload_revision'],
+                    content_id=content_id,
+                ),
+                authorized,
+            )
+        # A separate copy is the only permitted success. Even a match cannot release this file.
+        if old_original is not None:
+            return result, None
         duration = sum(packet.ticks for _, _, frames in staged for packet in frames) / CLOCK_RATE
         if (
             result.state != 'matched'
@@ -480,4 +578,14 @@ async def completed(
             raise
 
     result, status = await packets.bounded_check('enforce', observed_check)
+    if isinstance(status, Original):
+        try:
+            return await status.retain(store, paths[0]), 'stored'
+        except receipts.OriginalUnavailable:
+            return None, 'authority_refused'
+        except BatchPrivacyBlocked:
+            return None, 'privacy_blocked'
+        except Exception:
+            # Preserve local custody on all storage, validation and transaction failures.
+            return None, 'storage_failed'
     return status, failure or ('inexact_match' if result.state == 'matched' and not status else result.state)

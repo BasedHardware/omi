@@ -24,6 +24,7 @@ firestore_collections:
   fcm_tokens: {"retention_class": "user_data", "notes": "User push notification tokens"}
   deleted_conversations: {"retention_class": "internal_ttl:30d", "notes": "Soft-deleted conversation tombstones"}
   account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts"}
+  go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state"}
   conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping"}

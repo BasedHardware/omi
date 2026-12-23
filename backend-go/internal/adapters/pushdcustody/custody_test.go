@@ -24,7 +24,7 @@ import (
 
 const testSecret = "omi-test-secret-0123456789abcdefghijklmnop"
 
-var errDeleting = errors.New("owner is being deleted")
+var errUnreadable = errors.New("authority cannot be read")
 
 // fence records every check and answers from its fields.
 type fence struct {
@@ -152,9 +152,9 @@ func checkStored(t *testing.T, store *fakeGCS, path, generation string, plain []
 
 func TestADeletingOwnerNeverWritesAudio(t *testing.T) {
 	t.Parallel()
-	f := &fence{writeErr: errDeleting}
+	f := &fence{writeErr: docstore.ErrOwnerDeleting}
 	store, w := writer(t, f)
-	if _, err := w.Commit(t.Context(), "uid-1", true, window(t, "conv-1")); !errors.Is(err, errDeleting) {
+	if _, err := w.Commit(t.Context(), "uid-1", true, window(t, "conv-1")); !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("Commit() = %v, want the fence's refusal", err)
 	}
 	if inserts, _, objects := store.counts(); inserts != 0 || objects != 0 {
@@ -173,10 +173,33 @@ func TestATombstoneDuringUploadErasesExactlyThatGenerationAndIssuesNoReceipt(t *
 	}
 }
 
+func TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration(t *testing.T) {
+	t.Parallel()
+	f := &fence{commitErr: docstore.ErrOwnerDeleting}
+	store, w := writer(t, f)
+	if _, err := w.Commit(t.Context(), "uid-1", false, window(t, "conv-1")); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("Commit() = %v, want the fence's refusal", err)
+	}
+	if inserts, deletes, objects := store.counts(); inserts != 1 || deletes != 1 || objects != 0 {
+		t.Fatalf("inserts=%d deletes=%d objects=%d; want the media erased and no manifest", inserts, deletes, objects)
+	}
+	f.commitErr = nil
+	if _, err := w.Commit(t.Context(), "uid-1", false, window(t, "conv-1")); err != nil {
+		t.Fatal(err)
+	}
+	f.commitErr = docstore.ErrOwnerDeleting
+	if _, err := w.Commit(t.Context(), "uid-1", false, window(t, "conv-1")); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("retry Commit() = %v, want the fence's refusal", err)
+	}
+	if _, deletes, objects := store.counts(); deletes != 1 || objects != 2 {
+		t.Fatalf("deletes=%d objects=%d; want the acknowledged media and manifest kept", deletes, objects)
+	}
+}
+
 func TestAnUnreadableAuthorityAfterTheWriteIssuesNoReceiptAndKeepsTheObject(t *testing.T) {
 	t.Parallel()
-	store, w := writer(t, &fence{commitErr: errDeleting})
-	if _, err := w.Commit(t.Context(), "uid-1", false, window(t, "conv-1")); !errors.Is(err, errDeleting) {
+	store, w := writer(t, &fence{commitErr: errUnreadable})
+	if _, err := w.Commit(t.Context(), "uid-1", false, window(t, "conv-1")); !errors.Is(err, errUnreadable) {
 		t.Fatalf("Commit() = %v", err)
 	}
 	if inserts, deletes, objects := store.counts(); inserts != 1 || deletes != 0 || objects != 1 {

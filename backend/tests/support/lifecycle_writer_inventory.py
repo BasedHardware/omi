@@ -2486,6 +2486,20 @@ FIELD_SITES = {
             ('lease_epoch', 'lease_expires_at', 'lease_owner', 'leased_at', 'status', 'updated_at'),
         ),
         (
+            '_claim_event_transaction',
+            'status',
+            'MemoryOutboxStatus.retryable_failure.value',
+            (
+                'available_at',
+                'lease_epoch',
+                'lease_expires_at',
+                'lease_owner',
+                'repair_required',
+                'status',
+                'updated_at',
+            ),
+        ),
+        (
             '_settle_failure',
             'status',
             'status',
@@ -3626,6 +3640,24 @@ FIELD_SITES = {
         ('apply_seals.commit', 'record_audio_closed', 'True', ('record_audio_closed',)),
         ('apply_seals.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
         ('apply_seals.commit', 'record_upload_sessions', '{}', ('record_upload_sessions',)),
+    ],
+    # Original custody states only. No processing job or conversation status changes.
+    'utils/batch_pipeline/record_wal_cleanup.py': [
+        ('discard', 'state', "'retiring'", ('original_cleanup_at', 'state')),
+    ],
+    'utils/batch_pipeline/record_wal_original.py': [
+        (
+            'Original.transaction.update',
+            'state',
+            "'accepted'",
+            ('kind', 'receipt', 'settled_at', 'settlement', 'state', 'uri'),
+        ),
+        (
+            'Original.transaction.update',
+            'state',
+            "'preparing'",
+            ('archive_bucket', 'kind', 'original_cleanup_at', 'quota_bytes', 'reservation_id', 'state'),
+        ),
     ],
     'utils/batch_pipeline/retry_policy.py': [
         (
@@ -5063,6 +5095,11 @@ KNOWN_TERMINAL_WRITERS = {
         ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
         ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
+        # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
+        (
+            'database/go_conversation_purge.py',
+            'delete_document.commit',
+        ): 'known_extra_writer: merge redirect without a status field',
         (
             'database/conversation_processing_recovery.py',
             '_complete_orphan_conversation_txn',

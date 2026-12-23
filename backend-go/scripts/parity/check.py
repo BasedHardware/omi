@@ -19,23 +19,30 @@ totals = Counter()
 
 
 def maintenance_notice():
-    """Require the fixture banner in both arms so shared fallback cannot pass parity."""
+    """Require the fixture banner from apid, so its default policy cannot pass parity. The
+    update policy is graduated: Python has no arm to compare."""
     expected = {'id': 'parity-maintenance-notice', 'active': True, 'severity': 'banner', 'can_dismiss': True}
-    matches = {}
-    for port, runtime in [(18080, 'python'), (18102, 'go')]:
-        conn = HTTPConnection('127.0.0.1', port, timeout=10)
-        try:
-            conn.request('GET', '/v2/desktop/update-policy')
-            reply = conn.getresponse()
-            body = json.loads(reply.read()) if reply.status == 200 else {}
-        finally:
-            conn.close()
-        matches[runtime] = isinstance(body, dict) and all(body.get(key) == value for key, value in expected.items())
-        print(
-            f'Maintenance notice /v2/desktop/update-policy {runtime}: '
-            f'HTTP {reply.status}, banner match={matches[runtime]}'
-        )
-    return all(matches.values())
+    conn = HTTPConnection('127.0.0.1', 18102, timeout=10)
+    try:
+        conn.request('GET', '/v2/desktop/update-policy')
+        reply = conn.getresponse()
+        body = json.loads(reply.read()) if reply.status == 200 else {}
+    finally:
+        conn.close()
+    match = isinstance(body, dict) and all(body.get(key) == value for key, value in expected.items())
+    print(f'Maintenance notice /v2/desktop/update-policy go: HTTP {reply.status}, banner match={match}')
+    return match
+
+
+def graduated_routes():
+    """Routes whose Python handler is deleted (deploy/apid/README.md, Graduated routes)."""
+    deploy = Path(__file__).resolve().parents[2] / 'deploy' / 'apid'
+    waves = json.loads((deploy / 'waves.json').read_text())
+    routes = {(r['method'], r['pattern']) for w in waves['waves'] for r in w['routes'] if r.get('graduated')}
+    canary = json.loads((deploy / 'canary.json').read_text())
+    if canary.get('graduated'):
+        routes.add((canary['method'], canary['path']))
+    return routes
 
 
 def dynamic(case, difference):
@@ -58,7 +65,6 @@ def dynamic(case, difference):
                 return False
             continue
         fields = {
-            '/v1/proactivity/feed': ['server_time'],
             '/v1/telemetry/client/aggregates': ['generated_at'],
             '/v1/goals/item0': ['created_at', 'updated_at'],
         }.get(case['path'])
@@ -129,6 +135,7 @@ def list_headers(case):
     return True
 
 
+graduated = graduated_routes()
 headers_ok = all(list_headers(case) for case in cases if case['path'] == '/v1/conversations' and case.get('query'))
 for observation in report['results']:
     case = cases[observation['case'] - 1]
@@ -136,6 +143,13 @@ for observation in report['results']:
     py, go = observation['python'], observation['go']
     if not diff:
         totals['match'] += 1
+    elif (
+        (case.get('method', 'GET'), case['path']) in graduated
+        and py['status'] in (401, 403, 404, 405, 422)
+        and go['status'] < 500
+    ):
+        # Python refuses a path it no longer serves (or another route takes it): nothing to compare.
+        totals['graduated'] += 1
     elif python_bug(case, observation):
         totals['python_bug'] += 1
     elif py['status'] == go['status'] == 200 and dynamic(case, diff):

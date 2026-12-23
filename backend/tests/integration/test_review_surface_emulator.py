@@ -1,6 +1,6 @@
 from utils import dream_review_policy
 
-"""Review endpoints through FastAPI and real loopback Firestore transactions."""
+"""Review endpoints and journal reads against real loopback Firestore transactions."""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -64,6 +64,11 @@ def harness(monkeypatch):
     db.close()
 
 
+def _changes(uid, cursor=None):
+    # Go apid serves GET /v1/review/changes; the journal it lists is still written here.
+    return journal.list_changes(uid, cursor).model_dump(mode='json')
+
+
 def enqueue(uid, item=None, version='v1'):
     store.enqueue_review_proposal(uid, item or spelling(), evidence_version=version)
 
@@ -75,11 +80,9 @@ def test_default_off_gate_blocks_every_route(harness, monkeypatch):
         ('get', '/v1/review/items', None),
         ('get', '/v2/review/items', None),
         ('post', '/v2/review/items/item/answer', {'not_sure': True}),
-        ('get', '/v1/review/changes', None),
         ('post', '/v1/review/items/spelling:1/answer', {'not_sure': True}),
         ('post', '/v1/review/changes/x/undo', None),
         ('post', '/v1/review/changes/x/redo', None),
-        ('get', '/v1/entities?type=project', None),
         ('get', '/v1/entities/org/page', None),
         ('post', '/v1/entities/org/corrections', {'text': 'Changed'}),
         ('get', '/v1/conversations/c/entities', None),
@@ -187,7 +190,7 @@ def test_journal_reverses_underlying_edit_and_suppresses_agent(harness, kind, co
     edits = [journal.AgentEdit(collection=collection, document_id='target', patch=after)]
     journal.record_agent_change(uid, change, edits, edit_key='stable-operation')
     assert target.get().to_dict() == after | {'unrelated': 'preserve'}
-    assert client.get('/v1/review/changes').json()['changes'][0]['undone'] is False
+    assert _changes(uid)['changes'][0]['undone'] is False
     undo = client.post('/v1/review/changes/change/undo')
     assert undo.status_code == 200, undo.text
     assert target.get().to_dict() == before | {'unrelated': 'preserve'}
@@ -223,9 +226,9 @@ def test_undo_conflict_expiry_and_pagination(harness):
         user.collection('review_changes').document(store.safe_id(row.change_id)).set(
             store.encode_doc(uid, {'change': row.model_dump(mode='python'), 'created_at': row.created_at})
         )
-    first = client.get('/v1/review/changes').json()
+    first = _changes(uid)
     assert len(first['changes']) == 30 and first['next_cursor']
-    second = client.get('/v1/review/changes', params={'cursor': first['next_cursor']}).json()
+    second = _changes(uid, first['next_cursor'])
     assert len(second['changes']) == 2
     assert not {c['change_id'] for c in first['changes']}.intersection(c['change_id'] for c in second['changes'])
 
@@ -252,7 +255,7 @@ def test_merge_answer_and_undo_redo(harness, monkeypatch):
     assert answer.status_code == 200, answer.text
     assert answer.json()['applied'] is True
     assert entity_pages.resolve_entity(uid, 'person:b')['entity_id'] == 'person:a'
-    change = client.get('/v1/review/changes').json()['changes'][0]
+    change = _changes(uid)['changes'][0]
     assert client.post(f'/v1/review/changes/{change["change_id"]}/undo').status_code == 200
     assert entity_pages.resolve_entity(uid, 'person:b')['entity_id'] == 'person:b'
     assert client.post(f'/v1/review/changes/{change["change_id"]}/redo').status_code == 200
@@ -312,7 +315,7 @@ def test_entity_pages_projects_chips_and_cache(harness, monkeypatch):
     page = client.get('/v1/entities/org/page').json()
     assert page['summary'] == 'A hiring partner' and page['summary_updated_at']
     assert 'A hiring partner' not in str(user.collection('entity_pages').document('org').get().to_dict())
-    assert client.get('/v1/entities?type=project').json()['entities'][0]['entity_id'] == 'project'
+    assert entity_pages.project_refs(uid)[0].entity_id == 'project'
     chips = client.get('/v1/conversations/c/entities').json()['entities']
     assert [ref['type'] for ref in chips] == ['organization', 'project', 'person']
     assert client.get('/v1/entities/missing/page').status_code == 404
@@ -687,7 +690,7 @@ def test_agent_summary_edits_apply_undo_redo_and_suppress(harness, kind):
     assert after['structured'][kind] == edit.after
     if kind == 'overview':
         assert after['structured']['sections'] == after['structured']['note_claims'] == []
-    change = client.get('/v1/review/changes').json()['changes'][0]
+    change = _changes(uid)['changes'][0]
     assert change['snippet'] == edit.after
     assert change['refs'][0]['id'] == before['id']
     assert client.post(f'/v1/review/changes/{change["change_id"]}/undo').status_code == 200
@@ -790,7 +793,7 @@ def test_dream_suggestion_accept_journals_undo_and_exact_retry(harness, kind):
     assert response.json()['applied']
     assert target.get().to_dict()['status'] == ('completed' if kind == 'close_task' else 'cancelled')
     assert client.post(f'/v2/review/items/{item_id}/answer', json=body).status_code == 200
-    changes = client.get('/v1/review/changes').json()['changes']
+    changes = _changes(uid)['changes']
     assert len(changes) == 1
     assert client.post(f'/v1/review/changes/{changes[0]["change_id"]}/undo').status_code == 200
     assert target.get().to_dict() == before
@@ -884,7 +887,7 @@ def test_dream_entity_summary_and_vocabulary_journal_roundtrip(harness):
     assert dream_tools.apply_vocabulary(uid, [term], user_accepted=True) == 'applied'
     vocabulary = user.collection('dream_vocabulary').document('current')
     assert 'ToyBoat' not in str(vocabulary.get().to_dict())
-    changes = client.get('/v1/review/changes').json()['changes']
+    changes = _changes(uid)['changes']
     assert len(changes) == 2
     for change in changes:
         assert client.post(f'/v1/review/changes/{change["change_id"]}/undo').status_code == 200
@@ -967,7 +970,7 @@ def test_dream_canonical_memory_suggestion_accept_and_undo(harness, monkeypatch,
         )
 
     assert edit.after in contents()
-    changes = client.get('/v1/review/changes').json()['changes']
+    changes = _changes(uid)['changes']
     assert len(changes) == 1
     response = client.post(f'/v1/review/changes/{changes[0]["change_id"]}/undo')
     assert response.status_code == 200, response.text
@@ -996,7 +999,7 @@ def test_dream_people_merge_suggestion_accept_and_undo(harness):
     assert response.status_code == 200, response.text
     other = user.collection('knowledge_nodes').document('person:b')
     assert other.get().to_dict()['redirect_entity_id'] == 'person:a'
-    change = client.get('/v1/review/changes').json()['changes'][0]
+    change = _changes(uid)['changes'][0]
     assert client.post(f'/v1/review/changes/{change["change_id"]}/undo').status_code == 200
     assert 'redirect_entity_id' not in other.get().to_dict()
     assert dream_review_policy.suggest_edit(uid, edit, records) == 'suppressed'
