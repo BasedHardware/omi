@@ -37,16 +37,16 @@ repairs run as before**. #29729's `record_wal_original_v1` does stop some of the
 field.
 
 Until the recovery step or deletion clears it, the conversation **cannot be merged into another one**, because
-erasing the other would not reach the copy. New audio beside it is never refused: it joins the marked conversation
-when it would have before, or else its neighbour, and only the merge of the two is left out.
+erasing the other would not reach the copy. New audio beside it is never refused. The rules are in
+[the merge guards](2026-12-23-archived-audio-merge-guard.md), which **must serve in Go and every Python service before
+this deploys**. Before rolling them back, set the percent to 0.
 
-Go's merge paths honour both marks. **Deploy Go and every Python service before raising the percent.** Before
-rolling either back past this change, set the percent to 0; conversations marked by then could be merged again.
+A copy is never saved under a v3 card, only under the recording itself, because later passes retire cards.
 
 ## Rollout
 
-`RECORD_WAL_DEVICE_SAVE_PERCENT` is the only switch. Code defaults to 100; every production sync host is bound to 0
-for the first deploy, then 5, 50 and 100. Set 0 to stop new copies.
+`RECORD_WAL_DEVICE_SAVE_PERCENT` is the only switch. Code defaults to 100; every production sync host is bound to 5
+for the first deploy, then 50 and 100. Set 0 to stop new copies.
 `omi_record_wal_handoff_device_save_total{result}`: `saved` and `already` mean every file has a verified copy. `held` was
 already in the recording, `repeat` was checked within 6 hours, and `skip_*` names the check that stopped it.
 `failed`, `timed_out`, `incomplete`, `busy`, `capacity` and `conversation_full` leave the audio on the phone.
