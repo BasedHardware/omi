@@ -7,6 +7,14 @@ The daily local report counts nonempty, finished audio files in Documents withou
 in the authoritative SQLite index as `audio_files_outside_sqlite`. A missing index, an incomplete scan
 or changed sources leave the count unknown. A file can still belong to a backup, journal or another
 account. This count never grants permission to restore, upload or delete a file.
+The first complete, stable and uninterrupted observation per app version and installation can
+emit **Offline Sync Coverage** under normal consent and sampling. Its three counts partition
+the files outside SQLite. A matching current-owner reference with no conflicting evidence
+counts as ambiguous. Missing, conflicting and foreign ownership evidence counts as unknown
+owner. The historical formats have no durable proof of non-submission, so the proven-unsent
+count is zero even when a phone may have unsent files. The local version marker prevents
+repeated attempts across sign-out. Non-reporting installations remain unknown. Index recovery
+must never grant permission to release a pendant copy.
 
 David approved step 1, the counts-only dry run. It is implemented on the stacked branch. Steps 2–4, including a new duplicate rule, quarantine and deletion, still require David’s approval.
 

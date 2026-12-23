@@ -6286,6 +6286,32 @@
       "correlation": null
     },
     {
+      "id": "offlineSyncCoverage",
+      "wire_name": "Offline Sync Coverage",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "provenUnsent": {
+          "type": "int",
+          "wire_name": "proven_unsent"
+        },
+        "ambiguous": {
+          "type": "int",
+          "wire_name": "ambiguous"
+        },
+        "unknownOwner": {
+          "type": "int",
+          "wire_name": "unknown_owner"
+        }
+      },
+      "consumers": [
+        "offline-sync-coverage"
+      ],
+      "correlation": null
+    },
+    {
       "id": "orphanReclaimDryRun",
       "wire_name": "Orphan Reclaim Dry Run",
       "status": "active",

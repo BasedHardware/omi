@@ -627,9 +627,13 @@ void main() {
       }
       final report = await scan();
       expect(report[field], 2700);
+      expect(report['offline_sync_coverage'], {'proven_unsent': 0, 'ambiguous': 2700, 'unknown_owner': 0});
       expect(report['snapshot_candidate_files'], 0);
       expect(jsonEncode(report), isNot(contains('audio_legacy')));
       expect(store((s) => s.rowCount), 1);
+      file('audio_unknown_5.wav').writeAsBytesSync([1]);
+      writeIndex('wals.json', [_row(101, owner: 'different', file: 'audio_legacy_1.bin')]);
+      expect((await scan())['offline_sync_coverage'], {'proven_unsent': 0, 'ambiguous': 2699, 'unknown_owner': 2});
       file('wals_backup.json').writeAsStringSync('{');
       expect((await scan())[field], isNull);
       expect(file('audio_legacy_2699.bin').readAsBytesSync(), [1]);

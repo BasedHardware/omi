@@ -85,7 +85,8 @@ Map<String, Object?> _dryRunCounts(
     AllocationProbe allocated,
     void Function() checkpoint,
     String documents,
-    List<RecordingInventoryRow>? sqliteRows) {
+    List<RecordingInventoryRow>? sqliteRows,
+    Iterable<List<RecordingInventoryRow>> evidenceRows) {
   // Compare physical files to all committed rows, including cold and other-owner
   // rows. A reference in an old JSON backup still protects the file from reclaim.
   final indexed = <String>{};
@@ -95,6 +96,9 @@ Map<String, Object?> _dryRunCounts(
       if (_reference(row, documents) case final ref?) indexed.add(path.basename(ref).toLowerCase());
     }
   }
+  // Preserve conflicting or unknown ownership. No hint in a bounded local
+  // attempt history is enough to prove that a file was never uploaded.
+  final outside = <String, _OwnerEvidence?>{};
   var missing = 0;
   final now = observation.at;
   final seconds = now.millisecondsSinceEpoch ~/ 1000;
@@ -124,6 +128,8 @@ Map<String, Object?> _dryRunCounts(
         (name.endsWith('.bin') || name.endsWith('.wav')) &&
         path.dirname(meta.filePath) == documents &&
         !indexed.contains(name.toLowerCase())) {
+      final key = name.toLowerCase();
+      outside[key] = outside.containsKey(key) ? _OwnerEvidence.unknown : null;
       missing++;
     }
     final disk = allocated(meta.filePath);
@@ -153,7 +159,21 @@ Map<String, Object?> _dryRunCounts(
     (reasons[reason] ??= _DryBucket()).add(meta.bytes, disk);
     (proofs[f == null ? 'outside_orphan_scope' : 'server_confirmation_unknown'] ??= _DryBucket()).add(meta.bytes, disk);
   }
+  if (outside.isNotEmpty && census.owner.isNotEmpty && census.owner != 'legacy') {
+    for (final row in evidenceRows.expand((rows) => rows)) {
+      checkpoint();
+      final ref = _reference(row, documents);
+      if (ref == null || path.dirname(ref) != documents) continue;
+      final key = path.basename(ref).toLowerCase();
+      if (!outside.containsKey(key)) continue;
+      final prior = outside[key];
+      final evidence = _ownerEvidence(row.owner, census.owner);
+      outside[key] = prior == null || prior == evidence ? evidence : _OwnerEvidence.unknown;
+    }
+  }
+  final ambiguous = outside.values.where((owner) => owner == _OwnerEvidence.same).length;
   final stable = census.sourcesUnchanged();
+  final reportable = sqliteRows != null && census.complete && stable;
   final gateNames = [
     if (off) 'reclaim_off',
     if (!journalReadable) 'journal_unavailable',
@@ -171,7 +191,9 @@ Map<String, Object?> _dryRunCounts(
     'schema_version': 1,
     'snapshot_at_ms': now.millisecondsSinceEpoch,
     'files_observed': total.json,
-    'audio_files_outside_sqlite': sqliteRows != null && census.complete && stable ? missing : null,
+    'audio_files_outside_sqlite': reportable ? missing : null,
+    if (reportable)
+      'offline_sync_coverage': {'proven_unsent': 0, 'ambiguous': ambiguous, 'unknown_owner': missing - ambiguous},
     'source_kind': buckets(sources),
     'capture_age_days': buckets(ages),
     'file_predicate': buckets(reasons),

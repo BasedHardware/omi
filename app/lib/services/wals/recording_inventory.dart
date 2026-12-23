@@ -975,8 +975,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   if (audit) {
     try {
       final journalReadable = await _dryRunJournalReadable(documents);
-      final report = withAllocationProbe((probe) => _dryRunCounts(
-          census, audio, journalReadable, dryRunObservation, probe, pace.checkpoint, roots.first, sqliteRows));
+      final report = withAllocationProbe((probe) => _dryRunCounts(census, audio, journalReadable, dryRunObservation,
+          probe, pace.checkpoint, roots.first, sqliteRows, buckets.values));
       try {
         report['wal_index_mix'] = indexMix?.json(audio, documents);
       } catch (_) {/* Losing the mix must not lose the dry-run report. */}

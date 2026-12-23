@@ -2788,6 +2788,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Offline Sync Coverage": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/offline-sync-coverage.sql"
+   ],
+   "note": "One completed observation per installation and app version, bounded by the existing daily dry-run volume. Default sampling applies. No recording, user or device properties."
+  },
   "Orphan Reclaim Dry Run": {
    "est_events_per_day": 2050,
    "identified": true,
