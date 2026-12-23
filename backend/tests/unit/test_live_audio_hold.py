@@ -458,8 +458,8 @@ async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, qui
 @pytest.mark.asyncio
 @pytest.mark.parametrize('limit', ['SESSION_HELD_BYTES', 'PROCESS_HELD_BYTES'])
 async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(world, quick, monkeypatch, limit):
-    pack = 60 * (2 * RATE + hold.FRAME_OVERHEAD_BYTES)
-    quick(**{limit: hold._held_bytes + 12 * pack})  # Raw and encoded: six packs.
+    pack = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)  # Raw and encoded.
+    quick(**{limit: hold._held_bytes + 6 * pack})
     release, commit = threading.Event(), live_audio_archive.commit_capture
 
     def hung(*args, **kwargs):
