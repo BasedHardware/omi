@@ -84,7 +84,7 @@ func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...stri
 			if _, exists := bindings[key]; exists {
 				return nil, errors.New("duplicate binding")
 			}
-			bindings[key] = Binding{Handle: r.Handle, Verify: r.Verify}
+			bindings[key] = Binding{Handle: r.Handle, Verify: r.Verify, Refused: r.Refused}
 		}
 		return bindings, nil
 	}
