@@ -5401,6 +5401,10 @@ for _entry in (
         },
     ),
     DriverEntry(
+        'database.conversation_merge_jobs.merged_away',
+        base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
+    ),
+    DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
     ),
