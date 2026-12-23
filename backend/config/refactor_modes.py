@@ -226,6 +226,15 @@ def live_audio_hold_enabled() -> bool:
     return default_on('LIVE_AUDIO_HOLD_ENABLED')
 
 
+def audio_refusal_keep_enabled() -> bool:
+    """Keep the rest of a recording's audio when storage refuses one write.
+
+    Pusher's legacy sync waits out a temporary deletion gate, and partial batch playback continues
+    past a chunk that conflicts with stored bytes. Off restores dropping what follows, in both.
+    """
+    return default_on('AUDIO_REFUSAL_KEEP_ENABLED')
+
+
 def inventory_manifest_body_cache_enabled() -> bool:
     return default_on('PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED')
 

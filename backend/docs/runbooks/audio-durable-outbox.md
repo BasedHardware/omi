@@ -246,6 +246,36 @@ sum by (outcome, reason) (increase(omi_listen_session_audio_seconds_total{job="b
 Rollback: set `LIVE_AUDIO_HOLD_ENABLED=off` on backend-listen. New sockets then end on a second refusal, and teardown
 tries once, as before. Custody itself stays on.
 
+### Relay audio that waits for a deletion gate
+
+This applies only to Pusher's legacy private cloud sync (`AUDIO_DURABLE_OUTBOX_ENABLED=false`); see the
+[change note](../listen_pusher_pipeline/changes/2026-12-23-relay-audio-hold.md). With durable custody on,
+Listen's archive keeps the original, so a refused Pusher window is not the only copy.
+
+With `AUDIO_REFUSAL_KEEP_ENABLED` on (the default), a deletion-gate refusal keeps the batch instead of ending sync for
+the session. Later batches queue behind it, inside the socket's 20 MiB audio budget. The oldest batch is retried after
+0.5 s, backing off to 5 s. Each retry reads the recording's tombstone, renews the producer lease and passes the storage
+fence. Audio is dropped only when the owner deleted the recording or the account for good, when the budget is full (new
+audio only), or 25 s after the socket ends, inside the existing 30 s drain. A loss marks the recording's upload as
+failed, so it is not sealed as complete.
+
+`omi_pusher_audio_hold_seconds_total{outcome,reason}` counts `held`, `stored` (after a hold) and `dropped` with
+`user_deleted`, `hold_expired`, `memory_limit`, `upload_failed` or `interrupted`. Held equals stored plus dropped,
+except `memory_limit`, which was never held. Drops on a pod that is shutting down may not be scraped;
+`event=relay_audio_hold outcome=expired` is also logged.
+
+```promql
+sum by (outcome, reason) (increase(omi_pusher_audio_hold_seconds_total[1h]))
+sum by (outcome) (increase(omi_batch_pipeline_playback_chunk_conflicts_total[1h]))
+```
+
+The same switch covers partial batch playback. A chunk whose key already holds different bytes counts as `conflict`, the
+stored bytes stay, and the remaining chunks are still written (`stored_after`). `skipped` stays at zero while the switch
+is on.
+
+Rollback: set `AUDIO_REFUSAL_KEEP_ENABLED=off` on pusher, or on the services that project batch results. New sockets then
+drop the rest of the session after one refusal, and a conflict skips the chunks after it.
+
 Pusher commits every incoming PCM run before trimming overlap or adding it to
 any derivative buffer. Its queue holds at most 20 generation-pinned receipts.
 The producer waits when it fills. Pending conversations hold bounded lists of

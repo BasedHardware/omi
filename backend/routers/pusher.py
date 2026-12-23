@@ -23,6 +23,7 @@ from utils.pusher_audio_window import append_window_run, v2_overlap_conflict, AU
 from config.audio_custody import framed_pack
 from config.audio_outbox import enabled as audio_outbox_enabled
 from utils.pusher_audio_projection import PusherAudioProjection
+from utils.pusher_audio_hold import CLOSE_HOLD_SECONDS, RelayAudioHold
 from utils.batch_pipeline.record_projection_rebuild import projection_owner_gone
 from utils.pusher_record_barrier import PusherRecordBarrier
 from utils.pusher_storage_budget import RetainedPcmWindow, StoragePcmBudget, storage_pcm_budget_bytes
@@ -50,11 +51,12 @@ from google.api_core.exceptions import InvalidArgument
 
 from database.privacy_check_metrics import with_session_census
 from database import users as users_db, conversations as conversations_db
+from database import conversation_tombstones
 from database.legal_holds import DestructiveOperationInProgress
 from utils.conversations.speaker_identity_retry import schedule_completed_identity_retries
 from utils.pusher_finalization import FINALIZATION_RESULT_PROTOCOL_LEGACY, process_conversation_task
 from config.pusher_record import close_notify_enabled, close_fast_path_enabled
-from config.refactor_modes import default_off
+from config.refactor_modes import audio_refusal_keep_enabled, default_off
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from utils.pusher_protocol import record_close_ack_frame
 from utils.pusher_record_close import VERSION as RECORD_CLOSE_VERSION, PusherCloseState, result_frame
@@ -108,6 +110,7 @@ from utils.webhooks import (
     get_audio_bytes_webhook_seconds,
 )
 from utils.other.storage import AudioChunkContentConflict, upload_audio_chunks_batch
+from utils.other.live_audio_hold import deleted_by_user
 from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import monotonic_frame_start
 from utils.other.audio_outbox import AudioReceipt, AudioProjection, commit_pcm_window, read_pcm
@@ -644,6 +647,9 @@ async def _run_websocket_util_trigger(
     custody_sequence = 0
 
     deleted_conversations: set[str] = set()
+    # Legacy sync only: with durable custody, Listen's archive owns the original audio.
+    keep_refused = audio_refusal_keep_enabled()
+    relay_hold = RelayAudioHold(sample_rate)
 
     def playback_refreshed(conv_id, applied):
         if applied is False:
@@ -998,13 +1004,16 @@ async def _run_websocket_util_trigger(
         - The oldest chunk in the batch exceeds PRIVATE_CLOUD_BATCH_MAX_AGE, or
         - The websocket disconnects (shutdown flush).
         """
-        nonlocal websocket_active
-        nonlocal application_failed
-
         if durable_audio:
             await process_durable_private_cloud_queue()
             return
+        try:
+            await process_legacy_private_cloud_queue()
+        finally:
+            relay_hold.interrupted()  # Zero unless this worker was cancelled or crashed.
 
+    async def process_legacy_private_cloud_queue() -> None:
+        nonlocal application_failed
         # Pending batches keyed by conversation_id
         pending: Dict[str, Dict[str, Any]] = {}
 
@@ -1017,11 +1026,24 @@ async def _run_websocket_util_trigger(
         # Their chunks can never be referenced, played or cleaned up again, so we
         # stop uploading rather than leaving more orphans in the bucket (#11742).
         identity_refreshed: set[str] = set()
-        # Set when the storage authority refuses this account's writes because a
-        # destructive operation owns the gate (account deletion in progress): the
-        # refusal is permanent for the session, so later batches drop fast instead
-        # of replaying the same fenced write every flush.
+        # AUDIO_REFUSAL_KEEP_ENABLED off only: the first deletion-gate refusal drops
+        # everything queued and everything later in this session.
         upload_fenced: bool = False
+        hold_ends_at: Optional[float] = None
+
+        def _close_batch(batch: Dict[str, Any]) -> None:
+            """Stop growing a batch and queue it for upload, behind any batch that waits for a gate."""
+            if relay_hold.active:
+                relay_hold.keep(batch)
+            ready_batches.append(batch)
+
+        def _drop_batch(batch: Dict[str, Any], reason: str) -> None:
+            size = len(batch.get('data', b''))
+            audio_budget.release(size)
+            relay_hold.dropped(batch, size, reason)
+            batch['data'] = bytearray()
+            if batch.get('held'):
+                logger.info(f"event=relay_audio_hold outcome=dropped reason={reason} {uid} {batch['conversation_id']}")
 
         async def _add_to_batch(chunk_info: PrivateCloudChunk) -> None:
             conv_id = chunk_info['conversation_id']
@@ -1041,7 +1063,7 @@ async def _run_websocket_util_trigger(
                 # pending batch for upload before the new run accumulates.
                 if abs(chunk_info['timestamp'] - cast(float, batch['end'])) > AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
                     if pending.pop(conv_id, None) is not None:
-                        ready_batches.append(batch)
+                        _close_batch(batch)
                     batch = None
             if batch is None:
                 before = set(pending)
@@ -1081,15 +1103,28 @@ async def _run_websocket_util_trigger(
                 # The fence latched earlier this session: this batch was already
                 # queued before the refusal — drop it instead of replaying a
                 # write the authority has refused for the rest of the session.
-                audio_budget.release(len(batch['data']))
-                batch['data'] = bytearray()
+                _drop_batch(batch, 'user_deleted')
                 return
             conv_id = batch['conversation_id']
+            if batch.get('held'):
+                # The recording may have been deleted while its audio waited, and the gate
+                # check inside the upload no longer shows that once the deletion finished.
+                try:
+                    deleted = await run_blocking(db_executor, conversation_tombstones.is_deleted, uid, conv_id)
+                except Exception as error:
+                    logger.warning('event=relay_audio_hold outcome=tombstone_unreadable type=%s', type(error).__name__)
+                    relay_hold.refused()
+                    ready_batches.insert(0, batch)
+                    return
+                if deleted:
+                    deleted_conversations.add(conv_id)
+                    _drop_batch(batch, 'user_deleted')
+                    return
             if not await record_barrier.renew_recording(conv_id):
                 # Metadata refusal is not a storage attempt. Retain the batch
                 # and its audio-budget reservation without spending retries.
                 batch['retry_at'] = time.monotonic() + PRIVATE_CLOUD_SYNC_PROCESS_INTERVAL
-                ready_batches.append(batch)
+                ready_batches.insert(0 if batch.get('held') else len(ready_batches), batch)
                 if not websocket_active:
                     # The shutdown event is already set; pace the bounded drain.
                     await wait_for_event(asyncio.Event(), PRIVATE_CLOUD_SYNC_PROCESS_INTERVAL)
@@ -1127,6 +1162,7 @@ async def _run_websocket_util_trigger(
                         sample_rate=sample_rate,
                         reconcile_prefix=reconcile_prefix,
                     )
+                relay_hold.stored(batch, len(chunk_data))
                 if uploaded_paths:
                     record_barrier.append_committed(conv_id, observed=late_append)
                 OMI_AUDIO_TIMELINE_CHUNKS_WRITTEN_TOTAL.labels(
@@ -1171,15 +1207,29 @@ async def _run_websocket_util_trigger(
                     logger.error(f"Error updating audio files: {e} {uid} {conv_id}")
                 audio_budget.release(len(chunk_data))
             except Exception as e:
-                if isinstance(e, DestructiveOperationInProgress):
-                    # The storage authority fenced this account: a destructive
-                    # operation (account deletion) owns the gate for hours. The
-                    # refusal is permanent — no retry of this batch can pass the
-                    # fence, and every later flush would burn the same three
-                    # doomed attempts against the same authority reads. Latch
-                    # the session: drop what is queued and stop accepting more,
-                    # like the deleted-conversation path, and keep the session
-                    # itself healthy (the closure is by design, not a fault).
+                if keep_refused and isinstance(e, DestructiveOperationInProgress):
+                    # Any deletion on the account takes this gate, usually for seconds.
+                    # Keep the audio, first in line, unless its owner deleted it.
+                    if not relay_hold.active:
+                        logger.warning(f'event=relay_audio_hold outcome=waiting {uid} {conv_id}')
+                    batch['data'] = bytearray(chunk_data)
+                    relay_hold.keep(batch)
+                    if await deleted_by_user(uid, conv_id, e):
+                        deleted_conversations.add(conv_id)
+                        _drop_batch(batch, 'user_deleted')
+                        record_fallback(
+                            component='pusher',
+                            from_mode='private_cloud_sync',
+                            to_mode='drop',
+                            reason='policy',
+                            outcome='exhausted',
+                            log=logger,
+                        )
+                    else:
+                        relay_hold.refused()
+                        ready_batches.insert(0, batch)
+                elif isinstance(e, DestructiveOperationInProgress):
+                    # Latch the session: drop what is queued and stop accepting more.
                     upload_fenced = True
                     audio_budget.release(len(chunk_data))
                     PUSHER_PRIVATE_CLOUD_UPLOAD_DROPS.inc()
@@ -1211,10 +1261,11 @@ async def _run_websocket_util_trigger(
                     # timeouts). The ready lane skips the retry gate during
                     # shutdown so the drain stays bounded.
                     batch['retry_at'] = time.monotonic() + PRIVATE_CLOUD_SYNC_PROCESS_INTERVAL
-                    ready_batches.append(batch)
+                    ready_batches.insert(0 if batch.get('held') else len(ready_batches), batch)
                     logger.error(f"Private cloud batch upload failed (retry {retries + 1}): {e} {uid} {conv_id}")
                 else:
                     audio_budget.release(len(chunk_data))
+                    relay_hold.dropped(batch, len(chunk_data), 'upload_failed')
                     PUSHER_PRIVATE_CLOUD_UPLOAD_DROPS.inc()
                     application_failed = True
                     await record_barrier.fail_recording(conv_id)
@@ -1231,6 +1282,11 @@ async def _run_websocket_util_trigger(
             or record_close_requests
         ):
             await wait_for_event(shutdown_event, PRIVATE_CLOUD_SYNC_PROCESS_INTERVAL)
+            if relay_hold.active and not websocket_active:
+                now = time.monotonic()
+                hold_ends_at = hold_ends_at or now + CLOSE_HOLD_SECONDS
+                # The shutdown event no longer paces this loop.
+                await wait_for_event(asyncio.Event(), max(0.0, min(relay_hold.wait_seconds(), hold_ends_at - now)))
 
             if record_barrier.record_upload_failed or upload_fenced:
                 for conv_id in list(record_close_requests):
@@ -1259,6 +1315,28 @@ async def _run_websocket_util_trigger(
                 pending.clear()
                 continue
 
+            if relay_hold.active and hold_ends_at is not None and time.monotonic() >= hold_ends_at:
+                expired = [*ready_batches, *pending.values()]
+                ready_batches.clear()
+                pending.clear()
+                relay_hold.active = False
+                application_failed = application_failed or bool(expired)
+                logger.error(f'event=relay_audio_hold outcome=expired batches={len(expired)} {uid}')
+                for batch in expired:
+                    relay_hold.keep(batch)
+                    _drop_batch(batch, 'hold_expired')
+                    PUSHER_PRIVATE_CLOUD_UPLOAD_DROPS.inc()
+                for conv_id in {batch['conversation_id'] for batch in expired}:
+                    await record_barrier.fail_recording(conv_id)
+                record_fallback(
+                    component='pusher',
+                    from_mode='private_cloud_sync',
+                    to_mode='drop',
+                    reason='timeout',
+                    outcome='exhausted',
+                    log=logger,
+                )
+
             if not pending and not ready_batches and not record_close_requests:
                 # `pending` alone must not gate the iteration: a failed
                 # upload's retry batch lives in `ready_batches`, and skipping
@@ -1273,7 +1351,7 @@ async def _run_websocket_util_trigger(
             # upload's retry waits one process interval before it is due
             # (`retry_at`); the gate is skipped during shutdown so the drain
             # never stalls on it.
-            while ready_batches:
+            while ready_batches and not relay_hold.wait_seconds():
                 head = ready_batches[0]
                 retry_at = head.get('retry_at')
                 if retry_at is not None and websocket_active and now < retry_at:
@@ -1302,7 +1380,10 @@ async def _run_websocket_util_trigger(
                     conv_ids_to_flush.append(conv_id)
 
             for conv_id in conv_ids_to_flush:
-                await _flush_batch(conv_id)
+                if relay_hold.active:
+                    _close_batch(pending.pop(conv_id))
+                else:
+                    await _flush_batch(conv_id)
             for conv_id in list(record_close_requests):
                 if (
                     not record_barrier.record_upload_failed
@@ -2104,6 +2185,11 @@ async def _run_websocket_util_trigger(
                     if not stored_capture:
                         if current_conversation_id:
                             await record_barrier.fail_recording(current_conversation_id)
+                        if keep_refused and relay_hold.active:
+                            relay_hold.overflow(len(audio_data))
+                            # Later audio may fit again. It must start its own chunk after this gap.
+                            await _queue_private_cloud_chunk()
+                            _reset_private_cloud_buffer()
                     elif frame_checkpoint is not None:
                         durable_window_frames.append(frame_checkpoint)
                     # Queue chunk every PRIVATE_CLOUD_CHUNK_DURATION seconds
