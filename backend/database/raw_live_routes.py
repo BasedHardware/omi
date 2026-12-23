@@ -37,10 +37,10 @@ def committed_receipts(uid, cid, *, limit, timeout):
 
 
 def committed_and_pending_routes(uid, cid, *, limit, timeout):
-    """One read for both sets. A route without a receipt was reserved regionally, at ``reserved_at``, and never published."""
+    """One read for both sets. A route without a receipt was reserved regionally and never published."""
     either = Or([FieldFilter('published_for', '==', cid), FieldFilter('pending_for', '==', cid)])
     return [
-        {**snapshot.to_dict(), 'reserved_at': snapshot.create_time}
+        snapshot.to_dict()
         for snapshot in route_collection(get_firestore_client(), uid)
         .where(filter=either)
         .select(('path', 'receipt'))

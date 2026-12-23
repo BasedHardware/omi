@@ -51,8 +51,6 @@ from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
-from utils.other.raw_audio_read import invalidate_pack_index
-from utils.other.raw_live_source import publish_pending_packs
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -791,8 +789,6 @@ def _copy_audio_chunks_for_merge(
         # into _handle_merge_failure, which runs before any source is deleted. For the same reason a
         # failed raw-archive listing raises rather than returning only the legacy chunks.
         identity = {'source_identity': True} if skip_existing else {}
-        publish_pending_packs(bucket, uid, conv_id)
-        invalidate_pack_index(bucket, uid, conv_id)
         chunks = list_audio_chunks(uid, conv_id, require_archive=True, **identity)
         for chunk in chunks:
             has_chunks = True

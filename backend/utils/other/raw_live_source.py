@@ -114,11 +114,3 @@ def has_pending_packs(uid, cid, *, timeout=10):
         return False
     routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=100, timeout=timeout)
     return any(not route.get('receipt') for route in routes)
-
-
-def publish_pending_packs(bucket, uid, cid, *, timeout=10, limit=10000):
-    """Publish what a stopped writer left behind before the caller copies this recording and deletes it."""
-    regional = raw_live_regional_bucket()
-    if regional and raw_live_receipt_recovery_enabled():
-        target = receipt_bucket(bucket, regional)
-        receipts_after_recovery(target, uid, cid, deadline=None, timeout=timeout, limit=limit, require=True)

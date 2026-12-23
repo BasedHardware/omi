@@ -1,6 +1,5 @@
 """Audio stored in the regional bucket is found even if its writer stopped before the receipt."""
 
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -61,13 +60,11 @@ def world(remote, monkeypatch):  # noqa: F811
     monkeypatch.delenv(FLAG, raising=False)
     # Transactions run against the ordered fake; queries read the same rows.
     db = StrictFirestore()
-    reserved = SimpleNamespace(ago=timedelta(0))
     monkeypatch.setattr(raw_live_route_writes, 'get_firestore_client', lambda: db)
 
     def rows(*fields):
         return [
             {key: row[key] for key in ('path', 'receipt') if key in row}
-            | {'reserved_at': datetime.now(timezone.utc) - reserved.ago}
             for path, row in sorted(db.rows.items())
             if path[-2] == 'raw_live_routes' and any(row.get(field) == CID for field in fields)
         ]
@@ -95,9 +92,7 @@ def world(remote, monkeypatch):  # noqa: F811
         return list_blobs(prefix, **kwargs)
 
     monkeypatch.setattr(regional, 'list_blobs', listed)
-    return SimpleNamespace(
-        private=remote, regional=regional, db=db, listings=listings, reserved=reserved, monkeypatch=monkeypatch
-    )
+    return SimpleNamespace(private=remote, regional=regional, db=db, listings=listings, monkeypatch=monkeypatch)
 
 
 def _commit(framed=True, sequence=0, level='standard'):
@@ -209,64 +204,6 @@ def test_quiet_check_never_calls_a_recording_empty_while_a_pack_is_pending(world
     if point:
         _die(world, point)
     assert quiet_finalization._empty_storage_proof(None, UID, CID, firestore_client=world.db) is empty
-
-
-def test_merge_publishes_a_stopped_writers_pack_or_stops_before_the_sources_are_deleted(world):
-    from utils.other.raw_live_source import publish_pending_packs
-
-    _die(world, 'before_receipt')
-    with world.monkeypatch.context() as patch:
-
-        def refuse(*args):
-            raise ServiceUnavailable('down')
-
-        patch.setattr(raw_live_route_writes, 'publish', refuse)
-        with pytest.raises(RuntimeError, match='could not be published'):
-            publish_pending_packs(world.private, UID, CID)
-    publish_pending_packs(world.private, UID, CID)
-    assert _route(world)['published_for'] == CID
-
-
-def test_merge_waits_for_media_without_a_manifest_and_succeeds_once_it_is_written(world):
-    from utils.other.raw_live_source import publish_pending_packs
-
-    _die(world, 'after_media')
-    with pytest.raises(RuntimeError, match='could not be published'):
-        publish_pending_packs(world.private, UID, CID)
-    assert any(blob.data for blob in world.regional.blobs.values())
-    _die(world, 'before_receipt')  # The writer returns and stores the manifest, then stops again.
-    publish_pending_packs(world.private, UID, CID)
-    packs = _strict(world)
-    assert packs and raw_audio_read.read_pack(world.private, packs[0]['path'], UID) == MEDIA * 2
-
-
-def test_merge_waits_for_a_reserved_pack_whose_writer_may_still_upload_it(world):
-    from utils.other.raw_live_source import publish_pending_packs
-
-    _commit(sequence=5)  # Audio that is already published does not hide the one still missing.
-    _die(world, 'before_media', sequence=6)
-    with pytest.raises(RuntimeError, match='may still be uploading'):
-        publish_pending_packs(world.private, UID, CID)
-    late = _commit(sequence=6)  # Storage accepts the held pack on a later retry.
-    publish_pending_packs(world.private, UID, CID)
-    assert late.path in {pack['path'] for pack in _strict(world)}
-
-
-def test_a_reservation_that_never_stores_audio_stops_a_merge_only_until_its_writer_must_be_gone(world):
-    from utils.other import live_audio_hold
-    from utils.other.raw_live_source import publish_pending_packs
-
-    # A writer lives at most the hold after its session ends, plus the listen pod's 360 s shutdown grace.
-    longest = timedelta(seconds=live_audio_hold.HOLD_SECONDS + 360)
-    assert raw_live_recovery.WRITER_MAY_RETURN >= 5 * longest
-
-    _die(world, 'before_media')
-    for ago in (timedelta(0), longest):
-        world.reserved.ago = ago
-        with pytest.raises(RuntimeError, match='may still be uploading'):
-            publish_pending_packs(world.private, UID, CID)
-    world.reserved.ago = raw_live_recovery.WRITER_MAY_RETURN + timedelta(minutes=1)
-    publish_pending_packs(world.private, UID, CID)  # The same merge now goes through; nothing had to be cleaned up.
 
 
 def test_reservation_without_media_is_not_a_lost_pack(world):
@@ -396,7 +333,6 @@ def test_switch_off_after_marking_still_publishes_and_clears_the_marker(world):
 
 @pytest.mark.parametrize('count', [2, 3])
 def test_route_query_reads_both_sets_once_and_refuses_overflow(monkeypatch, count):
-    reserved_at = datetime(2026, 12, 23, tzinfo=timezone.utc)
     client = firestore.Client(project='synthetic-routes', credentials=AnonymousCredentials())
     queries = []
 
@@ -405,9 +341,7 @@ def test_route_query_reads_both_sets_once_and_refuses_overflow(monkeypatch, coun
         for i in range(count):
             name = f'{client._database_string}/documents/users/owner/raw_live_routes/{i}'
             fields = {'path': f'p{i}', 'receipt': {'path': f'p{i}'}}
-            yield RunQueryResponse(
-                document=Document(name=name, fields=_helpers.encode_dict(fields), create_time=reserved_at)
-            )
+            yield RunQueryResponse(document=Document(name=name, fields=_helpers.encode_dict(fields)))
 
     client._firestore_api_internal = SimpleNamespace(run_query=run_query)
     monkeypatch.setattr(raw_live_routes, 'get_firestore_client', lambda: client)
@@ -420,9 +354,6 @@ def test_route_query_reads_both_sets_once_and_refuses_overflow(monkeypatch, coun
             read()
     else:
         assert read() == [{'path': 'p0'}, {'path': 'p1'}]
-        rows = raw_live_routes.committed_and_pending_routes(UID, CID, limit=3, timeout=10)
-        assert [row['reserved_at'] for row in rows] == [reserved_at] * 2
-        queries.pop()
     (query,) = queries
     assert query.limit == 3
     filters = query.where.composite_filter
