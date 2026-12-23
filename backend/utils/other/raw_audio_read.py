@@ -153,7 +153,13 @@ def list_packs(
             exclude(reason)
             if skipped is not None:
                 skipped.append(
-                    {'reason': reason, 'start': metadata.get('capture_start'), 'end': metadata.get('capture_end')}
+                    {
+                        'reason': reason,
+                        'start': metadata.get('capture_start'),
+                        'end': metadata.get('capture_end'),
+                        'sample_rate': metadata.get('sample_rate'),
+                        'pcm_sha256': metadata.get('pcm_sha256'),
+                    }
                 )
 
         if metadata.get('clock_source') == 'arrival_estimate':

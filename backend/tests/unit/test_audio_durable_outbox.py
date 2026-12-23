@@ -80,13 +80,13 @@ class Blob:
     def exists(self, **kwargs):
         return self.data is not None
 
-    def open(self, mode, *, if_generation_match, **kwargs):
+    def open(self, mode, *, if_generation_match=None, **kwargs):
         blob = self
 
         class Writer(io.BytesIO):
             def close(self):
                 if not self.closed:
-                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match)
+                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match or 0)
                 super().close()
 
         return Writer()

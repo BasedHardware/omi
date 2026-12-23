@@ -806,7 +806,9 @@ def _copy_audio_chunks_for_merge(
         for conv in conversations:
             skipped: List[Dict] = []
             checked.append((listing(conv["id"], skipped=skipped), skipped))
-        require_skipped_audio_covered(checked, attempt=deletion_attempt)
+        require_skipped_audio_covered(
+            checked, attempt=deletion_attempt, read_chunk=lambda chunk: _stored_chunk_pcm(uid, chunk)
+        )
 
     for index, conv in enumerate(conversations):
         conv_id = conv["id"]
@@ -849,6 +851,16 @@ def _copy_audio_chunks_for_merge(
         if strict and not files:
             raise RuntimeError('merge copied audio but produced no playable AudioFile')
     return files
+
+
+def _stored_chunk_pcm(uid: str, chunk: Dict) -> Optional[bytes]:
+    """The PCM of exactly the listed object, or None when it can't be read."""
+    from utils.other.storage import chunk_source_bucket, download_and_decode_chunk_blob
+
+    pinned = {'if_generation_match': int(chunk['generation'])} if chunk.get('generation') else {}
+    return download_and_decode_chunk_blob(
+        chunk_source_bucket(chunk.get('bucket')), chunk['path'], uid, 16000, download_kwargs=pinned
+    )
 
 
 def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:

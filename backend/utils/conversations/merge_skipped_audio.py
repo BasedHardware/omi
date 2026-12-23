@@ -1,7 +1,9 @@
 """A merge deletes its sources, so stored audio its listing skipped must exist in another copy first."""
 
+import hashlib
 import logging
 import math
+from collections.abc import Callable
 from typing import Any
 
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span, span_valid
@@ -41,11 +43,50 @@ def _uncovered(start: float, end: float, chunks: list[dict[str, Any]]) -> tuple[
     return seconds, hole or seconds > min(EDGE_TOLERANCE_SECONDS, EDGE_TOLERANCE_SHARE * (end - start))
 
 
-def require_skipped_audio_covered(listings: list[tuple[list[dict], list[dict]]], *, attempt: int) -> None:
+def _held_in_projections(
+    packs: list[dict[str, Any]], chunks: list[dict[str, Any]], read_chunk: Callable[[dict[str, Any]], bytes | None]
+) -> set[int]:
+    """Ids of the packs whose exact PCM is inside a chunk that has no recorded length.
+
+    Sessions without a capture clock store each window twice: a pack on an estimated clock, which no
+    listing can place, and its PCM joined in order into one chunk. The pack's own digest is the only
+    proof; the start time just picks which chunk to read.
+    """
+    windows = []
+    for item in packs:
+        bounds = _bounds(item)
+        try:
+            size = round((bounds[1] - bounds[0]) * int(item['sample_rate'])) * 2 if bounds else 0
+        except (KeyError, OverflowError, TypeError, ValueError):
+            continue
+        if size > 0 and item.get('pcm_sha256'):
+            windows.append((bounds[0], size, item['pcm_sha256'], id(item)))
+    windows.sort(key=lambda window: window[0])
+    held: set[int] = set()
+    for chunk in chunks:
+        # Chunk names round the first window's start to a millisecond.
+        first = next((i for i, w in enumerate(windows) if abs(w[0] - chunk['timestamp']) <= 0.001), None)
+        pcm = read_chunk(chunk) if first is not None else None
+        if not pcm:
+            continue
+        offset = 0
+        for _, size, digest, key in windows[first:]:
+            if offset + size <= len(pcm) and hashlib.sha256(pcm[offset : offset + size]).hexdigest() == digest:
+                held.add(key)
+                offset += size
+    return held
+
+
+def require_skipped_audio_covered(
+    listings: list[tuple[list[dict], list[dict]]],
+    *,
+    attempt: int,
+    read_chunk: Callable[[dict[str, Any]], bytes | None],
+) -> None:
     """Raise unless the ``(chunks, skipped)`` of every source shows each skipped object is covered.
 
-    A chunk without a recorded length proves nothing, and neither does a skipped object without
-    valid times. Coverage never comes from another source: two devices recording at once hold
+    A chunk without a recorded length proves nothing by its time, only by holding the same PCM. A
+    skipped object without valid times proves nothing either. Coverage never comes from another source: two devices recording at once hold
     different audio. Every attempt that met a skip logs one line without ids; ``attempt=1`` (0 for a
     merge without a job) counts merges rather than retries. ``readable_left_out`` only counts readable
     packs dropped for a chunk without a recorded length; those don't stop the merge.
@@ -56,6 +97,7 @@ def require_skipped_audio_covered(listings: list[tuple[list[dict], list[dict]]],
     stop = False
     for chunks, skipped in listings:
         measured = [chunk for chunk in chunks if chunk_span(chunk)]
+        unplaced: list[tuple[dict, float]] = []
         for item in skipped:
             if item['reason'] == LEFT_OUT_FOR_UNMEASURED_CHUNK:
                 left_out += 1
@@ -70,8 +112,16 @@ def require_skipped_audio_covered(listings: list[tuple[list[dict], list[dict]]],
                 continue
             missing, lost = _uncovered(*bounds, measured)
             skipped_seconds += bounds[1] - bounds[0]
-            uncovered += missing
-            stop = stop or lost
+            if lost:
+                unplaced.append((item, missing))
+            else:
+                uncovered += missing
+        if unplaced:
+            unlengthed = [chunk for chunk in chunks if not chunk_span(chunk)]
+            held = _held_in_projections([item for item, _ in unplaced], unlengthed, read_chunk)
+            left = [missing for item, missing in unplaced if id(item) not in held]
+            uncovered += sum(left)
+            stop = stop or bool(left)
     if not reasons and not left_out:
         return
     logger.warning(

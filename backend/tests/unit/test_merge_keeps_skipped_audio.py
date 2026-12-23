@@ -272,3 +272,65 @@ def test_a_bridge_that_keeps_its_sources_still_copies_what_it_can_read(world):
     store_chunk(world, START + 5, 1)
     merge.copy_sync_bridge_audio(UID, 'a', 'merged')
     assert len(world.list_blobs(f'chunks/{UID}/merged/')) == 1
+
+
+def store_old_pusher_windows(bucket, windows, projected, *, level='standard'):
+    """A session without a capture clock: one pack per window on an arrival clock, one joined chunk."""
+    at = START
+    for index, pcm in enumerate(windows):
+        audio_outbox.commit_pcm_window(
+            UID,
+            pcm,
+            'a',
+            at,
+            RATE,
+            'root',
+            index,
+            [frame(pcm, at, index)],
+            data_protection_level=level,
+            clock_source='arrival_estimate',
+        )
+        at += len(pcm) / 2 / RATE + 0.02  # Network jitter moves the next estimate.
+    if projected:
+        storage.upload_audio_chunks_batch(
+            [{'data': b''.join(projected), 'timestamp': START}], UID, 'a', level, sample_rate=RATE
+        )
+
+
+def tone(value, seconds=1.0):
+    return struct.pack('<h', value) * round(RATE * seconds)
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize('windows', [[tone(1)], [tone(1), tone(2, 0.5), tone(3)]])
+def test_a_projection_with_the_same_audio_covers_its_estimated_clock_packs(world, caplog, windows, level):
+    store_old_pusher_windows(world, windows, windows, level=level)
+    done, (line,) = run_merge(world, caplog)
+    assert done is True
+    assert f'outcome=covered attempt=1 objects={len(windows)}' in line and 'uncovered_seconds=0.0' in line
+    assert len(world.list_blobs(f'chunks/{UID}/merged/')) == 1
+
+
+@pytest.mark.parametrize(
+    'projected',
+    [
+        None,
+        [tone(9), tone(9)],  # Unrelated audio at the same time and of the same length.
+        [tone(1), tone(2, 0.5)],  # The second window was only partly projected.
+        [tone(2), tone(1)],  # Same bytes in another order: only the later match is proven.
+    ],
+)
+def test_a_projection_without_the_same_audio_does_not_cover(world, caplog, projected):
+    store_old_pusher_windows(world, [tone(1), tone(2)], projected)
+    done, (line,) = run_merge(world, caplog)
+    assert done is False and 'outcome=stopped attempt=1 objects=2' in line
+    world.delete_source.assert_not_called()
+
+
+def test_an_unreadable_projection_does_not_cover(world, caplog):
+    store_old_pusher_windows(world, [tone(1)], [tone(1)], level='enhanced')
+    (chunk,) = world.list_blobs(f'chunks/{UID}/a/')
+    chunk.data = chunk.data[:-3]
+    done, _ = run_merge(world, caplog)
+    assert done is False
+    world.delete_source.assert_not_called()
