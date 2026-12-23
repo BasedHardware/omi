@@ -46,6 +46,7 @@ type sessionRuntime struct {
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
 	vendorConcurrency int
+	sonioxConcurrency int
 	seeder            retentionSeeder
 	close             func()
 }
@@ -144,7 +145,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
@@ -292,10 +293,14 @@ func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, write
 }
 
 func (s *sessionRuntime) startVendors(ctx context.Context, group *sync.WaitGroup) {
-	// Both routes pin connections in the same queue pool. Either can fill
-	// the vendor budget, but together they must leave the original pool free.
-	slots := make(chan struct{}, s.vendorConcurrency)
+	// Both routes pin connections in the same queue pool. Together they must
+	// leave the original pool free, so vendorConcurrency bounds their sum.
+	shared := make(chan struct{}, s.vendorConcurrency-s.sonioxConcurrency)
 	for route, adapter := range s.vendors {
+		slots := shared
+		if route == session.Soniox && s.sonioxConcurrency > 0 {
+			slots = make(chan struct{}, s.sonioxConcurrency)
+		}
 		group.Go(func() { s.gpu.runVendor(ctx, route, adapter, slots) })
 	}
 }
