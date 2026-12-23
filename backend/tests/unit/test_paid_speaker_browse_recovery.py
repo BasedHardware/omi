@@ -48,6 +48,7 @@ def _row(cid, speaker_id, **updates):
 
 @pytest.fixture(params=['user', 'person-123'], ids=['me', 'named-person'])
 def scenario(monkeypatch, request):
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     speaker = request.param
     rows = {'saved': _row('saved', speaker)}
     subscription = MagicMock(return_value=Subscription(plan=PlanType.unlimited, status=SubscriptionStatus.active))
