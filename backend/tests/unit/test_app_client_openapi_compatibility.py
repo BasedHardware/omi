@@ -71,8 +71,8 @@ def openapi_contract_checkout_recovery_gaps(text: str) -> list[str]:
             gaps.append(f'recovery {reason}')
     if '--depth=1' in script:
         gaps.append('full-history recovery re-fetches at depth 1')
-    if '--filter=blob:none' in script:
-        gaps.append('full-history recovery uses the blobless filter')
+    if ('--filter=blob:none' in script) != (options.get('filter') == 'blob:none'):
+        gaps.append('recovery and checkout disagree on the blobless filter')
     if not script.strip() or script.strip().splitlines()[-1].strip() != 'exit 1':
         gaps.append('recovery does not fail the job when exhausted')
     return gaps
@@ -723,6 +723,7 @@ def test_openapi_contract_full_history_checkout_retries_through_a_github_outage(
         ('continue-on-error: true', 'continue-on-error: false'),
         ("if: steps.checkout.outcome == 'failure'", 'if: success()'),
         ('fetch-depth: 0', 'fetch-depth: 1'),
+        (' --filter=blob:none', ''),
         ('TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}', 'TARGET_SHA: ${{ github.ref }}'),
         (
             'retry_deadline=$(( SECONDS + 480 ))',
