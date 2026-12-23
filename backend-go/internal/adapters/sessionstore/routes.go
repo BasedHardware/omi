@@ -61,7 +61,6 @@ func (s *Store) observeAdmissions(out admittedUpload, err error) {
 		return
 	}
 	s.observeAudio(AudioEvent{Kind: "admitted", Seconds: out.admittedSeconds})
-	s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: out.silentSeconds})
 	if s.observeRoute == nil {
 		return
 	}

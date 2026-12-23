@@ -134,8 +134,8 @@ func TestAudioCountersCountEachChunkOncePerRealEvent(t *testing.T) {
 	wantAudio(t, reg, map[string]float64{
 		correctness + "|event=admitted":                        6,
 		correctness + "|event=failed":                          3, // abandoned modulate, refused soniox, expired soniox
-		completedA + "|outcome=success":                        2,
-		completedA + "|outcome=silence":                        1,
+		completedA + "|outcome=success":                        0, // vendor completions are not GPU audio
+		completedA + "|outcome=silence":                        0,
 		vendorA + "|outcome=ok|provider=modulate":              2,
 		vendorA + "|outcome=abandoned|provider=modulate":       1,
 		vendorA + "|outcome=empty_validated|provider=soniox":   1,

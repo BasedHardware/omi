@@ -110,6 +110,7 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 			s.observeHandoverTo("soniox")
 		}
 		s.observeInterruptedChunks(held.Chunk.Route, cause, true, 1)
+		s.observeResent(settledAudio{held.Chunk.Route, held.Chunk.CaptureEnd - held.Chunk.CaptureStart}, paid)
 		return true, nil
 	}
 	changed, err := s.Settle(ctx, a, key, token, session.Result{Paid: paid, Failed: true, FailureReason: string(cause)})
@@ -145,7 +146,7 @@ const expireAuthorizedSQL = `WITH due AS (
 				ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_job')||'{"vendor_resend":"lease_expired"}'::jsonb END,
 			retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
 		FROM due d WHERE d.next IS NOT NULL AND c.uid=d.uid AND c.chunk_key=d.chunk_key
-		RETURNING d.route,d.next,0::float8 AS seconds
+		RETURNING d.route,d.next,c.capture_end_s-c.capture_start_s AS seconds
 	) SELECT route,COALESCE(next,''),count(*),COALESCE(sum(seconds),0) FROM (SELECT * FROM failed UNION ALL SELECT * FROM retried) e GROUP BY 1,2`
 
 // ExpireAuthorized recovers reservations whose worker was lost after its grant,
@@ -171,6 +172,8 @@ func (s *Store) ExpireAuthorized(ctx context.Context, gpuAttempts int) error {
 		if group.Next == "" {
 			// A lease that expired with its last try used was paid for and settles failed.
 			s.observeSettled(settledAudio{route: group.Route, seconds: group.Seconds}, session.Result{Paid: true, Failed: true})
+		} else if group.Next != group.Route { // A chunk that stays on Soniox resumes its paid job.
+			s.observeResent(settledAudio{group.Route, group.Seconds}, true)
 		}
 		if group.Route == session.GPU && group.Next == session.Modulate {
 			for range group.Count {

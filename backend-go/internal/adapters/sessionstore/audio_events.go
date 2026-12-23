@@ -115,6 +115,13 @@ type settledAudio struct {
 	seconds float64
 }
 
+// observeResent counts a paid send that failed while its chunk moves on to the other vendor.
+// The chunk itself has neither failed nor completed.
+func (s *Store) observeResent(a settledAudio, paid bool) {
+	vendor, outcome := vendorAttempt(a.route, paid, true, false)
+	s.observeAudio(AudioEvent{Vendor: vendor, VendorOutcome: outcome, Seconds: a.seconds})
+}
+
 func (s *Store) observeSettled(a settledAudio, r session.Result) {
 	if s.observeAudioEvent == nil {
 		return
@@ -124,6 +131,8 @@ func (s *Store) observeSettled(a settledAudio, r session.Result) {
 	switch {
 	case r.Failed:
 		e.Kind = "failed"
+	case a.route != session.GPU:
+		// Python counts completed audio on the GPU worker only, and readers call it GPU hours.
 	case r.Payload != nil:
 		e.Kind, e.Outcome = "completed", "success"
 	case r.SpeechDetectedNoText:
@@ -162,16 +171,12 @@ func (s *Store) afterSettle(route session.Route, result session.Result, audio se
 }
 
 // audioSeconds is the capture seconds of the rows one upload newly inserted, for the audio counters.
-type audioSeconds struct{ admittedSeconds, silentSeconds float64 }
+type audioSeconds struct{ admittedSeconds float64 }
 
 // add counts a row of this call, and reports whether it was newly inserted.
 func (a *audioSeconds) add(row session.Chunk, fresh bool) bool {
 	if fresh {
-		length := row.CaptureEnd - row.CaptureStart
-		a.admittedSeconds += length
-		if row.State == session.Silent {
-			a.silentSeconds += length
-		}
+		a.admittedSeconds += row.CaptureEnd - row.CaptureStart
 	}
 	return fresh
 }
