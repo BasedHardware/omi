@@ -788,20 +788,16 @@ def test_repeating_an_answer_while_a_rebuild_waits_starts_no_second_one(world, s
     assert row['persona_rebuild'] == [] and PUBLIC in row['persona_prompt']
 
 
-@pytest.mark.parametrize('save', [_edit, _app_edit, _change_visibility])
-def test_every_route_that_takes_an_answer_shares_one_limit(world, monkeypatch, save):
-    row = _seed(world, private=True)
-    checked = []
-
-    def refuse(key, policy):
-        checked.append((key, policy))
-        raise HTTPException(status_code=429)
-
-    monkeypatch.setattr(apps.auth, 'check_rate_limit_inline', refuse)
-    with pytest.raises(HTTPException) as error:
-        save(private_sources='public_only')
-    assert error.value.status_code == 429 and checked == [('owner', 'apps:persona_sources')]
-    assert row['private'] is True and 'private_sources' not in row
+def test_every_route_that_takes_an_answer_shares_one_hourly_limit(world):
+    row = _seed(world)
+    routes = [_edit, _app_edit, _change_visibility]
+    for turn in range(20):
+        routes[turn % 3](private_sources='public_only')
+    for save in routes:
+        with pytest.raises(HTTPException) as error:
+            save(private_sources='allowed')
+        assert error.value.status_code == 429
+    assert row['private_sources'] == 'public_only'
 
 
 def test_edit_after_x_sign_up_keeps_the_public_only_prompt(world, monkeypatch):
