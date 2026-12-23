@@ -525,11 +525,11 @@ def test_only_an_attestation_of_this_revision_and_these_units_is_used():
     attested = {'revision': 3, 'units': ['s1', 's2'], 'slices': [{}]}
     intake = {'segment_ids': ['s1', 's2'], 'wal_duplicate_source_v1': attested}
     row = {'record_upload_revision': 3}
-    assert live_upload._current_attestation(intake, row) is attested
-    assert live_upload._current_attestation(intake, {'record_upload_revision': 4}) is None
-    assert live_upload._current_attestation(intake | {'segment_ids': ['s1']}, row) is None
-    assert live_upload._current_attestation(intake | {'coalesce_group': 'g'}, row) is None
-    assert live_upload._current_attestation({'segment_ids': ['s1', 's2']}, row) is None
+    assert pd.current_attestation(intake, row) is attested
+    assert pd.current_attestation(intake, {'record_upload_revision': 4}) is None
+    assert pd.current_attestation(intake | {'segment_ids': ['s1']}, row) is None
+    assert pd.current_attestation(intake | {'coalesce_group': 'g'}, row) is None
+    assert pd.current_attestation({'segment_ids': ['s1', 's2']}, row) is None
 
 
 async def test_the_enforce_memo_key_keeps_the_coverage_ticket_shape(strict, monkeypatch):
