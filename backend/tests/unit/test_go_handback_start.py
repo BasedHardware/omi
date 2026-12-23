@@ -94,6 +94,25 @@ def invoke(capsys, data, flags=(), expected='stopped', *, reply=None, verify=Fal
     assert capsys.readouterr() == (first + f'outcome={expected}\n', '')
 
 
+def test_operator_handback_works_at_percent_100_and_any_revision(start, monkeypatch):
+    """The signed request names the revision; serving's percent-zero rule no longer gates the operator path."""
+    start.rows[RAMP]['revision'] = 141
+    start.rows[RAMP]['envs']['prod']['percents'] = {'go-batch-bucket-percent': 100}
+    monkeypatch.setattr(tool.fence, 'external_batch_rollback_active', lambda: False)
+    page = [FIRST]
+    start.seal.side_effect = [[tuple(r) for r in page], []]
+
+    def signed(data):
+        data[0] = 141
+        return data
+
+    assert (
+        tool.run(start.store, signed(request(page)), apply=True, terminal_screen=lambda: signed(terminal(page)))
+        == 'complete'
+    )
+    assert start.rows[OWNER] == {'batch_engine': 'python', 'batch_engine_epoch': 8}
+
+
 def test_dry_run(start, capsys):
     before = deepcopy(start.rows)
     invoke(capsys, request(), expected='eligible')
@@ -190,10 +209,8 @@ def test_preexisting_conflict(start, capsys, path, change):
     start.seal.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    'change', [{'locked_by': 'other'}, {'percents': {}}, {'percents': {'go-batch-bucket-percent': 1}}]
-)
-def test_lock_and_explicit_zero(start, capsys, change):
+@pytest.mark.parametrize('change', [{'locked_by': 'other'}, {'locked_by': ' '}])
+def test_lock_is_required(start, capsys, change):
     start.rows[RAMP]['envs']['prod'].update(change)
     invoke(capsys, request(), APPLY)
     assert not any(tx.has_written for tx in start.db.transactions)
@@ -305,3 +322,12 @@ def test_partial_frame_timeout(monkeypatch):
         monkeypatch.setattr(tool, 'monotonic', lambda: next(times))
         with pytest.raises(ValueError):
             tool.frame(receiver.fileno())
+
+
+@pytest.mark.parametrize('percent', [0, 100])
+def test_handback_of_a_go_owner_needs_intake_paused_whatever_the_percent(start, capsys, percent):
+    """Established owners ignore the percent, so an open intake admits their retries at 0% too."""
+    start.rows[RAMP]['envs']['prod']['percents'] = {'go-batch-bucket-percent': percent}
+    start.rows[('rollout_cohorts', 'go-batch-intake')] = {'schema_version': 1, 'environment': 'prod', 'open': True}
+    invoke(capsys, request(), expected='stopped')
+    start.seal.assert_not_called()
