@@ -11,3 +11,10 @@ use_app_flutter() {
   done
   # Otherwise leave the caller's PATH unchanged.
 }
+
+# Run directly to print the resolved PATH. app/test.sh uses this form because
+# contracts/spine forbids sourcing helpers that could shadow the suite command.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  use_app_flutter "$1"
+  printf '%s\n' "$PATH"
+fi
