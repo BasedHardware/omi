@@ -385,7 +385,7 @@ jobs:
       - name: Set up uv
         if: steps.inline.outputs.run == 'true'
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
-        with: &uv_setup
+        with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
           # astral-sh/versions manifest on every install and hard-fail CI when
           # that single request blips. Matches backend/Dockerfile UV_VERSION.
@@ -650,7 +650,14 @@ jobs:
       # keeps it off the network entirely on a cache hit.
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
-        with: *uv_setup
+        with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
+          enable-cache: true
+          cache-dependency-glob: backend/pylock*.toml
+          cache-python: true
 
       - name: Set up Helm
         uses: azure/setup-helm@v5
@@ -786,7 +793,14 @@ jobs:
       # whose PyPI pip upgrade stalled this job's setup on 2026-12-11.
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
-        with: *uv_setup
+        with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
+          enable-cache: true
+          cache-dependency-glob: backend/pylock*.toml
+          cache-python: true
 
       - name: Install backend dependencies
         working-directory: backend
