@@ -2,8 +2,9 @@
 
 [Historical batch projection](../sync-and-recovery.md#historical-batch-projection) uses the
 owner's first metered commit time as the cutoff. Only earlier enqueues can receive the release
-mark. Trusted captures must exceed the historical age. Untrusted captures must have been
-non-fresh at admission. Marked speech stays out of live fair-use windows and still counts toward
+mark. Trusted captures must exceed the historical age. Untrusted captures require an explicit
+`fresh_capture=False` at admission. Missing or null stamps preserve ordinary summary eligibility.
+Marked speech stays out of live fair-use windows and still counts toward
 monthly usage. A token alone does not guarantee transcript-only processing.
 
 Both metered and legacy unmetered provider releases require a paid owner. With the meter

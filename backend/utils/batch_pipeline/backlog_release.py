@@ -276,7 +276,7 @@ def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> 
 
     Held means queued before the owner's release first started; a later upload is a new recording. A
     recording with a trusted capture time is stamped only once the historical age rule covers it, so a
-    recent one keeps its summary. An untrusted clock proves no age, so it must also not be fresh.
+    recent one keeps its summary. An untrusted clock requires an explicit non-fresh admission stamp.
     """
     if gate is not None:
         owner.setdefault('backlog_release_started_at', now)
@@ -285,7 +285,7 @@ def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> 
     if job.get('enqueued_at', 0) >= owner.get('backlog_release_started_at', 0):
         return
     if job.get('capture_time_trust') == 'untrusted':
-        if job.get('fresh_capture') is True:
+        if job.get('fresh_capture') is not False:
             return
     elif not historical_tier.applies(job.get('capture_at'), None, now):
         return

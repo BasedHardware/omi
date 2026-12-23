@@ -274,14 +274,16 @@ def test_job_without_a_capture_time_gets_no_token(capture, reach):
     assert (
         gate.read(
             Mock(get=Mock(return_value=row)),
-            {'capture_at': NOW - 20, 'duration_seconds': 10},
+            {'owner_id': 'synthetic', 'capture_at': NOW - 20, 'duration_seconds': 10},
             lambda: NOW,
             'test',
             store=MemoryStore(),
         )[1]
         is None
     )
-    job = {'duration_seconds': 10} if capture is None else {'capture_at': capture, 'duration_seconds': 10}
+    job = {'owner_id': 'synthetic', 'duration_seconds': 10}
+    if capture is not None:
+        job['capture_at'] = capture
     assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore()) == (None, 'job')
 
 
@@ -299,7 +301,7 @@ def test_override_and_reach(release, expected, monkeypatch):
 @pytest.mark.parametrize('ended_ago,reason', [(100, None), (100.5, 'reach')])
 def test_reach_boundary_is_inclusive(ended_ago, reason):
     row = dict(state='open', rate_per_hour=2, reach_seconds=100, window=0, tokens_used=0, updated_at=NOW)
-    job = {'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
+    job = {'owner_id': 'synthetic', 'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
     assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore())[1] == reason
 
 
@@ -649,6 +651,7 @@ RECENT, OLD = NOW - 3600, 1100
         # A recent recording keeps its summary; so does a fresh one with no trusted clock.
         (dict(capture=RECENT, trust=None, enqueued=NOW - 10), False),
         (dict(capture=RECENT, trust='untrusted', enqueued=NOW - 10, fresh=True), False),
+        (dict(capture=OLD, trust='untrusted', enqueued=NOW - 10, fresh=None), False),
         # A late upload queued while the backlog drains is a new recording.
         (dict(capture=OLD, trust='untrusted', enqueued=NOW + 1), False),
         (dict(capture=RECENT, trust=None, enqueued=NOW + 1), False),
@@ -666,6 +669,18 @@ def test_only_pieces_the_closed_gate_held_are_marked(fields, marked, metered):
     assert sorted(committed) == ['behind', 'head']  # A fresh piece may pass the held head.
     assert store.rows['results', 'behind'].get('backlog_release', False) is marked
     assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] in (NOW, NOW + 2)
+
+
+def test_unstamped_untrusted_provider_row_spends_token_without_suppressing_summary():
+    store = MemoryStore()
+    ready(store, 'old')
+    job = store.rows['jobs', 'old']
+    del job['fresh_capture']
+    job.update(capture_time_trust='untrusted', enqueued_at=NOW - 10)
+    opened(store)
+    entry = merge(store)
+    assert entry['segment_id'] == 'old' and 'backlog_release' not in entry
+    assert tokens(store) == 1
 
 
 @pytest.mark.parametrize('cause', ['outage', 'renewal'])
