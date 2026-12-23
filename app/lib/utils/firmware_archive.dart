@@ -6,8 +6,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:omi/utils/manifest/manifest.dart';
 
-void validateFirmwareArchive((Uint8List, bool) request) {
-  final (bytes, legacy) = request;
+void validateFirmwareArchive(({Uint8List bytes, bool legacy, bool android}) request) {
+  final (:bytes, :legacy, :android) = request;
   final decoder = ZipDecoder();
   final archive = decoder.decodeBytes(bytes);
   final directory = decoder.directory;
@@ -50,7 +50,13 @@ void validateFirmwareArchive((Uint8List, bool) request) {
   final manifest = jsonDecode(utf8.decode(payload('manifest.json'))) as Map<String, dynamic>;
   if (legacy) {
     final components = manifest['manifest'] as Map<String, dynamic>;
-    final images = components.values.whereType<Map<String, dynamic>>();
+    // iOSDFULibrary 4.15.3 and Android DFU 2.5.0 ignore unknown manifest keys.
+    const shared = ['application', 'bootloader', 'softdevice', 'softdevice_bootloader'];
+    const androidOnly = ['bootloader_application', 'softdevice_application', 'softdevice_bootloader_application'];
+    final images = [
+      for (final name in [...shared, if (android) ...androidOnly])
+        if (components[name] != null) components[name] as Map<String, dynamic>,
+    ];
     if (images.isEmpty) throw const FormatException('Missing Nordic image');
     for (final image in images) {
       payload(image['bin_file'] as String);

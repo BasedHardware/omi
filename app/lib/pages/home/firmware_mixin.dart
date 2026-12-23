@@ -690,7 +690,10 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         bytes.setRange(offset, offset + chunk.length, chunk);
         offset += chunk.length;
       }
-      await compute(validateFirmwareArchive, (bytes, isLegacySecureDFU));
+      await compute(
+        validateFirmwareArchive,
+        (bytes: bytes, legacy: isLegacySecureDFU, android: defaultTargetPlatform == TargetPlatform.android),
+      );
       if (!mounted || abort.isCompleted) return false;
       await File('${dir.path}/firmware.zip').writeAsBytes(bytes);
       if (!mounted) return false;

@@ -626,9 +626,13 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  for (final status in [503, 200]) {
-    testWidgets('a refused firmware download (HTTP $status) keeps the pendant connected and offers retry',
-        (tester) async {
+  final zip = firmwareZipFixture();
+  for (final (reason, status, bytes, previous) in [
+    ('HTTP 503', 503, zip, null),
+    ('truncated HTTP 200', 200, zip.sublist(0, zip.length - 12), null),
+    ('unknown Nordic component', 200, firmwareZipFixture(nordicComponent: 'unknown'), zip),
+  ]) {
+    testWidgets('a refused firmware download ($reason) keeps the pendant connected and offers retry', (tester) async {
       const paths = MethodChannel('plugins.flutter.io/path_provider');
       final directory = Directory.systemTemp.createTempSync('omi-fw-refusal-');
       addTearDown(() => directory.deleteSync(recursive: true));
@@ -636,8 +640,9 @@ void main() {
       addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
       _offerZip = true;
       _downloadStatus = status;
-      final zip = firmwareZipFixture();
-      _downloadBytes = status == 200 ? zip.sublist(0, zip.length - 12) : zip;
+      _downloadBytes = bytes;
+      final cached = File('${directory.path}/firmware.zip');
+      if (previous != null) cached.writeAsBytesSync(previous);
       var requests = 0;
       _onDownload = () => requests++;
       final provider = _DeviceProvider(batteryLevel: 80);
@@ -650,9 +655,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(requests, 1);
       expect(provider.updateStarts, 1);
-      expect(provider.updateResets, 1);
       expect(provider.handoffs, 0);
-      expect(directory.listSync(), isEmpty);
+      if (previous == null) {
+        expect(directory.listSync(), isEmpty);
+      } else {
+        expect(cached.readAsBytesSync(), previous);
+      }
+      expect(provider.updateResets, 1);
       expect(find.text(en.firmwareDownloadFailedMessage), findsOneWidget);
       if (status == 503) await capture(tester, 'firmware-refused-download.png');
       await tester.tap(find.byKey(const Key('firmware_update_try_again')));

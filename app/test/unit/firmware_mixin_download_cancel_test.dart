@@ -9,10 +9,27 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/pages/home/firmware_mixin.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/utils/firmware_archive.dart';
 
 import '../helpers/firmware_zip_fixture.dart';
 
 void main() {
+  for (final component in ['application', 'bootloader', 'softdevice', 'softdevice_bootloader']) {
+    test('both Nordic updaters recognize $component', () {
+      final bytes = Uint8List.fromList(firmwareZipFixture(nordicComponent: component));
+      validateFirmwareArchive((bytes: bytes, legacy: true, android: false));
+      validateFirmwareArchive((bytes: bytes, legacy: true, android: true));
+    });
+  }
+
+  for (final component in ['bootloader_application', 'softdevice_application', 'softdevice_bootloader_application']) {
+    test('only the Android Nordic updater recognizes $component', () {
+      final bytes = Uint8List.fromList(firmwareZipFixture(nordicComponent: component));
+      validateFirmwareArchive((bytes: bytes, legacy: true, android: true));
+      expect(() => validateFirmwareArchive((bytes: bytes, legacy: true, android: false)), throwsFormatException);
+    });
+  }
+
   final valid = firmwareZipFixture();
   final corrupt = firmwareZipFixture();
   corrupt[14] ^= 1; // Checksum in the local file header.
@@ -27,6 +44,7 @@ void main() {
     ('missing ZIP trailer', 200, valid.sublist(0, valid.length - 1), null),
     ('corrupt ZIP checksum', 200, corrupt, corrupt.length),
     ('missing image', 200, firmwareZipFixture(omitImage: true), null),
+    ('unknown Nordic component', 200, firmwareZipFixture(nordicComponent: 'unknown'), null),
   ]) {
     testWidgets('rejects a firmware download with $name before DFU and allows retry', (tester) async {
       final dir = Directory.systemTemp.createTempSync('firmware-response-');

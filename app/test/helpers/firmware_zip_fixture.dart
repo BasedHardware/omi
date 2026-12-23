@@ -3,11 +3,11 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 
-List<int> firmwareZipFixture({bool legacy = true, bool omitImage = false}) {
+List<int> firmwareZipFixture({bool legacy = true, bool omitImage = false, String nordicComponent = 'application'}) {
   final manifest = legacy
       ? {
           'manifest': {
-            'application': {'bin_file': 'app.bin', 'dat_file': 'app.dat'}
+            nordicComponent: {'bin_file': 'app.bin', 'dat_file': 'app.dat'}
           }
         }
       : {
