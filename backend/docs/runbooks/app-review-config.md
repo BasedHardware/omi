@@ -218,6 +218,28 @@ successful store submission does not become a failed build. First-sight Android
 reconciliation repairs a missing receipt but does not replace the activation
 gates.
 
+## A released version still hides the paywall
+
+`omi-app-review-hidden-live-version` fires when 8 new accounts on one platform
+got no paywall within 3 hours because `hidden_versions` lists their app version.
+It needs no store credentials and no sweep. A version in review has almost no
+sign-ups, so it stays quiet. A staged Android release does have them: decide
+whether that release should still be hidden.
+
+1. Search backend logs for `hidden paywall signup` to get the platform and version.
+2. Check that the version is live in the store. If it is still in review, leave it.
+3. If it is live, a release owner removes it from `hidden_versions` and removes its
+   `review_submission_entries` row. The backend serves the change within a minute.
+
+From 2026-12-19 to 2026-12-21 this happened to iOS 1.0.615, 1.0.616 and 1.0.617.
+The daily train had the submission token, so its submissions were hidden, but the
+sweep that clears live versions was paused, and so was the silent-sweep alert.
+Until the sweep runs, each submission that sends a receipt repeats this. Do not
+attach the token before the sweep is active (see the activation order above).
+
+The count comes from the Python `GET /v1/users/me/subscription`. If that route
+moves to Go, move the counter with it, or this alert goes quiet.
+
 ## Receipt behavior and alerting
 
 Receipts are accepted only for 15 minutes after submission, with at most five

@@ -405,7 +405,11 @@ def test_app_review_alert_metrics_are_scraped_and_use_the_unmuted_paging_receive
                 elif relabel['action'] == 'drop':
                     assert not matches, (profile, metric)
 
-    expected_uids = {'omi-app-review-config-alert', 'omi-app-review-config-sweep-silent'}
+    expected_uids = {
+        'omi-app-review-config-alert',
+        'omi-app-review-config-sweep-silent',
+        'omi-app-review-hidden-live-version',
+    }
     split = json.loads((BACKEND_ROOT / 'charts/monitoring/alerts/app-review-config.json').read_text())
     combined = json.loads((BACKEND_ROOT / 'charts/monitoring/alert-rules.json').read_text())
     for rules in (split, combined):
