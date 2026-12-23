@@ -25,6 +25,11 @@ func sessionFailureCause(err error) string {
 		return "deleted"
 	case errors.Is(err, session.ErrRetained):
 		return "retained"
+	case errors.Is(err, docstore.ErrFieldSize):
+		return "size"
+	}
+	if _, size := errors.AsType[*docstore.DocumentSizeError](err); size {
+		return "size"
 	}
 	_, cause := classifyProbe(err)
 	return string(cause)

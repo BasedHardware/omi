@@ -385,6 +385,13 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return err
 	}
 	defer rollbackSession(ctx, tx, &err)
+	stats := FlushError{Lag: prior.Revision - prior.Flushed}
+	defer func() {
+		if err != nil {
+			stats.Err = err
+			err = &stats
+		}
+	}()
 	id := prior.ID
 	if err = lockPublication(ctx, tx, prior); err != nil {
 		return err
@@ -393,9 +400,14 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
+	stats.Lag = row.Revision - row.Flushed
 	chunks, handles, err := publishable(ctx, tx, &row)
 	if err != nil {
 		return err
+	}
+	stats.Chunks = len(chunks)
+	for _, c := range chunks {
+		stats.ResultBytes += len(c.Value.Result)
 	}
 	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))

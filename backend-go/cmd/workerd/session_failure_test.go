@@ -11,6 +11,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -22,6 +23,10 @@ func TestSessionFailureCause(t *testing.T) {
 		session.ErrRetained:                                    "retained",
 		batchobjects.ErrStagingDelete:                          "staging_delete",
 		batchobjects.ErrStagingChunk:                           "invalid_staging_key",
+		&docstore.DocumentSizeError{}:                          "size",
+		// docstore marks a field over the value limit on its rejected call.
+		fmt.Errorf("%w %w", &docstore.CallError{Kind: docstore.KindRejected, Code: "InvalidArgument"}, docstore.ErrFieldSize): "size",
+		&docstore.CallError{Kind: docstore.KindRejected, Code: "InvalidArgument"}:                                             "rejected",
 	} {
 		if got := sessionFailureCause(fmt.Errorf("private context: %w", err)); got != want {
 			t.Errorf("got %q want %q", got, want)

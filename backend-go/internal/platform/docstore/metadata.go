@@ -2,6 +2,7 @@ package docstore
 
 import (
 	"crypto/sha256"
+	"errors"
 
 	"strings"
 	"time"
@@ -22,6 +23,14 @@ func (e *DocumentSizeError) Named() bool { return e.digest != [32]byte{} }
 
 // Names compares the document with an in-process reference without exposing it.
 func (e *DocumentSizeError) Names(ref Ref) bool { return e.digest == sha256.Sum256([]byte(ref.path)) }
+
+// ErrFieldSize marks a rejected write with one field value over Firestore's
+// 1,048,487-byte limit. The error is still a KindRejected CallError.
+var ErrFieldSize = errors.New("docstore: field value size limit")
+
+func fieldSizeRejection(message string) bool {
+	return strings.Contains(message, "is longer than 1048487 bytes")
+}
 
 func sizeRejection(message string) *DocumentSizeError {
 	if !strings.Contains(strings.ToLower(message), "exceeds the maximum allowed size") {
