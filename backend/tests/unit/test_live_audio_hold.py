@@ -1,0 +1,616 @@
+"""Live audio must survive a deletion that temporarily blocks the account's storage writes (SCA-10543).
+
+The gate, tombstone and account-marker rows are real documents in an in-memory store, read by
+the production fences. Only the Firestore and GCS clients are fakes.
+"""
+
+import asyncio
+import json
+import logging
+import re
+import struct
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from google.api_core.exceptions import PermissionDenied, ServiceUnavailable
+
+from config.refactor_modes import live_audio_hold_enabled
+from database import _client, conversation_tombstones
+from database.legal_holds import LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
+from routers.listen.receiver import ListenReceiver
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_audio_durable_outbox import Blob, Bucket
+from utils.other import live_audio_archive, live_audio_hold as hold, storage
+from utils.other.live_audio_archive import LiveAudioArchive
+from utils.other.live_audio_hold import SESSION_SECONDS
+from utils.pusher_protocol import AudioBackpressure
+
+RATE = 16000
+
+
+class FaultyBlob(Blob):
+    def upload_from_string(self, data, **kwargs):
+        self.bucket.before_upload(self.name)
+        super().upload_from_string(data, **kwargs)
+
+
+class FaultyBucket(Bucket):
+    """A test sets ``before_upload`` to fail an upload or to change the world just before it."""
+
+    before_upload = staticmethod(lambda name: None)
+
+    def blob(self, name, generation=None):
+        if name not in self.blobs:
+            self.blobs[name] = FaultyBlob(name)
+            self.blobs[name].bucket = self
+        return super().blob(name, generation)
+
+
+class FaultyRows(dict):
+    """Documents under an ``unreadable`` collection fail to read."""
+
+    unreadable = None
+
+    def get(self, path, default=None):
+        if self.unreadable in path:
+            raise ServiceUnavailable('down')
+        return super().get(path, default)
+
+
+@pytest.fixture
+def world(monkeypatch):
+    bucket, store = FaultyBucket(), StrictFirestore()
+    store.rows = FaultyRows()
+    monkeypatch.delenv('LIVE_AUDIO_HOLD_ENABLED', raising=False)
+    monkeypatch.setenv('AUDIO_DURABLE_OUTBOX_ENABLED', 'true')
+    monkeypatch.setenv('AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED', 'false')
+    monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', MagicMock())
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: bucket))
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
+    monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'standard')
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)  # Run the real owner fence.
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: store)
+    monkeypatch.setattr(conversation_tombstones, 'db', store)
+    return SimpleNamespace(bucket=bucket, rows=store.rows)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """Short retries, plus any other limit a test needs to reach."""
+
+    def limits(**values):
+        for name, value in values.items():
+            monkeypatch.setattr(hold, name, value)
+
+    limits(RETRY_FIRST_SECONDS=0.01, RETRY_MAX_SECONDS=0.02)
+    return limits
+
+
+def gate_up(world, uid, kind='audio_conversation_deletion'):
+    world.rows[('legal_hold_deletion_gates', uid)] = {
+        'schema_version': LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION,
+        'uid': uid,
+        'kind': kind,
+        'token': 'gate-token',
+        'state': 'running',
+        'started_at': datetime.now(timezone.utc),
+        'finished_at': None,
+    }
+
+
+def gate_down(world, uid):
+    world.rows[('legal_hold_deletion_gates', uid)]['state'] = 'completed'
+
+
+def delete_conversation(world, uid, conversation_id):
+    world.rows[('users', uid, 'deleted_conversations', conversation_id)] = {'conversation_id': conversation_id}
+
+
+def host(uid='owner', platform='ios', query=None):
+    result = SimpleNamespace(
+        private_cloud_sync_enabled=True,
+        client_device_context=SimpleNamespace(platform=platform),
+        request=SimpleNamespace(
+            uid=uid,
+            codec='pcm16',
+            sample_rate=RATE,
+            source='omi',
+            client_device_context=None,
+            websocket=SimpleNamespace(headers={}, query_params={'audio_custody': '1'} if query is None else query),
+        ),
+        events=[],
+    )
+    result.spawn = lambda coro, **kw: asyncio.create_task(coro)
+    result.send_event = result.events.append
+    return result
+
+
+def second(index):
+    return struct.pack('<h', index + 1) * RATE
+
+
+async def speak(archive, first, count, conversation='recording'):
+    for index in range(first, first + count):
+        await archive.append(second(index), conversation, 1000 + index, RATE)
+
+
+def stored(world, uid='owner'):
+    """Capture seconds in committed manifests, in order. A duplicate second appears twice."""
+    starts = []
+    for blob in world.bucket.list_blobs(f'audio-outbox/{uid}/'):
+        manifest = json.loads(blob.data)
+        assert world.bucket.blob(manifest['media']['path']).data is not None
+        starts += [frame['start'] - 1000 for frame in manifest['frames']]
+    return sorted(starts)
+
+
+def acknowledged(h):
+    return sorted(frame['start'] - 1000 for event in h.events for frame in event.frames)
+
+
+class Account:
+    """Settled seconds for one platform since construction."""
+
+    def __init__(self, platform='ios'):
+        self.platform, self.before = platform, self.read(platform)
+
+    @staticmethod
+    def read(platform):
+        return {
+            labels: child._value.get() for labels, child in SESSION_SECONDS._metrics.items() if labels[0] == platform
+        }
+
+    def delta(self):
+        after = self.read(self.platform)
+        return {
+            (outcome if outcome != 'discarded' else reason): value - self.before.get((platform, outcome, reason), 0)
+            for (platform, outcome, reason), value in after.items()
+            if value != self.before.get((platform, outcome, reason), 0)
+        }
+
+
+async def settled(archive, seconds=5):
+    await asyncio.wait_for(archive._settler, seconds)
+
+
+def test_switch_defaults_on_and_off_restores_the_previous_path(monkeypatch):
+    monkeypatch.delenv('LIVE_AUDIO_HOLD_ENABLED', raising=False)
+    assert live_audio_hold_enabled() and LiveAudioArchive(host()).hold
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')
+    assert not live_audio_hold_enabled() and not LiveAudioArchive(host()).hold
+    monkeypatch.delenv('LIVE_AUDIO_HOLD_ENABLED')
+    monkeypatch.setenv('AUDIO_DURABLE_OUTBOX_ENABLED', 'false')
+    assert not LiveAudioArchive(host()).hold
+
+
+@pytest.mark.asyncio
+async def test_gate_held_five_real_seconds_across_a_flush_a_close_and_both(world):
+    """Production timing, so the real backoff is what recovers. The three run side by side."""
+
+    async def across_flush():
+        account, h = Account('ios'), host('flush', 'ios')
+        archive = LiveAudioArchive(h)
+        await speak(archive, 0, 59)
+        gate_up(world, 'flush')
+        await speak(archive, 59, 30)  # The window closes behind the gate and frames keep coming.
+        await asyncio.sleep(5)
+        assert stored(world, 'flush') == [] and h.events == []
+        gate_down(world, 'flush')
+        await speak(archive, 89, 5)
+        await archive.leave()
+        return archive, account, h, 94
+
+    async def across_close():
+        account, h = Account('android'), host('close', 'android')
+        archive = LiveAudioArchive(h)
+        await speak(archive, 0, 30)
+        gate_up(world, 'close')
+        await archive.leave()
+        await asyncio.sleep(5)
+        assert stored(world, 'close') == [] and h.events == []
+        gate_down(world, 'close')
+        return archive, account, h, 30
+
+    async def across_both():
+        account, h = Account('macos'), host('both', 'macos')
+        archive = LiveAudioArchive(h)
+        await speak(archive, 0, 59)
+        gate_up(world, 'both')
+        await speak(archive, 59, 11)
+        await archive.leave()
+        await asyncio.sleep(5)
+        assert stored(world, 'both') == [] and h.events == []
+        gate_down(world, 'both')
+        return archive, account, h, 70
+
+    for archive, account, h, seconds in await asyncio.gather(across_flush(), across_close(), across_both()):
+        await settled(archive, 10)
+        everything = [float(index) for index in range(seconds)]
+        assert stored(world, h.request.uid) == acknowledged(h) == everything
+        assert account.delta() == {'received': seconds, 'committed': seconds}
+        assert not archive.uncommitted and not archive.frames and not archive._charged
+
+
+@pytest.mark.asyncio
+async def test_switch_off_reproduces_the_loss_and_reports_it(world, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')
+    account, h = Account(), host()
+    archive = LiveAudioArchive(h)
+    await speak(archive, 0, 59)
+    gate_up(world, 'owner')
+    await speak(archive, 59, 1)
+    await asyncio.gather(*archive.inflight, return_exceptions=True)
+    with pytest.raises(Exception, match='blocked by destructive operation'):
+        await speak(archive, 60, 1)
+    with pytest.raises(Exception, match='blocked by destructive operation'):
+        await archive.leave()
+    assert stored(world) == [] and h.events == []
+    # The 61st second was refused before it was kept at all.
+    assert account.delta() == {'received': 61, 'storage_refused': 60, 'interrupted': 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('query, reason', [({'audio_custody': '1'}, 'hold_expired_client_copy'), ({}, 'hold_expired')])
+async def test_past_the_bound_the_audio_is_counted_and_never_acknowledged(world, quick, query, reason):
+    quick(HOLD_SECONDS=0.2)
+    account, h = Account(), host(query=query)
+    archive = LiveAudioArchive(h)
+    published = AsyncMock()
+    await speak(archive, 0, 60)
+    await archive.close()
+    kept = 60 if query else 0
+    assert len(acknowledged(h)) == kept
+    gate_up(world, 'owner')
+    await speak(archive, 60, 20)
+    await archive.defer_ack('recording', published)
+    failures = hold.HOLD_EVENTS.labels('expired')._value.get()
+    await archive.leave()
+    await settled(archive)
+    gate_down(world, 'owner')
+    assert stored(world) == [float(index) for index in range(60)]
+    assert account.delta() == {'received': 80, 'committed': 60, reason: 20}
+    assert hold.HOLD_EVENTS.labels('expired')._value.get() == failures + 1
+    assert len(acknowledged(h)) == kept
+    published.assert_not_awaited()
+    # Later callers must not read an empty queue as proof of storage.
+    with pytest.raises(TimeoutError):
+        await archive.close()
+    with pytest.raises(RuntimeError):
+        await archive.defer_ack('recording', published)
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_recorded_conversation_during_the_wait_drops_only_its_audio(world, quick):
+    account, h = Account(), host()
+    archive = LiveAudioArchive(h)
+    published = AsyncMock()
+    gate_up(world, 'owner')
+    await speak(archive, 0, 20)
+    await archive.defer_ack('recording', published)
+    await speak(archive, 20, 10, conversation='next')  # The boundary queues the first recording.
+    await asyncio.sleep(0.1)
+    assert archive.uncommitted
+    delete_conversation(world, 'owner', 'recording')
+    await asyncio.sleep(0.1)  # Dropped even while the gate is still up.
+    assert not any(pack.conversation_id == 'recording' for pack, _ in archive.uncommitted.values())
+    gate_down(world, 'owner')
+    await archive.leave()
+    await settled(archive)
+    assert stored(world) == acknowledged(h) == [float(index) for index in range(20, 30)]
+    assert not world.bucket.list_blobs('raw-live/owner/recording/')
+    assert account.delta() == {'received': 30, 'committed': 10, 'user_deleted': 20}
+    published.assert_not_awaited()
+    with pytest.raises(RuntimeError):
+        await archive.defer_ack('recording', published)
+
+
+@pytest.mark.asyncio
+async def test_deleting_another_conversation_keeps_this_one(world, quick):
+    account, h = Account(), host()
+    archive = LiveAudioArchive(h)
+    gate_up(world, 'owner')
+    delete_conversation(world, 'owner', 'another')
+    await speak(archive, 0, 65)
+    await archive.leave()
+    await asyncio.sleep(0.1)
+    gate_down(world, 'owner')
+    await settled(archive)
+    assert stored(world) == [float(index) for index in range(65)]
+    assert account.delta() == {'received': 65, 'committed': 65}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'status, dropped', [('running', True), ('pending_deletion', False), ('cancelled', False), ('', False)]
+)
+async def test_account_deletion_drops_audio_only_once_it_cannot_be_cancelled(world, quick, status, dropped):
+    account = Account()
+    archive = LiveAudioArchive(host())
+    world.rows[('account_deletions', 'owner')] = {'wipe_status': status}
+    await speak(archive, 0, 10)
+    await archive.leave()
+    await asyncio.sleep(0.1)
+    if status in ('pending_deletion', ''):
+        assert archive.uncommitted and stored(world) == []
+        world.rows[('account_deletions', 'owner')] = {'wipe_status': 'cancelled'}
+        await settled(archive)
+    assert stored(world) == ([] if dropped else [float(index) for index in range(10)])
+    assert account.delta() == {'received': 10, 'user_deleted' if dropped else 'committed': 10}
+
+
+@pytest.mark.asyncio
+async def test_unreadable_tombstone_is_not_proof_of_deletion(world, quick):
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    world.rows.unreadable = 'deleted_conversations'
+    await speak(archive, 0, 10)
+    await archive.leave()
+    await asyncio.sleep(0.1)
+    gate_down(world, 'owner')
+    await asyncio.sleep(0.1)
+    assert archive.uncommitted and stored(world) == []
+    world.rows.unreadable = None
+    await settled(archive)
+    assert len(stored(world)) == 10
+
+
+@pytest.mark.asyncio
+async def test_reconnect_during_the_wait_stores_every_second_once(world, quick):
+    account = Account()
+    first, reconnected = LiveAudioArchive(host()), LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(first, 0, 70)
+    await first.leave()
+    await speak(reconnected, 70, 70)
+    await reconnected.leave()
+    assert first.uncommitted and reconnected.uncommitted
+    gate_down(world, 'owner')
+    await asyncio.gather(settled(first), settled(reconnected))
+    assert stored(world) == [float(index) for index in range(140)]
+    assert account.delta() == {'received': 140, 'committed': 140}
+
+
+@pytest.mark.asyncio
+async def test_partial_store_then_gate_reuses_the_same_objects(world, quick, monkeypatch):
+    """Media lands, the manifest is refused, and the encoder would now pick other bytes."""
+    archive = LiveAudioArchive(host())
+    refused = []
+
+    def refuse_first_manifest(name):
+        if name.startswith('audio-outbox/') and not refused:
+            refused.append(name)
+            gate_up(world, 'owner')
+            raise ServiceUnavailable('manifest upload interrupted by the gate')
+
+    world.bucket.before_upload = refuse_first_manifest
+    encodings = []
+    encoded = live_audio_archive.CapturePack.encoded
+
+    def changing(self, **kwargs):
+        raw, metadata = encoded(self, **kwargs)
+        encodings.append(True)
+        return raw + b'\0\0' * (len(encodings) - 1), metadata
+
+    monkeypatch.setattr(live_audio_archive.CapturePack, 'encoded', changing)
+    await speak(archive, 0, 10)
+    await archive.leave()
+    await asyncio.sleep(0.05)
+    assert archive.uncommitted and not archive.host.events
+    gate_down(world, 'owner')
+    await settled(archive)
+    assert len(world.bucket.list_blobs('raw-live/owner/')) == len(world.bucket.list_blobs('audio-outbox/owner/')) == 1
+    assert len(archive.host.events) == 1
+
+
+@pytest.mark.asyncio
+async def test_outage_waits_but_a_permanent_refusal_ends_the_socket_without_losing_the_frame(world, quick):
+    account = Account()
+    archive = LiveAudioArchive(host())
+    error = [ServiceUnavailable('storage down')]
+
+    def fail(name):
+        if error[0] is not None:
+            raise error[0]
+
+    world.bucket.before_upload = fail
+    await speak(archive, 0, 60)
+    await asyncio.sleep(0.1)
+    await speak(archive, 60, 5)  # Still accepted.
+    error[0] = PermissionDenied('not allowed')
+    await asyncio.sleep(0.1)
+    with pytest.raises(PermissionDenied):
+        await speak(archive, 65, 1)
+    with pytest.raises(PermissionDenied):
+        await archive.close()  # A caller that needs proof of storage gets the real reason at once.
+    error[0] = None
+    await archive.leave()
+    await settled(archive)
+    assert stored(world) == [float(index) for index in range(66)]
+    assert account.delta() == {'received': 66, 'committed': 66}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit, accepted', [('SESSION_HELD_BYTES', 61), ('PROCESS_HELD_BYTES', 120)])
+async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, quick, limit, accepted):
+    quick(**{limit: 61 * 2 * RATE})
+    account = Account()
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 60)
+    while not archive.failed:
+        await asyncio.sleep(0.01)
+    # The process total counts queued packs, so it fills when the second window closes.
+    await speak(archive, 60, accepted - 61)
+    with pytest.raises(AudioBackpressure):
+        await speak(archive, accepted - 1, 1)
+    await archive.leave()
+    gate_down(world, 'owner')
+    await settled(archive)
+    assert stored(world) == [float(index) for index in range(accepted)]
+    assert account.delta() == {'received': accepted, 'committed': accepted}
+    assert not archive._charged
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('released', [True, False])
+async def test_process_drain_waits_for_held_audio_and_accounts_for_the_rest(world, quick, released):
+    quick(DRAIN_FLOOR_SECONDS=0.4)
+    quick(drain_elapsed=lambda: hold.DRAIN_SECONDS_AFTER_SIGTERM)
+    account, h = Account(), host()
+    archive = LiveAudioArchive(h)
+    gate_up(world, 'owner')
+    await speak(archive, 0, 65)
+    await archive.leave()
+    drain = asyncio.create_task(hold.drain_held_audio())
+    await asyncio.sleep(0.1)
+    assert not drain.done()
+    if released:
+        gate_down(world, 'owner')
+    started = time.monotonic()
+    await asyncio.wait_for(drain, 3)
+    assert archive._settler.done() and time.monotonic() - started < 2
+    outcome = 'committed' if released else 'hold_expired_client_copy'
+    assert account.delta() == {'received': 65, outcome: 65}
+    assert len(stored(world)) == len(acknowledged(h)) == (65 if released else 0)
+
+
+@pytest.mark.asyncio
+async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, quick, caplog):
+    """A pod in shutdown is not scraped, so the drain's losses alert through this log line."""
+    directory = Path(__file__).resolve().parents[2] / 'deploy' / 'monitoring'
+    metric = json.loads((directory / 'live-audio-expired.metric.json').read_text())
+    alert = json.loads((directory / 'live-audio-expired.alert.json').read_text())
+    pattern = re.search(r'textPayload =~ "([^"]+)"', metric['filter']).group(1)
+    label = re.search(r'"(.+)"', metric['labelExtractors']['reason']).group(1)
+    assert f'user/{metric["name"]}"' in alert['conditions'][0]['conditionThreshold']['filter']
+    quick(HOLD_SECONDS=0.05)
+    gate_up(world, 'owner')
+    archive = LiveAudioArchive(host())
+    await speak(archive, 0, 5)
+    with caplog.at_level(logging.INFO):
+        await archive.leave()
+        await settled(archive)
+    lines = [record.getMessage() for record in caplog.records if re.search(pattern, record.getMessage())]
+    assert [re.search(label, line).group(1) for line in lines] == ['hold_expired_client_copy']
+
+
+@pytest.mark.asyncio
+async def test_failed_acknowledgement_does_not_stop_the_retries_of_other_audio(world, quick):
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 65)
+    refused = AsyncMock(side_effect=RuntimeError('socket closed'))
+    await archive.defer_ack('recording', refused)
+    await archive.leave()
+    gate_down(world, 'owner')
+    await settled(archive)
+    refused.assert_awaited_once()
+    assert len(stored(world)) == 65 and not archive.uncommitted
+
+
+@pytest.mark.asyncio
+async def test_cancelled_session_still_hands_its_audio_over(world, quick):
+    archive = LiveAudioArchive(host())
+    await speak(archive, 0, 10)
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = archive._write
+
+    async def slow(*args):
+        entered.set()
+        await release.wait()
+        return await real(*args)
+
+    archive._write = slow
+    leaving = asyncio.create_task(archive.leave())
+    await entered.wait()
+    leaving.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await leaving
+    release.set()
+    await settled(archive)
+    assert len(stored(world)) == 10
+
+
+@pytest.mark.asyncio
+async def test_recording_close_waits_for_its_own_audio_only(world, quick):
+    quick(SETTLE_WAIT_SECONDS=0.2)
+    archive = LiveAudioArchive(host())
+    await speak(archive, 0, 10)
+    await archive.append(second(10), 'successor', 1010, RATE, channel=1)
+    gate_up(world, 'owner')
+    with pytest.raises(TimeoutError):
+        await archive.finish_recording('recording')
+    assert archive.uncommitted and list(archive.packs) == [1]
+    gate_down(world, 'owner')
+    await archive.finish_recording('recording')
+    assert stored(world) == [float(index) for index in range(10)] and list(archive.packs) == [1]
+    await archive.leave()
+
+
+@pytest.mark.asyncio
+async def test_consent_off_audio_is_received_but_never_held(world):
+    account, h = Account(), host()
+    h.private_cloud_sync_enabled = False
+    archive = LiveAudioArchive(h)
+    await speak(archive, 0, 10)
+    await archive.leave()
+    assert not archive.uncommitted and stored(world) == []
+    assert account.delta() == {'received': 10, 'consent_off': 10}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('switch', ['on', 'off'])
+async def test_receive_loop_survives_the_gate_only_with_the_switch_on(world, quick, monkeypatch, switch):
+    """The reported failure, through the real receiver: gate up before the flush and through close."""
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', switch)
+    clock = [1000.0]
+    account, h = Account(), host()
+    frames = [second(index) for index in range(65)]
+
+    async def receive():
+        await asyncio.sleep(0.002)
+        while len(frames) == 4 and not receiver.raw_archive.failed:
+            await asyncio.sleep(0.002)  # The first window is refused before the next frame arrives.
+        if not frames:
+            return {'type': 'websocket.disconnect', 'code': 1000}
+        clock[0] += 1
+        return {'bytes': frames.pop(0)}
+
+    h.request.websocket.receive = receive
+    h.state = SimpleNamespace(
+        active=True,
+        close_code=1001,
+        current_conversation_id='recording',
+        first_audio_byte_timestamp=None,
+        last_usage_record_timestamp=None,
+        audio_ring_buffer=None,
+    )
+    h.limits = SimpleNamespace(ws_receive_timeout=1.0)
+    h.is_multi_channel, h.use_custom_stt, h.audio_bytes_send = False, True, None
+    h.start_live_transcription, h.stt_service = lambda: None, 'soniox'
+    receiver = ListenReceiver(h, [], {})
+    receiver.capture_timeline = None
+    monkeypatch.setattr(receiver, '_teardown_body', AsyncMock())
+    monkeypatch.setattr(
+        'routers.listen.receiver.time', SimpleNamespace(time=lambda: clock[0], monotonic=time.monotonic)
+    )
+    gate_up(world, 'owner')
+    await receiver.receive_data()
+    if switch == 'off':
+        assert h.state.close_code == 1011 and frames and stored(world) == []
+        return
+    assert h.state.close_code == 1000 and not frames and h.events == []
+    gate_down(world, 'owner')
+    await settled(receiver.raw_archive)
+    assert len(stored(world)) == len(acknowledged(h)) == 65
+    assert account.delta() == {'received': 65, 'committed': 65}
+
+
+def test_platform_labels_match_the_shared_bound():
+    from utils.observability.transcription import _PLATFORMS
+
+    assert set(hold._PLATFORMS) == _PLATFORMS | {'unknown'}
