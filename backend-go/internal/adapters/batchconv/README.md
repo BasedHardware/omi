@@ -15,6 +15,17 @@ owed nothing, and only the session outbox may start the summary.
 `TestFirstTextCompletesThisSessionsPlaceholder` and
 `backend/tests/unit/test_go_upload_facts.py` cover both sides.
 
+An owner whom Python admits to v3 (`Metadata.V3`, decided at the edge by
+`triggers.admits_new`) gets a hidden, completed source row instead, like
+`triggers.mark_new`. Every publication that puts words on a v3 source, including
+an upload pinned to a live recording, stores the builder's pending mark in the
+same write and then sends one wake. A lost wake waits for Python's sweep. The
+row decides at publication, so any worker can publish either kind. A worker
+built before this leaves the stamped row hidden, and its idle summary wakes the
+builder. The live lookup looks past the uploads' own rows. The tests are in
+`session_v3_test.go` and, for the row both languages store and the resulting
+card, `backend/tests/unit/test_go_v3_uploads.py`.
+
 `TestSessionPublicationCountsAndDeletionFence` verifies the Firestore write
 fence and measured operations. `TestSessionLiveReplaceKeepsTextAndSpeakerEdits`
 verifies replacement against an edited live row on the emulator.
