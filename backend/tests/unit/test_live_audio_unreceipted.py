@@ -109,6 +109,8 @@ def test_unreceipted_page_alerts_on_any_increase_and_on_missing_data():
         assert threshold['expression'] == reduce['refId'] and rule['condition'] == threshold['refId']
         assert threshold['conditions'][0]['evaluator'] == {'type': 'gt', 'params': [0]}
         assert rule['noDataState'] == 'Alerting' and not rule['isPaused'] and rule['for'] == '0s'
+        # A failed query keeps the current state; the datasource canaries page for the outage.
+        assert rule['execErrState'] == 'KeepLast'
         settings = rule['notification_settings']
         assert settings['receiver'] == 'Omi - Services Alerting (Telegram)'
         assert not settings.get('mute_time_intervals')

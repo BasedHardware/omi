@@ -1801,7 +1801,7 @@
       }
     ],
     "noDataState": "Alerting",
-    "execErrState": "Alerting",
+    "execErrState": "KeepLast",
     "for": "0s",
     "keep_firing_for": "0s",
     "annotations": {
