@@ -61,10 +61,24 @@ func runSummaryCohort(ctx context.Context, args []string, lookup lookupEnv, out 
 		}
 		return errors.New("cohort unavailable")
 	}
-	if len(report) == 0 {
+	return writeSummaryCohort(out, report)
+}
+
+func writeSummaryCohort(out io.Writer, report sessionstore.CohortSnapshot) error {
+	if len(report.Rows) == 0 || report.DeletedObligations == nil || *report.DeletedObligations != 0 {
 		return errors.New("cohort unknown")
 	}
-	if err = json.NewEncoder(out).Encode(report); err != nil {
+	// Older binaries emit the same aggregates without checking deletions.
+	// Mark every row only after the snapshot's zero count is verified.
+	type verifiedRow struct {
+		sessionstore.CohortRow
+		DeletionCheckPassed bool `json:"deletion_check_passed"`
+	}
+	rows := make([]verifiedRow, len(report.Rows))
+	for i, row := range report.Rows {
+		rows[i] = verifiedRow{CohortRow: row, DeletionCheckPassed: true}
+	}
+	if err := json.NewEncoder(out).Encode(rows); err != nil {
 		return errors.New("cohort output failed")
 	}
 	return nil

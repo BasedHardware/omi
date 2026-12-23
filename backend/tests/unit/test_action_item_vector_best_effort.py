@@ -20,7 +20,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from database import vector_db
+from database.legal_holds import DestructiveOperationInProgress
 from routers import action_items as action_items_router
+from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other import endpoints as auth
 
 
@@ -92,3 +94,50 @@ def test_patch_action_item_http_200_while_embeddings_are_down(embeddings_down, c
 
     assert response.status_code == 200
     assert response.json()['description'] == 'New text'
+
+
+@pytest.fixture
+def account_gate_held(monkeypatch):
+    """A destructive operation owns the account gate: the real fence refuses the index write."""
+
+    def refuse(*args, **kwargs):
+        raise DestructiveOperationInProgress('external data write blocked by destructive operation')
+
+    monkeypatch.setattr(vector_db, 'index', MagicMock(), raising=False)
+    monkeypatch.setattr(vector_db, 'external_write_fence', refuse)
+
+
+def test_index_writes_cannot_fail_a_request_while_the_gate_is_held(account_gate_held):
+    assert vector_db.upsert_action_item_vector('uid-1', 'task-1', 'Ship the fix') is None
+    action_items_router._index_saved_tasks('uid-1', [{'action_item_id': 'a', 'description': 'd'}])
+    vector_db.index.upsert.assert_not_called()
+
+
+def test_a_refused_batch_still_reaches_background_processing_so_it_retries(account_gate_held):
+    with pytest.raises(DestructiveOperationInProgress):
+        vector_db.upsert_action_item_vectors_batch('uid-1', [{'action_item_id': 'a', 'description': 'd'}])
+
+
+def test_create_that_commits_during_a_fence_succeeds_with_exactly_one_item(account_gate_held, monkeypatch):
+    saved = {}
+
+    def create(uid, data, **kwargs):
+        task_id = f'task-{len(saved) + 1}'
+        saved[task_id] = {'id': task_id, 'description': data['description'], 'completed': False}
+        return task_id
+
+    monkeypatch.setattr(action_items_router.task_links, 'validate_task_links', lambda *args, **kwargs: None)
+    monkeypatch.setattr(action_items_router.action_items_db, 'create_action_item', create, raising=False)
+    monkeypatch.setattr(
+        action_items_router.action_items_db, 'get_action_item', lambda uid, task_id: saved[task_id], raising=False
+    )
+    monkeypatch.setattr(action_items_router, 'submit_with_context', lambda *args, **kwargs: None)
+    app = FastAPI()
+    register_account_gate_handlers(app)
+    app.include_router(action_items_router.router)
+    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'uid-1'
+
+    response = TestClient(app, raise_server_exceptions=False).post('/v1/action-items', json={'description': 'Once'})
+
+    assert response.status_code == 200
+    assert list(saved) == ['task-1'] and response.json()['id'] == 'task-1'

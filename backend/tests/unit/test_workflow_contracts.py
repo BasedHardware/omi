@@ -135,7 +135,6 @@ def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests,
         ".github/workflows/gcp_llm_gateway.yml": "tests/unit/test_preflight_cloud_run_deploy.py",
         ".github/workflows/gcp_diarizer.yml": "tests/unit/test_record_seal_cluster_repair_deploy.py",
         "backend/jobs/short_term_lifecycle_worker.py": "tests/unit/test_ws_b_short_term_lifecycle.py",
-        "backend/utils/memory_ingestion/export_runner.py": "tests/unit/test_memory_ingestion_pipeline.py",
     }
 
     for source_path, expected_test in selected_cases.items():
@@ -630,8 +629,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "name: Backend unit suite" in workflow
     assert "needs: [ci-tier, backend-unit-shard, backend-unit-guardrails]" in workflow
     assert 'if [ "$SHARD_RESULT" != "success" ]' in workflow
-    # Guardrails are required on internal PRs, main, and ci:full forks; an
-    # unlabeled fork must report them skipped, never silently green.
+    # Guardrails are required on merge groups, main and nightly; a pull request
+    # must report them skipped, never silently green.
     assert 'guardrails_required=success' in workflow
     assert 'if [ "$GUARDRAILS_RESULT" != "$guardrails_required" ]' in workflow
     assert '::notice title=Heavy CI deferred::' in workflow
@@ -983,6 +982,128 @@ def test_backend_hermetic_fork_deferral_stays_neutral_and_requires_skipped_jobs(
     assert '[[ "$SYNC_CLOUD_TASKS_RESULT" == "$sync_required" ]]' in gate
 
 
+def test_backend_hermetic_gate_requires_gauntlets_everywhere_but_pull_requests(tmp_path):
+    workflow = yaml.safe_load(
+        (BACKEND_DIR.parent / ".github/workflows/backend-hermetic-e2e.yml").read_text(encoding="utf-8")
+    )
+    for job_id in ("listen-pusher-stack-gauntlet", "sync-cloud-tasks-stack-gauntlet"):
+        assert workflow["jobs"][job_id]["if"].startswith("${{ github.event_name != 'pull_request' &&")
+    run = "set -e\n" + workflow["jobs"]["merge-gate"]["steps"][0]["run"]
+
+    def gate(event: str, e2e: str, listen: str, sync: str) -> bool:
+        env = {
+            "EVENT_NAME": event,
+            "SCOPE_RESULT": "success",
+            "SCOPE_APPLIES": "true",
+            "FULL_CI": "true",
+            "RUN_LISTEN": "true",
+            "RUN_SYNC": "true",
+            "HERMETIC_E2E_RESULT": e2e,
+            "LISTEN_PUSHER_RESULT": listen,
+            "SYNC_CLOUD_TASKS_RESULT": sync,
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        }
+        return _run_step(run, env, {}, tmp_path)[0].returncode == 0
+
+    assert gate("pull_request", "success", "skipped", "skipped")
+    assert not gate("pull_request", "failure", "skipped", "skipped")
+    assert not gate("pull_request", "skipped", "skipped", "skipped")
+    assert gate("schedule", "success", "success", "success")
+    assert not gate("schedule", "success", "skipped", "success")
+    assert not gate("schedule", "success", "success", "skipped")
+
+
+def test_backend_unit_inline_merge_group_runs_the_same_work_as_the_matrix():
+    """A one-shard merge group may finish in ci-tier only by doing the shard's and the guardrails' work."""
+    jobs = yaml.safe_load(
+        (BACKEND_DIR.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
+    )["jobs"]
+    tier = jobs["ci-tier"]
+    start = next(index for index, step in enumerate(tier["steps"]) if step.get("id") == "inline")
+    decision, inline = tier["steps"][start], tier["steps"][start + 1 :]
+    for clause in (
+        "github.event_name == 'merge_group'",
+        "outputs.mode == 'merge_group'",
+        "outputs.shard_count == '1'",
+        "outputs.has_changed_files == 'true'",
+        "outputs.history_required == 'false'",
+    ):
+        assert clause in decision["if"]
+    assert "||" not in decision["if"]
+    assert {step["if"] for step in inline} == {"steps.inline.outputs.run == 'true'"}
+    assert not any(step.get("continue-on-error") for step in inline)
+
+    def work(steps):
+        # Checkout and artifact transfer are the matrix's own; its cache save runs on main only.
+        ours = ("actions/checkout@", "actions/download-artifact@", "actions/cache/save@")
+        return [
+            (step["name"], step.get("uses"), step.get("with"), step.get("run"), step.get("working-directory"))
+            for step in steps
+            if not str(step.get("uses", "")).startswith(ours)
+        ]
+
+    guardrails = work(jobs["backend-unit-guardrails"]["steps"])
+    shard = work(jobs["backend-unit-shard"]["steps"])
+    done = work(inline)
+    assert [item for item in shard + guardrails if item not in done] == []
+    assert len(done) == len(shard) + 1  # the shard's steps plus the guardrail run
+
+    unit = next(step for step in inline if step.get("id") == "inline-unit")
+    matrix_unit = next(step for step in jobs["backend-unit-shard"]["steps"] if step["name"] == unit["name"])
+    assert unit["env"].keys() == matrix_unit["env"].keys()
+    assert unit["env"]["BACKEND_UNIT_STEP_BUDGET_SECONDS"] == matrix_unit["env"]["BACKEND_UNIT_STEP_BUDGET_SECONDS"]
+    assert (unit["env"]["UNIT_SHARD_COUNT"], unit["env"]["UNIT_SHARD"]) == ("1", "1")
+
+    # Only passed steps suppress the other jobs; anything else leaves them required.
+    assert tier["outputs"]["unit_inline"] == (
+        "${{ steps.inline-guardrails.outcome == 'success' && steps.inline-unit.outcome == 'success' }}"
+    )
+    for job_id in ("backend-unit-shard", "backend-unit-guardrails"):
+        assert "needs.ci-tier.outputs.unit_inline != 'true'" in jobs[job_id]["if"]
+
+
+@pytest.mark.parametrize(
+    "event, tier, applies, inline, shards, guardrails, passes",
+    [
+        # Pull requests skip the guardrails and still need every shard.
+        ("pull_request", "success", "true", "false", "success", "skipped", True),
+        ("pull_request", "success", "true", "false", "failure", "skipped", False),
+        ("pull_request", "success", "true", "false", "skipped", "skipped", False),
+        ("pull_request", "success", "false", "false", "skipped", "skipped", True),
+        # The matrix path keeps the guardrails required outside pull requests.
+        ("merge_group", "success", "true", "false", "success", "success", True),
+        ("merge_group", "success", "true", "false", "success", "skipped", False),
+        ("merge_group", "success", "true", "false", "skipped", "skipped", False),
+        ("merge_group", "success", "true", "", "skipped", "skipped", False),
+        ("push", "success", "true", "false", "success", "success", True),
+        ("push", "success", "true", "false", "success", "skipped", False),
+        ("schedule", "success", "true", "false", "success", "failure", False),
+        # The inline path needs a green ci-tier job and an in-scope merge group.
+        ("merge_group", "success", "true", "true", "skipped", "skipped", True),
+        ("merge_group", "failure", "true", "true", "skipped", "skipped", False),
+        ("merge_group", "failure", "true", "false", "skipped", "skipped", False),
+        ("merge_group", "success", "false", "true", "skipped", "skipped", False),
+        ("merge_group", "success", "true", "true", "failure", "skipped", False),
+        ("pull_request", "success", "true", "true", "skipped", "skipped", False),
+        ("push", "success", "true", "true", "skipped", "skipped", False),
+    ],
+)
+def test_backend_unit_suite_gate_fails_closed(event, tier, applies, inline, shards, guardrails, passes, tmp_path):
+    step = _workflow_run_step("backend-unit-tests.yml", "Require every shard and the guardrails to pass")
+    env = {
+        "EVENT_NAME": event,
+        "TIER_RESULT": tier,
+        "APPLIES": applies,
+        "UNIT_INLINE": inline,
+        "SHARD_RESULT": shards,
+        "GUARDRAILS_RESULT": guardrails,
+        "FULL_CI": "true",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
+    proc, _ = _run_step("set -e\n" + step["run"], env, {}, tmp_path)
+    assert (proc.returncode == 0) is passes, proc.stdout + proc.stderr
+
+
 def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
     repo = BACKEND_DIR.parent
     workflow_path = repo / ".github/workflows/backend-hermetic-e2e.yml"
@@ -990,7 +1111,10 @@ def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
     if "on" not in workflow and True in workflow:
         workflow["on"] = workflow.pop(True)
     jobs = workflow["jobs"]
-    assert jobs["scope"]["if"] == "github.event_name != 'merge_group'"
+    assert jobs["scope"]["if"] == (
+        "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft)"
+        " && github.event_name != 'merge_group' }}"
+    )
 
     merge_group_jobs = (
         "hermetic-e2e-merge-group",
@@ -1760,6 +1884,39 @@ def test_firestore_readiness_gate_covers_every_backend_image_shipment():
     policy = _workflow_policy()
     assert policy.repository_gate_violations(BACKEND_DIR.parent, validate_unrelated_workflows=False) == []
     assert policy._yaml_document.cache_info().hits > 0
+
+
+def _firestore_local_actions(repo):
+    actions_dir = repo / '.github/actions'
+    return {
+        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
+        for pattern in ('action.yml', 'action.yaml')
+        for path in actions_dir.rglob(pattern)
+    }
+
+
+def test_pushd_route_stop_cannot_authorize_an_image_shipment():
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    name = 'gcp_backend.yml'
+    original = (repo / '.github/workflows' / name).read_text()
+    dockerfiles = policy._runtime_images(repo)
+    actions = _firestore_local_actions(repo)
+
+    def violations(text, workflow=name):
+        return policy.workflow_gate_violations(text, name=workflow, local_actions=actions, dockerfiles=dockerfiles)
+
+    assert not violations(original)
+    assert any('only valid in the manual backend' in error for error in violations(original, 'other.yml'))
+    assert violations(original.replace(policy.PUSHD_ROUTE_STOP_GUARD, "inputs.mode != 'pushd-serve'", 1))
+    prefix, deploy = original.split('\n  deploy:\n', 1)
+    for mode_check in (
+        "github.event.inputs.mode == 'pushd-python'",
+        'true',
+        "(inputs.mode == 'pushd-python' || github.event.inputs.mode == 'deploy')",
+    ):
+        changed = prefix + '\n  deploy:\n' + deploy.replace("github.event.inputs.mode == 'deploy'", mode_check, 1)
+        assert any(':deploy: image shipment' in error for error in violations(changed))
 
 
 def test_mobile_priority_call_cannot_forward_deployment_credentials():
@@ -2654,12 +2811,7 @@ def test_no_customer_data_gate_for_central_or_qa():
     policy = _workflow_policy()
     repo = BACKEND_DIR.parent
     dockerfiles = policy._runtime_images(repo)
-    actions_dir = repo / '.github/actions'
-    local_actions = {
-        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
-        for pattern in ('action.yml', 'action.yaml')
-        for path in actions_dir.rglob(pattern)
-    }
+    local_actions = _firestore_local_actions(repo)
     for workflow_name in (
         'gcp_backend.yml',
         'gcp_backend_auto_dev.yml',

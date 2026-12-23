@@ -49,7 +49,9 @@ func boostFlag(boost *float64) func(string) error {
 // get_effective_limit computes it. A zero boost is Python's default, 1.0.
 func (b *batch) effectiveMax(limit apix.RateLimit) int64 {
 	boost := b.boost
-	if boost == 0 {
+	// Hosted MCP shares counters with backend-integration, which runs at
+	// Python's default boost. The wave gates reject overrides there.
+	if boost == 0 || limit.Name == "mcp:read" || limit.Name == "mcp:sse" {
 		boost = 1
 	}
 	return rules.EffectiveMax(limit.Max, boost, boostExempt[limit.Name])

@@ -390,7 +390,6 @@ def _process_after_wait(monkeypatch, *, reloaded_status, outcome='arrived'):
     monkeypatch.setattr(finalizer, 'run_blocking', fake_run_blocking)
     monkeypatch.setattr(finalizer, 'deserialize_conversation', _Conversation)
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', fake_admission)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *a: None)
     try:
         asyncio.run(
             finalizer.finalize_persisted_conversation(

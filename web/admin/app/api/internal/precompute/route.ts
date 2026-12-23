@@ -122,6 +122,14 @@ export async function POST(request: NextRequest) {
   // week-old payload with nothing anywhere saying why.
   const run = async (name: string, fn: () => Promise<void>) => {
     const t0 = Date.now();
+    // A fatal heap error skips the summary and per-metric catch.
+    console.log(
+      JSON.stringify({
+        event: "admin_precompute_start",
+        metric: name,
+        heapUsedBytes: process.memoryUsage().heapUsed,
+      })
+    );
     try {
       await fn();
       results[name] = "ok";

@@ -7,7 +7,7 @@ module.exports = {
       Authorization: 'Bearer {{bundle.authData.token}}',
     },
     removeMissingValuesFrom: { body: false, params: false },
-    url: 'https://based-hardware--plugins-api.modal.run/zapier/me',
+    url: 'https://plugins-hhibjajaja-uc.a.run.app/zapier/me',
   },
   fields: [
     {

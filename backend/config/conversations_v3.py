@@ -75,26 +75,28 @@ def bounded_pending_enabled() -> bool:
 
 WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
 WAKE_COALESCE_PASSES = 'passes'
-
-
-def wake_coalesce_enabled() -> bool:
-    """C1 owed-write names require ``on``. All modes keep the independent live-text follow-up."""
-    if _wake_coalesce_passes():
-        return False
-    return default_off(WAKE_COALESCE_ENV)
-
-
-def _wake_coalesce_passes() -> bool:
-    passes = os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES
-    if passes:
-        record_evaluation(WAKE_COALESCE_ENV, True)  # default_off never sees this value
-    return passes
+WAKE_COALESCE_ON_PERCENT_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT'
 
 
 def pass_wakes_coalesced() -> bool:
-    """C2 and C3, the builder's own pass wakes: ``on``, or ``passes`` on the runtime serving reconcile, which
-    leaves C1 to the write producers' own ``on`` (SCA-6050 first ramp stage)."""
-    return _wake_coalesce_passes() or wake_coalesce_enabled()
+    """Both passes and on enable C2 and C3 for every builder pass."""
+    if os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES:
+        record_evaluation(WAKE_COALESCE_ENV, True)
+        return True
+    return default_off(WAKE_COALESCE_ENV)
+
+
+def wake_coalesce_cohort(cid: str) -> str | None:
+    """Select C1 owed-write names consistently across producers. Zero restores passes."""
+    if not pass_wakes_coalesced() or not cid:
+        return None
+    try:
+        percent = int(os.getenv(WAKE_COALESCE_ON_PERCENT_ENV, '0'))
+    except ValueError:
+        percent = 0
+    selected = 0 < percent <= 100 and int(hashlib.sha256(cid.encode()).hexdigest(), 16) % 100 < percent
+    record_evaluation(WAKE_COALESCE_ON_PERCENT_ENV, selected)
+    return 'on' if selected else WAKE_COALESCE_PASSES
 
 
 def commit_lease_renewal_enabled() -> bool:
@@ -353,6 +355,7 @@ def daily_synthesis_enabled() -> bool:
 
 # Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
 JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
+UNRESOLVED_LOOP_GUARD_ENV = 'CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD'
 STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
 FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
 
@@ -361,6 +364,13 @@ def junk_loop_guards_enabled() -> bool:
     """Long runs of a one- or two-word non-owner clause collapse on the card (``pre_filter``), and a short card whose
     only real words are sparse unspaced script from no recognised owner leaves Home (``visibility.hide_fragments``)."""
     return default_on(JUNK_LOOP_GUARDS_ENV)
+
+
+def unresolved_loop_guard_enabled() -> bool:
+    """A card nobody is recognised or labelled on leaves Home when it is a one-voice recognizer loop, mostly transit
+    announcements, or a background clip under a minute and below the word minimum
+    (``visibility.unowned_junk``, ``visibility.project``)."""
+    return default_on(UNRESOLVED_LOOP_GUARD_ENV)
 
 
 def stale_overview_reset_enabled() -> bool:

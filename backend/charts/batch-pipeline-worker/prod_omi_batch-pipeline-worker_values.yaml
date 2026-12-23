@@ -145,6 +145,8 @@ borrowedNodePools:
   enabled: false
   pools: [parakeet-pool, parakeet-pool-b, parakeet-pool-v2]
 worker:
+  CONVERSATIONS_V3_WAKE_COALESCE: "passes"
+  CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: "0"
   RECORD_FRESH_MERGE_ENABLED: null
   projectionOutbox: null
   packingSampleRate: null

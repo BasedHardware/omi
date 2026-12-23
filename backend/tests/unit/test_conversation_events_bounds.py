@@ -182,6 +182,7 @@ def router():
         "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.screen_frames": _pkg("database.screen_frames"),
         "database.action_items": _pkg("database.action_items"),
@@ -261,6 +262,11 @@ def router():
     fakes["utils.conversations.v3.end_requests"].TAPPED_AT_HEADER = "X-Omi-End-Tapped-At"
 
     with stub_modules(fakes):
+        # Teaching binds conversations_db at import. It must use this fixture's database too.
+        load_module_fresh(
+            "utils.speaker_assignment_teaching",
+            str(_BACKEND / "utils" / "speaker_assignment_teaching.py"),
+        )
         conv = load_module_fresh(
             "routers.conversations",
             os.path.join(str(_BACKEND), "routers", "conversations.py"),

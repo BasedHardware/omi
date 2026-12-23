@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
@@ -7,7 +8,7 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -67,7 +68,7 @@ Future<void> clearPreferencesForSignOut() async {
 /// Asks "Sign Out?" (destructive, confirmed every time) and, on confirm, signs out and returns to
 /// the auth screen. The message says what happens: sign in again; the paired device and app
 /// preferences stay on the phone.
-Future<void> confirmAndSignOut(BuildContext context) async {
+Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}) async {
   final confirmed = await showOmiConfirm(
     context,
     title: context.l10n.signOutQuestion,
@@ -79,8 +80,9 @@ Future<void> confirmAndSignOut(BuildContext context) async {
   // The caller's context (often the Settings sheet) may be gone after this; route through the
   // root navigator so we always land back on the auth screen.
   final rootCtx = globalNavigatorKey.currentContext;
-  if (rootCtx != null && rootCtx.mounted) await clearAllUserState(rootCtx);
+  if (rootCtx != null && rootCtx.mounted) await rootCtx.read<AuthenticationProvider>().retireUserState(rootCtx);
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
+  onSignedOut?.call();
   if (rootCtx != null && rootCtx.mounted) routeToPage(rootCtx, const AppShell(), replace: true);
 }

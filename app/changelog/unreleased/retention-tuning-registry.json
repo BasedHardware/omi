@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Registers the mobile-retention-tuning key and spells it out at its one read. No app behaviour changes."
+}

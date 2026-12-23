@@ -13,6 +13,14 @@
 {{- $project -}}
 {{- end -}}
 
+{{- define "pushd.serviceAccountName" -}}
+{{- if eq .Values.mode "mirror" -}}
+{{- printf "%s-mirror" .Release.Name -}}
+{{- else -}}
+{{- .Release.Name -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "pushd.image" -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) -}}
 {{- fail "image.digest must pin the published workerd image, which carries /pushd" -}}
@@ -33,8 +41,25 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (hasKey $service "enabled") (not (kindIs "bool" $service.enabled)) -}}
 {{- fail "service.enabled: expected a boolean" -}}
 {{- end -}}
-{{- if not (has .Values.mode (list "shadow" "serve")) -}}
-{{- fail "mode must be shadow or serve" -}}
+{{- if not (has .Values.mode (list "shadow" "mirror" "serve")) -}}
+{{- fail "mode must be shadow, mirror or serve" -}}
+{{- end -}}
+{{- if and (eq .Values.mode "serve") $service.enabled (ne .Values.sharedSecretName "prod-omi-backend-secrets") -}}
+{{- fail "serve Service requires the pusher shared secret" -}}
+{{- end -}}
+{{- if eq .Values.mode "mirror" -}}
+{{- if ne .Values.firestoreServiceAccount "omi-pushd@based-hardware.iam.gserviceaccount.com" -}}
+{{- fail "mirror requires the dedicated read-only identity" -}}
+{{- end -}}
+{{- if or (not $service.enabled) (ne .Values.sharedSecretName "prod-omi-backend-secrets") (ne .Values.settings "live") (ne .Values.environment "prod") (ne .Values.firestoreDatabaseId "omi-uc1") -}}
+{{- fail "mirror requires authenticated prod Service and live settings" -}}
+{{- end -}}
+{{- if or (ne .Values.custody "off") (ne .Values.appIntegrations.mode "off") -}}
+{{- fail "mirror forbids live effects" -}}
+{{- end -}}
+{{- if or (include "pushd.autoscaling" .) (ne (toString .Values.replicas) "1") (ne (toString .Values.maxSessions) "13") (ne .Values.resources.limits.memory "512Mi") -}}
+{{- fail "mirror requires one 512Mi replica with 13 sessions" -}}
+{{- end -}}
 {{- end -}}
 {{- if not (has .Values.settings (list "fixed" "live")) -}}
 {{- fail "settings must be fixed or live" -}}
@@ -69,6 +94,18 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- if not (kindIs "bool" .Values.regionalRawLive) -}}
 {{- fail "regionalRawLive: expected a boolean" -}}
+{{- end -}}
+{{- if or (not (kindIs "bool" .Values.regionalRawLiveOptIn)) (ne .Values.regionalRawLive .Values.regionalRawLiveOptIn) -}}
+{{- fail "regionalRawLiveOptIn must match regionalRawLive for live custody" -}}
+{{- end -}}
+{{- if .Values.regionalRawLiveOptIn -}}
+{{- $bucket := .Values.regionalBucket | trim -}}
+{{- if or (not $bucket) (not (trim .Values.derivedBucket)) (eq $bucket (trim .Values.privateCloudBucket)) (eq $bucket (trim .Values.derivedBucket)) -}}
+{{- fail "regionalBucket must be distinct from the private and derived buckets" -}}
+{{- end -}}
+{{- if not (regexMatch "^(100|[1-9]?[0-9])$" (toString .Values.regionalRawLivePercent)) -}}
+{{- fail "regionalRawLivePercent must be an integer from 0 to 100" -}}
+{{- end -}}
 {{- end -}}
 {{- if ne .Values.recordProducerProofCoverage "pusher,pushd" -}}
 {{- fail "live custody needs recordProducerProofCoverage=pusher,pushd, set only after record seal repair lists pushd pods" -}}

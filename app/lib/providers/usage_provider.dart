@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:clock/clock.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:omi/services/billing/play_restore_flow.dart';
 import 'package:omi/backend/http/api/payment.dart';
 import 'package:omi/backend/http/api/payment.dart' as payment_api show getNewOwnerOffer, startNewOwnerOffer;
 import 'package:omi/backend/http/api_result.dart';
@@ -629,6 +630,8 @@ class UsageProvider with ChangeNotifier {
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
     _subscription = null;
+    _restoreElsewhere = false;
+    _lastPlayRestoreRefusal = null;
     _todayUsage = null;
     _todayCacheKey = null;
     _monthlyUsage = null;
@@ -742,17 +745,31 @@ class UsageProvider with ChangeNotifier {
   /// Why the last Google Play restore granted nothing (a server refusal code), or null.
   String? get lastPlayRestoreRefusal => _lastPlayRestoreRefusal;
   String? _lastPlayRestoreRefusal;
+  bool _restoreElsewhere = false;
+  bool get restoreElsewhere => _restoreElsewhere;
 
   Future<RestoreOutcome> restorePurchases() async {
     final config = playBilling;
+    final session = _sessionGeneration;
     _lastPlayRestoreRefusal = null;
+    _restoreElsewhere = false;
+    bool failed = false;
     if (config != null) {
       final restored = await playBillingService.restore(obfuscatedAccountId: config.obfuscatedAccountId);
+      if (session != _sessionGeneration) return RestoreOutcome.failed;
+      _restoreElsewhere = restored.entitledElsewhere;
+      failed = restored.outcome == PlayPurchaseOutcome.failed && restored.code == null;
       if (restored.outcome != PlayPurchaseOutcome.purchased) _lastPlayRestoreRefusal = restored.code;
     }
     await fetchSubscription(fresh: true);
     final plan = _subscription?.subscription.plan;
-    if (_error != null || plan == null) return RestoreOutcome.failed;
+    if (session != _sessionGeneration ||
+        _subscriptionReadFailed ||
+        _error != null ||
+        plan == null ||
+        (failed && !plan.isPaid)) {
+      return RestoreOutcome.failed;
+    }
     return plan.isPaid ? RestoreOutcome.paid : RestoreOutcome.free;
   }
 
@@ -780,6 +797,9 @@ class UsageProvider with ChangeNotifier {
         return;
       }
       _subscription = subscription;
+      if (subscription.subscription.plan.isPaid && subscription.subscription.billedByPlay) {
+        PlayRestoreFlow.instance.restored();
+      }
       _subscriptionStale = false;
       _markSubscriptionRead(sentAt: sentAt, sinceSent: sinceSent);
       _lastReadAskedCloudHeld = askedCloudHeld;

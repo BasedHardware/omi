@@ -6,7 +6,12 @@ objects fail closed instead of silently stringifying two distinct inputs alike.
 
 from __future__ import annotations
 
-from config.llm_input_versions import NOTES_UNSCALED_PREVIOUS_VERSION, NOTES_REUSABLE_PREVIOUS_VERSIONS, prompt_version
+from config.llm_input_versions import (
+    L1_REUSABLE_PREVIOUS_VERSIONS,
+    NOTES_REUSABLE_PREVIOUS_VERSIONS,
+    NOTES_UNSCALED_PREVIOUS_VERSION,
+    prompt_version,
+)
 from config.memory_l1_admission import noise_skip_enabled
 from config.llm_input_legacy import (
     LEGACY_DEPENDENCY_VERSIONS,
@@ -189,7 +194,9 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     # still apply. A dependency bump deliberately recomputes once per input.
     implementations = {stable_implementation(feature), _legacy_implementation_digest(feature)}
     unscaled_notes = feature == 'notes' and isinstance(inputs, dict) and 'scaled_detail' not in inputs
-    compatibility_version = NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)
+    compatible_versions = {NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)}
+    if feature == 'l1':
+        compatible_versions.update(L1_REUSABLE_PREVIOUS_VERSIONS)
     if unscaled_notes:
         # Exact unchanged short/flag-off packets reuse notes-3 output, then are
         # restamped with the current digest. This never schedules any work.
@@ -198,7 +205,7 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     if (
         INSTALLED_DEPENDENCY_VERSIONS == LEGACY_DEPENDENCY_VERSIONS
         and routing_digest() == LEGACY_ROUTING
-        and compatibility_version in LEGACY_PROMPT_VERSIONS[feature]
+        and compatible_versions.intersection(LEGACY_PROMPT_VERSIONS[feature])
     ):
         implementations.update(LEGACY_IMPLEMENTATIONS[feature])
         implementations.update(f'{version}:{routing_digest()}' for version in LEGACY_PROMPT_VERSIONS[feature])
@@ -206,6 +213,9 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
         implementations.update(
             f'{version}:{routing_digest()}:{dependencies}' for version in LEGACY_PROMPT_VERSIONS[feature]
         )
+    if feature == 'l1':
+        suffix = stable_implementation(feature).split(':', 1)[1]
+        implementations.update(f'{version}:{suffix}' for version in L1_REUSABLE_PREVIOUS_VERSIONS)
     if saved and feature == 'notes':
         for version in NOTES_REUSABLE_PREVIOUS_VERSIONS:
             old_inputs = deepcopy(inputs)

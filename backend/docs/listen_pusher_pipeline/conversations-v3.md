@@ -2,30 +2,26 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
 
+## Day pagination and reconcile reads
+
+Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.
+`conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
+
+Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
+
 ## Correcting an early title from the first notes
 
-`CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with
-150+ words, no late rewrite and no user curation takes the notes model's proposed title when the overview
-supports it and shares no topic word with the old one. The transaction rechecks the stored row (a manual
-edit wins) and records `first_notes_correction`. No extra model call. [Note](changes/2026-12-15-v3-first-notes-title.md).
+[`CONVERSATIONS_V3_NOTES_RETITLE`](changes/2026-12-15-v3-first-notes-title.md) defaults on. First notes can correct a locked title when the overview supports the new title. Manual edits win. [Wrong-language and repeated titles, unowned junk](changes/2026-12-21-v3-unowned-junk-and-titles.md).
 
 ## Daily synthesis coverage
 
-`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and
-money episodes get a free highlight or an overview mention; extra threads fold into the last of ten
-highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
+`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and money episodes get a free highlight or an overview mention; extra threads fold into the last of ten highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
+
+`CONVERSATIONS_V3_DAILY_OWNER_SHARE` (default on): an episode with recognised owner speech carries the owner's share of its words, and a share below 0.30 is attributed neutrally. `off` restores the previous prompt. [Note](changes/2026-12-21-owner-attribution-quality.md).
 
 ## Manual End and builder lock contention
 
-The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the
-`stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held
-may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An
-already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting
-End. Before an outline model call, a background pass may yield the lease and schedule a next-minute
-wake. It retains previously completed outlines. The first yield opens a 60-second window per account.
-Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run.
-A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the
-existing route contract.
+The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the `stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
 
 ## Recording-derived conversations v3
 
@@ -251,19 +247,19 @@ measures skipped and written rows by caller. `omi_conversations_v3_reconcile_bil
 measures confirmed builder writes, including leases and Home feed writes. Downstream notes
 processing has separate write attribution.
 
-`CONVERSATIONS_V3_WAKE_COALESCE` is off unless set to `on` (SCA-6050 Phase 1). On, a speech, batch-commit or
-sync-assignment write to a recording whose `v3_pending_since` is at least 90 s old is woken by a task named
-`-owed-<epoch>-<300 s slot>` instead of the minute name; a refused owed name keeps the `instant_live_text`
-follow-up. Ends, native ready, held Finish landings and keyed wakes keep their names. A committed builder pass
-creates only its earliest ordinary wake (race retry, unfinished group, held End); every settlement deadline keeps
-its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited`
-or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up keeps its independent
-slot wake because an undispatched task can still be acknowledged busy (SCA-10135). Unset
-or `off` restores every wake. `passes` enables only C2 and C3 (see the changes note for the ramp).
+`CONVERSATIONS_V3_WAKE_COALESCE` unset/off restores every wake. Both `passes` and `on` enable C2/C3.
+`CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT` selects C1 when SHA-256(UTF-8 conversation ID) modulo 100
+is below the integer percent (unset, invalid or outside 0–100 means zero). C1 names speech, batch-commit
+and sync-assignment wakes pending at least 90 s `-owed-<epoch>-<300 s slot>` instead of by minute.
+Refused writes keep the independent `instant_live_text` slot wake even if a task is due but busy (#29397).
+Ends, native ready, held Finish landings and keyed wakes keep their names. C2 keeps the earliest ordinary
+wake per committed pass and every settlement deadline. An earlier settlement replaces the ordinary wake.
+C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
+Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
+for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Budget continuations keep only the cohort.
 
-Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
-landing stamps and content revisions against the transaction's reads. A changed source stays pending
-for the owner's coalesced retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
+At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
+Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
 
 `CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default
 timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late

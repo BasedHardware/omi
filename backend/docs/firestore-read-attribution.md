@@ -403,7 +403,7 @@ entrypoints do that before they read:
 | day3-reengagement-email-job | `backend/modal/day3_reengagement_email_job.py` | imports `database._client` |
 | notifications-job | `backend/modal/job.py` | `utils/other/jobs.py` imports `utils/x_connector.py`, which imports `database._client` |
 
-`diarizer`, `parakeet`, `nllb-translation`, and `plugins` do not construct a
+`diarizer`, `parakeet`, and `plugins` do not construct a
 Firestore client.
 
 Production `firestore.Client(` construction is in `backend/database/_client.py`.

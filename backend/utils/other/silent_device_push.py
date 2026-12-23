@@ -1,7 +1,13 @@
 """One push to a paying Omi owner whose Omi has recorded nothing for 24 hours.
 
 Runs inside the notifications job (every 15 minutes). ``SILENT_DEVICE_PUSH_MODE`` is ``off``
-unless set: ``dry_run`` logs who would get the push and writes nothing, ``on`` sends it.
+unless set: ``dry_run`` logs who would get the push and writes nothing, ``on`` sends it. That env
+var is the hard switch. The Omi rule ``silent-device-push`` is the normal one (inactive is off,
+variant ``dry_run`` a dry run) and its payload carries what the push says and when: the two
+titles, the body, the tap target, the send hour, the daily cap and the hours of silence, with text
+in other languages (utils/other/retention_push_config.py). The values named below are the
+built-in ones, used for any field the payload leaves out, for a payload that does not read (said
+at error level and counted as a ``feature_flags`` fallback) and when no rule was written.
 
 The app's Home row for a quiet payer (app/lib/pages/home/widgets/quiet_payer_row.dart) decides on
 the phone, from its saved pairing and its loaded list. The server has neither, so this is the
@@ -66,6 +72,8 @@ from prometheus_client import REGISTRY, Counter as PrometheusCounter
 import database.notifications as notification_db
 import database.silent_device_push_claims as claims
 import utils.other.first_week_silence_push as first_week
+import utils.other.retention_push_config as push_config
+import utils.other.retention_push_rule as push_rule
 import utils.other.skip_day_silence_push as skip_day
 import utils.other.wear_morning as morning
 from config.plan_catalog import PAID_PLAN_IDS
@@ -77,12 +85,16 @@ logger = logging.getLogger(__name__)
 
 MODE_ENV = 'SILENT_DEVICE_PUSH_MODE'
 MODE_OFF, MODE_DRY_RUN, MODE_ON = 'off', 'dry_run', 'on'
+RULE_KEY = 'silent-device-push'
+assert RULE_KEY == push_config.SILENT_DEVICE_KEY
+# The built-in values: what the push says and when unless the rule's payload says otherwise.
+BUILT_IN = push_config.BUILT_IN_SILENT_DEVICE
 
-SILENT_AFTER = timedelta(hours=24)
+SILENT_AFTER = timedelta(hours=BUILT_IN.silent_after_hours)
 # A spell older than this is left alone: the push is for an Omi that just went quiet, not a
 # reminder to a payer who stopped months ago. Two days wide, so an account missed at one 10:00
 # (a failed run, the daily cap) is still inside its window at the next.
-SILENT_UNTIL = timedelta(hours=72)
+SILENT_UNTIL = timedelta(hours=BUILT_IN.silent_until_hours)
 MIN_GAP = timedelta(days=7)
 # Once the 7-day claim expires the spell it was spent on must be out of its window, or one
 # spell could earn two pushes.
@@ -92,18 +104,18 @@ assert SILENT_UNTIL <= SILENT_AFTER + MIN_GAP
 # silent owners (prod dry runs 2026-12-08, see the PR), so it only binds when something is
 # wrong: a capture outage makes every owner look silent, and the cap holds the damage to this
 # many accounts. An account it leaves out is still in its window at its next 10:00.
-MAX_SENDS_PER_DAY = 300
+MAX_SENDS_PER_DAY = BUILT_IN.daily_cap
 # Ceiling on the paid-plan read of one pass, about three times today's paid accounts.
 MAX_PAID_ACCOUNTS_PER_PASS = 20000
 
-SEND_LOCAL_HOUR = 10
+SEND_LOCAL_HOUR = BUILT_IN.send_hour_local
 QUIET_HOURS_START, QUIET_HOURS_END = 22, 8
 assert QUIET_HOURS_END <= SEND_LOCAL_HOUR < QUIET_HOURS_START
 
-PUSH_BODY = 'Tap to check it.'
+PUSH_BODY = BUILT_IN.body
 # The app opens this on the device page (home_deep_links.dart: `settings` + `device`), the page
 # the Home quiet row's Check opens. No `push_type`: the app routes an unknown one nowhere.
-PUSH_DATA = {'type': 'silent_device', 'navigate_to': '/settings/device'}
+PUSH_DATA = {'type': 'silent_device', 'navigate_to': BUILT_IN.route}
 
 # The job's task timeout is shared with the daily recap. No batch starts after the budget, and
 # the job gives up on a pass still running at the timeout (a read that hangs), so the recap that
@@ -135,16 +147,19 @@ def _sent_counter() -> PrometheusCounter:
 SENT_TOTAL = _sent_counter()
 
 
-def mode() -> str:
+def env_mode() -> str:
     """off unless the env names dry_run or on; anything unreadable is off."""
     value = os.getenv(MODE_ENV, MODE_OFF).strip().lower()
     return value if value in (MODE_DRY_RUN, MODE_ON) else MODE_OFF
 
 
-def push_title(silent_for: timedelta) -> str:
-    if silent_for < timedelta(days=2):
-        return "Omi hasn't heard anything for a day"
-    return f"Omi hasn't heard anything for {silent_for.days} days"
+def mode() -> str:
+    """The env var is the hard switch; the Omi rule, once written, the normal one."""
+    return push_rule.mode(RULE_KEY, env_mode())
+
+
+def push_title(silent_for: timedelta, plan: push_config.SilentDevicePlan = BUILT_IN, language: Any = None) -> str:
+    return plan.text(silent_for.days, language)[0]
 
 
 def _local_hour(time_zone: Any, now: datetime) -> Optional[int]:
@@ -156,8 +171,9 @@ def _local_hour(time_zone: Any, now: datetime) -> Optional[int]:
         return None
 
 
-def account_refusal(user: Mapping[str, Any], now: datetime) -> Optional[str]:
-    """Why this account gets no push now, from its user document alone; None when it may."""
+def account_refusal(user: Mapping[str, Any], now: datetime, send_hour: int = SEND_LOCAL_HOUR) -> Optional[str]:
+    """Why this account gets no push now, from its user document alone; None when it may.
+    ``send_hour``: the local hour its push goes out in (a trial member's is the lessons')."""
     subscription = user.get('subscription')
     if not isinstance(subscription, Mapping) or subscription.get('plan') not in PAID_PLAN_IDS:
         return 'free_plan'
@@ -173,19 +189,21 @@ def account_refusal(user: Mapping[str, Any], now: datetime) -> Optional[str]:
     local_hour = _local_hour(user.get('time_zone'), now)
     if local_hour is None:
         return 'time_zone_unknown'
-    if local_hour != SEND_LOCAL_HOUR:
+    if local_hour != send_hour:
         return 'not_send_hour'
     return None
 
 
-def silence_refusal(newest: Optional[notification_db.NewestConversation], now: datetime) -> Optional[str]:
+def silence_refusal(
+    newest: Optional[notification_db.NewestConversation], now: datetime, plan: push_config.SilentDevicePlan = BUILT_IN
+) -> Optional[str]:
     """Why this account's silence earns no push; None when its last recording is an Omi's, ended 24 to 72 hours ago."""
     if newest is None:
         return 'no_conversation'
     silent_for = now - newest.last_activity_at
-    if silent_for < SILENT_AFTER:
+    if silent_for < timedelta(hours=plan.silent_after_hours):
         return 'recorded_recently'
-    if silent_for >= SILENT_UNTIL:
+    if silent_for >= timedelta(hours=plan.silent_until_hours):
         return 'silent_too_long'
     if newest.source not in notification_db.OMI_DEVICE_SOURCES:
         return 'last_recording_not_omi'
@@ -197,6 +215,10 @@ class _PassClock:
 
     def __init__(self, now: datetime, started: float) -> None:
         self.members: Mapping[str, Any] = {}
+        # What the trial lessons send and when, as the rule read at the start of the pass.
+        self.lessons = morning.config.BUILT_IN_LESSONS
+        # What this push says and when, as its rule read at the start of the pass.
+        self.plan = BUILT_IN
         self._now = now
         self._started = started
         self._claim_until = started + PASS_BUDGET_SECONDS + CLAIM_GRACE_SECONDS
@@ -227,9 +249,12 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     # A trial owner on the roster. Its admission proved the pendant and a lesson does not wait
     # for silence, so the newest conversation is not asked for either here: a conversation still
     # being recorded names no platform yet, and that used to cost an owner wearing it the lesson.
-    member = morning.member(clock.members, uid, user, now)
+    member = morning.member(clock.members, uid, user, now, clock.lessons)
+    # A trial member's push, lesson or usual reminder, goes out in the lessons' hour.
+    plan = clock.plan
+    send_hour = member.send_hour if member is not None else plan.send_hour_local
     if member is None:
-        refusal = silence_refusal(newest, now)
+        refusal = silence_refusal(newest, now, plan)
         if newest is None or refusal:
             return refusal or 'no_conversation'
         refusal = _proof_refusal(uid, newest)
@@ -253,11 +278,11 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     at = clock.admission_time()
     if at is None:
         return PAST_CUTOFF
-    refusal = account_refusal(fresh, at)
-    if not refusal and member is not None and morning.member(clock.members, uid, fresh, at) != member:
+    refusal = account_refusal(fresh, at, send_hour)
+    if not refusal and member is not None and morning.member(clock.members, uid, fresh, at, clock.lessons) != member:
         return 'eligibility_changed'
     if not refusal and member is None:
-        refusal = silence_refusal(newest, at)
+        refusal = silence_refusal(newest, at, plan)
     if refusal is not None:
         return refusal
     # A test-arm account of the first-week experiment that rule serves today gets its daily push,
@@ -282,12 +307,12 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         if not member.record(uid, at, zone):
             return 'morning_not_assigned'
         if member.arm == morning.TEST:
-            lesson = morning.lesson_for(member.start, at, zone)
+            lesson = morning.todays_lesson(uid, member, at, zone, clock.lessons, fresh.get('language'))
             if lesson is None:
                 return 'lesson_not_started'
         else:
             # Control keeps this push under its usual rules.
-            refusal = silence_refusal(newest, at)
+            refusal = silence_refusal(newest, at, plan)
             if refusal is None and newest is not None:
                 refusal = _proof_refusal(uid, newest)
             if refusal or claims.account_claimed(uid):
@@ -303,15 +328,17 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         local_day = at.astimezone(pytz.timezone(zone)).date().isoformat()
         if not claims.claim_morning(uid, local_day, day, cap=morning.MAX_LESSONS_PER_DAY):
             return 'morning_claim_declined'
+        # Kept with the claim, before the send: a lesson is never sent to the same member twice.
+        claims.keep_lesson(uid, lesson.slug)
     else:
-        if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
+        if not claims.reserve_daily_slot(day, plan.daily_cap):
             return DAILY_CAP
         if not claims.claim_account(uid, int(MIN_GAP.total_seconds())):
             return 'already_sent'
     # Redis can be slow too. If the cutoff, the UTC date or the 10:00 hour passed while the slot
     # and the claim were taken, nothing is sent; both stay spent, which costs a push, never adds one.
     at = clock.admission_time()
-    if at is None or _utc_day(at) != day or _local_hour(fresh.get('time_zone'), at) != SEND_LOCAL_HOUR:
+    if at is None or _utc_day(at) != day or _local_hour(fresh.get('time_zone'), at) != send_hour:
         return PAST_CUTOFF
     # The dispatcher reads the deletion marker and the tokens itself, and those reads can be slow
     # as well. It asks this once more after them, right before FCM, so no push leaves on another
@@ -320,9 +347,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
 
     def still_admitted() -> bool:
         last = clock.admission_time()
-        admitted = (
-            last is not None and _utc_day(last) == day and _local_hour(fresh.get('time_zone'), last) == SEND_LOCAL_HOUR
-        )
+        admitted = last is not None and _utc_day(last) == day and _local_hour(fresh.get('time_zone'), last) == send_hour
         if admitted and member is not None and last is not None:
             admitted = member.in_trial(last)
         if not admitted:
@@ -335,7 +360,8 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         title, body = lesson.title, lesson.body
         data = {'type': 'wear_lesson', 'navigate_to': lesson.navigate_to, '_wear_morning': '1'}
     else:
-        title, body, data = push_title(silent_for), PUSH_BODY, PUSH_DATA
+        title, body = plan.text(silent_for.days, fresh.get('language'))
+        data = {'type': 'silent_device', 'navigate_to': plan.route}
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
@@ -387,7 +413,8 @@ def _utc_day(at: datetime) -> str:
 
 async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Counter[str]]:
     """One pass over the accounts whose local hour is the send hour. None when the switch is off."""
-    current_mode = mode()
+    # The rule is read off the event loop: the first read of a process goes to the flag store.
+    current_mode = await run_blocking(db_executor, mode)
     if current_mode == MODE_OFF:
         return None
     now = now if now is not None else datetime.now(timezone.utc)
@@ -397,12 +424,34 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     outcomes: Counter[str] = Counter()
     dry_run = current_mode != MODE_ON
     day = _utc_day(now)
+    plan = clock.plan = await run_blocking(db_executor, push_rule.plan, RULE_KEY, 'silent_device_push', logger)
+    # What this pass says and when, and whether the rule's payload or the built-in values said so.
+    logger.info(
+        'silent_device_push config %s send_hour_local=%d daily_cap=%d silent_hours=%d-%d',
+        push_rule.config_line(RULE_KEY, plan),
+        plan.send_hour_local,
+        plan.daily_cap,
+        plan.silent_after_hours,
+        plan.silent_until_hours,
+    )
     # A Redis error here ends the pass: no confirmed room under the cap, no push.
-    room = MAX_SENDS_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+    room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
     # The trial roster is read before the cap is judged: lessons have their own day count, so a
     # day that has used up its usual reminders still owes the trial owners theirs.
     if not dry_run:
         clock.members = await run_blocking(db_executor, morning.roster, now)
+    if clock.members:
+        clock.lessons = await run_blocking(db_executor, morning.plan)
+        # What this pass sends trial members and when, and whether the rule's payload said so.
+        logger.info(
+            'wear_morning config source=%s fingerprint=%s lessons=%d tips=%d send_hour_local=%d window_days=%d',
+            clock.lessons.source,
+            morning.config.fingerprint(morning.config.lessons_payload(clock.lessons)),
+            len(clock.lessons.lessons),
+            len(clock.lessons.tips),
+            clock.lessons.send_hour_local,
+            clock.lessons.window_days,
+        )
     if room <= 0 and not clock.members:
         logger.info('silent_device_push pass mode=%s skipped reason=daily_cap day=%s', current_mode, day)
         outcomes['daily_cap_reached'] = 1
@@ -414,10 +463,11 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     trial: List[Tuple[str, Mapping[str, Any]]] = []
     due: List[Tuple[str, Mapping[str, Any]]] = []
     for uid, user in users:
-        refusal = account_refusal(user, now)
+        member = morning.member(clock.members, uid, user, now, clock.lessons)
+        refusal = account_refusal(user, now, member.send_hour if member is not None else plan.send_hour_local)
         if refusal is not None:
             outcomes[refusal] += 1
-        elif morning.member(clock.members, uid, user, now) is not None:
+        elif member is not None:
             trial.append((uid, user))
         else:
             due.append((uid, user))
@@ -436,7 +486,7 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
                 continue
             outcomes[result] += 1
             if result == DAILY_CAP:
-                spent = MAX_SENDS_PER_DAY
+                spent = plan.daily_cap
             elif result in _SPENDS_A_PUSH:
                 spent += 1
         return spent
@@ -466,7 +516,7 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
         if today != day:
             # The pass crossed UTC midnight: the room left is the new day's.
             day = today
-            room = MAX_SENDS_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+            room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
         if room <= 0:
             # Still in their window at their next 10:00, when the cap has room again.
             outcomes[DAILY_CAP] += len(due) - start

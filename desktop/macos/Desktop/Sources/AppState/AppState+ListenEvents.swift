@@ -290,6 +290,40 @@ extension AppState {
     )
   }
 
+  /// Apply the stopped session's playback, speaker and dedup rules without
+  /// running live commands or mutating the transcript of a new recording.
+  func localStopSegments(
+    _ segments: [TranscriptionService.BackendSegment], previous: [SpeakerSegment],
+    assignments: [Int: String], playback: [String]
+  ) -> [TranscriptionService.BackendSegment] {
+    var existing = previous
+    var accepted: [TranscriptionService.BackendSegment] = []
+    for incoming in segments {
+      let speaker = incoming.speaker_id ?? -1
+      var segment = assignments[speaker].map { segmentWithPersonId(incoming, personId: $0) } ?? incoming
+      switch VoicePlaybackEchoPolicy.classify(transcript: segment.text, spokenWords: playback) {
+      case .keep: break
+      case .drop: continue
+      case .keepResidue(let words): segment.text = words
+      }
+      var candidate = SpeakerSegment(
+        segmentId: segment.id, speaker: speaker, text: segment.text,
+        start: segment.start, end: segment.end, isUser: segment.is_user, personId: segment.person_id)
+      switch LocalTranscriptionDuplicatePolicy.decision(for: candidate, existing: existing) {
+      case .accept:
+        existing.append(candidate)
+      case .suppressIncoming:
+        continue
+      case .replaceExisting(let id):
+        candidate.segmentId = id
+        if let index = existing.firstIndex(where: { $0.segmentId == id }) { existing[index] = candidate }
+        segment = segmentWithID(segment, id: id)
+      }
+      accepted.append(segment)
+    }
+    return accepted
+  }
+
   private func segmentWithPersonId(
     _ segment: TranscriptionService.BackendSegment,
     personId: String
@@ -347,13 +381,6 @@ extension AppState {
     for segment in segments {
       guard !segment.text.isEmpty else { continue }
       let speakerId = segment.speaker_id ?? 0
-      var translationsJson: String?
-      if let translations = segment.translations, !translations.isEmpty {
-        let mapped = translations.map { TranscriptTranslation(lang: $0.lang, text: $0.text) }
-        if let data = try? JSONEncoder().encode(mapped) {
-          translationsJson = String(data: data, encoding: .utf8)
-        }
-      }
       do {
         try await TranscriptionStorage.shared.upsertSegment(
           sessionId: sessionId,
@@ -365,7 +392,7 @@ extension AppState {
           isUser: segment.is_user,
           personId: segment.person_id,
           speakerLabel: segment.speaker,
-          translationsJson: translationsJson
+          translationsJson: segment.storedTranslations
         )
         await RewindDatabase.shared.reportQuerySuccess()
       } catch {

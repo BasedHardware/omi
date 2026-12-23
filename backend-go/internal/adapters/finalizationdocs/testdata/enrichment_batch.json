@@ -1,0 +1,28 @@
+{
+  "effects": {
+    "calls": [
+      "apps",
+      "memories",
+      "tasks",
+      "goals",
+      "profile"
+    ],
+    "overview": "Ship on Tuesday.",
+    "reads": 11,
+    "title": "Amber sample",
+    "writes": 5
+  },
+  "python": {
+    "calls": [
+      "apps",
+      "memories",
+      "tasks",
+      "goals",
+      "profile"
+    ],
+    "overview": "Ship on Tuesday.",
+    "reads": 21,
+    "title": "Amber sample",
+    "writes": 14
+  }
+}

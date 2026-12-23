@@ -16,7 +16,7 @@ session hides the transcript; the follow-up is still enqueued), ``skipped`` (the
 follow-up), ``visible``, ``unknown``, ``no_entry``, ``stale``, ``error``, ``unconfigured`` (each: enqueued) or
 ``disabled`` (measurement switched off: enqueued, nothing read).
 
-``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
+``omi_conversations_v3_deliveries_total{name_class, outcome, writes, c1_cohort}`` counts every delivery of the
 reconcile route by its delivery class, how the route answered, and which Firestore writes the
 delivery committed: ``0``, ``lease_only`` (only the builder or summary lease claim, renewal or release,
 see ``database.conversations_v3_leases``), ``work`` (any other document write) or ``unknown`` (the
@@ -26,8 +26,12 @@ class so it can keep the same deduplication name. Other deliveries use the shape
 """
 
 import re
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import cache
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Histogram
 
 from utils.conversations.v3.metrics import safe_metric
 
@@ -173,8 +177,85 @@ DELIVERIES = Counter(
     'omi_conversations_v3_deliveries_total',
     'Reconcile task deliveries by delivery class, route outcome and committed Firestore writes '
     '(0, lease_only = only lease claim/renew/release, work = any other write, unknown = probe off)',
-    ['name_class', 'outcome', 'writes'],
+    ['name_class', 'outcome', 'writes', 'c1_cohort'],
 )
+
+
+C1_CONVERSATIONS = Counter(
+    'omi_conversations_v3_c1_conversations_total',
+    'First locks of live derived conversations with a single source cohort',
+    ['c1_cohort'],
+)
+C1_WAKE = Histogram(
+    'omi_conversations_v3_c1_wake_seconds',
+    'Elapsed time from the triggering write wake to reconcile handler entry, including slot wait',
+    ['c1_cohort'],
+    buckets=(0.1, 0.5, 1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 90, 120, 180, 300, 600, 1800),
+)
+C1_FINISH = Histogram(
+    'omi_conversations_v3_c1_finish_seconds',
+    'Elapsed time from conversation end to first committed lock on a settlement or backoff delivery',
+    ['c1_cohort', 'delivery_class'],
+    buckets=(
+        1,
+        5,
+        10,
+        15,
+        30,
+        60,
+        90,
+        120,
+        180,
+        240,
+        300,
+        360,
+        420,
+        480,
+        600,
+        900,
+        1200,
+        1800,
+        3600,
+        21600,
+        86400,
+    ),
+)
+_delivery_class: ContextVar[str | None] = ContextVar('v3_delivery_class', default=None)
+
+
+@cache
+def _initialize_cohorts():
+    # A sparse histogram first scraped after its only observation has no increase.
+    # Seed both arms on reconcile workers only, before the first canary wake.
+    for cohort in ('on', 'passes'):
+        C1_CONVERSATIONS.labels(cohort)
+        C1_WAKE.labels(cohort)
+        for kind in ('settle', 'backoff'):
+            C1_FINISH.labels(cohort, kind)
+
+
+@contextmanager
+def delivery(task_name, cohort, wake_ms):
+    """Scope owner-wide settlement/backoff attribution to this request and its builder passes."""
+    safe_metric(_initialize_cohorts)
+    kind = name_class(task_name)
+    token = _delivery_class.set(kind)
+    try:
+        if cohort and wake_ms is not None and kind in ('minute', 'late', 'owed', 'owed_late'):
+            elapsed = (time.time_ns() // 1_000_000 - wake_ms) / 1000
+            if elapsed >= 0:
+                safe_metric(lambda: C1_WAKE.labels(cohort).observe(elapsed))
+        yield
+    finally:
+        _delivery_class.reset(token)
+
+
+def first_lock(cohort, finished_at, committed_at):
+    """Called under safe_metric after the projection commit, once per newly locked window."""
+    C1_CONVERSATIONS.labels(cohort).inc()
+    kind = _delivery_class.get()
+    if kind in ('settle', 'backoff') and finished_at and committed_at >= finished_at:
+        C1_FINISH.labels(cohort, kind).observe((committed_at - finished_at).total_seconds())
 
 
 def writes_class(tally):
@@ -190,13 +271,16 @@ def writes_class(tally):
     return 'lease_only' if lease == total else 'work'
 
 
-def delivered(task_name, outcome, tally, *, outline_open: bool = False):
+def delivered(task_name, outcome, tally, *, outline_open: bool = False, c1_cohort=None):
     """Count one reconcile delivery. Never raises."""
 
     def record():
         delivery_class = 'outline_open' if outline_open else name_class(task_name)
         DELIVERIES.labels(
-            delivery_class, outcome if outcome in DELIVERY_OUTCOMES else 'other', writes_class(tally)
+            delivery_class,
+            outcome if outcome in DELIVERY_OUTCOMES else 'other',
+            writes_class(tally),
+            c1_cohort or 'unknown',
         ).inc()
 
     safe_metric(record)

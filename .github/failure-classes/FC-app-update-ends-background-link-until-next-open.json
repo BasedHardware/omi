@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-app-update-ends-background-link-until-next-open",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A pendant link the user set to outlive the app (Background Mode) must come back after an app update without an app open. Android kills the process when a package is replaced and restarts neither a sticky foreground service nor the app, so every store update left the saved pendant disconnected until the user next opened the app.",
+  "canonical_prevention": "Register an unexported receiver for ACTION_MY_PACKAGE_REPLACED that starts the foreground service for the saved pendant behind the one gate every start with no UI shares (the service may outlive the app, the user did not disconnect, Bluetooth permission is held, a pendant is saved). Keep that gate a pure function under JVM tests and assert the manifest registration in a test, so removing either fails the build.",
+  "canonical_prevention_artifact": [
+    "app/android/app/src/test/kotlin/com/friend/ios/ble/BleSavedReconnectTest.kt"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/app/src/main/kotlin/com/friend/ios/ble/AppUpdatedReceiver.kt",
+    "app/android/app/src/main/AndroidManifest.xml"
+  ],
+  "status": "open"
+}

@@ -13,16 +13,18 @@ import numpy as np
 import pytest
 
 from config import batch_pipeline_record_wal_handoff as config
+from database import recording_sessions
 from database import record_wal_capacity as capacity
 from database import record_wal_handoff as database
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from models.sync_job_status import SyncJobStatusResponse
-from utils.batch_pipeline import capture_decode, live_upload, record_wal_duplicate as duplicate
+from utils.batch_pipeline import capture_decode, live_upload, record_lease_append, record_wal_duplicate as duplicate
 from utils.batch_pipeline import record_wal_handoff as handoff
 from utils.batch_pipeline import record_wal_settle as settle
 from utils.batch_pipeline.intake import durable_status
 from utils.other import storage
-from utils.sync import capture_receipt_telemetry, files
+from utils.sync import capture_manifest, capture_receipt_telemetry, files
+from utils.sync.content_id import compute_sync_content_id
 
 # The phase 1 synthetic world: exact originals, strict Firestore, local bucket.
 from tests.unit.test_record_wal_handoff import NS, ROW_PATH, UID, world  # noqa: F401
@@ -280,6 +282,203 @@ async def test_covered_upload_settles_releases_capacity_and_polls_completed(cove
     assert (await covered.upload()).status_code == 200
 
 
+@pytest.mark.parametrize('outcome, expected', [(settle.COVERED, 200), (settle.OUTSIDE, 409)])
+async def test_expired_record_only_releases_proven_settlement(covered, outcome, expected):
+    covered.outcome['value'] = (outcome, 4.0)
+    response = await covered.upload(audio_end_seconds=1700000060)
+    assert response.status_code == expected
+    covered.check.assert_awaited_once()
+    if expected == 409:
+        assert 'job_id' not in json.loads(response.body)
+        assert len(covered.rows('wal_obligations')) == 2
+
+
+@pytest.mark.parametrize('settled', [False, True])
+@pytest.mark.parametrize('admission', ['true', 'false'])
+async def test_expired_lost_ack_replays_only_the_exact_receipt_with_settlement_off(
+    covered, monkeypatch, settled, admission
+):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', str(settled).lower())
+    original = await covered.upload()
+    assert original.status_code == (200 if settled else 202)
+    attempts = covered.bucket.attempts
+    reserved = capacity.sample(covered.client)
+    revision = covered.client.rows[ROW_PATH]['record_upload_revision']
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', admission)
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    covered.check.reset_mock()
+    replay = await covered.upload(audio_end_seconds=1700000060)
+    assert (replay.status_code, replay.body) == (original.status_code, original.body)
+    # The same caller-supplied content ID cannot authorize a different bundle.
+    other = await covered.upload(covered.paths[:1], audio_end_seconds=1700000060)
+    assert other.status_code == 409
+    assert len(covered.rows('wal_handoffs')) == 1
+    assert covered.client.rows[ROW_PATH]['record_upload_revision'] == revision
+    assert covered.bucket.attempts == attempts
+    assert capacity.sample(covered.client) == reserved
+    covered.check.assert_not_awaited()
+
+
+@pytest.mark.parametrize('case', ['covered', 'uncovered', 'wrong_id', 'uncommitted', 'position_required'])
+async def test_expired_distinct_wal_requires_independent_coverage_after_rollback(covered, monkeypatch, case):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    first, other = covered.paths
+    original_id = compute_sync_content_id(UID, [first])
+    assert (await covered.upload([first], content_id=original_id)).status_code == 202
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    cid = ROW_PATH[-1]
+    record, _ = live_upload.record_identity(UID, cid)
+    job_id = 'bp_' + record
+    covered.client.rows[f'{NS}_intakes', job_id].update(owner_id=UID, content_id=record, lane='fresh', total_files=1)
+    ledger = {'dispatch_protocol': 'batch_v1', 'job_id': job_id}
+    covered.store.run(lambda tx: tx.put('content', f'{UID}/{record}', ledger))
+    if case == 'uncommitted':
+        covered.client.rows[f'{NS}_jobs', 'segment']['state'] = 'pending'
+    if case == 'position_required':
+        monkeypatch.setattr(live_upload, '_envelope_settlement_allowed', lambda *_: False)
+    monkeypatch.setattr(live_upload, 'decode_units', capture_decode.decode_units)
+    samples = np.full(2 * RATE, 3 if case == 'uncovered' else 2)
+    artifacts = Artifacts({'segment': wav(samples)})
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: artifacts)
+    retain = AsyncMock()
+    monkeypatch.setattr(record_lease_append, 'retain_upload', retain)
+    content_id = compute_sync_content_id(UID, [other])
+    assert content_id != original_id
+    recovery = None
+    if case == 'uncovered':
+        (claim,) = handoff.inspect_files([other])
+        recovery = capture_manifest.issue_coverage_recovery_handle(UID, 'synthetic-device', cid, claim)
+    attempts, reserved = covered.bucket.attempts, capacity.sample(covered.client)
+    response = await covered.upload(
+        [str(other)],
+        content_id=original_id if case == 'wrong_id' else content_id,
+        audio_end_seconds=1700000060,
+        coverage_recovery_handle=recovery,
+        before_coverage=retain,
+    )
+    assert response.status_code == (202 if case == 'covered' else 409)
+    assert artifacts.fetches == (['segment'] if case in ('covered', 'uncovered') else [])
+    alias = covered.store.run(lambda tx: tx.get('content', f'{UID}/{content_id}'))
+    if case == 'covered':
+        assert alias['job_id'] == json.loads(response.body)['job_id'] == job_id
+    else:
+        assert not alias
+    retain.assert_not_awaited()
+    assert len(covered.rows('wal_handoffs')) == len(covered.rows('jobs')) == 1
+    assert covered.bucket.attempts == attempts and capacity.sample(covered.client) == reserved
+
+
+@pytest.mark.parametrize('state', ['open', 'uncommitted', 'ready'])
+async def test_expired_signed_recovery_cannot_reserve_an_unready_record(covered, monkeypatch, state):
+    covered.client.rows[ROW_PATH] = {**covered.client.rows[ROW_PATH], 'record_audio_closed': state != 'open'}
+    if state == 'uncommitted':
+        covered.client.rows[f'{NS}_jobs', 'segment']['state'] = 'queued'
+    if state == 'ready':
+        # The scoped recovery grant still works when ordinary admission is off.
+        monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(live_upload, '_covered', lambda *_: False)
+    paths = covered.paths[:1]
+    (claim,) = handoff.inspect_files(paths)
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, 'synthetic-device', ROW_PATH[-1], claim)
+    response = await covered.upload(
+        paths,
+        content_id=compute_sync_content_id(UID, paths),
+        audio_end_seconds=1700000060,
+        coverage_recovery_handle=grant,
+    )
+    assert response.status_code == (200 if state == 'ready' else 409)
+    assert len(covered.rows('wal_handoffs')) == int(state == 'ready')
+    # Ready recovery settles immediately and releases its pending capacity reservation (SCA-9435).
+    assert capacity.sample(covered.client)['files'] == 0
+    assert bool(covered.bucket.rows) == (state == 'ready')
+
+
+async def test_expired_receipt_follows_the_bound_session_after_resume(world, monkeypatch):
+    bind = recording_sessions.create_or_get_recording_session
+    bind(UID, 'original', ROW_PATH[-1], firestore_client=world.client)
+    original = await world.upload(recording_session_id='original')
+    assert original.status_code == 202
+    attempts = world.bucket.attempts
+    revision = world.client.rows[ROW_PATH]['record_upload_revision']
+    reserved = capacity.sample(world.client)
+    bind(UID, 'resumed', ROW_PATH[-1], firestore_client=world.client)
+    bind(UID, 'elsewhere', 'another-record', firestore_client=world.client)
+    assert world.client.rows[ROW_PATH]['external_data']['recording_session_id'] == 'resumed'
+
+    async def retry(session):
+        return await world.upload(recording_session_id=session, audio_end_seconds=1700000060)
+
+    replay = await retry('original')
+    assert (replay.status_code, replay.body) == (202, original.body)
+    assert (await retry('elsewhere')).status_code == 409
+    # Even a stale marker claiming that session cannot override its binding.
+    world.client.rows[ROW_PATH]['external_data']['recording_session_id'] = 'elsewhere'
+    assert (await retry('elsewhere')).status_code == 409
+
+    def unavailable(*args, **kwargs):
+        raise OSError('temporary session lookup failure')
+
+    monkeypatch.setattr(recording_sessions, 'get_recording_session', unavailable)
+    failed = await retry('original')
+    assert failed.status_code == 503 and failed.headers['retry-after'].endswith(' GMT')
+    assert failed.wait_reason == 'receipt_status_read_failed'
+    assert world.bucket.attempts == attempts
+    assert world.client.rows[ROW_PATH]['record_upload_revision'] == revision
+    assert capacity.sample(world.client) == reserved
+    assert len(world.rows('wal_handoffs')) == 1
+
+
+@pytest.mark.parametrize('change', ['owner', 'device', 'privacy', 'lookup_failure'])
+async def test_expired_replay_requires_current_authority_and_readable_receipt(world, monkeypatch, change):
+    assert (await world.upload()).status_code == 202
+    attempts = world.bucket.attempts
+    if change == 'owner':
+        (receipt,) = world.rows('wal_handoffs').values()
+        receipt['owner_id'] = 'other'
+    elif change == 'device':
+        world.client.rows[ROW_PATH]['client_device_id'] = 'other'
+    elif change == 'privacy':
+        world.client.rows['users', UID]['private_cloud_sync_enabled'] = False
+    else:
+
+        def fail(*args):
+            raise OSError('temporary receipt read error')
+
+        monkeypatch.setattr(database, 'read_status', fail)
+    response = await world.upload(audio_end_seconds=1700000060)
+    assert 'job_id' not in json.loads(response.body)
+    if change == 'lookup_failure':
+        assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
+        assert response.wait_reason == 'receipt_status_read_failed'
+    else:
+        assert response.status_code == 409
+    assert world.bucket.attempts == attempts
+
+
+@pytest.mark.parametrize('failure, reason', [('read', 'coverage_check_failed'), ('write', 'alias_write_failed')])
+async def test_expired_settlement_failure_retries_without_rewriting_originals(covered, monkeypatch, failure, reason):
+    def fail(*args, **kwargs):
+        raise OSError('transient settlement failure')
+
+    with monkeypatch.context() as patch:
+        if failure == 'read':
+            patch.setattr(covered.check, 'side_effect', fail)
+        else:
+            patch.setattr(database, 'settle', fail)
+        response = await covered.upload(audio_end_seconds=1700000060)
+    assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
+    assert response.wait_reason == reason and response.handoff_held
+    assert response.retry_coverage is None
+    assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
+    assert capacity.sample(covered.client)['files'] == 2
+    attempts = covered.bucket.attempts
+    assert (await covered.upload(audio_end_seconds=1700000060)).status_code == 200
+    assert covered.bucket.attempts == attempts
+    assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
+
+
 async def test_uncovered_closed_record_retries_without_releasing_or_rewriting_originals(covered, monkeypatch):
     memo = set()
     monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: True)
@@ -290,7 +489,7 @@ async def test_uncovered_closed_record_retries_without_releasing_or_rewriting_or
     response = await covered.upload()
     assert response.status_code == 503
     assert json.loads(response.body)['code'] == 'record_capture_pending'
-    assert 'retry-after' not in response.headers
+    assert response.headers['retry-after'].endswith(' GMT')
     assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == ('audio_coverage_unproven', 'coverage', 'miss')
     (bundle,) = covered.rows('wal_handoffs').values()
     assert durable_status(covered.store, UID, bundle['job_id'])['status'] == 'processing'

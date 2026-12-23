@@ -289,16 +289,6 @@ env:
     value: "off"
   - name: CALLS_RECAP_MODE
     value: "off"
-  - name: TRANSCRIPTION_SHADOW_ENABLED
-    value: "true"
-  - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
-    value: "false"
-  - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST
-    value: "omi-release-probe"
-  - name: TRANSCRIPTION_SHADOW_PERCENT
-    value: "0"
-  - name: TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS
-    value: "1"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   # Dev serves production Firestore, so its frame bytes go to the production bucket.

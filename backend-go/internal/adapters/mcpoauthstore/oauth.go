@@ -22,7 +22,7 @@ func s256(v string) string {
 	sum := sha256.Sum256([]byte(v))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
-func resource(v string) string { return strings.TrimSuffix(strings.TrimRight(v, "/"), "/sse") }
+func resource(v string) string { return strings.TrimSuffix(strings.TrimSuffix(v, "/"), "/sse") }
 func revoked(d Doc) bool       { return d == nil || d["revoked_at"] != nil || d["status"] == "revoked" }
 
 // Consent atomically persists a grant and a short-lived code digest.

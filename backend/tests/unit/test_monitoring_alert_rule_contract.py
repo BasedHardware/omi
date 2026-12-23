@@ -1341,6 +1341,7 @@ EXTERNAL_ALERT_METRICS = {
     "kube_pod_container_resource_limits": "kube-state-metrics",
     "kube_pod_container_status_restarts_total": "kube-state-metrics",
     "kube_pod_info": "kube-state-metrics",
+    "kube_pod_status_phase": "kube-state-metrics",
     "kube_pod_status_ready": "kube-state-metrics",
     "namespace_workload_pod:kube_pod_owner:relabel": "kube-state-metrics relabeling rule",
     # cAdvisor
@@ -1362,6 +1363,7 @@ EXTERNAL_ALERT_METRICS = {
     # node_exporter textfile; it is not a backend process.
     "omi_pipeline_ledger_gate_receipt_generated_at_seconds": "workspace census gate textfile",
     "omi_pipeline_ledger_gate_verdict": "workspace census gate textfile",
+    "omi:batch_gpu_auto_floor_peak": "kube-prometheus-stack/prod_omi_monitoring_values.yaml",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted": "batch-projection/log-metrics.json",
@@ -1436,6 +1438,8 @@ _PROMQL_KEYWORDS = frozenset(
         "log10",
         "sqrt",
         "time",
+        "day_of_week",
+        "hour",
         "timestamp",
     }
 )

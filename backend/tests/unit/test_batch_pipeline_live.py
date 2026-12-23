@@ -9,7 +9,7 @@ import hashlib
 import io
 import json
 import wave
-from unittest.mock import Mock, call
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
@@ -25,7 +25,8 @@ from utils.conversations import lifecycle, summary_delivery
 from utils.enrichment.age_gate import expired
 from utils.sync.assignment_errors import SyncAssignmentConflict
 from tests.unit.test_batch_provider_stt import Outbox, Artifacts, Vendor, stage as provider_stage
-from utils.batch_pipeline import record_provider
+from utils.batch_pipeline import live, record_provider
+from utils.other import storage
 
 
 @pytest.mark.asyncio
@@ -1390,3 +1391,136 @@ async def test_short_coldline_slice_never_opens_payload_until_rollback(monkeypat
         await live.admit_recording(store, pending, now=2)
     assert listing.call_count == 2
     walk.assert_called_once()
+
+
+@pytest.fixture
+def tail_recording(monkeypatch):
+    store = MemoryStore()
+    current = recording(record_audio_closed=True, finished_at=datetime.fromtimestamp(102, timezone.utc))
+    register_recording('synthetic', current, store=store, now=0)
+    _, segment = record_identity('synthetic', 'record')
+    pending = store.rows['jobs', segment]
+    store.client = Mock()
+    store.client.collection.return_value = store.client.document.return_value = store.client
+    store.client.get.return_value.to_dict.return_value = current
+    monkeypatch.setattr(live, 'create_storage_client', Mock())
+    monkeypatch.setattr(live, 'create_artifact_store', Mock())
+    monkeypatch.setattr(live, 'authorize_record_language', AsyncMock(return_value=(None, False)))
+    monkeypatch.setattr(live, 'native_finish_route', Mock(return_value=None))
+    monkeypatch.delenv('RECORD_TAIL_REFUSAL_REUSE', raising=False)
+    monkeypatch.delenv('K_REVISION', raising=False)
+    monkeypatch.delenv('ROLLOUT_POD_TEMPLATE_HASH', raising=False)
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'e' * 40)
+    return store, current, pending
+
+
+@pytest.mark.parametrize('metadata_reuse', ['off', 'on'])
+async def test_tail_retries_pick_up_raw_pack_sample_rate_correction(monkeypatch, tail_recording, metadata_reuse):
+    """The same 32k samples reach Finish only after a metadata-only correction."""
+    store, _, pending = tail_recording
+    monkeypatch.setenv('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED', metadata_reuse)
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
+    monkeypatch.setattr(storage.audio_archive, 'admitted', lambda uid, phase: True)
+    client = live.create_storage_client.return_value
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
+    bucket = client.bucket.return_value
+    bucket.name = live.private_cloud_sync_bucket
+    pack = bucket.blob.return_value
+    pack.name = 'raw-live/synthetic/record/pack.bin'
+    raw = b'\x01\x00' * 32000
+    pack.size, pack.generation, pack.metageneration = len(raw), 7, 1
+    pack.metadata = {
+        'capture_start': '100',
+        'capture_end': '102',
+        'gap_count': '0',
+        'channels': '1',
+        'codec': 'pcm16',
+        'format': 'pcm16le',
+        'sample_rate': '32000',
+        'sha256': hashlib.sha256(raw).hexdigest(),
+    }
+    pack.download_as_bytes.return_value = raw
+    bucket.list_blobs.side_effect = lambda prefix, **kwargs: [pack] if prefix.startswith('raw-live/') else []
+    now = 8 * 86400
+    monkeypatch.setattr(live.time, 'time', lambda: now)
+    for attempt in range(1, 4):
+        await live.drain_recordings(store)
+        pending = store.rows['jobs', pending['segment_id']]
+        assert pending['available_at'] == now + 900
+        assert pack.download_as_bytes.call_count == attempt
+        now += 900
+
+    assert pending.get('record_tail_refusals') == (3 if metadata_reuse == 'on' else None)
+    pack.metadata['sample_rate'] = '16000'
+    pack.metageneration += 1
+    monkeypatch.setattr(live, '_native_record_cohort_contains', AsyncMock(return_value=True))
+    route = AsyncMock(return_value={'outcome': 'go'})
+    monkeypatch.setattr(live.go_native_record, 'route', route)
+    assert await live.admit_recording(store, pending, now=now) == {'outcome': 'go'}
+    assert pack.download_as_bytes.call_count == 4
+    assert route.await_args.args[3][0][:2] == (100.0, 2.0)
+
+
+async def test_unchanged_tail_refusal_skips_download_until_inputs_change_or_rollback(monkeypatch, tail_recording):
+    """SCA-6215: three refusals of one unchanged listing skip the retained-audio walk."""
+    store, current, pending = tail_recording
+    chunk = {
+        'path': 'chunks/synthetic/record/0.bin',
+        'generation': 7,
+        'metageneration': 1,
+        'timestamp': 100,
+        'size': 64,
+    }
+    monkeypatch.setattr(live, 'list_audio_chunks', Mock(side_effect=lambda *a, **k: [dict(chunk)]))
+    walks = []
+
+    def short_walk(*_args, **_kwargs):
+        walks.append(1)
+        yield (100.0, 1.0, [])  # Ends at 101; Finish is 102.
+
+    monkeypatch.setattr(live, 'retained_record_units', short_walk)
+
+    async def refuse():
+        with pytest.raises(ValueError, match='retained capture tail not durable yet') as refusal:
+            await live.admit_recording(store, pending, now=1)
+        assert type(refusal.value) is ValueError
+        return getattr(refusal.value, 'tail_fingerprint')
+
+    fingerprint = await refuse()
+    assert walks == [1]
+    pending.update(record_tail_refusal_fingerprint=fingerprint, record_tail_refusals=2)
+    assert await refuse() == fingerprint
+    assert len(walks) == 2  # Two refusals are not yet proof.
+    pending['record_tail_refusals'] = 3
+    assert await refuse() == fingerprint
+    assert len(walks) == 2  # Proven unchanged: no download.
+    monkeypatch.setenv('RECORD_TAIL_REFUSAL_REUSE', 'off')
+    assert await refuse() == fingerprint
+    assert len(walks) == 3  # Rollback walks on the very next attempt.
+    monkeypatch.delenv('RECORD_TAIL_REFUSAL_REUSE')
+    chunk['generation'] = 8  # New audio landed.
+    assert await refuse() != fingerprint
+    assert len(walks) == 4
+    chunk['generation'] = 7
+    current['finished_at'] = datetime.fromtimestamp(103, timezone.utc)  # Finish moved.
+    assert await refuse() != fingerprint
+    assert len(walks) == 5
+    current['finished_at'] = datetime.fromtimestamp(102, timezone.utc)
+    assert await refuse() == fingerprint
+    assert len(walks) == 5  # Back to the proven inputs: skipped again.
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'f' * 40)  # A deploy may change the proof code.
+    assert await refuse() != fingerprint
+    assert len(walks) == 6
+    monkeypatch.delenv('OMI_BACKEND_RELEASE_SHA')
+    pending.pop('record_tail_refusal_fingerprint')
+    assert await refuse() is None
+    assert len(walks) == 7
+
+
+@pytest.mark.parametrize('field', ['generation', 'metageneration'])
+@pytest.mark.parametrize('version', [None, 0, -1, True, '1'])
+def test_tail_refusal_requires_both_versions_on_every_source(monkeypatch, field, version):
+    monkeypatch.setenv('K_REVISION', 'revision-1')
+    first = {'generation': 7, 'metageneration': 1}
+    second = {'generation': 8, 'metageneration': 2, field: version}
+    assert live._tail_refusal_fingerprint([first, second]) is None

@@ -15,7 +15,9 @@
 
 ## Cutover dependencies
 
-All routes remain unmounted. The future wiring must supply a query-name enumerator
-from the decoded request, the shared admission fences and the sibling read ports.
-The merged shell exposes individual query values only. See the [design](../../../docs/ports/developer/DESIGN.md)
-for effects and the [oracle](../../../docs/ports/developer/ORACLE.md) for fixture provenance.
+Only `Cards` is registered in apid, under `developer-cards`. It mounts the exact
+conversation list GET in routed-write mode because cold credentials stamp
+`last_used_at`. The other 16 reads and full conversation queries stay on Python.
+See the [wave contract](../../../deploy/apid/README.md#developer-conversation-cards)
+for the query guards and read budget. The [oracle](../../../docs/ports/developer/ORACLE.md)
+covers the staged unit. `TestDeveloperCardParity` replays the mounted reader.

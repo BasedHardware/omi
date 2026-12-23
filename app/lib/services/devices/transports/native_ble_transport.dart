@@ -93,6 +93,9 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   @override
   String get deviceId => _peripheralUuid;
 
+  /// Native accepted the release request. The radio can still be disconnecting.
+  bool get unmanageAcknowledged => _nativeReleased && !_releasePending;
+
   @override
   Stream<DeviceTransportState> get connectionStateStream => _connectionStateController.stream;
 
@@ -147,7 +150,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     if (_deviceReadyCompleter case final completer? when !completer.isCompleted) {
       completer.completeError('unmanaged');
     }
-    _subscriptionGeneration++;
+    _newSubscriptionGeneration();
     if (_nativeReleased && _state == DeviceTransportState.disconnected && _streamControllers.isEmpty) return;
 
     // A liveness watch pending from a prior connection must not fire into a
@@ -299,8 +302,48 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       }
       Logger.debug('[NativeBleTransport] Failed to subscribe $serviceUuid:$characteristicUuid: $e');
     } finally {
-      if (_pendingSubscriptions[key] == generation) _pendingSubscriptions.remove(key);
+      if (_pendingSubscriptions[key] == generation) {
+        _pendingSubscriptions.remove(key);
+        for (final waiter in _subscriptionWaiters.remove(key) ?? const <Completer<void>>[]) {
+          if (!waiter.isCompleted) waiter.complete();
+        }
+      }
     }
+  }
+
+  /// Callers of [ensureNotifying] waiting on a subscription already in flight. Only those callers
+  /// register here, so a transport nobody asks to wait behaves exactly as before.
+  final Map<String, List<Completer<void>>> _subscriptionWaiters = {};
+
+  /// Moves to a new link's subscriptions. Callers still waiting on a subscription from the old link
+  /// are let go at once, so a link that drops mid-subscribe never leaves them waiting.
+  void _newSubscriptionGeneration() {
+    _subscriptionGeneration++;
+    final stale = _subscriptionWaiters.values.expand((waiters) => waiters).toList();
+    _subscriptionWaiters.clear();
+    for (final waiter in stale) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
+
+  /// Subscribes to [characteristicUuid] and completes once native has confirmed (or failed to
+  /// confirm) the notification state on the current link, so a request written next cannot race the
+  /// descriptor write and lose its reply. Returns whether notifications are on. Opt-in: only the Bee
+  /// connection calls it, before each control request.
+  Future<bool> ensureNotifying(String serviceUuid, String characteristicUuid) async {
+    final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
+    getCharacteristicStream(serviceUuid, characteristicUuid);
+    if (_state != DeviceTransportState.connected) return false;
+    if (_subscribedSubscriptionKeys.contains(key)) return true;
+    if (_pendingSubscriptions[key] == _subscriptionGeneration) {
+      final waiter = Completer<void>();
+      (_subscriptionWaiters[key] ??= []).add(waiter);
+      // Bounded: a link torn down mid-subscription never strands the caller.
+      await waiter.future.timeout(subscriptionTimeout + const Duration(seconds: 1), onTimeout: () {});
+    } else {
+      await _subscribeCharacteristic(serviceUuid, characteristicUuid);
+    }
+    return _subscribedSubscriptionKeys.contains(key);
   }
 
   bool _hasCharacteristic(String serviceUuid, String characteristicUuid) {
@@ -376,7 +419,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
 
   @override
   Future<void> dispose() async {
-    _subscriptionGeneration++;
+    _newSubscriptionGeneration();
     _audioLivenessTimer?.cancel();
     BleBridge.instance.removeIngressListener(_ingressOwnershipChanged);
     _releaseBridge();
@@ -422,7 +465,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   void _handleConnectionState(bool connected, String? error) {
     if (!connected) {
       hasRetryableConnectFailure = error != 'pairing_lost' && error != 'unmanaged';
-      _subscriptionGeneration++;
+      _newSubscriptionGeneration();
       // Guard against double-fire (didDisconnect + didFailToConnect both invoke this).
       // On the 2nd call _streamControllers is already empty; overwriting _activeSubscriptionKeys
       // with {} would prevent re-subscription on the next reconnect.
@@ -456,7 +499,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       return;
     }
     hasRetryableConnectFailure = false;
-    _subscriptionGeneration++;
+    _newSubscriptionGeneration();
     _subscribedSubscriptionKeys.clear();
     subscriptionFailures.clear();
     if (_deviceReadyCompleter != null && !_deviceReadyCompleter!.isCompleted) {
