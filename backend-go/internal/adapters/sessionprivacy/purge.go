@@ -90,8 +90,8 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		}
 		found = true
 		if conversation != "" && !source && e.AwaitSource != nil {
-			if pending, err := awaitSource(ctx, tx, e, uid, conversation, enqueued); pending || err != nil {
-				return err
+			if pending, sourceErr := awaitSource(ctx, tx, e, uid, conversation, enqueued); pending || sourceErr != nil {
+				return sourceErr
 			}
 		}
 		if inferred {

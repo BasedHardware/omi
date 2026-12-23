@@ -167,8 +167,13 @@ func (p sessionPurger) awaitSource(ctx context.Context, uid, id string, enqueued
 	if errors.Is(err, queue.ErrErased) {
 		return false, nil
 	}
+	// A tie proves neither order. Do not run an ordinary erase on a
+	// possibly shared source or let the new path adopt the prior job.
+	if err == nil && marker.Source && created.Equal(enqueued) {
+		return false, errors.New("ambiguous source deletion order")
+	}
 	// A later marker must not change an existing deletion or its retry schedule.
-	return marker.Source && !created.IsZero() && !created.After(enqueued), err
+	return marker.Source && !created.IsZero() && created.Before(enqueued), err
 }
 
 // A notice is only a delivery hint. Require the exact new release and its
@@ -193,25 +198,29 @@ func (p sessionPurger) enqueueSource(ctx context.Context, uid, id string) error 
 			if created.IsZero() || !source.Notice || !sessionprivacy.ValidID(source.Card) || source.Card == id {
 				return errors.New("missing source release")
 			}
-			card, err := docstore.Doc("users", uid, "deleted_conversations", source.Card)
-			if err != nil {
-				return err
-			}
-			var intent struct {
-				Cascade bool `firestore:"v3_source_cascade"`
-			}
-			start, _, err := tx.GetTimestamps(card, &intent)
-			if err != nil {
-				return err
-			}
-			if start.IsZero() || start.After(created) || !intent.Cascade {
-				return errors.New("missing source cascade")
-			}
-			return nil
+			return checkSourceCascade(tx, uid, source.Card, created)
 		})
 	})
 	if err != nil {
 		return err
 	}
 	return p.store.EnqueueV3Source(ctx, uid, id, created)
+}
+
+func checkSourceCascade(tx *docstore.Tx, uid, cardID string, created time.Time) error {
+	card, err := docstore.Doc("users", uid, "deleted_conversations", cardID)
+	if err != nil {
+		return err
+	}
+	var intent struct {
+		Cascade bool `firestore:"v3_source_cascade"`
+	}
+	start, _, err := tx.GetTimestamps(card, &intent)
+	if err != nil {
+		return err
+	}
+	if start.IsZero() || start.After(created) || !intent.Cascade {
+		return errors.New("missing source cascade")
+	}
+	return nil
 }

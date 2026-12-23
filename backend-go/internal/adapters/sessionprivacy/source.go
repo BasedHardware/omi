@@ -33,29 +33,22 @@ func (s Store) EnqueueV3Source(ctx context.Context, uid, conversation string, cr
             ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,v3_source=true,retry_at=clock_timestamp(),wait_reason=NULL
             WHERE session_privacy_purges.finished_at IS NULL AND session_privacy_purges.v3_source IS NOT TRUE
               AND session_privacy_purges.fenced_at IS NULL AND session_privacy_purges.wait_reason IS NULL
-              AND session_privacy_purges.enqueued_at >= $3`, uid, conversation, created)
+              AND session_privacy_purges.enqueued_at > $3`, uid, conversation, created)
 		if err != nil {
 			return err
 		}
 		if inserted.RowsAffected() == 0 {
-			var duplicate bool
-			if err := tx.QueryRow(ctx, `SELECT v3_source IS TRUE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=$2`, uid, conversation).Scan(&duplicate); err != nil {
-				return err
-			}
-			if !duplicate {
-				return errors.New("unrelated existing deletion")
-			}
-			return nil
+			return checkSourceRedelivery(ctx, tx, uid, conversation)
 		}
 		var prior bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM sessions WHERE `+matchesPurge+` AND deleted_at<$3)`, uid, conversation, created).Scan(&prior); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM sessions WHERE `+matchesPurge+` AND deleted_at<=$3)`, uid, conversation, created).Scan(&prior); err != nil {
 			return err
 		}
 		if prior {
 			return errors.New("source previously deleted")
 		}
-		// A shared original is one indivisible object. Refuse replay immediately,
-		// keeping a durable obligation while any neighbouring key is still live.
+		// Cancel replay only for fully scoped originals. A mixed receipt
+		// rolls back the entire operation and keeps the notice due.
 		if err := pg.QuarantineSourceOriginals(ctx, tx, uid, conversation, sourceKeysSQL); err != nil {
 			return err
 		}
@@ -70,8 +63,10 @@ func awaitSource(ctx context.Context, tx pgx.Tx, e Eraser, uid, conversation str
 	if err != nil || !pending {
 		return false, err
 	}
-	// The explicit source notice wakes this row immediately.
+	// A successful marker read retires an earlier failed read. Never
+	// clear hold, storage, owner or restore waits on this path.
 	_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp()+interval '30 seconds',
+        wait_reason=NULLIF(wait_reason, 'unknown'),
         capture_start_s=(SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`),
         capture_end_s=(SELECT max(capture_end_s) FROM sessions WHERE `+matchesPurge+`)
         WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
@@ -88,4 +83,15 @@ func deferLeasedPage(ctx context.Context, tx pgx.Tx, uid, conversation string, k
         UPDATE session_privacy_purges SET retry_at=active.until_at FROM active
         WHERE uid=$1 AND conversation_id=$2 AND active.until_at>clock_timestamp()`, uid, conversation, keys)
 	return deferred.RowsAffected() > 0, err
+}
+
+func checkSourceRedelivery(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	var duplicate bool
+	if err := tx.QueryRow(ctx, `SELECT v3_source IS TRUE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=$2`, uid, conversation).Scan(&duplicate); err != nil {
+		return err
+	}
+	if !duplicate {
+		return errors.New("unrelated existing deletion")
+	}
+	return nil
 }

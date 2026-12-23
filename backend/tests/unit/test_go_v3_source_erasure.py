@@ -193,3 +193,34 @@ def test_existing_source_delete_is_not_marked_or_upgraded_by_new_card(strict, mo
     assert store.claim_audio_purge(UID, 'r', firestore_client=strict)
     assert not queued(strict)
     assert strict.rows[(*TOMBS, 'r')] == {'conversation_id': 'r', 'deleted_at': AT}
+
+
+def test_mixed_receipt_retries_keep_source_and_card_hidden(strict, monkeypatch):
+    from fastapi import HTTPException
+    from routers import conversations
+
+    monkeypatch.setattr(intent, 'V3_SOURCE_CASCADE', True)
+    strict.rows[R] = recording('r', 'card')
+    release(strict, visible('card', 'r'))
+    assert store.claim_audio_purge(UID, 'r', firestore_client=strict)
+    monkeypatch.setattr(conversations.conversations_db, 'get_conversation', lambda *args, **kwargs: strict.rows[R])
+    [notice] = [row for row in strict.rows.values() if 'go_source_due_at' in row]
+    client, reference = Mock(), Mock()
+    snapshot = SimpleNamespace(reference=reference, update_time=7, to_dict=lambda: notice)
+    client.collection.return_value.where.return_value.order_by.return_value.limit.return_value.stream.return_value = [
+        snapshot
+    ]
+    monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(notices, 'workerd_url', lambda: 'fixture')
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', Mock())
+    monkeypatch.setattr(batch_go_privacy, 'push_conversation_deletion', Mock(return_value=False))
+    for attempt in (1, 2):
+        assert notices.reconcile(sources=True) == 0
+        assert reference.update.call_count == attempt
+        assert 'go_source_due_at' in reference.update.call_args.args[0]
+        reference.delete.assert_not_called()
+        with pytest.raises(HTTPException) as denied:
+            conversations._get_valid_conversation_by_id(UID, 'r', allow_recording=True)
+        assert denied.value.status_code == 404
+        assert strict.rows[(*TOMBS, 'card')]['v3_source_cascade'] is True
+        assert strict.rows[(*TOMBS, 'r')]['v3_source_notice'] is True

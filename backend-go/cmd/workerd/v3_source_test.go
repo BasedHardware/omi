@@ -28,7 +28,7 @@ func TestV3SourceRetryAcknowledgesOnlyCommittedNotice(t *testing.T) {
 	for _, want := range []int{503, 204} {
 		body := fmt.Sprintf(`{"uid":"synthetic","conversation_id":"source","version":%d}`, batchComputeVersion)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("POST", sessionPrivacyPath+"/v3-source-delete", strings.NewReader(body)))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "POST", sessionPrivacyPath+"/v3-source-delete", strings.NewReader(body)))
 		if w.Code != want {
 			t.Fatalf("got %d, want %d", w.Code, want)
 		}
@@ -40,9 +40,18 @@ func TestV3SourceLateInitializationNoticeIsDeferred(t *testing.T) {
 	ctx := t.Context()
 	p := sessionPurger{queue: f.queue, docs: f.db.Store}
 	for _, source := range []bool{false, true} {
-		_, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations").Doc("recording").Set(ctx, map[string]any{"v3_source_notice": source})
-		if err != nil {
-			t.Fatal(err)
+		_, setErr := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations").Doc("recording").Set(ctx, map[string]any{"v3_source_notice": source})
+		if setErr != nil {
+			t.Fatal(setErr)
+		}
+		if source {
+			snap, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations").Doc("recording").Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.awaitSource(ctx, f.uid, "recording", snap.CreateTime); err == nil {
+				t.Fatal("equal timestamps allowed ordinary cleanup")
+			}
 		}
 		if legacy, err := p.awaitSource(ctx, f.uid, "recording", time.Unix(1, 0)); err != nil || legacy {
 			t.Fatalf("touched earlier purge: %v", err)
@@ -55,7 +64,7 @@ func TestV3SourceLateInitializationNoticeIsDeferred(t *testing.T) {
 }
 
 // A lost initialize can leave the source ID only in Firestore. Recovery
-// must quarantine the shared original before purging the SQL alias.
+// must defer the mixed receipt without purging the SQL alias.
 func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 	f, _ := lostDeviceBinding(t)
 	ctx := t.Context()
@@ -83,7 +92,7 @@ func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 	p := sessionPurger{queue: f.queue, docs: f.db.Store}
 	shared := string(session.OriginalKey(strings.Repeat("a", 64), 3))
 	lost := false
-	erase := sessionprivacy.Eraser{Begin: noHold, AwaitSource: p.awaitSource, Verify: p.verify, Remove: func(_ context.Context, uid, key string) error {
+	erase := sessionprivacy.Eraser{Begin: noHold, AwaitSource: p.awaitSource, Verify: p.verify, Remove: func(_ context.Context, _ string, key string) error {
 		if key == shared {
 			lost = true
 		}
@@ -92,8 +101,10 @@ func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 	if _, err := f.privacy.Purge(ctx, erase); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.publishExternal(f.runtime.writer); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := f.publishExternal(f.runtime.writer); err == nil {
+			t.Fatal("mixed device source acknowledged")
+		}
 	}
 	for range 2 {
 		if _, err := f.privacy.Purge(ctx, erase); err != nil {
@@ -101,10 +112,10 @@ func TestV3SourceAfterLostDeviceInitializePreservesNeighbour(t *testing.T) {
 		}
 	}
 	var alive, pending, gone bool
-	if err := f.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_chunks WHERE chunk_key='other-key'), coalesce(v3_original_pending,false), NOT EXISTS(SELECT FROM session_chunks WHERE session_id=$1) FROM session_external_receipts WHERE handle='shared'`, f.sid).Scan(&alive, &pending, &gone); err != nil {
+	if err := f.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_chunks WHERE chunk_key='other-key'), (cancelled OR v3_original_pending IS NOT NULL OR purged_count IS NOT NULL), NOT EXISTS(SELECT FROM session_chunks WHERE session_id=$1) FROM session_external_receipts WHERE handle='shared'`, f.sid).Scan(&alive, &pending, &gone); err != nil {
 		t.Fatal(err)
 	}
-	if lost || !alive || !pending || !gone {
+	if lost || !alive || pending || gone {
 		t.Fatalf("shared original gone=%v, neighbour alive=%v, quarantine=%v, erased chunk gone=%v", lost, alive, pending, gone)
 	}
 }
@@ -160,7 +171,7 @@ func TestV3SourceRequiresNewPairOfTombstones(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf(`{"uid":%q,"conversation_id":"recording","version":%d}`, f.uid, batchComputeVersion)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("POST", sessionPrivacyPath+"/v3-source-delete", strings.NewReader(body)))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "POST", sessionPrivacyPath+"/v3-source-delete", strings.NewReader(body)))
 		if w.Code != want {
 			t.Fatalf("source response %d, want %d", w.Code, want)
 		}

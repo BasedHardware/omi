@@ -12,9 +12,16 @@ import (
 )
 
 func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
+	for _, mixed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "mixed", false: "single source"}[mixed], func(t *testing.T) { checkSourceOriginal(t, mixed) })
+	}
+}
+
+func checkSourceOriginal(t *testing.T, mixed bool) {
+	t.Helper()
 	s := openTestStore(t)
 	ctx := t.Context()
-	_, err := s.pool.Exec(ctx, `
+	_, setupErr := s.pool.Exec(ctx, `
     INSERT INTO queue_tenants(uid) VALUES ('owner'), ('other');
     INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s)
         VALUES ('owner','s','r',1,2), ('owner','n','neighbour',1,2), ('other','s','r',1,2);
@@ -24,8 +31,13 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
     INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed)
         VALUES ('owner',repeat('a',64),3,'shared',ARRAY['one','other-key'],true),
             ('owner',repeat('b',64),3,'exclusive',ARRAY['two'],true);`)
-	if err != nil {
-		t.Fatal(err)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	if !mixed {
+		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET keys=ARRAY['one','two'] WHERE handle='shared'`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// A late external initialize sees the hidden source tombstone before
 	// the outbox dispatches and inserts a non-inferred purge first.
@@ -43,6 +55,21 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 		if done, err := s.Purge(ctx, early); !done || err != nil {
 			t.Fatalf("late initialization %v %v", done, err)
 		}
+	}
+	if mixed {
+		for range 2 {
+			if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now().Add(-time.Minute)); err == nil {
+				t.Fatal("mixed receipt accepted")
+			}
+		}
+		var intact bool
+		if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks WHERE result IS NOT NULL)=4
+            AND NOT EXISTS(SELECT FROM sessions WHERE deleted_at IS NOT NULL)
+            AND NOT EXISTS(SELECT FROM session_external_receipts WHERE cancelled OR v3_original_pending IS NOT NULL OR purged_count IS NOT NULL)
+            AND NOT EXISTS(SELECT FROM session_privacy_purges WHERE v3_source OR fenced_at IS NOT NULL)`).Scan(&intact); err != nil || !intact {
+			t.Fatalf("mixed receipt touched: %v", err)
+		}
+		return
 	}
 	for range 2 {
 		if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now().Add(-time.Minute)); err != nil {
@@ -77,12 +104,12 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 	process(1)
 	shared := string(session.OriginalKey(strings.Repeat("a", 64), 3))
 	exclusive := string(session.OriginalKey(strings.Repeat("b", 64), 3))
-	check(true, 1)
-	if !slices.Equal(removed, []string{"one", exclusive, "two"}) {
+	check(false, 2)
+	if len(removed) != 4 || removed[0] != "one" || removed[3] != "two" || !slices.Contains(removed, shared) || !slices.Contains(removed, exclusive) {
 		t.Fatalf("wrong keys %v", removed)
 	}
 	var valid bool
-	err = s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks)=2 AND
+	err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks)=2 AND
         EXISTS (SELECT FROM session_chunks WHERE uid='owner' AND chunk_key='other-key' AND result='{"preserve":true}') AND
         EXISTS (SELECT FROM session_chunks WHERE uid='other' AND chunk_key='one' AND result IS NOT NULL) AND
         NOT EXISTS(SELECT FROM sessions WHERE uid='owner' AND session_id='s')`).Scan(&valid)
@@ -95,15 +122,7 @@ func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
 	if worked, err := s.Purge(ctx, erase); worked || err != nil {
 		t.Fatalf("duplicate %v %v", worked, err)
 	}
-	check(true, 1)
-	if err := s.EnqueueConversation(ctx, "owner", "neighbour"); err != nil {
-		t.Fatal(err)
-	}
-	process(2)
 	check(false, 2)
-	if !slices.Equal(removed, []string{"one", exclusive, "two", shared, "other-key"}) {
-		t.Fatalf("missing final erase %v", removed)
-	}
 }
 
 func TestV3SourceDefersPartialUpload(t *testing.T) {
@@ -245,5 +264,90 @@ func TestV3SourceCannotSupersedeAccountWipeWithoutReceipts(t *testing.T) {
 	var rows int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM session_privacy_purges`).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("overlap: %d %v", rows, err)
+	}
+}
+
+func TestV3SourceMayRecoverUnknownWaitOnlyAfterPositiveRecheck(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	var born time.Time
+	if err := s.pool.QueryRow(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id)
+		VALUES ('owner','r') RETURNING enqueued_at`).Scan(&born); err != nil {
+		t.Fatal(err)
+	}
+	created := born.Add(-time.Second)
+	readFailure := errors.New("unavailable")
+	erase := noHold(func(context.Context, string, string) error { t.Fatal("premature erase"); return nil })
+	erase.AwaitSource = func(context.Context, string, string, time.Time) (bool, error) { return false, readFailure }
+	if _, err := s.Purge(ctx, erase); !errors.Is(err, readFailure) {
+		t.Fatalf("lost failure: %v", err)
+	}
+	if err := s.EnqueueV3Source(ctx, "owner", "r", created); err == nil {
+		t.Fatal("unknown wait discarded without a recheck")
+	}
+	woke, err := s.pool.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp()
+		WHERE wait_reason='unknown' AND v3_source IS NULL AND fenced_at IS NULL`)
+	if err != nil || woke.RowsAffected() != 1 {
+		t.Fatalf("missing wait: %v", err)
+	}
+	erase.AwaitSource = func(context.Context, string, string, time.Time) (bool, error) { return true, nil }
+	if worked, err := s.Purge(ctx, erase); err != nil || !worked {
+		t.Fatalf("recheck %v %v", worked, err)
+	}
+	if err := s.EnqueueV3Source(ctx, "owner", "r", created); err != nil {
+		t.Fatalf("stale wait after positive recheck: %v", err)
+	}
+	var ready bool
+	if err := s.pool.QueryRow(ctx, `SELECT v3_source IS TRUE AND wait_reason IS NULL AND fenced_at IS NOT NULL
+		FROM session_privacy_purges WHERE conversation_id='r'`).Scan(&ready); err != nil || !ready {
+		t.Fatalf("not recovered: %v", err)
+	}
+}
+
+func TestV3SourceRejectsEqualCreationTimes(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	var born time.Time
+	if err := s.pool.QueryRow(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,retry_at)
+		VALUES ('owner','r',now()+interval '1 day') RETURNING enqueued_at`).Scan(&born); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueV3Source(ctx, "owner", "r", born); err == nil {
+		t.Fatal("ambiguous order accepted")
+	}
+	var untouched bool
+	if err := s.pool.QueryRow(ctx, `SELECT v3_source IS NULL AND fenced_at IS NULL AND retry_at>now()
+		FROM session_privacy_purges WHERE conversation_id='r'`).Scan(&untouched); err != nil || !untouched {
+		t.Fatalf("changed preexisting purge: %v", err)
+	}
+}
+
+func TestV3SourceRejectsLegacySessionEvenWithoutAReceipt(t *testing.T) {
+	for _, withChunk := range []bool{false, true} {
+		s := openTestStore(t)
+		ctx := t.Context()
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO queue_tenants(uid) VALUES ('owner');
+			INSERT INTO sessions(uid,session_id,target_conversation_id,capture_start_s,capture_end_s)
+			VALUES ('owner','s','r',1,2);
+			INSERT INTO session_privacy_purges(uid,conversation_id,enqueued_at,retry_at)
+			VALUES ('owner','s',now()-interval '1 day',now()+interval '1 day');`); err != nil {
+			t.Fatal(err)
+		}
+		if withChunk {
+			if _, err := s.pool.Exec(ctx, `INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,result)
+				VALUES ('owner','one','s',1,2,'complete','{}')`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.EnqueueV3Source(ctx, "owner", "r", time.Now()); err == nil {
+			t.Errorf("adopted older session, withChunk=%t", withChunk)
+		}
+		var unchanged bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM sessions WHERE uid='owner' AND session_id='s' AND deleted_at IS NULL)
+			AND NOT EXISTS(SELECT FROM session_privacy_purges WHERE conversation_id<>'s' OR retry_at<=now())
+			AND EXISTS(SELECT FROM session_chunks WHERE chunk_key='one' AND result IS NOT NULL)=$1`, withChunk).Scan(&unchanged); err != nil || !unchanged {
+			t.Errorf("legacy change: %v", err)
+		}
 	}
 }
