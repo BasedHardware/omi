@@ -385,6 +385,49 @@ import XCTest
       XCTAssertEqual(log.bytes, chunks(120..<next), "12 s past the 360 s limit is dropped")
     }
 
+    /// A conversation rotation: stops `old`, whose unfinished sends then fail because their
+    /// socket is cancelled, and lets a new session send what it was given, then `seconds` of
+    /// live audio. Returns the next chunk index.
+    private func rotate(_ old: TranscriptionService, to log: FrameLog, from next: Int, seconds: Int) throws -> Int {
+      let replay = old.stop()
+      old.sendCompletionQueueForTesting.resume()
+      old.sendCompletionQueueForTesting.sync {}
+      let successor = try makeConversationService(log)
+      successor.enqueueReplayPrefix(replay)
+      successor.handleWebSocketOpen()
+      return capture(successor, from: next, seconds: seconds)
+    }
+
+    func testRotationDuringReplayGivesTheUnsentAudioToTheNextConversation() throws {
+      let old = FrameLog()
+      let service = try makeConversationService(old)
+      var next = capture(service, from: 0, seconds: 120)
+      service.handleWebSocketOpen()
+      next = capture(service, from: next, seconds: 10)
+
+      // The uplink stalls: three more frames are handed over but never finish sending.
+      service.sendCompletionQueueForTesting.suspend()
+      service.audioFrameSinkForTesting = { _ in false }
+      for _ in 0..<3 { XCTAssertTrue(service.sendNextPacedReplay()) }
+
+      let new = FrameLog()
+      next = try rotate(service, to: new, from: next, seconds: 130)
+      XCTAssertEqual(old.bytes + new.bytes, chunks(0..<next), "nothing lost, repeated or reordered")
+    }
+
+    func testRotationWithTheLastReplayFramesStillSendingKeepsThem() throws {
+      let old = FrameLog()
+      let service = try makeConversationService(old)
+      var next = capture(service, from: 0, seconds: 4)
+      service.sendCompletionQueueForTesting.suspend()
+      service.audioFrameSinkForTesting = { _ in false }
+      service.handleWebSocketOpen()  // all 4 s fit the opening burst, so nothing is left to pace
+
+      let new = FrameLog()
+      next = try rotate(service, to: new, from: next, seconds: 10)
+      XCTAssertEqual(old.bytes + new.bytes, chunks(0..<next))
+    }
+
     func testStopDuringAnOutageReturnsTheHeldAudioAndStopsReplaying() throws {
       let log = FrameLog()
       let service = try makeConversationService(log)
