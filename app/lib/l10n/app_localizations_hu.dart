@@ -16486,7 +16486,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
+      'Az Omi ezt a telefonodon tartotta. A telefonod töltés közben ingyenesen átiratozza.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Átírás ezen a telefonon…';
@@ -16499,10 +16499,10 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'This phone can\'t transcribe on-device. Upgrade to Omi Pro for cloud transcription.';
+      'Ez a telefon nem tud átiratot készíteni az eszközön. Frissíts Omi Pro-ra a felhőben történő átirathoz.';
 
   @override
-  String get processOnPhoneNow => 'Transcribe on This Phone';
+  String get processOnPhoneNow => 'Átirat készítése ezen a telefonon';
 
   @override
   String get useThisMonthsMinutes => 'E havi percek felhasználása';
@@ -17816,87 +17816,88 @@ class AppLocalizationsHu extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
 
   @override
-  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+  String get freePlanPhoneOnlyDesc =>
+      'Az ingyenes csomagod a telefonodon készíti az átiratot. Frissíts a felhőben történő átirathoz.';
 
   @override
   String get cloudHeldAudioBodyFree =>
-      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
+      'Minden megnyomáskor egy felvétel összefoglaló nélkül, a hónaphoz tartozó percek felhasználásával átirattá alakul.';
 
   @override
   String get phoneKeptAudioLinkedSubtitle =>
-      'This audio belongs to saved conversations, so your phone can\'t transcribe it. Upgrade to Omi Pro for cloud transcription.';
+      'Ez a hang mentett beszélgetésekhez tartozik, ezért a telefonod nem tud átiratot készíteni róla. Frissíts Omi Pro-ra a felhőben történő átirathoz.';
 
   @override
   String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
-    return 'Your phone transcribes $freeAmount for free while it charges. The other $linkedAmount belongs to saved conversations and needs Omi Pro.';
+    return 'A telefonod töltés közben ingyenesen átiratozza ezt: $freeAmount. A másik rész, $linkedAmount, mentett beszélgetésekhez tartozik, és Omi Pro kell hozzá.';
   }
 
   @override
-  String get continueOnThisPhone => 'Continue on This Phone';
+  String get continueOnThisPhone => 'Folytatás ezen a telefonon';
 
   @override
   String cloudTranscriptionEndsOn(String date) {
-    return 'Cloud transcription ends $date';
+    return 'A felhőbeli átiratkészítés vége: $date';
   }
 
   @override
   String cloudTranscriptionThrough(String date) {
-    return 'Cloud transcription through $date';
+    return 'A felhőbeli átiratkészítés eddig: $date';
   }
 
   @override
   String get cloudWindowPaywallBody =>
-      'Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).';
+      'Az Omi Pro-val azonnali felhőbeli átiratokat kapsz. Ellenkező esetben az Omi korlátlan, ingyenes, az eszközön végzett átiratkészítésre vált — automatikusan éjszaka, amíg a telefonod töltődik, vagy bármikor igény szerint (az akkumulátort használja).';
 
   @override
   String cloudWindowPaywallUnsupportedBody(String date) {
-    return 'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after $date.';
+    return 'Ez a telefon nem tud átiratot készíteni az eszközön. Frissíts Omi Pro-ra, hogy $date után is folytathasd az átiratkészítést.';
   }
 
   @override
-  String get phoneHelpUnsupportedTitle => 'Why this phone can\'t transcribe';
+  String get phoneHelpUnsupportedTitle => 'Miért nem tud ez a telefon átiratot készíteni';
 
   @override
   String get phoneHelpAndroid17Body =>
-      'Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      'Az offline átiratkészítés az Android 17 rendszeren ideiglenesen szünetel az összeomlások elkerülése érdekében. A felvételeid biztonságban maradnak a telefonodon — vagy frissíts Omi Pro-ra az azonnali felhőbeli átiratokért.';
 
   @override
   String get phoneHelpProcessorBody =>
-      'On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      'Az eszközön végzett átiratkészítés támogatott 64 bites telefonprocesszort igényel. A felvételeid biztonságban maradnak a telefonodon — vagy frissíts Omi Pro-ra az azonnali felhőbeli átiratokért.';
 
   @override
   String get phoneHelpUnavailableBody =>
-      'On-device transcription isn\'t available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      'Az eszközön végzett átiratkészítés még nem érhető el ennél a telefonnál vagy nyelvnél. A felvételeid biztonságban maradnak a telefonodon — vagy frissíts Omi Pro-ra az azonnali felhőbeli átiratokért.';
 
   @override
-  String get phoneHelpLinkedTitle => 'Why your phone can\'t transcribe this';
+  String get phoneHelpLinkedTitle => 'Miért nem tud a telefonod ezt átiratozni';
 
   @override
   String get phoneHelpLinkedBody =>
-      'This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.';
+      'Ez a hang további beszédanyag a már a felhőben mentett beszélgetésekhez. A telefonodon történő átiratkészítése duplikált beszélgetéseket hozna létre. Frissíts Omi Pro-ra, hogy az automatikusan a mentett beszélgetéseiddel egyesüljön.';
 
   @override
-  String get phoneHelpHowTitle => 'How phone transcription works';
+  String get phoneHelpHowTitle => 'Hogyan működik a telefonos átiratkészítés';
 
   @override
-  String get phoneHelpChargingTitle => 'Free overnight while charging';
+  String get phoneHelpChargingTitle => 'Ingyenes éjszaka, töltés közben';
 
   @override
   String get phoneHelpChargingBody =>
-      'Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).';
+      'Az Omi a megtartott felvételeket automatikusan átiratozza töltés közben (a beszédmodell letöltéséhez egyszer kell Wi-Fi).';
 
   @override
-  String get phoneHelpOnDemandTitle => 'On demand anytime';
+  String get phoneHelpOnDemandTitle => 'Igény szerint, bármikor';
 
   @override
   String phoneHelpOnDemandBody(String button) {
-    return 'Tap $button to process immediately (uses battery).';
+    return 'Koppints a(z) $button gombra az azonnali feldolgozáshoz (az akkumulátort használja).';
   }
 
   @override
-  String get phoneHelpProTitle => 'Instant with Omi Pro';
+  String get phoneHelpProTitle => 'Azonnali az Omi Pro-val';
 
   @override
   String get phoneHelpProBody =>
-      'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.';
+      'Frissíts valós idejű felhőbeli átiratokért és beszélőcímkékért, töltőre várakozás nélkül.';
 }

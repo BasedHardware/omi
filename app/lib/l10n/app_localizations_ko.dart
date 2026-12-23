@@ -16188,8 +16188,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle =>
-      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
+  String get phoneKeptAudioSubtitle => 'Omi가 이 오디오를 휴대폰에 보관했습니다. 충전 중에 휴대폰이 무료로 녹취록을 만들어 줍니다.';
 
   @override
   String get phoneKeptAudioTranscribing => '이 휴대폰에서 텍스트로 변환 중…';
@@ -16201,11 +16200,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => '휴대폰에서 텍스트 변환을 설정하려면 Wi-Fi에 연결하세요';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'This phone can\'t transcribe on-device. Upgrade to Omi Pro for cloud transcription.';
+  String get phoneKeptAudioUnsupported => '이 휴대폰에서는 온디바이스 변환이 불가능합니다. 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
 
   @override
-  String get processOnPhoneNow => 'Transcribe on This Phone';
+  String get processOnPhoneNow => '이 휴대폰에서 변환';
 
   @override
   String get useThisMonthsMinutes => '이번 달 분량 사용';
@@ -17494,87 +17492,83 @@ class AppLocalizationsKo extends AppLocalizations {
   String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
 
   @override
-  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+  String get freePlanPhoneOnlyDesc => '무료 플랜은 휴대폰에서 텍스트 변환을 합니다. 클라우드에서 변환하려면 업그레이드하세요.';
 
   @override
-  String get cloudHeldAudioBodyFree =>
-      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
+  String get cloudHeldAudioBodyFree => '탭할 때마다 이번 달 사용 가능 시간을 사용해 녹음 하나를 요약 없이 녹취록으로 변환합니다.';
 
   @override
-  String get phoneKeptAudioLinkedSubtitle =>
-      'This audio belongs to saved conversations, so your phone can\'t transcribe it. Upgrade to Omi Pro for cloud transcription.';
+  String get phoneKeptAudioLinkedSubtitle => '이 오디오는 저장된 대화에 속해 있어 휴대폰에서 변환할 수 없습니다. 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
 
   @override
   String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
-    return 'Your phone transcribes $freeAmount for free while it charges. The other $linkedAmount belongs to saved conversations and needs Omi Pro.';
+    return '충전하는 동안 휴대폰이 $freeAmount를 무료로 변환합니다. 나머지 $linkedAmount는 저장된 대화에 속해 있으며 Omi Pro가 필요합니다.';
   }
 
   @override
-  String get continueOnThisPhone => 'Continue on This Phone';
+  String get continueOnThisPhone => '이 휴대폰에서 계속';
 
   @override
   String cloudTranscriptionEndsOn(String date) {
-    return 'Cloud transcription ends $date';
+    return '클라우드 변환은 $date에 종료';
   }
 
   @override
   String cloudTranscriptionThrough(String date) {
-    return 'Cloud transcription through $date';
+    return '$date까지 클라우드 변환';
   }
 
   @override
   String get cloudWindowPaywallBody =>
-      'Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).';
+      'Omi Pro로 즉시 클라우드 녹취록을 유지하세요. 그렇지 않으면 Omi는 무제한 무료 온디바이스 변환으로 전환됩니다 — 휴대폰 충전 중 밤새 자동으로, 또는 언제든지 직접 실행(배터리 사용).';
 
   @override
   String cloudWindowPaywallUnsupportedBody(String date) {
-    return 'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after $date.';
+    return '이 휴대폰에서는 온디바이스 변환이 불가능합니다. $date 이후에도 변환을 계속하려면 Omi Pro로 업그레이드하세요.';
   }
 
   @override
-  String get phoneHelpUnsupportedTitle => 'Why this phone can\'t transcribe';
+  String get phoneHelpUnsupportedTitle => '이 휴대폰에서 텍스트 변환을 할 수 없는 이유';
 
   @override
   String get phoneHelpAndroid17Body =>
-      'Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      '비정상 종료를 방지하기 위해 Android 17에서는 오프라인 변환이 일시적으로 중단되었습니다. 녹음은 휴대폰에 안전하게 보관됩니다. 또는 즉시 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
 
   @override
   String get phoneHelpProcessorBody =>
-      'On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      '온디바이스 변환에는 지원되는 64비트 휴대폰 프로세서가 필요합니다. 녹음은 휴대폰에 안전하게 보관됩니다. 또는 즉시 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
 
   @override
   String get phoneHelpUnavailableBody =>
-      'On-device transcription isn\'t available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      '온디바이스 변환은 이 휴대폰 또는 언어에서 아직 사용할 수 없습니다. 녹음은 휴대폰에 안전하게 보관됩니다. 또는 즉시 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
 
   @override
-  String get phoneHelpLinkedTitle => 'Why your phone can\'t transcribe this';
+  String get phoneHelpLinkedTitle => '휴대폰으로 이 오디오를 변환할 수 없는 이유';
 
   @override
   String get phoneHelpLinkedBody =>
-      'This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.';
+      '이 오디오는 클라우드에 이미 저장된 대화의 추가 발화입니다. 휴대폰에서 변환하면 중복된 대화가 생성됩니다. Omi Pro로 업그레이드하면 저장된 대화에 자동으로 병합됩니다.';
 
   @override
-  String get phoneHelpHowTitle => 'How phone transcription works';
+  String get phoneHelpHowTitle => '휴대폰에서 변환이 작동하는 방식';
 
   @override
-  String get phoneHelpChargingTitle => 'Free overnight while charging';
+  String get phoneHelpChargingTitle => '충전 중 밤새 무료';
 
   @override
-  String get phoneHelpChargingBody =>
-      'Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).';
+  String get phoneHelpChargingBody => 'Omi는 전원에 연결된 동안 보관된 녹음을 자동으로 변환합니다(음성 모델을 다운로드하려면 Wi-Fi가 한 번 필요합니다).';
 
   @override
-  String get phoneHelpOnDemandTitle => 'On demand anytime';
+  String get phoneHelpOnDemandTitle => '언제든지 직접 실행';
 
   @override
   String phoneHelpOnDemandBody(String button) {
-    return 'Tap $button to process immediately (uses battery).';
+    return '즉시 처리하려면 $button을(를) 탭하세요(배터리 사용).';
   }
 
   @override
-  String get phoneHelpProTitle => 'Instant with Omi Pro';
+  String get phoneHelpProTitle => 'Omi Pro로 즉시 변환';
 
   @override
-  String get phoneHelpProBody =>
-      'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.';
+  String get phoneHelpProBody => '업그레이드하면 충전기를 기다릴 필요 없이 실시간 클라우드 녹취록과 화자 라벨을 이용할 수 있습니다.';
 }

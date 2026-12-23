@@ -16421,7 +16421,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
+      'Omi hoidis selle teie telefonis. Teie telefon transkribeerib selle laadimise ajal tasuta.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Selles telefonis transkribeerimine…';
@@ -16434,10 +16434,10 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'This phone can\'t transcribe on-device. Upgrade to Omi Pro for cloud transcription.';
+      'See telefon ei saa seadmes transkribeerida. Täiendage Omi Pro-le, et transkribeerida pilves.';
 
   @override
-  String get processOnPhoneNow => 'Transcribe on This Phone';
+  String get processOnPhoneNow => 'Transkribeeri selles telefonis';
 
   @override
   String get useThisMonthsMinutes => 'Kasuta selle kuu minuteid';
@@ -17747,87 +17747,88 @@ class AppLocalizationsEt extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Taastamine ei lõppenud';
 
   @override
-  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+  String get freePlanPhoneOnlyDesc =>
+      'Teie tasuta pakett transkribeerib teie telefonis. Täiendage, et transkribeerida pilves.';
 
   @override
   String get cloudHeldAudioBodyFree =>
-      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
+      'Iga vajutus muudab ühe salvestise transkriptsiooniks ilma kokkuvõtteta, kasutades selle kuu minuteid.';
 
   @override
   String get phoneKeptAudioLinkedSubtitle =>
-      'This audio belongs to saved conversations, so your phone can\'t transcribe it. Upgrade to Omi Pro for cloud transcription.';
+      'See heli kuulub salvestatud vestluste juurde, seega ei saa teie telefon seda transkribeerida. Täiendage Omi Pro-le, et transkribeerida pilves.';
 
   @override
   String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
-    return 'Your phone transcribes $freeAmount for free while it charges. The other $linkedAmount belongs to saved conversations and needs Omi Pro.';
+    return 'Teie telefon transkribeerib $freeAmount laadimise ajal tasuta. Ülejäänud $linkedAmount kuulub salvestatud vestluste juurde ja selle jaoks on vaja Omi Pro.';
   }
 
   @override
-  String get continueOnThisPhone => 'Continue on This Phone';
+  String get continueOnThisPhone => 'Jätka selles telefonis';
 
   @override
   String cloudTranscriptionEndsOn(String date) {
-    return 'Cloud transcription ends $date';
+    return 'Pilves transkribeerimine lõpeb $date';
   }
 
   @override
   String cloudTranscriptionThrough(String date) {
-    return 'Cloud transcription through $date';
+    return 'Pilves transkribeerimine kuni $date';
   }
 
   @override
   String get cloudWindowPaywallBody =>
-      'Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).';
+      'Säilitage Omi Pro-ga kohesed pilves transkriptsioonid. Muidu lülitub Omi üle tasuta ja piiramatu seadmesisese transkribeerimise juurde — automaatselt öösel, kui teie telefon laeb, või igal ajal nõudmisel (kulutab akut).';
 
   @override
   String cloudWindowPaywallUnsupportedBody(String date) {
-    return 'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after $date.';
+    return 'See telefon ei saa seadmes transkribeerida. Täiendage Omi Pro-le, et jätkata transkribeerimist pärast $date.';
   }
 
   @override
-  String get phoneHelpUnsupportedTitle => 'Why this phone can\'t transcribe';
+  String get phoneHelpUnsupportedTitle => 'Miks see telefon ei saa transkribeerida';
 
   @override
   String get phoneHelpAndroid17Body =>
-      'Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      'Võrguühenduseta transkribeerimine on Android 17-s krahhide vältimiseks ajutiselt peatatud. Teie salvestised jäävad turvaliselt teie telefonisse — või täiendage Omi Pro-le kohese pilves transkribeerimise jaoks.';
 
   @override
   String get phoneHelpProcessorBody =>
-      'On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      'Seadmes transkribeerimine nõuab toetatud 64-bitist telefoniprotsessorit. Teie salvestised jäävad turvaliselt teie telefonisse — või täiendage Omi Pro-le kohese pilves transkribeerimise jaoks.';
 
   @override
   String get phoneHelpUnavailableBody =>
-      'On-device transcription isn\'t available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.';
+      'Seadmes transkribeerimine ei ole veel selle telefoni või keele jaoks saadaval. Teie salvestised jäävad turvaliselt teie telefonisse — või täiendage Omi Pro-le kohese pilves transkribeerimise jaoks.';
 
   @override
-  String get phoneHelpLinkedTitle => 'Why your phone can\'t transcribe this';
+  String get phoneHelpLinkedTitle => 'Miks teie telefon ei saa seda transkribeerida';
 
   @override
   String get phoneHelpLinkedBody =>
-      'This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.';
+      'See heli on lisakõne juba pilves salvestatud vestlustele. Selle transkribeerimine teie telefonis looks duplikaatvestlusi. Täiendage Omi Pro-le, et see automaatselt teie salvestatud vestlustega liituks.';
 
   @override
-  String get phoneHelpHowTitle => 'How phone transcription works';
+  String get phoneHelpHowTitle => 'Kuidas toimib transkribeerimine telefonis';
 
   @override
-  String get phoneHelpChargingTitle => 'Free overnight while charging';
+  String get phoneHelpChargingTitle => 'Tasuta öösel laadimise ajal';
 
   @override
   String get phoneHelpChargingBody =>
-      'Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).';
+      'Omi transkribeerib säilitatud salvestised automaatselt, kui telefon laeb (kõnemudeli allalaadimiseks on vaja ühekordset Wi-Fi-ühendust).';
 
   @override
-  String get phoneHelpOnDemandTitle => 'On demand anytime';
+  String get phoneHelpOnDemandTitle => 'Nõudmisel igal ajal';
 
   @override
   String phoneHelpOnDemandBody(String button) {
-    return 'Tap $button to process immediately (uses battery).';
+    return 'Puudutage $button, et töödelda kohe (kulutab akut).';
   }
 
   @override
-  String get phoneHelpProTitle => 'Instant with Omi Pro';
+  String get phoneHelpProTitle => 'Kohene Omi Pro-ga';
 
   @override
   String get phoneHelpProBody =>
-      'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.';
+      'Täiendage, et saada reaalajas pilves transkriptsioone ja kõnelejate silte ilma laadija ootamiseta.';
 }
