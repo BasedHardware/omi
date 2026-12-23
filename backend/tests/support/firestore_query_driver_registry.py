@@ -190,9 +190,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.owner_data_registry.erase_owner_records': '3aa4693a5971916b235b58d4375f15738f9320acfceb75b47fd4676dade110fb',
-    'database.owner_data_registry.remaining_owner_records': 'd9165dd7a0d1c393b062e3c712d68988adee98fd65d97b3b60dc403077563358',
-    'database.owner_data_registry._matches': '9a876095439bc6c30ebe8dbed363917332586941ed66b3c84ab2f8c62d42b78a',
+    'database.owner_data_registry.erase_owner_records': '3cea02d37902f34a3269ac937ad48e3df4f07f0afdfe95d1ab1b007900f32bed',
+    'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
+    'database.owner_data_registry._matches': 'c03d982a612c5903b2b1f6925ad038ebbed72bc7c220edab35ce77ad22f97d84',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
     'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
@@ -317,7 +317,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
-    'database.user_data_deletion.purge_user_subtree': '28aad485265540b6d5c3c561ef5e3a463664e74bc363d24cb632ddfbd9b5458b',
+    'database.user_data_deletion.purge_user_subtree': '85f8323e37b64e3189952d995123de877f2e4ffd137eb2e21625c0e89bf81488',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
