@@ -39,6 +39,20 @@ extension OnDeviceTranscriptCustody on LocalWalSyncImpl {
     return !changed || await _saveWalsToFile(generation);
   }
 
+  /// Saved words leave with the account; its audio stays parked and is decoded again after the next
+  /// sign-in. An id the server already accepted stays, so that upload cannot repeat under a new one.
+  bool _dropOnDeviceTranscriptsForSignOut() {
+    var dropped = false;
+    for (final wal in _wals) {
+      final transcript = wal.onDeviceTranscript;
+      if (transcript == null) continue;
+      final session = transcript['session'];
+      wal.onDeviceTranscript = session == null ? null : {'session': session};
+      dropped = true;
+    }
+    return dropped;
+  }
+
   /// The server says the user deleted the conversation of [members]. They are finished: nothing is
   /// uploaded or shown again, and the existing synced-audio retention policy owns the files.
   Future<bool> settleDeletedOnDeviceRecordings(List<Wal> members, int generation) async {

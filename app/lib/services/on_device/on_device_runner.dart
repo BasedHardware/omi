@@ -612,20 +612,30 @@ class OnDeviceRunner with WidgetsBindingObserver {
     if (isolate && !controller.settings.keepEverythingOnDevice) {
       final fresh = {
         for (final recording in runs.expand((run) => run))
-          if (!saved.containsKey(recording.wal)) recording.wal: recording.toJson(language),
+          if (!saved.containsKey(recording.wal))
+            recording.wal: {
+              ...recording.toJson(language),
+              if (recording.wal.onDeviceTranscript?['session'] case final session?) 'session': session,
+            },
       };
       if (fresh.isNotEmpty) await _saveTranscripts(fresh, generation);
     }
     OnDeviceUploadRefused? refused;
-    for (final run in runs) {
-      try {
-        await _commitDecodedGroup(run, language, generation,
-            isolate: isolate, reused: run.any((recording) => saved.containsKey(recording.wal)));
-      } on OnDeviceUploadRefused catch (error) {
-        _waitForGroup(run.first.wal.id, lastId: run.last.wal.id);
-        _emitOutcome(error.reason);
-        refused ??= error;
+    final left = group.toSet();
+    try {
+      for (final run in runs) {
+        try {
+          await _commitDecodedGroup(run, language, generation,
+              isolate: isolate, reused: run.any((recording) => saved.containsKey(recording.wal)));
+          left.removeAll(run.map((recording) => recording.wal));
+        } on OnDeviceUploadRefused catch (error) {
+          _emitOutcome(error.reason);
+          refused ??= error;
+        }
       }
+    } finally {
+      // What is left forms the next group, so the wait must name exactly that group.
+      if (refused != null) _waitForGroup(left.first.id, lastId: left.last.id);
     }
     if (refused != null) throw refused;
   }

@@ -274,6 +274,42 @@ void main() {
     expect([first.status, second.status], everyElement(WalStatus.synced));
   });
 
+  test('a split group whose halves are both refused waits instead of posting every run', () async {
+    segmentsPerRecording = 300;
+    final (_, runner) = start([recording(1, 1700000000), recording(2, 1700000060)]);
+    server.onPost = (_) => http.Response('{}', 422);
+    await runner.run(transcribeNow: true);
+    await runner.run(transcribeNow: true);
+    expect(server.posts, hasLength(2));
+    clock = clock.add(const Duration(minutes: 31));
+    await runner.run(transcribeNow: true);
+    expect(server.posts, hasLength(4));
+    expect(decodes, [1, 2]);
+  });
+
+  test('sign-out removes the saved words and keeps the audio and the accepted id', () async {
+    final accepted = recording(1, 1700000000), waiting = recording(2, 1700010000);
+    server.onPost = (session) => session.contains(waiting.id) ? http.Response('{}', 422) : null;
+    server.onRead = (_) => gone;
+    var saves = 0;
+    final (sync, runner) = start([accepted, waiting], persist: (_) async => saves++);
+    await runner.run(transcribeNow: true);
+    expect(waiting.onDeviceTranscript, isNotNull);
+    final savedBefore = saves;
+    sync.clearUserData();
+    await pumpEventQueue();
+    expect(saves, greaterThan(savedBefore), reason: 'the index on disk must lose the words too');
+    expect(waiting.toJson().containsKey('on_device_transcript'), isFalse);
+    expect(accepted.toJson()['on_device_transcript'], {'session': 'ondevice-${accepted.id}'});
+    expect(File('${directory.path}/r2.bin').existsSync(), isTrue);
+
+    server.onRead = null;
+    final (_, second) = start(reload([accepted]));
+    await second.run(transcribeNow: true);
+    expect(server.sessions.last, 'ondevice-${accepted.id}');
+    expect(decodes, [2, 1, 1]);
+  });
+
   test('one recording over 500 segments keeps its audio and waits while its neighbours finish', () async {
     segmentsPerRecording = 501;
     final long = recording(1, 1700000000);
