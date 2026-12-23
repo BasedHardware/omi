@@ -194,6 +194,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
+    'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
+    'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
     'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
@@ -319,7 +322,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
-    'database.user_data_deletion.purge_user_subtree': '982a4601b193390eda6cfd39f9145901fa26231dd15f074ac707aa8d701740d5',
+    'database.user_data_deletion.purge_user_subtree': '34804ce72c73bf93c372f6ef19537a8d654d06a5775f35e314fb0969aa109fab',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -758,6 +761,36 @@ _add(
         'database.user_data_deletion._purge_outbox_matches',
         base={'collection': ref_collection('sync_reprocess_outbox'), 'value': UID},
         domains={'field': ['uid', 'receipt_owner_key']},
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.owner_data_registry._matches',
+        covered_by=('database.user_data_deletion._purge_outbox_matches',),
+        reason='one single-field owner equality with a limit, over the collections the storage registry declares',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.owner_data_registry._matches'],
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.owner_data_registry.erase_owner_records',
+        covered_by=('database.user_data_deletion._purge_outbox_matches',),
+        reason='walks the declared owner stores by account id or through _matches',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.owner_data_registry.erase_owner_records'],
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.owner_data_registry.remaining_owner_records',
+        covered_by=('database.user_data_deletion._purge_outbox_matches',),
+        reason='walks the declared owner stores by account id or through _matches',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.owner_data_registry.remaining_owner_records'],
     )
 )
 
