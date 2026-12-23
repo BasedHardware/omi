@@ -443,8 +443,8 @@ func TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			path := "users/" + m.binding.Owner + "/raw_live_routes/" + digest([]byte(strings.TrimSuffix(r.media, ".enc")))
-			if pending := m.read(t, path)["pending_for"]; (pending == m.binding.Conversation) != (region > 0) {
+			path := "users/" + a.p.binding.Owner + "/raw_live_routes/" + digest([]byte(strings.TrimSuffix(r.media, ".enc")))
+			if pending := m.read(t, path)["pending_for"]; (pending == a.p.binding.Conversation) != (region > 0) {
 				t.Fatal("only an unpublished regional route is pending", pending)
 			}
 			first, err := a.commit(ctx, session, w)

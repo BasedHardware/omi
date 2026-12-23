@@ -1,10 +1,23 @@
 """Low-cardinality audio custody signals shared by listen and pusher."""
 
 import time
+from enum import StrEnum
 
 from prometheus_client import Counter, Gauge
 
-from utils.observability.reasons import ReasonFamily, RegionalPackRecoveryReason, reason_label
+from utils.observability.reasons import ReasonFamily, reason_label
+
+
+class RegionalPackRecoveryReason(StrEnum):
+    """Why a stored regional pack stayed unpublished."""
+
+    UNKNOWN = 'unknown'
+    MISSING_MANIFEST = 'missing_manifest'
+    INVALID = 'invalid'
+    REFUSED = 'refused'
+    TIMEOUT = 'timeout'
+    UNAVAILABLE = 'unavailable'
+
 
 CUSTODY_COMMITS = Counter('omi_audio_custody_commits_total', 'Immutable media and manifest receipts committed')
 CUSTODY_FAILURES = Counter(

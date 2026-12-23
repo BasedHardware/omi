@@ -16,9 +16,12 @@ from google.api_core.exceptions import GoogleAPICallError, NotFound
 from database import raw_live_route_writes, raw_live_routes
 from utils import encryption
 from utils.observability.fallback import record_fallback
-from utils.observability.reasons import RegionalPackRecoveryReason as Reason
 from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, io_timeout, receipt_frames
-from utils.other.audio_outbox_metrics import RECOVERED_PACKS, record_unrecovered_pack
+from utils.other.audio_outbox_metrics import (
+    RECOVERED_PACKS,
+    RegionalPackRecoveryReason as Reason,
+    record_unrecovered_pack,
+)
 from utils.other.gcs_read_reuse import discovery_fields
 
 MAX_RECOVERY_SECONDS = 60

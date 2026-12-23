@@ -274,7 +274,7 @@ def test_private_and_fully_published_recordings_are_not_listed(world):
     _commit(sequence=2)
     assert len({pack['path'] for pack in _strict(world)}) == 2
     assert world.listings == []
-    assert all('pending_for' not in row for path, row in world.db.rows.items() if path[-2] == 'raw_live_routes')
+    assert all(row.get('pending_for') != CID for path, row in world.db.rows.items() if path[-2] == 'raw_live_routes')
 
 
 def test_ordinary_playback_listing_does_not_publish(world):

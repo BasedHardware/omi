@@ -460,4 +460,5 @@ reservation with no media holds no audio and is not counted.
 
 `RAW_LIVE_RECEIPT_RECOVERY_ENABLED=false` on the backend and pusher services stops the marker and
 the recovery. Reservations made before this change, or while the switch is off, have no marker and
-are not recovered.
+are not recovered. See the
+[change note](../listen_pusher_pipeline/changes/2026-12-23-regional-receipt-recovery.md).
