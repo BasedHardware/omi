@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts import check_websocket_receive_timeout as check
 
 # The omni relay client pump as it shipped before the fix (routers/omni_relay.py:446).
@@ -57,6 +59,7 @@ async def handler(websocket):
     assert [f.line for f in check.findings(source, "r.py")] == [7]
 
 
+@pytest.mark.slow  # Parses every router. The backend-websocket-receive-timeout check runs the same scan.
 def test_current_routers_pass():
     assert check.collect_findings(Path(check.REPOSITORY_ROOT)) == []
 
