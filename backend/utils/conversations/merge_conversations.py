@@ -46,6 +46,7 @@ from utils.memory.retraction_scope import (
 )
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
+from utils.conversations.merge_skipped_audio import require_skipped_audio_covered
 from utils.conversations.projection_payload import omit_null_processing_state
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -316,15 +317,26 @@ def perform_merge_async(
         # strict: step 9 deletes every source's audio, so a failure to build the
         # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
-        copy_sources = [c for c in sorted_convs if not c.get('v3_derived')]
-        merged_audio_files = (
-            _copy_audio_chunks_for_merge(uid, copy_sources, new_conversation_id, strict=True, skip_existing=True)
-            if copy_sources
-            else []
+        # Every source's own folder is listed and copied, because step 9 erases all of them. A v3 source
+        # mostly references its recordings' audio, but it can hold audio of its own, with or without a record.
+        merged_audio_files = _copy_audio_chunks_for_merge(
+            uid,
+            sorted_convs,
+            new_conversation_id,
+            strict=True,
+            skip_existing=True,
+            deletion_attempt=merge_lease_epoch,
         )
-        v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or []]
+        # Pieces of a source's own audio are rebuilt below from the copied files.
+        v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or [] if p['recording_id'] != c['id']]
         if v3_merge:
-            v3_files = [af for c in sorted_convs if c.get('v3_derived') for af in c.get('audio_files') or []]
+            v3_files = [
+                af
+                for c in sorted_convs
+                if c.get('v3_derived')
+                for af in c.get('audio_files') or []
+                if not _owns_audio_file(c, af)
+            ]
             from models.audio_file import AudioFile
 
             v3_pieces.extend(
@@ -725,6 +737,11 @@ def _collect_all_photos(uid: str, conversations: List[Dict]) -> List[Dict]:
     return all_photos
 
 
+def _owns_audio_file(conversation: Dict, audio_file: Dict) -> bool:
+    """The file's chunks are stored under the conversation itself, not under a recording it references."""
+    return not audio_file.get('recording_id') and audio_file.get('conversation_id') == conversation['id']
+
+
 def _copy_audio_chunks_for_merge(
     uid: str,
     conversations: List[Dict],
@@ -732,6 +749,7 @@ def _copy_audio_chunks_for_merge(
     *,
     strict: bool = False,
     skip_existing: bool = False,
+    deletion_attempt: Optional[int] = None,
 ) -> List[AudioFile]:
     """
     Copy audio chunks from all source conversations to new conversation.
@@ -755,6 +773,9 @@ def _copy_audio_chunks_for_merge(
         skip_existing: Sync bridges re-run for every late append to a donor. Skip a
             destination that already holds the same bytes, and create/replace only under a
             generation precondition so concurrent bridges never mutate one object twice.
+        deletion_attempt: Set, to the attempt number, when the caller deletes the sources next.
+            Every source is then listed before anything is copied, and stored audio the listing
+            skipped must be covered by another copy or the merge stops with its sources intact.
 
     Returns:
         List of AudioFile objects
@@ -779,9 +800,7 @@ def _copy_audio_chunks_for_merge(
     if skip_existing:
         existing_in(private_cloud_sync_bucket)
 
-    for conv in conversations:
-        conv_id = conv["id"]
-
+    def listing(conv_id: str, **collect: Any) -> List[Dict]:
         # A copy failure here must propagate, not be swallowed. perform_merge_async deletes every
         # source conversation's original audio chunks (step 9) after this returns, so a swallowed
         # failure — while has_chunks may already be True from an earlier source — would let that
@@ -789,8 +808,18 @@ def _copy_audio_chunks_for_merge(
         # into _handle_merge_failure, which runs before any source is deleted. For the same reason a
         # failed raw-archive listing raises rather than returning only the legacy chunks.
         identity = {'source_identity': True} if skip_existing else {}
-        chunks = list_audio_chunks(uid, conv_id, require_archive=True, **identity)
-        for chunk in chunks:
+        return list_audio_chunks(uid, conv_id, require_archive=True, **identity, **collect)
+
+    checked: List[Tuple[List[Dict], List[Dict]]] = []
+    if deletion_attempt is not None:
+        for conv in conversations:
+            skipped: List[Dict] = []
+            checked.append((listing(conv["id"], skipped=skipped), skipped))
+        require_skipped_audio_covered(checked, attempt=deletion_attempt)
+
+    for index, conv in enumerate(conversations):
+        conv_id = conv["id"]
+        for chunk in checked[index][0] if checked else listing(conv_id):
             has_chunks = True
             if canonical_bucket and chunk.get('bucket') == canonical_bucket:
                 _merge_regional_raw_chunk(uid, conv_id, new_conversation_id, chunk)
