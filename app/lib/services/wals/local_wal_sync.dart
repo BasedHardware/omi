@@ -641,7 +641,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
     final signingOut = ownerUid ?? _currentWalOwnerUid(), coldBefore = _coldBefore;
     unawaited(WalFileManager.stampOwnerlessCold(signingOut,
-        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
+        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore),
+        signOut: true,
+        admissionPending: _initialIndexAdmissionPending));
     for (final wal in _wals) {
       wal.ownerUid ??= signingOut;
     }
@@ -1202,6 +1204,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     _syncTailSchedule();
     if (state == AppLifecycleState.resumed) {
+      // Protected files may have become readable since background startup.
+      if (_initialIndexAdmissionPending && !_headlessIndexLoad) {
+        unawaited(_logTickFailure('resume index admission', _retryAdmissionOnResume()));
+      }
       invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
       _maybeRecoverOrphanAudio();
@@ -1320,6 +1326,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _headlessIndexLoad = true;
     await _initializeWals();
     if (_initialIndexAdmissionPending) throw StateError('WAL index admission unavailable');
+  }
+
+  Future<void> _retryAdmissionOnResume() async {
+    final generation = _sessionGeneration, epoch = _startEpoch;
+    // Unlock can race the failure of the read started in the background.
+    await _initializationInFlight;
+    if (_isCurrent(generation) &&
+        epoch == _startEpoch &&
+        (_flushingTimer?.isActive ?? false) &&
+        !_appBackground &&
+        !_headlessIndexLoad &&
+        _initialIndexAdmissionPending) {
+      await _initializeWals();
+    }
   }
 
   Future<void> _initializeWals() => _initializationInFlight ??= _initializeWalsOnce().whenComplete(() {
