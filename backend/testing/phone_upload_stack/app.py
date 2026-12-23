@@ -113,10 +113,12 @@ def _owner_row(uid: str) -> Any:
 def _update_rows(kind: str, uid: str, fields: dict, drop: list[str]) -> int:
     client = get_firestore_client()
     if kind == 'jobs':
-        rows = client.collection(os.environ['BATCH_PIPELINE_NAMESPACE'] + '_jobs').where('uid', '==', uid)
+        namespace = os.environ['BATCH_PIPELINE_NAMESPACE']
+        intakes = client.collection(namespace + '_intakes').where('owner_id', '==', uid).stream()
+        segments = [segment for intake in intakes for segment in intake.to_dict()['segment_ids']]
+        found = [client.collection(namespace + '_jobs').document(segment).get() for segment in segments]
     else:
-        rows = sync_ledger.sync_content_ledger_ref(client, uid, 'x').parent
-    found = list(rows.stream())
+        found = list(sync_ledger.sync_content_ledger_ref(client, uid, 'x').parent.stream())
     for snapshot in found:
         snapshot.reference.set(
             {**{key: value for key, value in snapshot.to_dict().items() if key not in drop}, **fields}

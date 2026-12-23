@@ -332,7 +332,9 @@ void main() {
     ]);
   });
   life('account cloud sync off then on', () async {
-    final copy = await copyOf('c', 's');
+    final copy = await copyOf('c', 's', fields: {
+      'external_data': {'recording_origin_id': 's', 'recording_session_id': 's'}
+    });
     await server!.conversation(phone.uid, 'd', nowSeconds - 3000, nowSeconds - 60);
     final plain = await phone.record(conversationId: 'd', session: 'd');
     await account({'private_cloud_sync_enabled': false});
@@ -598,13 +600,18 @@ void main() {
               'fields': {'status': 'retryable'},
               'drop': ['dispatch_protocol', 'engine']
             });
-      if (earlier != 'job failed for good') {
-        phone.row(wal)
-          ..status = WalStatus.miss
-          ..jobId = null;
-      }
       if (withGo) {
         await server.control('go_intake', {'open': true, 'percent': 100});
+      }
+      if (earlier != 'job failed for good') {
+        // The phone hears that the job failed, so it sends the file again.
+        await server.edge({
+          ...answer(200, job('failed', ',"failed_segments":1').replaceAll('JOB', phone.row(wal).jobId!)),
+          'on': 'poll',
+        });
+        server.advance(const Duration(hours: 1));
+        print('ROW   heard it failed: ${await phone.pass()} ${describe(wal)}');
+        await server.edge(null);
       }
       final log = <String>[];
       for (var day = 0; day < 30; day++) {
