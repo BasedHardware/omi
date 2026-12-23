@@ -46,17 +46,20 @@ extension WalProcessingPolicy on Wal {
     repairAllowanceRecordWait();
   }
 
-  /// The server last said it may already hold this recording, and no linked conversation on this
-  /// phone can settle that. Only its next answer can: transcribing here could make a duplicate.
-  bool get needsServerRecordAnswer => recordWaitCopy && conversationId == null && !keptForTranscriptRecovery;
+  /// The server may already hold this recording: it is linked to a conversation, repairs one, or
+  /// waits on the server's own copy. Only the server can say: transcribing here could make a duplicate.
+  bool get needsServerRecordAnswer => conversationId != null || keptForTranscriptRecovery || recordWaitCopy;
 
-  /// Older builds kept such a recording for the monthly allowance without asking the server again,
-  /// and nothing could move it. Send it back to the upload path it came from.
+  /// Older builds kept such a recording for the monthly allowance without asking the server, and
+  /// nothing could move it. Send it back to the upload path it came from. When the server itself
+  /// answered `kept_on_device`, [lastRetryAt] says when: ask again after a day, not on every load.
   void repairAllowanceRecordWait() {
+    final sinceAnswer = DateTime.now().millisecondsSinceEpoch ~/ 1000 - lastRetryAt;
     if (onDeviceOnly &&
         keptForAllowance &&
         capturedOnDeviceOnly == false &&
         onDeviceConversation == null &&
+        (sinceAnswer < 0 || sinceAnswer >= Duration.secondsPerDay) &&
         needsServerRecordAnswer) {
       onDeviceOnly = false;
       keptForAllowance = false;
@@ -86,7 +89,7 @@ extension WalProcessingPolicy on Wal {
         if (!onDeviceOnly) return WalProcessing.cloud;
         // Only transcript coverage can settle a linked safety copy. Feeding
         // it into another recognizer would create a second conversation.
-        if (conversationId != null || keptForTranscriptRecovery || recordWaitCopy) return WalProcessing.phoneBackup;
+        if (needsServerRecordAnswer) return WalProcessing.phoneBackup;
         if (keptForAllowance) return WalProcessing.phoneAllowance;
         if (capturedOnDeviceOnly == true &&
             (originalStorage == WalStorage.sdcard || originalStorage == WalStorage.flashPage)) {

@@ -22,6 +22,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       // repair clear [Wal.onDeviceOnly] again on the next load.
       wal.capturedOnDeviceOnly ??= false;
       wal.keptForAllowance = true;
+      if (wal.needsServerRecordAnswer) wal.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;
     }
     DebugLogManager.logEvent('wal_kept_on_device', {'walIds': wals.map((w) => w.id).toList()});
     await _saveWalsToFile(generation);
@@ -38,7 +39,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// David 2026-12-01: when a fresh subscription read already says this free account has no cloud
   /// minutes left this month ([PhoneFirst.knownOutOfMinutes]), the server could only answer
   /// `kept_on_device`, so the recording is kept without uploading it. Returns whether it was kept.
-  /// A recording that still [WalProcessingPolicy.needsServerRecordAnswer] uploads, and the server decides.
+  /// A recording that [WalProcessingPolicy.needsServerRecordAnswer] uploads, and the server decides.
   Future<bool> keepIfKnownOutOfMinutes(List<Wal> wals, int generation) async {
     if (wals.isEmpty || !PhoneFirst.knownOutOfMinutes(_now())) return false;
     if (wals.any((wal) => wal.needsServerRecordAnswer)) return false;
@@ -67,7 +68,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       if (wal.status != WalStatus.uploaded) continue;
       if (wal.allowanceHeldUntil <= 0 || wal.serverHeld || wal.isSyncing) continue;
       if (wal.onDeviceConversation != null) continue;
-      if (wal.conversationId != null || wal.keptForTranscriptRecovery || wal.recordWaitCopy) continue;
+      if (wal.needsServerRecordAnswer) continue;
       if (owner.isNotEmpty && wal.ownerUid != null && wal.ownerUid != 'legacy' && wal.ownerUid != owner) {
         continue;
       }

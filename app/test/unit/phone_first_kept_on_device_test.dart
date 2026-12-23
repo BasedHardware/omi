@@ -304,17 +304,124 @@ void main() {
       test('other rows load unchanged', () {
         final plain = Wal.fromJson(waiting('plain.bin').toJson());
         expect((plain.recordWaitCopy, plain.processing), (true, WalProcessing.cloud));
-        for (final change in <void Function(Wal)>[
-          (wal) => wal.conversationId = 'conversation',
-          (wal) => wal.keptForTranscriptRecovery = true,
-          (wal) => wal.capturedOnDeviceOnly = true,
-        ]) {
-          final row = stuck('other.bin');
-          change(row);
-          final loaded = Wal.fromJson(row.toJson());
-          expect(loaded.onDeviceOnly, isTrue);
-          expect(loaded.processing, WalProcessing.phoneBackup);
+        // Recorded on purpose for on-device transcription only.
+        final chosen = stuck('chosen.bin')
+          ..conversationId = 'conversation'
+          ..capturedOnDeviceOnly = true;
+        final loaded = Wal.fromJson(chosen.toJson());
+        expect(loaded.onDeviceOnly, isTrue);
+        expect(loaded.processing, WalProcessing.phoneBackup);
+      });
+    });
+
+    group('a linked recording while the account is out of minutes', () {
+      Wal linked(String name, {int age = 3600}) => Wal(
+            timerStart: nowSeconds - age,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'phone',
+            filePath: name,
+            conversationId: 'conversation-$name',
+          );
+      // As builds before this one saved it, without asking the server.
+      Wal stuck(String name, {int age = 3600}) => linked(name, age: age)
+        ..onDeviceOnly = true
+        ..capturedOnDeviceOnly = false
+        ..keptForAllowance = true
+        ..retryCount = walMaxAutoRetries;
+      Wal reload(Wal wal) => Wal.fromJson(wal.toJson());
+
+      /// One pass. Returns the files of each request; the app is suspended after [maxRequests].
+      Future<List<List<String>>> drain(List<Wal> wals, UploadFilesResult Function() answer,
+          {bool outOfMinutes = true, int maxRequests = 100}) async {
+        SharedPreferencesUtil().uid = 'owner-a';
+        PhoneFirst.update(active: true, capable: true);
+        await PhoneFirst.recordAllowance(
+            owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: outOfMinutes, at: now);
+        final requests = <List<String>>[];
+        late final LocalWalSyncImpl sync;
+        final gate = SyncUploadGate(
+            limiter: SyncRateLimiter.instance,
+            fairUseStatusLoader: () async => {'stage': 'none'},
+            uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async {
+              requests.add([for (final file in files) file.uri.pathSegments.last]);
+              if (requests.length >= maxRequests) sync.cancelSync();
+              return answer();
+            });
+        sync = LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {}, uploadGate: gate);
+        for (final wal in wals) {
+          await File('${dir.path}/${wal.filePath}').writeAsBytes([1, 2, 3]);
         }
+        sync.testWals = wals;
+        await sync.syncAll();
+        await sync.stop();
+        return requests;
+      }
+
+      test('it uploads, and the server decides', () async {
+        for (final wal in [linked('new.bin'), linked('repair.bin')..keptForTranscriptRecovery = true]) {
+          expect(await drain([wal], () => UploadFilesResult.queued('job-1')), hasLength(1));
+          expect(wal.status, WalStatus.uploaded);
+          expect(wal.onDeviceOnly, isFalse);
+        }
+      });
+
+      test('a server that says keep it leaves a backup, asked again after a day and not on every load', () async {
+        final wal = linked('kept.bin');
+        expect(await drain([wal], UploadFilesResult.kept), hasLength(1));
+        expect(wal.processing, WalProcessing.phoneBackup);
+        expect(wal.processing.canRunLocally(overflowEnabled: true), isFalse);
+        expect(wal.lastRetryAt, nowSeconds);
+
+        final wallClock = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final soon = reload(wal..lastRetryAt = wallClock - 3600);
+        expect(await drain([soon], UploadFilesResult.kept), isEmpty);
+        expect(soon.processing, WalProcessing.phoneBackup);
+        final nextDay = reload(wal..lastRetryAt = wallClock - 86401);
+        expect(await drain([nextDay], () => UploadFilesResult.queued('job-1')), hasLength(1));
+        // A clock that moved back cannot hold the recording.
+        expect(reload(wal..lastRetryAt = wallClock + 86400).processing, WalProcessing.cloud);
+      });
+
+      test('recordings an older build left stuck upload after an upgrade', () async {
+        final loaded = reload(stuck('stuck.bin'));
+        expect(loaded.processing, WalProcessing.cloud);
+        expect(loaded.keptForAllowance, isFalse);
+        expect(await drain([loaded], () => UploadFilesResult.queued('job-1'), outOfMinutes: false), hasLength(1));
+        expect(loaded.status, WalStatus.uploaded);
+      });
+
+      test('a restart midway sends only what was not sent', () async {
+        var wals = [reload(stuck('one.bin')), reload(stuck('two.bin', age: 7200))];
+        final first = await drain(wals, () => UploadFilesResult.queued('job-1'), maxRequests: 1);
+        wals = wals.map(reload).toList();
+        final second = await drain(wals, () => UploadFilesResult.queued('job-2'));
+        expect(first, hasLength(1));
+        expect(second, hasLength(1));
+        expect([...first.single, ...second.single], unorderedEquals(['one.bin', 'two.bin']));
+        expect(wals.map((wal) => wal.status), everyElement(WalStatus.uploaded));
+      });
+
+      test('thousands of released recordings do not go ahead of a new one', () async {
+        final backlog = [
+          for (var i = 0; i < 3000; i++) reload(stuck('old$i.bin', age: 10 * 86400 + i * 60)),
+        ];
+        final requests = await drain(
+            [...backlog, linked('fresh.bin', age: 120)], () => UploadFilesResult.queued('job-1'),
+            maxRequests: 1);
+        expect(requests, [
+          ['fresh.bin']
+        ]);
       });
     });
 
