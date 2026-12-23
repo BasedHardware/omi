@@ -553,15 +553,15 @@ one oldest-first rule).
   traffic used about 1,000 audio-h/day in Nov 2026, which leaves about 4,000
   audio-h/day of overflow before anything holds (about $300/day worst case). A trip marks Modulate unhealthy for every language
   and holds units with their audio until the window resets; nothing drops.
-  `price_usd_per_audio_hour` 0.06 (list) makes $ table-driven.
+  `price_usd_per_audio_hour` 0.06 remains the routing estimate. The alert uses the batch rate below.
 - Alert: overflow spend above $50/day (David 49b7e4 episode bound) pages. The
   kill is manual: cohort percent 0 or `BATCH_VENDOR_OVERFLOW_ENABLED=false`.
   It is `omi-batch-vendor-overflow-spend` in
-  `backend/charts/monitoring/alerts/backend-sync.json`: Modulate audio billed
-  to units that chose a vendor over a capable GPU, over 24 hours, at $0.06 an
-  audio-hour, so it fires above 833 audio-hours. With 64 Modulate slots full
-  (about 285 calls a minute) that is any day whose mean unit is longer than
-  7.3 s. Soniox overflow is not in this alert.
+  `backend/charts/monitoring/alerts/backend-sync.json` estimates cost from
+  overflow audio over 24 hours at the [Modulate batch list rate](https://www.modulate.ai/api-pricing)
+  of $0.03/hour. The $50 threshold is crossed above 1,666⅔ hours.
+  Aggregate seconds omit per-call floors and account-specific pricing.
+  Soniox overflow is not in this alert.
 - `gpu_floor_percent` 0. Overflow throughput is capped by the vendors' in-flight slots.
 - Triggers. Two paths reach a vendor, and they are not the same rule:
   - Stamped overflow (the pump): any stamped unit, whatever its priority, that
