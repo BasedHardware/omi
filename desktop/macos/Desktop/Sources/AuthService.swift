@@ -365,7 +365,7 @@ class AuthService {
     let attempt = beginSessionAttempt()
     guard let email = DesktopLocalProfile.selectedEmail,
       let password = DesktopLocalProfile.selectedPassword,
-      let selectedUser = DesktopLocalProfile.selectedUser
+      DesktopLocalProfile.selectedUser != nil
     else {
       log("OMI AUTH LOCAL: missing selected local auth user env; staying signed out")
       return
@@ -378,7 +378,7 @@ class AuthService {
       _ = sessionAttemptFence.commitIfCurrent(attempt) {
         clearTokens()
       }
-      log("OMI AUTH LOCAL: cleared stale persisted auth for email=\(savedEmail)")
+      log("OMI AUTH LOCAL: cleared stale persisted auth")
     }
 
     do {
@@ -396,9 +396,9 @@ class AuthService {
         givenName = pieces.first ?? ""
         familyName = pieces.count > 1 ? pieces[1] : ""
       }
-      log("OMI AUTH LOCAL: signed in via emulator REST as \(email) uid=\(tokens.localId) user=\(selectedUser)")
+      log("OMI AUTH LOCAL: signed in via emulator REST")
     } catch {
-      logError("OMI AUTH LOCAL: sign-in failed for \(email)", error: error)
+      logError("OMI AUTH LOCAL: sign-in failed", error: error)
       self.error = "Local Auth emulator sign-in failed for \(email): \(error.localizedDescription)"
       AuthState.shared.transition(to: .recoveryRequired)
     }
@@ -432,7 +432,7 @@ class AuthService {
       throw AuthError.invalidResponse
     }
     guard httpResponse.statusCode == 200 else {
-      log("OMI AUTH LOCAL: emulator REST error \(httpResponse.statusCode): \(Self.authErrorCodeForLog(data))")
+      log("OMI AUTH LOCAL: emulator REST error \(Self.authFailureForLog(status: httpResponse.statusCode, data: data))")
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -485,7 +485,7 @@ class AuthService {
       })
     guard committed else { return false }
     guard sessionAttemptFence.isCurrent(attempt) else { return false }
-    NSLog("OMI AUTH: Atomically saved signed-in session for user %@", tokens.localId)
+    NSLog("OMI AUTH: Atomically saved signed-in session")
     AuthState.shared.userEmail = email
     sessionCoordinator.resetAfterSuccessfulSignIn()
     return true
@@ -518,9 +518,7 @@ class AuthService {
     let savedSignedIn = UserDefaults.standard.bool(forKey: .authIsSignedIn)
     let savedEmail = UserDefaults.standard.string(forKey: .authUserEmail)
 
-    NSLog(
-      "OMI AUTH: Checking saved auth state - savedSignedIn: %@, savedEmail: %@",
-      savedSignedIn ? "true" : "false", savedEmail ?? "nil")
+    NSLog("OMI AUTH: Checking saved auth state - savedSignedIn: %@", savedSignedIn ? "true" : "false")
 
     // Set auth state synchronously (we're already on main thread from configure()).
     // Using DispatchQueue.main.async here would defer to the next run-loop tick,
@@ -536,7 +534,7 @@ class AuthService {
         if let payload = decodeJWT(storedToken),
           let userId = payload["user_id"] as? String ?? payload["sub"] as? String
         {
-          NSLog("OMI AUTH: Migrating empty userId - extracted from JWT: %@", userId)
+          NSLog("OMI AUTH: Migrating empty userId - extracted from JWT")
           guard await persistAuthenticatedOwner(userId, attempt: attempt) else { return }
         }
       }
@@ -636,7 +634,7 @@ class AuthService {
           // credential can refresh. Only enrich an already validated session;
           // launch restoration remains owned by validateRestoredSessionNow().
           log(
-            "AUTH_LISTENER: Firebase user present (uid=\(user.uid)), phase=\(String(describing: self.sessionCoordinator.phase))"
+            "AUTH_LISTENER: Firebase user present, phase=\(String(describing: self.sessionCoordinator.phase))"
           )
           let ownerID = UserDefaults.standard.string(forKey: .authUserId)
           let tokenOwnerID = self.storedTokenUserId
@@ -755,7 +753,7 @@ class AuthService {
         givenName = given
         familyName = family
         capturedFreshAppleName = true
-        NSLog("OMI AUTH: Saved name from Apple: %@ %@", given, family)
+        NSLog("OMI AUTH: Saved name from Apple")
         postNameDidUpdate()
       }
     }
@@ -1015,7 +1013,7 @@ class AuthService {
       if let extractedGivenName = tokenResult.givenName, !extractedGivenName.isEmpty {
         givenName = extractedGivenName
         familyName = tokenResult.familyName ?? ""
-        NSLog("OMI AUTH: Saved name from OAuth: %@ %@", givenName, familyName)
+        NSLog("OMI AUTH: Saved name from OAuth")
       }
       if let extractedEmail = tokenResult.email {
         AuthState.shared.userEmail = extractedEmail
@@ -1063,7 +1061,7 @@ class AuthService {
             discardStaleFirebaseUserIfNeeded(authResult.user.uid)
             throw AuthError.cancelled
           }
-          NSLog("OMI AUTH: Firebase SDK sign-in SUCCESS - uid: %@", authResult.user.uid)
+          NSLog("OMI AUTH: Firebase SDK sign-in SUCCESS")
         } catch AuthError.cancelled {
           throw AuthError.cancelled
         } catch let firebaseError as NSError {
@@ -1565,7 +1563,7 @@ class AuthService {
     NSLog("OMI AUTH: Token exchange response status: %d", httpResponse.statusCode)
 
     guard httpResponse.statusCode == 200 else {
-      NSLog("OMI AUTH: Token exchange failed: %@", Self.authErrorCodeForLog(data))
+      NSLog("OMI AUTH: Token exchange failed: %@", Self.authFailureForLog(status: httpResponse.statusCode, data: data))
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
@@ -1598,11 +1596,7 @@ class AuthService {
           extractedFamilyName = parts.count > 1 ? String(parts[1]) : nil
         }
 
-        NSLog(
-          "OMI AUTH: Extracted from id_token - name: %@ %@, email: %@",
-          extractedGivenName ?? "(none)",
-          extractedFamilyName ?? "",
-          extractedEmail ?? "(none)")
+        NSLog("OMI AUTH: Read identity claims")
       }
     }
 
@@ -1681,7 +1675,7 @@ class AuthService {
     // Save locally
     givenName = newGivenName
     familyName = newFamilyName
-    NSLog("OMI AUTH: Updated name locally - given: %@, family: %@", newGivenName, newFamilyName)
+    NSLog("OMI AUTH: Updated name locally")
 
     // Try to update Firebase profile (best effort)
     // Skip during impersonation to avoid overwriting the target user's display name
@@ -1693,7 +1687,7 @@ class AuthService {
         let changeRequest = user.createProfileChangeRequest()
         changeRequest.displayName = trimmedName
         try await changeRequest.commitChanges()
-        NSLog("OMI AUTH: Updated Firebase displayName to: %@", trimmedName)
+        NSLog("OMI AUTH: Updated Firebase displayName")
       } catch {
         NSLog("OMI AUTH: Failed to update Firebase displayName (non-fatal): %@", error.localizedDescription)
       }
@@ -1703,7 +1697,7 @@ class AuthService {
     if !isImpersonating {
       do {
         try await APIClient.shared.updateUserProfile(name: trimmedName)
-        NSLog("OMI AUTH: Updated backend profile name to: %@", trimmedName)
+        NSLog("OMI AUTH: Updated backend profile name")
       } catch {
         NSLog("OMI AUTH: Failed to update backend profile name (non-fatal): %@", error.localizedDescription)
       }
@@ -1753,7 +1747,7 @@ class AuthService {
 
     givenName = newGivenName
     familyName = newFamilyName
-    NSLog("OMI AUTH: Updated owner-bound name locally - given: %@, family: %@", newGivenName, newFamilyName)
+    NSLog("OMI AUTH: Updated owner-bound name locally")
   }
 
   private nonisolated func isCurrentOwner(
@@ -1803,7 +1797,7 @@ class AuthService {
           let nameParts = name.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
           self.givenName = nameParts.first.map(String.init) ?? name.trimmingCharacters(in: .whitespaces)
           self.familyName = nameParts.count > 1 ? String(nameParts[1]) : ""
-          NSLog("OMI AUTH: Loaded name from backend profile - given: %@, family: %@", self.givenName, self.familyName)
+          NSLog("OMI AUTH: Loaded name from backend profile")
           self.postNameDidUpdate()
           return
         }
@@ -1827,7 +1821,7 @@ class AuthService {
       let nameParts = firebaseName.split(separator: " ", maxSplits: 1)
       self.givenName = nameParts.first.map(String.init) ?? firebaseName
       self.familyName = nameParts.count > 1 ? String(nameParts[1]) : ""
-      NSLog("OMI AUTH: Loaded owner-bound name from Firebase - given: %@, family: %@", self.givenName, self.familyName)
+      NSLog("OMI AUTH: Loaded owner-bound name from Firebase")
     }
   }
 
@@ -1873,7 +1867,7 @@ class AuthService {
       cachedStoredTokens = tokens
       cachedStoredTokensLoaded = true
     }
-    NSLog("OMI AUTH: Saved tokens for user %@, expires at %@", userId, expiryTime.description)
+    NSLog("OMI AUTH: Saved tokens, expires at %@", expiryTime.description)
   }
 
   func clearTokens() {
@@ -2159,15 +2153,26 @@ class AuthService {
   }
 
   /// The provider's error code from a failed auth response, for a log line that never carries the body.
-  /// Only a single-case word made of letters and underscores passes, so a token, email or message cannot.
+  /// Only known provider codes are diagnostic. Even a single word may be a name.
   nonisolated static func authErrorCodeForLog(_ data: Data) -> String {
     guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "not_json" }
     let message = (json["error"] as? [String: Any])?["message"] as? String ?? json["error"] as? String
     // Firebase appends free text after the code: "INVALID_IDP_RESPONSE : <detail>".
-    guard let code = message?.split(separator: " ").first,
-      code.range(of: "^([A-Z_]{1,48}|[a-z_]{1,48})$", options: .regularExpression) != nil
-    else { return "unrecognized" }
-    return String(code)
+    guard let code = message?.split(separator: " ").first else { return "unrecognized" }
+    switch code {
+    case "TOKEN_EXPIRED", "INVALID_REFRESH_TOKEN", "USER_DISABLED", "USER_NOT_FOUND",
+      "INVALID_IDP_RESPONSE", "INVALID_CUSTOM_TOKEN", "CREDENTIAL_MISMATCH",
+      "INVALID_LOGIN_CREDENTIALS", "TOO_MANY_ATTEMPTS_TRY_LATER", "invalid_grant":
+      return String(code)
+    default:
+      return "unrecognized"
+    }
+  }
+
+  nonisolated static func authFailureForLog(status: Int, data: Data) -> String {
+    let code = authErrorCodeForLog(data)
+    let statusText = "HTTP \(status)"
+    return code == "not_json" || code == "unrecognized" ? statusText : "\(statusText): \(code)"
   }
 
   nonisolated static func decodeFirebaseTokenResult(
@@ -2228,14 +2233,14 @@ class AuthService {
 
     guard httpResponse.statusCode == 200 else {
       NSLog(
-        "OMI AUTH: Firebase REST API error (HTTP %d): %@", httpResponse.statusCode, Self.authErrorCodeForLog(data))
+        "OMI AUTH: Firebase REST API error: %@", Self.authFailureForLog(status: httpResponse.statusCode, data: data))
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 
     do {
       let tokens = try Self.decodeFirebaseTokenResult(from: data)
       if !tokens.localId.isEmpty, jsonLocalIdMissing(in: data) {
-        NSLog("OMI AUTH: Extracted user_id from JWT: %@", tokens.localId)
+        NSLog("OMI AUTH: Extracted user_id from JWT")
       }
       return tokens
     } catch {
@@ -2294,7 +2299,7 @@ class AuthService {
 
     guard httpResponse.statusCode == 200 else {
       let errorBody = String(data: data, encoding: .utf8) ?? "unknown"
-      NSLog("OMI AUTH: Token refresh error (HTTP %d): %@", httpResponse.statusCode, Self.authErrorCodeForLog(data))
+      NSLog("OMI AUTH: Token refresh error: %@", Self.authFailureForLog(status: httpResponse.statusCode, data: data))
       // Only clear tokens for definitive auth failures (invalid/revoked refresh token).
       // Transient errors (network issues, 500s) should not destroy the session.
       let isDefinitiveAuthFailure = AuthDefinitiveDeathClassifier.isDefinitiveRefreshFailure(
@@ -2344,7 +2349,7 @@ class AuthService {
         return true
       } ?? false
     guard saved else { throw AuthError.notSignedIn }
-    NSLog("OMI AUTH: Refreshed ID token successfully for user %@", userId)
+    NSLog("OMI AUTH: Refreshed ID token successfully")
 
     return newIdToken
   }
@@ -2364,7 +2369,7 @@ class AuthService {
         if expectedUserId == nil {
           // expectedUserId missing (migration gap, crash recovery) - trust the token
           // and backfill the userId so future calls don't hit this path
-          NSLog("OMI AUTH: expectedUserId is nil but token has userId %@ - backfilling", tokenUserId)
+          NSLog("OMI AUTH: expectedUserId is nil - backfilling from token")
           guard await persistAuthenticatedOwner(tokenUserId, attempt: attempt) else {
             throw AuthError.notSignedIn
           }
@@ -2372,9 +2377,7 @@ class AuthService {
         } else if tokenUserId == expectedUserId {
           return token
         } else {
-          NSLog(
-            "OMI AUTH: Stored token user mismatch (token: %@, expected: %@) - clearing stale token",
-            tokenUserId, expectedUserId ?? "nil")
+          NSLog("OMI AUTH: Stored token user mismatch - clearing stale token")
           _ = sessionAttemptFence.commitIfCurrent(attempt) {
             clearTokens()
           }
@@ -2413,7 +2416,7 @@ class AuthService {
       if expectedUserId == nil || user.uid == expectedUserId {
         if expectedUserId == nil {
           // Backfill the missing userId
-          NSLog("OMI AUTH: expectedUserId is nil, backfilling from Firebase SDK user %@", user.uid)
+          NSLog("OMI AUTH: expectedUserId is nil, backfilling from Firebase SDK")
           guard await persistAuthenticatedOwner(user.uid, attempt: attempt) else {
             throw AuthError.notSignedIn
           }
@@ -2424,9 +2427,7 @@ class AuthService {
         }
         return tokenResult.token
       } else {
-        NSLog(
-          "OMI AUTH: Firebase SDK user mismatch (firebase: %@, expected: %@) - not using",
-          user.uid, expectedUserId ?? "nil")
+        NSLog("OMI AUTH: Firebase SDK user mismatch - not using")
       }
     }
 
@@ -2743,8 +2744,8 @@ class AuthService {
 
     guard httpResponse.statusCode == 200 else {
       NSLog(
-        "OMI AUTH: Firebase signInWithIdp error (HTTP %d): %@", httpResponse.statusCode,
-        Self.authErrorCodeForLog(data))
+        "OMI AUTH: Firebase signInWithIdp error: %@",
+        Self.authFailureForLog(status: httpResponse.statusCode, data: data))
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
     }
 

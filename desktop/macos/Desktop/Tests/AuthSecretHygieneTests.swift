@@ -49,12 +49,22 @@ final class AuthSecretHygieneTests: XCTestCase {
       (["error": "invalid_grant", "error_description": "eyJ.secret.token"], "invalid_grant"),
       (["error": ["message": "eyJhbGciOiJSUzI1NiJ9"]], "unrecognized"),
       (["error": "a@b.co"], "unrecognized"),
+      (["error": ["message": "alice rejected"]], "unrecognized"),
       (["detail": "code 4/0secret", "idToken": "eyJ.secret.token"], "unrecognized"),
     ]
     for (body, expected) in cases {
       XCTAssertEqual(AuthService.authErrorCodeForLog(try JSONSerialization.data(withJSONObject: body)), expected)
     }
     XCTAssertEqual(AuthService.authErrorCodeForLog(Data("eyJ.secret.token".utf8)), "not_json")
+  }
+
+  func testAuthLogFallsBackToHTTPStatusForUnrecognizedWords() throws {
+    for message in ["alice rejected", "ALICE", "NOT_A_PROVIDER_CODE"] {
+      let body = try JSONSerialization.data(withJSONObject: ["error": ["message": message]])
+      XCTAssertEqual(AuthService.authFailureForLog(status: 400, data: body), "HTTP 400")
+    }
+    let body = try JSONSerialization.data(withJSONObject: ["error": ["message": "USER_DISABLED : Alice"]])
+    XCTAssertEqual(AuthService.authFailureForLog(status: 400, data: body), "HTTP 400: USER_DISABLED")
   }
 
   func testSignOutClearsTheMachineWideNotionGrant() throws {
