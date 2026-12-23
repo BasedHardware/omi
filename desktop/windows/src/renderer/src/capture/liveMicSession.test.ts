@@ -73,13 +73,22 @@ vi.mock('../lib/sync/conversationSync', () => ({
   syncLocalConversation: (row: unknown) => syncLocalConversation(row)
 }))
 
+const track = vi.hoisted(() => vi.fn())
+vi.mock('../lib/recordingRecovery', () => ({ trackRecordingRecovery: track }))
+
 import {
   getLiveMicSessionHealth,
+  holdLiveMicResume,
   isLiveMicSessionActive,
   startLiveMicSession,
   waitForLiveMicSessionReady
 } from './liveMicSession'
-import { MAX_RECONNECT_ATTEMPTS, STABLE_CONNECTION_MS } from './liveRescue'
+import {
+  MAX_RECONNECT_ATTEMPTS,
+  RESUME_INTERVAL_MS,
+  RESUME_MIN_GAP_MS,
+  STABLE_CONNECTION_MS
+} from './liveRescue'
 import { LISTEN_CLOSED_ERROR, LISTEN_TRANSPORT_ERROR } from '../lib/transcriptionClient'
 
 const insertLocalConversation = vi.fn(async (_row: unknown) => {})
@@ -374,5 +383,142 @@ describe('startLiveMicSession in-place reconnect', () => {
     expect(reconnect).not.toHaveBeenCalled()
     expect(calls).toHaveLength(1)
     ctrl.stop()
+  })
+})
+
+describe('always-on resume after the reconnect budget is spent', () => {
+  let network: EventTarget
+  let command: (cmd: { type: string }) => void
+  let ctrl: ReturnType<typeof startLiveMicSession>
+
+  beforeEach(() => {
+    track.mockClear()
+    network = new EventTarget()
+    vi.stubGlobal('window', {
+      omi: {
+        insertLocalConversation,
+        notifyConversationsChanged,
+        onCaptureCommand: (cb: typeof command) => {
+          command = cb
+          return () => {
+            command = () => {}
+          }
+        }
+      },
+      addEventListener: network.addEventListener.bind(network),
+      removeEventListener: network.removeEventListener.bind(network)
+    })
+  })
+  afterEach(() => ctrl.stop())
+
+  const networkBack = (): boolean => network.dispatchEvent(new Event('online'))
+
+  async function failTenReconnects(message = 'outage', canResume = () => true): Promise<void> {
+    ctrl = startLiveMicSession(canResume)
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS; i++) {
+      latest().cb.onError(new Error(message))
+      await vi.advanceTimersByTimeAsync(32_000)
+    }
+    latest().cb.onError(new Error(message))
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1)
+    expect(getLiveMicSessionHealth()).toBe('failed')
+  }
+
+  it('starts a new session when the network returns, and reports the recovery', async () => {
+    await failTenReconnects()
+    const lostId = latest().clientConversationId
+    await vi.advanceTimersByTimeAsync(RESUME_MIN_GAP_MS)
+    networkBack()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+    expect(latest().clientConversationId).not.toBe(lostId)
+    latest().cb.onBackend('omi')
+    expect(getLiveMicSessionHealth()).toBe('ready')
+    latest().cb.onLine({ id: 'n1', text: 'back again' })
+    expect(track.mock.calls.map((c) => c[0].outcome)).toEqual(['degraded', 'recovered'])
+    expect(track.mock.calls[1][1]).toEqual({ outage_seconds: 10 })
+  })
+
+  it('starts a new session when the PC wakes', async () => {
+    await failTenReconnects()
+    await vi.advanceTimersByTimeAsync(RESUME_MIN_GAP_MS)
+    command({ type: 'system-wake' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+  })
+
+  it('tries once a minute while the outage lasts, without restarting the short backoff', async () => {
+    await failTenReconnects()
+    for (let i = 1; i <= 3; i++) {
+      await vi.advanceTimersByTimeAsync(RESUME_INTERVAL_MS - 1)
+      expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + i)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1 + i)
+      latest().cb.onBackend('omi') // an open that drops at once is not recovery
+      latest().cb.onError(new Error('outage'))
+    }
+    expect(track).toHaveBeenCalledOnce() // one outage, one event
+  })
+
+  it('a flapping network cannot retry faster than the minimum gap', async () => {
+    await failTenReconnects()
+    for (let i = 0; i < 9; i++) {
+      networkBack()
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+  })
+
+  it.each([
+    'Unexpected server response: 403',
+    'Omi transcription stopped: Omi /v4/listen closed (1008) Auth error',
+    'Firebase: Error (auth/user-token-expired).'
+  ])('never retries a sign-in refusal: %s', async (message) => {
+    await failTenReconnects(message)
+    networkBack()
+    await vi.advanceTimersByTimeAsync(10 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1)
+  })
+
+  it('never retries a quota refusal', async () => {
+    ctrl = startLiveMicSession(() => true)
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onError(new Error('trial_expired'))
+    networkBack()
+    await vi.advanceTimersByTimeAsync(10 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('stays stopped while the setting (or the switch) is off, and resumes once it is on', async () => {
+    let on = false
+    await failTenReconnects('outage', () => on)
+    networkBack()
+    await vi.advanceTimersByTimeAsync(5 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1)
+    expect(track).not.toHaveBeenCalled()
+    on = true
+    await vi.advanceTimersByTimeAsync(RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+  })
+
+  it('does not open a second mic lane next to a meeting that owns the mic', async () => {
+    await failTenReconnects()
+    const release = holdLiveMicResume()
+    await vi.advanceTimersByTimeAsync(3 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1)
+    release()
+    await vi.advanceTimersByTimeAsync(RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 2)
+  })
+
+  it('stop() (sign-out or setting off) ends the retries', async () => {
+    await failTenReconnects()
+    ctrl.stop()
+    networkBack()
+    await vi.advanceTimersByTimeAsync(5 * RESUME_INTERVAL_MS)
+    expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1)
   })
 })

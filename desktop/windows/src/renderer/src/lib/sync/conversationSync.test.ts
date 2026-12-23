@@ -14,7 +14,18 @@ vi.mock('../apiClient', () => ({
 }))
 vi.mock('../preferences', () => ({ getPreferences: () => ({ language: 'en' }) }))
 
-import { resyncConversation, syncLocalConversation } from './conversationSync'
+const recovery = vi.hoisted(() => ({ enabled: true, track: vi.fn() }))
+vi.mock('../recordingRecovery', () => ({
+  recordingRecoveryEnabled: () => recovery.enabled,
+  trackRecordingRecovery: recovery.track
+}))
+
+import {
+  __resetRetryThrottle,
+  resyncConversation,
+  retryUnsyncedConversations,
+  syncLocalConversation
+} from './conversationSync'
 
 const SEGS: SyncSegment[] = [
   { text: 'hi', speaker: 'SPEAKER_0', speaker_id: 0, is_user: true, person_id: null, start: 0, end: 1 }
@@ -37,6 +48,9 @@ let store: Map<string, LocalConversation>
 let claim: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  recovery.enabled = true
+  recovery.track.mockClear()
+  __resetRetryThrottle()
   post.mockReset().mockResolvedValue({ data: { id: 'cloud-new' } })
   listRecent.mockReset().mockResolvedValue({ data: [] })
   store = new Map()
@@ -113,5 +127,60 @@ describe('resyncConversation — manual recovery of a wedged row (M2)', () => {
     expect(await resyncConversation('local-1')).toBeNull()
     expect(await resyncConversation('nope')).toBeNull()
     expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('recordings over the server segment limit', () => {
+  const LONG: SyncSegment[] = Array.from({ length: 502 }, (_, i) => ({ ...SEGS[0], text: `t${i}` }))
+  const postedSegments = (): SyncSegment[] => post.mock.calls[0][1].transcript_segments
+  const http = (status: number): unknown => ({ isAxiosError: true, response: { status } })
+  const stuck = (over: Partial<LocalConversation> = {}): LocalConversation =>
+    row({ segments: LONG, syncState: 'failed', syncAttempts: 10, syncError: 'HTTP 422', ...over })
+
+  it('uploads at most 500 segments, keeps the stored row whole, and reports it', async () => {
+    store.set('local-1', row({ segments: LONG }))
+    expect(await syncLocalConversation(row({}))).toMatchObject({ status: 'done' })
+    expect(postedSegments()).toHaveLength(500)
+    expect(postedSegments().map((s) => s.text).join(' ')).toBe(LONG.map((s) => s.text).join(' '))
+    expect(store.get('local-1')!.segments).toHaveLength(502)
+    expect(recovery.track.mock.calls[0][0]).toMatchObject({
+      reason: 'segment_limit',
+      outcome: 'recovered'
+    })
+  })
+
+  it('switch off: sends every segment, and an exhausted row stays exhausted', async () => {
+    recovery.enabled = false
+    store.set('local-1', row({ segments: LONG }))
+    await syncLocalConversation(row({}))
+    expect(postedSegments()).toHaveLength(502)
+    expect(recovery.track).not.toHaveBeenCalled()
+    store.set('local-1', stuck())
+    expect(await retryUnsyncedConversations([stuck()])).toBe(false)
+    expect(post).toHaveBeenCalledOnce()
+  })
+
+  it('retries a row that ran out of attempts on size alone', async () => {
+    store.set('local-1', stuck())
+    expect(await retryUnsyncedConversations([stuck()])).toBe(true)
+    expect(claim).toHaveBeenCalledWith('local-1', true)
+    expect(postedSegments()).toHaveLength(500)
+  })
+
+  it('gives fresh attempts only once, and only for a size refusal', async () => {
+    post.mockRejectedValue(http(422))
+    store.set('local-1', stuck())
+    await retryUnsyncedConversations([stuck()])
+    const after = store.get('local-1')!
+    expect(after).toMatchObject({ syncState: 'failed', syncError: 'compacted: HTTP 422' })
+    for (const c of [
+      { ...after, syncAttempts: 10 },
+      stuck({ syncError: 'HTTP 500' }),
+      stuck({ segments: SEGS })
+    ]) {
+      __resetRetryThrottle()
+      await retryUnsyncedConversations([c])
+    }
+    expect(post).toHaveBeenCalledOnce()
   })
 })

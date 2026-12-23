@@ -288,6 +288,8 @@ export type CaptureCommand =
   // Rebuild the warm mic graph (silent-mic recovery escalation, A7b) — the capture
   // window tears down + reopens getUserMedia with a retry ladder. Fire-and-forget.
   | { type: 'ptt-rebuild' }
+  // Main → capture window: the PC resumed or was unlocked.
+  | { type: 'system-wake' }
   // A decorative desktop-video session (the screen-record mode's preview stream).
   // `sourceId` is the user-picked capture source; the capture window falls back to
   // the primary screen when it's absent.
