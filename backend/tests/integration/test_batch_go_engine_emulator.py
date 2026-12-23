@@ -481,3 +481,68 @@ async def test_external_rollback_firestore_cost(plane, monkeypatch, count, mode)
         receipt = sync_content_reference(direct, uid, content).get().to_dict()
         assert (receipt['engine'], receipt['engine_epoch'], receipt['job_id']) == ('go', 1, handle)
         assert receipt['status'] == ('owner_cancelled' if cancelled else 'go_session_receipt')
+
+
+@pytest.mark.asyncio
+async def test_private_handback_excludes_sync_then_recovers_after_expiry(plane, monkeypatch):
+    from datetime import timedelta
+    from database import batch_engine_pin as fence
+    from database.sync_ledger import sync_content_reference
+    from utils.batch_pipeline import go_session, go_session_intake
+
+    client, store, uid = plane
+    owner = fence.owner_reference(store, uid)
+    owner.set({'batch_engine': 'to_go', 'batch_engine_epoch': 4, fence.EXTERNAL_PIN: True})
+    monkeypatch.setattr(fence, 'external_batch_rollback_active', lambda: True)
+    monkeypatch.setattr(fence, 'step0_session_cohort_contains', lambda _: False)
+    token = uuid4().hex
+    content = 'a' * 64
+    calls = []
+
+    def guard(tx, snapshot, page):
+        assert snapshot['batch_engine_epoch'] == 4
+
+    def seal(subject, epoch, cursor):
+        calls.append(cursor)
+        return [] if cursor else [(content, 'bp_go_' + content, False)]
+
+    monkeypatch.setattr(go_session, 'sealed_receipts', seal)
+    parked = fence.park_external_go_owner(
+        store, uid, operator_check=guard, operator_token=token, operator_proof='test-proof'
+    )
+    for cursor in ('', content):
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable):
+            await go_session_intake.resume_external_handback(uid, store, parked)
+        assert owner.get().to_dict().get('go_batch_handback_cursor', '') == cursor
+        if not cursor:
+            assert (
+                fence.finish_external_go_handback(store, uid, 4, operator_check=guard, operator_token=token) == parked
+            )
+    assert calls == ['']
+    original = sync_content_reference(client, uid, content).get()
+    owner.update({f'{fence.HANDBACK_LEASE}.until': original.read_time - timedelta(seconds=1)})
+    with pytest.raises(fence.GoCohortRefused):
+        fence.finish_external_go_handback(store, uid, 4, operator_check=guard, operator_token=token)
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable):
+        await go_session_intake.resume_external_handback(uid, store, parked)
+    assert calls == ['']
+    next_token = uuid4().hex
+    assert (
+        fence.park_external_go_owner(
+            store,
+            uid,
+            operator_check=guard,
+            operator_token=next_token,
+            operator_proof='test-proof',
+            reclaim_after=content,
+        )
+        == parked
+    )
+    with pytest.raises(fence.GoCohortRefused):
+        fence.finish_external_go_handback(store, uid, 4, operator_check=guard, operator_token=token)
+    assert fence.finish_external_go_handback(
+        store, uid, 4, operator_check=guard, operator_token=next_token
+    ) == fence.EnginePin('python', 5)
+    assert calls == ['', content]
+    assert sync_content_reference(client, uid, content).get().update_time == original.update_time
+    assert owner.get().to_dict() == {'batch_engine': 'python', 'batch_engine_epoch': 5}

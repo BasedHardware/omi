@@ -314,3 +314,77 @@ func TestExternalHandbackConcurrentInsertIsAtomic(t *testing.T) {
 		f.advance(t, false, ErrReceiptConflict)
 	}
 }
+
+func TestExternalHandbackOperatorLease(t *testing.T) {
+	f := newExternalFixture(t)
+	f.start(t)
+	f.ramp(t, 0)
+	f.receipts(t, 101)
+	f.advance(t, false, nil)
+	hash := strings.TrimPrefix(f.owner, "batch_pipeline_prod_owners/")
+	owner := f.get(t, f.owner)
+	cursor := fmt.Sprintf("%064x", 100)
+	lease := externalRow{"token": "operator", "epoch": int64(1), "until": f.Clock.Now().Add(time.Hour)}
+	owner[handbackLease] = lease
+	f.put(t, f.owner, owner)
+	f.advance(t, false, queue.ErrState)
+	// Even a stale worker with a matching cursor cannot advance or finish.
+	page := externalPage{epoch: 1, after: cursor}
+	id := fmt.Sprintf("%064x", 101)
+	for _, receipts := range [][]ExternalReceipt{nil, {{ContentID: id, Handle: "bp_go_" + id}}} {
+		err := f.Docs.Fenced(t.Context(), externalUID, string(externalUID), func(tx *docstore.Tx) error {
+			return page.commit(tx, string(externalUID), hash, receipts, f.Clock.Now())
+		})
+		if !errors.Is(err, queue.ErrState) {
+			t.Fatalf("operator page advanced: %v", err)
+		}
+	}
+	if f.get(t, f.owner)[cursorField] != cursor || f.db.Exists(t, f.ledger+id) {
+		t.Fatal("lease did not fence receipts")
+	}
+	for _, bad := range []any{nil, externalRow{}, externalRow{"token": "x", "epoch": int64(2), "until": f.Clock.Now().Add(-time.Hour)}} {
+		owner[handbackLease] = bad
+		f.put(t, f.owner, owner)
+		f.advance(t, false, queue.ErrState)
+	}
+	lease["until"] = f.Clock.Now().Add(-time.Hour)
+	owner[handbackLease] = lease
+	f.put(t, f.owner, owner)
+	// The SQL purge changed a receipt behind this cursor. An expiry
+	// cannot allow a normal page or a stale empty-page commit to skip it.
+	prior := fmt.Sprintf("%064x", 2)
+	tag, err := f.Sessions.pool.Exec(t.Context(), "UPDATE session_external_receipts SET cancelled=true WHERE uid=$1 AND content_id=$2", string(externalUID), prior)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("cancel: %v %v", tag, err)
+	}
+	f.advance(t, false, queue.ErrState)
+	err = f.Docs.Fenced(t.Context(), externalUID, string(externalUID), func(tx *docstore.Tx) error {
+		return page.commit(tx, string(externalUID), hash, nil, f.Clock.Now())
+	})
+	if !errors.Is(err, queue.ErrState) || f.get(t, f.owner)[cursorField] != cursor || f.db.Exists(t, f.ledger+id) ||
+		f.get(t, f.ledger+prior)["status"] != "go_session_receipt" {
+		t.Fatalf("expired operator cursor released or overwritten: %v", err)
+	}
+}
+
+func TestExternalHandbackExpiredBeforeFirstPage(t *testing.T) {
+	f := newExternalFixture(t)
+	f.start(t)
+	f.ramp(t, 0)
+	f.receipts(t, 101)
+	owner := f.get(t, f.owner)
+	owner["batch_engine"] = "to_python"
+	lease := externalRow{"token": "operator", "epoch": int64(1), "until": f.Clock.Now().Add(time.Hour)}
+	owner[handbackLease] = lease
+	f.put(t, f.owner, owner)
+	f.advance(t, false, queue.ErrState)
+	lease["until"] = f.Clock.Now().Add(-time.Hour)
+	f.put(t, f.owner, owner)
+	f.advance(t, false, nil)
+	if _, ok := f.get(t, f.owner)[handbackLease]; ok {
+		t.Fatal("expired lease survived the first page")
+	}
+	f.advance(t, false, nil)
+	f.advance(t, true, nil)
+	f.checkRestored(t)
+}

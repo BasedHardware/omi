@@ -51,25 +51,43 @@ func (t *Tx) GetVersion(ref Ref, dst any) (time.Time, error) {
 // GetTimestamps reads both server timestamps in the same snapshot as the
 // fields. A subsequent edit changes the update time even for title-only edits.
 func (t *Tx) GetTimestamps(ref Ref, dst any) (created, updated time.Time, err error) {
+	snapshot, err := t.readSnapshot(ref, dst)
+	if err != nil || !snapshot.Exists() {
+		return time.Time{}, time.Time{}, err
+	}
+	return snapshot.CreateTime, snapshot.UpdateTime, nil
+}
+
+// GetReadTime returns the server read timestamp for an existing document.
+// Lease checks must share the writer's snapshot clock, not a process clock.
+func (t *Tx) GetReadTime(ref Ref, dst any) (time.Time, error) {
+	snapshot, err := t.readSnapshot(ref, dst)
+	if err != nil || !snapshot.Exists() {
+		return time.Time{}, err
+	}
+	return snapshot.ReadTime, nil
+}
+
+func (t *Tx) readSnapshot(ref Ref, dst any) (*firestore.DocumentSnapshot, error) {
 	snapshots, err := t.tx.GetAll([]*firestore.DocumentRef{t.store.client.Doc(ref.path)})
 	if status.Code(err) == codes.NotFound {
 		// A failed RPC says nothing about whether this document exists.
-		return time.Time{}, time.Time{}, classifyMarkerRead(err)
+		return nil, classifyMarkerRead(err)
 	}
 	if err != nil {
-		return time.Time{}, time.Time{}, err
+		return nil, err
 	}
 	if len(snapshots) != 1 || snapshots[0] == nil {
-		return time.Time{}, time.Time{}, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
+		return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
 	}
 	snapshot := snapshots[0]
 	if !snapshot.Exists() {
-		return time.Time{}, time.Time{}, nil
+		return snapshot, nil
 	}
 	if err := snapshot.DataTo(dst); err != nil {
-		return time.Time{}, time.Time{}, &CallError{Kind: KindRejected, Code: "Undecodable"}
+		return nil, &CallError{Kind: KindRejected, Code: "Undecodable"}
 	}
-	return snapshot.CreateTime, snapshot.UpdateTime, nil
+	return snapshot, nil
 }
 
 // HasChildren reads at most one child from the named collection in this transaction.

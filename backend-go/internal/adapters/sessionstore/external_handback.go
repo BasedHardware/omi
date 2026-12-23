@@ -13,6 +13,39 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+const handbackLease = "go_batch_handback_lease"
+
+// The checked Sync operator parks and claims the epoch in a single write.
+// Check both before sealing and when committing a page or reopening Python.
+func handbackOwner(tx *docstore.Tx, hash string) (docstore.Ref, externalRow, error) {
+	ref, err := docstore.Doc("batch_pipeline_prod_owners", hash)
+	if err != nil {
+		return ref, nil, err
+	}
+	var owner externalRow
+	now, err := tx.GetReadTime(ref, &owner)
+	if err != nil {
+		return ref, nil, err
+	}
+	if raw, set := owner[handbackLease]; set {
+		// A purge may have changed cancellations behind an interrupted cursor.
+		// Only the checked operator can re-verify that entire imported prefix.
+		if _, imported := owner[cursorField]; imported {
+			return ref, nil, queue.ErrState
+		}
+		lease, mapped := raw.(externalRow)
+		token, isToken := lease["token"].(string)
+		epoch, isEpoch := lease["epoch"].(int64)
+		until, valid := lease["until"].(time.Time)
+		if !mapped || !isToken || !isEpoch || token == "" || epoch <= 0 ||
+			owner["batch_engine_epoch"] != epoch || owner["batch_engine"] != "to_python" ||
+			!valid || now.IsZero() || now.Before(until) {
+			return ref, nil, queue.ErrState
+		}
+	}
+	return ref, owner, nil
+}
+
 type externalPage struct {
 	epoch, generation int64
 	after             string
@@ -57,7 +90,7 @@ func (e ExternalOwners) Handback(ctx context.Context, live docstore.Live, epoch 
 
 func parkExternal(tx *docstore.Tx, uid, hash string, epoch int64) (externalPage, error) {
 	page := externalPage{epoch: epoch}
-	ref, owner, err := externalRead(tx, "batch_pipeline_prod_owners", hash)
+	ref, owner, err := handbackOwner(tx, hash)
 	if err != nil {
 		return page, err
 	}
@@ -93,7 +126,7 @@ func parkExternal(tx *docstore.Tx, uid, hash string, epoch int64) (externalPage,
 }
 
 func (p externalPage) commit(tx *docstore.Tx, uid, hash string, receipts []ExternalReceipt, expires time.Time) error {
-	ref, owner, err := externalRead(tx, "batch_pipeline_prod_owners", hash)
+	ref, owner, err := handbackOwner(tx, hash)
 	if err != nil {
 		return err
 	}
@@ -109,14 +142,20 @@ func (p externalPage) commit(tx *docstore.Tx, uid, hash string, receipts []Exter
 	if generation != p.generation {
 		return queue.ErrState
 	}
+	updates := externalRow{}
+	if _, set := owner[handbackLease]; set {
+		updates[handbackLease] = docstore.DeleteField
+	}
 	if len(receipts) == 0 {
-		return tx.Update(ref, externalRow{"batch_engine": "python", "batch_engine_epoch": p.epoch + 1,
-			cursorField: docstore.DeleteField, externalFlag: docstore.DeleteField})
+		updates["batch_engine"], updates["batch_engine_epoch"] = "python", p.epoch+1
+		updates[cursorField], updates[externalFlag] = docstore.DeleteField, docstore.DeleteField
+		return tx.Update(ref, updates)
 	}
 	if err := p.project(tx, uid, receipts, expires); err != nil {
 		return err
 	}
-	return tx.Update(ref, externalRow{cursorField: receipts[len(receipts)-1].ContentID})
+	updates[cursorField] = receipts[len(receipts)-1].ContentID
+	return tx.Update(ref, updates)
 }
 
 func (p externalPage) project(tx *docstore.Tx, uid string, receipts []ExternalReceipt, expires time.Time) error {
