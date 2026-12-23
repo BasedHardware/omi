@@ -4,12 +4,15 @@
 // PHONE_EXPLORE=<text> limits it to cases whose name contains the text.
 
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -116,19 +119,38 @@ void main() {
   String describe(Wal wal) {
     final w = phone.row(wal);
     return 'status=${w.status.name} retries=${w.retryCount} reason=${w.uploadRejectionReason} job=${w.jobId != null}'
-        ' phoneOnly=${w.onDeviceOnly} audio=${phone.hasAudio(wal)}';
+        ' phoneOnly=${w.onDeviceOnly} audio=${phone.hasAudio(wal)}'
+        ' parked=${phone.parked(wal)} shown=${w.syncDisplayState.name} can=${w.processing.name}';
   }
 
   /// Opens the app twice a day for [days] with a healthy server. Null when nothing arrives.
-  Future<double?> heal(List<Wal> wals, {int days = 16, bool reconnect = false}) async {
+  Future<double?> heal(List<Wal> wals, {int days = 16}) async {
     for (var half = 0; half < days * 2; half++) {
       if (half.isEven) await phone.boot();
-      if (reconnect) await phone.sync.resetExhaustedAutoRetries();
       await phone.pass();
       if (wals.every((w) => gone(phone.row(w)))) return half / 2;
       server!.advance(const Duration(hours: 12, minutes: 7));
     }
     return null;
+  }
+
+  /// What is left for a person to try: Retry on the recording, then "use this month's minutes".
+  Future<String> byHand(List<Wal> wals) async {
+    final tried = <String>[];
+    for (final wal in wals) {
+      if (gone(phone.row(wal))) continue;
+      SyncRateLimiter.instance.clear();
+      await server!.log();
+      final row = phone.row(wal)..prepareManualRetry();
+      try {
+        await phone.sync.syncWal(wal: row);
+      } catch (_) {}
+      final sent = (await server.log()).where((s) => s.isUpload).toList();
+      if (!gone(phone.row(wal))) await phone.sync.releaseKeptAudioForUpload();
+      if (!gone(phone.row(wal))) await phone.pass();
+      tried.add('${gone(phone.row(wal)) ? 'recovered' : 'NOT recovered'} by hand (${sent.length} sent)');
+    }
+    return tried.join(' ; ');
   }
 
   void report(String name, double? days, Iterable<Wal> wals, List<Seen> last) {
@@ -138,7 +160,7 @@ void main() {
   }
 
   void probe(String name, Future<void> Function() body) =>
-      test(name, body, skip: server == null || !name.contains(only), timeout: const Timeout(Duration(minutes: 6)));
+      test(name, body, skip: server == null || !name.contains(only), timeout: const Timeout(Duration(minutes: 30)));
 
   for (final MapEntry(key: name, value: reply) in answers.entries) {
     for (final hours in [1, 73]) {
@@ -159,8 +181,7 @@ void main() {
         var days = await heal([...wals, fresh]);
         if (days == null) {
           report('$name for ${hours}h', days, [...wals, fresh], seen);
-          days = await heal([...wals, fresh], days: 2, reconnect: true);
-          report('$name for ${hours}h, then reconnect', days, [...wals, fresh], const []);
+          print('ROW   $name for ${hours}h: ${await byHand([...wals, fresh])}');
         } else {
           report('$name for ${hours}h', days, [...wals, fresh], seen);
         }
@@ -188,6 +209,7 @@ void main() {
       final fresh = await phone.record();
       final days = await heal([wal, fresh]);
       report('$name (left $before)', days, [wal, fresh], seen);
+      if (days == null) print('ROW   $name: ${await byHand([wal, fresh])}');
     });
   }
 
@@ -227,6 +249,7 @@ void main() {
       server!.advance(const Duration(hours: 24, minutes: 7));
     }
     report('$name (uploads $uploads)', arrived, wals, last);
+    if (arrived == null) print('ROW   $name: ${await byHand(wals)}');
   }
 
   void life(String name, Future<void> Function() body) => probe('life $name', body);
@@ -459,6 +482,126 @@ void main() {
       await phone.boot();
     }
     report('40 refused files, 10 uploads a day', arrived, [old], const []);
+  });
+
+  life('answer lost', () async {
+    final wal = await phone.record();
+    await phone.pass();
+    phone.row(wal)
+      ..status = WalStatus.miss
+      ..jobId = null;
+    await settle('the 202 was lost and the file is sent again', [wal]);
+  });
+  life('job lost on the server', () async {
+    final wal = await phone.record();
+    await phone.pass();
+    for (final table in ['jobs', 'intakes']) {
+      final path = 'batch_pipeline_dev_$table';
+      for (final id in await server!.control('docs', {'path': path}) as List) {
+        await server.control('doc_delete', {'path': '$path/$id'});
+      }
+    }
+    for (var i = 0; i < 4; i++) {
+      server!.advance(const Duration(hours: 1));
+      await phone.pass();
+    }
+    final after = describe(wal);
+    await phone.boot();
+    await settle('job rows gone, content receipt left ($after)', [wal]);
+    print('ROW   polls ${await phone.pass()}');
+  });
+  life('signed out while the server has it', () async {
+    final uid = phone.uid;
+    final wal = await phone.record();
+    await phone.pass();
+    await phone.signOut();
+    await phone.boot(as: uid);
+    await settle('signed out while the server has it', [wal]);
+  });
+  life('long waits then out of minutes', () async {
+    final wal = await phone.record();
+    await server!.edge(answers['503 pending daily']!);
+    for (var i = 0; i < 8; i++) {
+      await phone.pass();
+      server.advance(const Duration(hours: 25));
+      await phone.boot();
+    }
+    await server.edge(answers['202 kept_on_device']!);
+    await phone.pass();
+    await server.edge(null);
+    await settle('a week of record waits, then out of minutes', [wal]);
+  });
+  life('job answer then out of minutes', () async {
+    final wal = await copyOf('c', 's', endedAgo: const Duration(minutes: 5));
+    await server!.edge(answers['202 kept_on_device']!);
+    await phone.pass();
+    await server.edge(null);
+    await settle('live copy, then out of minutes', [wal]);
+  });
+
+  // Random sequences. A signature is how a file ended up; a full pass that adds none is the stopping rule.
+  probe('fuzz', () async {
+    final found = <String, String>{};
+    final names = answers.keys.toList();
+    final from = int.tryParse(Platform.environment['PHONE_FUZZ_SEED'] ?? '') ?? 1;
+    for (var seed = from; seed < from + 200; seed++) {
+      final rng = Random(seed);
+      final uid = 'phone-fuzz-$seed';
+      await server!.edge(null);
+      await server.control('user', {'uid': uid});
+      phone = Phone(server, dir, uid);
+      PlatformManager.initializeForLocalHarness(deviceIdHash: '01234567');
+      await phone.boot(as: uid);
+      final wals = [await phone.record(), await copyOf('c', 's', bind: rng.nextBool())];
+      final steps = <String>[];
+      for (var i = 0; i < 6; i++) {
+        final op = rng.nextInt(12);
+        if (op < 6) {
+          final name = names[rng.nextInt(names.length)];
+          await server.edge(answers[name]!);
+          steps.add(name);
+        } else if (op == 6) {
+          await server.edge(null);
+          steps.add('healthy');
+        } else if (op == 7) {
+          final skew = Duration(days: rng.nextBool() ? 400 : -400);
+          server.advance(skew);
+          await phone.pass();
+          server.advance(-skew);
+          steps.add('clock ${skew.inDays}d');
+        } else if (op == 8) {
+          await phone.signOut();
+          await phone.boot(as: uid);
+          steps.add('sign out and in');
+        } else if (op == 9) {
+          PlatformManager.initializeForLocalHarness(deviceIdHash: 'aaaaaaa${rng.nextInt(9)}');
+          steps.add('new device id');
+        } else if (op == 10) {
+          await pin(rng.nextBool() ? 'go' : 'python', i + 1);
+          steps.add('Go pin change');
+        } else {
+          phone.offline();
+          steps.add('offline');
+        }
+        await phone.pass();
+        server.advance(Duration(hours: const [1, 6, 25, 73][rng.nextInt(4)]));
+        await phone.boot();
+      }
+      await server.edge(null);
+      await pin('python', 9);
+      await heal(wals, days: 10);
+      for (final wal in wals) {
+        final w = phone.row(wal);
+        if (gone(w)) continue;
+        final signature = '${wal == wals.first ? 'plain' : 'live copy'} ${w.syncDisplayState.name}'
+            ' ${w.uploadRejectionReason ?? ''} parked=${phone.parked(wal)} can=${w.processing.name}'
+            ' cooldown=${SyncRateLimiter.instance.reason?.name}';
+        if (found.containsKey(signature)) continue;
+        found[signature] = 'seed $seed: ${steps.join(', ')}';
+        print('ROW fuzz | $signature | ${found[signature]} | ${await byHand([wal])}');
+      }
+    }
+    print('ROW fuzz | ${found.length} end states in 200 sequences from seed $from');
   });
 
   // ---- With --go: the real Go session service behind the API.

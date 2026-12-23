@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -118,6 +119,7 @@ class Phone {
   final Directory dir;
   final String uid;
   late LocalWalSyncImpl sync;
+  late RecordingWaitDeferrals waits;
   int _seq = 0;
   int _requests = 0;
   int? _limit;
@@ -177,23 +179,31 @@ class Phone {
       }
     }
 
+    waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+    final gate = SyncUploadGate(
+      limiter: SyncRateLimiter.instance,
+      uploader: upload,
+      fairUseStatusLoader: getFairUseStatus,
+      recordingWaits: waits,
+    );
     next = LocalWalSyncImpl(
       _Listener(),
+      jobPoller: SyncJobPoller.instance
+        ..resetForTesting()
+        ..persistMissingWith(PreferencesSyncJobMissingStore()),
       sleep: (d) async => server.advance(d),
       periodic: (_, __) => _NoTimer(),
       freeDiskBytes: () async => 1 << 40,
-      uploadGate: SyncUploadGate(
-        limiter: SyncRateLimiter.instance,
-        uploader: upload,
-        fairUseStatusLoader: getFairUseStatus,
-        recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true),
-      ),
+      uploadGate: gate,
     );
     sync = next;
     sync.start();
     await sync.walReady;
-    // SyncProvider does this once per cold start, before the first pass.
+    // What main, SyncProvider and UserProvider do once per cold start, before the first pass.
+    await gate.reconcileFairUseStatus();
     await sync.resetExhaustedAutoRetries();
+    final cloudSync = await getPrivateCloudSyncEnabled();
+    if (cloudSync != null) waits.confirmAccountSync(owner, cloudSync);
     await sync.testWalIoQuiescent;
   }
 
@@ -256,6 +266,9 @@ class Phone {
 
   /// The row for [name] after a restart may be a new object, so look it up by file.
   Wal row(Wal wal) => sync.testWals.firstWhere((w) => w.filePath == wal.filePath);
+
+  /// The app will never send this file again by itself.
+  bool parked(Wal wal) => waits.isParked(RecordingWaitDeferrals.key(filePath: wal.filePath));
 
   bool hasAudio(Wal wal) => File('${dir.path}/${wal.filePath}').existsSync();
 
