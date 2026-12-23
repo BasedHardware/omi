@@ -41,9 +41,9 @@ The process remembers the highest generation read from Firestore per channel.
 `OMI_DESKTOP_SPARKLE_BRIDGE_BUILD` and `OMI_DESKTOP_SPARKLE_BRIDGE_TAG` name one macOS release,
 the last signed with the previous EdDSA key and the first to embed the current one. While both
 are set, the appcast offers it to a Sparkle client whose User-Agent version is older. Unset, or
-not naming one release, means off. If the release list lacks it, the latest is served and
-`desktop_sparkle_bridge_missed` is logged. Python also asks GitHub for the tag; Go does not,
-since its list holds the newest 2,000 releases.
+not naming one release, means off. If the release list lacks it, GitHub is asked for the tag and
+the answer is cached (Go in Redis, Python in memory): one hour when found, one minute when not.
+If it still cannot be served, the latest is, and `desktop_sparkle_bridge_missed` is logged.
 
 ## Crash and race table
 

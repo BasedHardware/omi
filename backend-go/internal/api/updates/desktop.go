@@ -142,7 +142,13 @@ func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (
 		if err := u.loadRaw(ctx, call, l); err != nil {
 			return page{}, err
 		}
-		if items := rules.BridgeItems(u.ports.Bridge, req.identity, l.raw); len(items) > 0 {
+		items := rules.BridgeItems(u.ports.Bridge, req.identity, l.raw)
+		if len(items) == 0 {
+			if release, found := u.ports.Releases.ByTag(ctx, call, u.ports.Bridge.Tag()); found {
+				items = rules.BridgeItems(u.ports.Bridge, req.identity, []rules.Release{release})
+			}
+		}
+		if len(items) > 0 {
 			return appcastPage(items, req.platform), nil
 		}
 		u.ports.BridgeMissed(u.ports.Bridge.Tag())

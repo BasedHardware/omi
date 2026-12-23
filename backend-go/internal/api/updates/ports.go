@@ -35,6 +35,9 @@ type ReleaseList struct {
 type Releases interface {
 	// Load returns a feed's releases; an error is the request's own end.
 	Load(ctx context.Context, call apix.Call, feed Feed) (ReleaseList, error)
+	// ByTag returns one desktop release the list no longer reaches; found is false when it
+	// could not be read.
+	ByTag(ctx context.Context, call apix.Call, tag string) (release rules.Release, found bool)
 }
 
 // PointerLookup is what is known about one macOS channel pointer.
@@ -101,7 +104,7 @@ type Ports struct {
 	Mode PointerMode
 	// Bridge is the Sparkle key-rotation bridge; the zero value is none.
 	Bridge rules.SparkleBridge
-	// BridgeMissed reports that the bridge was due but the release list could not supply it.
+	// BridgeMissed reports that the bridge was due but no servable release was found for its tag.
 	BridgeMissed func(tag string)
 }
 

@@ -41,6 +41,7 @@ type world struct {
 	mode updates.PointerMode
 
 	bridge       rules.SparkleBridge
+	byTag        map[string]rules.Release
 	bridgeMisses []string
 }
 
@@ -60,6 +61,11 @@ func (w *world) Load(_ context.Context, call apix.Call, feed updates.Feed) (upda
 		source = rules.ListEmpty
 	}
 	return updates.ReleaseList{Releases: w.lists[feed], Source: source}, nil
+}
+
+func (w *world) ByTag(_ context.Context, _ apix.Call, tag string) (rules.Release, bool) {
+	release, ok := w.byTag[tag]
+	return release, ok
 }
 
 func (w *world) Resolve(_ context.Context, _ apix.Call, channel rules.Channel) updates.PointerLookup {

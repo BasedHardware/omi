@@ -111,6 +111,18 @@ func TestABridgeThatCannotBeServedIsReportedAndTheLatestIsServed(t *testing.T) {
 	}
 }
 
+func TestABridgeTheListNoLongerReachesIsFoundByItsTag(t *testing.T) {
+	w := bridgeWorld(t)
+	list := w.lists[updates.FeedDesktop]
+	w.lists[updates.FeedDesktop], w.byTag = list[:2], map[string]rules.Release{bridgeTag: list[2]}
+	for identity, signature := range map[string]string{"stable": "bridge-sig", "beta": "bridge-beta-sig"} {
+		text := appcastFor(t, w, "Omi/0.12.585 Sparkle/2.9.4", "identity", identity)
+		if !strings.Contains(text, `"`+signature+`"`) || len(w.bridgeMisses) != 0 {
+			t.Errorf("%s: misses %v, %s", identity, w.bridgeMisses, text)
+		}
+	}
+}
+
 func TestABridgeMustNameOneMacRelease(t *testing.T) {
 	if bridge, ok := rules.ParseSparkleBridge("", ""); !ok || bridge != (rules.SparkleBridge{}) {
 		t.Errorf("unset: %v %t", bridge, ok)
