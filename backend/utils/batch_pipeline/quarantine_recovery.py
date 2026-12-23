@@ -74,6 +74,7 @@ from database.batch_pipeline_quarantine_recovery import (
     RECOVERY_PARKED_LANGUAGE_CURSOR,
     empty_asr_hour_count,
     empty_asr_recovery_unattempted,
+    empty_asr_walk_start,
     parked_empty_asr_candidates,
     fresh_recovery_candidates,
     recovery_walk_cursor,
@@ -1175,7 +1176,9 @@ class QuarantineRecovery:
         scope_key = hashlib.sha256(','.join(sorted(owners)).encode()).hexdigest()[:16] if owners else prev_scope
         after = prev_after if (owners and prev_scope == scope_key) else None
         new_after = after
-        if owners and unparked_this_pass < per_pass_cap:
+        walk_started_at = empty_asr_walk_start(cursor, scope_key, now) if owners else None
+        if walk_started_at is not None and unparked_this_pass < per_pass_cap:
+            complete = False
             all_owners = ALL_OWNERS in owners
             attempts = 0
             max_attempts = max(per_pass_cap * 4, PARKED_EMPTY_ASR_MAX_ATTEMPTS_PER_PASS)
@@ -1188,7 +1191,7 @@ class QuarantineRecovery:
                         after_id=after,
                     )
                     if not page:
-                        new_after = None
+                        new_after, complete = None, True
                         break
                     broke_early = False
                     for segment_id, projected in page:
@@ -1221,7 +1224,7 @@ class QuarantineRecovery:
                     if broke_early:
                         break
                     if len(page) < PARKED_EMPTY_ASR_PAGE_SIZE:
-                        new_after = None
+                        new_after, complete = None, True
                         break
                     after = page[-1][0]
                     new_after = after
@@ -1230,9 +1233,9 @@ class QuarantineRecovery:
                     'event=batch_quarantine_recovery action=parked_empty_asr_page outcome=retry exception_type=%s',
                     type(error).__name__,
                 )
-        cursor_changed = bool(owners) and (new_after != prev_after or scope_key != prev_scope)
-        if cursor_changed and (new_after is not None or prev_after is not None or unparked_this_pass):
-            checkpoint_empty_asr_parked_walk(self.store, cursor, after=new_after, scope=scope_key)
+            walk = dict(after=new_after, scope=scope_key, walk_started_at=walk_started_at, walk_complete=complete)
+            if any(cursor.get(key) != value for key, value in walk.items()):
+                checkpoint_empty_asr_parked_walk(self.store, cursor, **walk)
         return self.tally(outcomes)
 
     def _parked_empty_asr_unpark_allowed(self, job, owner_id) -> bool:

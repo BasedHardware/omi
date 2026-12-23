@@ -921,3 +921,67 @@ def test_plan_lookup_error_leaves_the_row_parked_and_moves_the_cursor_past_it(pa
     assert control['after'] == 'u-15' and control.get('hour_count') is None
     assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {'unpaid': 16}
     assert parked.client.rows[CONTROL]['after'] == 'u-31'
+
+
+def parked_walk(parked, at):
+    """One pass of a freshly elected leader at ``at``; returns how many parked pages it read."""
+    leader = QuarantineRecovery(parked.store, parked.artifacts, stt=parked.stt, clock=lambda: at)
+    leader.dispatch = Mock(return_value='queued')
+    parked.query.reset_mock()
+    leader.sweep()
+    return parked.query.call_count
+
+
+def many_unpaid(parked, monkeypatch, count):
+    template = deepcopy(row(parked.client))
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
+    for idx in range(count):
+        _clone_unit(parked.client, template, f'u-{idx:04d}')
+    monkeypatch.setattr(module.upload_entitlement, 'classify', Mock(return_value='free'))
+    switch_on(monkeypatch, owners='*')
+
+
+def test_finished_walk_waits_a_day_from_its_start_across_leaders(parked, monkeypatch):
+    many_unpaid(parked, monkeypatch, 3)
+    assert parked_walk(parked, NOW) == 1
+    assert parked.client.rows[CONTROL]['walk_complete'] is True
+    stored = deepcopy(parked.client.rows[CONTROL])
+    assert parked_walk(parked, NOW + 5) == 0
+    assert parked_walk(parked, NOW + DAY - 1) == 0
+    assert parked.client.rows[CONTROL] == stored
+    assert parked_walk(parked, NOW + DAY) == 1
+    assert parked.client.rows[CONTROL]['walk_started_at'] == NOW + DAY
+
+
+def test_walk_in_progress_carries_on_past_a_day_and_keeps_its_start(parked, monkeypatch):
+    many_unpaid(parked, monkeypatch, 40)  # 16 attempts a pass: three passes
+    assert parked_walk(parked, NOW) == 1
+    assert parked.client.rows[CONTROL]['walk_complete'] is False
+    assert parked_walk(parked, NOW + 2 * DAY) == 1
+    assert parked.query.call_args.kwargs['after_id'] == 'u-0015'
+    assert parked_walk(parked, NOW + 2 * DAY + 5) == 1
+    assert parked.client.rows[CONTROL]['walk_complete'] is True
+    assert parked.client.rows[CONTROL]['walk_started_at'] == NOW
+    assert parked_walk(parked, NOW + 2 * DAY + 10) == 1  # that walk started over a day ago
+
+
+@pytest.mark.parametrize('bad', [None, 'yesterday', True, float('nan'), float('inf'), NOW + 30 * DAY])
+def test_unreadable_walk_start_walks_once_and_records_it(parked, monkeypatch, bad):
+    many_unpaid(parked, monkeypatch, 3)
+    parked_walk(parked, NOW)
+    parked.client.rows[CONTROL]['walk_started_at'] = bad
+    assert parked_walk(parked, NOW + 5) == 1
+    assert parked.client.rows[CONTROL]['walk_started_at'] == NOW + 5
+    assert parked_walk(parked, NOW + 10) == 0
+
+
+def test_unpark_and_hourly_count_survive_the_walk_state(parked, monkeypatch):
+    switch_on(monkeypatch, owners='*')
+    assert parked_walk(parked, NOW) == 1
+    assert parked.client.rows[CONTROL]['hour_count'] == 1
+    _clone_unit(parked.client, row(parked.client), 'later')
+    parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', 'later')])
+    assert parked.recovery.protocol.unpark_empty_asr('later', parked.owner, clock=lambda: NOW) == 'unparked'
+    control = parked.client.rows[CONTROL]
+    assert (control['walk_started_at'], control['walk_complete'], control['hour_count']) == (NOW, True, 2)
+    assert parked_walk(parked, NOW + 5) == 0
