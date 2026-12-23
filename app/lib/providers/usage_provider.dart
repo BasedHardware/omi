@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:clock/clock.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/services/billing/play_restore_flow.dart';
 import 'package:omi/backend/http/api/payment.dart';
 import 'package:omi/backend/http/api/payment.dart' as payment_api show getNewOwnerOffer, startNewOwnerOffer;
@@ -1162,7 +1163,10 @@ class UsageProvider with ChangeNotifier {
     String? currency,
     bool superwallPaywall = false,
   }) async {
-    if (_isPaymentLoading) return null;
+    if (_isPaymentLoading) {
+      CheckoutFailure(CheckoutFailureCode.busy, superwall: superwallPaywall).report();
+      return null;
+    }
 
     _isPaymentLoading = true;
     _error = null;
@@ -1176,9 +1180,9 @@ class UsageProvider with ChangeNotifier {
           currency: currency,
           superwallPaywall: superwallPaywall);
       return sessionData;
-    } catch (e) {
+    } catch (_) {
       _error = 'Failed to create checkout session. Please try again later.';
-      Logger.debug('Error creating checkout session: $e');
+      CheckoutFailure(CheckoutFailureCode.unexpected, superwall: superwallPaywall).report();
       return null;
     } finally {
       _isPaymentLoading = false;
