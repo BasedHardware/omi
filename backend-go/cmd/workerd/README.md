@@ -335,13 +335,22 @@ or one being deleted (final: Python stops retrying) and 503 for a store error. `
 ## Session cleanup and publication failures
 
 Use `max by (kind) (omi_session_privacy_pending_age_seconds)` across replicas.
-Account and conversation ages start at enqueue. Staging age starts at chunk
-settlement and includes retries scheduled for later. The existing
+Account and conversation ages start at enqueue. Staging age starts when the
+cleanup first came due and includes retries scheduled for later. Correct waits
+(a legal hold, an account deletion that is not final, a live conversation that
+needs its session back) are not late, so these ages leave them out. The existing
 `omi_session_privacy_oldest_pending_purge_age_seconds` is their maximum.
-A failed age read leaves the previous sample in place.
+A failed age read leaves the previous sample in place and does not stop the cleanup.
 
-`omi_session_privacy_purge_failures_total` counts failed passes by stage
-(`age_read` or `cleanup`) and cause. A pass can complete work before failing.
+`omi_session_privacy_waiting_rows` and `omi_session_privacy_waiting_age_seconds`
+report every unfinished cleanup by kind (`account`, `conversation`, `staging`,
+`upload_part`) and by reason (`pending`, `held`, `owner_deleting`, `restore`,
+`storage_error`, `unknown`). Each replica reports the same table, so take the
+maximum. A handback to Python waits for every account and conversation row, for
+any reason. Check the `restore` count before relying on a handback.
+
+`omi_session_privacy_purge_failures_total` counts failed age reads and failed
+cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
 `omi_go_batch_publication_failures_total` counts deferred publication attempts
 by cause. Handoffs and erased or absent sessions are excluded. Neither counter
 measures distinct owners or proves that objects remain in storage.

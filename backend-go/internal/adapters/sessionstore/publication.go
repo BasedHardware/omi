@@ -182,7 +182,7 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	}
 	// Only the first call can prove there was never a commit. An error
 	// during recovery says nothing about that earlier transaction.
-	if attempted || row.Kind != session.ExternalUpload || !errors.Is(err, session.ErrInitializeRefused) {
+	if attempted || !errors.Is(err, session.ErrInitializeRefused) {
 		return err
 	}
 	if clearErr := clearInitialization(ctx, tx, row); clearErr != nil {

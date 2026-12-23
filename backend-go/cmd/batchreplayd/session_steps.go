@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -130,12 +131,18 @@ func (r *sessionReplay) privacyStep(ctx context.Context, step batchstub.Step) er
 		if err := r.privacy.EnqueueConversation(ctx, upload.input.Owner, upload.input.Target); err != nil {
 			return err
 		}
-		for range 2 {
-			_, err := r.privacy.Purge(ctx, func(_ context.Context, uid, key string) error {
+		// A replay owner never has a legal hold.
+		erase := sessionprivacy.Eraser{
+			Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
+				return false, func(context.Context) error { return nil }, nil
+			},
+			Remove: func(_ context.Context, uid, key string) error {
 				delete(r.objects, "replay://"+uid+"/"+key)
 				return nil
-			}, nil)
-			if err != nil {
+			},
+		}
+		for range 2 {
+			if _, err := r.privacy.Purge(ctx, erase); err != nil {
 				return err
 			}
 		}

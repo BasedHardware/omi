@@ -1,6 +1,7 @@
 package sessionprivacy
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,6 +39,15 @@ func openTestStore(t *testing.T) Store {
 		t.Fatal(err)
 	}
 	return s
+}
+
+type removeFunc = func(context.Context, string, string) error
+
+// noHold erases for owners without a legal hold.
+func noHold(remove removeFunc) Eraser {
+	return Eraser{Remove: remove, Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
+		return false, func(context.Context) error { return nil }, nil
+	}}
 }
 
 func TestLatestNoticeWins(t *testing.T) {
