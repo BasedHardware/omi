@@ -620,7 +620,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   @override
-  void clearUserData() {
+  void clearUserData({String? ownerUid}) {
     mobileBatchUploadHold?.clear();
     _backlogTelemetry.clearUserData();
     _heldWalSignal.clearUserData();
@@ -635,15 +635,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     conversationCompletions.value = null;
     _lastStaleWalReportAt = null;
     cancelSync();
-    // Back-fill the owner on retiring records that predate stamping, while the
-    // logout path still has the signing-out uid available (clearUserData runs
-    // before prefs are cleared). Unstamped records otherwise fall through the
-    // load filter as "shared" and would reappear in the next account.
+    // A direct switch can install new credentials during the microphone seal.
+    // Stamp both resident and cold rows with the owner captured before it.
     final droppedPlaybackCopies = _dropPlaybackCopiesForSignOut();
     // Cold history (wal_working_set.dart) is not in [_wals]: stamp it in SQLite. Keys are
     // taken before the loop below re-keys the ledger's own rows, which its save writes.
     // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
-    final signingOut = _currentWalOwnerUid(), coldBefore = _coldBefore;
+    final signingOut = ownerUid ?? _currentWalOwnerUid(), coldBefore = _coldBefore;
     unawaited(WalFileManager.stampOwnerlessCold(signingOut,
         exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
     for (final wal in _wals) {
