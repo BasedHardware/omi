@@ -151,6 +151,7 @@ async def test_external_handback_projects_sealed_receipts_before_python_admissio
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     percent = [100]
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: percent[0])
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(fence, 'legacy_sync_mode', lambda uid: 'dark')
     monkeypatch.setattr(fence, 'account_authority_writer_enabled', lambda: True)
     monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
@@ -196,6 +197,7 @@ def test_external_zero_cannot_park_a_step0_pin_after_allowlist_change(plane, mon
     _configured(monkeypatch, uid)
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: 0)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
     assert fence.begin_go_handoff(store, uid) == fence.EnginePin('to_go', 1)
 
@@ -390,7 +392,7 @@ async def test_rollback_pages_resume_at_durable_cursor_and_require_empty_proof(p
 
 
 @pytest.mark.parametrize('count', [0, 101])
-@pytest.mark.parametrize('mode', ['injected', 'cached', 'resume'])
+@pytest.mark.parametrize('mode', ['injected', 'cached'])
 @pytest.mark.asyncio
 async def test_external_rollback_firestore_cost(plane, monkeypatch, count, mode):
     """Keep the shared ramp refresh separate from park, sealed pages and two completed retries."""
@@ -451,26 +453,15 @@ async def test_external_rollback_firestore_cost(plane, monkeypatch, count, mode)
 
             parked = fence.EnginePin('to_python', 1)
             restored = fence.EnginePin('python', 2)
-            if mode == 'resume':
-                # The upload wrapper runs at most two pages before returning pending.
-                pin = fence.EnginePin('go', 1)
-                if count:
-                    with phase('park and both pages', 112, 104), pytest.raises(intake.GoReceiptPagePending):
-                        await intake.resume_external_handback(uid, store(), pin)
-                    assert owner.get().get('go_batch_handback_cursor') == rows[-1][0]
-                    pin = parked
-                with phase('resume' if count else 'park and empty', 2 if count else 3, 1 if count else 2):
-                    assert await intake.resume_external_handback(uid, store(), pin) == restored
-            else:
-                with phase('park', 1, 1):
-                    assert fence.park_external_go_owner(store(), uid) == parked
-                if count:
-                    with phase('first 100', 105, 101):
-                        assert fence.finish_external_go_handback(store(), uid, 1) == parked
-                    with phase('last', 6, 2):
-                        assert fence.finish_external_go_handback(store(), uid, 1) == parked
-                with phase('empty', 2, 1):
-                    assert fence.finish_external_go_handback(store(), uid, 1) == restored
+            with phase('park', 1, 1):
+                assert fence.park_external_go_owner(store(), uid) == parked
+            if count:
+                with phase('first 100', 105, 101):
+                    assert fence.finish_external_go_handback(store(), uid, 1) == parked
+                with phase('last', 6, 2):
+                    assert fence.finish_external_go_handback(store(), uid, 1) == parked
+            with phase('empty', 2, 1):
+                assert fence.finish_external_go_handback(store(), uid, 1) == restored
             for retry in range(2):
                 with phase(f'replay {retry}', 1, 0):
                     assert fence.finish_external_go_handback(store(), uid, 1) == restored

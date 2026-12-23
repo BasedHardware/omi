@@ -594,6 +594,70 @@ def test_parallel_partition_failure_names_the_failing_files_and_fails_the_suite(
     assert "Backend unit test file failed: utils.conversations.merge_conversations" not in result.stdout
 
 
+@pytest.mark.parametrize("chunk_status", [1, 2])
+def test_file_that_fails_in_a_chunk_is_decided_by_its_own_process(tmp_path, chunk_status):
+    """State leaked by a neighbour does not fail the suite; a real failure still does."""
+    selected_tests = tmp_path / "selected-tests.txt"
+    selected_tests.write_text(
+        "tests/unit/test_clean_a.py\ntests/unit/test_clean_b.py\n", encoding="utf-8", newline="\n"
+    )
+    invocation_log = tmp_path / "invocations.log"
+    fake_python = tmp_path / "fake-python"
+    _write_executable(
+        fake_python,
+        "#!/usr/bin/env bash\n"
+        'if [[ "${1:-}" != "-m" || "${2:-}" != "pytest" ]]; then exit 0; fi\n'
+        'printf \'%s\\n\' "$*" >> "$INVOCATION_LOG"\n'
+        'if [[ "$*" == *test_clean_a.py*test_clean_b.py* ]]; then\n'
+        "  echo 'FAILED tests/unit/test_clean_a.py::test_x - AssertionError'\n"
+        # The duration guard names a file without naming a test.
+        "  echo 'BACKEND-UNIT-FAILED-FILE tests/unit/test_clean_c.py'\n"
+        "  echo 'FAILED tests/unit/test_clean_b.py::test_y - AssertionError'\n"
+        '  exit "$CHUNK_STATUS"\n'
+        "fi\n"
+        'if [[ "$*" == *"$BROKEN_FILE"* ]]; then exit 1; fi\n'
+        "exit 0\n",
+    )
+
+    def run(broken_file):
+        invocation_log.write_text("", encoding="utf-8")
+        result = subprocess.run(
+            bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
+            cwd=BACKEND_DIR,
+            env=os.environ
+            | {
+                "PYTHON": bash_path(fake_python, cwd=BACKEND_DIR),
+                "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+                "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+                "BACKEND_PYTEST_PARALLEL_SESSION": "1",
+                "CHUNK_STATUS": str(chunk_status),
+                "BROKEN_FILE": broken_file,
+            },
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        return result, len(invocation_log.read_text(encoding="utf-8").splitlines())
+
+    leaked, leaked_runs = run("no-such-file")
+    broken, broken_runs = run("test_clean_b.py")
+
+    if chunk_status == 2:
+        # Pytest stopped early, so files that never ran cannot be cleared.
+        assert (leaked.returncode, leaked_runs, broken.returncode, broken_runs) == (1, 1, 1, 1)
+        return
+    assert leaked.returncode == 0, leaked.stdout
+    assert leaked_runs == 4
+    assert "tests/unit/test_clean_a.py failed in chunk 1 and passed alone: test_x" in leaked.stdout
+    assert "tests/unit/test_clean_c.py failed in chunk 1 and passed alone: no test named" in leaked.stdout
+    assert "Backend unit suite failed." not in leaked.stdout
+    assert broken.returncode == 1, broken.stdout
+    assert broken_runs == 4
+    assert "Backend unit test file failed: tests/unit/test_clean_b.py (status 1)" in broken.stdout
+    assert "Backend unit test file failed: tests/unit/test_clean_a.py" not in broken.stdout
+
+
 def test_parallel_partition_failure_without_a_named_file_points_back_at_per_file_isolation(tmp_path):
     """A crash with no short summary must still fail loudly and stay actionable."""
     selected_tests = tmp_path / "selected-tests.txt"
