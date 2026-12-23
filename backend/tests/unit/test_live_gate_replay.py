@@ -34,7 +34,11 @@ _BASELINE_SEEDS = [seed if seed < 10 else pytest.param(seed, marks=pytest.mark.s
 
 
 @pytest.mark.parametrize('sessions', [2000, pytest.param(20000, marks=pytest.mark.slow)])
-@pytest.mark.parametrize('rate', [0.03, 0.05, 0.075])
+# baseline_counts sums one rate over every seed, so a parallel run must keep a rate's seeds in one process
+# (scripts/run-slow-guardrails-ci.sh uses --dist loadgroup).
+@pytest.mark.parametrize(
+    'rate', [pytest.param(rate, marks=pytest.mark.xdist_group(f'baseline-{rate}')) for rate in (0.03, 0.05, 0.075)]
+)
 @pytest.mark.parametrize('seed', _BASELINE_SEEDS)
 def test_seeded_session_baseline(rate, seed, sessions, baseline_counts):
     rng, state = random.Random(seed), GateState()

@@ -987,6 +987,15 @@ Another batch after completion may count the same conversation again. These
 are attempts, not unique conversations or evidence of owner speech.
 The counter cannot reconstruct historical failures or identify an account.
 
+Personal extraction treats a card as owner-absent only when every segment is positively
+not the owner. `no_match` counts only under a resolved pass whose receipt records an owner
+voiceprint comparison; missing, `unknown` and `ambiguous` abstain, and user authority wins.
+
+When the embedding budget cannot cover every pending segment, playback resolution embeds
+the longest proven speech first; the original-batch path does the same per label under its attempt cap.
+Batch evidence reserves up to 40% of its budget to revalidate decoded units, and keeps a
+partial result (`read_budget`) rather than failing. A word split across segments is no evidence.
+
 The funnel `(stage,reason)` pairs are closed:
 
 | Stage | Reasons | Meaning |
