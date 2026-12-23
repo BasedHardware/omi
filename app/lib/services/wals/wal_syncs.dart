@@ -859,10 +859,10 @@ class WalSyncs implements IWalSync {
     _phoneSync.cancelSync();
   }
 
-  void clearUserData() {
+  void clearUserData({String? ownerUid}) {
     _dropClearHolds();
     setDevice(null);
-    _phoneSync.clearUserData();
+    _phoneSync.clearUserData(ownerUid: ownerUid);
     cancelSync();
   }
 
