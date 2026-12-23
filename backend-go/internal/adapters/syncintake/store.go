@@ -24,6 +24,8 @@ import (
 
 // Store composes workerd's stores without introducing a second admission ledger.
 type Store struct {
+	AllowRetry                       func(map[string]any, string, int) bool
+	DiscardRetry                     func(context.Context, string, map[session.IdempotencyKey]session.ObjectRef, func(session.IdempotencyKey) error) error
 	OrdinaryOnly, RetryDecodeFailure bool
 	Artifacts                        RecordArtifacts
 	Waits                            WaitPolicy
@@ -32,6 +34,7 @@ type Store struct {
 	Stage, ProtectedUID              string
 	Enabled                          bool
 	CheckRamp                        func(map[string]any, string, bool) error
+	IntakeOpen                       func(map[string]any) bool
 	Enroll                           func(context.Context, docstore.Live, api.Batch) (int64, error)
 	Handback                         func(context.Context, docstore.Live, int64) (bool, error)
 	Standby, BackfillPaused, FairUse bool
@@ -114,11 +117,17 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 		// Do not race an upload that recovered one of our generations.
 		cleanup, cancel := pg.Cleanup(ctx, 5*time.Second)
 		defer cancel()
-		discardErr := s.Discard(cleanup, uid, b.ContentID, slices.Collect(maps.Keys(writes.created)), func(key session.IdempotencyKey) error {
+		remove := func(key session.IdempotencyKey) error {
 			return s.Intake.Queue.Tenant(cleanup, uid, func(sc *queue.Scope) error {
 				return objects.Delete(cleanup, sc.Admitting(), key, writes.created[key])
 			})
-		})
+		}
+		var discardErr error
+		if writes.retry {
+			discardErr = s.DiscardRetry(cleanup, uid, writes.created, remove)
+		} else {
+			discardErr = s.Discard(cleanup, uid, b.ContentID, slices.Collect(maps.Keys(writes.created)), remove)
+		}
 		if discardErr != nil {
 			return api.Status{}, api.ErrUnavailable
 		}
@@ -164,7 +173,7 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 		if e != nil || status.JobID != handle {
 			return api.Status{}, api.ErrUnavailable
 		}
-		return status, a.Err()
+		return s.retryMissing(ctx, a, b, raw, auth, status)
 	}
 	input, deadline, err := s.stageOriginal(ctx, a, b, raw, auth, decoded)
 	if err != nil {
@@ -291,6 +300,7 @@ type Originals interface {
 }
 
 type staging struct {
+	retry bool
 	Originals
 	created map[session.IdempotencyKey]session.ObjectRef
 }

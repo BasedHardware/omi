@@ -53,6 +53,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `DETERMINISTIC_MAX_ATTEMPTS` | 4 | 1–1000000 attempts |
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
 | `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
+| `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
@@ -94,8 +95,10 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
 | BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
 | A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
+| Shutdown stops vendor claims and lets running calls finish and settle within the two `SHUTDOWN_SECONDS` phases. Lease expiry recovers a call that outlasts them. | `TestVendorCallFinishesAndSettlesAfterShutdownStarts`, `TestShutdownClaimsNothingFromAFreedSlot` |
 | Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
 | Each Soniox file and transcription path is durable in `soniox_staging` before cleanup is armed; a pass that never releases is swept every 30 s. | `TestSonioxStagingIsDurableBeforeCleanup`, `TestSonioxSweepRemovesStrandedCopies` in speech |
+| A settled chunk, completed or failed, keeps its staged audio and object reference. Conversation deletion, account erasure and a policy refusal still remove it. | `TestSettledChunkKeepsStagedAudioUntilPurged`, `TestRevokedJournalLosesStagedAudioAtSettlement`, `TestReplayedReceiptKeepsStagedAudio` |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 | A Modulate chunk names its language to Velma-2 only when batch Parakeet cannot serve it and the owner's `single_language_mode` is exactly true (Python #28989). The preference read is fenced, answers from its last transaction attempt, is bounded at 750 ms, and fails open to auto-detect on `omi_fallback_total{component="stt_prerecorded"}`; Soniox chunks never read it. A deleting owner's chunk is neither authorized nor sent, and counts no fallback. | `TestLanguageGateMirrorsPythonSingleLanguageHint`, `TestLanguageGateDoesNotCountAnEndedCall`, `TestVendorSendsGatedLanguageHint`, `TestVendorSendsNothingForADeletingOwner`, `TestSingleLanguageNeedsExplicitTrue` and `TestSingleLanguageAnswersFromTheLastAttempt` in sessionstore |
 
@@ -299,6 +302,41 @@ for the next pass. A restart resets cursors,
 owner turns and cooldowns. The session revision, privacy checks, subject lock
 and handback barrier still govern every attempt.
 
+A conversation's ID is its session ID. If the create fails with no reply, later
+passes look for the conversation. Finding none, five minutes after the attempt,
+they renew the attempt and create it in the same pass. The attempt is never
+cleared, because an older worker creates only for a session without one and makes
+none of these deletion checks. The create reads the
+session's tombstone and purge notice in its own transaction, so a deletion
+cannot slip in between. A device upload saves the live recording it matched
+before its first write; if that recording is deleted, the upload ends with it.
+A device upload attempted before matches were saved is not retried. Firestore ends a transaction after 270
+seconds, so the first write can no longer land by then. Attempts on a missing
+conversation are spaced by how long it has waited, from 30 seconds to 15
+minutes. This applies to external uploads. A shutdown starts no new attempt and
+lets the current one finish within its four seconds.
+
+Settlement refuses a result publication could not read. A stored one is left out
+of its session, keeps its row in Postgres and counts on
+`omi_session_firestore_operations_total{path="flush",operation="skipped_result"}`,
+so the rest still publishes. A session with no readable result stays
+unpublished. A wrong speech total is corrected from the words.
+
+A session drained without text is closed as empty. Closing and joining take the
+same row lock, so a joining chunk keeps the session open, and text that lands on
+a closed one reopens it. A minute pass reopens external uploads that older workers
+closed too early, 32 at a time, and the publish loop does the rest. A closed
+session that was bound to a recording by device no longer knows which one. It
+publishes only while the owner has deleted no conversation since its audio
+arrived, and only within 25 days, because tombstones are kept for 30. It keeps its
+old attempt when it reopens, so after a rollback an older worker leaves it waiting
+and a newer one can still publish it.
+
+`omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
+text has waited over an hour: `create` has no conversation yet, `update` has one
+that is behind. Refused owners and pending deletions are excluded. Every replica
+reads the same database, so take the max.
+
 Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
 age and count, and `omi_go_batch_publication_retry_deferred_total` for
 deferred failures. Selection includes retries and initialization and does
@@ -313,6 +351,9 @@ not prove a transcript reached a conversation.
 | A session that fails after discovery is revisited during continuous intake | `TestPublishRevisitsLateDrainUnderContinuousIntake` |
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
+| Only a missing conversation backs off, to 15 minutes at most | `TestPublicationDelayBacksOffOnlyAMissingConversation` |
+| A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |
+| Text unpublished for an hour is counted, without refused or deleted work | `TestUnpublishedSessionsGauge` |
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
@@ -332,13 +373,22 @@ or one being deleted (final: Python stops retrying) and 503 for a store error. `
 ## Session cleanup and publication failures
 
 Use `max by (kind) (omi_session_privacy_pending_age_seconds)` across replicas.
-Account and conversation ages start at enqueue. Staging age starts at chunk
-settlement and includes retries scheduled for later. The existing
+Account and conversation ages start at enqueue. Staging age starts when the
+cleanup first came due and includes retries scheduled for later. Correct waits
+(a legal hold, an account deletion that is not final, a live conversation that
+needs its session back) are not late, so these ages leave them out. The existing
 `omi_session_privacy_oldest_pending_purge_age_seconds` is their maximum.
-A failed age read leaves the previous sample in place.
+A failed age read leaves the previous sample in place and does not stop the cleanup.
 
-`omi_session_privacy_purge_failures_total` counts failed passes by stage
-(`age_read` or `cleanup`) and cause. A pass can complete work before failing.
+`omi_session_privacy_waiting_rows` and `omi_session_privacy_waiting_age_seconds`
+report every unfinished cleanup by kind (`account`, `conversation`, `staging`,
+`upload_part`) and by reason (`pending`, `held`, `owner_deleting`, `restore`,
+`storage_error`, `unknown`). Each replica reports the same table, so take the
+maximum. A handback to Python waits for every account and conversation row, for
+any reason. Check the `restore` count before relying on a handback.
+
+`omi_session_privacy_purge_failures_total` counts failed age reads and failed
+cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
 `omi_go_batch_publication_failures_total` counts deferred publication attempts
 by cause. Handoffs and erased or absent sessions are excluded. Neither counter
 measures distinct owners or proves that objects remain in storage.
@@ -351,6 +401,9 @@ arrivals. Unset disables the metrics and the extra SQL query. Sum rates of
 `admitted` counts newly committed non-silent chunks, `settled` counts successful
 compute settlements including recovered receipts, and `failed` counts terminal
 compute reports. Expiry and privacy fences can also reduce depth.
+`omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
+without a transcript and grants whose worker was lost. `outcome="failed"` is a
+chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

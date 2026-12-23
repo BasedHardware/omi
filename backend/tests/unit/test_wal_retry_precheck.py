@@ -24,7 +24,8 @@ from utils.sync import capture_manifest, wal_receipt_lookup
 
 URL = '/v2/sync-local-files'
 DEVICE = 'android_abcdef01'
-CLAIMS = [{'name': 'audio_fixture_1790000000.bin', 'sha256': 'a' * 64}]
+# Recent audio: the probe hands files older than 71 hours to the upload (SCA-10562).
+CLAIMS = [{'name': f'audio_fixture_{int(time.time()) - 60}.bin', 'sha256': 'a' * 64}]
 
 
 @pytest.fixture

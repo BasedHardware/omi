@@ -88,6 +88,21 @@ def test_parse_sync_filename_timestamp_rejects_invalid_or_out_of_range_values(fi
         parse_sync_filename_timestamp(filename)
 
 
+@pytest.mark.parametrize('enforce_window', [True, False])
+@pytest.mark.parametrize('suffix', ['253402300800000', '1e100', '1e9999999999'])
+def test_sync_timestamp_rejects_out_of_range_before_integer_conversion(monkeypatch, suffix, enforce_window):
+    def unexpected_conversion(value):
+        pytest.fail('out-of-range timestamp reached integer conversion')
+
+    monkeypatch.setattr('utils.request_validation.int', unexpected_conversion, raising=False)
+    with pytest.raises(ValueError, match='invalid timestamp'):
+        parse_sync_filename_timestamp(f'audio_{suffix}.bin', enforce_window=enforce_window)
+
+
+def test_sync_timestamp_accepts_last_supported_millisecond_without_window():
+    assert parse_sync_filename_timestamp('audio_253402300799999.bin', enforce_window=False) == 253402300799.999
+
+
 def test_parse_sync_filename_timestamp_rejects_future_values_when_recovery_is_off(monkeypatch):
     monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
     future = int(datetime.now(timezone.utc).timestamp()) + 3600

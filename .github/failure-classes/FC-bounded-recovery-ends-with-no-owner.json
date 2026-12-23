@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-bounded-recovery-ends-with-no-owner",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A recovery step that gives up must leave something that can run it again without the user. When the bounded hold on a background relaunch expired, or the launch's one account check failed, nothing was pending with the OS. iOS reports no Bluetooth state to later background launches it did not start for Bluetooth, so the pendant stayed disconnected until the user opened the app.",
+  "canonical_prevention": "Before a background recovery window closes, hand the OS a request whose completion starts the next attempt (for CoreBluetooth, a pending connect with a growing start delay), and clear it only when the owner takes over. Retry a launch gate's transient failure instead of treating it as an answer. Cover the expiry, adapter-off, failed-request and user-block paths in the native manager harness.",
+  "canonical_prevention_artifact": [
+    "app/ios/test/omi_ble_connection_policy_test.rb",
+    "app/test/unit/launch_pendant_connect_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/ios/Runner/Ble/OmiBleManager.swift",
+    "app/ios/Runner/Ble/OmiBleConnectionPolicy.swift",
+    "app/lib/core/launch_pendant_connect.dart"
+  ],
+  "status": "open"
+}

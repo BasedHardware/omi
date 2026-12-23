@@ -34,7 +34,6 @@ COHORT_ENVS = {
     'stt-live-demand': lambda: os.getenv('STT_LIVE_DEMAND_UID_ALLOWLIST', ''),
     'sync-lineage-resolve': lambda: os.getenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', ''),
     'transcription-final-pass': lambda: os.getenv('TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST', ''),
-    'transcription-shadow': lambda: os.getenv('TRANSCRIPTION_SHADOW_UID_ALLOWLIST', ''),
     'android-play-billing': lambda: '',
     'prepaid-code-redeem': lambda: '',
     'messaging-telegram': lambda: os.getenv('OMI_MESSAGING_CHANNELS_UIDS', ''),
@@ -69,6 +68,7 @@ _load_resolver: Callable[[str], Any] | None = None
 _warm_resolver: Callable[[str], Any] | None = None
 _percent_resolver: Callable[[str, float], float] | None = None
 _legacy_sync_resolver: Callable[[str | None], str] | None = None
+_go_intake_resolver: Callable[[], bool] | None = None
 
 
 def configured() -> bool:
@@ -124,10 +124,19 @@ async def warm_rollout_cohorts(uid: str) -> None:
         await _warm_resolver(uid)
 
 
-def configure_runtime_percent(percent: Callable[[str, float], float], legacy_sync: Callable[[str | None], str]) -> None:
+def configure_runtime_percent(
+    percent: Callable[[str, float], float],
+    legacy_sync: Callable[[str | None], str],
+    go_intake: Callable[[], bool] | None = None,
+) -> None:
     """Bind the runtime `_ramp` reader (utils.rollout.runtime_percent); unbound processes keep env values."""
-    global _percent_resolver, _legacy_sync_resolver
-    _percent_resolver, _legacy_sync_resolver = percent, legacy_sync
+    global _percent_resolver, _legacy_sync_resolver, _go_intake_resolver
+    _percent_resolver, _legacy_sync_resolver, _go_intake_resolver = percent, legacy_sync, go_intake
+
+
+def go_intake_open() -> bool:
+    """The operator's Go intake control. Unbound, unreadable or absent means paused."""
+    return _go_intake_resolver is not None and _go_intake_resolver() is True
 
 
 def runtime_percent(name: str, *, env_default: float) -> float:

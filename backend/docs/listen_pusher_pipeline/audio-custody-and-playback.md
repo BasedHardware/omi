@@ -157,9 +157,13 @@ sequenceDiagram
 
 ### Conversation playback artifact
 
-At conversation completion (`process_conversation`, and `_finalize_sync_audio_files` for offline sync), an `audio-merge` Cloud Task (schema_version 2, name `amc-{conversation_id}-{fingerprint}`) builds **one dense per-conversation MP3** — `playback/{uid}/{conversation_id}/conversation.mp3` — containing only captured audio: intra-part gaps (&lt;90s) stay silence-filled, inter-part gaps (&gt;90s) are collapsed. The handler stamps the conversation doc with `conversation_audio`: a spans manifest (`{file_id, wall_offset, artifact_offset, len}` per part, wall offsets relative to `started_at` — the `TranscriptSegment.start` basis), both durations (`duration` = wall clock, `captured_duration` = audio only), and the `audio_files_fingerprint` it was built from.
+Playback, backup and precache check visibility. V3 omits uncertain sources and trims deleted intervals before encoding. Signed links expire normally. Card reads verify current source claims and merge lineage. Mixed views omit unscoped derivatives. Legacy owners retain existing text on missing claims without gaining access to media.
 
-Staleness is fingerprint-driven: when late chunks change `audio_files` (pusher batch flush after completion, offline sync, conversation merge), the stamped fingerprint no longer matches and both the call sites and the `/v1/sync/audio/{id}/urls` poll re-enqueue a rebuild under a new task name (defeating the named-task tombstone). `/urls` returns the artifact as a top-level `conversation_audio` object alongside the per-part `audio_files` list, which remains for older app versions.
+At completion, `process_conversation` or offline `_finalize_sync_audio_files` queues an `audio-merge` Cloud Task (schema_version 2, `amc-{conversation_id}-{fingerprint}`). It builds one dense MP3 at `playback/{uid}/{conversation_id}/conversation.mp3`. Gaps within parts (&lt;90s) stay silent. Gaps between parts collapse. The handler stamps `conversation_audio` with spans (`{file_id, wall_offset, artifact_offset, len}`, wall offsets from `started_at` like `TranscriptSegment.start`), wall `duration`, audio-only `captured_duration` and `audio_files_fingerprint`.
+
+Late chunks (Pusher flush, offline sync, merge) change `audio_files`. A fingerprint mismatch triggers a rebuild under a fresh task name at call sites and on `/v1/sync/audio/{id}/urls` polls, avoiding the old task tombstone. Polls return top-level `conversation_audio` alongside `audio_files` for older clients.
+
+A deletion gate only delays a sync chunk: its store retries for up to 24 h, rechecking deletion each time.
 
 ### Legacy transcript decoder recovery
 
