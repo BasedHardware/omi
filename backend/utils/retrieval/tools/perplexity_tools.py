@@ -97,7 +97,7 @@ async def perplexity_web_search_tool(
         query="What are the latest developments in AI in 2025?"
         Returns web search results with citations about recent AI developments
     """
-    logger.info(f"🔍 perplexity_web_search_tool called - query: {query}")
+    logger.info("🔍 perplexity_web_search_tool called")
 
     return await _perplexity_gateway_search(query)
 
