@@ -6,9 +6,6 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 
 ## Build Bootstrap
 
-### Toolchain pin
-`.fvmrc` pins the Flutter SDK (`3.44.5`, the same version `codemagic.yaml` and CI `flutter-version` use). `fvm install` + `fvm use` inside `app/` materializes the SDK at `.fvm/flutter_sdk` (gitignored); `setup.sh`, `test.sh`, the worktree bootstrap, and the pre-commit formatter prefer it over a bare `flutter` on `PATH`.
-
 ### Flavors
 - **dev**: Android `com.friend.ios.dev`, iOS `com.friend-app-with-wearable.ios12.development` — uses `.dev.env`, Firebase project `based-hardware-dev`
 - **prod**: Android `com.friend.ios`, iOS `com.friend-app-with-wearable.ios12` — uses `.env`, Firebase project `based-hardware-prod`
@@ -30,7 +27,7 @@ If the generated URL is null, set `API_BASE_URL` in `.env`, run `dart run build_
 ```bash
 bash setup.sh ios    # or: bash setup.sh android
 ```
-This handles: pub get, build_runner, gen-l10n, and flavor configuration.
+Handles pub get, build_runner, gen-l10n and flavors. `fvm install` gets the pinned Flutter (`.fvmrc`).
 
 For physical-device builds, use `setup.sh` (`dev + local_dev` or `prod + mobile_beta`). Never copy another lane's `.env` for a direct `prod` build: run `setup_app_env mobile_beta`, regenerate `*.g.dart` (`build_runner clean && build`), then `scripts/validate_mobile_build_config.sh --flavor prod --profile mobile_beta --check-generated` before `flutter build ios --flavor prod --dart-define=OMI_APP_PROFILE=mobile_beta`. `OMI_MOBILE_BUILD_MODE=profile` installs an untethered AOT build (debug needs `flutter run`).
 
