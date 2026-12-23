@@ -233,7 +233,8 @@ def held_people(client: Any, state: str, owners: tuple[str, str], budget: ReadBu
         owner = job['owner_key']
         if _limit_held(state, job):
             skipped = skipped + 1 if seen is not None and seen['owner_key'] == owner else 1
-            if skipped < MAX_LIMIT_HELD_JOBS:
+            # Uncaptured rows have no capture time to page from, so their owner is passed over.
+            if skipped < MAX_LIMIT_HELD_JOBS and state not in _UNCAPTURED_STATES:
                 seen = job
                 continue
         else:
