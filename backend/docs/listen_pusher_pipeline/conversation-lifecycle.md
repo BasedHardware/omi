@@ -12,7 +12,7 @@ process clears its token after intake ends, held packs settle and storage calls 
 Copy, transfer and source cleanup require unchanged revisions and no writers. Regional uploads
 without receipts block regardless of age.
 
-`LISTEN_AUDIO_WRITER_COVERAGE_VERIFIED` defaults off. Manual merges involving Listen sources
+`LISTEN_MERGE_LEGACY_GUARD_ENABLED` defaults on. Manual merges involving Listen sources
 return a conflict until Release verifies [coverage and rollback safety](changes/2026-12-23-listen-merge-writers.md).
 Recording and privacy deletion remain independent of this switch.
 

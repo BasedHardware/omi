@@ -26,7 +26,7 @@ from utils.conversations import merge_conversations_job as coordinator
 from utils.other import live_audio_hold, storage
 from utils.other.live_audio_archive import LiveAudioArchive
 
-COVERAGE = 'LISTEN_AUDIO_WRITER_COVERAGE_VERIFIED'
+LEGACY_GUARD = 'LISTEN_MERGE_LEGACY_GUARD_ENABLED'
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def recording(world, monkeypatch):
     world.rows = db.rows
     conversations = db.collection('users').document(UID).collection('conversations')
     world.ref = conversations.document(CID)
-    monkeypatch.setenv(COVERAGE, 'true')
+    monkeypatch.setenv(LEGACY_GUARD, 'false')
     monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: db)
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: False)
     for module in (writers, jobs):
@@ -181,11 +181,11 @@ async def test_cancellation_waits_for_storage_thread(recording, stalled, monkeyp
 
 
 def test_rollout_and_crash_uncertainty(recording, monkeypatch):
-    monkeypatch.delenv(COVERAGE)
+    monkeypatch.delenv(LEGACY_GUARD)
     assert recording.admit() is None
     recording.source.update(writers.initial('orphan'))
     assert recording.admit() is None
-    monkeypatch.setenv(COVERAGE, 'true')
+    monkeypatch.setenv(LEGACY_GUARD, 'false')
     monkeypatch.setattr(writers, '_process', lambda pid: 'replacement')
     writers.settle(UID, CID, 'orphan')
     assert 'orphan' in recording.source[writers.WRITERS]

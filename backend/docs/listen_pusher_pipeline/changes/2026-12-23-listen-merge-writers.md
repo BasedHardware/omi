@@ -9,16 +9,17 @@ fresh generation with a writer in the create. An ambiguous registration stays bl
 
 1. Drain old manual merge workers and outstanding jobs before switching versions. In particular,
    jobs already in source cleanup lack the revision snapshot. Keep manual admission paused
-   during the switch. Deploy the guarded API and workers with coverage off.
+   during the switch. Deploy the guarded API and workers with the legacy guard on.
 2. Roll out registration to all Listen instances. Verify that every process able to accept
    unregistered originals has stopped, including draining instances. Reconcile outstanding
-   uploads from those processes. Verify every serving writer path participates before enabling
-   coverage. A quiet interval, a session end or a Pusher pod list cannot establish this.
-3. Set `LISTEN_AUDIO_WRITER_COVERAGE_VERIFIED=true` on merge workers and then the API.
+   uploads from those processes. Verify every serving writer path participates before disabling
+   the legacy guard. A quiet interval, a session end or a Pusher pod list cannot establish this.
+3. Set `LISTEN_MERGE_LEGACY_GUARD_ENABLED=false` on merge workers and then the API.
    Monitor `event=conversation_merge_audio_wait` and `event=listen_audio_writer`.
    The merge retries every 30 seconds. Exhaustion releases the source claims and preserves
    the originals. The wait budget never authorizes deletion.
-4. To roll back, disable coverage on the API and workers before reverting Listen. Keep the
+4. To roll back, restore the legacy guard on the API and workers before reverting Listen
+   or disabling the durable outbox. Keep the
    guarded merge path in place while writers or uploads are outstanding. Pause manual merges
    entirely before reverting that guard. Preserve tokens, pending routes and original objects.
    Reverify coverage before enabling merges again.

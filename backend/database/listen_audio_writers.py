@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
-from config.refactor_modes import default_off
+from config.refactor_modes import listen_merge_legacy_guard_enabled
 from database._client import get_firestore_client
 
 WRITERS = 'listen_audio_writers'
@@ -86,7 +86,7 @@ def covered(row):
     # uploads have drained, even an empty map can miss an older socket.
     external = row.get('external_data') or {}
     live = WRITERS in row or REVISION in row or (isinstance(external, dict) and external.get('recording_session_id'))
-    return not live or default_off('LISTEN_AUDIO_WRITER_COVERAGE_VERIFIED')
+    return not live or not listen_merge_legacy_guard_enabled()
 
 
 def unchanged(job, cid, row):
