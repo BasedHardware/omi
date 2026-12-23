@@ -404,9 +404,8 @@ void main() {
   });
 
   test(
-    'SyncProvider shares phone clock and single nowSeconds snapshot across amounts, targets, delete, and verify',
+    'Crossing the 60-day boundary keeps an unproven on-device backup protected',
     () async {
-      // 200 days in the past relative to wall-clock DateTime.now(): only consistent ledger clock keeps it <60d.
       final baseNow = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 200 * 86400;
       var clock = DateTime.fromMillisecondsSinceEpoch(baseNow * 1000);
       final phone = LocalWalSyncImpl(
@@ -446,7 +445,6 @@ void main() {
       addTearDown(provider.dispose);
       await provider.initialized;
 
-      // Must use phone ledger's clock, so onBoundary (<60d at baseNow) is NOT marked uploaded.
       expect(provider.storageAmounts.uploadedCount, 1);
       expect(provider.storageAmounts.uploadedSeconds, 30);
 
@@ -456,15 +454,15 @@ void main() {
       expect(clearAtBoundary.deletedSeconds, 30);
       expect(provider.allWals, [onBoundary]);
 
-      // Advance the ledger clock by 10 seconds across the 60d boundary: now onBoundary becomes eligible.
+      // Advancing the clock never turns text coverage into audio proof.
       clock = clock.add(const Duration(seconds: 10));
-      expect(provider.storageAmounts.uploadedCount, 1);
-      expect(provider.storageAmounts.uploadedSeconds, 60);
+      expect(provider.storageAmounts.uploadedCount, 0);
+      expect(provider.storageAmounts.uploadedSeconds, 0);
       final clearPastBoundary = await provider.clearStorage(StorageClearScope.uploaded);
       expect(clearPastBoundary.complete, isTrue);
-      expect(clearPastBoundary.targetCount, 1);
-      expect(clearPastBoundary.deletedSeconds, 60);
-      expect(provider.allWals, isEmpty);
+      expect(clearPastBoundary.targetCount, 0);
+      expect(clearPastBoundary.deletedSeconds, 0);
+      expect(provider.allWals, [onBoundary]);
     },
   );
 

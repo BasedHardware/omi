@@ -265,6 +265,7 @@ void main() {
           status: status,
           storage: storage,
           fileNum: fileNum,
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           device: 'pendant',
         );
 

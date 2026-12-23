@@ -277,7 +277,7 @@ void main() {
   });
 
   group('an index written by an older app', () {
-    test('keeps unproven rows past their age without uploading them, and ages uploaded ones as before', () async {
+    test('timestamps alone cannot prove an old upload', () async {
       newInstall();
       passDays(30);
       final unproven = _releasedRow(80, nowSeconds());
@@ -292,11 +292,11 @@ void main() {
 
       final ledger = await openLedger();
       expect((await ledger.getAllWals()).map((wal) => wal.status), everyElement(WalStatus.synced));
-      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
       expect(await ledger.syncAll(), isNull);
       expect(uploads, 0);
       expect(fileOf(unproven).existsSync(), isTrue);
-      expect(fileOf(uploaded).existsSync(), isFalse);
+      expect(fileOf(uploaded).existsSync(), isTrue);
     });
 
     test('an older app reads the new index: one added string key, and dropping it loses no protection', () {
@@ -307,6 +307,31 @@ void main() {
       expect(json, jsonDecode(jsonEncode(_releasedRow(20, nowSeconds()).toJson())));
       // What the older app saves back, read again after the next update.
       expect(const LocalAudioRetention().expiresByAge(Wal.fromJson(json), nowSeconds()), isFalse);
+    });
+
+    test('two timestamps, a missing conversation or an unknown evidence value cannot authorize cleanup', () async {
+      passDays(100);
+      final rows = [
+        for (var i = 0; i < 3; i++)
+          Wal.fromJson({
+            ..._releasedRow(80.0 + i, nowSeconds(), uploadedAt: _start).toJson(),
+            'conversation_id': null,
+            'audio_evidence': [null, 'unknown_kind', 42][i],
+          }),
+        _releasedRow(90, nowSeconds())..onDeviceOnly = true,
+      ];
+      for (final wal in rows) {
+        fileOf(wal).writeAsBytesSync([1]);
+      }
+      newInstall();
+      final ledger = await openLedger(freeBytes: 0)
+        ..testWals = [...rows];
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      await ledger.deleteAllSyncedWals();
+      expect(ledger.testWals, rows);
+      for (final wal in rows) {
+        expect(fileOf(wal).readAsBytesSync(), [1]);
+      }
     });
 
     test('a value from a newer app reads as unknown instead of failing the index', () {
@@ -503,6 +528,7 @@ void main() {
       final kept = [
         transcriptOnlyRecent,
         transcriptOnlyPast60d,
+        legacyUploaded,
         _releasedRow(75, now),
         legacyUnprovenRecent,
         transportOnlyLive,
@@ -512,19 +538,19 @@ void main() {
         unknownClockTranscriptOnly,
         negativeClockWal,
       ];
-      final freed = [serverConfirmed, legacyUploaded, playback];
+      final freed = [serverConfirmed, playback];
       for (final wal in [...kept, ...freed]) {
         fileOf(wal).parent.createSync(recursive: true);
         fileOf(wal).writeAsBytesSync([1]);
       }
       ledger.testWals = [...kept, ...freed];
 
-      final amounts = StorageAmounts.of(ledger.testWals, nowSeconds: now);
+      final amounts = StorageAmounts.of(ledger.testWals);
       expect(amounts.uploadedCount, freed.length);
       expect(amounts.uploadedSeconds, freed.fold<int>(0, (sum, w) => sum + w.seconds));
       expect(amounts.allCount, kept.length + freed.length);
       expect(amounts.unuploadedCount, 0);
-      expect(storageClearTargets(ledger.testWals, StorageClearScope.uploaded, nowSeconds: now), freed);
+      expect(storageClearTargets(ledger.testWals, StorageClearScope.uploaded), freed);
 
       await ledger.deleteAllSyncedWals();
       for (final wal in kept) {

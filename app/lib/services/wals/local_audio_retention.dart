@@ -7,10 +7,9 @@ import 'package:omi/services/wals/wal.dart';
 /// decides which retained recordings may go and in what order; `LocalWalSyncImpl` deletes them.
 ///
 /// Only two kinds of file are ever deletable here: pendant playback copies (never custody; they go
-/// first) and confirmed, retained audio (`synced` with `syncedAt > 0`). Local-only on-device
-/// runner results (`onDeviceConversation != null`) are never deletable; confirmed live on-device
-/// STT backups (`onDeviceOnly` with `onDeviceConversation == null`, whose live transcript is
-/// strictly confirmed on the server) always keep at least [confirmationGraceSeconds] even under
+/// first) and confirmed, retained audio (`server_audio`, `synced`, `syncedAt > 0`). Local-only on-device
+/// runner results (`onDeviceConversation != null`) are never deletable. Server-confirmed
+/// audio with `onDeviceOnly` keeps at least [confirmationGraceSeconds] even under
 /// cap or low-disk pressure.
 /// A transcript match alone cannot authorize removal, even under pressure.
 /// Custody (waiting, uploading, failed, refused), on-device pending, Transcribe Later holds,

@@ -758,23 +758,12 @@ extension _WalConversationCompletion on LocalWalSyncImpl {
   }
 }
 
-/// The 60-day cutoff can make a durable live Watch copy eligible for dedupe.
-/// Transcript-only evidence never proves that the server holds the sound.
-bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
-  if (wal.playbackCopy || wal.onDeviceConversation != null) return false;
-  if (wal.needsAudioProofForCleanup) return false;
-  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  if (walPastServerSyncLookback(wal, now) &&
-      (wal.status == WalStatus.synced ||
-          wal.status == WalStatus.outsideRecoveryWindow ||
-          (wal.status == WalStatus.uploadRejected &&
-              wal.uploadRejectionReason != WalUploadRejection.invalidCaptureTime))) {
-    return true;
-  }
-  if (wal.status != WalStatus.synced) return false;
-  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
-  return wal.syncedAt > 0 && wal.uploadedAt > 0;
-}
+/// An old or refused recording cannot prove that the server holds the sound.
+bool watchWalConfirmedForDedupe(Wal wal) =>
+    !wal.playbackCopy &&
+    wal.onDeviceConversation == null &&
+    wal.status == WalStatus.synced &&
+    !wal.needsAudioProofForCleanup;
 
 double _watchWalEndSeconds(Wal wal) {
   if (wal.timerStart <= 0) return wal.timerStart.toDouble();
@@ -797,14 +786,13 @@ extension WatchCustodyJournal on LocalWalSyncImpl {
 
   Future<void> refreshWatchCoverage(WatchLiveCoverage coverage) async {
     final generation = _sessionGeneration;
-    final nowSeconds = currentEpochSeconds;
     final records = <(String, double, double, bool)>[];
     final pruneDurable = <(String, double, double)>[];
     for (final wal in List<Wal>.of(_wals)) {
       if (wal.deviceType != DeviceType.appleWatch || wal.ownerUid == null || wal.timerStart <= 0) {
         continue;
       }
-      final confirmed = watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds);
+      final confirmed = watchWalConfirmedForDedupe(wal);
       // Terminal refusals/corruption can never confirm live coverage; stop deferring recovery copies.
       final canStillConfirm = confirmed ||
           (!wal.holdForUser &&
@@ -841,7 +829,7 @@ extension WatchCustodyJournal on LocalWalSyncImpl {
     for (final wal in List<Wal>.of(_wals)) {
       if (wal.deviceType != DeviceType.appleWatch ||
           wal.ownerUid != owner ||
-          !watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds) ||
+          !watchWalConfirmedForDedupe(wal) ||
           !await nativeWalIsDurable(wal, generation)) {
         continue;
       }

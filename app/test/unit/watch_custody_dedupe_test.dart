@@ -172,7 +172,6 @@ void main() {
   }
 
   test('unknown timerStart, negative seconds, and invalidCaptureTime never trigger 60d Watch dedupe', () {
-    const now = start + 100 * 86400;
     final unknownClock = Wal(
       timerStart: 0,
       codec: BleAudioCodec.pcm16,
@@ -203,9 +202,9 @@ void main() {
       device: 'watch-live',
       deviceType: DeviceType.appleWatch,
     );
-    expect(watchWalConfirmedForDedupe(unknownClock, nowSeconds: now), isFalse);
-    expect(watchWalConfirmedForDedupe(negativeSeconds, nowSeconds: now), isFalse);
-    expect(watchWalConfirmedForDedupe(invalidCaptureTime, nowSeconds: now), isFalse);
+    expect(watchWalConfirmedForDedupe(unknownClock), isFalse);
+    expect(watchWalConfirmedForDedupe(negativeSeconds), isFalse);
+    expect(watchWalConfirmedForDedupe(invalidCaptureTime), isFalse);
   });
 
   for (final kind in ['uploaded', 'transcript_only', 'legacy_transcript_only']) {
@@ -244,7 +243,7 @@ void main() {
     });
   }
 
-  test('legacy v2 coverage journal without v3 proof cannot delete a Watch copy', () async {
+  test('legacy v2 coverage journal without audio proof cannot delete a Watch copy', () async {
     await File('${dir.path}/watch_live_coverage.json').writeAsString(jsonEncode({
       'version': 2,
       'durable': {
@@ -263,6 +262,21 @@ void main() {
     await openIntake(ledger).scan();
     expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(ledger.nativeWalForFileName(name)?.status, WalStatus.miss);
+  });
+
+  test('v3 timestamp coverage can defer recovery, never authorize deletion', () async {
+    final ranges = {
+      'owner': [
+        [start, start + 1]
+      ]
+    };
+    await File('${dir.path}/watch_live_coverage.json')
+        .writeAsString(jsonEncode({'version': 3, 'durable': ranges, 'reachable': ranges}));
+    expect(await coverage.covers('owner', start.toDouble(), start + 1, serverReachable: false), isTrue);
+    expect(await coverage.covers('owner', start.toDouble(), start + 1), isFalse);
+    final ledger = await openLedger();
+    await openIntake(ledger).scan();
+    expect(await File('${dir.path}/$name').exists(), isTrue);
   });
 
   test('audited serverAudio receipt confirms Watch coverage and survives Free up space', () async {
@@ -291,7 +305,7 @@ void main() {
 
     await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner');
     expect(live.audioEvidence, WalAudioEvidence.serverAudio);
-    // Even if the user frees up the confirmed live WAL before the Watch copy arrives, v3 proof stays.
+    // Even if the user frees up the confirmed live WAL before the Watch copy arrives, verified proof stays.
     await ledger.deleteAllSyncedWals();
     expect(await ledger.getAllWals(), isEmpty);
 

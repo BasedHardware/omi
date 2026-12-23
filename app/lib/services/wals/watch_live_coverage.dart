@@ -22,7 +22,9 @@ class WatchLiveCoverage {
       final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
       // Version 1 counted transport sends as proof; version 2 counted unconfirmed,
       // refused, and transcript-only live WALs as server-reachable; never trust either for deletion.
-      if (decoded['version'] != 3) return {};
+      // Version 3 also inferred a completed upload from two timestamps. Keep its
+      // local ranges for deferral, but rebuild server coverage from audio proof.
+      if (decoded['version'] != 4 && (serverReachable || decoded['version'] != 3)) return {};
       final buckets = decoded[serverReachable ? 'reachable' : 'durable'] as Map<String, dynamic>;
       return buckets.map((owner, value) => MapEntry(
           owner,
@@ -45,7 +47,7 @@ class WatchLiveCoverage {
   }) {
     final work = _tail.then((_) async {
       if (records.isEmpty && pruneDurable.isEmpty) return;
-      final payload = <String, dynamic>{'version': 3};
+      final payload = <String, dynamic>{'version': 4};
       for (final reachable in [false, true]) {
         final all = await _read(serverReachable: reachable);
         final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;

@@ -85,6 +85,7 @@ Wal _row(
       conversationId: conversationId,
       filePath: file ?? 'audio_omi1_opus_16000_1_fs160_${owner}_$n.bin',
       capturedOnDeviceOnly: false,
+      audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
       syncedAt: status == WalStatus.synced ? _t0 + n * 60 + 120 : 0,
     );
 
@@ -615,7 +616,7 @@ void main() {
       // 10 warm synced rows; the unconfirmed failed rows (synced_at 0) are always resident.
       expect(cold.length, rows.length - 15);
 
-      await sync.deleteAllSyncedWals(nowSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+      await sync.deleteAllSyncedWals();
       for (final wal in rows.where((w) => w.status == WalStatus.synced)) {
         expect(stored(wal), isFalse, reason: wal.filePath);
         expect(onDisk(wal), isFalse, reason: wal.filePath);

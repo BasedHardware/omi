@@ -967,8 +967,8 @@ class Wal implements CustodyIndexRow {
       (_audioEvidence == WalAudioEvidence.transcriptOnly ||
           _audioEvidence == null && conversationId != null && uploadedAt == 0 && !_speechDetectedNoText);
 
-  /// Protect explicit matches even if the row lacks a confirmation time.
-  bool get needsAudioProofForCleanup => _audioEvidence == WalAudioEvidence.transcriptOnly || releasedByTranscriptOnly;
+  /// A failed job can leave uploadedAt set before text coverage later stamps syncedAt.
+  bool get needsAudioProofForCleanup => _audioEvidence != WalAudioEvidence.serverAudio;
 
   bool _keptForTranscriptRecovery;
   bool get keptForTranscriptRecovery => _keptForTranscriptRecovery;

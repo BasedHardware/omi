@@ -926,6 +926,7 @@ void main() {
           seconds: 60,
           storage: WalStorage.disk,
           status: status,
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           syncedAt: syncedAt,
         );
 
@@ -994,6 +995,7 @@ void main() {
           seconds: 60,
           storage: storage,
           status: status,
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           syncedAt: syncedAt,
         );
 

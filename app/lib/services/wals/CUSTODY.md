@@ -104,20 +104,17 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `localRecordingJobsCorrupt`, with telemetry; intake proceeds with an empty job map.
 5. **Watch copies are not a second transcript.** The ledger keeps a live-coverage journal: the
    wall-clock ranges of Watch audio that the phone received live and made durable in custody.
-   A copy is deleted only with ≥ 95% confirmed server coverage (`serverAudio`, a legacy uploaded
-   copy with `uploadedAt > 0 && syncedAt > 0`, or a durable live copy past the 60-day
-   `serverSyncLookbackSeconds` cutoff without a transcript-only release). Pending `miss`, in-flight `uploaded`, refused
-   (`uploadRejected`, `corrupted`, `unsupportedAudio`, `outsideRecoveryWindow` <60d),
-   transport-only `syncedAt == 0`, and `transcript_only` WALs prove at most local
-   durability and never delete a Watch recovery copy. If combined durable
+   Dedupe requires ≥ 95% server coverage proven by synced live copies with `server_audio`.
+   Age, refusal and timestamps alone never authorize deleting a Watch copy.
+   If combined durable
    coverage reaches 95% but confirmed server coverage does not, keep the copy without uploading or
    deleting and re-judge on subsequent scans. After `unboundWatchReceiptTimeout` (30 minutes from
    the iPhone receipt mtime), admit it for automatic upload if still unconfirmed. Uncovered copies upload
    automatically with no session binding. The iPhone receipt stays after deletion so retransmission
    remains acknowledged. Kill switch: PostHog `watch_copy_dedupe_off`; when true, unknown, or unreadable,
-   keep and upload. Only an explicitly resolved false enables dedupe. Journal v3 tracks durable and
-   confirmed server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL; old v1/v2
-   journals provide no deletion proof. Ranges are written only after audio and index are durable.
+   keep and upload. Only an explicitly resolved false enables dedupe. Journal v4 tracks durable and
+   confirmed server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL. Old journals
+   provide no deletion proof. V3 local ranges can still defer recovery. Ranges are written only after audio and index are durable.
    Watch live frames are retained even after socket sends (a send is not server confirmation).
    Before judging a new Watch receipt, intake checkpoints the live Watch tail without ending its
    capture session: the 60-second receipt can precede the ordinary 105-second disk flush.
@@ -258,7 +255,7 @@ retention applies (ruling David 2026-11-29):
 - **"Always"** (`unlimitedLocalStorageEnabled`): nothing confirmed is deleted automatically, under
   either policy.
 - **New installs** (`localAudioRetention == recent`, set on the first launch of a not-yet-onboarded
-  install): `LocalAudioRetention` deletes confirmed audio (`synced`, `syncedAt > 0`) once its
+  install): `LocalAudioRetention` deletes confirmed audio (`server_audio`, `synced`, `syncedAt > 0`) once its
   recording ended more than 7 days ago and it was confirmed more than 24 hours ago. Then the oldest
   go until retained audio fits 2 GB, and below 2 GB free the oldest go until 2.5 GB is free. A
   PostHog payload `local_audio_retention` (`days` 1–30, `cap_mb` 256–10240) tunes it.
@@ -323,12 +320,13 @@ suppresses the repair upload, but it is no proof that the server holds the sound
   `synced`, so it is never uploaded again.
 
 A transcript match can stop uploads but cannot prove the server has the audio.
-For both explicit and inferred transcript-only rows, automatic cleanup, "Free up space"
-and Watch deduplication preserve the original even under storage pressure and after
+Automatic cleanup, "Free up space" and Watch deduplication preserve originals without
+`server_audio`, including old, unknown and live Custom STT rows, even after
 the 60-day upload window closes. These copies can exceed the normal space target.
 The disk reserve may then block new recordings. A later verified audio receipt restores
 ordinary retention. Explicit user deletion, including "Delete everything", still works.
-On-device recordings keep their own rules. See
+An old 202 can leave `uploadedAt` set even after a failed job. A later text match can set
+`syncedAt`, so neither timestamp authorizes removal. See
 `test/unit/wal_transcript_only_release_test.dart`.
 
 ## Pendant playback copies

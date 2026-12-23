@@ -47,6 +47,7 @@ Wal _wal(
     status: status,
     storage: storage,
     holdForUser: hold,
+    audioEvidence: status == WalStatus.synced && !onDevice ? WalAudioEvidence.serverAudio : null,
     filePath: 'retention_${end}_$offset.bin',
     syncedAt: syncedAt >= 0 ? syncedAt : _now - ((confirmedDaysAgo ?? daysAgo) * _day).round(),
   );
