@@ -2171,8 +2171,8 @@ async def _run_websocket_util_trigger(
         except Exception as e:
             observation.reason = 'application_error'
             stage = e.stage if isinstance(e, AudioBackpressure) else 'other'
-            if durable_audio and stage == 'pusher_budget' and e.pending and discarded is None:
-                discarded = LiveAudioWindow()
+            if durable_audio and isinstance(e, AudioBackpressure) and e.stage == 'pusher_budget' and e.pending:
+                discarded = discarded or LiveAudioWindow()
             logger.error(
                 'event=pusher_receive_failed exception_type=%s stage=%s',
                 type(e).__name__,

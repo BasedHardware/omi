@@ -241,7 +241,8 @@ async def test_archive_wait_starts_after_transcript_drain(monkeypatch):
     async def drain(*args):
         tail_sent.set()
 
-    async def slow_archive():
+    async def slow_archive(*, session_end):
+        assert session_end
         assert tail_sent.is_set()
         assert receiver.stt_drain_complete.is_set()
         assert not host.state.active

@@ -87,9 +87,9 @@ func TestRegionalReservationSurvivesRollbackAndPinsPublishedGenerations(t *testi
 		t.Fatalf("pinned reads = %d, want 2", pinned)
 	}
 	if _, err := w.Commit(ctx, "fixture-0", true, sealed); !errors.Is(err, ErrStorage) {
-		t.Fatalf("failed manifest: %v", err)
-	} else if failure, ok := errors.AsType[*CommitError](err); !ok || !failure.Regional || failure.Stored {
 		t.Fatalf("missing pinned manifest: %v", err)
+	} else if failure, ok := errors.AsType[*CommitError](err); !ok || !failure.Regional || !failure.Stored {
+		t.Fatalf("published receipt not attributed: %v", err)
 	}
 	if _, err := w.Commit(ctx, "fixture-0", false, sealed); !errors.Is(err, ErrCollision) {
 		t.Fatalf("changed protection: %v", err)
