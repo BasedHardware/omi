@@ -222,6 +222,9 @@ _stub_package("utils.retrieval")
 _stub_package("utils.retrieval.tools")
 _stub_package("utils.retrieval.tool_services")
 direct_transcript_svc = _stub_module("utils.retrieval.tool_services.transcript_search")
+lexical_recall_stub = _stub_module("utils.retrieval.lexical_recall")
+lexical_recall_stub.conversation_missing_words = MagicMock(return_value=[])
+lexical_recall_stub.keyword_result_header = lambda query, count, missing: f"{count} keyword matches"
 direct_transcript_svc.search_saved_transcripts_text = MagicMock(return_value="Direct transcript search result")
 _stub_package("utils.other")
 _stub_package("utils.memory")
@@ -794,7 +797,7 @@ class TestSearchConversationsText:
             {'id': 'conv-1', 'transcript_segments': []},
         ]
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
-        assert "1 nearest conversations" in result
+        assert "1 keyword matches" in result  # no vector index here, so it must not claim semantic search
         assert "1 conversations formatted" in result
 
     def test_exact_reference_bypasses_keyword_and_vector_search(self):
