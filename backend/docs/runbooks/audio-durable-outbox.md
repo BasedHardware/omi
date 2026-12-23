@@ -258,8 +258,29 @@ sum by (event) (increase(omi_listen_audio_hold_total{job="backend-listen-metrics
 sum by (outcome, reason) (increase(omi_listen_session_audio_seconds_total{job="backend-listen-metrics"}[1h]))
 ```
 
-Rollback: set `LIVE_AUDIO_HOLD_ENABLED=off` on backend-listen. New sockets then end on a second refusal, and teardown
-tries once, as before. Custody itself stays on.
+### Listen production override (SCA-10543)
+
+Keep the hold disabled until the manual-merge fix serves on every Listen pod. A conversation can
+complete while a refused write is waiting for its next retry. A manual merge at that point can lose
+the pending audio. With the hold off a second refusal ends the socket and teardown retries once.
+Durable custody remains enabled.
+
+The production Listen chart imports `prod-omi-backend-config` in namespace `prod-omi-backend` via
+`envFrom`. Use this temporary ConfigMap merge patch.
+
+```json
+{"data":{"LIVE_AUDIO_HOLD_ENABLED":"false"}}
+```
+
+Pin the current resource version when applying the patch. The ConfigMap is shared with Pusher.
+Change only this key. Existing processes retain their environment. Verify the setting on new pods
+after the guarded rollout. After confirming the repair serves, restore the default by removing this
+key only if it still equals `false`, then verify the next rollout.
+
+For the first hour from the first serving pod, count Listen `archive tail flush failed` lines,
+including a separate count of `TimeoutError`. In the seconds query above, measure lost seconds
+with `outcome="discarded", reason="storage_refused"`. Hold events should stay at zero while disabled.
+Missing samples do not establish zero loss.
 
 Pusher commits every incoming PCM run before trimming overlap or adding it to
 any derivative buffer. Its queue holds at most 20 generation-pinned receipts.
