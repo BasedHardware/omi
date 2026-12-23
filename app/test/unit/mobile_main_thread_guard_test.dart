@@ -29,7 +29,7 @@ void main() {
     final policy = File('lib/services/wals/wal_policy.dart').readAsStringSync();
     final probe = _block(policy, 'extension _FreeDiskBytes');
     expect(probe, contains('FreeDiskSpace.instance.bytes('));
-    expect(probe, isNot(contains('DiskSpace.')));
+    expect(probe, isNot(contains(RegExp(r'(?<!Free)DiskSpace\.'))));
   });
 
   test('BLE notifications and battery samples keep persistence on batteryHistoryQueue', () {

@@ -59,7 +59,10 @@ class FreeDiskSpace {
       final age = _now().difference(known.at);
       if (!age.isNegative && age < known.keep) return Future.value(known.bytes);
     }
-    return _inFlight[path] ??= _ask(path).whenComplete(() => _inFlight.remove(path));
+    // The callback returns nothing: a returned future would be awaited, and this one is itself.
+    return _inFlight[path] ??= _ask(path).whenComplete(() {
+      _inFlight.remove(path);
+    });
   }
 
   Future<int?> _ask(String path) async {

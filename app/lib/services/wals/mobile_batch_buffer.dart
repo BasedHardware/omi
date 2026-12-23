@@ -317,8 +317,8 @@ class MobileBatchBuffer {
   /// This frame is refused; later frames see the corrected counts.
   ///
   /// With the index's usage a scan can only lower the unpublished counts. It starts none while that usage
-  /// alone fills the budget (an upload or deletion shows there within [_pendingPublishedTtl]), and waits
-  /// twice as long after each scan that found the same counts. A locked phone at budget read tens of
+  /// alone fills the budget (an upload or deletion shows there within [_pendingPublishedTtl]) or while every
+  /// unpublished file is this buffer's own, and waits twice as long after each scan that found the same counts. A locked phone at budget read tens of
   /// thousands of directory entries every two minutes all night for an answer that could not change.
   void _refreshIfRefused(bool Function() refused) {
     if (!_scanned || _pendingRescans > 0) return;
@@ -329,7 +329,9 @@ class MobileBatchBuffer {
     if (elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval) return;
     final indexed = pendingPublishedUsage == null ? null : _pendingPublished;
     if (indexed != null) {
-      if (indexed.files >= _fileLimit || indexed.bytes >= maxBytes) return;
+      // Nobody else deletes the file being written or the sealed ones still being published.
+      final own = _pendingSeals.length + (_wal == null ? 0 : 1);
+      if (_files <= own || indexed.files >= _fileLimit || indexed.bytes >= maxBytes) return;
       final counts = (indexed, _files, _bytes);
       if (counts != _refusedCounts) {
         _refusedCounts = counts;

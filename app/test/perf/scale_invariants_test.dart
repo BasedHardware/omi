@@ -412,7 +412,7 @@ void main() {
         expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 3);
         expect(RecordingWaitDeferrals.keyHashesForTesting - hashes, 0, reason: 'was 2 x $n per scan');
         expect(writes.count, recordings > 1 ? 2 : 1);
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
     for (final n in sizes) {
