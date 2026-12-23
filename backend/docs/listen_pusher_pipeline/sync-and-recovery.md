@@ -88,6 +88,9 @@ settlement from elapsed time. See the [rollout and verification note](changes/20
 ## Signed phone original retention
 
 [`RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY`](changes/2026-12-22-signed-phone-original.md) defaults off.
+For an [older recording completed by Python](changes/2026-12-23-python-record-owner.md),
+a separate default-off owner selector permits retention after a route change.
+Both sessions must still prove Python ownership. A Go session is never eligible.
 
 ## Legacy sync staging and batch cleanup custody
 
