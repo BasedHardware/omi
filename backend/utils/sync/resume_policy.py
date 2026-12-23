@@ -123,6 +123,7 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     # Require a deliberate re-enable, even on accounts that default to on. The exception is a park with no stored
     # reason: ordinary uploads treat a missing choice as on. Only a missing field qualifies. No writer removes the
     # field, so an account that turned sync off always holds an explicit false.
+    # See docs/listen_pusher_pipeline/changes/2026-12-23-retry-check-saved-original.md.
     unset = 'private_cloud_sync_enabled' not in user
     if unset and not body.no_stored_reason:
         return 'unset'
