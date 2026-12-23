@@ -332,6 +332,67 @@ def test_late_completion_keeps_what_a_partial_already_billed(monkeypatch):
     }
 
 
+NOV_UNIT = {
+    'enqueued_at': datetime(2026, 12, 1, 0, 30, tzinfo=UTC).timestamp(),
+    'capture_at': datetime(2026, 11, 30, 23, 50, tzinfo=UTC).timestamp(),
+}
+DEC_UNIT = {**NOV_UNIT, 'capture_at': datetime(2026, 12, 1, 0, 10, tzinfo=UTC).timestamp()}
+# Captured in December too, but received only just before the final close.
+DEC_ON_TIME = {'enqueued_at': LATE_NOW - 3600, 'capture_at': DEC_UNIT['capture_at']}
+
+
+@pytest.mark.parametrize(
+    'jobs,paid_first,rest,fair_use',
+    [
+        ({'nov': NOV_UNIT, 'dec': DEC_UNIT}, 'nov', {'2026-12-31-23': 30}, 30),
+        ({'nov': NOV_UNIT, 'dec': DEC_UNIT}, 'dec', {'2026-11-30-23': 30}, 30),
+        # A paid and an unpaid unit of the same month stay apart.
+        ({'dec': DEC_UNIT, 'new': DEC_ON_TIME}, 'dec', {'2027-01-05-12': 30}, 60),
+        # Paid speech that was erased since moves its charge, and nobody pays twice.
+        ({'nov': NOV_UNIT, 'dec': DEC_UNIT, 'gone': DEC_UNIT}, 'gone', {'2026-12-31-23': 30}, 0),
+    ],
+)
+def test_late_completion_bills_only_the_units_a_partial_did_not(monkeypatch, jobs, paid_first, rest, fair_use):
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection(jobs)
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    ledger = store.client.rows[ledger_ref.path]
+    ledger.update(job_id=binding.job_id)
+
+    def commit(accounting, at, status):
+        tx = Mock()
+        store._commit_usage(tx, ledger_ref, ledger, binding, accounting, accounting['seconds'], at)
+        if tx.update.called:
+            ledger.update(tx.update.call_args.args[1], status=status)
+        return sum(
+            call.args[1]['transcription_seconds'].value
+            for call in tx.set.call_args_list
+            if 'hourly_usage' in call.args[0].path
+        )
+
+    on_time = NOV_UNIT['enqueued_at'] + 3600
+    first = store.prepare_accounting(replace(binding, segment_ids=(paid_first,)), on_time, held=True)
+    paid = commit(first, on_time, BATCH_PARTIAL_STATUS)
+    assert paid == 30
+    if paid_first == 'gone':
+        store.client.rows['batch_pipeline_dev_results', 'gone']['projection_state'] = 'erased'
+
+    final = store.prepare_accounting(binding, LATE_NOW)
+    billed = {hour: doc['transcription_seconds'].value for hour, doc in final['billing_hours'].items()}
+    assert (billed, final['fair_use_seconds']) == (rest, fair_use)
+    # An attempt that never committed prepares the same charge again.
+    assert store.prepare_accounting(binding, LATE_NOW)['billing_hours'].keys() == billed.keys()
+    paid += commit(final, LATE_NOW, 'completed')
+    assert paid == 60
+    # A retry of the close that did commit charges nothing.
+    again = store.prepare_accounting(binding, LATE_NOW + 60)
+    assert again['billing_hours'] == {}
+    assert store.client.rows[ledger_ref.path]['usage_committed_seconds'] == 60
+
+
 def test_projection_splits_a_mixed_month_binding_by_capture_month(monkeypatch):
     """Panel F1: each unit bills its own month; nothing is pulled into the earliest month."""
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
