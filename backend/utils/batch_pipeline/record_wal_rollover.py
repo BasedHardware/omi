@@ -27,6 +27,13 @@ from utils.sync.content_id import sync_content_id_from_claims
 from utils.sync.files import detect_source_from_filenames
 
 
+@dataclass
+class ProofDiagnostics:
+    """First failed check in a single signed S1 attempt. Never used for admission."""
+
+    reason: str | None = None
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     status: dict
@@ -378,7 +385,20 @@ def strict_s1(request, claims, manifest):
 
 
 async def completed(
-    store, uid, cid, source, device, content_id, origin, first, paths, artifacts, *, claims=None, unsigned=None
+    store,
+    uid,
+    cid,
+    source,
+    device,
+    content_id,
+    origin,
+    first,
+    paths,
+    artifacts,
+    *,
+    claims=None,
+    unsigned=None,
+    proof=None,
 ):
     if not all(
         isinstance(key, str) and key.strip() and key != '-' and '/' not in key for key in (first, cid, origin, device)
@@ -437,6 +457,7 @@ async def completed(
             ),
             artifacts=artifacts,
             allow_chunk_windows=False,
+            proof=proof,
             attestation=before.intake.get(SOURCE_FIELD),
         )
         duration = sum(packet.ticks for _, _, frames in staged for packet in frames) / CLOCK_RATE

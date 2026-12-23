@@ -152,6 +152,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     # ceiling, so 20 minutes admits checkout, recovery, fetch and diff instead
     # of failing a clean commit during a brief github.com outage.
     ("mobile-app-checks.yml", "admit", "timeout-minutes"): "20",
+    # SCA-10317 (FC-checkout-retry-window-shorter-than-outage): the OpenAPI
+    # Contract full-history checkout now carries a 10-minute ceiling and a
+    # 10-minute recovery step, so the job ceiling must admit both plus the
+    # contract checks instead of cancelling a recovering job at 15 minutes.
+    ("openapi-contract.yml", "openapi-contract", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
