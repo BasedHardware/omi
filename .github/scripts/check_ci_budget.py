@@ -741,6 +741,13 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                     and row.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
                     and "merge_group" in actual["workflows"][workflow_name]["triggers"]
                 )
+                emulator_proofs_cancel_gate = (
+                    section == "jobs"
+                    and key == "backend-emulator-proofs.yml/emulator-proofs-gate"
+                    and previous.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"
+                    and row.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+                    and "merge_group" in actual["workflows"][workflow_name]["triggers"]
+                )
                 if changed or raised:
                     if row["rationale"] == previous.get("rationale") and not deferred_draft_check:
                         errors.append(f"{key}: structural or budget change needs rationale change")
@@ -749,7 +756,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         widening = (
                             row["matrix_size"] > previous.get("matrix_size", 1)
                             or row["runner"] != previous.get("runner")
-                            or (row["if"] != previous.get("if") and not deferred_draft_check and not merge_group_fail_fast_gate)
+                            or (
+                                row["if"] != previous.get("if")
+                                and not deferred_draft_check
+                                and not merge_group_fail_fast_gate
+                                and not emulator_proofs_cancel_gate
+                            )
                             or (row["runs_on"] != previous.get("runs_on") and not moved_to_slim(previous.get("runs_on"), row["runs_on"]))
                         )
                         if widening:

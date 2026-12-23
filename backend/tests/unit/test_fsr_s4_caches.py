@@ -275,7 +275,8 @@ def test_byok_cache_invalidated_by_real_deactivation_writer(env, monkeypatch):
     assert len(env[0].reads) == 2
 
 
-@pytest.mark.parametrize('enabled,expected', [(False, 10), (True, 2)])
+# Each uncached total also reads the month document for the seconds Go published.
+@pytest.mark.parametrize('enabled,expected', [(False, 15), (True, 3)])
 def test_usage_month_counts_and_writer_never_undercounts(env, monkeypatch, enabled, expected):
     store, _ = env
     date = datetime(2026, 10, 16, tzinfo=timezone.utc)
@@ -691,8 +692,9 @@ def test_serving_config_expires_and_does_not_serve_stale_after_error(env, monkey
         # +1 per request (this case issues two) for the trial-eligibility read of
         # stripe_customer_id; it joins the entitlement projection when request_read_dedupe
         # is on, so the deduped budget below is unchanged.
-        ('subscription', False, 14),
-        ('subscription', True, 5),
+        # +1 per uncached month total for the seconds Go published.
+        ('subscription', False, 16),
+        ('subscription', True, 6),
     ],
 )
 def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enabled, expected):

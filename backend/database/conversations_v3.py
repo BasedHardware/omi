@@ -73,13 +73,20 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
+from database import go_conversation_purge
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
+from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
     MERGE_PLAN_FIELD,
     MERGE_TARGET_FIELD,
     RETAINED_DONORS_FIELD,
+    AUDIO_PURGE_CUSTODY_FIELDS,
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
     has_retained_custody,
+    has_separate_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
 from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
@@ -121,6 +128,7 @@ from database.conversations_v3_source_fence import (
 )
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
+from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
@@ -596,10 +604,11 @@ def record_blocked(
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    revisions = {} if reason == 'v3_derived_budget' else None
+    extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
+    revisions = {} if reason == 'v3_derived_budget' or extend else None
     if due:
         verdict, pended, peers = _head_check(
-            client, uid, head, strict=reason == 'document_too_large', revisions=revisions
+            client, uid, head, strict=reason == 'document_too_large', revisions=revisions, extend=extend
         )
     else:
         verdict, pended, peers = None, None, ()
@@ -793,27 +802,11 @@ def _budget_group_current(client, uid, tx, revisions):
     } == revisions
 
 
-def _stable_budget_member(row, revision, cutoff):
-    """A new or changing source has not waited out the backoff ladder."""
-    return (
-        policy.builder_eligible(row)
-        and row.get('v3_pending') is True
-        and row.get('status') == 'completed'
-        and isinstance(row.get('finished_at'), datetime)
-        and row['finished_at'] >= row['started_at']
-        and isinstance(row.get('v3_pending_since'), datetime)
-        and isinstance(revision, datetime)
-        and row['v3_pending_since'] <= revision <= cutoff
-        and not policy.awaiting_batch_transcript(row)
-        and (not row.get(policy.SETTLE_UNTIL_FIELD) or row[policy.SETTLE_UNTIL_FIELD] <= cutoff)
-    )
-
-
-def _head_check(client, uid, head, *, strict=False, revisions=None):
+def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
-    Deleted targets take completed overlaps. For a derived budget fill revisions only for a complete,
-    stable group contained in the head's time. The loader still fences every held id.
+    Deleted targets take completed overlaps. Budget groups require a complete, stable set of pending
+    peers. By default each fits inside the head. The loader still fences every held id.
     """
     pended = None
     try:
@@ -826,17 +819,23 @@ def _head_check(client, uid, head, *, strict=False, revisions=None):
         span = _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
-        window = _pending_started_between(
-            coll, span[0] - HEAD_PEERS_REACH, span[1] + SET_ASIDE_SLACK, HEAD_PEERS_LIMIT + 2
-        )
+        right = span[1] + SET_ASIDE_SLACK + (HEAD_PEERS_REACH if extend else timedelta())
+        window = _pending_started_between(coll, span[0] - HEAD_PEERS_REACH, right, HEAD_PEERS_LIMIT + 2)
         peers = list(window.stream())
         overlaps = []
-        truncated = len(peers) > HEAD_PEERS_LIMIT + 1
+        truncated = not extend and len(peers) > HEAD_PEERS_LIMIT + 1
         cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
-        complete = revisions is not None and _stable_budget_member(
+        complete = revisions is not None and stable_budget_member(
             source, getattr(snapshot, 'update_time', None), cutoff
         )
-        for doc in peers:
+        for index, doc in enumerate(peers):
+            if extend:
+                # Ascending starts let us close the union at the first gap. Even a full page
+                # proves that gap if its final (overflow) document starts beyond it.
+                if (doc.to_dict() or {})['started_at'] > span[1] + SET_ASIDE_SLACK:
+                    break
+                if index > HEAD_PEERS_LIMIT:
+                    return 'unproven', pended, ()
             if doc.id == head:
                 if revisions is not None and complete and doc.update_time == snapshot.update_time:
                     revisions[head] = doc.update_time
@@ -852,22 +851,28 @@ def _head_check(client, uid, head, *, strict=False, revisions=None):
                 if truncated or other[1] == FOREVER:
                     return 'overlap', pended, ()
                 overlaps.append(doc.id)
-                # Extending the span could require peers outside this read. A claimed peer has
-                # a closure of its own. Neither is evidence for setting the whole group aside.
+                # Never extend left into an already scanned interval or beyond the bounded read.
+                # A claimed peer has its own closure and cannot join this group.
+                if extend and other[1] > span[1]:
+                    if other[1] + SET_ASIDE_SLACK > right:
+                        return 'unproven', pended, ()
+                    span = span[0], other[1]
                 if (
                     revisions is not None
                     and complete
                     and peer is not None
                     and span[0] <= other[0] <= other[1] <= span[1]
                     and not peer.get('claims')
-                    and _stable_budget_member(peer, doc.update_time, cutoff)
+                    and stable_budget_member(peer, doc.update_time, cutoff)
                 ):
                     revisions[doc.id] = doc.update_time
         if overlaps:
             if revisions is not None and not (complete and set(revisions) == {head, *overlaps}):
                 return 'overlap', pended, ()
             return 'overlap', pended, tuple(overlaps)
-        return ('unproven' if truncated else 'alone'), pended, ()
+        if truncated or (extend and not (complete and revisions and head in revisions)):
+            return 'unproven', pended, ()
+        return 'alone', pended, ()
     except Exception as error:
         logger.warning('event=v3_head_set_aside_peers outcome=error exception_type=%s', type(error).__name__)
         return 'unproven', pended, ()
@@ -2555,7 +2560,18 @@ def commit_projection(
         patches = retire or neighbours.fitted
         if final:
             touched.update((*patches, *remove, *settle))
-        if any(has_retained_custody(observed.get(cid)) for cid in touched):
+        planned_cards = {row['id']: row for row in batch_rows}
+        retiring = set(absorbed) | (set(remove) | retired if final else set())
+        if adds_original_claim(observed, batch_rows) or any(
+            projection_blocked(
+                observed.get(cid),
+                planned_cards.get(cid),
+                cid in retiring,
+                patches.get(cid) if final else None,
+                settle.get(cid) if final else None,
+            )
+            for cid in touched
+        ):
             collisions.report(
                 collisions.RACED, collisions.CONVERSATION, None, writer='retained_custody', lane=key, phase='guards'
             )
@@ -2671,6 +2687,10 @@ def commit_projection(
             if photo_marker and row['id'] in created:
                 # This transaction proved the document absent (target_exists above), so it has no photos yet.
                 row.setdefault('has_photos', False)
+            row.pop(PROJECTED_ORIGINAL_IDS_FIELD, None)
+            projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
+            if projected:
+                row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
@@ -2808,6 +2828,8 @@ def commit_projection(
                         rid, [{'start': row['started_at'], 'end': row['finished_at']}]
                     )
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
+                if original_claims_changed(observed[rid], claims):
+                    raise Conflict('source_changed')
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
                 update = {
                     **(hold_patch if hold_patch.get(policy.SETTLE_UNTIL_FIELD) is not None else {}),
@@ -2838,6 +2860,8 @@ def commit_projection(
             # Identical copies (left by an earlier duplicate plan) collapse, so a bloated source shrinks
             # on its next commit instead of failing every pass at the document limit.
             claims = unique_claims(claims)
+            if original_claims_changed(observed[rid], claims):
+                raise Conflict('source_changed')
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
@@ -3586,9 +3610,6 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
     return undo(client.transaction())
 
 
-# Record-WAL duplicate custody a user erasure invalidates. The merge plan is
-# job-scoped today; clearing it here keeps a stray row copy from outliving erasure.
-AUDIO_PURGE_CUSTODY_FIELDS = (SETTLED_FIELD, RETAINED_DONORS_FIELD, MERGE_TARGET_FIELD, MERGE_PLAN_FIELD)
 # Batch intakes keyed to the recording (wal_duplicate_<file>, wal_duplicate_terminal_<job>)
 # are owed erasure before the blobs go: 'inline' runs purge_batch_owner in the sweep,
 # 'armed' means a conversation_batch_purge_jobs obligation was written with this marker.
@@ -3604,12 +3625,15 @@ def _custody_clear(row):
     can see this patch never carries ``status``.
     """
     clear = {
+        ORIGINAL_FIELD: firestore.DELETE_FIELD,
+        ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
+        PROJECTED_ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
         SETTLED_FIELD: firestore.DELETE_FIELD,
         RETAINED_DONORS_FIELD: firestore.DELETE_FIELD,
         MERGE_TARGET_FIELD: firestore.DELETE_FIELD,
         MERGE_PLAN_FIELD: firestore.DELETE_FIELD,
     }
-    for field in list(clear):
+    for field in AUDIO_PURGE_CUSTODY_FIELDS:
         if field not in row:
             del clear[field]
     return clear
@@ -3708,6 +3732,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         if lineage:
             # The erased donor leaves its successor's lineage, so no later delete or merge resolves it.
             tx.update(successor_ref, lineage)
+        # Go Batch keeps its own copy of the words it published to this recording.
+        go_conversation_purge.arm(tx, client, uid, rid, row)
         updates: dict[str, Any] = {'deleted': True, 'v3_audio_erased': True}
         if custody:
             updates.update(_custody_clear(row))
@@ -3748,6 +3774,8 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
         if not target_row or target_row.get('deleted'):
             raise Conflict('merge_target_unavailable')
+        if any(has_separate_original(snap.to_dict()) for _, snap in source_rows):
+            raise Conflict('merge_original_unavailable')
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
             if row.get('deleted'):

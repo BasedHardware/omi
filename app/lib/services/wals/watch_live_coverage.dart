@@ -22,7 +22,9 @@ class WatchLiveCoverage {
       final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
       // Version 1 counted transport sends as proof; version 2 counted unconfirmed,
       // refused, and transcript-only live WALs as server-reachable; never trust either for deletion.
-      if (decoded['version'] != 3) return {};
+      // Version 3 also inferred a completed upload from two timestamps. Keep its
+      // local ranges for deferral, but rebuild server coverage from audio proof.
+      if (decoded['version'] != 4 && (serverReachable || decoded['version'] != 3)) return {};
       final buckets = decoded[serverReachable ? 'reachable' : 'durable'] as Map<String, dynamic>;
       return buckets.map((owner, value) => MapEntry(
           owner,
@@ -45,7 +47,7 @@ class WatchLiveCoverage {
   }) {
     final work = _tail.then((_) async {
       if (records.isEmpty && pruneDurable.isEmpty) return;
-      final payload = <String, dynamic>{'version': 3};
+      final payload = <String, dynamic>{'version': 4};
       for (final reachable in [false, true]) {
         final all = await _read(serverReachable: reachable);
         final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
@@ -112,22 +114,16 @@ class WatchLiveCoverage {
     return intervalCovered(ranges, start, end);
   }
 
-  /// Whether the union of [ranges] covers at least 95% of `[start, end]`.
+  /// Time overlap can defer an upload, but can never prove the files identical.
   static bool intervalCovered(List<(double, double)> ranges, double start, double end) {
-    if (end <= start || ranges.isEmpty) return false;
+    if (!start.isFinite || !end.isFinite || end <= start || ranges.isEmpty) return false;
     final sorted = List<(double, double)>.of(ranges)..sort((a, b) => a.$1.compareTo(b.$1));
-    var covered = 0.0;
-    // Re-union on read as well: even a duplicated persisted range cannot
-    // manufacture coverage proof for missing audio.
     var frontier = start;
     for (final r in sorted) {
-      final lo = max(frontier, max(start, r.$1));
-      final hi = min(end, r.$2);
-      if (hi > lo) {
-        covered += hi - lo;
-        frontier = hi;
-      }
+      if (!r.$1.isFinite || !r.$2.isFinite || r.$1 > frontier) return false;
+      frontier = max(frontier, r.$2);
+      if (frontier >= end) return true;
     }
-    return covered / (end - start) >= .95;
+    return false;
   }
 }

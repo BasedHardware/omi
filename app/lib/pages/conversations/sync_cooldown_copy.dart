@@ -15,6 +15,8 @@ bool get uploadsWaitingOnServer =>
 /// which is how #10948 stayed invisible for a full day.
 String syncCooldownTitle(RateLimitReason? reason, AppLocalizations l) => switch (reason) {
       RateLimitReason.backendBusy => uploadsWaitingOnServer ? l.deviceUploadsWaitingOnServer : l.syncCardBackendBusy,
+      _ when autoUploadOff() != null =>
+        reason == RateLimitReason.fairUse ? l.fairUseBannerStatus(l.syncCardBackendBusy) : l.syncCardBackendBusy,
       RateLimitReason.dispatchHold => l.syncCardUploadsPaused,
       RateLimitReason.edgeThrottle => l.syncCardThrottlePaused,
       _ => l.syncCardRateLimited,

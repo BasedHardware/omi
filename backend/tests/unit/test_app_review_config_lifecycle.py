@@ -994,3 +994,43 @@ def test_corrupt_submission_receipt_does_not_fail_after_store_submission(tmp_pat
     promote.record_review_submission("ios", "2.1.0")
 
     assert "store submission already succeeded" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    'entries,expected',
+    [
+        (['1.0.619'], True),
+        ([' v1.0.619+1345 '], True),
+        (['1.0.619+1346', '1.0.620'], False),
+        ([], False),
+    ],
+)
+def test_ios_visibility_is_fresh_exact_and_read_only(monkeypatch, entries, expected):
+    monkeypatch.setattr(router, 'load_submission_token', lambda: 'test')
+    client = Mock()
+    monkeypatch.setattr(router, 'get_firestore_client', lambda: client)
+    doc = client.collection.return_value.document.return_value
+    doc.get.return_value.to_dict.side_effect = [{'hidden_versions': entries}, {'hidden_versions': ['1.0.619']}]
+    body = router.IOSVisibilityCheck(version='1.0.619', build='1345')
+    with pytest.raises(HTTPException) as exc:
+        router.ios_visibility(body, 'wrong')
+    assert exc.value.status_code == 401
+    client.collection.assert_not_called()
+    assert router.ios_visibility(body, 'test') == {'hidden': expected}
+    assert router.ios_visibility(body, 'test') == {'hidden': True}
+    client.collection.assert_called_with('app_review_config')
+    client.collection.return_value.document.assert_called_with('ios')
+    doc.get.assert_called_with(field_paths=['hidden_versions'], timeout=5)
+    assert [call[0] for call in doc.method_calls] == ['get', 'get']
+
+
+@pytest.mark.parametrize('config', [None, {'hidden_versions': 'private'}, RuntimeError('private')])
+def test_ios_visibility_unknown_never_returns_clear(monkeypatch, config):
+    monkeypatch.setattr(router, 'load_submission_token', lambda: 'test')
+    client = Mock()
+    monkeypatch.setattr(router, 'get_firestore_client', lambda: client)
+    client.collection.return_value.document.return_value.get.return_value.to_dict.side_effect = [config]
+    with pytest.raises(HTTPException) as exc:
+        router.ios_visibility(router.IOSVisibilityCheck(version='1.0.619', build='1345'), 'test')
+    assert exc.value.status_code == 503
+    assert 'private' not in exc.value.detail

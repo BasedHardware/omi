@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -30,6 +31,8 @@ type sessionGPU struct {
 	language    languageGate
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
+	// shutdownCall replaces defaultShutdownCall in tests.
+	shutdownCall time.Duration
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
@@ -183,7 +186,7 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 	if done, handErr := s.handover(ctx, a, key, token, true, nil, receipt); done || handErr != nil {
 		return handErr
 	}
-	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true})
+	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true, FailureReason: "released"})
 	if err != nil {
 		return err
 	}
@@ -259,7 +262,7 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	if silent {
 		// The GPU worker rejects result_ready as the answer to a failure report.
 		receipt.Disposition = rules.ComputeDeadLetter
-		s.reportCleanup(s.objects.Delete(ctx, a, key, chunk.Object))
+		s.reportCleanup(s.releaseStaged(ctx, a, chunk))
 	}
 	return true, nil
 }
@@ -268,9 +271,25 @@ func (s sessionGPU) deadLetter(ctx context.Context, a queue.Admitting, key sessi
 	receipt.Disposition = rules.ComputeDeadLetter
 	chunk, err := s.store.Lookup(ctx, a, key)
 	if err == nil {
-		err = s.objects.Delete(ctx, a, key, chunk.Object)
+		err = s.releaseStaged(ctx, a, chunk)
 	}
 	s.reportCleanup(err)
+}
+
+// releaseStaged decides what happens to a settled chunk's source audio. It is the
+// only server copy, so it stays until the staging lifecycle or a privacy purge
+// removes it. A revoked journal still loses it at once.
+func (s sessionGPU) releaseStaged(ctx context.Context, a queue.Admitting, c session.Chunk) error {
+	if s.store.KeepStagedAudio {
+		var meta session.Metadata
+		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+			return session.ErrInvalid
+		}
+		if err := s.store.JournalOpen(ctx, a, meta.JournalGeneration); !errors.Is(err, session.ErrDeleted) {
+			return err
+		}
+	}
+	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }
 
 func (s sessionGPU) reportCleanup(err error) {
@@ -320,6 +339,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		return err
 	}
 	result, err := speechResult(raw, chunk.CaptureEnd-chunk.CaptureStart, wire)
+	if err == nil {
+		err = publishable(chunk, result)
+	}
 	if err != nil {
 		return err
 	}
@@ -331,7 +353,19 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
 	}
-	s.reportCleanup(errors.Join(s.objects.Delete(ctx, a, key, chunk.Object), s.objects.DeleteResult(ctx, a, key, ref)))
+	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
+	return nil
+}
+
+// publishable refuses a transcript that publication could not read back.
+func publishable(c session.Chunk, result session.Result) error {
+	if result.Payload == nil {
+		return nil
+	}
+	c.Result, c.SpeechSeconds = result.Payload, result.SpeechSeconds
+	if batchconv.CheckResult(c) != nil {
+		return session.ErrInvalid
+	}
 	return nil
 }
 
