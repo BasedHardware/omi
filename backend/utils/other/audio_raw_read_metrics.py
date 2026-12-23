@@ -32,8 +32,8 @@ FRAGMENT_CUTS = Counter(
     'Partly covered continuous packs entering a batch unit, by whether their covered samples were cut',
     ['outcome'],
 )
-for _outcome in ('cut', 'whole_pack'):
-    FRAGMENT_CUTS.labels(outcome=_outcome)
+FRAGMENT_CUTS.labels(outcome='cut')
+FRAGMENT_CUTS.labels(outcome='whole_pack')
 
 
 def exclude(reason: str) -> None:

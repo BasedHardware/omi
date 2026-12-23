@@ -15,6 +15,7 @@ import math
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Iterable, Mapping, Optional
 
 from google.api_core.exceptions import PreconditionFailed
@@ -26,6 +27,7 @@ from database.audio_timeline import span_blob_metadata
 from config.audio_custody import single_pcm_copy
 from utils import encryption
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import ReasonFamily, reason_label
 from utils.other import audio_packs, storage
 from utils.other.audio_chunk_replay import AudioChunkContentConflict
 from utils.pusher_storage_budget import RetainedPcmWindow
@@ -40,13 +42,27 @@ SPAN_TOLERANCE_SECONDS = 0.002
 MAX_SPANS = 256
 MAX_CONVERSATIONS = 8
 
-WAITING = 'waiting'
-SINGLE_COPY = 'single_copy'
-UNCONFIRMED_TIMEOUT = 'unconfirmed_timeout'
-UNCONFIRMED_BOUNDARY = 'unconfirmed_boundary'
-UNCONFIRMED_CAPACITY = 'unconfirmed_capacity'
-WRITE_FAILED = 'write_failed'
-OWNER_GONE = 'owner_gone'  # Deleted or merged away; the pack path keeps or refuses it as before.
+
+class SinglePcmOutcome(StrEnum):
+    """How a finished window was stored. WAITING is never counted."""
+
+    UNKNOWN = 'unknown'
+    WAITING = 'waiting'
+    SINGLE_COPY = 'single_copy'
+    UNCONFIRMED_TIMEOUT = 'unconfirmed_timeout'
+    UNCONFIRMED_BOUNDARY = 'unconfirmed_boundary'
+    UNCONFIRMED_CAPACITY = 'unconfirmed_capacity'
+    WRITE_FAILED = 'write_failed'
+    OWNER_GONE = 'owner_gone'  # Deleted or merged away; the pack path keeps or refuses it as before.
+
+
+WAITING = SinglePcmOutcome.WAITING
+SINGLE_COPY = SinglePcmOutcome.SINGLE_COPY
+UNCONFIRMED_TIMEOUT = SinglePcmOutcome.UNCONFIRMED_TIMEOUT
+UNCONFIRMED_BOUNDARY = SinglePcmOutcome.UNCONFIRMED_BOUNDARY
+UNCONFIRMED_CAPACITY = SinglePcmOutcome.UNCONFIRMED_CAPACITY
+WRITE_FAILED = SinglePcmOutcome.WRITE_FAILED
+OWNER_GONE = SinglePcmOutcome.OWNER_GONE
 SINGLE_PCM_WINDOWS = Counter(
     'omi_pusher_single_pcm_windows_total',
     'Committed PCM windows of sessions with original confirmations, by storage outcome',
@@ -60,7 +76,7 @@ for _outcome in (
     WRITE_FAILED,
     OWNER_GONE,
 ):
-    SINGLE_PCM_WINDOWS.labels(outcome=_outcome)
+    SINGLE_PCM_WINDOWS.labels(outcome=reason_label(ReasonFamily.PUSHER_PCM, _outcome, SinglePcmOutcome))
 # Outcomes that degrade an eligible window; a boundary or a missing owner is ordinary.
 FALLBACK_REASONS = {UNCONFIRMED_TIMEOUT: 'timeout', UNCONFIRMED_CAPACITY: 'capacity_full', WRITE_FAILED: 'other'}
 
@@ -167,7 +183,7 @@ def record_window(outcome: Optional[str]) -> None:
     """Count one committed window."""
     if outcome is None:
         return
-    SINGLE_PCM_WINDOWS.labels(outcome=outcome).inc()
+    SINGLE_PCM_WINDOWS.labels(outcome=reason_label(ReasonFamily.PUSHER_PCM, outcome, SinglePcmOutcome)).inc()
     if outcome in FALLBACK_REASONS:
         record_fallback(
             component='pusher',
