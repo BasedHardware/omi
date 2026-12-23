@@ -1528,11 +1528,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    needs: validate-production-boundary\n",
-            "",
+            "    name: Build and publish apid production image\n    needs: [validate-production-boundary, firestore_readiness]\n",
+            "    name: Build and publish apid production image\n    needs:\n      - firestore_readiness\n",
         )
         self.assertIn(
-            "manual source admission must wait for production-boundary validation",
+            "publish-apid must wait for production-boundary validation as well as source admission",
             CHECKER.validate(root),
         )
 

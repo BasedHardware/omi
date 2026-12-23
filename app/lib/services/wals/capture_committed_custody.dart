@@ -120,43 +120,37 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     final release = await ClientRefactorFlags.custodyRelease();
     if (!current()) return false;
     var journalUnavailable = false;
+    final auditedDigests = <Wal, String>{};
     final decisions = await captureCommits.evaluateBatch(
       owner,
       candidates,
       shadow: !release,
       shouldContinue: current,
       releaseIdentities: identities,
+      auditedDigests: auditedDigests,
       onJournalUnavailable: () => journalUnavailable = true,
     );
     if (!current() || journalUnavailable || decisions.length != candidates.length) return false;
     if (affected == null) _captureCommitSwept[this] = true;
     final verified = <Wal, Object>{};
-    var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
     var evidenceChanged = false;
     for (var i = 0; i < candidates.length; i++) {
       final decision = decisions[i];
+      final wal = candidates[i];
+      final identity = identities[i];
+      if (!decision.covered || decision.audited != true || identity == null) continue;
       // The journal forgets receipts after some minutes of audio, so proof is recorded on the row
       // while it is still there. It changes no custody by itself.
-      if (decision.covered &&
-          decision.audited == true &&
-          identities[i] != null &&
-          _activeWals.containsIdentity(candidates[i]) &&
-          identities[i] == CaptureCommittedJournal.releaseIdentity(owner, candidates[i]) &&
-          candidates[i].audioEvidence != WalAudioEvidence.serverAudio) {
-        candidates[i].audioEvidence = WalAudioEvidence.serverAudio;
+      if (_activeWals.containsIdentity(wal) &&
+          identity == CaptureCommittedJournal.releaseIdentity(owner, wal) &&
+          auditedDigests[wal] != null &&
+          wal.needsAudioProofForCleanup) {
+        wal.custodyDigest = auditedDigests[wal];
+        wal.audioEvidence = WalAudioEvidence.serverAudio;
         evidenceChanged = true;
       }
-      if (i >= pending.length) continue; // Already released: the audit below counts waiting copies only.
-      if (decision.audited == null) {
-        unknown++;
-      } else if (decision.covered != decision.audited) {
-        disagree++;
-      } else if (decision.covered) {
-        agreeCovered++;
-        final identity = identities[i];
-        if (release && identity != null) verified[candidates[i]] = identity;
-      } else {
-        agreePending++;
+      if (release && i < pending.length) {
+        verified[wal] = identity;
       }
     }
     // Immediately recheck membership and eligibility. In particular an uploader
@@ -201,15 +195,6 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (!current()) return false;
       if (saved) await _refreshWatchCoverageFor(candidates);
     }
-    if (pending.isEmpty) return true;
-    try {
-      const TypedEvents().emit(WalCustodyAudit(
-          agreeCovered: agreeCovered,
-          agreePending: agreePending,
-          disagree: disagree,
-          unknown: unknown,
-          released: verified.length));
-    } catch (_) {/* Analytics availability never grants custody. */}
     return true;
   }
 
@@ -291,8 +276,8 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   /// Judges each stamped WAL of [conversationId] against the saved transcript: a covered WAL moves
   /// into synced retention and is not uploaded. Synced retention deletes files later, and coverage
   /// tolerates gaps of [walTranscriptPauseToleranceSeconds], so a copy the server has not proved it
-  /// holds is marked [WalAudioEvidence.transcriptOnly]: `LocalAudioRetention` keeps it past the normal
-  /// age and removes it last. An uncovered WAL stays `miss`, marked `keptForTranscriptRecovery`, and
+  /// holds is marked [WalAudioEvidence.transcriptOnly]: `LocalAudioRetention` keeps it until audio
+  /// proof arrives. An uncovered WAL stays `miss`, marked `keptForTranscriptRecovery`, and
   /// uploads for repair. Without [transcriptSpans], or with an explicit [failClosedReason], every
   /// eligible stamped WAL fails closed into repair.
   ///

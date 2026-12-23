@@ -95,7 +95,6 @@ test_db_resize_workflow.py
 test_dead_filters_removed.py
 test_delete_account_purge_storage.py
 test_delete_account_stripe_cancel.py
-test_delete_conversation_cascade_retraction_fence.py
 test_deletion_feedback_update_only.py
 test_dependency_async_boundaries.py
 test_deploy_diarizer_batch.py
@@ -356,7 +355,6 @@ test_pusher_semantic_probe.py
 test_pusher_shared_secret_charts.py
 test_pusher_webhook_lookup_offload.py
 test_rag_visualization.py
-test_read_transcription_shadow_result.py
 test_readiness_require_go.py
 test_real_clock_budget_ratchet.py
 test_realtime_integrations_usage_tracking.py
@@ -408,7 +406,6 @@ test_social_handle_encoding.py
 test_speaker_fifo_diagnostics.py
 test_speaker_id_bench.py
 test_speaker_sample_migration_async.py
-test_stlt_lifecycle_proof.py
 test_storage_fanout_limits.py
 test_storage_lifecycle_workflow.py
 test_storage_upload_audio_chunk_data_protection.py
@@ -443,7 +440,6 @@ test_tts_deploy_contract.py
 test_tts_ratelimit_async.py
 test_universal_memory_route_surfaces.py
 test_universal_memory_task_authority.py
-test_users_missing_doc_guards.py
 test_utils_import_boundary.py
 test_v3_audio_purge_metric_is_scraped.py
 test_v3_f5_real_service_evidence_readiness.py

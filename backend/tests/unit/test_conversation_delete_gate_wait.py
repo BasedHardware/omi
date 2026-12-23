@@ -28,6 +28,7 @@ from routers import conversations
 from utils.conversations import deletion_batch_purge
 from routers import users as users_router
 from utils import cloud_tasks
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = 'uid1'
 
@@ -186,7 +187,17 @@ def gate_client(monkeypatch):
     client = _Client()
     lock = threading.Lock()
 
-    def acquire(uid, *, kind, token, firestore_client=None, now=None, expires_at=None, max_attempts=None):
+    def acquire(
+        uid,
+        *,
+        kind,
+        token,
+        firestore_client=None,
+        now=None,
+        expires_at=None,
+        max_attempts=None,
+        recoverable_audio=False,
+    ):
         with lock:
             legal_holds._acquire_destructive_operation_transaction.to_wrap(
                 client.transaction(),
@@ -196,6 +207,7 @@ def gate_client(monkeypatch):
                 token,
                 now or legal_holds.datetime.now(legal_holds.timezone.utc),
                 expires_at,
+                recoverable_audio,
             )
 
     def finish(uid, *, kind, token, outcome, firestore_client=None, now=None):
@@ -229,6 +241,7 @@ def gate_client(monkeypatch):
                 client.transaction(), client, uid, kind, token, legal_holds.datetime.now(legal_holds.timezone.utc)
             )
 
+    monkeypatch.setattr(legal_holds, '_handoff_audio_gate', legal_holds._handoff_audio_gate.to_wrap)
     monkeypatch.setattr(legal_holds, 'acquire_destructive_operation', acquire)
     monkeypatch.setattr(legal_holds, 'finish_destructive_operation', finish)
     monkeypatch.setattr(legal_holds, 'mark_remote_erasure', mark_remote)
@@ -380,6 +393,7 @@ def _route_app(monkeypatch, body):
     monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: False)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app
@@ -605,6 +619,7 @@ def _real_route_app(monkeypatch):
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app

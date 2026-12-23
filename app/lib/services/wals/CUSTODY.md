@@ -53,7 +53,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
 | pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
-| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left |
+| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -65,8 +65,7 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    fails if any other file under `lib/` does. It also forbids direct `uploadLocalFilesV2`,
    `fetchSyncJobStatus`, and the custody endpoint path outside the ledger and HTTP-client namespace.
 2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
-   when the live transcript covers it (`confirmSessionTranscription`; kept longer and deleted last,
-   see [transcript-only releases](#transcript-only-releases)), when the user deletes it,
+   when audited audio receipts cover it, when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
    custody; [below](#pendant-playback-copies)) ages out, or under the narrowly scoped
    [stranded-orphan exception](#stranded-orphan-reclaim) to INV-CAP-1. Undo on Home's recording bar is a user
@@ -105,20 +104,13 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `localRecordingJobsCorrupt`, with telemetry; intake proceeds with an empty job map.
 5. **Watch copies are not a second transcript.** The ledger keeps a live-coverage journal: the
    wall-clock ranges of Watch audio that the phone received live and made durable in custody.
-   A copy is deleted only with ≥ 95% confirmed server coverage (`serverAudio`, a legacy uploaded
-   copy with `uploadedAt > 0 && syncedAt > 0`, or a durable live copy past the 60-day
-   `serverSyncLookbackSeconds` cutoff). Pending `miss`, in-flight `uploaded`, refused
-   (`uploadRejected`, `corrupted`, `unsupportedAudio`, `outsideRecoveryWindow` <60d),
-   transport-only `syncedAt == 0`, and `transcript_only` (<60d) WALs prove at most local
-   durability and never delete a Watch recovery copy. If combined durable
-   coverage reaches 95% but confirmed server coverage does not, keep the copy without uploading or
-   deleting and re-judge on subsequent scans. After `unboundWatchReceiptTimeout` (30 minutes from
-   the iPhone receipt mtime), admit it for automatic upload if still unconfirmed. Uncovered copies upload
-   automatically with no session binding. The iPhone receipt stays after deletion so retransmission
-   remains acknowledged. Kill switch: PostHog `watch_copy_dedupe_off`; when true, unknown, or unreadable,
-   keep and upload. Only an explicitly resolved false enables dedupe. Journal v3 tracks durable and
-   confirmed server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL; old v1/v2
-   journals provide no deletion proof. Ranges are written only after audio and index are durable.
+   Clock coverage never authorizes deletion. When the full interval overlaps confirmed
+   live audio, keep the Watch file for manual review without posting a possible duplicate.
+   A fully overlapping unconfirmed local interval defers upload for up to 30 minutes after
+   iPhone receipt. Any gap keeps ordinary automatic recovery. If `watch_copy_dedupe_off`
+   is true, unknown or unreadable, also keep and upload. The owner-scoped v4 journal keeps
+   durable and confirmed ranges separately for seven days. V3 local ranges can still defer
+   recovery. Ranges are written only after the file and index are durable.
    Watch live frames are retained even after socket sends (a send is not server confirmation).
    Before judging a new Watch receipt, intake checkpoints the live Watch tail without ending its
    capture session: the 60-second receipt can precede the ordinary 105-second disk flush.
@@ -253,13 +245,17 @@ always loads every row. `wal_working_set.dart` owns it.
 
 ## Synced retention policy
 
+When admission observes less than 1 GiB left after reservations and the proposed write,
+Activity and live capture warn even on Always. This advisory does not pause or retry uploads.
+Below 512 MiB the write is refused. Abrupt drops can skip the advisory interval.
+
 Confirmed audio stays on the phone after release so recent conversations play locally. Which
 retention applies (ruling David 2026-11-29):
 
 - **"Always"** (`unlimitedLocalStorageEnabled`): nothing confirmed is deleted automatically, under
   either policy.
 - **New installs** (`localAudioRetention == recent`, set on the first launch of a not-yet-onboarded
-  install): `LocalAudioRetention` deletes confirmed audio (`synced`, `syncedAt > 0`) once its
+  install): `LocalAudioRetention` deletes confirmed audio (`server_audio`, `synced`, `syncedAt > 0`) once its
   recording ended more than 7 days ago and it was confirmed more than 24 hours ago. Then the oldest
   go until retained audio fits 2 GB, and below 2 GB free the oldest go until 2.5 GB is free. A
   PostHog payload `local_audio_retention` (`days` 1–30, `cap_mb` 256–10240) tunes it.
@@ -267,8 +263,8 @@ retention applies (ruling David 2026-11-29):
   `synced_audio_retention_existing_off` resolves explicitly false (SCA-6336, David Zhang,
   2026-12-16, comment `01a27caa-e962-7bfd-83f7-d0d54d787c44`). Only confirmed disk
   `.bin` copies at least seven days past confirmation qualify. The 2 GB target and low disk
-  never override that floor or the 60-day speech and transcript protections. Transcript-only
-  copies also stay through the server recovery window. Playback leases, exports, live receipts,
+  never override that floor or the 60-day speech protection. Transcript-only copies
+  stay protected at all ages. Playback leases, exports, live receipts,
   user holds, local results and shared basenames block removal. True, absent or unreadable
   restores legacy behavior. Neither switch restores bytes already deleted.
   The SQLite sweep uses the confirmation index and checks the generation under the SQLite
@@ -293,7 +289,7 @@ retention applies (ruling David 2026-11-29):
 - **Uploads with speech and no recovered text** keep their synced phone audio for 60 days after
   server confirmation under either age policy. A positive job verdict protects all member WALs.
   Under the recent-audio cap or low disk, those copies are evicted after other eligible copies.
-- **Transcript-only releases** do not expire at the normal age under either policy; see below.
+- **Transcript-only releases** stay protected under every policy.
 - **Playback copies** age out after 7 days under every policy, "Always" and the kill switch
   included. A copy whose file is missing is dropped at the next sweep.
 
@@ -315,7 +311,12 @@ suppresses the repair upload, but it is no proof that the server holds the sound
 `Wal.audioEvidence` (index key `audio_evidence`) records what is known:
 
 - `transcript_only`: released by coverage alone.
-- `server_audio`: exact receipts audited against the local frames, or a completed upload or upload job.
+- `server_audio` with `custody_sha256`: exact receipts audited against the local frames,
+  or a completed `bp_wh_` job reporting `original_stored` for the matching dispatched stream.
+  Old `server_audio` alone, completed processing and returned conversation IDs are insufficient.
+  On receipt polls, the requested, returned and current job IDs must agree. A recognized empty
+  HTTP 200 stops retries without permitting cleanup. An unknown HTTP 200 keeps the upload pending.
+  Retention and Free up space recheck the digest before unlinking. A replaced file stays local.
   The receipt journal holds only some minutes of audio, so the proof is copied to the row when it is
   seen, with the release flag on or off. Proof can also arrive after the release. Evidence never
   releases or uploads anything by itself.
@@ -323,19 +324,14 @@ suppresses the repair upload, but it is no proof that the server holds the sound
   a conversation with no accepted upload (`uploaded_at == 0`) then counts as transcript-only. It stays
   `synced`, so it is never uploaded again.
 
-Retention treats a transcript-only file differently in three ways:
-
-- It expires 60 days after the recording ended (`serverSyncLookbackSeconds`). Past that the server
-  refuses the audio, so the file can no longer repair a conversation.
-- The size cap and low disk take it last: playback copies, proven files, uploads with speech and no
-  text, then these, oldest first.
-- The legacy sweep has no cap of its own, so the files it keeps past its age must fit the same 2 GB and
-  low-disk limits. Low disk while recording frees them at once under either policy.
-
-`WAL Speech Retention Observed` counts those removed before 60 days (`transcript_only_early_removals`).
-User deletes and "Always" are unchanged; "Free up space" removes only confirmed audio, playback
-copies, and transcript-only copies past 60 days ("Delete everything" removes all stored
-recordings). On-device recordings (`onDeviceOnly`) keep their own rules. Guard:
+A transcript match can stop uploads but cannot prove the server has the audio.
+Automatic cleanup, "Free up space" and Watch deduplication preserve originals without
+byte-bound proof, including old, unknown and live Custom STT rows, even after
+the 60-day upload window closes. These copies can exceed the normal space target.
+The disk reserve may then block new recordings. A later verified audio receipt restores
+ordinary retention. Explicit user deletion, including "Delete everything", still works.
+An old 202 can leave `uploadedAt` set even after a failed job. A later text match can set
+`syncedAt`, so neither timestamp authorizes removal. See
 `test/unit/wal_transcript_only_release_test.dart`.
 
 ## Pendant playback copies
@@ -455,10 +451,35 @@ A fresh 503 at least 72 hours after the first refusal parks only the submitted
 file, except for `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`,
 which also allows one retry after 24 hours. Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend
-the recording-wide wait for unsent files. Earlier parks have no stored
+the recording-wide wait for unsent files. Within a pass, files on a daily
+probe go after all other pending audio and never share its requests, so a pass
+that is cut short sends unseen audio before asking about refused files again. Earlier parks have no stored
 reason and remain parked. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
+On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
+or `sync_batch_privacy_blocked` and `X-Omi-Sync-Disabled: account` can mark an account
+opt-out. The phone retains the park plus a separate fingerprint of the owner, file
+name and contents, conversation and session. Missing identities stay parked.
+After the server confirms cloud sync is on, the normal transfer gate can check
+`POST /v2/sync-local-files/privacy-check` with just `conversation_id` and
+`recording_session_id`. Only a 200 with `{"allowed":true}` for the same account,
+target and files permits the ordinary upload. The check never acknowledges audio.
+Failed probes defer another metadata check for at least 15 minutes. A later
+recording conflict sets a daily deadline for the check. It never grants permission
+to send a file. A kept-on-device answer also leaves the park intact.
+The first refusal binds the hold to the digest of the completed upload stream.
+An incomplete read grants no retry. After the account check, the phone verifies
+a snapshot of the whole batch and uses it for receipt fallback and authentication
+replays. A batch over 16 MiB stays parked. If the path has changed when the
+response arrives, that response cannot retire the replacement file.
+
+Sign-out saves only hashed keys, fingerprints and integer wait values for parked
+files. A new login must reconfirm the cloud setting. Returning to the same account
+does not revalidate work queued by the old login. A clock correction cannot erase
+a park. Older clients can read the original signed-in V2 rows but cannot restore
+the anonymized rows retained at sign-out.
+
 Daily coverage recovery can bypass ordinary transient waits. A compatible server can include an exact-bundle
 coverage ticket. The phone checkpoints the first wait and next due time per
 account and sealed filename and digest. On the next due pass it sends a

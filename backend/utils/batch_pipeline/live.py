@@ -57,8 +57,12 @@ from config.record_drain import (
     deterministic_record_admission_refusal,
     failure_backs_off,
     failure_retry_delay,
+    inventory_limit_retry_delay,
     record_drain_barrier_backoff_enabled,
     record_drain_failure_backoff_enabled,
+    record_tail_refusal_reuse_enabled,
+    TAIL_NOT_DURABLE,
+    TAIL_REFUSAL_REUSE_MIN_REFUSALS,
 )
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_ramp import ramp_admission_policy
@@ -98,7 +102,7 @@ from utils.executors import db_executor, storage_executor, run_blocking, start_b
 from utils.other.local_storage import create_storage_client
 from utils.other.storage import list_audio_chunks, private_cloud_sync_bucket
 from utils.observability.reasons import ReasonFamily, reason_label
-from utils.rollout.runtime_percent import warm_ramp
+from utils.rollout.runtime_percent import runtime_revision, warm_ramp
 from utils.sync.stage import current_stage
 from config.server_batch import owned as server_batch_owned, has_audio as server_batch_has_audio
 
@@ -197,6 +201,43 @@ def _attempt_reason(error):
             PYTHON_SERVING_OFF: 'python_serving_off',
         }.get(message, 'other')
     return 'other'
+
+
+def _tail_refusal_fingerprint(chunks, *finishes) -> str | None:
+    """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
+
+    The serving revision gives each row one fresh walk per deploy, so a decoder or
+    tail-proof change is never hidden behind refusals counted by older code.
+    """
+    release = runtime_revision()
+    if release == 'unknown':
+        return None
+    # A metadata-only sample rate correction changes decoded duration without
+    # changing the object generation. Unversioned walks cannot count as proof.
+    for chunk in chunks:
+        for version in (chunk.get('generation'), chunk.get('metageneration')):
+            if type(version) is not int or version <= 0:
+                return None
+    identity = [
+        [
+            chunk.get('bucket'),
+            chunk.get('path'),
+            chunk.get('generation'),
+            chunk.get('metageneration'),
+            chunk.get('size'),
+            chunk.get('timestamp'),
+            chunk.get('raw_offset_samples'),
+            (chunk.get('span') or {}).get('samples'),
+        ]
+        for chunk in chunks
+    ]
+    return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()
+
+
+def _tail_tagged(error, fingerprint):
+    """Mark a tail refusal in place: its original frame still names the refusing check."""
+    setattr(error, 'tail_fingerprint', fingerprint)
+    return error
 
 
 def _observe_attempt(metrics, outcome, reason):
@@ -795,7 +836,7 @@ async def _manual_finish_admitted(
             pass
 
 
-async def _native_record_cohort_contains(uid: str) -> bool:
+async def _native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> bool:
     # A cold or expired synchronous check on the event loop schedules the read
     # and immediately denies. Join that bounded refresh, then check the grant.
     if (
@@ -804,7 +845,7 @@ async def _native_record_cohort_contains(uid: str) -> bool:
         and external_native_record_candidate(uid)
     ):
         await warm_ramp()
-    return go_native_record.native_record_cohort_contains(uid)
+    return go_native_record.native_record_cohort_contains(uid, go_owns=go_owns)
 
 
 async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, python_admission=True):
@@ -860,7 +901,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     if not python_admission:
         if current.get('record_audio_partial'):
             raise ValueError(PYTHON_SERVING_OFF)
-        if not await _native_record_cohort_contains(uid):
+        if not await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
             go_native_record.observe_caller_skip()
             raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
@@ -909,9 +950,28 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
+    tail_fingerprint = _tail_refusal_fingerprint(chunks, row.get('finished_at'), current.get('finished_at'))
     if default_on('RECORD_READ_CUT_ENABLED'):
         _admission_stage.set('tail')
-        precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
+        try:
+            precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
+        except ValueError as error:
+            _tail_tagged(error, tail_fingerprint)
+            raise
+    refusals = pending.get('record_tail_refusals')
+    if (
+        record_tail_refusal_reuse_enabled()
+        and tail_fingerprint is not None
+        and pending.get('record_tail_refusal_fingerprint') == tail_fingerprint
+        and type(refusals) is int
+        and refusals >= TAIL_REFUSAL_REUSE_MIN_REFUSALS
+    ):
+        # Unchanged objects and Finish clocks decode to the same short tail.
+        # New audio or a new Finish changes the fingerprint and walks in full.
+        _admission_stage.set('tail_reuse')
+        avoided('tail_refusal', 'payload', payload_bytes=sum(chunk.get('size') or 0 for chunk in chunks))
+        # Exactly ValueError: failure_backs_off matches type(error) is ValueError.
+        raise _tail_tagged(ValueError(TAIL_NOT_DURABLE), tail_fingerprint)
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -939,9 +999,13 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Never claim a successful record whose final recognized speech is missing
     # from the durable upload. The pending obligation has no TTL.
     _admission_stage.set('tail')
-    validate_record_tail(units, row.get('finished_at'))
-    validate_record_tail(units, current.get('finished_at'))
-    if handback is None and await _native_record_cohort_contains(uid):
+    try:
+        validate_record_tail(units, row.get('finished_at'))
+        validate_record_tail(units, current.get('finished_at'))
+    except ValueError as error:
+        _tail_tagged(error, tail_fingerprint)
+        raise
+    if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -1201,7 +1265,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = not_ready = False
+        failed = barrier_open = not_ready = inventory_limit = False
         barrier_error = None
         lookup = pending.get(go_native_record.MARKER) == {'lookup': True}
         if lookup:
@@ -1238,12 +1302,13 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             # Both strict inventories use a count limit and no wall-clock
             # deadline. Repeating an oversized scan every minute re-lists
             # both chunk buckets and can fetch thousands of manifests.
-            not_ready = failure_backs_off(error) or (
+            inventory_limit = (
                 _admission_stage.get() in ('discovery', 'partial')
                 and type(error) is TimeoutError
                 and _attempt_reason(error) == 'inventory_limit'
                 and default_on('RECORD_DRAIN_INVENTORY_BACKOFF')
             )
+            not_ready = failure_backs_off(error) or inventory_limit
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
@@ -1310,6 +1375,16 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                         record_dead_letter_at=now,
                     )
                     expired = True
+            # Count consecutive refusals of one unchanged tail; any other outcome resets.
+            fingerprint = getattr(barrier_error, 'tail_fingerprint', None) if failed else None
+            if fingerprint is not None and str(barrier_error) == TAIL_NOT_DURABLE:
+                previous = latest.get('record_tail_refusals')
+                same = latest.get('record_tail_refusal_fingerprint') == fingerprint and type(previous) is int
+                latest['record_tail_refusal_fingerprint'] = fingerprint
+                latest['record_tail_refusals'] = previous + 1 if same else 1
+            else:
+                latest.pop('record_tail_refusal_fingerprint', None)
+                latest.pop('record_tail_refusals', None)
             delay = 60
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
@@ -1320,10 +1395,14 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # A not-ready or deterministic refusal re-lists the conversation and
                 # re-downloads each pack's custody manifest on every attempt: at a
                 # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
-                # SCA-6215). Young rows keep the fast retry, the delay is capped at
-                # 15 min, transient failures stay at 60 s, and a seal wake still
-                # pulls a row forward.
-                delay = failure_retry_delay(age)
+                # SCA-6215). Young rows keep the fast retry and the delay is capped
+                # at 15 min, except an inventory-limit refusal, which retries daily
+                # after the first hour (a fixed object count cannot clear). Transient
+                # failures stay at 60 s, and a seal wake still pulls a row forward.
+                # A row already deferred stays up to 24 h out after a kill switch or
+                # rollback unless its available_at is reset. See
+                # docs/listen_pusher_pipeline/changes/2026-12-22-inventory-limit-daily-retry.md.
+                delay = inventory_limit_retry_delay(age) if inventory_limit else failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
             current = latest.get('available_at', 0)

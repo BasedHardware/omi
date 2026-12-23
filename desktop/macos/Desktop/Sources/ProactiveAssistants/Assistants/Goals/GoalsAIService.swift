@@ -173,26 +173,20 @@ actor GoalsAIService {
         return nil
       }
     }()
-    async let goalsFetch = { () async -> [Goal] in
-      do { return try await APIClient.shared.getGoals() } catch {
+    async let goalsFetch = { () async -> [OmiAPI.GoalResponse] in
+      do { return try await APIClient.shared.getGoalsIncludingEnded() } catch {
         log("GoalsAI: Failed to fetch goals: \(error.localizedDescription)")
         return []
       }
     }()
-    async let historyFetch = { () async -> [Goal] in
-      do { return try await APIClient.shared.getCompletedGoals() } catch {
-        log("GoalsAI: Failed to fetch goal history: \(error.localizedDescription)")
-        return []
-      }
-    }()
 
-    let (memories, conversations, actionItems, persona, goals, goalHistory) = await (
-      memoriesFetch, conversationsFetch, actionItemsFetch, personaFetch, goalsFetch, historyFetch
+    let (memories, conversations, actionItems, persona, allGoals) = await (
+      memoriesFetch, conversationsFetch, actionItemsFetch, personaFetch, goalsFetch
     )
 
-    // Split goal history into completed vs abandoned
-    let completed = goalHistory.filter { $0.completedAt != nil }
-    let abandoned = goalHistory.filter { $0.completedAt == nil }
+    let goals = allGoals.filter(\.isActive)
+    let completed = allGoals.filter { $0.status == .achieved }
+    let abandoned = allGoals.filter { $0.status == .abandoned }
 
     let tasks = actionItems?.items ?? []
     log(

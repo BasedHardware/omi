@@ -25,6 +25,7 @@ export function RecordingController() {
     audioMode,
     segments,
     isBatchSession,
+    isReconnecting,
     duration,
     micLevel,
     systemLevel,
@@ -67,6 +68,7 @@ export function RecordingController() {
             micLevel,
             systemLevel,
             isBatchSession,
+            isReconnecting,
           );
           broadcastSegmentsUpdate(channel, segments);
           break;
@@ -77,7 +79,14 @@ export function RecordingController() {
       channel.close();
       channelRef.current = null;
     };
-  }, [startRecording, pauseRecording, resumeRecording, stopRecording, isBatchSession]);
+  }, [
+    startRecording,
+    pauseRecording,
+    resumeRecording,
+    stopRecording,
+    isBatchSession,
+    isReconnecting,
+  ]);
 
   // Broadcast state updates when state changes
   useEffect(() => {
@@ -90,9 +99,10 @@ export function RecordingController() {
         micLevel,
         systemLevel,
         isBatchSession,
+        isReconnecting,
       );
     }
-  }, [state, audioMode, duration, micLevel, systemLevel, isBatchSession]);
+  }, [state, audioMode, duration, micLevel, systemLevel, isBatchSession, isReconnecting]);
 
   // Broadcast segments updates when segments change
   useEffect(() => {

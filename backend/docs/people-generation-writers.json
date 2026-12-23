@@ -56,7 +56,7 @@
   "backend/database/speaker_learning_jobs.py:finish_job": "24bc1c0051fa74aa6e9447a17f964b5a27d30d1654acb678ed6cf10f417a37ba",
   "backend/database/speaker_learning_jobs.py:finish_job.body": "6f6f0208ebf018f9760efa79e4d243e810345ad9aa296179aae48d2092856e14",
   "backend/database/speaker_learning_jobs.py:prepare_assignment_jobs": "412ede10470cb5abbd5a34df70bf76b35d69f6ced3198add04fb273bb258db2d",
-  "backend/database/user_data_deletion.py:purge_user_subtree": "f7aad6d961d1e9944f9f36264a88da3db05db1ae5709f8a9d53e9bdcac0889db",
+  "backend/database/user_data_deletion.py:purge_user_subtree": "1858ded1d740f86e64d0a81ff30579f3707c09044a9f83aa99ca9d1239aadb02",
   "backend/database/users.py:_invalidate_speech_profile_transaction": "6de957a4ede90a320a4c1e9b3c602e9d1eb39cd980eaa0549c7bd5d39d4ed495",
   "backend/database/users.py:_remove_sample_transaction": "7e33932de87ec44695f710dfbfd82bf1adf03e9313d557bddf30bd21383ee36c",
   "backend/database/users.py:_replace_speech_profile_transaction": "316a5a72d62e40db783749fa0d77ba05a8bd4eda8b224205943997a10fc83c1c",

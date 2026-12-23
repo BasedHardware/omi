@@ -75,25 +75,6 @@ const _droppedConnectionMessages = [
 // connection). Reporting these to Crashlytics drowns out real signal — caller
 // logs them locally and either returns null or rethrows for the upstream sync
 // state machine.
-/// Path segments whose next segment is a bearer capability (a share token).
-const _capabilityPathMarkers = {'shared', 'tasks'};
-
-/// [url] without its query, fragment or the share token in a capability path, for crash reports.
-String redactCapabilityUrl(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null) return '<unparseable url>';
-  final segments = [...uri.pathSegments];
-  for (var i = 0; i < segments.length - 1; i++) {
-    if (_capabilityPathMarkers.contains(segments[i])) segments[i + 1] = ':token';
-  }
-  return Uri(
-    scheme: uri.scheme.isEmpty ? null : uri.scheme,
-    host: uri.hasAuthority ? uri.host : null,
-    port: uri.hasPort ? uri.port : null,
-    pathSegments: segments,
-  ).toString();
-}
-
 bool isTransientNetworkError(Object e) {
   if (e is SocketException) return true;
   if (e is HandshakeException) return true;
@@ -788,10 +769,9 @@ Future<http.Response?> makeApiCall({
     Logger.debug('Authenticated HTTP request blocked before send: ${e.result.runtimeType}');
     return null;
   } catch (e, stackTrace) {
-    Logger.debug('HTTP request failed: $e, $stackTrace');
+    Logger.debug('HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter
-          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     return null;
   }
@@ -1000,10 +980,9 @@ Future<http.Response> makeMultipartApiCall({
     Logger.debug('Authenticated multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter
-          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     rethrow;
   }
@@ -1075,10 +1054,9 @@ Future<http.Response> makeMultipartApiCallUnpooled({
     Logger.debug('Authenticated unpooled multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Unpooled multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Unpooled multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter
-          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     rethrow;
   } finally {
@@ -1281,8 +1259,7 @@ Stream<String> makeStreamingApiCall({
     final failure = _classifyStreamError(e);
     Logger.error('Streaming request error: ${failure.kind} status=${failure.statusCode}');
     if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
-      PlatformManager.instance.crashReporter
-          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     throw failure;
   }
@@ -1381,8 +1358,7 @@ Stream<String> makeMultipartStreamingApiCall({
     final failure = _classifyStreamError(e);
     Logger.error('Multipart streaming request error: ${failure.kind} status=${failure.statusCode}');
     if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
-      PlatformManager.instance.crashReporter
-          .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': 'POST'});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': 'POST'});
     }
     throw failure;
   }
@@ -1408,15 +1384,13 @@ dynamic extractContentFromResponse(
     }
     return data['choices'][0]['message']['content'];
   } else {
-    var errorBody = response?.body;
-    Logger.debug('Error fetching data: ${response?.statusCode} Body: $errorBody');
+    Logger.debug('Error fetching data: ${response?.statusCode}');
     PlatformManager.instance.crashReporter.reportCrash(
       Exception('Error fetching data: ${response?.statusCode}'),
       StackTrace.current,
       userAttributes: {
         'response_null': (response == null).toString(),
         'response_status_code': response?.statusCode.toString() ?? '',
-        'response_body': errorBody ?? '',
         'is_embedding': isEmbedding.toString(),
         'is_function_calling': isFunctionCalling.toString(),
       },
