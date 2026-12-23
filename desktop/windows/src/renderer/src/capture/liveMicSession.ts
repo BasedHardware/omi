@@ -9,8 +9,13 @@ import { transcriptWordCount } from '../lib/retentionRules'
 import { isInjectedLineId } from '../lib/voice/injectedTranscript'
 import { syncLocalConversation } from '../lib/sync/conversationSync'
 import { captureLiveStore } from './liveStore'
+import { trackRecordingRecovery } from '../lib/recordingRecovery'
 import {
   MAX_RECONNECT_ATTEMPTS,
+  RESUME_INTERVAL_MS,
+  RESUME_JITTER_MS,
+  RESUME_MIN_GAP_MS,
+  canResumeAfterOutage,
   connectionWasStable,
   reconnectDelayJitteredMs,
   isRetryableDropError,
@@ -79,6 +84,21 @@ export function onLiveMicSessionHealth(
   return () => healthListeners.delete(listener)
 }
 
+// Meetings that opened their own mic lane because this session was down. Resuming next
+// to one would open a second, competing /v4/listen for the same audio.
+let meetingMicLanes = 0
+
+/** Keep always-on capture from resuming while a meeting records the mic itself.
+ *  Returns the (idempotent) release. */
+export function holdLiveMicResume(): () => void {
+  let held = true
+  meetingMicLanes++
+  return () => {
+    if (held) meetingMicLanes--
+    held = false
+  }
+}
+
 /** Wait for an in-flight continuous mic to become usable. A meeting uses this
  *  as part of its own startup barrier instead of assuming controller existence
  *  means the user's voice is already being captured. */
@@ -131,6 +151,9 @@ export function waitForLiveMicSessionReady(
  *    fails (an extended outage), the retained segments are pushed through the sync
  *    outbox as a from-segments upload so the recording survives — as 'unconfirmed'
  *    so the outbox dedupes against the cloud first and never double-creates.
+ *  - After that, while `canResume()` holds, a new conversation is tried about once a
+ *    minute, and when the network returns or the PC wakes. A quota or sign-in refusal
+ *    is never retried.
  *
  * Every store mutation goes through `captureLiveStore`, which mirrors it to UI
  * windows as a LiveStoreOp. On finalize it broadcasts a `saved` op carrying the
@@ -138,7 +161,7 @@ export function waitForLiveMicSessionReady(
  * titled pending conversation and refreshes the cloud list — those UI side
  * effects deliberately do NOT run here (this window has no UI).
  */
-export function startLiveMicSession(): LiveMicController {
+export function startLiveMicSession(canResume: () => boolean = () => false): LiveMicController {
   let cancelled = false
   const controllerId = nextControllerId++
   setControllerHealth(controllerId, 'connecting')
@@ -158,6 +181,10 @@ export function startLiveMicSession(): LiveMicController {
   // reports both its error and its close; together they are one failure.
   let retryPending = false
   let retainer = createSegmentRetainer()
+  // Set when the reconnect budget runs out, until transcripts flow again.
+  let outageSince: number | null = null
+  let lastFailureAt = 0
+  let resumeTimer: ReturnType<typeof setTimeout> | null = null
 
   const clearSilence = (): void => {
     if (silenceTimer) clearTimeout(silenceTimer)
@@ -241,11 +268,63 @@ export function startLiveMicSession(): LiveMicController {
     startConversation() // fresh conversation: new resumable id, cleared retainer
   }
 
+  const armResume = (delayMs: number): void => {
+    if (resumeTimer) clearTimeout(resumeTimer)
+    resumeTimer = setTimeout(resume, delayMs)
+  }
+
+  const resumeDelayMs = (): number => RESUME_INTERVAL_MS + Math.random() * RESUME_JITTER_MS
+
+  const resume = (): void => {
+    resumeTimer = null
+    if (cancelled) return
+    if (!canResume() || meetingMicLanes > 0) {
+      armResume(resumeDelayMs())
+      return
+    }
+    captureLiveStore.reset() // the outage's transcript was already rescued
+    // No fresh budget: until this attempt proves healthy, a failure waits the full
+    // interval again instead of restarting the 2s backoff.
+    startConversation(MAX_RECONNECT_ATTEMPTS)
+  }
+
+  // The reconnect budget is spent: wait, then try a new conversation.
+  const waitToResume = (): void => {
+    clearSilence()
+    hasSpeech = false
+    lastFailureAt = Date.now()
+    if (outageSince === null) {
+      outageSince = lastFailureAt
+      if (canResume()) trackOutage('degraded', 'waiting')
+    }
+    armResume(resumeDelayMs())
+  }
+
+  // The network returned or the PC woke. Only brings a waiting attempt forward.
+  const resumeSoon = (): void => {
+    if (resumeTimer) armResume(Math.max(0, lastFailureAt + RESUME_MIN_GAP_MS - Date.now()))
+  }
+
+  const trackOutage = (outcome: 'recovered' | 'degraded' | 'exhausted', to: string): void => {
+    const seconds = outageSince === null ? 0 : Math.round((Date.now() - outageSince) / 1000)
+    trackRecordingRecovery(
+      {
+        component: 'stt_live_session',
+        from: 'live_session',
+        to,
+        reason: 'reconnect_exhausted',
+        outcome
+      },
+      { outage_seconds: seconds }
+    )
+  }
+
   // Open (or reconnect) the socket for the CURRENT conversation, re-sending the
   // same clientConversationId so a reconnect resumes it.
   const connect = (): void => {
     connectedAt = null
-    setControllerHealth(controllerId, 'connecting')
+    // After an outage stay 'failed' until ready, so a meeting does not wait on a probe.
+    if (outageSince === null) setControllerHealth(controllerId, 'connecting')
     captureLiveStore.setStatus('connecting')
     void startTranscription(
       'mic',
@@ -253,6 +332,10 @@ export function startLiveMicSession(): LiveMicController {
         onLine: (line) => {
           if (cancelled) return
           reconnectAttempt = 0 // a delivered segment proves the socket is healthy
+          if (outageSince !== null) {
+            trackOutage('recovered', 'new_session')
+            outageSince = null
+          }
           setControllerHealth(controllerId, 'ready')
           captureLiveStore.setStatus('live')
           captureLiveStore.appendLine(line)
@@ -353,6 +436,8 @@ export function startLiveMicSession(): LiveMicController {
             rescue()
             setControllerHealth(controllerId, 'failed')
             captureLiveStore.setStatus('error', (e as Error).message)
+            if (canResumeAfterOutage((e as Error).message, (e as Error).name)) waitToResume()
+            else if (canResume()) trackOutage('exhausted', 'stopped')
           }
         }
       },
@@ -376,10 +461,10 @@ export function startLiveMicSession(): LiveMicController {
   }
 
   // Begin a fresh conversation: new resumable id, cleared retainer, reset backoff.
-  function startConversation(): void {
+  function startConversation(attemptsUsed = 0): void {
     clientConversationId = crypto.randomUUID()
     conversationStartedAt = Date.now()
-    reconnectAttempt = 0
+    reconnectAttempt = attemptsUsed
     retainer = createSegmentRetainer()
     connect()
   }
@@ -388,8 +473,12 @@ export function startLiveMicSession(): LiveMicController {
   // Defer the initial connect a macrotask so React dev StrictMode's
   // mount→unmount→remount doesn't open two competing /v4/listen sessions (the
   // second "could not connect"); this controller's stop() clears it first.
-  timers.push(setTimeout(startConversation, 0))
+  timers.push(setTimeout(() => startConversation(), 0))
   const unsubFinalize = onFinalizeRequest(finalize)
+  window.addEventListener?.('online', resumeSoon)
+  const unsubWake = window.omi.onCaptureCommand?.((cmd) => {
+    if (cmd.type === 'system-wake') resumeSoon()
+  })
 
   return {
     stop: (): void => {
@@ -398,6 +487,9 @@ export function startLiveMicSession(): LiveMicController {
       setControllerHealth(controllerId, null)
       clearSilence()
       timers.forEach(clearTimeout)
+      if (resumeTimer) clearTimeout(resumeTimer)
+      window.removeEventListener?.('online', resumeSoon)
+      unsubWake?.()
       unsubFinalize()
       try {
         handle?.stop()

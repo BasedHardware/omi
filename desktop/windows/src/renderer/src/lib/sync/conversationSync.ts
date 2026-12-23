@@ -6,8 +6,11 @@
 import axios from 'axios'
 import { omiApi } from '../apiClient'
 import { getPreferences } from '../preferences'
+import { recordingRecoveryEnabled, trackRecordingRecovery } from '../recordingRecovery'
 import {
   FROM_SEGMENTS_PATH,
+  MAX_UPLOAD_SEGMENTS,
+  compactSegments,
   syncConversation,
   type CloudConversationLite,
   type FromSegmentsRequest,
@@ -67,6 +70,72 @@ export function isAwaitingSync(c: LocalConversation): boolean {
   return RETRYABLE.includes(c.syncState ?? 'local_only') && (c.segments?.length ?? 0) > 0
 }
 
+// Marks an error from a compacted upload, so a row is given fresh attempts for its
+// size only once.
+const COMPACTED_PREFIX = 'compacted: '
+
+/** A row the server refused while it was over the segment limit, before this client
+ * compacted uploads. Sending it again now can succeed. */
+function refusedForSize(c: LocalConversation): boolean {
+  return (
+    recordingRecoveryEnabled() &&
+    c.syncState === 'failed' &&
+    (c.segments?.length ?? 0) > MAX_UPLOAD_SEGMENTS &&
+    /^HTTP (413|422)\b/.test(c.syncError ?? '')
+  )
+}
+
+/** Run the outbox for one row, compacting it when it is over the segment limit. The
+ * stored row keeps every original segment. */
+async function driveOutbox(
+  row: LocalConversation,
+  syncState: ConversationSyncState,
+  resetAttempts = false
+): Promise<SyncOutcome> {
+  const original = row.segments ?? []
+  const segments = recordingRecoveryEnabled() ? compactSegments(original) : original
+  const compacted = segments !== original
+  const out = await syncConversation(
+    {
+      id: row.id,
+      startedAt: row.startedAt,
+      endedAt: row.endedAt,
+      segments,
+      syncState,
+      cloudId: row.cloudId
+    },
+    {
+      post: postFromSegments,
+      listRecent: listRecentCloud,
+      persist: (id, patch) =>
+        window.omi.updateLocalConversationSync(
+          id,
+          compacted && patch.syncError
+            ? { ...patch, syncError: COMPACTED_PREFIX + patch.syncError }
+            : patch
+        ),
+      claim: (id) =>
+        resetAttempts
+          ? window.omi.claimConversationForPosting(id, true)
+          : window.omi.claimConversationForPosting(id)
+    },
+    getPreferences().language
+  )
+  if (compacted && out.status !== 'skipped') {
+    trackRecordingRecovery(
+      {
+        component: 'sync_dispatch',
+        from: 'full_segments',
+        to: 'compacted_segments',
+        reason: 'segment_limit',
+        outcome: out.status === 'done' ? 'recovered' : 'degraded'
+      },
+      { segments: original.length }
+    )
+  }
+  return out
+}
+
 /**
  * Drive one local conversation through the outbox against the real backend.
  * Returns null when it's already being synced by THIS process (inFlight guard).
@@ -93,23 +162,7 @@ export async function syncLocalConversation(c: LocalConversation): Promise<SyncO
       })
       state = 'unconfirmed'
     }
-    return await syncConversation(
-      {
-        id: fresh.id,
-        startedAt: fresh.startedAt,
-        endedAt: fresh.endedAt,
-        segments: fresh.segments ?? [],
-        syncState: state,
-        cloudId: fresh.cloudId
-      },
-      {
-        post: postFromSegments,
-        listRecent: listRecentCloud,
-        persist: (id, patch) => window.omi.updateLocalConversationSync(id, patch),
-        claim: (id) => window.omi.claimConversationForPosting(id)
-      },
-      getPreferences().language
-    )
+    return await driveOutbox(fresh, state)
   } finally {
     inFlight.delete(c.id)
   }
@@ -132,23 +185,8 @@ export async function resyncConversation(id: string): Promise<SyncOutcome | null
   })
   inFlight.add(id)
   try {
-    return await syncConversation(
-      {
-        id: row.id,
-        startedAt: row.startedAt,
-        endedAt: row.endedAt,
-        segments: row.segments ?? [],
-        syncState: row.syncState === 'posting' ? 'unconfirmed' : (row.syncState ?? 'pending'),
-        cloudId: row.cloudId
-      },
-      {
-        post: postFromSegments,
-        listRecent: listRecentCloud,
-        persist: (pid, patch) => window.omi.updateLocalConversationSync(pid, patch),
-        claim: (pid) => window.omi.claimConversationForPosting(pid, true) // reset attempts
-      },
-      getPreferences().language
-    )
+    const state = row.syncState === 'posting' ? 'unconfirmed' : (row.syncState ?? 'pending')
+    return await driveOutbox(row, state, true)
   } finally {
     inFlight.delete(id)
   }
@@ -170,9 +208,10 @@ export async function retryUnsyncedConversations(locals: LocalConversation[], no
   let anyDone = false
   for (const c of locals) {
     if (!isAwaitingSync(c)) continue
-    if ((c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS) continue
+    const outOfAttempts = (c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS
+    if (outOfAttempts && !refusedForSize(c)) continue
     try {
-      const out = await syncLocalConversation(c)
+      const out = await (outOfAttempts ? resyncConversation(c.id) : syncLocalConversation(c))
       if (out?.status === 'done') anyDone = true
     } catch (e) {
       console.warn('[conv-sync] retry failed for', c.id, e)
