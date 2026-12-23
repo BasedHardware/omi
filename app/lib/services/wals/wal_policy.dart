@@ -821,7 +821,7 @@ extension WatchCustodyJournal on LocalWalSyncImpl {
     if (_isCurrent(generation)) await coverage.recordMany(records, pruneDurable: pruneDurable);
   }
 
-  /// Whether durable Apple Watch live WALs cover at least 95% of `[start, end]`
+  /// Whether durable Apple Watch live WALs cover all of `[start, end]`
   /// and are already past the 60-day server cutoff (`serverSyncLookbackSeconds`),
   /// beyond `WatchLiveCoverage`'s 7-day journal TTL.
   Future<bool> watchLiveCoversPastLookback(String owner, double start, double end) async {

@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -101,6 +102,7 @@ void main() {
   group('existing install confirmed retention', () {
     const now = 1794873600;
     Wal eligible(int i) => _row(i, status: WalStatus.synced)
+      ..custodyDigest = confirmedDigest()
       ..audioEvidence = WalAudioEvidence.serverAudio
       ..syncedAt = now - 8 * 86400;
 
@@ -117,6 +119,8 @@ void main() {
         ..conversationId = 'legacy';
       writeIndex('wals.json', []);
       await boot();
+      final replaced = eligible(7);
+      file(replaced.filePath!).writeAsBytesSync([4, 5, 6]);
       for (final row in [ready, shared, held, transcriptOnly, legacy]) {
         file(row.filePath!).writeAsBytesSync([1, 2, 3]);
       }
@@ -127,7 +131,8 @@ void main() {
       await sync.walReady;
       // Nonresident rows: committed to SQLite after the ledger loaded, so only the indexed query sees them.
       store((s) => s.applyDelta(changed: [
-            for (final row in [ready, shared, alias, held, transcriptOnly, legacy]) (original: null, row: row.toJson())
+            for (final row in [ready, shared, alias, held, transcriptOnly, legacy, replaced])
+              (original: null, row: row.toJson())
           ]));
       expect(sync.testWals, isEmpty);
       expect(await sync.applySyncedCopyRetention(), 1);
@@ -135,7 +140,9 @@ void main() {
       expect(file(shared.filePath!).existsSync(), isTrue);
       expect(file(held.filePath!).existsSync(), isTrue);
       final rows = await WalFileManager.loadWals();
-      expect(rows, hasLength(6));
+      expect(rows, hasLength(7));
+      expect(file(replaced.filePath!).readAsBytesSync(), [4, 5, 6]);
+      expect(rows.singleWhere((row) => row.filePath == replaced.filePath).toJson(), replaced.toJson());
       for (final original in [transcriptOnly, legacy]) {
         expect(file(original.filePath!).readAsBytesSync(), [1, 2, 3]);
         expect(rows.singleWhere((row) => row.filePath == original.filePath).toJson(), original.toJson());
@@ -148,7 +155,10 @@ void main() {
     });
 
     test('loaded copy is cleared in RAM and after restart, even with a colliding device time', () async {
-      final a = eligible(1), b = eligible(1)..filePath = 'second.bin';
+      final a = eligible(1)..custodyDigest = confirmedDigest([7]);
+      final b = eligible(1)
+        ..custodyDigest = confirmedDigest([7])
+        ..filePath = 'second.bin';
       writeIndex('wals.json', [a, b]);
       await boot();
       for (final row in [a, b]) {

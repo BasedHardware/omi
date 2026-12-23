@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -151,6 +152,7 @@ void main() {
           device: 'phone',
           syncedAt: status == WalStatus.synced ? now - ago : 0,
           uploadedAt: status == WalStatus.synced ? now - ago : 0,
+          custodyDigest: confirmedDigest(),
           audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
         );
     final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
@@ -246,6 +248,7 @@ void main() {
         device: 'phone',
         syncedAt: now - 300,
         uploadedAt: now - 300,
+        custodyDigest: confirmedDigest(),
         audioEvidence: WalAudioEvidence.serverAudio);
     expect(backup.processing, WalProcessing.phoneBackup);
     expect([recovery, recordWait].map((w) => w.processing), everyElement(WalProcessing.phoneBackup));
@@ -297,6 +300,7 @@ void main() {
         device: 'phone',
         syncedAt: now - 300,
         uploadedAt: now - 300,
+        custodyDigest: confirmedDigest(),
         audioEvidence: WalAudioEvidence.serverAudio);
     phone.testWals = [waiting, uploaded];
     final ring = _Ring();
@@ -331,6 +335,7 @@ void main() {
       storage: WalStorage.disk,
       device: 'phone',
       syncedAt: now - 500,
+      custodyDigest: confirmedDigest(),
       audioEvidence: WalAudioEvidence.serverAudio,
     );
     final playback = Wal(
@@ -391,6 +396,7 @@ void main() {
     expect(freeUp.targetSeconds, 90);
     expect(freeUp.deletedSeconds, 90);
     expect(provider.allWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired]));
+    expect(provider.syncedWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired]));
     expect(provider.storageAmounts.uploadedCount, 0);
     expect(provider.storageAmounts.uploadedSeconds, 0);
     expect(provider.storageAmounts.allCount, 3);
@@ -433,6 +439,7 @@ void main() {
         storage: WalStorage.disk,
         device: 'phone',
         syncedAt: baseNow - 200,
+        custodyDigest: confirmedDigest(),
         audioEvidence: WalAudioEvidence.serverAudio,
       );
       phone.testWals = [onBoundary, confirmed];

@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -62,7 +63,11 @@ Wal _releasedRow(double daysAgo, int now, {String? evidence, int bytes = 10 * _m
     syncedAt: end,
     storageTotalBytes: bytes,
   ).toJson();
-  return Wal.fromJson({...json, if (evidence != null) 'audio_evidence': evidence});
+  return Wal.fromJson({
+    ...json,
+    if (evidence != null) 'audio_evidence': evidence,
+    if (evidence == 'server_audio') 'custody_sha256': confirmedDigest([1])
+  });
 }
 
 void main() {
@@ -231,7 +236,7 @@ void main() {
   });
 
   for (final batch in [false, true]) {
-    test('a completed upload is proof (batch=$batch)', () async {
+    test('synchronous transcript output stops retries without audio proof (batch=$batch)', () async {
       newInstall();
       final ledger = await openLedger();
       final wal = _liveWal();
@@ -240,13 +245,13 @@ void main() {
       await (batch ? ledger.syncAll() : ledger.syncWal(wal: wal));
       expect(uploads, 1);
       expect(wal.status, WalStatus.synced);
-      expect(await savedEvidence(wal), 'server_audio');
+      expect(await savedEvidence(wal), isNull);
       passDays(8);
-      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
     });
   }
 
-  test('a completed job is proof', () async {
+  test('a completed job with transcript output alone keeps its original', () async {
     newInstall();
     final ledger = LocalWalSyncImpl(
       CustodyListener(),
@@ -271,9 +276,120 @@ void main() {
     ledger.testWals = [wal];
     await ledger.reconcileUploadedWals();
     expect(wal.status, WalStatus.synced);
-    expect(await savedEvidence(wal), 'server_audio');
+    expect(await savedEvidence(wal), isNull);
     passDays(8);
-    expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+    expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+  });
+
+  for (final replace in [true, false]) {
+    test('a verified original receipt only clears the dispatched bytes (replace=$replace)', () async {
+      newInstall();
+      final ledger = LocalWalSyncImpl(CustodyListener(),
+          now: () => clock,
+          freeDiskBytes: () async => 50 * 1024 * _mb,
+          retentionPayload: () async => null,
+          retentionV2Off: () => false,
+          jobStatusFetcher: (id) async => SyncJobFetch(
+              SyncJobFetchOutcome.ok,
+              SyncJobStatusResponse(
+                  jobId: id,
+                  status: 'completed',
+                  reasonCode: 'original_stored',
+                  totalFiles: 1,
+                  result: SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []))));
+      await ledger.loadForOnDeviceWorker();
+      final wal = _liveWal()
+        ..status = WalStatus.uploaded
+        ..jobId = 'bp_wh_${'1' * 64}'
+        ..custodyDigest = confirmedDigest();
+      fileOf(wal).writeAsBytesSync([1, 2, 3]);
+      ledger.testWals = [wal];
+      await ledger.reconcileUploadedWals();
+      expect(await savedEvidence(wal), 'server_audio');
+      if (replace) fileOf(wal).writeAsBytesSync([4, 5, 6]);
+      passDays(8);
+      final restart = await openLedger();
+      expect(await restart.enforceSyncedCopyRetentionForTesting(), replace ? 0 : 1);
+      if (replace) {
+        await restart.deleteAllSyncedWals();
+        expect(fileOf(wal).readAsBytesSync(), [4, 5, 6]);
+        expect((await restart.getAllWals()).single.status, WalStatus.synced);
+      }
+    });
+  }
+
+  for (final total in [0, 1, 2, 3]) {
+    test('receipt count must match the entire two-file upload (reported $total)', () async {
+      final ledger = LocalWalSyncImpl(CustodyListener(),
+          now: () => clock,
+          jobStatusFetcher: (id) async => SyncJobFetch(
+              SyncJobFetchOutcome.ok,
+              SyncJobStatusResponse.fromJson({
+                'job_id': id,
+                'status': 'completed',
+                'reason_code': 'original_stored',
+                if (total > 0) 'total_files': total,
+                'result': {'new_memories': [], 'updated_memories': []},
+              })));
+      await ledger.loadForOnDeviceWorker();
+      final files = [
+        for (final i in [0, 1])
+          _liveWal(i)
+            ..status = WalStatus.uploaded
+            ..jobId = 'bp_wh_${'2' * 64}'
+            ..custodyDigest = confirmedDigest([i])
+      ];
+      for (final (i, wal) in files.indexed) {
+        fileOf(wal).writeAsBytesSync([i]);
+      }
+      ledger.testWals = files;
+      await ledger.reconcileUploadedWals();
+      expect(files.map((w) => w.needsAudioProofForCleanup), everyElement(total != 2));
+      final restored = await openLedger();
+      await restored.deleteAllSyncedWals();
+      expect((await restored.getAllWals()).length, total == 2 ? 0 : 2);
+    });
+  }
+
+  test('an upload binds the actual stream even if the path changes before the receipt', () async {
+    final wal = _liveWal();
+    await writeWal(directory, wal);
+    final expected = confirmedDigest(fileOf(wal).readAsBytesSync());
+    final upload = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          await files.single.openRead().drain<void>();
+          fileOf(wal).writeAsBytesSync([6, 5, 4]);
+          return UploadFilesResult.queued('bp_wh_${'3' * 64}');
+        });
+    final ledger = LocalWalSyncImpl(CustodyListener(), uploadGate: upload, now: () => clock);
+    await ledger.loadForOnDeviceWorker();
+    ledger.testWals = [wal];
+    await ledger.syncWal(wal: wal);
+    expect(wal.status, WalStatus.uploaded);
+    expect((await savedRows()).single.custodyDigest, expected);
+    expect(fileOf(wal).readAsBytesSync(), [6, 5, 4]);
+  });
+
+  test('historical server_audio without a digest stays in synced history after restart', () async {
+    final wal = _releasedRow(91, nowSeconds(), evidence: 'server_audio')..custodyDigest = null;
+    fileOf(wal).writeAsBytesSync([1]);
+    final first = await openLedger();
+    first.testWals = [wal];
+    await first.persistRetryMetadata(wal);
+    final restored = await openLedger(freeBytes: 800 * _mb);
+    await restored.deleteAllSyncedWals();
+    expect((await restored.getAllWals()).single.status, WalStatus.synced);
+    expect(fileOf(wal).readAsBytesSync(), [1]);
   });
 
   group('an index written by an older app', () {

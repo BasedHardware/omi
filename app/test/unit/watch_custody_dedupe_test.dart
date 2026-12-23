@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,17 +40,17 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('covered Watch copy is deleted without upload and native receipt stays', () async {
+  test('a 95% overlap keeps the entire Watch recording in recovery', () async {
     await coverage.record('owner', start.toDouble(), start + .5, serverReachable: true);
     await coverage.record('owner', start + .4, start + .95, serverReachable: true);
     final ledger = await custodyLedger();
     await NativeRecordingIntake(ledger, coverage: coverage, dedupeOff: () async => false).scan();
-    expect(await File('${dir.path}/$name').exists(), isFalse);
+    expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
-    expect(await ledger.getAllWals(), isEmpty);
+    expect((await ledger.getAllWals()).single.holdForUser, isFalse);
     final restored =
         WatchLiveCoverage(() async => dir, now: () => DateTime.fromMillisecondsSinceEpoch((start + 100) * 1000));
-    expect(await restored.covers('owner', start.toDouble(), start + 1), isTrue);
+    expect(await restored.covers('owner', start.toDouble(), start + 1), isFalse);
     expect(await restored.covers('other', start.toDouble(), start + 1), isFalse);
   });
 
@@ -98,6 +99,7 @@ void main() {
       expect(ledger.nativeWalForFileName(name), isNull, reason: 'deferred copies neither upload nor delete');
 
       if (mode == 'serverAudio') {
+        live.custodyDigest = confirmedDigest();
         live.audioEvidence = WalAudioEvidence.serverAudio;
         live.syncedAt = start + 10;
       } else if (mode == 'bind') {
@@ -115,8 +117,8 @@ void main() {
       }
       await intake.scan();
       if (mode == 'serverAudio') {
-        expect(await file.exists(), isFalse);
-        expect(ledger.nativeWalForFileName(name), isNull);
+        expect(await file.exists(), isTrue);
+        expect(ledger.nativeWalForFileName(name)?.holdForUser, isTrue);
       } else {
         expect(await file.exists(), isTrue);
         final admitted = ledger.nativeWalForFileName(name)!;
@@ -310,9 +312,9 @@ void main() {
     expect(await ledger.getAllWals(), isEmpty);
 
     await openIntake(ledger).scan();
-    expect(await File('${dir.path}/$name').exists(), isFalse);
+    expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
-    expect(await ledger.getAllWals(), isEmpty);
+    expect((await ledger.getAllWals()).single.holdForUser, isTrue);
   });
 
   test('transcript-only Watch WAL past 60d cannot authorize dropping a Watch copy', () async {

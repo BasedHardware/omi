@@ -120,12 +120,14 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     final release = await ClientRefactorFlags.custodyRelease();
     if (!current()) return false;
     var journalUnavailable = false;
+    final auditedDigests = <Wal, String>{};
     final decisions = await captureCommits.evaluateBatch(
       owner,
       candidates,
       shadow: !release,
       shouldContinue: current,
       releaseIdentities: identities,
+      auditedDigests: auditedDigests,
       onJournalUnavailable: () => journalUnavailable = true,
     );
     if (!current() || journalUnavailable || decisions.length != candidates.length) return false;
@@ -141,7 +143,9 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       // while it is still there. It changes no custody by itself.
       if (_activeWals.containsIdentity(wal) &&
           identity == CaptureCommittedJournal.releaseIdentity(owner, wal) &&
-          wal.audioEvidence != WalAudioEvidence.serverAudio) {
+          auditedDigests[wal] != null &&
+          wal.needsAudioProofForCleanup) {
+        wal.custodyDigest = auditedDigests[wal];
         wal.audioEvidence = WalAudioEvidence.serverAudio;
         evidenceChanged = true;
       }

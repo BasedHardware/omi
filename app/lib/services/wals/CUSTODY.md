@@ -104,17 +104,13 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `localRecordingJobsCorrupt`, with telemetry; intake proceeds with an empty job map.
 5. **Watch copies are not a second transcript.** The ledger keeps a live-coverage journal: the
    wall-clock ranges of Watch audio that the phone received live and made durable in custody.
-   Dedupe requires ≥ 95% server coverage proven by synced live copies with `server_audio`.
-   Age, refusal and timestamps alone never authorize deleting a Watch copy.
-   If combined durable
-   coverage reaches 95% but confirmed server coverage does not, keep the copy without uploading or
-   deleting and re-judge on subsequent scans. After `unboundWatchReceiptTimeout` (30 minutes from
-   the iPhone receipt mtime), admit it for automatic upload if still unconfirmed. Uncovered copies upload
-   automatically with no session binding. The iPhone receipt stays after deletion so retransmission
-   remains acknowledged. Kill switch: PostHog `watch_copy_dedupe_off`; when true, unknown, or unreadable,
-   keep and upload. Only an explicitly resolved false enables dedupe. Journal v4 tracks durable and
-   confirmed server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL. Old journals
-   provide no deletion proof. V3 local ranges can still defer recovery. Ranges are written only after audio and index are durable.
+   Clock coverage never authorizes deletion. When the full interval overlaps confirmed
+   live audio, keep the Watch file for manual review without posting a possible duplicate.
+   A fully overlapping unconfirmed local interval defers upload for up to 30 minutes after
+   iPhone receipt. Any gap keeps ordinary automatic recovery. If `watch_copy_dedupe_off`
+   is true, unknown or unreadable, also keep and upload. The owner-scoped v4 journal keeps
+   durable and confirmed ranges separately for seven days. V3 local ranges can still defer
+   recovery. Ranges are written only after the file and index are durable.
    Watch live frames are retained even after socket sends (a send is not server confirmation).
    Before judging a new Watch receipt, intake checkpoints the live Watch tail without ending its
    capture session: the 60-second receipt can precede the ordinary 105-second disk flush.
@@ -315,7 +311,12 @@ suppresses the repair upload, but it is no proof that the server holds the sound
 `Wal.audioEvidence` (index key `audio_evidence`) records what is known:
 
 - `transcript_only`: released by coverage alone.
-- `server_audio`: exact receipts audited against the local frames, or a completed upload or upload job.
+- `server_audio` with `custody_sha256`: exact receipts audited against the local frames,
+  or a completed `bp_wh_` job reporting `original_stored` for the matching dispatched stream.
+  Old `server_audio` alone, completed processing and returned conversation IDs are insufficient.
+  On receipt polls, the requested, returned and current job IDs must agree. A recognized empty
+  HTTP 200 stops retries without permitting cleanup. An unknown HTTP 200 keeps the upload pending.
+  Retention and Free up space recheck the digest before unlinking. A replaced file stays local.
   The receipt journal holds only some minutes of audio, so the proof is copied to the row when it is
   seen, with the release flag on or off. Proof can also arrive after the release. Evidence never
   releases or uploads anything by itself.
@@ -325,7 +326,7 @@ suppresses the repair upload, but it is no proof that the server holds the sound
 
 A transcript match can stop uploads but cannot prove the server has the audio.
 Automatic cleanup, "Free up space" and Watch deduplication preserve originals without
-`server_audio`, including old, unknown and live Custom STT rows, even after
+byte-bound proof, including old, unknown and live Custom STT rows, even after
 the 60-day upload window closes. These copies can exceed the normal space target.
 The disk reserve may then block new recordings. A later verified audio receipt restores
 ordinary retention. Explicit user deletion, including "Delete everything", still works.
