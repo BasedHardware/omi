@@ -541,7 +541,8 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
     fake_redis = FakeAtomicRedis()
     monkeypatch.setattr(summary.redis_db, 'request_deadline_redis_client', lambda: fake_redis)
 
-    # 1. Slow synchronous read: page 1 advances the monotonic clock past max_wait_seconds.
+    # 1. Slow synchronous read: page 1 advances the fake clock past max_wait_seconds. The real
+    # wait_for budget stays generous so worker-thread dispatch latency cannot cancel the task.
     # The worker must NOT issue page 2 after the shared deadline passes and must publish nothing.
     recorded = []
     monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
@@ -560,7 +561,7 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
 
     def slow_sync_page(store, owner_key, *, limit, timeout, after=None):
         page_calls.append((len(page_calls) + 1, timeout))
-        clock['now'] += 0.06
+        clock['now'] += 1.01
         return [
             {'segment_id': 's1', 'capture_at': 100.0, 'duration_seconds': 30.0},
             {'segment_id': 's2', 'capture_at': 130.0, 'duration_seconds': 30.0},
@@ -569,11 +570,11 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
     monkeypatch.setattr(summary.batch_view, 'read_held_units', slow_sync_page)
 
     first_response = SimpleNamespace(held_audio=None)
-    asyncio.run(summary.attach_batch_held_audio_async(first_response, 'synthetic', _exhausted(), max_wait_seconds=0.02))
-    assert worker_done.wait(timeout=2.0)
+    asyncio.run(summary.attach_batch_held_audio_async(first_response, 'synthetic', _exhausted(), max_wait_seconds=1.0))
+    assert worker_done.wait(timeout=5.0)
     assert first_response.held_audio is None
     assert len(page_calls) == 1  # Deadline checked before page 2: never issued another page.
-    assert page_calls[0][1] <= 0.02  # RPC timeout clamped to remaining total budget.
+    assert page_calls[0][1] <= 1.0  # RPC timeout clamped to remaining total budget.
     assert worker_threads and all(tid != main_thread for tid in worker_threads)  # Redis/claim off event loop.
     assert summary._summary_redis_key('synthetic') not in kv
     assert recorded and recorded[-1]['reason'] == 'timeout'
@@ -662,6 +663,25 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
         summary, '_read_batch_held', lambda uid, **kwargs: (_ for _ in ()).throw(AssertionError('read'))
     )
     assert summary.batch_held_audio('synthetic', _exhausted()) == expected_totals
+
+
+def test_batch_held_audio_async_records_timeout_when_worker_exceeds_wait_budget(monkeypatch):
+    import threading
+
+    started = threading.Event()
+    recorded = []
+    monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
+
+    async def never_finishes(*args, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(summary, 'run_blocking', never_finishes)
+    response = SimpleNamespace(held_audio=None)
+    asyncio.run(summary.attach_batch_held_audio_async(response, 'synthetic', _exhausted(), max_wait_seconds=0.05))
+    assert started.is_set()
+    assert response.held_audio is None
+    assert recorded and recorded[-1]['reason'] == 'timeout'
 
 
 def test_batch_held_audio_without_parked_units_skips_the_unit_page(monkeypatch):
