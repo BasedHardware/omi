@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import type {
   AppResponse,
   Conversation,
@@ -75,7 +75,9 @@ vi.mock('../TranscriptView', () => ({
 }));
 
 vi.mock('../AudioPlayer', () => ({
-  AudioPlayer: () => null,
+  AudioPlayer: ({ audioFiles }: { audioFiles: { status: string }[] }) => (
+    <div data-testid="player">{audioFiles[0].status}</div>
+  ),
 }));
 
 vi.mock('../ConversationScreenFrameBanner', () => ({
@@ -103,6 +105,7 @@ vi.mock('react-markdown', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
+import { getConversationAudioUrls } from '@/lib/api';
 import { ConversationDetailPanel } from '../ConversationDetailPanel';
 import { NoteParticipants } from '../NoteParticipants';
 import { ActionItemsTab, NextStepsList } from '../NoteActionItems';
@@ -227,6 +230,31 @@ describe('ConversationDetailPanel structured note', () => {
   beforeEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it('mounts the player for a pending file and drops it on a conversation switch', async () => {
+    vi.mocked(getConversationAudioUrls).mockResolvedValueOnce([
+      { id: 'part', status: 'pending' },
+    ]);
+    const first = baseConversation();
+    const { rerender } = renderPanel(first);
+    fireEvent.click(screen.getByText('Transcript'));
+    expect(await screen.findByTestId('player')).toHaveTextContent('pending');
+    const panel = (id: string) => (
+      <ConversationDetailPanel
+        conversationId={id}
+        conversation={{ ...first }}
+        loading={false}
+        onBack={vi.fn()}
+        onConversationUpdate={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+    rerender(panel(first.id));
+    expect(getConversationAudioUrls).toHaveBeenCalledTimes(1);
+    rerender(panel('second'));
+    expect(screen.queryByTestId('player')).toBeNull();
+    expect(getConversationAudioUrls).toHaveBeenCalledTimes(1);
   });
 
   it('renders main headings, side notes last, participants and insights', async () => {
