@@ -105,8 +105,8 @@ class PullTransaction:
     def first_ready_pending(self, owner_key: str) -> dict | None:
         return self._own(self._tx.first_ready_pending(owner_key))
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.fresh_first_pending(owner_key))
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._own(self._tx.fresh_first_pending(owner_key, after=after))
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._own(self._tx.fresh_first_ready_pending(owner_key))

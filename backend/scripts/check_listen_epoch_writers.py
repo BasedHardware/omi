@@ -672,10 +672,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The memory-item promotion status (legacy_backfill.py:928).',
     ),
-    'backend/utils/memory_ingestion/export_runner.py::run_export': _writer(
-        NOT_LIVE,
-        'Writes local JSON manifest and shard files (export_runner.py:90).',
-    ),
     'backend/utils/observability/owner_recognition_diagnostics.py::observe_resolver': _writer(
         NOT_LIVE,
         "The 'status' key is in an in-memory diagnostics row (owner_recognition_diagnostics.py:281).",

@@ -50,17 +50,6 @@ def get_current_goal(uid: str = Depends(auth.get_current_user_uid)) -> Optional[
     return normalize_goal_response(goal) if goal else None
 
 
-@router.get('/v1/goals/all', tags=['goals'], response_model=List[GoalResponse])
-def get_all_goals(
-    include_ended: bool = Query(False),
-    uid: str = Depends(auth.get_current_user_uid),
-) -> List[dict]:
-    """Get all active goals; canonical clients opt into ended history."""
-    goals = goals_db.get_all_goals(uid, include_inactive=include_ended)
-
-    return [normalize_goal_response(goal) for goal in goals]
-
-
 @router.get('/v1/goals/canonical/list', tags=['goals'], response_model=List[GoalResponse])
 def get_canonical_goals(
     include_ended: bool = Query(False),

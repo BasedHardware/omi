@@ -61,8 +61,9 @@ for this alone. **Node pin:** `>=22.19.0 <23` (`.nvmrc`; 24+ fails pretest).
 - **checks** (ubuntu): `pnpm typecheck`, `pnpm lint` (blocking), `pnpm test`.
 - **build-windows** (real `windows-latest` runner): builds the native `.NET`
   OCR/UI-automation helpers, rebuilds `better-sqlite3`, runs
-  `pnpm build:unpack`. Verifies packaging succeeds; does **not** launch or
-  smoke-test the packaged binary at runtime.
+  `pnpm build:win:unpack`, then launches the packaged app with a fresh profile.
+  Windows UI Automation checks both sign-in buttons before artifact upload.
+  Authentication, installer and update checks still require separate runs.
 - **build-linux** (ubuntu): builds the Linux variant, then actually launches
   it under `xvfb-run` and runs targeted integration tests (OCR helper, Wayland
   degradation) against the real running app — more runtime coverage than the

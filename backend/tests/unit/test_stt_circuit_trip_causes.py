@@ -131,7 +131,9 @@ def test_serve_terminal_funnel_labels_the_trip_cause(monkeypatch):
 
 
 def test_trip_counter_has_no_idle_children():
-    assert not any(family.samples for family in OMI_STT_PROVIDER_CIRCUIT_TRIP_TOTAL.collect())
+    # Files share a process, so real trips from another test may already be counted. An idle child reads 0.
+    samples = [s for family in OMI_STT_PROVIDER_CIRCUIT_TRIP_TOTAL.collect() for s in family.samples]
+    assert not [s for s in samples if s.name.endswith('_total') and s.value == 0]
 
 
 @pytest.mark.parametrize(

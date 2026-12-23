@@ -160,6 +160,8 @@ run_proof "lifecycle properties (real Firestore, named producer exits)" \
 
 run_proof "sync/live overlap admission race (coarse hint, contention retry, no twin)" \
   "$PYTHON" scripts/sync_live_overlap_contention_emulator_test.py
+run_proof "recording-session transactions (expired and contended retries, single effect)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_recording_session_transactions_emulator.py
 run_proof "canonical apply-control read retry (transient / exhausted / wipe race)" \
   "$PYTHON" scripts/canonical_apply_control_retry_emulator_test.py
 run_proof "memory visibility contention (materialization, fresh transactions and commit readback)" \

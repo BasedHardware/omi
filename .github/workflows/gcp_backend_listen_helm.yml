@@ -264,7 +264,6 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ (inputs.control_sha != '' || github.event.inputs.environment == 'prod') && github.sha || github.event.inputs.branch }}
-          fetch-depth: 0
 
       - name: Verify exact listen control SHA
         if: ${{ inputs.control_sha != '' }}
@@ -281,6 +280,17 @@ jobs:
             echo "::error title=Listen control mismatch::The production workflow and checkout must match the admitted control SHA."
             exit 1
           fi
+
+      - name: Fetch commit history
+        # Every branch, because development can serve an image built from one. History without old file
+        # contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin '+refs/heads/*:refs/remotes/origin/*' && exit 0
+            sleep "$wait"
+          done
+          exit 1
+
       - name: Bind shared record token lease rollout inputs
         if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         shell: bash
