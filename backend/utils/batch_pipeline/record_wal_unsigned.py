@@ -8,7 +8,7 @@ import re
 import struct
 from time import time
 
-from config.record_wal_packet_diff import selected_unsigned_owner
+from config.record_wal_packet_diff import selected_old_original_owner, selected_unsigned_owner
 from utils import encryption
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
@@ -23,6 +23,10 @@ class Candidate:
     epoch: int
     cutoff: float
     receipt: dict | None
+    original_only: bool = False
+
+    def selected(self, uid: str) -> bool:
+        return selected_old_original_owner(uid) if self.original_only else selected_unsigned_owner(uid)
 
     def permits(self, row, epoch, files):
         # The routing shortcut can report epoch zero. The live snapshot must always
@@ -62,7 +66,10 @@ def unambiguous(pairs):
 
 
 def candidate(uid, request, pin, record_end):
-    if not request or not uid or not selected_unsigned_owner(uid) or pin.engine != 'python':
+    if not request or not uid or pin.engine != 'python':
+        return None
+    original_only = not selected_unsigned_owner(uid)
+    if original_only and (not selected_old_original_owner(uid) or request.scope['path'] != '/v2/sync-local-files'):
         return None
     cutoff = time() - 6 * 3600
     if not record_end or not 0 < record_end < cutoff:
@@ -87,7 +94,7 @@ def candidate(uid, request, pin, record_end):
         and all(len(request.headers.getlist(k)) == 1 for k in ('X-App-Platform', 'X-Device-Id-Hash'))
         and all(len(request.query_params.getlist(k)) == 1 for k in ('conversation_id', 'recording_session_id'))
     )
-    return Candidate(pin.epoch, cutoff, receipt) if valid else None
+    return Candidate(pin.epoch, cutoff, receipt, original_only=original_only) if valid else None
 
 
 class RetainedProof:

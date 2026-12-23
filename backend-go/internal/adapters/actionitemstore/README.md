@@ -15,6 +15,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | --- | --- |
 | No write commits after the owner's deletion marker does; a writer already running is refused. | `TestNoWriteCommitsAfterTheDeletionMarkerDoes` |
 | Create, batch update, delete and read for a deleting owner are refused and write nothing. | `TestAWriteForADeletingOwnerIsRefusedByTheStoreAndWritesNothing`, `TestEveryWriteRouteRefusesADeletingOwnerAndWritesNothing` |
+| A hidden task is answered as one that does not exist, on the share routes and every single-task route; a reorder does not check. | `TestAHiddenTaskIsAnsweredAsOneThatDoesNotExist` |
 | An update decides "exists, not deleted, not locked" inside its own transaction. | `TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem`, `TestCompleteRacingDeleteLeavesNoDocumentAndNoError` |
 | A batch is one transaction: every write or none; a missing id is never created. | `TestMutateAppliesABatchAtomicallyOrNotAtAll`, `TestBatchReorderIsAllOrNothingAndReportsWhatItDidNotChange` |
 | A patch that changes nothing writes nothing. | `TestMutateDecidesAgainstTheStoredRowAndWritesOnlyWhatChanged` |
