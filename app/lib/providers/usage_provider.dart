@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart';
 import 'package:clock/clock.dart';
 import 'package:uuid/uuid.dart';
 
-import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/services/billing/play_restore_flow.dart';
 import 'package:omi/backend/http/api/payment.dart';
 import 'package:omi/backend/http/api/payment.dart' as payment_api show getNewOwnerOffer, startNewOwnerOffer;
@@ -23,6 +22,7 @@ import 'package:omi/services/capture/free_tier_on_device_stt_flag.dart';
 import 'package:omi/services/capture/on_device_stt_preparer.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
+import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
