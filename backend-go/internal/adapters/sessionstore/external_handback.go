@@ -34,6 +34,11 @@ func handbackOwner(tx *docstore.Tx, hash string) (docstore.Ref, externalRow, err
 			return ref, nil, queue.ErrState
 		}
 		lease, mapped := raw.(externalRow)
+		// Dedicated handbacks must never invoke the normal seal, including
+		// after interruption before committing the first receipt page.
+		if _, dedicated := lease["seal_only"]; dedicated {
+			return ref, nil, queue.ErrState
+		}
 		token, isToken := lease["token"].(string)
 		epoch, isEpoch := lease["epoch"].(int64)
 		until, valid := lease["until"].(time.Time)

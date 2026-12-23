@@ -32,7 +32,11 @@ def start(plane, monkeypatch):
     # Model the SDK timeout keywords and the field-delete sentinel on the strict fake.
     read = plane.db.get_all
     monkeypatch.setattr(
-        plane.db, 'get_all', lambda refs, *, transaction, timeout, retry: read(refs, transaction=transaction)
+        plane.db,
+        'get_all',
+        lambda refs, *, transaction, timeout, retry, field_paths=None: read(
+            refs, transaction=transaction, field_paths=field_paths
+        ),
     )
     update = StrictFirestoreTransaction.update
 

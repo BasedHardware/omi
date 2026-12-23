@@ -379,6 +379,14 @@ func TestExternalHandbackExpiredBeforeFirstPage(t *testing.T) {
 	f.put(t, f.owner, owner)
 	f.advance(t, false, queue.ErrState)
 	lease["until"] = f.Clock.Now().Add(-time.Hour)
+	lease["seal_only"] = true
+	f.put(t, f.owner, owner)
+	f.advance(t, false, queue.ErrState)
+	var sealed bool
+	if err := f.Sessions.pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM session_engine_seals WHERE uid=$1)", string(externalUID)).Scan(&sealed); err != nil || sealed {
+		t.Fatalf("dedicated operator lease unexpectedly sealed: %v", err)
+	}
+	delete(lease, "seal_only")
 	f.put(t, f.owner, owner)
 	f.advance(t, false, nil)
 	if _, ok := f.get(t, f.owner)[handbackLease]; ok {
