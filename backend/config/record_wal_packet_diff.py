@@ -8,7 +8,9 @@ proven coverage. ``RECORD_WAL_PACKET_DIFF_PERCENT``: uid cohort 0-100, code defa
 ``shadow`` binding reads as ``off`` once ``config/shadow_expiry.py`` says it expired.
 """
 
+from bisect import bisect_left
 from datetime import date, datetime, timezone
+from functools import lru_cache
 import hashlib
 import os
 import re
@@ -62,15 +64,48 @@ def _selected_owner(uid: str, key: str) -> bool:
     )
 
 
-def selected_original_owner(uid: str) -> bool:
-    """Separate opt-in for the signed QA owner. No percent or unsigned inheritance."""
-    return selected_s1_owner(uid) and _selected_owner(uid, os.getenv('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', ''))
+_OWNERS = 468
+_STEPS = {'1': 1, '10': 10, '50': 50, '100': 100}
 
 
-def selected_old_original_owner(uid: str) -> bool:
-    """Require the same QA owner on both custody gates. Never authorize unsigned replay."""
-    return (
-        _selected_owner(uid, os.getenv('RECORD_WAL_RETAIN_UNSIGNED_ORIGINAL_OWNER_KEY', ''))
-        and selected_original_owner(uid)
-        and not os.getenv('RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY', '')
+@lru_cache(maxsize=1)
+def _incident_owners(secret: str) -> tuple[str, ...]:
+    """One pinned set, ranked by digest. Reject the entire set on any malformed entry."""
+    if len(secret) != _OWNERS * 65 - 1:
+        return ()
+    owners = tuple(secret.split('\n'))
+    if len(owners) != _OWNERS or not all(re.fullmatch('[0-9a-f]{64}', key) for key in owners):
+        return ()
+    if any(a >= b for a, b in zip(owners, owners[1:])):
+        return ()
+    return owners
+
+
+def _incident_original(uid: str, *, old: bool) -> bool:
+    step = (
+        os.getenv('RECORD_WAL_RETAIN_UNSIGNED_ORIGINAL_PERCENT', '0')
+        if old
+        else os.getenv('RECORD_WAL_RETAIN_ORIGINAL_PERCENT', '0')
     )
+    if (
+        step not in _STEPS
+        or not uid
+        or os.getenv('K_SERVICE') != 'backend-sync'
+        or os.getenv(PACKET_DIFF_MODE_ENV) != 'enforce'
+        or not re.fullmatch(r'[1-9][0-9]?|100', os.getenv(PACKET_DIFF_PERCENT_ENV, ''))
+    ):
+        return False
+    owners = _incident_owners(os.getenv('RECORD_WAL_RETAIN_ORIGINAL_OWNER_SET', ''))
+    key = hashlib.sha256(f'record-wal-29267-v1:{uid}'.encode()).hexdigest()
+    rank = bisect_left(owners, key)
+    return rank < len(owners) * _STEPS[step] // 100 and owners[rank] == key
+
+
+def selected_original_owner(uid: str, *, old: bool = False) -> bool:
+    """Separate original custody only. Keep the QA pins independent of the incident set."""
+    qa = selected_s1_owner(uid) and _selected_owner(uid, os.getenv('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', ''))
+    if old:
+        if os.getenv('RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY', ''):
+            return False
+        qa = qa and _selected_owner(uid, os.getenv('RECORD_WAL_RETAIN_UNSIGNED_ORIGINAL_OWNER_KEY', ''))
+    return qa or _incident_original(uid, old=old)

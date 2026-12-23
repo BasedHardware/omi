@@ -36,7 +36,7 @@ from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
+from config.record_wal_packet_diff import packet_diff_mode, selected_original_owner, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -728,6 +728,15 @@ async def registered_record_response(
     return response
 
 
+def _rollover_path(uid, s1, unsigned):
+    if unsigned is not None:
+        return 'unsigned' if s1 and unsigned.selected(uid) else None
+    if packet_diff_mode(uid) == 'enforce' or (s1 and selected_s1_owner(uid)):
+        return 'replay'
+    # Owners added for custody alone cannot replay even an exact packet match.
+    return 'signed_original' if s1 and selected_original_owner(uid) else None
+
+
 async def _registered_record_response(
     *,
     uid,
@@ -1030,13 +1039,7 @@ async def _registered_record_response(
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif rollover_unsigned is not None and not (rollover_s1 and rollover_unsigned.selected(uid)):
-                outcome = 'skip_not_selected'
-            elif (
-                rollover_unsigned is None
-                and packet_diff_mode(uid) != 'enforce'
-                and not (rollover_s1 and selected_s1_owner(uid))
-            ):
+            elif (rollover_path := _rollover_path(uid, rollover_s1, rollover_unsigned)) is None:
                 outcome = 'skip_not_selected'
             else:
                 if rollover_s1 and rollover_unsigned is None:
@@ -1048,6 +1051,7 @@ async def _registered_record_response(
                     lambda: artifacts_for(store),
                     claims=claims or None,
                     unsigned=rollover_unsigned,
+                    signed_original_only=rollover_path == 'signed_original',
                     proof=proof,
                 )
                 if outcome == 'privacy_blocked':
