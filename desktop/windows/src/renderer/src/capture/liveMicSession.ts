@@ -255,6 +255,13 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
   // stores it), then restart. No-op if nothing was said since the last finalize.
   const finalize = (): void => {
     if (cancelled || !hasSpeech) return
+    // The socket is down, so the quiet is the outage, not the room. Ending the session
+    // now would discard the audio held for replay; wait until that has been transcribed.
+    // With no handle (reconnects exhausted) nothing is held, so end it and start afresh.
+    if (connectedAt === null && handle?.longReconnectBuffer) {
+      armSilence()
+      return
+    }
     // Don't make a conversation out of a trivial blip (< 5 words) — keep
     // listening so it merges into the next real one.
     if (liveWordCount() < MIN_WORDS) {
@@ -270,6 +277,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
     }
     handle = null
     saveCurrent()
+    outageSince = null
     startConversation() // fresh conversation: new resumable id, cleared retainer
   }
 
@@ -296,8 +304,11 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
 
   // The reconnect budget is spent: wait, then try a new conversation.
   const waitToResume = (): void => {
-    clearSilence()
-    hasSpeech = false
+    // Without resume, the next silence still starts a fresh conversation (finalize).
+    if (canResume()) {
+      clearSilence()
+      hasSpeech = false
+    }
     lastFailureAt = Date.now()
     if (outageSince === null) {
       outageSince = lastFailureAt
@@ -373,6 +384,8 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
           // Opening is not proof of health; don't reset the backoff here. A drop
           // resets it only after a stable connection (or a delivered line).
           connectedAt = Date.now()
+          // Give replayed audio a full window to produce text before calling it silence.
+          if (hasSpeech && handle?.longReconnectBuffer) armSilence()
           setControllerHealth(controllerId, 'ready')
           captureLiveStore.setStatus('live')
         },
@@ -489,6 +502,8 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
 
   // Begin a fresh conversation: new resumable id, cleared retainer, reset backoff.
   function startConversation(attemptsUsed = 0): void {
+    if (resumeTimer) clearTimeout(resumeTimer)
+    resumeTimer = null
     clientConversationId = crypto.randomUUID()
     conversationStartedAt = Date.now()
     reconnectAttempt = attemptsUsed
