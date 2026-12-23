@@ -54,7 +54,8 @@ def _bounds(item: dict[str, Any]) -> tuple[float, float] | None:
 
 def _uncovered(start: float, end: float, chunks: list[dict[str, Any]]) -> tuple[float, bool]:
     """Seconds no chunk covers, and whether that is more than a clock edge."""
-    span = {'start': start, 'samples': round((end - start) * 16000), 'sample_rate': 16000}
+    # At least one: a single sample captured at a higher rate would otherwise round to nothing missing.
+    span = {'start': start, 'samples': max(1, round((end - start) * 16000)), 'sample_rate': 16000}
     left = uncovered_raw_packs([{'timestamp': start, 'raw_end': end, 'span': span}], chunks)
     seconds = sum(item['span']['samples'] for item in left) / 16000
     hole = any(

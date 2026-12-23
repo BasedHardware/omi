@@ -234,9 +234,15 @@ def test_a_damaged_projection_is_covered_by_its_readable_pack(world, caplog):
     assert 'outcome=covered attempt=1 objects=1 seconds=1.0 uncovered_seconds=0.0' in line
 
 
-def test_a_tiny_pack_still_needs_another_copy(world, caplog):
-    set_metadata(store_pack(world)[0], codec='unknown', capture_end=repr(START + 0.05))
-    assert_stopped(world, run_merge(world, caplog), 'codec')
+@pytest.mark.parametrize('seconds', [0.05, 1 / 48000])
+@pytest.mark.parametrize('covered', [True, False])
+def test_a_tiny_pack_still_needs_another_copy(world, caplog, seconds, covered):
+    set_metadata(store_pack(world)[0], codec='unknown', capture_end=repr(START + seconds))
+    if covered:
+        store_chunk(world, START, 1)
+        assert run_merge(world, caplog)[0] is True
+    else:
+        assert_stopped(world, run_merge(world, caplog), 'codec')
 
 
 def test_a_hole_inside_a_skipped_pack_stops_the_merge(world, caplog):
