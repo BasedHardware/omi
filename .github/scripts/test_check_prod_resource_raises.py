@@ -108,24 +108,35 @@ class ResourceRaisesTest(unittest.TestCase):
         self.assertEqual(len(self.diff(old, new)), 2)
         self.assertFalse(self.diff(old, old.replace('1Gi', '4Gi').replace('days: 7', 'days: 30')))
 
-    def test_nllb_production_deployment_resources(self):
-        source = guard.ROOT / 'backend/charts/nllb-translation'
+    def test_production_deployment_resources(self):
         with tempfile.TemporaryDirectory() as temp:
-            chart = copytree(source, Path(temp) / source.name)
-            overlay = chart / 'prod_omi_nllb_translation_values.yaml'
-            values = yaml.safe_load(overlay.read_text())
-            requests = values['resources']['requests']
-            for field in ('cpu', 'memory', 'nvidia.com/gpu'):
-                requests[field] = str(2 * guard.quantity(requests[field]))
-            overlay.write_text(yaml.safe_dump(values))
-            errors = list(increases(render(source), render(chart), TODAY))
+            chart = Path(temp) / 'translation-worker'
+            (chart / 'templates').mkdir(parents=True)
+            (chart / 'Chart.yaml').write_text('apiVersion: v2\nname: translation-worker\nversion: 1.0.0')
+            (chart / 'templates/deployment.yaml').write_text("""apiVersion: apps/v1
+kind: Deployment
+metadata: {name: translation-worker}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  template:
+    spec:
+      containers:
+        - name: worker
+          resources: {{ .Values.resources | toJson }}
+""")
+            overlay = chart / 'prod_omi_translation_worker_values.yaml'
+            overlay.write_text('replicaCount: 1\nresources: {requests: {cpu: 500m, memory: 2Gi, nvidia.com/gpu: 1}}')
+            old = render(chart)
+            overlay.write_text('replicaCount: 2\nresources: {requests: {cpu: 1, memory: 4Gi, nvidia.com/gpu: 2}}')
+            errors = list(increases(old, render(chart), TODAY))
+        self.assertEqual(len(errors), 4, errors)
+        self.assertTrue(any('spec.replicas 1 -> 2' in error for error in errors), errors)
         for field in ('cpu', 'memory', 'nvidia.com/gpu'):
             self.assertTrue(any(f'resources.requests.{field} ' in error for error in errors), errors)
 
     def test_production_overlays_even_when_suppressed_in_default_render(self):
         cases = (
             ('backend-listen/prod_omi_backend_listen_values.yaml', 'resources.limits'),
-            ('nllb-translation/prod_omi_nllb_translation_values.yaml', 'resources.requests'),
             ('batch-pipeline-worker/prod_projection_jobs_values.yaml', 'autoscaling'),
             ('diarizer/prod_omi_diarizer_batch_spot_steady_values.yaml', 'autoscaling'),
             ('diarizer/prod_omi_diarizer_batch_rollback_prepare_values.yaml', 'autoscaling'),
