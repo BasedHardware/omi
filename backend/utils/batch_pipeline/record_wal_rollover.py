@@ -421,6 +421,12 @@ async def completed(
     ):
         return None, 'invalid_identity'
 
+    old_original = unsigned if unsigned is not None and unsigned.original_only else None
+    if old_original is not None and (
+        not claims or len(paths) != 1 or old_original.receipt is not None or not old_original.selected(uid)
+    ):
+        return None, 'unsupported'
+
     def check(budget: ArtifactReadBudget):
         descriptors = {}
         staged = read_staged_packets(paths, budget, descriptors=descriptors, normalize_opus_names=True)
@@ -469,17 +475,20 @@ async def completed(
             files=staged,
             source_claims=claims,
             retained=(
-                RetainedProof(uid, unsigned, descriptors, before.authority['conversations'][cid]) if unsigned else None
+                RetainedProof(uid, unsigned, descriptors, before.authority['conversations'][cid])
+                if unsigned and old_original is None
+                else None
             ),
             artifacts=artifacts,
             allow_chunk_windows=False,
+            original_only=old_original is not None,
             proof=proof,
             attestation=before.intake.get(SOURCE_FIELD),
         )
         if (
             result.only_processed_chunks
             and result.state == 'not_attested'
-            and unsigned is None
+            and (unsigned is None or old_original is not None)
             and claims
             and len(files) == 1
             and selected_original_owner(uid)
@@ -491,6 +500,8 @@ async def completed(
                 return packets.PacketDiff('authority_refused'), None
 
             def authorized(view, reserved):
+                if old_original is not None and not old_original.selected(uid):
+                    return False
                 current = snapshot(view)
                 if current is None:
                     return False
@@ -528,6 +539,9 @@ async def completed(
                 ),
                 authorized,
             )
+        # A separate copy is the only permitted success. Even a match cannot release this file.
+        if old_original is not None:
+            return result, None
         duration = sum(packet.ticks for _, _, frames in staged for packet in frames) / CLOCK_RATE
         if (
             result.state != 'matched'

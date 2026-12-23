@@ -36,7 +36,7 @@ from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -1047,7 +1047,7 @@ async def _registered_record_response(
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif rollover_unsigned is not None and not (rollover_s1 and selected_unsigned_owner(uid)):
+            elif rollover_unsigned is not None and not (rollover_s1 and rollover_unsigned.selected(uid)):
                 outcome = 'skip_not_selected'
             elif (
                 rollover_unsigned is None
@@ -1075,7 +1075,9 @@ async def _registered_record_response(
                     response = start_response(status)
                     if outcome == 'stored':
                         handoff_committed()
-                        upload_response_attribution.mark_rollover(response, 'stored', s1=True)
+                        upload_response_attribution.mark_rollover(
+                            response, 'stored', s1=True, unsigned=rollover_unsigned is not None
+                        )
                         return response
                     receipt_replayed()
                     upload_response_attribution.mark_rollover(
