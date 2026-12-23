@@ -16460,7 +16460,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Pārsniegts šī mēneša mākoņa minūšu limits. Tālrunis bez maksas transkribēs ierakstu, kamēr tas lādēsies.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Transkribēšana šajā tālrunī…';
@@ -16472,8 +16472,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Izveidojiet savienojumu ar Wi-Fi, lai iestatītu transkribēšanu tālrunī';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Šis tālrunis nevar transkribēt ierakstu. Izmantojiet šī mēneša minūtes vai jauniniet plānu.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Transkribēt tālrunī tagad';
@@ -17613,4 +17612,11 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

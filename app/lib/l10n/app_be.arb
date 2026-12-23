@@ -12414,11 +12414,11 @@
     "storageOnPhoneAndOmi": "На гэтым тэлефоне {phone} · На вашым Omi {device}",
     "storageDeletePendingTitle": "Выдаліць {duration} аўдыё?",
     "phoneKeptAudioTitle": "{duration} на вашым тэлефоне",
-    "phoneKeptAudioSubtitle": "Гэты запіс перавышае ваш ліміт хвілін у воблаку за гэты месяц. Тэлефон бясплатна расшыфруе яго падчас зарадкі.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Расшыфроўка на гэтым тэлефоне…",
     "phoneKeptAudioSettingUp": "Падрыхтоўка расшыфроўкі на тэлефоне",
     "phoneKeptAudioWaitingForWifi": "Падключыцеся да Wi-Fi, каб наладзіць расшыфроўку на тэлефоне",
-    "phoneKeptAudioUnsupported": "Гэты тэлефон не можа расшыфраваць запіс. Выкарыстайце хвіліны гэтага месяца або абнавіце план.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Апрацаваць на тэлефоне зараз",
     "useThisMonthsMinutes": "Выкарыстаць хвіліны гэтага месяца",
     "phoneKeptUploadStarted": "Загрузка з выкарыстаннем хвілін гэтага месяца",
@@ -12719,5 +12719,7 @@
     "shopifyClaimFailed": "Не ўдалося атрымаць Omi Pro. Спрабуйце яшчэ раз.",
     "shopifyClaimSuccess": "Omi Pro дзейнічае да {date}.",
     "playRestoreOtherSignInTitle": "Мы знайшлі ваш Omi Pro",
-    "playRestoreUnavailableTitle": "Аднаўленне не завяршылася"
+    "playRestoreUnavailableTitle": "Аднаўленне не завяршылася",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

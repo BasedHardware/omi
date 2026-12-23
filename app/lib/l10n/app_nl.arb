@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "Op deze telefoon {phone} · Op je Omi {device}",
     "storageDeletePendingTitle": "{duration} audio verwijderen?",
     "phoneKeptAudioTitle": "{duration} op je telefoon",
-    "phoneKeptAudioSubtitle": "Boven de cloudminuten van deze maand. Je telefoon zet de opname gratis om in tekst terwijl hij oplaadt.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Bezig met transcriberen op deze telefoon…",
     "phoneKeptAudioSettingUp": "Transcriptie op je telefoon voorbereiden",
     "phoneKeptAudioWaitingForWifi": "Maak verbinding met wifi om transcriptie op je telefoon in te stellen",
-    "phoneKeptAudioUnsupported": "Deze telefoon kan dit niet transcriberen. Gebruik de minuten van deze maand of upgrade.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Nu transcriberen op telefoon",
     "useThisMonthsMinutes": "Minuten van deze maand gebruiken",
     "phoneKeptUploadStarted": "Uploaden met de minuten van deze maand",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
     "shopifyClaimSuccess": "Omi Pro is actief tot {date}.",
     "playRestoreOtherSignInTitle": "We hebben je Omi Pro gevonden",
-    "playRestoreUnavailableTitle": "Herstellen is niet voltooid"
+    "playRestoreUnavailableTitle": "Herstellen is niet voltooid",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

@@ -16544,7 +16544,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Αυτή η ηχογράφηση ξεπερνά τα μηνιαία λεπτά σας στο cloud. Το τηλέφωνό σας την απομαγνητοφωνεί δωρεάν όσο φορτίζει.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Απομαγνητοφώνηση σε αυτό το τηλέφωνο…';
@@ -16556,8 +16556,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Συνδεθείτε σε Wi-Fi για να ρυθμίσετε την απομαγνητοφώνηση στο τηλέφωνο';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Αυτό το τηλέφωνο δεν μπορεί να την απομαγνητοφωνήσει. Χρησιμοποιήστε τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Επεξεργασία τώρα στο τηλέφωνο';
@@ -17713,4 +17712,11 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

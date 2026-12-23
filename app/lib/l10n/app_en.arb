@@ -20308,9 +20308,9 @@
             }
         }
     },
-    "phoneKeptAudioSubtitle": "Over this month's cloud minutes. Your phone transcribes it for free while it charges.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "@phoneKeptAudioSubtitle": {
-        "description": "Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost."
+        "description": "Body of the 'on your phone' card: the audio stayed on the phone (cloud would not take it) and the phone transcribes it automatically while charging, at no cost. True for every plan."
     },
     "phoneKeptAudioTranscribing": "Transcribing on this phone…",
     "@phoneKeptAudioTranscribing": {
@@ -20324,7 +20324,7 @@
     "@phoneKeptAudioWaitingForWifi": {
         "description": "Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi."
     },
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Use this month's minutes or upgrade.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "@phoneKeptAudioUnsupported": {
         "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
     },
@@ -21871,5 +21871,13 @@
     "playRestoreUnavailableTitle": "Restore didn’t finish",
     "@playRestoreUnavailableTitle": {
         "description": "Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support."
+    },
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "@freePlanPhoneOnlyDesc": {
+        "description": "Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'."
+    },
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "@cloudHeldAudioBodyFree": {
+        "description": "Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody."
     }
 }

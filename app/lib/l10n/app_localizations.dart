@@ -28887,10 +28887,10 @@ abstract class AppLocalizations {
   /// **'{duration} on your phone'**
   String phoneKeptAudioTitle(String duration);
 
-  /// Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost.
+  /// Body of the 'on your phone' card: the audio stayed on the phone (cloud would not take it) and the phone transcribes it automatically while charging, at no cost. True for every plan.
   ///
   /// In en, this message translates to:
-  /// **'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.'**
+  /// **'Omi kept this on your phone. Your phone transcribes it for free while it charges.'**
   String get phoneKeptAudioSubtitle;
 
   /// Body of the 'on your phone' card while the phone is transcribing the recordings right now.
@@ -28914,7 +28914,7 @@ abstract class AppLocalizations {
   /// Body of the 'on your phone' card when this phone cannot run on-device transcription.
   ///
   /// In en, this message translates to:
-  /// **'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.'**
+  /// **'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.'**
   String get phoneKeptAudioUnsupported;
 
   /// Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger.
@@ -30662,6 +30662,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore didn’t finish'**
   String get playRestoreUnavailableTitle;
+
+  /// Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'.
+  ///
+  /// In en, this message translates to:
+  /// **'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.'**
+  String get freePlanPhoneOnlyDesc;
+
+  /// Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.'**
+  String get cloudHeldAudioBodyFree;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

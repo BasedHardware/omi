@@ -12414,11 +12414,11 @@
     "storageOnPhoneAndOmi": "Sa teleponong ito {phone} · Sa Omi mo {device}",
     "storageDeletePendingTitle": "Tanggalin ang {duration} na audio?",
     "phoneKeptAudioTitle": "{duration} sa iyong telepono",
-    "phoneKeptAudioSubtitle": "Lampas na sa cloud minutes ngayong buwan. Libreng ita-transcribe ito ng telepono mo habang nagcha-charge.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Nagta-transcribe sa teleponong ito…",
     "phoneKeptAudioSettingUp": "Inihahanda ang transcription sa telepono",
     "phoneKeptAudioWaitingForWifi": "Kumonekta sa Wi-Fi para i-set up ang transcription sa telepono",
-    "phoneKeptAudioUnsupported": "Hindi ito kayang i-transcribe ng teleponong ito. Gamitin ang minutes ngayong buwan o mag-upgrade.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Iproseso sa Telepono Ngayon",
     "useThisMonthsMinutes": "Gamitin ang Minutes Ngayong Buwan",
     "phoneKeptUploadStarted": "Ina-upload gamit ang minutes ngayong buwan",
@@ -12719,5 +12719,7 @@
     "shopifyClaimFailed": "Hindi ma-claim ang Omi Pro. Subukan ulit.",
     "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}.",
     "playRestoreOtherSignInTitle": "Nahanap namin ang iyong Omi Pro",
-    "playRestoreUnavailableTitle": "Hindi natapos ang pag-restore"
+    "playRestoreUnavailableTitle": "Hindi natapos ang pag-restore",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

@@ -170,7 +170,8 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                 widget.offer == null &&
                 (usage.isLoadingPlans || usage.playOffersLoading || usage.billingProviderPending);
             final blocked = cancelPending && widget.offer == null && !loading && offer?.resubscribe != true;
-            final freeMinutes = (usage.subscription?.transcriptionSecondsLimit ?? 0) ~/ 60;
+            final freeMinutes = usage.subscription?.freeCloudMinutes ?? 0;
+            final phoneOnlyFree = usage.subscription?.hasMonthlyCloudMinutes == false;
             final yearly = offer?.yearly;
             final monthly = offer?.monthly;
             final saving = offer?.yearlySavingPercent;
@@ -238,7 +239,9 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                         Text(l10n.paywallOutlineHeadline, style: _Graphite.headline(30)),
                         const SizedBox(height: 10),
                         Text(
-                          freeMinutes > 0 ? l10n.basicPlanDesc(freeMinutes) : l10n.unlimitedConversations,
+                          phoneOnlyFree
+                              ? l10n.freePlanPhoneOnlyDesc
+                              : (freeMinutes > 0 ? l10n.basicPlanDesc(freeMinutes) : l10n.unlimitedConversations),
                           style: _Graphite.body(),
                         ),
                         const SizedBox(height: 18),

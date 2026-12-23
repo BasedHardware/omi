@@ -16492,7 +16492,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'ఈ నెల క్లౌడ్ నిమిషాల పరిమితిని మించాయి. మీ ఫోన్ ఛార్జ్ అవుతున్నప్పుడు దీన్ని ఉచితంగా ట్రాన్స్‌క్రైబ్ చేస్తుంది.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'ఈ ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేస్తోంది…';
@@ -16504,8 +16504,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'ఫోన్‌లో ట్రాన్స్‌క్రిప్షన్ సెటప్ చేయడానికి Wi-Fiకి కనెక్ట్ చేయండి';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'ఈ ఫోన్‌లో దీన్ని ట్రాన్స్‌క్రైబ్ చేయడం సాధ్యం కాదు. ఈ నెల నిమిషాలు ఉపయోగించండి లేదా అప్‌గ్రేడ్ చేయండి.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'ఇప్పుడే ఫోన్‌లో ప్రాసెస్ చేయండి';
@@ -17648,4 +17647,11 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'పునరుద్ధరణ పూర్తి కాలేదు';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

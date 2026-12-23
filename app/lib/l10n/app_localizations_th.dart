@@ -16350,7 +16350,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle => 'เกินนาทีใช้งานบนคลาวด์ของเดือนนี้แล้ว โทรศัพท์จะถอดเสียงให้ฟรีขณะชาร์จ';
+  String get phoneKeptAudioSubtitle =>
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'กำลังถอดเสียงบนโทรศัพท์เครื่องนี้…';
@@ -16362,7 +16363,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'เชื่อมต่อ Wi-Fi เพื่อตั้งค่าการถอดเสียงบนโทรศัพท์';
 
   @override
-  String get phoneKeptAudioUnsupported => 'โทรศัพท์เครื่องนี้ถอดเสียงไม่ได้ ใช้นาทีของเดือนนี้หรืออัปเกรด';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'ประมวลผลบนโทรศัพท์ตอนนี้';
@@ -17494,4 +17495,11 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'คืนค่าไม่สำเร็จ';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

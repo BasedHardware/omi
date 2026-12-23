@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "Auf diesem Telefon {phone} · Auf deinem Omi-Gerät {device}",
     "storageDeletePendingTitle": "{duration} Audio löschen?",
     "phoneKeptAudioTitle": "{duration} auf deinem Smartphone",
-    "phoneKeptAudioSubtitle": "Diese Aufnahme überschreitet deine Cloud-Minuten für diesen Monat. Dein Smartphone transkribiert sie kostenlos, während es lädt.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Wird auf diesem Smartphone transkribiert…",
     "phoneKeptAudioSettingUp": "Transkription auf dem Smartphone wird vorbereitet",
     "phoneKeptAudioWaitingForWifi": "Verbinde dich mit WLAN, um die Transkription auf dem Smartphone einzurichten",
-    "phoneKeptAudioUnsupported": "Dieses Smartphone kann die Aufnahme nicht transkribieren. Nutze die Minuten für diesen Monat oder upgrade.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Jetzt auf dem Smartphone verarbeiten",
     "useThisMonthsMinutes": "Minuten dieses Monats nutzen",
     "phoneKeptUploadStarted": "Wird mit den Minuten dieses Monats hochgeladen",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Omi Pro konnte nicht eingelöst werden. Bitte versuchen Sie es erneut.",
     "shopifyClaimSuccess": "Omi Pro ist bis {date} aktiv.",
     "playRestoreOtherSignInTitle": "Wir haben Ihr Omi Pro gefunden",
-    "playRestoreUnavailableTitle": "Wiederherstellung nicht abgeschlossen"
+    "playRestoreUnavailableTitle": "Wiederherstellung nicht abgeschlossen",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

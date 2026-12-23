@@ -16486,7 +16486,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Túllépi az e havi felhőperceket. A telefonod töltés közben ingyen leírja a felvételt.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Átírás ezen a telefonon…';
@@ -16498,8 +16498,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Csatlakozz Wi-Fi-hez a telefonos átírás beállításához';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Ez a telefon nem tudja átírni. Használd fel az e havi perceket, vagy válts magasabb csomagra.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Átírás most a telefonon';
@@ -17642,4 +17641,11 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

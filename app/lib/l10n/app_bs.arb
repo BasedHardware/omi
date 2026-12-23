@@ -12414,11 +12414,11 @@
     "storageOnPhoneAndOmi": "Na ovom telefonu {phone} · Na vašem Omi {device}",
     "storageDeletePendingTitle": "Izbrisati {duration} audia?",
     "phoneKeptAudioTitle": "{duration} na vašem telefonu",
-    "phoneKeptAudioSubtitle": "Ovaj snimak premašuje vaše mjesečne minute u oblaku. Telefon ga besplatno transkribuje dok se puni.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Transkribovanje na ovom telefonu…",
     "phoneKeptAudioSettingUp": "Priprema transkribovanja na telefonu",
     "phoneKeptAudioWaitingForWifi": "Povežite se na Wi-Fi da podesite transkribovanje na telefonu",
-    "phoneKeptAudioUnsupported": "Ovaj telefon ne može transkribovati snimak. Iskoristite minute za ovaj mjesec ili nadogradite paket.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Obradi na telefonu sada",
     "useThisMonthsMinutes": "Iskoristi minute za ovaj mjesec",
     "phoneKeptUploadStarted": "Otpremanje uz korištenje minuta za ovaj mjesec",
@@ -12719,5 +12719,7 @@
     "shopifyClaimFailed": "Nije bilo moguće aktivirati Omi Pro. Pokušajte ponovo.",
     "shopifyClaimSuccess": "Omi Pro je aktivan do {date}.",
     "playRestoreOtherSignInTitle": "Pronašli smo vaš Omi Pro",
-    "playRestoreUnavailableTitle": "Vraćanje nije završeno"
+    "playRestoreUnavailableTitle": "Vraćanje nije završeno",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

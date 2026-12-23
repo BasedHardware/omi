@@ -16477,7 +16477,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Po przekroczeniu miesięcznego limitu minut w chmurze. Telefon bezpłatnie transkrybuje nagrania podczas ładowania.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Transkrypcja na tym telefonie…';
@@ -16489,8 +16489,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Połącz się z Wi-Fi, aby skonfigurować transkrypcję na telefonie';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Ten telefon nie może tego transkrybować. Użyj minut z tego miesiąca lub zmień plan.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Przetwórz teraz na telefonie';
@@ -17633,4 +17632,11 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Przywracanie nie zostało ukończone';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

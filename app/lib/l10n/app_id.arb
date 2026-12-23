@@ -4975,11 +4975,11 @@
     "storageOnPhoneAndOmi": "Di ponsel ini {phone} · Di Omi Anda {device}",
     "storageDeletePendingTitle": "Hapus {duration} audio?",
     "phoneKeptAudioTitle": "{duration} di ponsel Anda",
-    "phoneKeptAudioSubtitle": "Melebihi menit cloud bulan ini. Ponsel Anda akan mentranskripsikannya gratis saat mengisi daya.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Mentranskripsikan di ponsel ini…",
     "phoneKeptAudioSettingUp": "Menyiapkan transkripsi di ponsel",
     "phoneKeptAudioWaitingForWifi": "Hubungkan ke Wi-Fi untuk menyiapkan transkripsi di ponsel",
-    "phoneKeptAudioUnsupported": "Ponsel ini tidak bisa mentranskripsikannya. Gunakan menit bulan ini atau tingkatkan paket.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Transkripsikan Sekarang di Ponsel",
     "useThisMonthsMinutes": "Gunakan Menit Bulan Ini",
     "phoneKeptUploadStarted": "Mengunggah dengan menit bulan ini",
@@ -5280,5 +5280,7 @@
     "shopifyClaimFailed": "Gagal mengklaim Omi Pro. Silakan coba lagi.",
     "shopifyClaimSuccess": "Omi Pro aktif hingga {date}.",
     "playRestoreOtherSignInTitle": "Kami menemukan Omi Pro Anda",
-    "playRestoreUnavailableTitle": "Pemulihan tidak selesai"
+    "playRestoreUnavailableTitle": "Pemulihan tidak selesai",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

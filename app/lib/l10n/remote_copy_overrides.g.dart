@@ -737,6 +737,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'clientSecret',
     'close',
     'cloudHeldAudioBody',
+    'cloudHeldAudioBodyFree',
     'cloudHeldAudioProcessing',
     'cloudProvider',
     'cloudStorage',
@@ -1748,6 +1749,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freeCapProWaiting',
     'freeForEveryone',
     'freePlan',
+    'freePlanPhoneOnlyDesc',
     'freemiumLimitsIntro',
     'frequencyBalanced',
     'frequencyDescBalanced',
@@ -8072,6 +8074,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('cloudHeldAudioBody', localeName) ?? super.cloudHeldAudioBody;
 
   @override
+  String get cloudHeldAudioBodyFree =>
+      RemoteCopy.active?.text('cloudHeldAudioBodyFree', localeName) ?? super.cloudHeldAudioBodyFree;
+
+  @override
   String get cloudHeldAudioProcessing =>
       RemoteCopy.active?.text('cloudHeldAudioProcessing', localeName) ?? super.cloudHeldAudioProcessing;
 
@@ -12454,6 +12460,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get freePlan => RemoteCopy.active?.text('freePlan', localeName) ?? super.freePlan;
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      RemoteCopy.active?.text('freePlanPhoneOnlyDesc', localeName) ?? super.freePlanPhoneOnlyDesc;
 
   @override
   String get freemiumLimitsIntro =>

@@ -16459,7 +16459,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Перевищено ліміт хмарних хвилин цього місяця. Телефон безкоштовно транскрибує запис під час заряджання.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Триває транскрибування на цьому телефоні…';
@@ -16471,8 +16471,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Підключіться до Wi-Fi, щоб налаштувати транскрибування на телефоні';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Цей телефон не може транскрибувати запис. Використайте хвилини цього місяця або оновіть план.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Обробити на телефоні зараз';
@@ -17617,4 +17616,11 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Відновлення не завершилося';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

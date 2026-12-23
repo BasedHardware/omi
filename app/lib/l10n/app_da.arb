@@ -4982,11 +4982,11 @@
     "storageOnPhoneAndOmi": "På denne telefon {phone} · På din Omi {device}",
     "storageDeletePendingTitle": "Slet {duration} lyd?",
     "phoneKeptAudioTitle": "{duration} på din telefon",
-    "phoneKeptAudioSubtitle": "Denne optagelse overskrider dine cloudminutter for denne måned. Din telefon transskriberer den gratis, mens den oplader.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Transskriberer på denne telefon…",
     "phoneKeptAudioSettingUp": "Gør transskribering på telefonen klar",
     "phoneKeptAudioWaitingForWifi": "Opret forbindelse til Wi-Fi for at konfigurere transskribering på telefonen",
-    "phoneKeptAudioUnsupported": "Denne telefon kan ikke transskribere den. Brug denne måneds minutter, eller opgrader.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Behandl på telefonen nu",
     "useThisMonthsMinutes": "Brug denne måneds minutter",
     "phoneKeptUploadStarted": "Uploader med denne måneds minutter",
@@ -5287,5 +5287,7 @@
     "shopifyClaimFailed": "Kunne ikke indløse Omi Pro. Prøv venligst igen.",
     "shopifyClaimSuccess": "Omi Pro er aktivt indtil {date}.",
     "playRestoreOtherSignInTitle": "Vi fandt dit Omi Pro",
-    "playRestoreUnavailableTitle": "Gendannelsen blev ikke fuldført"
+    "playRestoreUnavailableTitle": "Gendannelsen blev ikke fuldført",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

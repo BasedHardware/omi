@@ -16553,7 +16553,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'இந்த மாத கிளவுட் நிமிட வரம்பை மீறியது. சார்ஜ் ஆகும்போது உங்கள் போன் பதிவுகளை இலவசமாக எழுத்தாக்கும்.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'இந்த போனில் எழுத்தாக்குகிறது…';
@@ -16565,8 +16565,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'போனில் எழுத்தாக்கத்தை அமைக்க Wi-Fi-க்கு இணையுங்கள்';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'இந்த போனால் இதை எழுத்தாக்க முடியாது. இந்த மாத நிமிடங்களைப் பயன்படுத்துங்கள் அல்லது மேம்படுத்துங்கள்.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'இப்போது போனில் செயலாக்கவும்';
@@ -17726,4 +17725,11 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'மீட்டமைப்பு முடிக்கப்படவில்லை';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

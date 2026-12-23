@@ -18,7 +18,7 @@ String? cloudUsageLine(BuildContext context, UserSubscriptionResponse? subscript
   final balance = cloudBalanceOutsidePlan(context, subscription);
   if (balance != null) return balance;
   final limit = subscription.transcriptionSecondsLimit;
-  if (limit <= 0) return null;
+  if (limit <= 0 || !subscription.hasMonthlyCloudMinutes) return null;
   final left = ((limit - subscription.transcriptionSecondsUsed).clamp(0, limit) / 60).floor();
   return context.l10n.cloudMinutesLeft(
     left,

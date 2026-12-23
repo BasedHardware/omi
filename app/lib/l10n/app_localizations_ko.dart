@@ -16188,7 +16188,8 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle => '이번 달 클라우드 처리 시간 한도를 초과했습니다. 휴대폰이 충전 중일 때 무료로 텍스트로 변환합니다.';
+  String get phoneKeptAudioSubtitle =>
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => '이 휴대폰에서 텍스트로 변환 중…';
@@ -16200,7 +16201,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => '휴대폰에서 텍스트 변환을 설정하려면 Wi-Fi에 연결하세요';
 
   @override
-  String get phoneKeptAudioUnsupported => '이 휴대폰에서는 텍스트로 변환할 수 없습니다. 이번 달 분량을 사용하거나 업그레이드하세요.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => '지금 휴대폰에서 텍스트로 변환';
@@ -17325,4 +17326,11 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

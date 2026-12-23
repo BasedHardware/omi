@@ -16440,7 +16440,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Bu ayın bulut dakikalarını aştınız. Telefonunuz şarj olurken bunu ücretsiz olarak yazıya döker.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Bu telefonda yazıya dökülüyor…';
@@ -16452,8 +16452,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Telefonda yazıya dökme özelliğini ayarlamak için Wi-Fi\'ye bağlanın';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Bu telefon bunu yazıya dökemiyor. Bu ayın dakikalarını kullanın veya planınızı yükseltin.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Şimdi Telefonda İşle';
@@ -17595,4 +17594,11 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

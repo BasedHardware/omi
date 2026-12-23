@@ -143,6 +143,8 @@ from utils.subscription import (
     get_plan_display_name,
     get_plan_limits,
     plan_uses_overage,
+    free_plan_has_monthly_minutes,
+    free_plan_uploads_use_monthly_minutes,
     get_plan_features,
     get_monthly_usage_for_subscription,
     neo_grandfather_until,
@@ -1507,7 +1509,11 @@ def _attach_subscription_allowance(
             **{key: value for key, value in already_read.items() if key in {'subscription', 'usage', 'byok_active'}},
         )
         funded = allowance
-    response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
+    response.transcription_allowance = TranscriptionAllowanceSnapshot(
+        **allowance.as_dict(),
+        monthly_cloud_minutes=free_plan_has_monthly_minutes(response.subscription.plan),
+        uploads_use_cloud_minutes=free_plan_uploads_use_monthly_minutes(response.subscription.plan),
+    )
     # A closed result with no resolved total is not an unlimited allowance.
     # Keep the already-built finite snapshot instead of emitting the wire's
     # 0 == unlimited sentinel. Known totals (including exhaustion) still win.
@@ -1737,7 +1743,10 @@ async def _user_subscription_response(
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
-    subscription.features = get_plan_features(subscription.plan, simplified=is_mobile)
+    monthly_cloud_minutes = free_plan_has_monthly_minutes(subscription.plan)
+    subscription.features = get_plan_features(
+        subscription.plan, simplified=is_mobile, monthly_cloud_minutes=monthly_cloud_minutes
+    )
 
     new_plans_enabled = should_show_new_plans(x_app_platform, x_app_version)
 

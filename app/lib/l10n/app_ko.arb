@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "이 휴대전화에 있음 {phone} · 내 Omi에 있음 {device}",
     "storageDeletePendingTitle": "{duration}의 오디오를 삭제할까요?",
     "phoneKeptAudioTitle": "휴대폰에 보관된 {duration}",
-    "phoneKeptAudioSubtitle": "이번 달 클라우드 처리 시간 한도를 초과했습니다. 휴대폰이 충전 중일 때 무료로 텍스트로 변환합니다.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "이 휴대폰에서 텍스트로 변환 중…",
     "phoneKeptAudioSettingUp": "휴대폰에서 텍스트 변환을 준비하는 중",
     "phoneKeptAudioWaitingForWifi": "휴대폰에서 텍스트 변환을 설정하려면 Wi-Fi에 연결하세요",
-    "phoneKeptAudioUnsupported": "이 휴대폰에서는 텍스트로 변환할 수 없습니다. 이번 달 분량을 사용하거나 업그레이드하세요.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "지금 휴대폰에서 텍스트로 변환",
     "useThisMonthsMinutes": "이번 달 분량 사용",
     "phoneKeptUploadStarted": "이번 달 분량으로 업로드 중",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Omi Pro 수령에 실패했습니다. 다시 시도해 주세요.",
     "shopifyClaimSuccess": "Omi Pro는 {date}까지 활성 상태입니다.",
     "playRestoreOtherSignInTitle": "Omi Pro를 찾았습니다",
-    "playRestoreUnavailableTitle": "복원이 완료되지 않았습니다"
+    "playRestoreUnavailableTitle": "복원이 완료되지 않았습니다",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

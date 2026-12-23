@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "Šajā tālrunī {phone} · Jūsu Omi ierīcē {device}",
     "storageDeletePendingTitle": "Dzēst {duration} audio?",
     "phoneKeptAudioTitle": "{duration} tālrunī",
-    "phoneKeptAudioSubtitle": "Pārsniegts šī mēneša mākoņa minūšu limits. Tālrunis bez maksas transkribēs ierakstu, kamēr tas lādēsies.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Transkribēšana šajā tālrunī…",
     "phoneKeptAudioSettingUp": "Sagatavo transkribēšanu tālrunī",
     "phoneKeptAudioWaitingForWifi": "Izveidojiet savienojumu ar Wi-Fi, lai iestatītu transkribēšanu tālrunī",
-    "phoneKeptAudioUnsupported": "Šis tālrunis nevar transkribēt ierakstu. Izmantojiet šī mēneša minūtes vai jauniniet plānu.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Transkribēt tālrunī tagad",
     "useThisMonthsMinutes": "Izmantot šī mēneša minūtes",
     "phoneKeptUploadStarted": "Augšupielāde, izmantojot šī mēneša minūtes",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
     "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
     "playRestoreOtherSignInTitle": "Mēs atradām jūsu Omi Pro",
-    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta"
+    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

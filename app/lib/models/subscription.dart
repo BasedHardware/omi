@@ -857,6 +857,15 @@ class UserSubscriptionResponse {
     this.freeMinutesWarning,
   });
 
+  /// False when the server says this free plan has no monthly cloud minutes.
+  bool get hasMonthlyCloudMinutes => transcriptionAllowance?.monthlyCloudMinutes ?? true;
+
+  /// False when the server refuses uploads from this phone, so kept audio cannot spend minutes.
+  bool get uploadsUseCloudMinutes => transcriptionAllowance?.uploadsUseCloudMinutes ?? true;
+
+  /// Monthly free cloud minutes to name on a paywall; 0 when there are none to name.
+  int get freeCloudMinutes => hasMonthlyCloudMinutes ? transcriptionSecondsLimit ~/ 60 : 0;
+
   /// The same response with [trialEligible] replaced (Play decides trial eligibility per Google account).
   UserSubscriptionResponse withTrialEligible(bool value) => _copy(subscription, cloudHeldAudio, trial: value);
 

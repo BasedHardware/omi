@@ -16428,7 +16428,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Đã vượt quá số phút đám mây của tháng này. Điện thoại sẽ phiên âm miễn phí khi đang sạc.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Đang phiên âm trên điện thoại này…';
@@ -16440,8 +16440,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Kết nối Wi-Fi để thiết lập phiên âm trên điện thoại';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Điện thoại này không thể phiên âm nội dung này. Hãy dùng số phút của tháng này hoặc nâng cấp.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Xử lý ngay trên điện thoại';
@@ -17579,4 +17578,11 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

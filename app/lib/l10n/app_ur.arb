@@ -12414,11 +12414,11 @@
     "storageOnPhoneAndOmi": "اس فون پر {phone} · آپ کے Omi پر {device}",
     "storageDeletePendingTitle": "{duration} آڈیو حذف کریں؟",
     "phoneKeptAudioTitle": "{duration} آپ کے فون پر",
-    "phoneKeptAudioSubtitle": "اس ماہ کے کلاؤڈ منٹس ختم ہو چکے ہیں۔ آپ کا فون چارج ہوتے وقت اسے مفت ٹرانسکرائب کرے گا۔",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "اس فون پر ٹرانسکرائب ہو رہا ہے…",
     "phoneKeptAudioSettingUp": "فون پر ٹرانسکرپشن تیار کی جا رہی ہے",
     "phoneKeptAudioWaitingForWifi": "فون پر ٹرانسکرپشن سیٹ اپ کرنے کے لیے Wi-Fi سے جڑیں",
-    "phoneKeptAudioUnsupported": "یہ فون اسے ٹرانسکرائب نہیں کر سکتا۔ اس ماہ کے منٹس استعمال کریں یا اپ گریڈ کریں۔",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "ابھی فون پر پروسیس کریں",
     "useThisMonthsMinutes": "اس ماہ کے منٹس استعمال کریں",
     "phoneKeptUploadStarted": "اس ماہ کے منٹس استعمال کرتے ہوئے اپ لوڈ ہو رہا ہے",
@@ -12719,5 +12719,7 @@
     "shopifyClaimFailed": "Omi Pro حاصل نہیں ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔",
     "shopifyClaimSuccess": "Omi Pro {date} تک فعال ہے۔",
     "playRestoreOtherSignInTitle": "ہمیں آپ کا Omi Pro مل گیا",
-    "playRestoreUnavailableTitle": "بحالی مکمل نہیں ہو سکی"
+    "playRestoreUnavailableTitle": "بحالی مکمل نہیں ہو سکی",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

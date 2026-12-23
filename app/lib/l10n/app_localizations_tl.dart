@@ -16561,7 +16561,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Lampas na sa cloud minutes ngayong buwan. Libreng ita-transcribe ito ng telepono mo habang nagcha-charge.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Nagta-transcribe sa teleponong ito…';
@@ -16573,8 +16573,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Kumonekta sa Wi-Fi para i-set up ang transcription sa telepono';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Hindi ito kayang i-transcribe ng teleponong ito. Gamitin ang minutes ngayong buwan o mag-upgrade.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Iproseso sa Telepono Ngayon';
@@ -17727,4 +17726,11 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Hindi natapos ang pag-restore';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

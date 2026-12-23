@@ -16481,7 +16481,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Този запис надхвърля месечните ви облачни минути. Телефонът ви го транскрибира безплатно, докато се зарежда.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Транскрибиране на този телефон…';
@@ -16493,8 +16493,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Свържете се с Wi-Fi, за да настроите транскрибиране на телефона';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Този телефон не може да транскрибира записа. Използвайте минутите за този месец или надстройте плана.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Обработи на телефона сега';
@@ -17639,4 +17638,11 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Възстановяването не завърши';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

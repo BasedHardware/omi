@@ -16497,7 +16497,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Peste limita de minute în cloud pentru luna aceasta. Telefonul transcrie gratuit înregistrările când se încarcă.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Se transcrie pe acest telefon…';
@@ -16509,8 +16509,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Conectează-te la Wi-Fi pentru a configura transcrierea pe telefon';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Acest telefon nu poate transcrie înregistrarea. Folosește minutele din această lună sau fă upgrade.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Procesează acum pe telefon';
@@ -17655,4 +17654,11 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Restaurarea nu s-a finalizat';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

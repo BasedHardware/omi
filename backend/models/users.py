@@ -222,6 +222,11 @@ class TranscriptionAllowanceSnapshot(BaseModel):
     mode: str
     remaining_seconds: Optional[int] = None
     reason: str = ''
+    # False: this free plan has no monthly cloud minutes (phone transcription, trial or paid plan only).
+    # Older clients ignore it; absent or true is the monthly allowance.
+    monthly_cloud_minutes: bool = True
+    # False: uploaded or kept recordings are refused and stay on the phone, whatever minutes remain for live audio.
+    uploads_use_cloud_minutes: bool = True
 
 
 class HeldAudioRecording(BaseModel):

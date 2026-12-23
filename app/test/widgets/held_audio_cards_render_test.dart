@@ -236,7 +236,9 @@ void main() {
       expect(find.text("Use This Month's Minutes"), findsOneWidget);
       expect(find.text('3h 5m waiting'), findsOneWidget);
       expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
-      expect(find.text("Process now uses this month's minutes, newest first."), findsOneWidget);
+      expect(
+          find.text("Each press turns one recording into a transcript, with no summary, using this month's minutes."),
+          findsOneWidget);
       expect(find.text('Process Now'), findsOneWidget);
       // Beside Process Now, Upgrade stays short; no date is promised.
       expect(find.descendant(of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade')),
@@ -337,7 +339,7 @@ void main() {
     addTearDown(usage.dispose);
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]), usage: usage, height: 300);
-    expect(find.text("This phone can't transcribe it. Use this month's minutes or upgrade."), findsOneWidget);
+    expect(find.text("This phone can't transcribe it. Upgrade to transcribe it in the cloud."), findsOneWidget);
     expect(find.text('Process on Phone Now'), findsNothing);
     expect(find.text("Use This Month's Minutes"), findsOneWidget);
     await _shot(tester, '06-phone-kept-unsupported');

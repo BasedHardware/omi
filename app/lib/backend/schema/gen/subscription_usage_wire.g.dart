@@ -245,28 +245,36 @@ class GeneratedPhoneCallQuota {
 
 class GeneratedTranscriptionAllowanceSnapshot {
   final String mode;
+  final bool monthlyCloudMinutes;
   final String reason;
   final int? remainingSeconds;
+  final bool uploadsUseCloudMinutes;
 
   const GeneratedTranscriptionAllowanceSnapshot({
     required this.mode,
+    this.monthlyCloudMinutes = true,
     this.reason = "",
     this.remainingSeconds,
+    this.uploadsUseCloudMinutes = true,
   });
 
   factory GeneratedTranscriptionAllowanceSnapshot.fromJson(Map<String, dynamic> json) {
     return GeneratedTranscriptionAllowanceSnapshot(
       mode: _required(_readFieldValue<String>(_readField(json, const ["mode"]), "mode", _readString, requiredField: true, nullable: false), "mode"),
+      monthlyCloudMinutes: _required(_readFieldValue<bool>(_readField(json, const ["monthly_cloud_minutes"]), "monthly_cloud_minutes", _readBool, requiredField: false, nullable: false, defaultValue: true), "monthly_cloud_minutes"),
       reason: _required(_readFieldValue<String>(_readField(json, const ["reason"]), "reason", _readString, requiredField: false, nullable: false, defaultValue: ""), "reason"),
       remainingSeconds: _readFieldValue<int>(_readField(json, const ["remaining_seconds"]), "remaining_seconds", _readInt, requiredField: false, nullable: true),
+      uploadsUseCloudMinutes: _required(_readFieldValue<bool>(_readField(json, const ["uploads_use_cloud_minutes"]), "uploads_use_cloud_minutes", _readBool, requiredField: false, nullable: false, defaultValue: true), "uploads_use_cloud_minutes"),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'mode': mode,
+      'monthly_cloud_minutes': monthlyCloudMinutes,
       'reason': reason,
       'remaining_seconds': remainingSeconds,
+      'uploads_use_cloud_minutes': uploadsUseCloudMinutes,
     };
   }
 }

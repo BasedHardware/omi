@@ -951,7 +951,24 @@ def get_plan_limits(plan: PlanType) -> PlanLimits:
     )
 
 
-def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
+def free_plan_has_monthly_minutes(plan: PlanType) -> bool:
+    """False once cloud admission is enforced for a free user: no monthly cloud minutes for live transcription.
+
+    The one per-user switch for free-plan wording. After the per-user gate lands, pass the uid through here.
+    """
+    return not (plan == PlanType.basic and cloud_admission_enabled())
+
+
+def free_plan_uploads_use_monthly_minutes(plan: PlanType) -> bool:
+    """False when uploaded or kept recordings are refused and stay on the phone.
+
+    Equal to the live answer while enforcement is all-or-nothing. A percentage stage that refuses only phone-first
+    uploads (live minutes stay) must return False here and True above.
+    """
+    return free_plan_has_monthly_minutes(plan)
+
+
+def get_plan_features(plan: PlanType, simplified: bool = False, *, monthly_cloud_minutes: bool = True) -> List[str]:
     """Returns the list of feature strings for the given plan.
 
     Args:
@@ -990,6 +1007,14 @@ def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
                 if plan == PlanType.operator
                 else "Desktop capture with Free-tier allowance"
             ),
+        ]
+
+    if plan == PlanType.basic and not monthly_cloud_minutes:
+        return [
+            'Unlimited transcription on your phone',
+            'Cloud transcription on paid plans',
+            'Unlimited insights',
+            'Unlimited memories',
         ]
 
     if plan == PlanType.basic:

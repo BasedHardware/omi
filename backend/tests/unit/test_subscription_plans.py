@@ -508,6 +508,31 @@ def test_basic_features_show_one_listening_allowance(subscription_module):
     ]
 
 
+def test_free_plan_features_without_monthly_cloud_minutes_name_phone_transcription(subscription_module):
+    features = subscription_module.get_plan_features(PlanType.basic, monthly_cloud_minutes=False)
+    assert features == [
+        'Unlimited transcription on your phone',
+        'Cloud transcription on paid plans',
+        'Unlimited insights',
+        'Unlimited memories',
+    ]
+    assert not any('per month' in feature for feature in features)
+    # Paid plans never change with the flag.
+    assert subscription_module.get_plan_features(
+        PlanType.unlimited, monthly_cloud_minutes=False
+    ) == subscription_module.get_plan_features(PlanType.unlimited)
+
+
+def test_only_an_enforced_free_plan_loses_monthly_cloud_minutes(subscription_module, monkeypatch):
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda: False)
+    assert subscription_module.free_plan_has_monthly_minutes(PlanType.basic) is True
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda: True)
+    assert subscription_module.free_plan_has_monthly_minutes(PlanType.basic) is False
+    assert subscription_module.free_plan_uploads_use_monthly_minutes(PlanType.basic) is False
+    assert subscription_module.free_plan_has_monthly_minutes(PlanType.unlimited) is True
+    assert subscription_module.free_plan_uploads_use_monthly_minutes(PlanType.unlimited) is True
+
+
 @pytest.mark.parametrize(
     'platform,version,capable',
     [

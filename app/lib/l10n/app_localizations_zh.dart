@@ -16152,7 +16152,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle => '已超出本月云端分钟数。手机充电时会免费转录。';
+  String get phoneKeptAudioSubtitle =>
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => '正在此手机上转录…';
@@ -16164,7 +16165,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => '连接 Wi-Fi 以设置手机端转录';
 
   @override
-  String get phoneKeptAudioUnsupported => '此手机无法转录。请使用本月分钟数或升级。';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => '立即在手机上处理';
@@ -17283,4 +17284,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '恢复未完成';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

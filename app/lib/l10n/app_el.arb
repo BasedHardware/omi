@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "Σε αυτό το τηλέφωνο {phone} · Στο Omi σας {device}",
     "storageDeletePendingTitle": "Διαγραφή {duration} ήχου;",
     "phoneKeptAudioTitle": "{duration} στο τηλέφωνό σας",
-    "phoneKeptAudioSubtitle": "Αυτή η ηχογράφηση ξεπερνά τα μηνιαία λεπτά σας στο cloud. Το τηλέφωνό σας την απομαγνητοφωνεί δωρεάν όσο φορτίζει.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Απομαγνητοφώνηση σε αυτό το τηλέφωνο…",
     "phoneKeptAudioSettingUp": "Προετοιμασία απομαγνητοφώνησης στο τηλέφωνο",
     "phoneKeptAudioWaitingForWifi": "Συνδεθείτε σε Wi-Fi για να ρυθμίσετε την απομαγνητοφώνηση στο τηλέφωνο",
-    "phoneKeptAudioUnsupported": "Αυτό το τηλέφωνο δεν μπορεί να την απομαγνητοφωνήσει. Χρησιμοποιήστε τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Επεξεργασία τώρα στο τηλέφωνο",
     "useThisMonthsMinutes": "Χρήση των λεπτών αυτού του μήνα",
     "phoneKeptUploadStarted": "Μεταφόρτωση με χρήση των λεπτών αυτού του μήνα",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.",
     "shopifyClaimSuccess": "Το Omi Pro είναι ενεργό έως {date}.",
     "playRestoreOtherSignInTitle": "Βρήκαμε το Omi Pro σας",
-    "playRestoreUnavailableTitle": "Η επαναφορά δεν ολοκληρώθηκε"
+    "playRestoreUnavailableTitle": "Η επαναφορά δεν ολοκληρώθηκε",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

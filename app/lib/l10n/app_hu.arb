@@ -5033,11 +5033,11 @@
     "storageOnPhoneAndOmi": "Ezen a telefonon {phone} · Az Omi eszközödön {device}",
     "storageDeletePendingTitle": "{duration} hanganyag törlése?",
     "phoneKeptAudioTitle": "{duration} a telefonodon",
-    "phoneKeptAudioSubtitle": "Túllépi az e havi felhőperceket. A telefonod töltés közben ingyen leírja a felvételt.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Átírás ezen a telefonon…",
     "phoneKeptAudioSettingUp": "Telefonos átírás előkészítése",
     "phoneKeptAudioWaitingForWifi": "Csatlakozz Wi-Fi-hez a telefonos átírás beállításához",
-    "phoneKeptAudioUnsupported": "Ez a telefon nem tudja átírni. Használd fel az e havi perceket, vagy válts magasabb csomagra.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Átírás most a telefonon",
     "useThisMonthsMinutes": "E havi percek felhasználása",
     "phoneKeptUploadStarted": "Feltöltés e havi percekkel",
@@ -5338,5 +5338,7 @@
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
     "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
     "playRestoreOtherSignInTitle": "Megtaláltuk az Omi Pro-odat",
-    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be"
+    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

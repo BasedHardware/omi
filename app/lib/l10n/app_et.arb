@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "Selles telefonis {phone} · Teie Omis {device}",
     "storageDeletePendingTitle": "Kustuta {duration} heli?",
     "phoneKeptAudioTitle": "{duration} sinu telefonis",
-    "phoneKeptAudioSubtitle": "Ületab selle kuu pilveminutite limiidi. Telefon transkribeerib selle laadimise ajal tasuta.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Selles telefonis transkribeerimine…",
     "phoneKeptAudioSettingUp": "Telefonis transkribeerimise ettevalmistamine",
     "phoneKeptAudioWaitingForWifi": "Ühenda Wi-Fi-ga, et seadistada telefonis transkribeerimine",
-    "phoneKeptAudioUnsupported": "See telefon ei saa seda transkribeerida. Kasuta selle kuu minuteid või uuenda paketti.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Transkribeeri telefonis kohe",
     "useThisMonthsMinutes": "Kasuta selle kuu minuteid",
     "phoneKeptUploadStarted": "Laadimine selle kuu minutite arvelt",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.",
     "shopifyClaimSuccess": "Omi Pro kehtib kuni {date}.",
     "playRestoreOtherSignInTitle": "Leidsime teie Omi Pro",
-    "playRestoreUnavailableTitle": "Taastamine ei lõppenud"
+    "playRestoreUnavailableTitle": "Taastamine ei lõppenud",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

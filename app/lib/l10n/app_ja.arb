@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "このスマホ上 {phone} · お使いのOmi上 {device}",
     "storageDeletePendingTitle": "{duration}の音声を削除しますか？",
     "phoneKeptAudioTitle": "スマホに保存中：{duration}",
-    "phoneKeptAudioSubtitle": "今月のクラウド利用分を超えています。充電中にスマホが無料で文字起こしします。",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "このスマホで文字起こし中…",
     "phoneKeptAudioSettingUp": "スマホでの文字起こしを準備しています",
     "phoneKeptAudioWaitingForWifi": "スマホでの文字起こしを設定するにはWi-Fiに接続してください",
-    "phoneKeptAudioUnsupported": "このスマホでは文字起こしできません。今月分を使うか、アップグレードしてください。",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "今すぐスマホで文字起こし",
     "useThisMonthsMinutes": "今月分を使う",
     "phoneKeptUploadStarted": "今月分を使ってアップロード中",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Omi Proの受け取りに失敗しました。もう一度お試しください。",
     "shopifyClaimSuccess": "Omi Proは{date}まで有効です。",
     "playRestoreOtherSignInTitle": "Omi Proが見つかりました",
-    "playRestoreUnavailableTitle": "復元が完了しませんでした"
+    "playRestoreUnavailableTitle": "復元が完了しませんでした",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

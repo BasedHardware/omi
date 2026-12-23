@@ -12414,11 +12414,11 @@
     "storageOnPhoneAndOmi": "На овом телефону {phone} · На вашем Omi {device}",
     "storageDeletePendingTitle": "Обрисати {duration} аудио записа?",
     "phoneKeptAudioTitle": "{duration} на телефону",
-    "phoneKeptAudioSubtitle": "Прекорачен је месечни лимит минута у облаку. Телефон бесплатно транскрибује снимке док се пуни.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Транскрипција на овом телефону…",
     "phoneKeptAudioSettingUp": "Припрема транскрипције на телефону",
     "phoneKeptAudioWaitingForWifi": "Повежите се на Wi-Fi да бисте подесили транскрипцију на телефону",
-    "phoneKeptAudioUnsupported": "Овај телефон не може да транскрибује снимак. Искористите минуте за овај месец или надоградите план.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Обради сада на телефону",
     "useThisMonthsMinutes": "Искористи минуте за овај месец",
     "phoneKeptUploadStarted": "Отпремање уз коришћење минута за овај месец",
@@ -12719,5 +12719,7 @@
     "shopifyClaimFailed": "Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.",
     "shopifyClaimSuccess": "Omi Pro је активан до {date}.",
     "playRestoreOtherSignInTitle": "Пронашли смо ваш Omi Pro",
-    "playRestoreUnavailableTitle": "Обнављање није завршено"
+    "playRestoreUnavailableTitle": "Обнављање није завршено",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

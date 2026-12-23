@@ -12414,11 +12414,11 @@
     "storageOnPhoneAndOmi": "या फोनवर {phone} · तुमच्या Omi वर {device}",
     "storageDeletePendingTitle": "{duration} ऑडिओ हटवायचे?",
     "phoneKeptAudioTitle": "फोनवर {duration}",
-    "phoneKeptAudioSubtitle": "या महिन्याच्या क्लाउड मिनिटांची मर्यादा ओलांडली आहे. फोन चार्ज होत असताना ऑडिओचे मोफत लिप्यंतरण करेल.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "या फोनवर लिप्यंतरण सुरू आहे…",
     "phoneKeptAudioSettingUp": "फोनवरील लिप्यंतरण तयार करत आहे",
     "phoneKeptAudioWaitingForWifi": "फोनवरील लिप्यंतरण सेट करण्यासाठी Wi-Fi शी कनेक्ट करा",
-    "phoneKeptAudioUnsupported": "या फोनवर याचे लिप्यंतरण होऊ शकत नाही. या महिन्याची मिनिटे वापरा किंवा अपग्रेड करा.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "आत्ताच फोनवर लिप्यंतरण करा",
     "useThisMonthsMinutes": "या महिन्याची मिनिटे वापरा",
     "phoneKeptUploadStarted": "या महिन्याच्या मिनिटांचा वापर करून अपलोड करत आहे",
@@ -12719,5 +12719,7 @@
     "shopifyClaimFailed": "Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.",
     "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे.",
     "playRestoreOtherSignInTitle": "आपला Omi Pro सापडला आहे",
-    "playRestoreUnavailableTitle": "पुनर्संचय पूर्ण झाले नाही"
+    "playRestoreUnavailableTitle": "पुनर्संचय पूर्ण झाले नाही",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

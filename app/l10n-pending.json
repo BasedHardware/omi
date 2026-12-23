@@ -1,0 +1,24 @@
+{
+  "strings": [
+    {
+      "key": "freePlanPhoneOnlyDesc",
+      "en": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+      "description": "Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'."
+    },
+    {
+      "key": "phoneKeptAudioSubtitle",
+      "en": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
+      "description": "Body of the 'on your phone' card: the audio stayed on the phone (cloud would not take it) and the phone transcribes it automatically while charging, at no cost. True for every plan."
+    },
+    {
+      "key": "phoneKeptAudioUnsupported",
+      "en": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
+      "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
+    },
+    {
+      "key": "cloudHeldAudioBodyFree",
+      "en": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+      "description": "Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody."
+    }
+  ]
+}

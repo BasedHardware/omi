@@ -232,7 +232,7 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
       builder: (context, _) => PhoneKeptAudioCardView(
         seconds: seconds,
         engine: _controller.runnerEnabled ? phoneKeptEngineState(_controller) : PhoneKeptEngineState.unsupported,
-        canUseMinutes: usage?.hasAllowanceLeft ?? false,
+        canUseMinutes: (usage?.hasAllowanceLeft ?? false) && (usage?.subscription?.uploadsUseCloudMinutes ?? true),
         canUpgrade: (usage?.showSubscriptionUI ?? false) && !paid,
         uploading: _uploading,
         onProcessOnPhone: () => unawaited(_controller.transcribeNow(seconds: seconds)),
@@ -251,6 +251,7 @@ class CloudHeldAudioCardView extends StatelessWidget {
     required this.held,
     required this.hasMinutes,
     required this.canUpgrade,
+    this.freePlan = false,
     this.processing = false,
     this.onProcess,
     this.onUpgrade,
@@ -259,6 +260,9 @@ class CloudHeldAudioCardView extends StatelessWidget {
   final CloudHeldAudio held;
   final bool hasMinutes;
   final bool canUpgrade;
+
+  /// Free plan: Process Now makes a transcript of one conversation, with no summary.
+  final bool freePlan;
 
   final bool processing;
   final FutureOr<void> Function()? onProcess;
@@ -276,7 +280,7 @@ class CloudHeldAudioCardView extends StatelessWidget {
       busy: busy,
       lines: [
         busy ? l.cloudHeldAudioProcessing : l.heldAudioKeptNotice,
-        if (!busy && hasMinutes) l.cloudHeldAudioBody,
+        if (!busy && hasMinutes) freePlan ? l.cloudHeldAudioBodyFree : l.cloudHeldAudioBody,
       ],
       actions: [
         if (canProcess)
@@ -373,6 +377,7 @@ class CloudHeldAudioCard extends StatelessWidget {
         held: held,
         hasMinutes: hasMinutes,
         canUpgrade: canUpgrade,
+        freePlan: !paid,
         processing: processing,
         onProcess: () => processHeldAudioWithMinutes(context),
         onUpgrade: () => openHeldAudioPlans(context),

@@ -16431,7 +16431,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'या महिन्याच्या क्लाउड मिनिटांची मर्यादा ओलांडली आहे. फोन चार्ज होत असताना ऑडिओचे मोफत लिप्यंतरण करेल.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'या फोनवर लिप्यंतरण सुरू आहे…';
@@ -16443,8 +16443,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'फोनवरील लिप्यंतरण सेट करण्यासाठी Wi-Fi शी कनेक्ट करा';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'या फोनवर याचे लिप्यंतरण होऊ शकत नाही. या महिन्याची मिनिटे वापरा किंवा अपग्रेड करा.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'आत्ताच फोनवर लिप्यंतरण करा';
@@ -17579,4 +17578,11 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

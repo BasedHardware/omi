@@ -16479,7 +16479,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Превышен месячный лимит минут в облаке. Телефон бесплатно расшифрует записи во время зарядки.';
+      'Omi kept this on your phone. Your phone transcribes it for free while it charges.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Расшифровка на этом телефоне…';
@@ -16491,8 +16491,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'Подключитесь к Wi-Fi, чтобы настроить расшифровку на телефоне';
 
   @override
-  String get phoneKeptAudioUnsupported =>
-      'Этот телефон не может расшифровать запись. Используйте минуты этого месяца или перейдите на платный план.';
+  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Upgrade to transcribe it in the cloud.';
 
   @override
   String get processOnPhoneNow => 'Обработать сейчас на телефоне';
@@ -17630,4 +17629,11 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Восстановление не завершено';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.';
 }

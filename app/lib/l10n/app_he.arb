@@ -12414,11 +12414,11 @@
     "storageOnPhoneAndOmi": "בטלפון הזה {phone} · ב-Omi שלך {device}",
     "storageDeletePendingTitle": "מחיקת {duration} של אודיו?",
     "phoneKeptAudioTitle": "{duration} בטלפון שלך",
-    "phoneKeptAudioSubtitle": "מעבר למכסת הדקות בענן החודש. הטלפון שלך מתמלל את ההקלטה בחינם בזמן הטעינה.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "מתמלל בטלפון הזה…",
     "phoneKeptAudioSettingUp": "מכין תמלול בטלפון",
     "phoneKeptAudioWaitingForWifi": "התחבר ל-Wi-Fi כדי להגדיר תמלול בטלפון",
-    "phoneKeptAudioUnsupported": "אי אפשר לתמלל את ההקלטה בטלפון הזה. השתמש בדקות של החודש או שדרג.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "תמלל עכשיו בטלפון",
     "useThisMonthsMinutes": "השתמש בדקות של החודש",
     "phoneKeptUploadStarted": "מעלה באמצעות דקות החודש",
@@ -12719,5 +12719,7 @@
     "shopifyClaimFailed": "לא הצלחנו לממש את Omi Pro. אנא נסה שוב.",
     "shopifyClaimSuccess": "Omi Pro פעיל עד {date}.",
     "playRestoreOtherSignInTitle": "מצאנו את ה־Omi Pro שלך",
-    "playRestoreUnavailableTitle": "השחזור לא הושלם"
+    "playRestoreUnavailableTitle": "השחזור לא הושלם",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

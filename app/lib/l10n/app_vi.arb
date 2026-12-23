@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "Trên điện thoại này {phone} · Trên Omi của bạn {device}",
     "storageDeletePendingTitle": "Xóa {duration} âm thanh?",
     "phoneKeptAudioTitle": "{duration} trên điện thoại của bạn",
-    "phoneKeptAudioSubtitle": "Đã vượt quá số phút đám mây của tháng này. Điện thoại sẽ phiên âm miễn phí khi đang sạc.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Đang phiên âm trên điện thoại này…",
     "phoneKeptAudioSettingUp": "Đang chuẩn bị phiên âm trên điện thoại",
     "phoneKeptAudioWaitingForWifi": "Kết nối Wi-Fi để thiết lập phiên âm trên điện thoại",
-    "phoneKeptAudioUnsupported": "Điện thoại này không thể phiên âm nội dung này. Hãy dùng số phút của tháng này hoặc nâng cấp.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Xử lý ngay trên điện thoại",
     "useThisMonthsMinutes": "Dùng số phút của tháng này",
     "phoneKeptUploadStarted": "Đang tải lên bằng số phút của tháng này",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Không thể nhận Omi Pro. Vui lòng thử lại.",
     "shopifyClaimSuccess": "Omi Pro có hiệu lực đến {date}.",
     "playRestoreOtherSignInTitle": "Chúng tôi đã tìm thấy Omi Pro của bạn",
-    "playRestoreUnavailableTitle": "Khôi phục chưa hoàn tất"
+    "playRestoreUnavailableTitle": "Khôi phục chưa hoàn tất",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

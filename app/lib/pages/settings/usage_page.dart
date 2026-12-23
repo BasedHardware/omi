@@ -761,7 +761,9 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     final Widget content;
     if (balance != null) {
       content = Text(balance, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary));
-    } else if (limit > 0 && (allowance == null || allowance.remainingSeconds != null)) {
+    } else if (limit > 0 &&
+        subscription.hasMonthlyCloudMinutes &&
+        (allowance == null || allowance.remainingSeconds != null)) {
       content = _MinutesMeter(usedSeconds: subscription.transcriptionSecondsUsed, limitSeconds: limit);
     } else {
       return const SizedBox.shrink();

@@ -4975,11 +4975,11 @@
     "storageOnPhoneAndOmi": "Bu telefonda {phone} · Omi'nizde {device}",
     "storageDeletePendingTitle": "{duration} ses kaydı silinsin mi?",
     "phoneKeptAudioTitle": "{duration} telefonunuzda",
-    "phoneKeptAudioSubtitle": "Bu ayın bulut dakikalarını aştınız. Telefonunuz şarj olurken bunu ücretsiz olarak yazıya döker.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Bu telefonda yazıya dökülüyor…",
     "phoneKeptAudioSettingUp": "Telefonda yazıya dökme hazırlanıyor",
     "phoneKeptAudioWaitingForWifi": "Telefonda yazıya dökme özelliğini ayarlamak için Wi-Fi'ye bağlanın",
-    "phoneKeptAudioUnsupported": "Bu telefon bunu yazıya dökemiyor. Bu ayın dakikalarını kullanın veya planınızı yükseltin.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Şimdi Telefonda İşle",
     "useThisMonthsMinutes": "Bu Ayın Dakikalarını Kullan",
     "phoneKeptUploadStarted": "Bu ayın dakikaları kullanılarak yükleniyor",
@@ -5280,5 +5280,7 @@
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
     "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
     "playRestoreOtherSignInTitle": "Omi Pro’nuzu bulduk",
-    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı"
+    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }

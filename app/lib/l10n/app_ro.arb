@@ -4940,11 +4940,11 @@
     "storageOnPhoneAndOmi": "Pe acest telefon {phone} · Pe Omi-ul tău {device}",
     "storageDeletePendingTitle": "Ștergi {duration} de audio?",
     "phoneKeptAudioTitle": "{duration} pe telefonul tău",
-    "phoneKeptAudioSubtitle": "Peste limita de minute în cloud pentru luna aceasta. Telefonul transcrie gratuit înregistrările când se încarcă.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "phoneKeptAudioTranscribing": "Se transcrie pe acest telefon…",
     "phoneKeptAudioSettingUp": "Se pregătește transcrierea pe telefon",
     "phoneKeptAudioWaitingForWifi": "Conectează-te la Wi-Fi pentru a configura transcrierea pe telefon",
-    "phoneKeptAudioUnsupported": "Acest telefon nu poate transcrie înregistrarea. Folosește minutele din această lună sau fă upgrade.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Upgrade to transcribe it in the cloud.",
     "processOnPhoneNow": "Procesează acum pe telefon",
     "useThisMonthsMinutes": "Folosește minutele din această lună",
     "phoneKeptUploadStarted": "Se încarcă folosind minutele din această lună",
@@ -5245,5 +5245,7 @@
     "shopifyClaimFailed": "Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.",
     "shopifyClaimSuccess": "Omi Pro este activ până pe {date}.",
     "playRestoreOtherSignInTitle": "Am găsit Omi Pro-ul tău",
-    "playRestoreUnavailableTitle": "Restaurarea nu s-a finalizat"
+    "playRestoreUnavailableTitle": "Restaurarea nu s-a finalizat",
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes."
 }
