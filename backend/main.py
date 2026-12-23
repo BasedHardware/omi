@@ -94,6 +94,7 @@ from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
+from utils.other.storage import reconcile_audio_purges
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.local_storage import local_storage_root_from_env
 
@@ -431,6 +432,10 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 def _reconcile_batch_erasure():
     from database.go_conversation_purge import reconcile
 
+    try:
+        reconcile_audio_purges()
+    except Exception as error:
+        logger.error("Audio gate recovery failed (%s)", type(error).__name__)
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()

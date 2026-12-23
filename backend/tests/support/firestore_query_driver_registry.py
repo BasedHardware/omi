@@ -490,6 +490,15 @@ _add(
     )
 )
 
+_add(DriverEntry('database.audio_purge.reconcile', base={'storage_client': None, 'buckets': []}))
+_add(
+    CoveredByEntry(
+        'database.audio_purge.due',
+        ('database.audio_purge.reconcile',),
+        'One bounded audio gate recovery page per erasure tick.',
+    )
+)
+
 # Conversation batch-purge reconciler: one single-field ``due_at`` range, oldest first, over the
 # purge obligations or the accepted-delete erasure obligations.
 _add(
