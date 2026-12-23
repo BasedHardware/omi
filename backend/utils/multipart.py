@@ -12,6 +12,7 @@ from starlette.formparsers import FormParser, MultiPartException, MultiPartParse
 
 from utils.sync import capture_receipt_telemetry as receipt_telemetry
 from utils.sync import upload_response_attribution as attribution
+from utils.sync import upload_retry_mark
 
 MULTIPART_MAX_PART_SIZE_ATTR = '_multipart_max_part_size'
 MULTIPART_LIMITS_ATTR = '_multipart_limits'
@@ -140,10 +141,12 @@ class MultipartMaxPartSizeRoute(APIRoute):
                     error.headers = dict(error.headers or {})
                     if not any(key.lower() == 'retry-after' for key in error.headers):
                         error.headers['Retry-After'] = '30'
+                    upload_retry_mark.apply(error, request.method)
                 raise
             # Includes dependency and wrapper exits even with attribution off.
             if self.path in attribution.ROUTES and response.status_code == 503:
                 response.headers.setdefault('Retry-After', '30')
+                upload_retry_mark.apply(response, request.method)
             return response
 
         return attributed_route_handler
