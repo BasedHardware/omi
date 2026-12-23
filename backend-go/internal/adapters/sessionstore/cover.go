@@ -1,0 +1,197 @@
+package sessionstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// CoverReleaseSeconds bounds the audio one covered release makes claimable, so
+// that one owner's backlog cannot crowd out new recordings. The rest stays held
+// or stored for the next call.
+const CoverReleaseSeconds = 8 * 3600.0
+
+// expiredHold is a chunk that failed only because its allowance hold ran out. A
+// claim clears the deadline, so a row that still has one was never sent. Work
+// stopped before its deadline failed for another reason. A privacy refusal leaves
+// the staged copy due for cleanup, or already gone, whenever it came. Journal and
+// held-backfill audio has its own handback.
+const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AND c.authorized_at IS NULL AND c.result IS NULL
+ AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
+ AND NOT COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content','hold_content'],false))`
+
+// expiredFence keeps an expired chunk closed when its stored copy is about to be
+// deleted by age, when an owner privacy purge began after its upload, or once a
+// handback to Python could have finished. A sealed epoch is still Go's while one
+// of its chunks is unsettled. A GCS generation is the object's creation time,
+// which can predate admission.
+const expiredFence = `(c.kind='external_upload' AND LEAST(c.received_at,CASE WHEN c.object_generation>1000000000000000
+  THEN to_timestamp(c.object_generation/1000000.0) END)>statement_timestamp()-interval '13 days 20 hours'
+ AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
+  AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))
+ AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
+  AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1)
+  AND NOT EXISTS (SELECT FROM session_chunks o WHERE o.uid=e.uid AND o.state IN ('pending','reserved')
+   AND COALESCE((o.metadata->>'engine_epoch')::bigint,1)<=e.sealed_through)))`
+
+// coverable is a held or expired chunk a covered owner may have transcribed. A
+// deleted, refused or retained recording is never one.
+const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `))
+ AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
+  AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
+
+// Oldest first, so a finite allowance pays for the audio closest to deletion.
+const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_end_s-c.capture_start_s
+ FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
+ WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverable + `
+ ORDER BY c.capture_start_s,c.chunk_key FOR UPDATE OF c`
+
+// releaseCoveredSQL returns the picked chunks to work at their paced start. A
+// reopened chunk's session may have closed as empty when the hold ran out. A
+// finite release is tagged as an admission under the claim is, so settling gives
+// back what a chunk did not use.
+const releaseCoveredSQL = `WITH picked AS (
+ SELECT c.chunk_key,c.session_id,c.state='failed' AS expired,r.after
+ FROM unnest($2::text[],$3::float8[]) AS r(chunk_key,after) JOIN session_chunks c ON c.uid=$1 AND c.chunk_key=r.chunk_key
+ ), reopened AS (
+ UPDATE sessions SET last_chunk_at=clock_timestamp(),` + reopenEmptySQL + `
+ WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
+ UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
+ ready_at=statement_timestamp()+p.after*interval '1 second',
+ metadata=COALESCE(c.metadata,'{}'::jsonb)
+  ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
+  ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
+ FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`
+
+// coverPick is what one release returns to work, oldest first, each with its delay.
+type coverPick struct {
+	keys  []string
+	after []float64
+}
+
+// pickCovered locks what the owner's cover may release and picks up to limit
+// seconds of it. The rest is only counted.
+func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64) (coverPick, PaidRelease, error) {
+	var pick coverPick
+	var out PaidRelease
+	rows, err := tx.Query(ctx, coveredSQL, uid)
+	if err != nil {
+		return pick, out, err
+	}
+	var key string
+	var expired bool
+	var duration float64
+	_, err = pgx.ForEachRow(rows, []any{&key, &expired, &duration}, func() error {
+		if out.OverLimit > 0 || out.Seconds+duration > limit {
+			out.OverLimit++
+			return nil
+		}
+		pick.keys, pick.after = append(pick.keys, key), append(pick.after, out.Seconds/PaidReleaseRate)
+		out.Seconds += duration
+		out.Chunks++
+		if expired {
+			out.Reopened++
+		}
+		return nil
+	})
+	return pick, out, err
+}
+
+// releaseCovered releases what the edge's signed allowance decision covers:
+// chunks still held, and chunks that expired while held whose audio exists. A
+// finite decision is charged to its month's receipt, once.
+func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, dryRun bool) (PaidRelease, error) {
+	var out PaidRelease
+	if err := a.Err(); err != nil {
+		return out, err
+	}
+	if key == "" || plan.Claim == nil {
+		return out, session.ErrInvalid
+	}
+	uid := a.Tenant()
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		if out, err = s.releaseCoveredOnce(ctx, tx, uid, key, plan); err != nil || !dryRun {
+			return err
+		}
+		return errDryRun
+	})
+	if dryRun && errors.Is(err, errDryRun) {
+		err = nil
+	}
+	return out, err
+}
+
+// releaseCoveredOnce answers a key that released something with its first state.
+func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan) (PaidRelease, error) {
+	var out PaidRelease
+	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+		return out, err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	prior := tx.QueryRow(ctx, "SELECT state FROM session_audio_reservations WHERE uid=$1 AND request_key=$2", uid, digest).Scan(&out.State)
+	if !errors.Is(prior, pgx.ErrNoRows) {
+		return out, prior
+	}
+	limit, period := CoverReleaseSeconds, ""
+	if plan.metered() {
+		left, err := claimLeft(ctx, tx, uid, plan)
+		if err != nil {
+			return out, err
+		}
+		limit, period = min(limit, left), plan.claimPeriod()
+	}
+	pick, out, err := pickCovered(ctx, tx, uid, limit)
+	if err != nil {
+		return out, err
+	}
+	if out.Chunks == 0 {
+		out.State = "none"
+		if out.OverLimit > 0 {
+			out.State = "capped"
+		}
+		return out, nil
+	}
+	out.State = "processing"
+	var paidUntil int64
+	if plan.paid() {
+		paidUntil = plan.PaidUntil
+	}
+	tag, err := tx.Exec(ctx, releaseCoveredSQL, uid, pick.keys, pick.after, paidUntil, period)
+	if err != nil {
+		return out, err
+	}
+	if tag.RowsAffected() != out.Chunks {
+		return out, fmt.Errorf("covered release changed %d of %d chunks", tag.RowsAffected(), out.Chunks)
+	}
+	if period != "" {
+		if err = reserve(ctx, tx, uid, grantKey+period, period, "processing", out.Seconds); err != nil {
+			return out, err
+		}
+	}
+	return out, reserve(ctx, tx, uid, digest, plan.period(), out.State, 0)
+}
+
+// No index covers failed chunks, so this reads the whole chunk table. The caller
+// asks four times a day.
+const coverDueSQL = `SELECT c.uid FROM session_chunks c JOIN sessions s USING(uid,session_id)
+ WHERE (c.state='failed' OR c.allowance_deadline<=statement_timestamp()+interval '24 hours') AND ` + coverable + `
+ GROUP BY c.uid ORDER BY min(c.received_at),c.uid LIMIT $1`
+
+// CoverDue lists the owners whose held audio expires within a day, or already
+// expired and is still stored, those with the oldest audio first. The edge decides
+// which of them are covered.
+func (s *Store) CoverDue(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, coverDueSQL, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}

@@ -360,15 +360,18 @@ not prove a transcript reached a conversation.
 ## Paid-plan release
 
 `POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
-proof. Python calls it after it stores a newly paid plan. The handler runs
-`sessionstore.ReleasePaid`, which reads the plan from Firestore and releases nothing for an
-unpaid owner. It answers `{"version":1,"state","chunks","seconds"}`, 410 for an erased owner
+proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
+`X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
+allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
+`POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity.
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 
 | Rule | Test |
 | --- | --- |
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
+| Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 
 ## Session cleanup and publication failures
 
