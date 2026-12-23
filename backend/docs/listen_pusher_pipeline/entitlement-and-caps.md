@@ -376,10 +376,11 @@ the one that changes the plan writes an intent. `reconcile_go_paid_releases` (60
 only where the Go transport is configured) resolves the allowance again, answers due intents and
 retries with backoff for six days. An owner who is no longer covered releases nothing.
 
-**Reviewed before expiry.** Every six hours the same loop asks workerd
-(`POST /internal/batch/session-cover-due`, backend identity) for the owners whose held audio
-expires within a day, or already expired and is still stored, and resolves 25 of them a minute,
-oldest audio first. A writer that never asked cannot lose audio.
+**Reviewed before expiry.** Six hours after the last review ends, the same loop walks every owner
+through workerd (`POST /internal/batch/session-cover-due`, backend identity), up to 200 a minute, for
+those whose held audio expires within a day, or already expired and is still stored. It then resolves
+25 of them a minute, oldest audio first. An owner whose check fails goes round again, five times at
+most, before the review rests. A writer that never asked cannot lose audio.
 
 **Expired audio** is a chunk that failed with `settled_at >= allowance_deadline`. It stays closed
 when it failed for another reason, when its stored copy is gone, due for cleanup or within hours
@@ -392,6 +393,6 @@ or more until one is found, and the next call takes the rest.
 
 **Bounds.** Released audio starts at 4 seconds per second per owner, at most 8 h per call (a plan
 save asks again for the rest) and about 100 h a day for plan saves and the review together; past
-that it waits for the next day. If Redis cannot be read, plan saves still release and the review
-waits. `BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs the same
+that it waits for the next day. If Redis cannot be read, nothing is released until it can: the bound
+holds and every request is kept. `BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs the same
 `event=go_cover_review` totals, and a saved plan then releases only what workerd's own plan read allows.

@@ -139,9 +139,10 @@ def workerd(monkeypatch):
             raise reply
         return reply
 
-    def cover_due(limit):
+    def cover_due(after, limit):
         fake.listed += 1
-        return fake.due[:limit]
+        walk = sorted(uid for uid in fake.due if uid > after)[:limit]
+        return [[fake.due.index(uid), uid] for uid in walk], walk[-1] if len(walk) == limit else ''
 
     fakes = SimpleNamespace(
         due=lambda now, limit: list(fake.rows),
@@ -266,17 +267,52 @@ def test_the_switch_off_keeps_workerds_own_plan_read_and_makes_the_review_a_dry_
     assert workerd.calls == [('buyer', None, False), ('held', 'funded', True)]
 
 
-def test_the_review_lists_once_and_pages_every_owner_then_rests(workerd, monkeypatch):
+def test_the_review_walks_every_owner_then_answers_oldest_audio_first_and_rests(workerd, monkeypatch):
     monkeypatch.setattr(go_paid_release, 'REVIEW_PAGE', 2)
+    monkeypatch.setattr(go_paid_release, 'REVIEW_LIST_OWNERS', 1)
+    monkeypatch.setattr(go_paid_release, 'REVIEW_LIST_CALLS', 2)
     workerd.due = ['c', 'b', 'a']  # oldest audio first, never sorted by name
     workerd.allowance['b'] = allowance(900, 'plan_within_allowance', FREE_LIMIT)
-    workerd.reply['c'] = GoAdmissionUnavailable('down')
-    for _ in range(4):
+    go_paid_release.reconcile()
+    assert workerd.calls == [] and workerd.listed == 2  # still walking: nothing is answered out of order
+    for _ in range(3):
         go_paid_release.reconcile()
-    assert [call[0] for call in workerd.calls] == ['c', 'a'] and workerd.listed == 1
+    assert [call[0] for call in workerd.calls] == ['c', 'a'] and workerd.listed == 4
     state = json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
     assert state == {'next_at': NOW + go_paid_release.REVIEW_EVERY_SECONDS}
-    assert workerd.redis[go_paid_release._released_key(NOW)] == 120
+    assert workerd.redis[go_paid_release._released_key(NOW)] == 240
+
+
+def test_an_owner_whose_review_fails_goes_round_again_before_it_rests(workerd):
+    workerd.due, workerd.reply['a'] = ['a', 'b'], GoAdmissionUnavailable('down')
+    go_paid_release.reconcile()
+    del workerd.reply['a']
+    go_paid_release.reconcile()
+    assert [call[0] for call in workerd.calls] == ['a', 'b', 'a']
+    assert 'next_at' in json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
+
+
+def test_an_owner_that_always_fails_cannot_hold_up_the_next_review(workerd):
+    workerd.due, workerd.reply['a'] = ['a'], GoAdmissionUnavailable('down')
+    for _ in range(go_paid_release.REVIEW_TRIES + 3):
+        go_paid_release.reconcile()
+    assert len(workerd.calls) == go_paid_release.REVIEW_TRIES + 1
+
+
+def test_a_walk_that_fails_goes_on_from_the_last_page(workerd, monkeypatch):
+    monkeypatch.setattr(go_paid_release, 'REVIEW_LIST_OWNERS', 1)
+    workerd.due, listing, asked = ['a', 'b'], go_session.cover_due, []
+
+    def flaky(after, limit):
+        asked.append(after)
+        if len(asked) == 2:
+            raise GoAdmissionUnavailable('down')
+        return listing(after, limit)
+
+    monkeypatch.setattr(go_session, 'cover_due', flaky)
+    go_paid_release.reconcile()
+    go_paid_release.reconcile()
+    assert asked == ['', 'a', 'a', 'b'] and [call[0] for call in workerd.calls] == ['a', 'b']
 
 
 def test_saves_and_the_review_share_one_daily_bound_and_wait_past_it(workerd, monkeypatch):
@@ -293,10 +329,11 @@ def test_saves_and_the_review_share_one_daily_bound_and_wait_past_it(workerd, mo
     assert workerd.calls[-1] == ('b', 'funded', False) and workerd.listed == 1
 
 
-def test_a_redis_outage_releases_a_saved_plan_and_pauses_the_review(workerd):
+def test_nothing_is_released_while_the_daily_bound_cannot_be_read(workerd):
     workerd.redis_down, workerd.rows, workerd.due = True, [Snapshot('buyer')], ['held']
-    assert go_paid_release.reconcile() == 1
-    assert workerd.calls == [('buyer', 'funded', False)] and workerd.settled == [('finish', 'buyer')]
+    assert go_paid_release.reconcile() == 0
+    [(kind, uid, wait)] = workerd.settled
+    assert workerd.calls == [] and (kind, uid) == ('defer', 'buyer') and wait < 600
 
 
 def test_a_review_failure_never_blocks_the_owed_releases(workerd, monkeypatch):
@@ -346,9 +383,10 @@ def test_release_paid_held_signs_the_owner_and_reads_the_receipt(monkeypatch):
 @pytest.mark.parametrize(
     'status, body, owners',
     [
-        (200, {'version': 1, 'owners': ['b', 'a']}, ['b', 'a']),
-        (200, {'version': 1, 'owners': None}, []),
-        (200, {'version': 2, 'owners': ['a']}, None),
+        (200, {'version': 1, 'owners': [{'uid': 'zz', 'oldest': 5}], 'next': 'zz'}, ([[5.0, 'zz']], 'zz')),
+        (200, {'version': 1, 'owners': None, 'next': ''}, ([], '')),
+        (200, {'version': 1, 'owners': ['zz']}, None),  # a workerd that lists everyone at once: the review waits
+        (200, {'version': 2, 'owners': None, 'next': ''}, None),
         (404, {}, None),  # a workerd without the route: the review waits
         (503, {}, None),
     ],
@@ -357,12 +395,12 @@ def test_cover_due_lists_owners_under_the_service_identity(monkeypatch, status, 
     seen = _workerd(monkeypatch, lambda request: httpx.Response(status, json=body))
     if owners is None:
         with pytest.raises(GoAdmissionUnavailable):
-            go_session.cover_due(50)
+            go_session.cover_due('z', 50)
     else:
-        assert go_session.cover_due(50) == owners
+        assert go_session.cover_due('z', 50) == owners
     [request] = seen
     assert request.url.path == go_session.COVER_DUE_PATH
-    assert json.loads(request.content) == {'version': 1, 'limit': 50}
+    assert json.loads(request.content) == {'version': 1, 'after': 'z', 'limit': 50}
     assert request.headers['Authorization'] == 'Bearer private-token'
     assert 'X-Omi-Session-Owner' not in request.headers
 

@@ -372,17 +372,18 @@ def _call(
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
-def cover_due(limit):
-    """Owners whose held audio expires within a day, or expired and is still stored, oldest audio first.
+def cover_due(after, limit):
+    """Look at the next owners by ID: ``([[oldest arrival, uid], ...] of those at risk, where to go on)``.
 
-    The list spans owners, so workerd checks this service's identity and there is no owner proof.
+    At risk is held audio that expires within a day, or expired and is still stored. An empty
+    second value is the end. The list spans owners, so workerd checks this service's identity and there is no owner proof.
     """
     origin, audience = workerd_endpoint()
     try:
         token = fetch_id_token(partial(GoogleRequest(), timeout=2), audience)
         response = httpx.post(
             origin + COVER_DUE_PATH,
-            json={'version': 1, 'limit': limit},
+            json={'version': 1, 'after': after, 'limit': limit},
             headers={'Authorization': f'Bearer {token}'},
             timeout=30,
             follow_redirects=False,
@@ -391,7 +392,7 @@ def cover_due(limit):
         reply = response.json()
         if reply['version'] != 1:
             raise ValueError
-        return [uid for uid in reply['owners'] or [] if isinstance(uid, str) and uid]
+        return [[float(owner['oldest']), str(owner['uid'])] for owner in reply['owners'] or []], str(reply['next'])
     except Exception as error:
         raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
 

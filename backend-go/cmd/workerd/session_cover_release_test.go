@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -155,6 +154,20 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 
 // The signed decision reaches a release only under its own proof and route, and
 // the owner list only opens to the backend's identity.
+func TestCoverDueOutlivesTheComputeRouteLimit(t *testing.T) {
+	var left time.Duration
+	auth := batchComputeEndpoint{caller: func(context.Context, string) int { return http.StatusOK }}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionCoverDuePath, http.NoBody)
+	r.Header.Set("Authorization", "Bearer backend")
+	auth.authenticateWithin(coverDueTimeout, func(_ http.ResponseWriter, r *http.Request) {
+		deadline, _ := r.Context().Deadline()
+		left = time.Until(deadline)
+	})(httptest.NewRecorder(), r)
+	if left <= batchComputeTimeout {
+		t.Fatalf("left = %s", left)
+	}
+}
+
 func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 	ctx := t.Context()
 	store, _, pool, q := openSessionHTTPTestStores(t)
@@ -203,7 +216,7 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 	const list = `{"version":1,"limit":10}`
 	for token, want := range map[string]int{"backend": http.StatusOK, "someone": http.StatusForbidden} {
 		code, reply := send(sessionCoverDuePath, list, map[string]string{"Authorization": "Bearer " + token})
-		if code != want || want == http.StatusOK && fmt.Sprint(reply["owners"]) != "[promo]" {
+		if code != want || want == http.StatusOK && (len(reply["owners"].([]any)) != 1 || reply["owners"].([]any)[0].(map[string]any)["uid"] != "promo" || reply["next"] != "") {
 			t.Fatalf("list as %s = %d %v", token, code, reply)
 		}
 	}

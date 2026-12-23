@@ -366,7 +366,8 @@ allowance; without it, workerd reads the plan and releases nothing for an unpaid
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
-`POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity.
+`POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
+failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
 The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.

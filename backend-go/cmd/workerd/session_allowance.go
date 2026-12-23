@@ -23,7 +23,8 @@ import (
 const (
 	sessionAllowanceHeader = "X-Omi-Allowance"
 	sessionCoverDuePath    = "/internal/batch/session-cover-due"
-	maxCoverDue            = 5000
+	maxCoverDue            = 200
+	coverDueTimeout        = 25 * time.Second
 )
 
 // allowanceClaim reads "<seconds|funded>:<period>.<signature>", signed over the
@@ -109,25 +110,24 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 
 type sessionCoverDueWire struct {
 	batchWireVersion
-	Limit int `json:"limit"`
+	After string `json:"after"`
+	Limit int    `json:"limit"`
 }
 
-// registerSessionCoverDue lists owners whose allowance the backend must resolve
-// again before their held audio is lost. The list spans owners, so it takes the
-// backend's own identity and no owner proof.
+// registerSessionCoverDue looks at the next owners by ID and lists those whose
+// allowance the backend must resolve again before their held audio is lost. The
+// list spans owners, so it takes the backend's own identity and no owner proof.
 func registerSessionCoverDue(mux *http.ServeMux, auth batchComputeEndpoint, store *sessionstore.Store) {
-	mux.HandleFunc("POST "+sessionCoverDuePath, auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *sessionCoverDueWire) {
+	mux.HandleFunc("POST "+sessionCoverDuePath, auth.authenticateWithin(coverDueTimeout, batchRequest(func(w http.ResponseWriter, r *http.Request, body *sessionCoverDueWire) {
 		if body.Limit < 1 || body.Limit > maxCoverDue {
 			batchComputeError(w, http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-		defer cancel()
-		owners, err := store.CoverDue(ctx, body.Limit)
+		owners, next, err := store.CoverDue(r.Context(), body.After, body.Limit)
 		if err != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "owners": owners})
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "owners": owners, "next": next})
 	})))
 }

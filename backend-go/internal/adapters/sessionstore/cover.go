@@ -26,10 +26,13 @@ const copyChecks = 512
 // expiredFence keeps an expired chunk closed when its stored copy is about to be
 // deleted by age, when an owner privacy purge began after its upload, or once a
 // handback to Python could have finished. A sealed epoch is still Go's while one
-// of its chunks is unsettled. A GCS generation is the object's creation time,
-// which can predate admission.
-const expiredFence = `(c.kind='external_upload' AND LEAST(c.received_at,CASE WHEN c.object_generation>1000000000000000
-  THEN to_timestamp(c.object_generation/1000000.0) END)>statement_timestamp()-interval '13 days 20 hours'
+// of its chunks is unsettled. The bucket deletes a copy by its own age, and a GCS
+// generation is the time the copy was written: earlier than admission when a copy
+// is reused, later when a new upload replaced it. The bucket's 14-day rule returns
+// to 7 days by January 5, 14:00 UTC (deploy/workerd/README.md), and so does this.
+const expiredFence = `(c.kind='external_upload' AND CASE WHEN c.object_generation>1000000000000000
+  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
+  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
   AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
@@ -228,19 +231,42 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	return out, reserve(ctx, tx, uid, digest, plan.period(), out.State, 0)
 }
 
-// No index covers failed chunks, so this reads the whole chunk table. The caller
-// asks four times a day.
-const coverDueSQL = `SELECT c.uid FROM session_chunks c JOIN sessions s USING(uid,session_id)
- WHERE (c.state='failed' OR c.allowance_deadline<=statement_timestamp()+interval '24 hours') AND ` + coverable + `
- GROUP BY c.uid ORDER BY min(c.received_at),c.uid LIMIT $1`
+// No index covers failed chunks, and the table holds millions of rows, so one call
+// reads the chunks of a few owners and the caller walks on from the last one.
+const coverDueSQL = `WITH o AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $2)
+ SELECT o.uid,(SELECT extract(epoch FROM min(c.received_at))::float8 FROM session_chunks c JOIN sessions s USING(uid,session_id)
+  WHERE c.uid=o.uid AND (c.state='failed' OR c.allowance_deadline<=statement_timestamp()+interval '24 hours') AND ` + coverable + `)
+ FROM o ORDER BY o.uid`
 
-// CoverDue lists the owners whose held audio expires within a day, or already
-// expired and is still stored, those with the oldest audio first. The edge decides
-// which of them are covered.
-func (s *Store) CoverDue(ctx context.Context, limit int) ([]string, error) {
-	rows, err := s.pool.Query(ctx, coverDueSQL, limit)
+// CoverDueOwner is an owner whose held audio expires within a day, or already
+// expired and is still stored. Oldest is when the first of it arrived.
+type CoverDueOwner struct {
+	UID    string  `json:"uid"`
+	Oldest float64 `json:"oldest"`
+}
+
+// CoverDue looks at the next limit owners after one and lists those at risk. next
+// is the last owner it looked at, or empty at the end. The edge decides which of
+// them are covered.
+func (s *Store) CoverDue(ctx context.Context, after string, limit int) (due []CoverDueOwner, next string, err error) {
+	rows, err := s.pool.Query(ctx, coverDueSQL, after, limit)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var oldest *float64
+		if err := rows.Scan(&next, &oldest); err != nil {
+			return nil, "", err
+		}
+		seen++
+		if oldest != nil {
+			due = append(due, CoverDueOwner{UID: next, Oldest: *oldest})
+		}
+	}
+	if seen < limit {
+		next = ""
+	}
+	return due, next, rows.Err()
 }

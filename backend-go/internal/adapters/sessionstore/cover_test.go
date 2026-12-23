@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -103,11 +104,16 @@ func (f coverFixture) release(key string, claim session.AllowanceClaim, dryRun b
 
 func (f coverFixture) due() []string {
 	f.t.Helper()
-	owners, err := f.CoverDue(f.t.Context(), 10)
-	if err != nil {
-		f.t.Fatal(err)
+	owners, next, err := f.CoverDue(f.t.Context(), "", 10)
+	if err != nil || next != "" {
+		f.t.Fatal(next, err)
 	}
-	return owners
+	slices.SortFunc(owners, func(a, b CoverDueOwner) int { return cmp.Compare(a.Oldest, b.Oldest) })
+	var names []string
+	for _, owner := range owners {
+		names = append(names, owner.UID)
+	}
+	return names
 }
 
 // expire runs out the hold of the owner's recording at 1000 s and lets the worker's own claim fail it.
@@ -394,7 +400,7 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 	}{
 		"audio deleted":         {fence: `UPDATE session_chunks SET object_uri=NULL,object_generation=NULL`},
 		"audio cleanup due":     {fence: `UPDATE session_chunks SET staging_purge_at=clock_timestamp()`},
-		"audio about to go":     {fence: `UPDATE session_chunks SET received_at=clock_timestamp()-interval '13 days 21 hours'`},
+		"audio about to go":     {fence: `UPDATE session_chunks SET object_generation=1,received_at=clock_timestamp()-interval '13 days 21 hours'`},
 		"old copy reused":       {fence: `UPDATE session_chunks SET object_generation=(extract(epoch FROM clock_timestamp()-interval '14 days')*1000000)::bigint`},
 		"conversation deleted":  {fence: `UPDATE sessions SET deleted_at=clock_timestamp()`, held: true},
 		"deletion queued":       {fence: `INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions`, held: true},
@@ -441,6 +447,39 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A phone's second upload replaces the copy of an expired chunk and keeps when its audio first arrived.
+func TestAReplacedCopyIsJudgedByItsOwnAge(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	f.exec(`UPDATE session_chunks SET received_at=clock_timestamp()-interval '15 days',
+		object_generation=(extract(epoch FROM clock_timestamp()-interval '5 days')*1000000)::bigint`)
+	if owners := f.due(); !slices.Equal(owners, []string{"owner"}) {
+		t.Fatalf("due = %v", owners)
+	}
+	if got := f.release("cover", fullCover, false); got.Reopened == 0 {
+		t.Fatalf("release = %+v", got)
+	}
+}
+
+func TestCoverDueWalksEveryOwnerInPages(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "neighbour", 1000, 40)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	first, next, err := f.CoverDue(t.Context(), "", 1)
+	if err != nil || len(first) != 0 || next != "neighbour" { // nothing at risk still moves the walk on
+		t.Fatalf("first = %v %q %v", first, next, err)
+	}
+	second, next, err := f.CoverDue(t.Context(), next, 1)
+	if err != nil || len(second) != 1 || second[0].UID != "owner" || next != "owner" {
+		t.Fatalf("second = %v %q %v", second, next, err)
+	}
+	if last, next, err := f.CoverDue(t.Context(), next, 1); err != nil || len(last) != 0 || next != "" {
+		t.Fatalf("end = %v %q %v", last, next, err)
 	}
 }
 
