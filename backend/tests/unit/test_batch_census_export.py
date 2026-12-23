@@ -973,7 +973,7 @@ def test_flow_depth_counts_only_live_work_without_an_oldest_read(key, scope, fil
 
 def test_privacy_and_wal_counts_cross_the_old_10001_ceiling(monkeypatch):
     from unittest.mock import Mock
-    from database import privacy_check_metrics as privacy, record_wal_handoff as wal
+    from database import privacy_check_metrics as privacy, record_wal_capacity as wal
 
     client = Mock()
     collection = client.collection.return_value
@@ -983,7 +983,9 @@ def test_privacy_and_wal_counts_cross_the_old_10001_ceiling(monkeypatch):
     privacy.observe_post_window_pending(collection, 'execute_at', 'artifact_execution')
     assert privacy.POST_WINDOW_PENDING.labels('artifact_execution')._value.get() == 48823
     count.limit.assert_not_called()
-    monkeypatch.setattr(wal, 'intake_collection', lambda *args: collection)
+    monkeypatch.setattr(
+        wal.FirestoreTransaction, 'intake_reference', staticmethod(lambda *args: SimpleNamespace(parent=collection))
+    )
     collection.where.return_value = count
     count.limit.return_value.stream.return_value = [FakeSnapshot({'wal_pending_since': 11})]
     assert wal.pending_sample(client, 'test') == (48823, 11)
