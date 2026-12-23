@@ -9,10 +9,11 @@ from google.api_core.exceptions import Aborted, ServiceUnavailable
 from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline import backlog_release as gate
+from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import owner_key
 
-NOW = 100_000.0
+NOW = 1_000_000.0  # Capture 1000 is then older than the historical age.
 METER = 'BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED'
 RELEASE = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
 
@@ -21,6 +22,7 @@ RELEASE = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
 def switches(monkeypatch):
     for name in (METER, RELEASE):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(gate, 'paid_owner', lambda owner_id: True)
 
 
 def put(store, table, key, row):
@@ -70,7 +72,7 @@ def test_rate_fresh_is_free_and_rollover(monkeypatch):
     monkeypatch.setattr(gate, 'REFUSED', refused)
     assert merge(store) is None and tokens(store) == 2
     refused.labels.assert_called_with('rate')
-    ready(store, 'f', fresh=True)
+    ready(store, 'f', fresh=True, capture=NOW - 100)
     get = MemoryTransaction.get
 
     def no_gate(tx, table, key):
@@ -627,3 +629,85 @@ def test_pause_rollback_still_requires_the_operator_gate(monkeypatch):
     opened(store)
     assert merge(store)['segment_id'] == 'old' and tokens(store) == 1
     count.assert_not_called()
+
+
+RECENT, OLD = NOW - 3600, 1100
+
+
+@pytest.mark.parametrize(
+    'fields,marked',
+    [
+        # Held by the closed gate: queued before the release.
+        (dict(capture=OLD, trust='untrusted', enqueued=NOW - 10), True),
+        (dict(capture=RECENT, trust='untrusted', enqueued=NOW - 10), True),
+        (dict(capture=OLD, trust=None, enqueued=NOW - 10), True),
+        # A recent recording keeps its summary; so does a fresh one with no trusted clock.
+        (dict(capture=RECENT, trust=None, enqueued=NOW - 10), False),
+        (dict(capture=RECENT, trust='untrusted', enqueued=NOW - 10, fresh=True), False),
+        # A late upload queued while the backlog drains is a new recording.
+        (dict(capture=OLD, trust='untrusted', enqueued=NOW + 1), False),
+        (dict(capture=RECENT, trust=None, enqueued=NOW + 1), False),
+    ],
+)
+@pytest.mark.parametrize('metered', [True, False])
+def test_only_pieces_the_closed_gate_held_are_marked(fields, marked, metered):
+    store = MemoryStore()
+    ready(store, 'head')
+    ready(store, 'behind', fresh=fields.get('fresh', False), capture=fields['capture'])
+    job = {**store.rows['jobs', 'behind'], 'enqueued_at': fields['enqueued'], 'capture_time_trust': fields['trust']}
+    put(store, 'jobs', 'behind', job if metered else {**job, 'stt_route': None})
+    opened(store)
+    committed = [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']]
+    assert sorted(committed) == ['behind', 'head']  # A fresh piece may pass the held head.
+    assert store.rows['results', 'behind'].get('backlog_release', False) is marked
+    assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] in (NOW, NOW + 2)
+
+
+@pytest.mark.parametrize('cause', ['outage', 'renewal'])
+def test_outages_and_allowance_renewals_mark_nothing(cause):
+    store = MemoryStore()
+    ready(store, 'a')
+    job = {**store.rows['jobs', 'a'], 'stt_route': None, 'enqueued_at': NOW - 10, 'capture_time_trust': 'untrusted'}
+    put(store, 'jobs', 'a', job)
+    if cause == 'renewal':  # Even for an owner whose release has started.
+        put(store, 'jobs', 'a', {**job, 'idle_backlog': {'period': '2026-11'}})
+        owner = {'backlog_release_started_at': NOW - 5}
+        put(store, 'owners', owner_key('synthetic'), owner)
+    assert 'backlog_release' not in merge(store)
+
+
+@pytest.mark.parametrize('plan', ['free', 'trial', 'unknown', 'error'])
+def test_only_a_paid_owner_releases(monkeypatch, plan):
+    monkeypatch.undo()
+    for name in (METER, RELEASE):
+        monkeypatch.delenv(name, raising=False)
+    classify = Mock(side_effect=RuntimeError('synthetic') if plan == 'error' else None, return_value=plan)
+    monkeypatch.setattr(upload_entitlement, 'classify', classify)
+    gate.paid_owner.cache.clear()
+    store = MemoryStore()
+    ready(store, 'a')
+    opened(store)
+    refused = Mock()
+    monkeypatch.setattr(gate, 'REFUSED', refused)
+    before = deepcopy(store.rows)
+    assert merge(store) is None and merge(store) is None and store.rows == before
+    refused.labels.assert_called_with('unpaid')
+    classify.assert_called_once_with('synthetic')  # Cached per owner.
+
+
+def test_a_downgrade_mid_drain_holds_the_rest(monkeypatch):
+    monkeypatch.undo()
+    for name in (METER, RELEASE):
+        monkeypatch.delenv(name, raising=False)
+    classify = Mock(return_value='paid')
+    monkeypatch.setattr(upload_entitlement, 'classify', classify)
+    gate.paid_owner.cache.clear()
+    store = MemoryStore()
+    ready(store, 'a')
+    ready(store, 'b', capture=1100)
+    opened(store)
+    assert merge(store)['segment_id'] == 'a'
+    classify.return_value = 'free'
+    gate.paid_owner.cache.clear()  # The TTL elapsed.
+    assert merge(store) is None
+    assert ('results', 'b') not in store.rows and store.rows['results', 'a']['backlog_release'] is True

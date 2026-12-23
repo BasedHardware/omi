@@ -788,7 +788,7 @@ class ProjectionStore:
         source_deleted = False
         sibling_jobs = []
         nonidle_seconds: dict[str, float] = {}
-        idle_execution_seconds = 0.0
+        unmetered_seconds = 0.0  # Not speech spoken now: stays out of the live fair-use windows.
         old_seconds = 0.0
         for sid in binding.segment_ids:
             entry = (
@@ -817,10 +817,9 @@ class ProjectionStore:
             job = self.ref('jobs', sid).get().to_dict() or {}
             marker = job.get('idle_backlog')
             period = stamped_period(job)
-            if marker:
-                idle_execution_seconds += value
-            unmetered = marker or entry.get('backlog_release') is True
-            if not unmetered and received_or_captured_long_ago(job, now):
+            if marker or entry.get('backlog_release') is True:
+                unmetered_seconds += value
+            elif received_or_captured_long_ago(job, now):
                 old_seconds += value
             if marker and period is None:
                 period = marker['period']
@@ -926,7 +925,7 @@ class ProjectionStore:
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
             **({'nonidle_periods': nonidle_seconds} if held else {}),
-            'fair_use_seconds': seconds - idle_execution_seconds - old_seconds,
+            'fair_use_seconds': seconds - unmetered_seconds - old_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,

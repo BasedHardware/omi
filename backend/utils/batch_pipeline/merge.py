@@ -1167,7 +1167,7 @@ class OrderedMerge:
                 backlog['refusal'] = backlog_release.spend(tx, open_gate)
                 if backlog['refusal']:
                     return None
-                entry['backlog_release'] = True
+            backlog_release.mark(entry, owner, job, backlog.get('gate'), now)
             if aged_gpu_release:
                 entry['aged_gpu_release'] = True
             tx.put('results', job['segment_id'], entry)
@@ -1578,7 +1578,7 @@ class OrderedMerge:
             record_queue_rows(head['visited_ready'], 'noop')
         if backlog.get('refusal'):
             backlog_release.REFUSED.labels(backlog['refusal']).inc()
-        if entry and entry.get('backlog_release'):
+        if entry and backlog.get('gate') is not None:
             backlog_release.COMMITTED.inc()
             backlog_release.TOKENS_GRANTED.inc()
             if key in backlog['gate'].owner_keys:
