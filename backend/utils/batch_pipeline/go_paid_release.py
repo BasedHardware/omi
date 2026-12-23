@@ -14,7 +14,9 @@ audio waits for the owner's own Process choice.
 """
 
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
+from functools import partial
 import json
 import logging
 import time
@@ -98,15 +100,25 @@ def _released_seconds(reply: dict | None) -> float:
     return CALL_SECONDS if _repeated(reply) else reply['seconds']
 
 
-def _count_released(now: float, reply: dict | None) -> None:
-    seconds = _released_seconds(reply)
-    if seconds <= 0:
-        return
+def _booked(now: float, release: Callable[[], dict | None]) -> dict | None:
+    """Count the most one call can release before asking, then give back what it did not.
+
+    Nothing is released while Redis cannot count it. A lost answer is given back here and
+    counted in full when its key is asked again.
+    """
+    booked = _released_key(now)
+    redis_db.r.incrby(booked, CALL_SECONDS)
+    redis_db.r.expire(booked, 2 * 86400)
+    released: float = 0
     try:
-        redis_db.r.incrby(_released_key(now), int(seconds))
-        redis_db.r.expire(_released_key(now), 2 * 86400)
-    except Exception as error:  # noqa: BLE001 - the release is done; only the bound's count is lost
-        logger.warning('event=go_paid_release outcome=bound_unwritten error=%s', type(error).__name__)
+        reply = release()
+        released = _released_seconds(reply)
+        return reply
+    finally:
+        try:
+            redis_db.r.incrby(booked, int(released) - CALL_SECONDS)
+        except Exception as error:  # noqa: BLE001 - the day then closes early, never late
+            logger.warning('event=go_paid_release outcome=booking_kept error=%s', type(error).__name__)
 
 
 def _answer_intent(uid: str, key: str) -> dict | None:
@@ -135,7 +147,7 @@ def reconcile(limit: int = 4) -> int:
             if not _day_open(now):
                 store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
                 continue
-            reply = _answer_intent(uid, key)
+            reply = _booked(now, partial(_answer_intent, uid, key))
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; the intent stays
             logger.warning('event=go_paid_release outcome=unavailable uid=%s error=%s', uid, type(error).__name__)
             if attempts == 1:
@@ -143,7 +155,6 @@ def reconcile(limit: int = 4) -> int:
             wait = min(RETRY_AFTER_SECONDS * 2**attempts, MAX_RETRY_WAIT_SECONDS)
             store.defer(snapshot, due_at=now + wait, attempts=attempts)
             continue
-        _count_released(now, reply)
         answered += 1
         state = reply['state'] if reply else 'nothing_owed'
         logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
@@ -198,7 +209,8 @@ def review(now: float) -> None:
             claim = cover(uid)
             reply = None
             if claim is not None:
-                reply = _release(uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
+                release = partial(_release, uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
+                reply = _booked(now, release) if enabled else release()
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; it goes round again
             logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
             totals['failed'] += 1
@@ -209,8 +221,6 @@ def review(now: float) -> None:
         totals['covered'] += 1
         for unit in ('chunks', 'seconds', 'reopened', 'over_limit'):
             totals[unit] += int(reply.get(unit, 0))
-        if enabled:
-            _count_released(now, reply)
     state['totals'] = totals
     if not state['owners'] and state['failed'] and state['tries'] < REVIEW_TRIES:
         state.update(owners=state['failed'], failed=[], tries=state['tries'] + 1)

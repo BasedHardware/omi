@@ -347,6 +347,26 @@ def test_nothing_is_released_while_the_daily_bound_cannot_be_read(workerd):
     assert workerd.calls == [] and (kind, uid) == ('defer', 'buyer') and wait < 600
 
 
+def test_a_release_is_booked_before_it_is_asked_and_the_unused_part_given_back(workerd, monkeypatch):
+    booked = go_paid_release._released_key(NOW)
+    during = []
+    ask = go_session.release_paid_held
+
+    def release(uid, key, **kwargs):
+        during.append(workerd.redis[booked])
+        workerd.redis_down = uid == 'uncounted'
+        return ask(uid, key, **kwargs)
+
+    monkeypatch.setattr(go_session, 'release_paid_held', release)
+    workerd.reply['down'] = GoAdmissionUnavailable('down')
+    workerd.rows = [Snapshot('down'), Snapshot('buyer')]
+    go_paid_release.reconcile()
+    assert during == [28800, 28800] and workerd.redis[booked] == 120
+    workerd.rows = [Snapshot('uncounted'), Snapshot('next')]  # Redis fails after the release was booked
+    go_paid_release.reconcile()
+    assert during == [28800, 28800, 28920] and workerd.redis[booked] == 28920
+
+
 def test_a_review_failure_never_blocks_the_owed_releases(workerd, monkeypatch):
     monkeypatch.setattr(go_session, 'cover_due', lambda *args: (_ for _ in ()).throw(GoAdmissionUnavailable('down')))
     workerd.rows = [Snapshot('owner')]

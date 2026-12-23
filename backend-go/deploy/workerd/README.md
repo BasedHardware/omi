@@ -49,7 +49,9 @@ Restore seven days by January 5 at 14:00 UTC after checking for dependent
 inputs older than seven days. Seven days remains valid throughout. The
 exception ends January 6 at 00:00 UTC and does not itself modify GCS.
 `expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
-January 5, 14:00 UTC. If this window moves, move it too.
+January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
+deletes expired audio a paying owner could still get back, so deploy the earlier date in
+`expiredFence` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
 
 ## Development
