@@ -133,6 +133,7 @@ func (s *Store) admissionPlan(ctx context.Context, a queue.Admitting, chunks []s
 	if err != nil {
 		return nil, err
 	}
+	bindClaim(plan, details.Allowance)
 	return plan, nil
 }
 
@@ -434,7 +435,7 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	}
 	gap := session.CaptureGap.Seconds()
 	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
+		WHERE uid=$1 AND empty_at IS NULL AND closed_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
         (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
          OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
         ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
@@ -472,7 +473,8 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 		ON CONFLICT (uid,session_id) DO UPDATE SET
 		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
-		  last_chunk_at=clock_timestamp()
+		  last_chunk_at=clock_timestamp(),
+		  `+reopenEmptySQL+`
 		RETURNING deleted_at IS NOT NULL OR ($6='external_upload' AND EXISTS (
             SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`,
 		c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()).Scan(&deleted)

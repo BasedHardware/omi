@@ -126,7 +126,8 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
     );
   }
 
-  Future<void> _handleExport(BuildContext context, ActionItemsProvider provider) async {
+  Future<void> _handleExport(BuildContext context, ActionItemsProvider provider,
+      {TaskIntegrationApp? retryTarget}) async {
     if (_busy) return;
     OmiHaptics.light();
     final selection = provider.selectedItems;
@@ -138,18 +139,18 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
     });
     try {
       final target = await read;
-      if (!context.mounted ||
-          !identical(read, _destinationRead) ||
-          !provider.isSelectionMode ||
-          !identical(selection, provider.selectedItems) ||
-          !setEquals(ids, provider.selectedItems)) {
-        return;
-      }
+      bool sameSelection() =>
+          provider.isSelectionMode &&
+          identical(selection, provider.selectedItems) &&
+          setEquals(ids, provider.selectedItems);
+      if (!context.mounted || !identical(read, _destinationRead) || !sameSelection()) return;
 
       if (target == null) {
         if (integrations.hasLoadError) {
-          OmiFeedback.error(context, context.l10n.somethingWentWrongTryAgain,
-              actionLabel: context.l10n.tryAgain, onAction: () => _handleExport(context, provider));
+          OmiFeedback.error(context, context.l10n.somethingWentWrongTryAgain, actionLabel: context.l10n.tryAgain,
+              onAction: () {
+            if (context.mounted && sameSelection()) _handleExport(context, provider, retryTarget: retryTarget);
+          });
           return;
         }
         OmiFeedback.error(
@@ -160,8 +161,15 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
         );
         return;
       }
+      // A retry belongs to the destination named in its error message.
+      // A newly selected default requires a fresh Export gesture.
+      if (retryTarget != null && target != retryTarget) {
+        OmiFeedback.info(context, context.l10n.tasksExportedOneApp);
+        return;
+      }
       setState(() => _writing = true);
-      await provider.bulkExportSelected(context, target);
+      await provider.bulkExportSelected(context, target,
+          onRetry: () => _handleExport(context, provider, retryTarget: target));
     } finally {
       if (mounted && identical(read, _destinationRead)) {
         setState(() {
