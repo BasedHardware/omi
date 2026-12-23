@@ -214,7 +214,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': '00575f5010e97b60669bf18b777c9c84ac688f2457136650fceef8f9198e194c',
+    'database.conversations_v3.record_blocked': '8c6178f67df430c398adec5cad7a92beec8200e8d906f7663bd6b4f92c92c9d9',
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
@@ -1998,7 +1998,11 @@ _add(
         'database.conversations.iter_all_conversations',
         base={'uid': UID},
         domains={'include_discarded': [True, False]},
-        neutrals={'batch_size': _PAGE, 'include_recordings': (False, 'post-read visibility only')},
+        neutrals={
+            'batch_size': _PAGE,
+            'include_recordings': (False, 'post-read visibility only'),
+            'on_read': (None, 'post-read links only'),
+        },
     )
 )
 _add(
@@ -2552,6 +2556,9 @@ for _fn in (
     _entry = DriverEntry(f'database.knowledge_graph.{_fn}', base={'uid': UID})
     if _fn in ('get_knowledge_edges', 'get_knowledge_nodes'):
         _entry.neutrals['limit'] = (100, 'graph bound; fixed, not filter-affecting')
+        _entry.neutrals['budget'] = _BUDGET
+    if _fn == 'get_knowledge_nodes':
+        _entry.neutrals['node_cache'] = (None, 'output cache only')
     _add(_entry)
 _add(DriverEntry('database.knowledge_graph.find_node_by_label_or_alias', base={'uid': UID, 'label': 'shape-label'}))
 _add(
@@ -2898,7 +2905,13 @@ _add(
 )
 _add(DriverEntry('database.memories.get_memories_to_migrate', base={'uid': UID, 'target_level': 'level-2'}))
 _add(DriverEntry('database.memories.get_memory_ids', base={'uid': UID}))
-_add(DriverEntry('database.memories.get_memory_ids_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.memories.get_memory_ids_for_conversation',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        neutrals={'budget': _BUDGET, 'limit': (101, 'citation count only, same filters')},
+    )
+)
 _add(
     DriverEntry(
         'database.memories.linked_conversation_ids',
@@ -3396,6 +3409,11 @@ _add(
 _add(
     DriverEntry(
         'database.staged_tasks.batch_update_staged_scores', base={'uid': UID, 'scores': [{'id': 'task-1', 'score': 1}]}
+    )
+)
+_add(
+    DriverEntry(
+        'database.staged_tasks.clear_page', base={'uid': UID, 'collection': 'staged_tasks', 'after': 'a', 'limit': 25}
     )
 )
 _add(DriverEntry('database.staged_tasks.clear_staged_tasks', base={'uid': UID}))
@@ -4091,8 +4109,10 @@ for entry in (
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
         'of the listed ids. Re-reviewed for #29267 and SCA-9374. A due head checks isolation with one '
         'bounded pending query before the transaction. Size holds require isolation. Deleted targets can '
-        'take completed peers. Derived-budget groups also fence revisions with one masked BatchGet '
-        'of up to 32 sources in the lease transaction. Direct size parks read one attention '
+        'take completed peers. A cached point membership check for a due budget head varies only '
+        'the upper timestamp of that same query. '
+        'Both source and derived groups fence revisions with one masked BatchGet of up to 32 sources '
+        'in the lease transaction. Direct size parks read one attention '
         'document by deterministic id per newly held source '
         'before writing it. No additional query or index.',
         expect_observed=False,

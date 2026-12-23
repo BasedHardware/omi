@@ -19,6 +19,7 @@ from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
 from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
@@ -62,9 +63,14 @@ class RecordingSessionEvent(TypedDict):
 
 
 def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
-    """An empty-row cleanup never authorizes deleting a registered recording."""
+    """An empty-row cleanup never authorizes deleting a registered recording.
+
+    Go binds a live row before its first words land, and drops the audio when the bound row is
+    missing. A silent upload clears the binding, so the row can be deleted again.
+    """
     return bool(
         conversation.get('audio_files')
+        or conversation.get(GO_SESSION_BINDING)
         or conversation.get('server_batch_audio_received') is True
         or conversation.get('server_batch_audio_start') is not None
         or conversation.get('server_batch_audio_end') is not None

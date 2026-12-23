@@ -1391,6 +1391,16 @@ checks:
     triggers: [".github/scripts/check_public_build_contract.py", ".github/scripts/preflight_public_build_config.py", ".github/scripts/preflight_public_build_runtime.py", ".github/scripts/smoke_public_build_browser.py", ".github/scripts/public_build_acceptance_route.py", ".github/scripts/test_check_public_build_contract.py", ".github/scripts/test_public_build_runtime_env_input.py", "web/personas-open-source/src/app/api/social-profile/route.ts"]
     lanes: ["local", "ci"]
     reason: "public-build contract and GitHub variable scope fixtures must remain executable"
+  - id: web-contracts
+    command: ["python3", "scripts/check_web_contracts.py"]
+    triggers: ["web/app/**", "web/admin/**", "web/frontend/src/**", "scripts/check_web_contracts.py", "scripts/test_check_web_contracts.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "retired routes, kernel imports, admin auth boundaries, rollback guesses and DST arithmetic are mechanical contracts"
+  - id: web-contracts-fixtures
+    command: ["python3", "scripts/test_check_web_contracts.py"]
+    triggers: ["web/app/**", "web/admin/**", "web/frontend/src/**", "scripts/check_web_contracts.py", "scripts/test_check_web_contracts.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "verbatim regressions from #22380, #22968 and #22490 plus positive and negative boundary fixtures"
   - id: web-app-checks
     command: ["bash", "web/app/test.sh"]
     triggers: ["web/app/src/**", "web/packages/note-shared/**", "web/app/package.json", "web/app/bun.lock", "web/app/tsconfig.json", "web/app/vitest.config.mts", "web/app/vitest.setup.ts", "web/app/scripts/moonshine-smoke.test.ts", "web/app/test.sh", ".github/checks-manifest.yaml"]
@@ -1681,9 +1691,9 @@ checks:
     reason: "#9843 Rung-0: desktop Swift CI must pin its toolchain and cache on Package.resolved; the pin (version+build+app path) lives only in desktop/macos/ci/xcode-pin.json and the workflow, runner script, and the two Codemagic desktop Swift workflows must agree with it (#12867/#13548 ship-vs-CI divergence class)"
   - id: desktop-windows-ci-contract
     command: ["python3", ".github/scripts/test_desktop_windows_ci_contract.py"]
-    triggers: [".github/workflows/desktop-windows-ci.yml", ".github/scripts/test_desktop_windows_ci_contract.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/desktop-windows-ci.yml", ".github/scripts/test_desktop_windows_ci_contract.py", "desktop/windows/scripts/check-packaged-login.ps1", "desktop/windows/scripts/check-upgrade-profile.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "PR #11447: Linux Electron package smoke retries transient postinstall downloads without masking persistent failures"
+    reason: "PR #11447: retry transient Linux downloads. #10738 and #10849: verify installed Windows startup and upgrade before artifact upload."
   - id: firestore-schema-queue-tests
     command: ["python3", ".github/scripts/test_firestore_schema_queue.py"]
     triggers: [".github/workflows/gcp_firestore_indexes.yml", ".github/scripts/check-deployment-concurrency.py", ".github/scripts/test_firestore_schema_queue.py", "backend/scripts/firestore_workflow_policy.py", ".github/checks-manifest.yaml"]

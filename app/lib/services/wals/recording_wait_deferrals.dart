@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/preferences.dart';
@@ -21,6 +22,9 @@ class RecordingWaitDeferrals {
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
   final _random = Random();
+
+  /// Files a 503 refused past 72 hours: moved to the daily retry, or parked when the switch is off.
+  void Function(int files, {required bool parked})? onExpired503;
   final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
   // Keep the persisted wait tuples readable by clients that predate daily probes.
   final Set<String> _daily = {};
@@ -151,7 +155,9 @@ class RecordingWaitDeferrals {
   }
 
   /// Only a fresh refusal after 72 hours parks a file. Time spent offline
-  /// alone must never strand a WAL. A group hold never parks unsent siblings.
+  /// alone must never strand a WAL. While [WalTemporary503Retry] is on, a late
+  /// 503 moves the file to the daily retry instead: the phone can hold the only
+  /// copy. [park] always parks. A group hold never parks unsent siblings.
   Future<void> defer(Set<String> keys, int? retryAfterSeconds,
       {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
     if (keys.isEmpty) return;
@@ -164,6 +170,8 @@ class RecordingWaitDeferrals {
     final now = _now().millisecondsSinceEpoch;
     final seconds = max(retryAfterSeconds ?? 0, recordingWaitSeconds ?? 0);
     final hint = seconds <= 0 ? defaultWaitSeconds : min(seconds, _maxBaseSeconds);
+    final retry503 = WalTemporary503Retry.enabled;
+    var expired503 = 0;
     for (final key in keys) {
       if (dailyProbe && key.startsWith('group:')) continue;
       final id = _storageKey(key);
@@ -187,7 +195,8 @@ class RecordingWaitDeferrals {
       final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
       // A temporary 503 on a probe must not turn its old firstMs into a
       // permanent refusal. Explicit privacy and BYOK parks still win.
-      if ((terminal && allowDailyRetry) || (!park && _daily.contains(id))) {
+      if (terminal && !park && !allowDailyRetry && !_daily.contains(id)) expired503++;
+      if ((terminal && (allowDailyRetry || (retry503 && !park))) || (!park && _daily.contains(id))) {
         _daily.add(id);
         _waits[id] = (deadlineMs: now + _maxBaseSeconds * 1000, baseSeconds: _maxBaseSeconds, firstMs: first);
         continue;
@@ -203,6 +212,7 @@ class RecordingWaitDeferrals {
     }
     _recomputeMaxDeadline();
     await _save();
+    if (expired503 > 0) onExpired503?.call(expired503, parked: !retry503);
   }
 
   Future<void> clear(Set<String> keys) async {

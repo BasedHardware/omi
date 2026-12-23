@@ -385,7 +385,8 @@ report every unfinished cleanup by kind (`account`, `conversation`, `staging`,
 `upload_part`) and by reason (`pending`, `held`, `owner_deleting`, `restore`,
 `storage_error`, `unknown`). Each replica reports the same table, so take the
 maximum. A handback to Python waits for every account and conversation row, for
-any reason. Check the `restore` count before relying on a handback.
+any reason but `restore`. `POST /internal/batch/session-seal` with `"early": true` waits for those rows
+only, not for transcription or publication; without the field its answer is unchanged.
 
 `omi_session_privacy_purge_failures_total` counts failed age reads and failed
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.

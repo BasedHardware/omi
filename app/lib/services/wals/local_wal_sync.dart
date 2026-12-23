@@ -635,7 +635,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     cancelSync();
     // A direct switch can install new credentials during the microphone seal.
     // Stamp both resident and cold rows with the owner captured before it.
-    final droppedPlaybackCopies = _dropPlaybackCopiesForSignOut();
+    final droppedAtSignOut = _dropPlaybackCopiesForSignOut() | _dropOnDeviceTranscriptsForSignOut();
     // Cold history (wal_working_set.dart) is not in [_wals]: stamp it in SQLite. Keys are
     // taken before the loop below re-keys the ledger's own rows, which its save writes.
     // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
@@ -671,8 +671,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _receiptlessDirectorySyncPending.clear();
     _forceIndexWrite = true;
     heldRevision.value++;
-    // The dropped copies must not come back from the index if the app dies before the next save.
-    if (droppedPlaybackCopies) {
+    // What was dropped must not come back from the index if the app dies before the next save.
+    if (droppedAtSignOut) {
       unawaited(
         _saveWalsToFile(
           _sessionGeneration,

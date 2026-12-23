@@ -67,6 +67,32 @@
       "correlation": null
     },
     {
+      "id": "onDeviceQueueOutcome",
+      "wire_name": "On Device Queue Outcome",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "transcript_reused",
+            "deleted_settled",
+            "waiting_not_found",
+            "waiting_unprocessable",
+            "waiting_too_long",
+            "transcript_not_saved"
+          ]
+        }
+      },
+      "consumers": [
+        "on-device-queue-outcomes"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walWriteReceipt",
       "wire_name": "WAL Write Receipt",
       "status": "active",

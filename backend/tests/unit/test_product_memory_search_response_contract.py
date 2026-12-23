@@ -419,11 +419,7 @@ def test_product_search_backing_store_error_does_not_return_empty_page(budgeted_
         assert response.status_code == 503
         assert response.json() == {'detail': 'Canonical memory unavailable'}
         assert calls == ['authorization', 'authorization', 'canonical scan']
-        assert not [
-            record
-            for record in caplog.records
-            if record.name == memory_product.logger.name and record.getMessage().startswith('memory search outcome ')
-        ]
+        assert not [record for record in caplog.records if record.name == memory_product.logger.name]
         assert not any(record.getMessage() == 'ordinary info should stay capped' for record in caplog.records)
     assert info_cap.tokens == 0
     _assert_ordinary_info_capture_resumes(caplog)
@@ -463,11 +459,7 @@ def test_product_search_logs_one_privacy_safe_outcome_matching_response_header(
         assert response.status_code == 200
         expected_header = 'true' if expected_outcome == 'truncated' else None
         assert response.headers.get('X-Omi-List-Truncated') == expected_header
-        records = [
-            record
-            for record in caplog.records
-            if record.name == memory_product.logger.name and record.getMessage().startswith('memory search outcome ')
-        ]
+        records = [record for record in caplog.records if record.name == memory_product.logger.name]
         assert len(records) == 1
         assert records[0].msg == 'memory search outcome route=/memory/search outcome=%s'
         assert records[0].args == (expected_outcome,)
@@ -506,7 +498,40 @@ def test_product_search_scan_cap_preserves_prefix_when_deadline_hits_at_cap(
     assert calls == ['authorization', 'authorization', 'canonical scan']
 
 
-def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_product_search, monkeypatch):
+def _assert_search_failure(caplog, expected):
+    records = [record for record in caplog.records if record.name == memory_product.logger.name]
+    assert [record.getMessage() for record in records] == ['memory search failure route=/memory/search ' + expected]
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is None
+    assert records[0].stack_info is None
+    assert records[0].omit_trace is True
+
+
+@pytest.mark.parametrize('reason, logged', [('deadline', 'deadline'), ('documents', 'documents'), ('private', 'other')])
+def test_product_search_failure_before_scan(budgeted_product_search, monkeypatch, caplog, reason, logged):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    client, calls, *_ = budgeted_product_search
+    caplog.set_level(logging.INFO, logger=memory_product.logger.name)
+    monkeypatch.setattr(
+        memory_product, '_require_product_authorization', Mock(side_effect=ListReadBudgetExhausted(reason))
+    )
+
+    response = client.get('/memory/search', params={'query': 'synthetic query'})
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'memory_search_busy'}
+    assert response.headers['Retry-After'] == '1'
+    assert calls == []
+    _assert_search_failure(
+        caplog,
+        f'reason={logged} phase=authorization cap_enabled=False cap_reached=False '
+        'remaining_scan_rows=unset docs_scanned=0 elapsed_seconds=3.000 firestore_deadline=False',
+    )
+
+
+def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_product_search, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=memory_product.logger.name)
     monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '2')
     client, calls, failing_scan, _, _, _ = budgeted_product_search
     failing_scan(DeadlineExceeded('synthetic deadline'))
@@ -517,6 +542,11 @@ def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_pr
     assert response.json() == {'detail': 'memory_search_busy'}
     assert response.headers['Retry-After'] == '1'
     assert calls == ['authorization', 'authorization', 'canonical scan']
+    _assert_search_failure(
+        caplog,
+        'reason=deadline phase=search cap_enabled=True cap_reached=False '
+        'remaining_scan_rows=1 docs_scanned=2 elapsed_seconds=20.000 firestore_deadline=True',
+    )
 
 
 def test_product_search_scan_cap_bounds_legacy_index_status_and_hydration(budgeted_product_search, monkeypatch):
