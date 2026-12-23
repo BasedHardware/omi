@@ -75,16 +75,6 @@ scrape_jobs:
     coverage_status: enforced
     coverage_modes: [down, empty]
 
-  # Go Batch's claimable GPU work for the batch HPA. workerd always runs, so
-  # absence is a fault: the HPA then counts only the Python backlog.
-  - name: workerd-metrics
-    mechanism: additionalScrapeConfigs
-    auth: null
-    namespace: prod-omi-backend
-    coverage_alert: omi-scrape-workerd-metrics
-    coverage_status: enforced
-    coverage_modes: [down, absent, empty]
-
   # Opt-in record-seal release. Presence-gated: absence is legitimate, the rule
   # alerts only on down/empty while targets exist.
   - name: record-seal-worker-metrics

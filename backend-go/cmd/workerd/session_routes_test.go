@@ -55,40 +55,6 @@ func TestRouteMetrics(t *testing.T) {
 	if before[prefix+"oldest_runnable_age_seconds/gpu"] != 0 || before[prefix+"oldest_runnable_age_seconds/soniox"] < 3600 {
 		t.Fatalf("runnable age %v", before)
 	}
-	// The autoscaler counts only work a GPU may claim now and that arrived on time.
-	backlog := func(set string) float64 {
-		t.Helper()
-		if _, err := pool.Exec(ctx, "UPDATE session_chunks SET "+set+" WHERE route='gpu'"); err != nil {
-			t.Fatal(err)
-		}
-		return read()[prefix+"foreground_runnable/gpu"]
-	}
-	const onTime = "ready_at=now(),received_at=now(),capture_start_s=extract(epoch FROM now())-61,capture_end_s=extract(epoch FROM now())-60"
-	for _, step := range []struct {
-		set  string
-		want float64
-	}{
-		{onTime, 1},
-		{"capture_start_s=capture_start_s-901,capture_end_s=capture_end_s-901", 0}, // late: idle capacity only
-		{onTime, 1},
-		{"ready_at='infinity'", 0}, // parked
-		{onTime, 1},
-		{"attempts=100", 0}, // exhausted
-		{"attempts=0", 1},
-	} {
-		if got := backlog(step.set); got != step.want {
-			t.Fatalf("foreground runnable after %s = %v, want %v", step.set, got, step.want)
-		}
-	}
-	if _, err := pool.Exec(ctx, "UPDATE queue_tenants SET entitlement_check_at=now()+interval '1 hour'"); err != nil {
-		t.Fatal(err)
-	}
-	if held := read(); held[prefix+"foreground_runnable/gpu"] != 0 || held[prefix+"pending/gpu"] != 1 {
-		t.Fatalf("held work counted as runnable %v", held)
-	}
-	if _, err := pool.Exec(ctx, "UPDATE queue_tenants SET entitlement_check_at=NULL"); err != nil {
-		t.Fatal(err)
-	}
 	slots := make(chan struct{}, 1)
 	var group sync.WaitGroup
 	vendor := blockingVendor{make(chan struct{}, 1), make(chan struct{})}
