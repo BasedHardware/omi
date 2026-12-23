@@ -1,8 +1,57 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/backend/http/api/memories.dart';
 
 void main() {
+  final uri = Uri.parse('https://example.org/v2/sync-local-files?recording_session_id=private-session');
+
+  test('explicit HTTP cancellation records neither an exception nor sticky keys', () async {
+    final writes = <Object>[];
+    await recordNonFatalFailure(
+      http.RequestAbortedException(uri),
+      StackTrace.current,
+      attributes: {'method': 'POST'},
+      setAttribute: (key, value) async => writes.add(key),
+      record: (error, stack, {required fatal}) async => writes.add(error),
+    );
+    expect(writes, isEmpty);
+  });
+
+  test('a real HTTP client failure keeps its stack but cannot leak a URI via the message or uri field', () async {
+    final stack = StackTrace.current;
+    final original = http.ClientException('Failed for $uri', uri);
+    final writes = <Object>[];
+    final keys = <String, String>{};
+    await recordNonFatalFailure(
+      original,
+      stack,
+      attributes: {'method': 'POST', 'url': 'https://example.org/v2/sync-local-files'},
+      setAttribute: (key, value) async => keys[key] = value,
+      record: (error, trace, {required fatal}) async => writes.addAll([error, trace, fatal]),
+    );
+    expect(writes, hasLength(3));
+    expect(writes.first, isA<http.ClientException>());
+    expect(writes.first.toString(), isNot(contains('private-session')));
+    expect((writes.first as http.ClientException).uri, isNull);
+    expect(writes[1], same(stack));
+    expect(writes[2], isFalse);
+    expect(keys, {'method': 'POST'});
+    expect(original.uri, uri);
+  });
+
+  test('a generic exception containing the abort text remains reportable', () async {
+    final writes = <Object>[];
+    await recordNonFatalFailure(
+      http.ClientException(http.RequestAbortedException().message, uri),
+      StackTrace.current,
+      setAttribute: (_, __) async {},
+      record: (error, stack, {required fatal}) async => writes.add(error),
+    );
+    expect(writes, hasLength(1));
+    expect(writes.single.toString(), isNot(contains('private-session')));
+  });
+
   test('recoverable failure is explicitly non-fatal and preserves backend health properties', () async {
     final attributes = <String, String>{};
     final error = Exception('Failed to fetch memories: 503 httpError');

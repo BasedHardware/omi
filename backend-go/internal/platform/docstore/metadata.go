@@ -44,25 +44,32 @@ func sizeRejection(message string) *DocumentSizeError {
 // GetVersion reads the document and its server-owned last-write timestamp.
 // A zero timestamp means there was no document.
 func (t *Tx) GetVersion(ref Ref, dst any) (time.Time, error) {
+	_, updated, err := t.GetTimestamps(ref, dst)
+	return updated, err
+}
+
+// GetTimestamps reads both server timestamps in the same snapshot as the
+// fields. A subsequent edit changes the update time even for title-only edits.
+func (t *Tx) GetTimestamps(ref Ref, dst any) (created, updated time.Time, err error) {
 	snapshots, err := t.tx.GetAll([]*firestore.DocumentRef{t.store.client.Doc(ref.path)})
 	if status.Code(err) == codes.NotFound {
 		// A failed RPC says nothing about whether this document exists.
-		return time.Time{}, classifyMarkerRead(err)
+		return time.Time{}, time.Time{}, classifyMarkerRead(err)
 	}
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, time.Time{}, err
 	}
 	if len(snapshots) != 1 || snapshots[0] == nil {
-		return time.Time{}, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
+		return time.Time{}, time.Time{}, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
 	}
 	snapshot := snapshots[0]
 	if !snapshot.Exists() {
-		return time.Time{}, nil
+		return time.Time{}, time.Time{}, nil
 	}
 	if err := snapshot.DataTo(dst); err != nil {
-		return time.Time{}, &CallError{Kind: KindRejected, Code: "Undecodable"}
+		return time.Time{}, time.Time{}, &CallError{Kind: KindRejected, Code: "Undecodable"}
 	}
-	return snapshot.UpdateTime, nil
+	return snapshot.CreateTime, snapshot.UpdateTime, nil
 }
 
 // HasChildren reads at most one child from the named collection in this transaction.

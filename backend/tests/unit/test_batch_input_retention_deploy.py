@@ -1,6 +1,7 @@
 """The held-input kill switch must reach every existing held-sweep deployment."""
 
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -113,3 +114,23 @@ def test_worker_chart_renders_default_on_and_off_kill(environment):
                     assert env[OLD]['value'] == 'true'
                     assert env[NEW]['value'] == enabled
         assert sweep_hosts == (2 if environment == 'prod' else 1)
+
+
+def test_go_usage_publishing_is_declared_off_on_every_host_that_can_run_enrichment(runtime_env_docs):
+    """Every Cloud Run service and every chart on the backend image serves the enrichment route; none may be missed."""
+    switch, manifest, seen = 'BATCH_GO_USAGE_PUBLISH_ENABLED', runtime_env_docs[2], set()
+    off = {'value': 'false', 'category': 'ops_kill'}
+    for environment, bound in manifest['environments'].items():
+        for role, service in bound['cloud_run']['services'].items():
+            assert service['env'].get(switch) == off, (environment, role)
+            seen.add(role)
+        assert bound['gke']['backend-listen']['env'].get(switch) == off, environment
+    assert {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'} <= seen
+    charts = [
+        path
+        for path in (ROOT / 'backend/charts').glob('*/*values.yaml')
+        if re.search(r'^\s*repository: gcr\.io/[a-z-]+/backend$', path.read_text(), re.MULTILINE)
+    ]
+    assert len(charts) >= 2
+    for path in charts:
+        assert f'  - name: {switch}\n    value: "false"\n' in path.read_text(), path.name

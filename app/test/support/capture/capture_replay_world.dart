@@ -182,7 +182,7 @@ class ScriptedUploads {
 
   /// Sees each upload's files while they still exist (a completed upload may
   /// delete them), e.g. to follow audio custody into the server.
-  void Function(List<File> files)? onUploadFiles;
+  Future<void> Function(List<File> files)? onUploadFiles;
 
   /// When set, every attempt is forwarded to this uploader after it is
   /// recorded (for example the production multipart client against a loopback
@@ -214,12 +214,16 @@ class ScriptedUploads {
         claimLiveCapture = false,
         geolocation,
       }) async {
-        onUploadFiles?.call(files);
+        await onUploadFiles?.call(files);
+        var totalBytes = 0;
+        for (final file in files) {
+          totalBytes += await file.length();
+        }
         attempts.add(
           UploadAttempt(
             at: clock.now(),
             fileNames: files.map((f) => f.path.split(Platform.pathSeparator).last).toList(),
-            totalBytes: files.fold(0, (sum, f) => sum + f.lengthSync()),
+            totalBytes: totalBytes,
             conversationId: conversationId,
             claimLiveCapture: claimLiveCapture,
             captureEvidence: captureEvidence,

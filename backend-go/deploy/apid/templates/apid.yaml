@@ -19,17 +19,19 @@
 {{- fail "the canary route admits only /v2/desktop/update-policy" }}
 {{- end }}
 {{- /* Units apid can load in --mode=read-only (cmd/apid --dump-routes --mode=read-only). */}}
-{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-receipts-wait" "synchttp-status-poll" "mcp-metadata" }}
+{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-held-manifest" "synchttp-receipts-wait" "synchttp-status-poll" "mcp-hosted" "mcp-metadata" }}
 {{- $allowlist := $canary.allowlist }}
 {{- if not (kindIs "slice" $allowlist) }}
 {{- fail "canary.allowlist must be a list of read-only units" }}
 {{- end }}
 {{- $migration := and $canary.enabled (has "user-migration" $allowlist) }}
 {{- $upload := and $canary.enabled (has "synchttp-upload" $allowlist) }}
-{{- $routes := ternary "sync-upload.txt" "user-migration.txt" $upload }}
+{{- $cards := and $canary.enabled (has "developer-cards" $allowlist) }}
+{{- if and $cards (not $upload) }}{{ fail "developer cards require the cumulative sync upload routes" }}{{ end }}
+{{- $routes := ternary "developer-cards.txt" (ternary "sync-upload.txt" "user-migration.txt" $upload) $cards }}
 {{- if and $upload (not $migration) }}{{ fail "sync upload requires the cumulative migration route" }}{{ end }}
 {{- range $allowlist }}
-{{- if not (or (eq . "user-migration") (eq . "synchttp-upload") (has . $readOnlyUnits)) }}
+{{- if not (or (eq . "user-migration") (eq . "synchttp-upload") (eq . "developer-cards") (has . $readOnlyUnits)) }}
 {{- fail (printf "canary.allowlist: %v is not a read-only apid unit" .) }}
 {{- end }}
 {{- end }}
@@ -58,6 +60,13 @@
 {{- range $canary.secretEnv }}{{- if and (eq .name $key) (eq .secret "prod-omi-backend-secrets") (eq .key $key) }}{{- $seen = true }}{{- end }}{{- end }}
 {{- if not $seen }}{{ fail (printf "sync upload requires the existing %s reference" $key) }}{{ end }}
 {{- end }}
+{{- end }}
+{{- if has "mcp-hosted" $allowlist }}
+{{- $envNames = concat $envNames (list "APID_MCP_FALLBACK_ORIGIN" "OMI_PINECONE_ENABLED") }}
+{{- $origin := "https://backend-integration-hhibjajaja-uc.a.run.app" }}
+{{- $found := false }}
+{{- range $canary.env }}{{- if and (eq .name "APID_MCP_FALLBACK_ORIGIN") (eq .value $origin) }}{{- $found = true }}{{- end }}{{- end }}
+{{- if not $found }}{{ fail "mcp-hosted requires APID_MCP_FALLBACK_ORIGIN pinned to the direct backend-integration origin" }}{{ end }}
 {{- end }}
 {{- $extraNames := list }}
 {{- range $canary.secretEnv }}
@@ -247,6 +256,14 @@ spec:
             - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ $canary.flagsFirestoreProject | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ $canary.flagsFirestoreDatabase | quote }}}
+            {{- if has "mcp-hosted" $allowlist }}
+            - name: TYPESENSE_HOST
+              valueFrom:
+                configMapKeyRef: {name: prod-omi-backend-config, key: TYPESENSE_HOST}
+            - name: TYPESENSE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: prod-omi-backend-secrets, key: TYPESENSE_API_KEY}
+            {{- end }}
             {{- range $canary.secretEnv }}
             - name: {{ .name }}
               valueFrom:

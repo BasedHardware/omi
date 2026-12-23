@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 145,
   "names": {
+    "GOOGLE_CLOUD_PROJECT": {
+      "owner": "Mobile",
+      "review_by": "2027-01-15",
+      "reason": "Use the existing Cloud Run project ID to link sync upload refusals to their request traces (#29267)"
+    },
     "K_SERVICE": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",
@@ -1349,6 +1354,16 @@
     "SYNC_RECORD_COVERAGE_PRECHECK_PERCENT": {
       "owner": "Goal: Margin (SCA-6052)",
       "review_by": "2027-01-15"
+    },
+    "SYNC_RECORD_RETRY_PARTIAL_KEY": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "Limit the expired active recording repair to one explicitly selected recording"
+    },
+    "SYNC_RECORD_COVERAGE_RECOVERY_OWNER_KEYS": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "Limit the expired coverage wait extension to at most 20 selected owners inside the recovery cohort"
     },
     "SYNC_RECORD_COVERAGE_RECOVERY_PERCENT": {
       "owner": "Goal: Margin (SCA-6052)",

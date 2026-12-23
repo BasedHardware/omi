@@ -94,12 +94,19 @@ func (x *exchange) upload(ctx context.Context) {
 	x.forwardUpload(ctx, io.NopCloser(io.NewSectionReader(original, 0, n)))
 }
 
-type uploadWriter struct {
+type proxyWriter struct {
 	http.ResponseWriter
 	x *exchange
 }
 
-func (w uploadWriter) WriteHeader(code int) {
+// Unwrap lets ReverseProxy flush SSE frames through ResponseController.
+func (w proxyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w proxyWriter) WriteHeader(code int) {
+	if code < 200 {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	w.x.status, w.x.committed, w.x.reason = code, true, ReasonOK
 	w.ResponseWriter.WriteHeader(code)
 }
@@ -107,5 +114,5 @@ func (w uploadWriter) WriteHeader(code int) {
 func (x *exchange) forwardUpload(ctx context.Context, body io.ReadCloser) {
 	req := x.r.WithContext(ctx)
 	req.Body = body
-	x.s.cfg.UploadProxy.Handler.ServeHTTP(uploadWriter{x.w, x}, req)
+	x.s.cfg.UploadProxy.Handler.ServeHTTP(proxyWriter{x.w, x}, req)
 }

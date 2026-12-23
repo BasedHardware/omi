@@ -107,13 +107,31 @@ def test_openai_usage_distinguishes_cache_hit_miss_and_unobserved_cache() -> Non
     assert no_cache_read is not None and no_cache_read.cache_status == CacheStatus.NO_CACHE_READ_OBSERVED
 
 
-def test_openai_flex_tier_is_recorded_and_priced_at_batch_rates() -> None:
+def test_luna_output_reprice_preserves_historical_card() -> None:
+    previous = rate_card_for('openai', LUNA_MODEL, at=date(2026, 12, 19))
+    current = rate_card_for('openai', LUNA_MODEL, at=date(2026, 12, 20))
+    assert previous is not None and previous.rate_card_id == f'openai.{LUNA_MODEL}.2026-09-22'
+    assert current is not None and current.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
+    assert rate_card_for('openai', LUNA_MODEL, at=date(2026, 12, 20), rate_card_id=previous.rate_card_id) == previous
+    for tokens, old_output, new_output in [(272_000, 600_000, 500_000), (272_001, 900_000, 750_000)]:
+        assert previous.effective_rates(tokens).output_micro_usd_per_million == old_output
+        assert current.effective_rates(tokens).output_micro_usd_per_million == new_output
+
+
+@pytest.mark.parametrize(
+    'prompt_tokens,expected_micro_usd',
+    [
+        (272_000, 13_850),  # (272K at $0.10/M + 1K at $0.50/M) / 2
+        (272_001, 27_575),  # (272,001 at $0.20/M + 1K at $0.75/M) / 2, rounded
+    ],
+)
+def test_openai_flex_tier_is_recorded_and_priced_at_batch_rates(prompt_tokens: int, expected_micro_usd: int) -> None:
     metadata = openai_usage_from_response(
         {
             'id': 'chatcmpl-flex',
             'model': LUNA_MODEL,
             'service_tier': 'flex',
-            'usage': {'prompt_tokens': 1_000_000, 'completion_tokens': 1_000_000},
+            'usage': {'prompt_tokens': prompt_tokens, 'completion_tokens': 1_000},
         }
     )
     trace = AttemptTrace()
@@ -139,9 +157,8 @@ def test_openai_flex_tier_is_recorded_and_priced_at_batch_rates() -> None:
     event = build_accounting_event(context, attempt)
 
     assert event.traffic_type == 'flex'
-    # 1M input + 1M output puts this over the 272K long-context boundary:
-    # (1M * $0.20 + 1M * $0.90) halved for Flex = $0.55.
-    assert event.estimated_cost_micro_usd == 550_000
+    assert event.estimated_cost_micro_usd == expected_micro_usd
+    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
     assert event.cost_basis == 'flex_batch_token_rates_excludes_cache_storage'
 
 
@@ -176,10 +193,10 @@ def test_openai_usage_parses_cache_writes_and_prices_luna_write_tokens() -> None
     event = build_accounting_event(_context(), attempt)
 
     assert event.cache_write_tokens == 400_000
-    # Long-context tier: 400K * $0.20 + 200K * $0.02 + 1M * $0.90
-    # + 400K * $0.25 = $1.084.
-    assert event.estimated_cost_micro_usd == 1_084_000
-    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-09-22'
+    # Long-context tier: 400K * $0.20 + 200K * $0.02 + 1M * $0.75
+    # + 400K * $0.25 = $0.934.
+    assert event.estimated_cost_micro_usd == 934_000
+    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
 
 
 def test_openai_receipt_normalizes_cached_and_cache_write_tokens_once() -> None:
@@ -260,8 +277,8 @@ def test_cache_write_and_read_report_net_cache_savings() -> None:
     # 2M of input context is past the 272K boundary, so this prices at the
     # long-context tier throughout. Counterfactual input bill: 2M * $0.20 =
     # $0.40. Actual input bill is 1M * $0.02 + 1M * $0.25 = $0.27, for $0.13
-    # net savings. Output adds 1M * $0.90.
-    assert event.estimated_cost_micro_usd == 1_170_000
+    # net savings. Output adds 1M * $0.75.
+    assert event.estimated_cost_micro_usd == 1_020_000
     assert event.estimated_cache_savings_micro_usd == 130_000
 
 
@@ -290,7 +307,7 @@ def test_flex_halves_complete_net_cache_savings_and_total_cost() -> None:
     event = build_accounting_event(_context(), attempt)
 
     # Exactly half of the long-context figures in the test above.
-    assert event.estimated_cost_micro_usd == 585_000
+    assert event.estimated_cost_micro_usd == 510_000
     assert event.estimated_cache_savings_micro_usd == 65_000
 
 
@@ -1100,9 +1117,9 @@ def test_short_context_luna_request_uses_short_context_rates() -> None:
     event = build_accounting_event(_context(), attempt)
 
     # Short-context rates: 60K uncached @ $0.10/M + 30K cached @ $0.01/M +
-    # 100K output @ $0.60/M + 60K cache-write @ $0.125/M = $73,800 micro-USD.
-    assert event.estimated_cost_micro_usd == 73_800
-    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-09-22'
+    # 100K output @ $0.50/M + 60K cache-write @ $0.125/M = 63,800 micro-USD.
+    assert event.estimated_cost_micro_usd == 63_800
+    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
 
 
 def _platform_attempt() -> Any:

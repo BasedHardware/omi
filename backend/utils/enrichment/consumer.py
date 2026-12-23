@@ -298,7 +298,16 @@ class EnrichmentConsumer:
 
             with _beating(heartbeat, self.heartbeat_seconds, None) as lost:
                 try:
-                    enrich_settled(uid, conversation_id, language)
+                    if 'go_eager_revision' in row:
+                        enrich_settled(
+                            uid,
+                            conversation_id,
+                            language,
+                            eager_revision=row['go_eager_revision'],
+                            source_snapshot=getattr(claim, 'held_source', None),
+                        )
+                    else:
+                        enrich_settled(uid, conversation_id, language)
                 except processing_hold.ProcessingDeferred as error:
                     if error.reason == rows.FINALIZATION_OWNER_REFUSAL:
                         return Result(
@@ -327,6 +336,8 @@ class EnrichmentConsumer:
                 sync_hold_requested=bool(row.get('sync_hold_requested')),
                 first_pending_at=row['first_pending_at'],
             )
+            if row.get('deferred_reason') == 'open_live_target':
+                context['deferred_since'] = row.get('deferred_since')
             held_source = getattr(claim, 'held_source', None)
             if self._process is None and held_source is not None and not first_week_forced:
                 context['held_source_snapshot'] = held_source

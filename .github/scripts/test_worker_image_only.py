@@ -1575,14 +1575,15 @@ class WorkflowTests(unittest.TestCase):
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
         ('deploy', 1, 'Validate Environment Input'): "d078ea5304c68d86fc3ac86e3dda76e3585f650256aca34e41a6897b299c4670",
-        ('deploy', 2, 'Delete huge unnecessary tools folder'): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
-        ('deploy', 4, 'Select merged production source and image tag'): "5bc4f31113604ec1aa942e952c15caec11e057d9e92e6d5f89322d2317b27aec",
-        ('deploy', 9, 'Resolve deployment target'): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
-        ('deploy', 13, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
-        ('deploy', 15, 'Verify promoted worker digest'): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
-        ('deploy', 16, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
-        ('deploy', 23, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 27, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 2, 'Delete huge unnecessary tools folder'): "496e7aba08a76c8e0b34f81ecc69e45598d04711050ebe106ba8402639048374",
+        ('deploy', 4, "Fetch main's commit history"): "a54be3cdb8e99a486639a452ed3a535f807c2b0d24b18d711c791d621f01efed",
+        ('deploy', 5, 'Select merged production source and image tag'): "5bc4f31113604ec1aa942e952c15caec11e057d9e92e6d5f89322d2317b27aec",
+        ('deploy', 10, 'Resolve deployment target'): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
+        ('deploy', 14, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
+        ('deploy', 16, 'Verify promoted worker digest'): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
+        ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
+        ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
+        ('deploy', 28, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -1621,17 +1622,17 @@ class WorkflowTests(unittest.TestCase):
         ('worker-env-rehearsal', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
         ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
         ('deploy', 0, 'actions/checkout@v7'): "fd57e781f6f3b5d13fd74d129c8dfb96e8bbe8aa7bc94446c5a83c6654a90455",
-        ('deploy', 3, 'actions/checkout@v7'): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
-        ('deploy', 5, 'actions/checkout@v7'): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
-        ('deploy', 6, 'actions/checkout@v7'): "808d28cec7eacddf6ca2364b83615ec8807c90df53a3c662becb8ce7eab1cc9b",
-        ('deploy', 7, 'actions/checkout@v7'): "8031308689f6fb8ea66801f9fc5f189b0b0aa1229f79f933b7d18ce3f827dd8a",
-        ('deploy', 8, './.github/firestore-workflow/.github/actions/firestore-readiness'): "bc196d6b07b06009eca4e1d26212bfdfb1a6a37ebd28229b48ff8a945f2dc8d5",
-        ('deploy', 10, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
-        ('deploy', 11, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
-        ('deploy', 12, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ('deploy', 17, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 29, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 30, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 3, 'actions/checkout@v7'): "89fce7d13ecb13b16fff3650bf73f18f153313ecc564600094bd5adcbd1f6b72",
+        ('deploy', 6, 'actions/checkout@v7'): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
+        ('deploy', 7, 'actions/checkout@v7'): "808d28cec7eacddf6ca2364b83615ec8807c90df53a3c662becb8ce7eab1cc9b",
+        ('deploy', 8, 'actions/checkout@v7'): "8031308689f6fb8ea66801f9fc5f189b0b0aa1229f79f933b7d18ce3f827dd8a",
+        ('deploy', 9, './.github/firestore-workflow/.github/actions/firestore-readiness'): "bc196d6b07b06009eca4e1d26212bfdfb1a6a37ebd28229b48ff8a945f2dc8d5",
+        ('deploy', 11, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
+        ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
+        ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
+        ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ('deploy', 30, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 31, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
@@ -1665,7 +1666,7 @@ class WorkflowTests(unittest.TestCase):
         }
         digests = {key: self.step_digest(step) for key, step in reachable.items()}
         self.assertEqual(digests, self.DRY_RUN_REACHABLE_RUN_STEPS)
-        self.assertEqual(reachable[("deploy", 13, None)]["run"].strip(), "gcloud auth configure-docker")
+        self.assertEqual(reachable[("deploy", 14, None)]["run"].strip(), "gcloud auth configure-docker")
         for key, step in reachable.items():
             with self.subTest(step=key):
                 self.assertFalse(self.writes(step["run"]))

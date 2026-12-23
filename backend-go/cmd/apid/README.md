@@ -120,12 +120,14 @@ allowlist before any client opens.
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
+| developer-cards | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
+| mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
@@ -134,6 +136,7 @@ allowlist before any client opens.
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | synchttp-upload | 3 | 1 | 0 | 0 | 0 |
@@ -399,8 +402,11 @@ read-only status login alone is insufficient.
 `GO_BATCH_SESSION_UID_ALLOWLIST` with exactly one protected owner, and both
 `BATCH_PIPELINE_ENABLED` and `BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED` set to
 `true` to admit external uploads. A missing ramp, a closed account or an
-unsupported upload never transfers custody. One retry at explicit zero can
-start handback. Further retries drain one sealed page each.
+unsupported upload never transfers custody. The percentage decides only a first
+move; an owner already in Go custody stays on Go, and no ramp change starts a
+handback. `rollout_cohorts/go-batch-intake` (`open: true`, exact production
+document) must be present; absent or malformed means 503 and the device keeps
+its audio. A parked `to_python` owner still drains one sealed page per retry.
 
 Add `POST /v1/sync-local-files` for the retired 410 and
 `PUT /v2/sync-local-files` for the metadata-only probe. A 204 asks the

@@ -6,10 +6,25 @@ verify held grants without importing the recovery provider/projection stack.
 
 from typing import Any
 
+from config.capture_retention import RETAINED_AT
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from utils.sync.capture import chunk_identity
+
+
+class RetainedCapture(ProjectionBlocked):
+    """Keep the obligation and audio. Neither supersession nor privacy cleanup applies."""
+
+
+def check_record_retention(tx, job):
+    """Read the record target in this snapshot, independently of cached privacy grants."""
+    binding = job.get('projection_binding') or {}
+    if not (binding.get('native_record') or binding.get('record_origin')):
+        return
+    cid = binding.get('target_conversation_id') or job.get('conversation_id')
+    if cid and RETAINED_AT in tx.get('conversations', f"{job['owner_id']}/{cid}"):
+        raise RetainedCapture('retained without transcription')
 
 
 class RecoveryFence:
@@ -40,6 +55,7 @@ class RecoveryFence:
         if binding.target_conversation_id:
             ids.add(binding.target_conversation_id)
         tx.check_privacy(binding.owner_id, ids, binding.privacy_generation)
+        check_record_retention(tx, job)
         ledger = tx.get('content', f'{binding.owner_id}/{binding.content_id}')
         if (
             job.get('owner_id') != binding.owner_id

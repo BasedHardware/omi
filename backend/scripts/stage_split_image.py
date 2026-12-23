@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Stage an image-only Backend candidate from the named Ready donor at zero traffic."""
+"""Stage a Backend candidate from the named Ready donor at zero traffic.
+
+The candidate is the donor template with the image, the release stamp, the
+ops-owned ingress memory limit and the collector CPU limit replaced. Nothing else changes.
+"""
 
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,12 +45,33 @@ else:
     )
 
 SERVICE = 'backend'
+# Mirrors attach_cloud_run_gmp_sidecar.BACKEND_COLLECTOR_CPU (a test pins them equal): that module
+# imports PyYAML at load, which this -I script avoids. Split deploys skip the sidecar attach step.
+COLLECTOR, COLLECTOR_CPU, COLLECTOR_MILLICORES = 'collector', '0.08', '80m'
+OPS_TRAIN = Path(__file__).resolve().parent / 'ops_train.py'
 URL = f'https://{REGION}-run.googleapis.com/apis/serving.knative.dev/v1/namespaces/{PROJECT}'
 SERVER_ANNOTATIONS = {
     'run.googleapis.com/lastPinned',
     'run.googleapis.com/client-name',
     'run.googleapis.com/client-version',
 }
+
+
+def ops_memory():
+    """Return the ops-owned ingress memory limit from the config train's own renderer.
+
+    Runs without -I, like the workflow's render-memory step, so the PyYAML that
+    step relies on resolves here too. A failed render refuses the stage.
+    """
+    rendered = subprocess.run(
+        [sys.executable, str(OPS_TRAIN), 'render-memory', '--env', 'prod', '--service', SERVICE],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    memory = rendered.stdout.strip()
+    require(rendered.returncode == 0 and re.fullmatch(r'[1-9][0-9]{0,3}(?:Mi|Gi)', memory), 'ops_memory_unreadable')
+    return memory
 
 
 def pinned_traffic(rows):
@@ -69,7 +95,7 @@ def pinned_traffic(rows):
     return allocations, tags
 
 
-def stage_body(service, donor, plan, candidate, image, source):
+def stage_body(service, donor, plan, candidate, image, source, memory):
     name = plan['donor']
     identity(service, SERVICE, service=True)
     ready(service, service=True)
@@ -98,6 +124,11 @@ def stage_body(service, donor, plan, candidate, image, source):
     cloned['metadata']['labels']['release-source-sha'] = source
     ingress = app(cloned['spec'])
     ingress['image'] = image
+    # Split deploys skip the --memory deploy step, so the donor's limit must not carry forward.
+    ingress.setdefault('resources', {}).setdefault('limits', {})['memory'] = memory
+    collectors = [c for c in cloned['spec']['containers'] if c.get('name') == COLLECTOR]
+    require(len(collectors) == 1, 'donor_collector_missing')
+    collectors[0].setdefault('resources', {}).setdefault('limits', {})['cpu'] = COLLECTOR_CPU
     env = ingress['env']
     require(
         sum(entry.get('name') == STAMP and 'value' in entry for entry in env) == 1
@@ -176,7 +207,7 @@ def main():
         service_url = URL + '/services/' + SERVICE
         donor = gcloud_json('GET', URL + '/revisions/' + plan['donor'], timeout=30)
         service = gcloud_json('GET', service_url, timeout=30)
-        body = stage_body(service, donor, plan, args.candidate, args.image, args.source)
+        body = stage_body(service, donor, plan, args.candidate, args.image, args.source, ops_memory())
         if args.verify:
             candidate = gcloud_json('GET', URL + '/revisions/' + args.candidate, timeout=30)
             identity(candidate, args.candidate)
@@ -208,6 +239,11 @@ def main():
             # The v1 Revision reports a resolved digest where the template has
             # the commit tag. Normalize only the application image we proved.
             app(actual['spec'])['image'] = args.image
+            # Cloud Run returns this CPU as written today; Kubernetes may spell it in millicores.
+            for container in actual['spec']['containers']:
+                limits = container.get('resources', {}).get('limits', {})
+                if container.get('name') == COLLECTOR and limits.get('cpu') == COLLECTOR_MILLICORES:
+                    limits['cpu'] = COLLECTOR_CPU
             require(actual == template_config(body['spec']['template']), 'candidate_config_mismatch')
             if args.expected_state is not None:
                 require_inherited_env(

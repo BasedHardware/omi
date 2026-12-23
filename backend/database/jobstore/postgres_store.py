@@ -193,22 +193,24 @@ class PostgresTransaction:
         row = self.store.first_pending_in(self.conn, owner_key, result_ready=True)
         return self._locked_query_row(*row) if row else None
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key: str, *, ready: bool) -> dict | None:
+    def _fresh_first(self, owner_key: str, *, ready: bool, after=None) -> dict | None:
         state = "AND state = 'result_ready' " if ready else ''
+        cursor = 'AND (capture_at, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.store.namespace, owner_key, *after) if after is not None else (self.store.namespace, owner_key)
         row = self.conn.execute(
             sql()
             .SQL(
                 "SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending "
-                "AND doc->'fresh_capture' = 'true'::jsonb {}ORDER BY capture_at, key COLLATE \"C\" LIMIT 1"
+                "AND doc->'fresh_capture' = 'true'::jsonb {}{}ORDER BY capture_at, key COLLATE \"C\" LIMIT 1"
             )
-            .format(sql().SQL(state)),
-            (self.store.namespace, owner_key),
+            .format(sql().SQL(state), sql().SQL(cursor)),
+            params,
         ).fetchone()
         return self._locked_query_row(*row) if row else None
 

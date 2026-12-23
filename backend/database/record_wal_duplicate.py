@@ -11,6 +11,7 @@ from config.record_wal_duplicate import (
     ATTEMPT_SECONDS,
     MAX_JOBS,
     MERGE_TARGET_FIELD,
+    ORIGINAL_FIELD,
     RECEIPT_FIELD,
     SETTLED_FIELD,
     SOURCE_FIELD,
@@ -137,6 +138,7 @@ def _authority(view, reads, request, expected_generation, *, replay, upload=True
         and not (replay and row.get(MERGE_TARGET_FIELD))
         or row.get('record_upload_sessions')
         or row.get('record_wal_handoff_present')
+        or row.get(ORIGINAL_FIELD)
         or request.recording_session is not None
         and (row.get('external_data') or {}).get('recording_session_id') != request.recording_session
     ):
@@ -380,7 +382,8 @@ def reconcile(store, reads, request, *, files=None, expected=None, placements=No
                 return None
         if state.prior or not commit:
             return state
-        if not handoff.python_owns_wal(view, request.uid):
+        record, _ = record_identity(request.uid, request.cid)
+        if not handoff.python_owns_recording(view, request.uid, record, request.content_id):
             return None
         now = datetime.now(timezone.utc)
         expires = now + timedelta(days=LEDGER_RETENTION_DAYS)

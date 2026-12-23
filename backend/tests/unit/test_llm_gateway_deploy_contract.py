@@ -634,8 +634,12 @@ def test_auto_dev_revision_fence_targets_the_deployment_project_static_contract(
     promotion = _workflow_step(
         workflow, 'Shift Cloud Run traffic to validated revisions', workflow_name='gcp_backend_auto_dev.yml'
     )
-    assert str(fence['run']).count('--region=${{ inputs.region }}') == 4
-    assert str(promotion['run']).count('--project=${{ inputs.project_id }}') == 4
+    target = '--project=${{ inputs.project_id }} --region=${{ inputs.region }}'
+    for service in ('backend', 'backend-sync', 'backend-integration'):
+        assert f'gcloud run services describe {service} {target}' in fence['run']
+        assert f'gcloud run services update-traffic {service} {target}' in promotion['run']
+    assert 'backend-sync-backfill' not in fence['run']
+    assert 'backend-sync-backfill' not in promotion['run']
 
 
 def test_monitoring_scrapes_llm_gateway_with_shared_metrics_secret_contract():

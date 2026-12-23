@@ -1708,6 +1708,10 @@ def _canonical_quote_ref(
     }
 
 
+# A memory extracted from a conversation older than this is a backfill, not something learned now.
+MEMORY_BACKFILL_AGE = timedelta(days=7)
+
+
 def _canonical_conversation_write_payload(
     memory: MemoryDB,
     *,
@@ -1720,6 +1724,10 @@ def _canonical_conversation_write_payload(
     payload = memory.model_dump(mode="json")
     payload["sensitivity_labels"] = sensitivity_labels
     payload["subject_kind"] = subject_kind
+    captured_at = memory.evidence[0].captured_at if memory.evidence else None
+    if captured_at is not None and memory.created_at - captured_at > MEMORY_BACKFILL_AGE:
+        # Storage time still orders lists and starts the short-term clock; validity starts when it was said.
+        payload["valid_from"] = captured_at.isoformat()
     raw_evidence = payload.get("evidence")
     if not isinstance(raw_evidence, list) or len(raw_evidence) != 1 or not isinstance(raw_evidence[0], dict):
         raise RuntimeError("canonical conversation capture requires exactly one source evidence item")
@@ -2439,9 +2447,11 @@ def apply_eager_sync_enrichment(
 ) -> None:
     """Generate the ordinary sync effects for a revision reserved by workerd."""
     people = _conversation_people(uid, conversation)
-    trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
+    trigger_conversation_apps(
+        uid, conversation, is_reprocess=True, people=people, language_code=conversation.language or 'en'
+    )
     apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
-    update_goal_progress(uid, conversation)
+    update_goal_progress(uid, conversation, effect_source=effect_source)
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 

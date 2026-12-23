@@ -431,7 +431,9 @@ def feed(
         waiting = row.get(END_RECORD) and status == 'completed'
         if waiting:
             status = 'processing'
-            step = home_step.classify({'status': status, 'finished_at': row.get('home_finished_at')})
+            step = home_step.classify(
+                {'status': status, 'finished_at': row.get('home_finished_at')}, count_processing_age=False
+            )
             display = {'title': conversations.effective_user_title(row.get('user_title')) or ''}
         title = display.get('title', '')
         if kind == 'conversation' and not conversations.effective_user_title(row.get('user_title')):

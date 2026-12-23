@@ -23,6 +23,8 @@ spec:
         service_name: pushd
         {{- if eq .Values.mode "mirror" }}
         pushd-mirror: "true"
+        {{- else if eq .Values.mode "serve" }}
+        pushd-serve: "true"
         {{- end }}
     spec:
       serviceAccountName: {{ include "pushd.serviceAccountName" . }}
@@ -64,6 +66,7 @@ spec:
             - {name: PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED, value: {{ .Values.appIntegrations.headroomApproved | toString | quote }}}
             {{- end }}
             {{- if eq .Values.mode "serve" }}
+            - {name: PUSHER_SHARED_SECRET_REQUIRED, value: "true"}
             {{- $learning := default dict .Values.speakerLearning }}
             - {name: PUSHD_DEV_WEBHOOKS, value: {{ .Values.devWebhooks | quote }}}
             - {name: PUSHD_FCM, value: {{ .Values.fcm | quote }}}

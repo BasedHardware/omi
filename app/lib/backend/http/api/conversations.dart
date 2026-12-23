@@ -198,7 +198,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     PlatformManager.instance.crashReporter.reportCrash(
       Exception('Failed to create conversation'),
       StackTrace.current,
-      userAttributes: {'response': response.body},
+      userAttributes: {'response_status_code': response.statusCode.toString()},
     );
   }
   return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
@@ -1146,10 +1146,7 @@ Future<bool> deleteConversationActionItem(String conversationId, ActionItem item
   return response.statusCode == 204;
 }
 
-/// Outcome of an upload-only POST to /v2/sync-local-files.
-/// Exactly one of [jobId] (HTTP 202 — audio received, processing in the
-/// background; reconcile later) or [completed] (HTTP 200 fast-path — server
-/// already returned the result synchronously) is non-null.
+/// POST /v2/sync-local-files returns a job, a synchronous result or a keep-on-phone decision.
 class UploadFilesResult {
   final String? jobId;
   final SyncLocalFilesResponse? completed;
@@ -1158,19 +1155,19 @@ class UploadFilesResult {
   /// Phone-first (SCA-6157 C): over the monthly allowance, the server kept nothing; the phone does.
   final bool keptOnDevice;
 
-  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs, {this.keptOnDevice = false});
-  factory UploadFilesResult.queued(String jobId, {int pollAfterMs = 20000}) =>
-      UploadFilesResult._(jobId, null, pollAfterMs);
+  final Map<String, String> sentDigests;
+  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs,
+      {this.keptOnDevice = false, this.sentDigests = const {}});
+  factory UploadFilesResult.queued(String jobId,
+          {int pollAfterMs = 20000, Map<String, String> sentDigests = const {}}) =>
+      UploadFilesResult._(jobId, null, pollAfterMs, sentDigests: sentDigests);
   factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
   factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
 }
 
-/// Server-provided classification for a sync upload HTTP 429.
-///
-/// Fair use is deliberately opt-in: an unknown, proxy-generated, or platform
-/// 429 is an edge throttle unless the response carries Omi's explicit capacity reason.
+/// Unclassified 429s default to edge throttling. Fair-use and capacity require distinct explicit codes.
 enum SyncRateLimitKind { fairUse, backendCapacity, edgeThrottle }
 
 @visibleForTesting
@@ -1416,9 +1413,7 @@ class SyncInvalidCaptureTimeException implements Exception {
   String toString() => 'SyncInvalidCaptureTimeException(reason: $serverReason)';
 }
 
-/// A synchronous upload response that durably reached the server but did not
-/// transcribe every segment. Callers keep the local WAL and retry it; the
-/// backend deduplicates any segments that already succeeded.
+/// Unknown and partial results keep the WAL for retry. The backend deduplicates completed work.
 class SyncUploadIncompleteException implements Exception {
   final int failedSegments;
 
@@ -1429,6 +1424,19 @@ class SyncUploadIncompleteException implements Exception {
 }
 
 @visibleForTesting
+SyncLocalFilesResponse decodeCompletedSyncUpload(String body) {
+  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
+  if (result.newMemories == null ||
+      result.updatedMemories == null ||
+      result.heldAudio == true ||
+      result.errors?.isNotEmpty == true ||
+      result.failedSegments < 0) {
+    throw SyncUploadIncompleteException(result.failedSegments);
+  }
+  return requireCompleteSyncUpload(SyncLocalFilesResponse.fromGenerated(result));
+}
+
+@visibleForTesting
 SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response) {
   if (response.hasPartialFailure) {
     throw SyncUploadIncompleteException(response.failedSegments);
@@ -1436,10 +1444,7 @@ SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response
   return response;
 }
 
-/// Classifies a sync 429 without relying on human-readable error text.
-///
-/// The application-generated restriction response carries this bounded header.
-/// Everything else is an unclassified throttle, not evidence of global capacity.
+/// Only the application reason header classifies a sync 429.
 SyncRateLimitKind syncRateLimitKindForResponse(http.Response response) {
   final reason = syncRateLimitReasonCode(response);
   if (reason == 'fair_use') return SyncRateLimitKind.fairUse;
@@ -1528,6 +1533,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   bool claimLiveCapture = false,
   Geolocation? geolocation,
   Future<void>? abortTrigger,
+  bool Function()? canResume,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1597,6 +1603,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
             }
+            if (canResume?.call() == false) {
+              throw const SyncUploadHttpException(503, 'Recording is held locally',
+                  reasonCode: recordCapturePending, localWait: true);
+            }
             final holdEnabled = MobileBatchUploadHoldGate.enabled();
             return {
               ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
@@ -1612,11 +1622,18 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (sparse.wireBytes.isNotEmpty &&
         (response.statusCode == 404 ||
             response.statusCode == 405 ||
-            (response.statusCode == 409 && response.headers['x-omi-shared-receipt'] == 'miss'))) {
+            (response.statusCode == 409 &&
+                response.headers['x-omi-shared-receipt'] == 'miss' &&
+                SyncUploadHttpException.refused(response).reasonCode != 'retain_local_audio'))) {
       response = await send(null);
     }
 
     if (SharedPreferencesUtil().uid != owner) {
+      // A late refusal still belongs to the owner who dispatched the files.
+      if (response.statusCode == 409) {
+        final refusal = SyncUploadHttpException.refused(response);
+        if (refusal.reasonCode == 'retain_local_audio' && !refusal.allowDailyRetry) throw refusal;
+      }
       throw const SyncUploadHttpException(401, 'Upload account changed');
     }
     if (_definitelyNotAdmitted(response)) await attempt?.forget();
@@ -1653,14 +1670,8 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
     }
     if (response.statusCode == 200) {
-      // Fast-path: server processed synchronously and returned the result. A
-      // legacy server can still encode partial work in a 200, which must follow
-      // the retry path rather than acknowledging/deleting the local WAL.
-      final completed = requireCompleteSyncUpload(
-        SyncLocalFilesResponse.fromGenerated(
-          wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
-        ),
-      );
+      // A known empty result ends retries, including a deleted conversation. It proves no audio.
+      final completed = decodeCompletedSyncUpload(response.body);
       if (coverageClaims != null && coverageKey != null) {
         await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
       }
@@ -1718,12 +1729,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException(
-      response.statusCode,
-      'Upload failed unexpectedly',
-      reasonCode: syncUploadRetainsLocalAudio(response) ? 'retain_local_audio' : null,
-      serverCode: syncUploadRefusalServerCode(response),
-    );
+    throw SyncUploadHttpException.refused(response);
   } finally {
     lagWork.end(work);
   }

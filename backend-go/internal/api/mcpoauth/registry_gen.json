@@ -51,6 +51,13 @@
            ],
            "format": "date-time"
           },
+          "source_memory_ids": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Memory inputs to the last synthesis, without per-fact attribution."
+          },
           "data_sources_used": {
            "anyOf": [
             {
@@ -236,6 +243,46 @@
        "description": "Include obvious focus/screen/activity memories. Durable memory reads exclude these by default.",
        "default": false
       },
+      "include_evidence": {
+       "type": "boolean",
+       "default": false,
+       "description": "Include evidence in memory rows. With fields, also select evidence."
+      },
+      "exclude_backfill": {
+       "type": "boolean",
+       "default": false,
+       "description": "Exclude rows created more than seven days after source_at."
+      },
+      "fields": {
+       "type": "array",
+       "maxItems": 30,
+       "items": {
+        "type": "string",
+        "enum": [
+         "id",
+         "content",
+         "category",
+         "created_at",
+         "updated_at",
+         "source_at",
+         "extracted_at",
+         "conversation_id",
+         "source_type",
+         "source_id",
+         "memory_tier",
+         "manually_added",
+         "reviewed",
+         "visibility",
+         "tags",
+         "subject_attribution",
+         "capture_confidence",
+         "veracity",
+         "is_backfill",
+         "evidence"
+        ]
+       },
+       "description": "Select compact memory fields. id is always included."
+      },
       "include_sensitive": {
        "type": "boolean",
        "description": "Include memories marked above standard data protection. Defaults to true for backward compatibility.",
@@ -255,7 +302,37 @@
         "memories": {
          "type": "array",
          "items": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "conversation_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "source_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "source_type": {
+            "type": "string",
+            "description": "conversation, integration:<app>, chat, manual, or unknown"
+           },
+           "is_backfill": {
+            "type": "boolean"
+           },
+           "evidence": {
+            "type": "array",
+            "items": {
+             "type": "object"
+            }
+           }
+          }
          }
         },
         "effective_limit": {
@@ -1102,6 +1179,10 @@
             "format": "date-time",
             "description": "Capture time, estimated when clock is estimated_device."
            },
+           "is_backfill": {
+            "type": "boolean",
+            "description": "Server arrival more than seven days after recording."
+           },
            "arrival_at": {
             "type": [
              "string",
@@ -1628,6 +1709,10 @@
            "format": "date-time",
            "description": "Capture time, estimated when clock is estimated_device."
           },
+          "is_backfill": {
+           "type": "boolean",
+           "description": "Server arrival more than seven days after recording."
+          },
           "arrival_at": {
            "type": [
             "string",
@@ -1824,7 +1909,7 @@
    "entry": {
     "name": "get_conversations_by_ids",
     "title": "Get conversations by IDs",
-    "description": "Deep-read up to 20 conversations in one call — the preferred follow-up after get_conversations or search_conversations returns several relevant ids. Each item returns the same bounded card and transcript as get_conversation_by_id with its own truncated flag; ids that resolve to nothing are listed in not_found. When the response budget is hit, later items are listed in omitted_ids/next_ids with next_cursor. If the first item alone exceeds the response budget, it returns a shorter transcript page with a cursor. For a truncated item, call get_conversation_by_id with that item's next_cursor as cursor, its id as conversation_id and the same options to continue its transcript. The top-level cursor pages ids only. Each successful item has id and one nested conversation; locked items return id and an error. The serialized response cap is 120000 characters; transcripts default to the lean format=lines, and include_participants=false trims more.",
+    "description": "Deep-read up to 20 conversations in one call — the preferred follow-up after get_conversations or search_conversations returns several relevant ids. Each item returns the same bounded card and transcript as get_conversation_by_id with its own truncated flag and conversation.transcript_truncated; ids that resolve to nothing are listed in not_found. When the response budget is hit, later items are listed in omitted_ids/next_ids with next_cursor. If the first item alone exceeds the response budget, it returns a shorter transcript page with a cursor. For a truncated item, call get_conversation_by_id with that item's next_cursor as cursor, its id as conversation_id and the same options to continue its transcript. The top-level cursor pages ids only. Each successful item has id and one nested conversation; locked items return id and an error. The serialized response cap is 120000 characters; transcripts default to the lean format=lines, and include_participants=false trims more.",
     "annotations": {
      "title": "Get conversations by IDs",
      "readOnlyHint": true,
@@ -2030,6 +2115,10 @@
               "format": "date-time",
               "description": "Capture time, estimated when clock is estimated_device."
              },
+             "is_backfill": {
+              "type": "boolean",
+              "description": "Server arrival more than seven days after recording."
+             },
              "arrival_at": {
               "type": [
                "string",
@@ -2107,6 +2196,9 @@
                "type": "integer"
               },
               "description": "First and last segment index on this page, null when the page is empty (format=lines)"
+             },
+             "transcript_truncated": {
+              "type": "boolean"
              }
             }
            },
@@ -2513,6 +2605,10 @@
             ],
             "format": "date-time",
             "description": "Capture time, estimated when clock is estimated_device."
+           },
+           "is_backfill": {
+            "type": "boolean",
+            "description": "Server arrival more than seven days after recording."
            },
            "arrival_at": {
             "type": [
@@ -3265,6 +3361,12 @@
          "items": {
           "type": "object",
           "properties": {
+           "owner": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
            "created_at": {
             "type": [
              "string",
@@ -4800,6 +4902,43 @@
       "cursor": {
        "type": "string",
        "description": "Opaque cursor from a previous response's next_cursor (mutually exclusive with offset)"
+      },
+      "fields": {
+       "type": "array",
+       "maxItems": 30,
+       "items": {
+        "type": "string",
+        "enum": [
+         "id",
+         "date",
+         "status",
+         "timezone",
+         "covered_by_date",
+         "headline",
+         "overview",
+         "day_emoji",
+         "created_at",
+         "window_start",
+         "window_end",
+         "generated_at",
+         "covers_until",
+         "coverage_basis",
+         "read_contract_version",
+         "action_items_coverage",
+         "stats",
+         "highlights",
+         "action_items",
+         "unresolved_questions",
+         "decisions_made",
+         "knowledge_nuggets",
+         "locations",
+         "conversation_refs",
+         "memories_learned",
+         "memories_learned_count",
+         "memories_learned_coverage"
+        ]
+       },
+       "description": "Select summary fields. date is always included. An empty array retains date, id and status."
       }
      }
     },

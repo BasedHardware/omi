@@ -742,11 +742,7 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
     monkeypatch.setattr(service.models, 'outline', model)
     task = asyncio.create_task(service.reconcile('u'))
     try:
-        for _ in range(100):
-            if entered.is_set():
-                break
-            await asyncio.sleep(0.001)
-        assert entered.is_set()
+        assert await asyncio.to_thread(entered.wait, 10)
         task.cancel()
         await asyncio.sleep(0.005)
         assert held and not task.done()

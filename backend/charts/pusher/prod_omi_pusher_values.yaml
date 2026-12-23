@@ -281,7 +281,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "25"
+    value: "0"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
@@ -499,16 +499,6 @@ env:
   - name: TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED
     value: "false"
   # Stage F keeps the shadow disabled alongside the legacy sync final pass.
-  - name: TRANSCRIPTION_SHADOW_ENABLED
-    value: "false"
-  - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
-    value: "true"
-  - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST
-    value: ""
-  - name: TRANSCRIPTION_SHADOW_PERCENT
-    value: "0"
-  - name: TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS
-    value: "1200"
   - name: CONVERSATION_RELEVANCE_JEV_PERCENT
     value: "100"
   - name: NOTES_TIER_ESCALATION_ENABLED
@@ -979,4 +969,7 @@ podMonitoring:
     - omi_stt_stream_close
     - omi_stt_window_first_text_seconds
     - omi_sync_bridge_absorbed
+    - omi_sync_bridge_kept_source
+    - omi_sync_custody_cohort_signals
+    - omi_sync_custody_telemetry_errors
     - omi_sync_published_rows
