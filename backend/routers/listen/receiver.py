@@ -3078,7 +3078,7 @@ class ListenReceiver(ReplayFilterMixin):
                 # Archive I/O runs only after transcript drain, outside the STT
                 # shutdown deadline. Its bounded wait cannot cancel STT tails.
                 try:
-                    await self.raw_archive.close()
+                    await self.raw_archive.close(session_end=True)
                 except Exception as error:
                     logger.warning('archive tail flush failed: %s', type(error).__name__)
 

@@ -24,7 +24,13 @@ from utils.executors import db_executor, get_rollout_executor, run_blocking, sto
 from utils.other.raw_audio import CapturePack
 from utils.other.storage import archive_capture_bytes
 from utils.other.audio_outbox import commit_capture
-from utils.other.audio_outbox_metrics import BACKGROUND_STT_LAST_RISK, BACKPRESSURE, record_failure, record_would_drop
+from utils.other.audio_outbox_metrics import (
+    BACKGROUND_STT_LAST_RISK,
+    BACKPRESSURE,
+    LiveAudioWindow,
+    record_failure,
+    record_would_drop,
+)
 from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
 
@@ -48,6 +54,7 @@ class LiveAudioArchive:
         self.durable = audio_outbox_enabled()
         self.lock = asyncio.Lock()
         self.uncommitted: dict[int, tuple[CapturePack, int]] = {}
+        self._windows: dict[int, LiveAudioWindow] = {}
         self.running: set[int] = set()
         self.frames: dict[int, list[dict]] = {}
         self.sequence: dict[int, int] = {}
@@ -249,6 +256,7 @@ class LiveAudioArchive:
         self.packs.pop(channel, None)
         if self.durable:
             self.uncommitted[id(pack)] = (pack, channel)
+            self._windows[id(pack)] = LiveAudioWindow()
         self._start(pack, channel)
 
     def _start(self, pack, channel):
@@ -289,8 +297,11 @@ class LiveAudioArchive:
         try:
             await self._write(pack, channel)
             self.uncommitted.pop(id(pack), None)
+            self._windows.pop(id(pack), None)
             self.frames.pop(id(pack), None)
-        except Exception:
+        except Exception as error:
+            if id(pack) in self._windows:
+                self._windows[id(pack)].failed(error)
             self._disable('upload_failed')
             if self.durable:
                 raise
@@ -414,7 +425,9 @@ class LiveAudioArchive:
                     f'{owner}/{hour}/{channel}/{self.capture_session_id}/{first}',
                     metadata,
                     frames,
+                    observation=self._windows[id(pack)],
                 )
+                self._windows[id(pack)].stored = True
             if pack.conversation_id and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled():
                 # A successful relay send is not proof that pusher consumed it.
                 # Persist socket-independent, coalesced recovery work before
@@ -512,12 +525,20 @@ class LiveAudioArchive:
             if self.durable and self.uncommitted:
                 raise RuntimeError('audio custody still pending; producer remains unacknowledged')
 
-    async def close(self):
-        # A real disconnect boundary commits the silence/partial-window tail.
-        async with self.lock:
-            for channel in list(self.packs):
-                await self.flush(channel)
-        await self.ensure_durable()
+    async def close(self, *, session_end: bool = False):
+        # A batch producer can also call close as a retryable flush barrier.
+        try:
+            async with self.lock:
+                for channel in list(self.packs):
+                    await self.flush(channel)
+            await self.ensure_durable()
+        finally:
+            if session_end and self.durable:
+                missing = next((window for window in self._windows.values() if not window.stored), None)
+                if missing is not None:
+                    missing.record_unreceipted()
+                elif any(pack.data for pack in self.packs.values()):
+                    LiveAudioWindow().record_unreceipted()
 
     async def finish_recording(self, conversation_id: str) -> None:
         """Commit one retired binding without flushing a continuing successor.

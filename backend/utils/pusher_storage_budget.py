@@ -1,8 +1,10 @@
 """Non-waiting, process-local admission for queued/running custody PCM only."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 import threading
+
+from utils.other.audio_outbox_metrics import LiveAudioWindow
 
 # ceil(20 MiB * 4/3): an enabled live lane must admit even the largest
 # protocol-valid socket window when otherwise idle. A contract test pins this
@@ -73,3 +75,4 @@ class RetainedPcmWindow:
     frames: list[dict]
     conversation_id: str | None
     start: float | None
+    observation: LiveAudioWindow = field(default_factory=LiveAudioWindow)
