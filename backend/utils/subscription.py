@@ -1588,16 +1588,22 @@ def _monthly_allowance(uid, limit, usage, support_credit):
     return _with_go_published(credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted, usage)
 
 
-def _percentage_pairing_window(uid, subscription, now, firestore_client) -> bool:
+def _percentage_pairing_window(uid, subscription, now, firestore_client, *, credit_funded) -> bool:
     """Whether the window funds a percentage user whose monthly credits just ran out.
 
-    They keep monthly credits outside the upload gate, so this one read happens only at exhaustion.
+    They keep monthly credits outside the upload gate, so this one read happens only at exhaustion. A failed
+    read keeps a support-credit answer; with nothing else funding the user it is transient, never a denial.
     """
     if is_paid_plan(subscription.plan) or cloud_admission_upload_scope(uid, phone_first=True) is None:
         return False
-    _, _, first_paired_at = cloud_admission_grace.read_funding(
-        uid, include_credit=False, firestore_client=firestore_client
-    )
+    try:
+        _, _, first_paired_at = cloud_admission_grace.read_funding(
+            uid, include_credit=False, firestore_client=firestore_client
+        )
+    except Exception:
+        if credit_funded:
+            return False
+        raise
     return first_pairing_window_live(first_paired_at, now)
 
 
@@ -1664,8 +1670,8 @@ def resolve_transcription_allowance(
                             if lookup and ready_usage_only and usage is None
                             else _monthly_allowance(uid, limit, usage, support_credit)
                         )
-                    if result.reason == 'plan_allowance_exhausted' and _percentage_pairing_window(
-                        uid, subscription, now, firestore_client
+                    if result.reason in ('plan_allowance_exhausted', credits.REASON) and _percentage_pairing_window(
+                        uid, subscription, now, firestore_client, credit_funded=result.managed
                     ):
                         result = TranscriptionAllowance(
                             'managed', None, FIRST_PAIRING_WINDOW_REASON, limit_seconds=limit

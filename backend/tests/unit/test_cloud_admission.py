@@ -31,7 +31,7 @@ GRACE = Grace('in_first', START, START + 172800, None)
         (Facts(START + WINDOW - 1, first_paired_at=START), FundingReason.FIRST_PAIRING_WINDOW),
         (Facts(START + WINDOW, first_paired_at=START), RefuseReason.UNENTITLED),
         (Facts(START - 1, first_paired_at=START), RefuseReason.UNENTITLED),
-        # Support credit is not spent while the window is open, and takes over once it closes.
+        # The window answers before support credit, which takes over once it closes.
         (Facts(START, first_paired_at=START, support_seconds=1), FundingReason.FIRST_PAIRING_WINDOW),
         (Facts(START + WINDOW, first_paired_at=START, support_seconds=1), FundingReason.SUPPORT_CREDIT),
         (Facts(START, first_paired_at=START, paid=True), FundingReason.PAID),

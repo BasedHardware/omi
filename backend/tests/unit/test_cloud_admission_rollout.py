@@ -104,6 +104,25 @@ def test_snapshot_age_tracks_last_successful_refresh(monkeypatch):
     assert cache.age_seconds() < 500.0  # Redis confirmed the loaded version
 
 
+def test_unchanged_version_read_restores_freshness_without_redis(monkeypatch):
+    from unittest.mock import Mock
+
+    cache = omi_flags._SnapshotCache()
+    read_all = Mock(return_value=(1, {}))
+    monkeypatch.setattr(omi_flags.store, 'store_target', lambda: ('p', 'd'))
+    monkeypatch.setattr(omi_flags.store, 'read_redis_version', lambda: None)
+    monkeypatch.setattr(omi_flags.store, 'flags_client', lambda: object())
+    monkeypatch.setattr(omi_flags.store, 'read_all', read_all)
+    monkeypatch.setattr(omi_flags.store, 'read_version', Mock(side_effect=[RuntimeError('down'), 1]))
+    cache._refresh(100.0)
+    cache._refresh(200.0)
+    assert cache.age_seconds() == float('inf')
+    cache._refresh(300.0)
+    monkeypatch.setattr(omi_flags.time, 'monotonic', lambda: 310.0)
+    assert cache.age_seconds() == 10.0
+    read_all.assert_called_once()  # the version was unchanged: no documents were reloaded
+
+
 def test_active_rule_goes_off_when_the_store_becomes_unreadable(monkeypatch):
     rule = {'active': True, 'rollout_percentage': 100, 'allow_uids': ['named']}
     clock = {'now': 1000.0}
@@ -178,6 +197,41 @@ def test_window_funds_every_enrolled_free_user_and_ends_on_time(env_on, monkeypa
     for now in (WINDOW_END, WINDOW_END + 365 * 86400):
         answer = resolve_at(now, enforce=enforce)
         assert (answer.mode, answer.reason) == ('on_device', 'plan_allowance_exhausted')
+
+
+@pytest.mark.parametrize('enforce', [None, False])
+def test_window_answers_before_support_credit_for_percentage_users(env_on, monkeypatch, pairing, enforce):
+    from utils import subscription as sub
+    from utils.transcription_allowance import TranscriptionAllowance
+
+    resolve_at, reads = pairing
+    enroll_percent(monkeypatch, 100)
+    credit = TranscriptionAllowance('managed', 600, sub.credits.REASON, limit_seconds=18000)
+    monkeypatch.setattr(sub.credits, 'after_plan', lambda *a, **k: credit)
+    for now in (PAIRED, WINDOW_END - 1):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.remaining_seconds, answer.reason) == (None, 'first_pairing_window')
+    answer = resolve_at(WINDOW_END, enforce=enforce)
+    assert (answer.remaining_seconds, answer.reason) == (600, sub.credits.REASON)
+    enroll_percent(monkeypatch, 0)
+    reads.clear()
+    assert resolve_at(PAIRED, enforce=enforce).reason == sub.credits.REASON
+    assert reads == []
+
+
+@pytest.mark.parametrize('credit_left,reason', [(600, 'support_credit'), (0, 'allowance_unavailable')])
+def test_failed_window_read_keeps_credit_and_is_never_a_denial(env_on, monkeypatch, pairing, credit_left, reason):
+    from unittest.mock import Mock
+
+    from utils import subscription as sub
+    from utils.transcription_allowance import TranscriptionAllowance
+
+    resolve_at, _ = pairing
+    enroll_percent(monkeypatch, 100)
+    credit = TranscriptionAllowance('managed', credit_left, sub.credits.REASON, limit_seconds=18000)
+    monkeypatch.setattr(sub.credits, 'after_plan', lambda *a, **k: credit if credit_left else None)
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', Mock(side_effect=RuntimeError('blip')))
+    assert resolve_at(PAIRED).reason == reason
 
 
 @pytest.mark.parametrize('off', ['env', 'rule', 'denied', 'zero percent'])

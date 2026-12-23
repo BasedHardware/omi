@@ -40,11 +40,14 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   It starts at the stored `users/{uid}.first_device_paired_at`, which the pairing
   transaction writes once and later pairings never move. Expiry is exclusive.
   A missing or malformed value funds nothing. There is no new field, write or
-  migration. Support credit is not used while the window is open.
+  migration. The window answers before support credit. Credit is derived from the
+  month's usage total, so seconds transcribed in the window still count against a
+  grant the account already holds once the window ends.
   The window also covers percentage users outside the upload gate: they keep
   monthly credits, and only when those run out does the resolver read the pairing
   time and answer `first_pairing_window`. That is one projected read per resolve
-  for an enrolled, exhausted Free account, and none for anyone else.
+  for an enrolled, exhausted Free account, with or without support credit, and none
+  for anyone else.
 - BYOK requires enrollment and the request's provider key. It cannot fund an
   Omi-paid dispatch. Support grants fund only their unspent seconds.
 - Explicit user click is reserved and has no producer.
