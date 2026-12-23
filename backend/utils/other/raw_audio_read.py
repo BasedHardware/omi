@@ -143,7 +143,10 @@ def list_packs(
             **discovery_fields(),
         )
     )
-    routed = regional_objects(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count)
+    # Strict listings finalize or rebuild a recording, so they also publish packs a stopped writer left behind.
+    routed = regional_objects(
+        bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count, recover=strict_cache
+    )
     for index, (source_bucket, blob, receipt, listed_manifests) in enumerate(
         chain(((bucket, blob, None, None) for blob in legacy), routed)
     ):

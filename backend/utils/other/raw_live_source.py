@@ -3,11 +3,12 @@
 import time
 
 from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
-from config.refactor_modes import default_on
+from config.refactor_modes import default_on, raw_live_receipt_recovery_enabled
 from database import raw_live_routes
 from utils.observability.fallback import record_fallback
 from utils.other.audio_frame_table import io_timeout
 from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, WAVE1_EVENTS, avoided, discovery_fields
+from utils.other.raw_live_recovery import receipts_after_recovery
 
 LIST_JOIN_FLAG_KEY = 'RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED'
 # One LIST only pays for itself when it replaces more metadata GETs than this.
@@ -81,15 +82,16 @@ class RegionalListing:
         return rows
 
 
-def regional_objects(bucket, uid, cid, *, deadline=None, timeout=10, limit=10000):
+def regional_objects(bucket, uid, cid, *, deadline=None, timeout=10, limit=10000, recover=False):
     """Yield each committed pack with its receipt and the listing of its manifests, if one is worthwhile."""
     regional = raw_live_regional_bucket()
     if not regional:
         return
     target = receipt_bucket(bucket, regional)
-    receipts = list(
-        raw_live_routes.committed_receipts(uid, cid, limit=limit + 1, timeout=io_timeout(deadline, timeout))
-    )
+    if recover and raw_live_receipt_recovery_enabled():
+        receipts = receipts_after_recovery(target, uid, cid, deadline=deadline, timeout=timeout, limit=limit)
+    else:
+        receipts = raw_live_routes.committed_receipts(uid, cid, limit=limit + 1, timeout=io_timeout(deadline, timeout))
     media = manifests = None
     if len(receipts) > LIST_JOIN_MIN_RECEIPTS and default_on(LIST_JOIN_FLAG_KEY):
         bounds = {'deadline': deadline, 'timeout': timeout, 'limit': limit}
@@ -111,3 +113,19 @@ def regional_objects(bucket, uid, cid, *, deadline=None, timeout=10, limit=10000
             if (blob.metadata or {}).get('sha256') != receipt['sha256']:
                 raise ValueError('regional raw-live media digest mismatch')
         yield target, blob, receipt, manifests
+
+
+def has_pending_packs(uid, cid, *, timeout=10):
+    """A reservation without a receipt may hold stored audio that no listing shows, so nothing is proven empty."""
+    if not raw_live_regional_bucket() or not raw_live_receipt_recovery_enabled():
+        return False
+    routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=100, timeout=timeout)
+    return any(not route.get('receipt') for route in routes)
+
+
+def publish_pending_packs(bucket, uid, cid, *, timeout=10, limit=10000):
+    """Publish what a stopped writer left behind before the caller copies this recording and deletes it."""
+    regional = raw_live_regional_bucket()
+    if regional and raw_live_receipt_recovery_enabled():
+        target = receipt_bucket(bucket, regional)
+        receipts_after_recovery(target, uid, cid, deadline=None, timeout=timeout, limit=limit, require=True)

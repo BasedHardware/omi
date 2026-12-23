@@ -1,8 +1,23 @@
 """Low-cardinality audio custody signals shared by listen and pusher."""
 
 import time
+from enum import StrEnum
 
 from prometheus_client import Counter, Gauge
+
+from utils.observability.reasons import ReasonFamily, reason_label
+
+
+class RegionalPackRecoveryReason(StrEnum):
+    """Why a stored regional pack stayed unpublished."""
+
+    UNKNOWN = 'unknown'
+    MISSING_MANIFEST = 'missing_manifest'
+    INVALID = 'invalid'
+    REFUSED = 'refused'
+    TIMEOUT = 'timeout'
+    UNAVAILABLE = 'unavailable'
+
 
 CUSTODY_COMMITS = Counter('omi_audio_custody_commits_total', 'Immutable media and manifest receipts committed')
 CUSTODY_MANIFESTS = Counter(
@@ -15,6 +30,14 @@ CUSTODY_MANIFEST_BYTES = Counter(
 )
 CUSTODY_FAILURES = Counter(
     'omi_audio_custody_failures_total', 'Audio custody failures; producer remains unacknowledged', ['stage', 'reason']
+)
+RECOVERED_PACKS = Counter(
+    'omi_audio_custody_recovered_packs_total', 'Stored regional packs published after their writer stopped'
+)
+UNRECOVERED_PACKS = Counter(
+    'omi_audio_custody_unrecovered_packs_total',
+    'Stored regional packs a recovery attempt could not publish; the audio is kept',
+    ['reason'],
 )
 WOULD_DROP = Counter('omi_audio_custody_would_drop_total', 'Prevented pre-durability audio drops', ['stage'])
 BACKPRESSURE = Counter('omi_audio_custody_backpressure_total', 'Producer waits for custody capacity', ['stage'])
@@ -46,6 +69,12 @@ def record_manifest(encoding: str | None, plain: int, stored: int | None) -> Non
     CUSTODY_MANIFEST_BYTES.labels(encoding=label, form='stored').inc(stored or 0)
 
 
+def record_unrecovered_pack(reason: str) -> None:
+    UNRECOVERED_PACKS.labels(
+        reason=reason_label(ReasonFamily.REGIONAL_PACK_RECOVERY, reason, RegionalPackRecoveryReason)
+    ).inc()
+
+
 def record_would_drop(stage: str) -> None:
     WOULD_DROP.labels(stage=stage).inc()
     LAST_RISK.set(time.time())
@@ -63,6 +92,10 @@ for _encoding in ('gzip', 'plain'):
     CUSTODY_MANIFESTS.labels(encoding=_encoding).inc(0)
     for _form in ('plain', 'stored'):
         CUSTODY_MANIFEST_BYTES.labels(encoding=_encoding, form=_form).inc(0)
+for _reason in RegionalPackRecoveryReason:
+    UNRECOVERED_PACKS.labels(
+        reason=reason_label(ReasonFamily.REGIONAL_PACK_RECOVERY, _reason, RegionalPackRecoveryReason)
+    ).inc(0)
 for _stage in ('commit', 'raw_commit', 'projection', 'window_tail'):
     CUSTODY_FAILURES.labels(stage=_stage, reason='other').inc(0)
     CUSTODY_FAILURES.labels(stage=_stage, reason='conflict').inc(0)
