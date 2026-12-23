@@ -1,0 +1,47 @@
+{
+  "fresh": {
+    "age_seconds": 3600,
+    "capture_time_trust": "trusted",
+    "row": {
+      "recording": true,
+      "status": "completed",
+      "structured": {},
+      "terminal_no_derived_effects": true,
+      "v3_pending": true,
+      "sync_live_target": false,
+      "clock": "device",
+      "processing_tier": null,
+      "summary_due_at": null
+    }
+  },
+  "over_72_hours": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "row": {
+      "recording": true,
+      "status": "completed",
+      "structured": {},
+      "terminal_no_derived_effects": true,
+      "v3_pending": true,
+      "sync_live_target": false,
+      "clock": "device",
+      "processing_tier": "historical",
+      "summary_due_at": null
+    }
+  },
+  "untrusted_clock": {
+    "age_seconds": 259201,
+    "capture_time_trust": "untrusted",
+    "row": {
+      "recording": true,
+      "status": "completed",
+      "structured": {},
+      "terminal_no_derived_effects": true,
+      "v3_pending": true,
+      "sync_live_target": false,
+      "clock": "imported",
+      "processing_tier": null,
+      "summary_due_at": null
+    }
+  }
+}

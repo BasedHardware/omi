@@ -1799,6 +1799,11 @@ checks:
     triggers: [".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_prepare_mobile_patch.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Replaying #28521 against iOS 1762 must exclude the intervening native changes and stop on conflicts."
+  - id: mobile-shorebird-release
+    command: ["python3", "app/scripts/shorebird_release_test.py"]
+    triggers: ["app/scripts/shorebird_release.sh", "app/scripts/shorebird_release_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "The iOS 1870 and 1874 worker crashes require a fixed store engine. Validate the engine pins against the matching store script, independent of OTA admission."
   - id: mobile-release-admission
     command: ["python3", ".github/scripts/test_verify_mobile_release_admission.py"]
     triggers: ["app/scripts/admit_android_source.sh", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/collect_mobile_release_admission.py", ".github/scripts/test_collect_mobile_release_admission.py", ".github/workflows/mobile-app-checks.yml", "codemagic.yaml", ".github/checks-manifest.yaml"]

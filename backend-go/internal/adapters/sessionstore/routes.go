@@ -24,13 +24,30 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	}
 	handovers := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_gpu_handover_total",
-		Help: "Chunks the GPU could not transcribe, by next step: modulate, soniox after an empty Modulate reply, " +
+		Help: "Chunks the GPU could not transcribe, by next step: modulate, soniox after Modulate gave no transcript, " +
 			"no_speech (completed without a vendor call) or reopened by a new upload.",
 	}, []string{"outcome"})
 	for _, to := range []string{"modulate", "soniox", "no_speech", "reopened"} {
 		handovers.WithLabelValues(to)
 	}
-	reg.MustRegister(events, handovers)
+	interrupted := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_interrupted_chunks_total",
+		Help: "Granted chunks that ended without a transcript, by the route that lost them, cause and outcome: " +
+			"retried (GPU retry, or the one resend to the other vendor) or failed for good. Excludes failures the GPU reports.",
+	}, []string{"route", "cause", "outcome"})
+	for _, outcome := range []string{"retried", "failed"} {
+		interrupted.WithLabelValues(string(session.GPU), string(leaseExpired), outcome)
+		for _, route := range []session.Route{session.Modulate, session.Soniox} {
+			for _, cause := range []VendorFailure{VendorRefused, VendorUnresolved, VendorNoWords, leaseExpired} {
+				interrupted.WithLabelValues(string(route), string(cause), outcome)
+			}
+		}
+	}
+	interrupted.WithLabelValues(string(session.Soniox), string(VendorJobPending), "retried")
+	reg.MustRegister(events, handovers, interrupted)
+	s.observeInterrupted = func(route session.Route, cause VendorFailure, outcome string, count int) {
+		interrupted.WithLabelValues(string(route), string(cause), outcome).Add(float64(count))
+	}
 	s.observeHandover = func(to string) { handovers.WithLabelValues(to).Inc() }
 	s.observeRoute = func(route session.Route, outcome string) {
 		if route == session.GPU || route == session.Modulate || route == session.Soniox {
@@ -74,7 +91,7 @@ const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
  AND c.attempts < CASE WHEN c.route='gpu' THEN $1::int ELSE $2::int END
  AND EXISTS (SELECT FROM sessions s WHERE s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL)
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
- AND ((c.route<>'gpu' AND NOT COALESCE(c.metadata ? 'gpu_handover',false)) OR c.metadata->>'funding'='byok' OR EXISTS (
+ AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR c.metadata->>'funding'='byok' OR EXISTS (
    SELECT FROM queue_tenants t WHERE t.uid=c.uid COLLATE "default" AND t.entitlement_check_at IS NULL))
  ORDER BY c.received_at LIMIT 1),0)
  FROM (SELECT route,count(*) FILTER (WHERE state='pending') pending,
