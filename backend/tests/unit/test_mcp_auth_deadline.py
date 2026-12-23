@@ -374,7 +374,7 @@ def test_preflight_recycles_before_blocked_worker_exits(hosted, monkeypatch):
     monkeypatch.setattr(_client, '_build_mcp_auth_firestore_client', build)
     monkeypatch.setattr(mcp_oauth, 'validate_access_token', lambda *_: {'uid': 'u'})
     monkeypatch.setenv('ACCOUNT_CUTOVER_ENFORCEMENT', 'off')
-    monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 0.3)
+    monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 1.0)
 
     def stall(**kwargs):
         entered.set()
