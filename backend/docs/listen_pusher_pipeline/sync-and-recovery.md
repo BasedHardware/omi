@@ -367,9 +367,8 @@ before processing — this corrects non-deterministic WebSocket arrival order
 from providers like Modulate whose internal parallelism can deliver shorter
 utterances before longer ones.
 
-The realtime mentor producer (v2 `conversation_mentor_v2`) was deleted on
-2026-10-26; no realtime batch dispatches mentor evaluation anymore. The
-remaining feed/outcome HTTP surface and its compatibility state are defined in
+The realtime mentor producer (v2 `conversation_mentor_v2`) is deleted; no
+realtime batch dispatches mentor evaluation. The remaining feed/outcome HTTP surface and its compatibility state are defined in
 the [proactivity v2 contract](../proactivity_v2/CONTRACT.md).
 
 Live episodes, which consumed these realtime batches for running occasion notes, are retired (SCA-5535).
@@ -738,8 +737,7 @@ always falls back to compatible temporal assignment, leaving the target untouche
 This can retain speech already present in an incompatible live row as a second
 conversation: dedupe remains scoped to compatible selected rows. A stored retry
 anchor whose provenance changed is still rejected rather than replaced; an
-unchanged anchor remains an ordinary retry. The recovery flag graduated on
-2026-10-20.
+unchanged anchor remains an ordinary retry. The recovery flag has graduated.
 
 Classified persistence failures (`provenance_mismatch` and `redirect_cycle`
 conflicts, the recognized Firestore document-size marker, and the data-shape
@@ -1004,7 +1002,7 @@ instead of emitting a per-row repair error.
 ### Mobile ring-download idle recovery
 
 The phone's ring-storage reader retains its initial five-second response limit
-and 30-minute overall limit, and now ends an incomplete transfer after 15
+and 30-minute overall limit, and ends an incomplete transfer after 15
 seconds without further DATA following BEGIN/data. Radio arrival resets the
 idle window before queued custody/disk work; control chatter does not. STOP
 uses the original connection epoch, accepted notifications drain, and complete
@@ -1154,15 +1152,14 @@ claims and handle to `/v2/sync-local-files`. A typed 503 with recording-scoped
 pacing keeps the WAL pending. A 204 or inconclusive probe continues to full
 multipart admission. Only the multipart route acknowledges audio.
 
-Other 400 refusals expose closed codes for malformed multipart, part count or
-size, invalid filenames and invalid capture time. Filename/time refusals log
-UID-scoped metadata only; parser failures precede authentication and show up in
-the client's `WAL Upload Refused` event. By default, an undecodable WAL returns
-400 `audio_decode_failed`, so the client isolates it and continues uploading.
-With `SYNC_DECODE_FAILURE_TERMINAL_REFUSAL=false`, the retryable 503 can block
-later uploads. The server refuses even a decodable prefix because a 202 would
-release the tail. After a 400, the mobile ledger keeps the audio, retries daily
-for seven days on a persisted schedule, then reports it without asking for user action.
+Other 400 refusals expose closed codes for malformed multipart, part count or size, invalid filenames and
+invalid capture time. Filename/time refusals log UID-scoped metadata only; parser failures precede
+authentication and show up in the client's `WAL Upload Refused` event. By default, an undecodable WAL returns
+400 `audio_decode_failed`, so the client isolates it and keeps uploading. With
+`SYNC_DECODE_FAILURE_TERMINAL_REFUSAL=false`, the retryable 503 can block later uploads. The server refuses
+even a decodable prefix because a 202 would release the tail. The mobile ledger keeps refused audio. It never
+resends `audio_decode_failed`, size or part-count refusals; others retry daily for seven days (capture-time
+ones then weekly). It reports any refusal after seven days, asking nothing of the user.
 
 ### Sync full-processing settle window (occasion architecture step 1)
 
@@ -1319,11 +1316,9 @@ they cannot reconstruct a historical sync/live runs-per-final multiplier.
 
 Home acceptance remains occasion architecture step 3b: intake still stores its
 legacy completed minimum, so released clients can show a held piece as a
-finished row. This backend change does not claim to fix that UI or to prevent
-smart merges after a row has been seen. No UI is changed here.
+finished row. Smart merges can still change a row that has been seen.
 
-
-### Recorded-time late audio (2026-10-29)
+### Recorded-time late audio
 
 `LATE_AUDIO_SYNC_INTAKE_ENABLED` defaults on. A placed listen batch whose
 recorded end is at least 120 seconds behind processing uses the same temporal
