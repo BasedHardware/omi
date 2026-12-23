@@ -183,7 +183,7 @@ async def _await_live_archive_commit(uid: str, conversation_id: str, conversatio
     return conversation_data
 
 
-def _upload_was_deleted(uid: str, conversation_id: str, conversation_data: dict) -> bool:
+async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data: dict) -> bool:
     """A delete of an uploaded recording wins, by row id or by client session id.
 
     A tombstoned row id is left for the delete that owns it. Only the session id has no owner
@@ -192,12 +192,16 @@ def _upload_was_deleted(uid: str, conversation_id: str, conversation_data: dict)
     session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
     if not session_id:
         return False
-    if conversation_tombstones.is_deleted(uid, conversation_id):
+
+    def delete_wins() -> bool:
+        if conversation_tombstones.is_deleted(uid, conversation_id):
+            return True
+        if not conversation_tombstones.is_deleted(uid, session_id):
+            return False
+        conversations_db.delete_conversation(uid, conversation_id)
         return True
-    if not conversation_tombstones.is_deleted(uid, session_id):
-        return False
-    conversations_db.delete_conversation(uid, conversation_id)
-    return True
+
+    return await run_blocking(db_executor, delete_wins)
 
 
 async def finalize_persisted_conversation(
@@ -543,7 +547,7 @@ async def _finalize_admitted_conversation(
             return ConversationFinalizationDisposition.fenced
 
         # A delete that committed while the notes were written still wins: no derived effects.
-        if await run_blocking(db_executor, _upload_was_deleted, uid, conversation_id, conversation_data):
+        if await _upload_was_deleted(uid, conversation_id, conversation_data):
             return ConversationFinalizationDisposition.fenced
 
         # Completed replays skip the coordinator but still owe registration.
@@ -897,9 +901,7 @@ async def _load_admitted_conversation(
         read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
         include_transcript_decode_status=verify_transcript,
     )
-    if conversation_data and await run_blocking(
-        db_executor, _upload_was_deleted, uid, conversation_id, conversation_data
-    ):
+    if conversation_data and await _upload_was_deleted(uid, conversation_id, conversation_data):
         return ConversationFinalizationDisposition.fenced, None, None
     if not conversation_data:
         # A prior delivery can have durably completed fanout just before the
