@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from config import repeat_work, sync_reprocess
+from database import conversation_tombstones
 from database import conversations
 from models.structured import Structured
 from utils.conversations import llm_input_dedupe as dedupe
@@ -352,6 +353,7 @@ async def test_deferred_eager_task_survives_tombstone_and_builds_after_rollback(
     from copy import deepcopy
     from utils import cloud_tasks
 
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
     sync = sync_router_module
     files = [dict(id='legacy-file', chunk_timestamps=[1000.0])]
     monkeypatch.setenv('PLAYBACK_ON_DEMAND_ENABLED', 'false')
@@ -525,6 +527,8 @@ async def test_demand_worker_drains_after_flag_rollback_and_reuses_same_artifact
 
 
 def test_client_aliases_resolve_to_current_source_without_reusing_old_artifact(sync_router_module, monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     from utils.other.playback_identity import retain_aliases
 
     previous = [{'id': 'old', 'chunk_timestamps': [1000], 'legacy_ids': ['older']}]

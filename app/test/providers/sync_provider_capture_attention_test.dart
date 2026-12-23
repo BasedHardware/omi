@@ -41,7 +41,7 @@ class _FakeSyncs {
   bool get isStorageSyncing => false;
   bool get isSdCardSyncing => false;
 
-  void clearUserData() {}
+  void clearUserData({String? ownerUid}) {}
 }
 
 class _FakeWalService implements IWalService {

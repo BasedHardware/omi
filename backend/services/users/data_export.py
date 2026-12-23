@@ -8,6 +8,7 @@ from itertools import chain
 from typing import IO, Any, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
+from database.conversation_disclosure import disclose
 from database import conversations as conversations_db
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
@@ -335,6 +336,8 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     yield '  "conversations": [\n'
     first = True
+    incomplete = False
+    restricted = False
     raw_conversations = iter_portability_guarded(
         conversations_db.iter_all_conversations(uid, include_discarded=True, include_recordings=True)
     )
@@ -400,10 +403,18 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
                 continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
+            visible = disclose(uid, conv)
+            incomplete |= visible.incomplete
+            if visible.row is not conv:
+                restricted = True
+                if isinstance(conv_id, str) and conv_id:
+                    quarantined_conv_ids.add(conv_id)
+            if visible.row is None:
+                continue
             if not first:
                 yield ",\n"
             first = False
-            yield "    " + _dumps_record(conv, indent=4)
+            yield "    " + _dumps_record(visible.row, indent=4)
     finally:
         raw_conversations.close()
     yield "\n  ],\n"
@@ -612,7 +623,11 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     yield "\n"
 
-    if memories_spool is None:
+    if restricted:
+        yield ',\n  "recording_redactions": {"applied": true}'
+    if incomplete:
+        yield ',\n  "export_complete": false\n}\n'
+    elif memories_spool is None:
         yield ',\n  "export_complete": true\n}\n'
     else:
         yield "}\n"
