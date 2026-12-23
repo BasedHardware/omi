@@ -270,7 +270,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		t.Fatal("parked chunk opened a processing placeholder")
 	}
 	freeScope(func(a queue.Admitting) error {
-		backlog, err := s.ProcessHeld(ctx, a, "release", sessionstore.AudioPlan{Plan: "basic", Now: now})
+		backlog, err := s.ProcessHeld(ctx, a, "release", sessionstore.AudioPlan{Plan: "basic", NewFree: true, Now: now})
 		if err == nil && backlog.State != "processing" {
 			t.Fatalf("release state = %q", backlog.State)
 		}
