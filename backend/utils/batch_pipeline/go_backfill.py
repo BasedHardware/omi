@@ -91,7 +91,7 @@ def terminal_hold(uid, content_id, handle):
         row.get('found') is True
         and row.get('job_id') == handle
         and terminal
-        and type(seconds) in (int, float)
+        and (type(seconds) is int or type(seconds) is float)
         and math.isfinite(seconds)
         and 0 <= seconds <= 128 * 7200
     ):
@@ -106,7 +106,7 @@ def settle_journal(repo, uid, key, dispatch, handle):
     if (
         row.get('found') is not True
         or row.get('job_id') != handle
-        or type(seconds) not in (float, int)
+        or (type(seconds) is not float and type(seconds) is not int)
         or not math.isfinite(seconds)
         or not 0 <= seconds <= 128 * 7200
     ):

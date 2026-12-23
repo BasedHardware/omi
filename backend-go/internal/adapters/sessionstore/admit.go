@@ -419,8 +419,6 @@ type sessionCandidate struct {
 	Kind session.Kind
 }
 
-var reopenBoundSessionSQL = strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
-
 // bindSession picks the chunk's session. Capture-gap binding joins only
 // sessions of the chunk's kind. A native recording must name its recording
 // conversation, and a conversation is owned by sessions of one kind.
@@ -471,6 +469,7 @@ func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, ki
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
+	reopenBoundSessionSQL := strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
 	err = tx.QueryRow(ctx, `INSERT INTO sessions AS s(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
 		VALUES ($1,$2,$3,$4,$5,$7,$8)
 		ON CONFLICT (uid,session_id) DO UPDATE SET `+keepOriginalClose+`
