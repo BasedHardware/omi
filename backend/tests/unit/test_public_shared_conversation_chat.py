@@ -408,6 +408,7 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
     firestore.get_all.assert_called_once()
     assert firestore.get_all.call_args.kwargs['field_paths'] == [
         'visibility',
+        'recording',
         'deleted',
         'is_locked',
         'pre_pairing_quarantined',

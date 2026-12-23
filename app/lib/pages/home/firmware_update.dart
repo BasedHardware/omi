@@ -360,6 +360,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     final batteryWarning = _batteryWarning();
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
+      FirmwareUpdateFailure.bluetoothOff => context.l10n.pairingBluetoothOff,
       FirmwareUpdateFailure.install => context.l10n.firmwareUpdateFailedMessage,
       FirmwareUpdateFailure.notInstalled =>
         firmwareNotInstalledMessage(context.l10n, widget.device, observedFirmwareVersion ?? ''),

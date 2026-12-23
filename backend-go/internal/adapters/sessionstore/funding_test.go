@@ -41,7 +41,7 @@ func holdEntitlement(t *testing.T, s *Store, held bool) {
 func processHeld(t *testing.T, s *Store, q *queue.Store) {
 	t.Helper()
 	if err := q.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
-		v, err := s.ProcessHeld(t.Context(), sc.Admitting(), "explicit-choice", AudioPlan{Now: time.Unix(1800000000, 0)})
+		v, err := s.ProcessHeld(t.Context(), sc.Admitting(), "explicit-choice", AudioPlan{NewFree: true, Now: time.Unix(1800000000, 0)})
 		if err == nil && v.State != "processing" {
 			t.Fatalf("process = %+v", v)
 		}
@@ -164,7 +164,7 @@ func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ExpireAuthorized(ctx); err != nil {
+	if err = s.ExpireAuthorized(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
 	var paid int

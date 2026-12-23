@@ -35,16 +35,58 @@ type timedSpeaker struct {
 
 func urlUUID(name string) string { return uuid.NewSHA1(uuid.NameSpaceURL, []byte(name)).String() }
 
+// speechRounding is one 16 kHz sample, the tolerance session.SpeechLength
+// allows between a chunk's speech and its audio.
+const speechRounding = 1.0 / 16000
+
+// repairSpeech replaces an unusable speech total. A total over the audio by
+// rounding is the whole chunk; any other is measured from the words, without
+// the speech spans that no longer agree with it.
+func (p *speechPayload) repairSpeech(stored float64) {
+	if p.SpeechSeconds > 0 && p.SpeechSeconds <= p.AudioSeconds+speechRounding && math.Abs(p.SpeechSeconds-stored) <= speechRounding {
+		p.SpeechSeconds = min(p.SpeechSeconds, p.AudioSeconds)
+		return
+	}
+	p.Spans, p.SpeechSeconds = nil, 0
+	for _, word := range p.Words {
+		if len(word.Timestamp) == 2 {
+			p.SpeechSeconds += max(0, word.Timestamp[1]-word.Timestamp[0])
+		}
+	}
+	p.SpeechSeconds = min(p.SpeechSeconds, p.AudioSeconds)
+}
+
+// CheckResult reports whether publication can read a chunk's result.
+func CheckResult(c session.Chunk) error {
+	var meta session.Metadata
+	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+		return session.ErrInvalid
+	}
+	_, err := chunkSpan(c, meta, "")
+	return err
+}
+
+func chunkSpan(c session.Chunk, meta session.Metadata, conversation string) (rules.SessionSpan, error) {
+	media, err := decodeSpeech(c, meta, conversation)
+	if err != nil {
+		return rules.SessionSpan{}, err
+	}
+	incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
+		Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true, VendorTurns: true,
+		Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID, Language: meta.Language},
+	})
+	return rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Scope: "final:batch:" + string(c.Key), Incoming: incoming}, err
+}
+
 func decodeSpeech(c session.Chunk, meta session.Metadata, conversation string) (rules.AssignmentMedia, error) {
 	var p speechPayload
 	duration := c.CaptureEnd - c.CaptureStart
 	if json.Unmarshal(c.Result, &p) != nil || !(p.AudioSeconds > 0 && p.AudioSeconds <= 7200) ||
 		math.Abs(p.AudioSeconds-duration) > 0.1+1.0/16000+1e-9 ||
-		!(p.SpeechSeconds > 0 && p.SpeechSeconds <= p.AudioSeconds) ||
-		math.Abs(p.SpeechSeconds-c.SpeechSeconds) > 1.0/16000 ||
 		p.RecoveryVersion != 0 && p.RecoveryVersion != 1 {
 		return rules.AssignmentMedia{}, ErrPlan
 	}
+	p.repairSpeech(c.SpeechSeconds)
 	m := rules.AssignmentMedia{SegmentID: string(c.Key), OwnerID: c.UID, ConversationID: conversation,
 		CaptureAt: c.CaptureStart, Duration: duration, AudioSeconds: p.AudioSeconds,
 		SpeechSeconds: p.SpeechSeconds, Provider: p.WordsProvider, Language: p.Language, RecoveryVersion: p.RecoveryVersion}
@@ -70,4 +112,36 @@ func assignmentTurns(values []timedSpeaker) []rules.AssignmentTurn {
 		out[i] = rules.AssignmentTurn{Start: v.Start, End: v.End, Speaker: v.Speaker}
 	}
 	return out
+}
+
+// sessionSpans leaves out a chunk whose result cannot be read, so it does not
+// hold back the rest. When no chunk can be read the session stays unpublished.
+func (s SessionWriter) sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionSpan, error) {
+	spans := make([]rules.SessionSpan, 0, len(chunks))
+	var unreadable error
+	for _, c := range chunks {
+		if c.UID != row.UID || c.SessionID != row.ID || c.State != session.Complete {
+			return nil, session.ErrInvalid
+		}
+		var meta session.Metadata
+		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+			return nil, session.ErrInvalid
+		}
+		span, err := chunkSpan(c, meta, row.ConversationID)
+		if err != nil {
+			if meta.PhoneRetry {
+				return nil, err
+			}
+			unreadable = err
+			continue
+		}
+		spans = append(spans, span)
+	}
+	if len(spans) == 0 && unreadable != nil {
+		return nil, unreadable
+	}
+	if skipped := len(chunks) - len(spans); skipped > 0 {
+		s.count("flush", "skipped_result", skipped)
+	}
+	return spans, nil
 }

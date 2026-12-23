@@ -26,6 +26,7 @@ import utils.stt.pre_recorded  # noqa: F401
 import utils.sync.capture  # noqa: F401
 
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from database.legal_holds import DestructiveOperationInProgress
 from google.api_core import exceptions as api_exceptions
 
 from config.policy import ProjectionPolicy
@@ -543,6 +544,7 @@ def test_retired_record_target_quarantines_even_on_fresh_rows(monkeypatch):
         (api_exceptions.ServiceUnavailable('503'), True),
         (api_exceptions.Aborted('409'), True),
         (api_exceptions.TooManyRequests('429'), True),
+        (DestructiveOperationInProgress('account gate held'), True),
         (ValueError('payload contract'), False),
         (TypeError('bug'), False),
         (KeyError('bug'), False),

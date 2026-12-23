@@ -63,7 +63,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout immutable deployment controls
         uses: actions/checkout@v7
@@ -96,7 +103,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: main
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Admit exact production source
         id: admitted-source

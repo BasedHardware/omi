@@ -90,7 +90,10 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
             )
             for key, path in registry.section("task_data").items()
         },
-        "other_data": {key: [{"id": f"{path}-1"}] for key, path in registry.section("other_data").items()},
+        "other_data": {
+            **{key: [{"id": f"{path}-1"}] for key, path in registry.section("other_data").items()},
+            "transcript_corrections": [],  # its id names no exported conversation
+        },
         "nested_records": [],
         "export_manifest": {"left_out": {}, "undeclared": []},
         "chat_messages": [{"id": "msg1", "created_at": "2026-01-02T03:04:05+00:00"}],

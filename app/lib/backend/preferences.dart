@@ -17,6 +17,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences_quarantine.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -1434,6 +1435,9 @@ class SharedPreferencesUtil {
 
   int get conversationCacheSession => _conversationCacheReadSession;
 
+  /// Invalidates queued work even on a rapid sign-out and sign-in to the same uid.
+  int get accountSession => _conversationCacheReadSession;
+
   /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
   /// write stores a new list object, the counters cover clear and init, and the owner's persisted
   /// evictions are the deletion filter's input.
@@ -1840,15 +1844,21 @@ class SharedPreferencesUtil {
   /// Clears persisted user identity and server-backed display caches while
   /// preserving device, onboarding, permissions, and offline recording state.
   void clearUserDisplayCache() {
-    _conversationCacheReadSession++;
     final ownerUid = uid;
-    if (ownerUid.isNotEmpty) _scopeLegacyUserData(ownerUid);
     authToken = '';
     tokenExpirationTime = 0;
     uid = '';
     email = '';
     givenName = '';
     familyName = '';
+    clearAccountDisplayData(ownerUid);
+  }
+
+  /// A direct account switch may already have installed the new credentials.
+  /// Drop the previous account's display data without touching those credentials.
+  void clearAccountDisplayData(String ownerUid) {
+    _scopeLegacyUserData(ownerUid);
+    _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
     cachedMessages = <ServerMessage>[];
     cachedPeople = <Person>[];
@@ -2028,6 +2038,7 @@ class SharedPreferencesUtil {
 
   Future<bool> remove(String key) async {
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
+    if (key == 'uid') _conversationCacheReadSession++;
     final removal = _preferences?.remove(key);
     _noteAccountBtDevice(key);
     return await removal ?? false;
@@ -2050,19 +2061,22 @@ class SharedPreferencesUtil {
     if (prefs == null) return false;
     // "Use a Different Account" resets even device settings. The pending owner
     // belongs to the recording index and must survive until its stamp commits.
+    final keys = prefs.getKeys();
     if (keep.isEmpty) {
-      if (!prefs.containsKey(ownerStampPendingKey)) {
+      if (!keys.any(isRecordingWaitsKey) && !prefs.containsKey(ownerStampPendingKey)) {
         final cleared = prefs.clear();
         _noteAccountBtDevice('uid');
         return cleared;
       }
       keep = const {ownerStampPendingKey};
     }
-    for (final key in prefs.getKeys().difference(keep)) {
+    for (final key in keys.difference(keep)) {
+      if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
     }
+    await retainRecordingParks(prefs);
     return true;
   }
 }

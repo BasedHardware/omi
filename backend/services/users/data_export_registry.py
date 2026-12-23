@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Collection, Iterator, Mapping, Optional
 
 from database.open_loops import reveal as reveal_open_loop
 from database.review_store import decode_doc
@@ -31,6 +32,9 @@ class Export:
     key: str = ''
     decode: Optional[Callable[[str, Row], Row]] = None
     drop: tuple[str, ...] = ()
+    # Set when rows repeat what was said. 'row': judge the whole row. 'id': the row is stored under its
+    # conversation's id. Any other value names the list field whose items are judged one by one.
+    speech: str = ''
 
 
 def _review(uid: str, row: Row) -> Row:
@@ -97,6 +101,67 @@ def decode_row(uid: str, entry: Export, row: Mapping[str, Any]) -> Row:
     return result
 
 
+_CONVERSATION_PATH = re.compile(r'(?:conversations|transcript_corrections)/([^/#\s]+)')
+_QUOTES = ('quote', 'snippet', 'evidence', 'context')
+
+
+def _conversation_refs(value: Any) -> Iterator[Any]:
+    """Every conversation id a stored row names, in each form its writers use."""
+    if isinstance(value, str):
+        if match := _CONVERSATION_PATH.match(value):
+            yield match[1]
+    elif isinstance(value, Mapping):
+        if value.get('type') == 'conversation':
+            yield value.get('id')
+        if value.get('source_kind') == 'conversation':
+            yield value.get('source_id')
+        if value.get('collection') in ('conversations', 'transcript_corrections'):
+            yield value.get('document_id')
+        for key, item in value.items():
+            if key.endswith('conversation_id') and item:
+                yield item
+            elif key.endswith('conversation_ids'):
+                yield from item or ()
+            elif key == 'conversation_refs':
+                yield from (ref.get('id') for ref in item or ())
+            yield from _conversation_refs(key)
+            yield from _conversation_refs(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _conversation_refs(item)
+
+
+def _quotes_speech(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return any(
+            (key in _QUOTES and bool(item) and not isinstance(item, list)) or _quotes_speech(item)
+            for key, item in value.items()
+        )
+    return isinstance(value, (list, tuple)) and any(_quotes_speech(item) for item in value)
+
+
+def without_cut_speech(entry: Export, row: Row, whole: Collection[str]) -> Optional[Row]:
+    """The row, unless it repeats speech from a conversation that is not whole in the file.
+
+    ``whole`` holds the exported conversations with nothing deleted from them. A conversation the user deleted
+    never appears in the export loop at all, so absence from ``whole`` is the only safe test. A quote whose
+    conversation is not named cannot be tested, so it stays out.
+    """
+
+    def allowed(value: Any) -> bool:
+        refs = list(_conversation_refs(value))
+        return all(isinstance(ref, str) and ref in whole for ref in refs) if refs else not _quotes_speech(value)
+
+    if not entry.speech:
+        return row
+    if entry.speech == 'id':
+        return row if row.get('id') in whole else None
+    if entry.speech == 'row':
+        return row if allowed(row) else None
+    items = row.get(entry.speech)
+    return {**row, entry.speech: [item for item in items if allowed(item)]} if isinstance(items, list) else row
+
+
 _READER = Export('reader')
 _TASK = Export('task_data')
 _REVIEW_DATA = Export('memory_review_data')
@@ -104,7 +169,7 @@ _LEDGER = Export('memory_ledger_data')
 _JIT = Export('jit_data')
 _TOP = Export('top')
 _OTHER = Export()
-_REVIEWED = Export(decode=_review)
+_REVIEWED = Export(decode=_review, speech='row')
 _NESTED = Export('nested_records')
 
 _SECRET = 'holds sign-in tokens, keys or one-time link proofs'
@@ -181,19 +246,19 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'short_term': _OTHER,
     'files': _OTHER,
     'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
-    'daily_summaries': Export(decode=_daily_summary),
+    'daily_summaries': Export(decode=_daily_summary, speech='row'),
     'wrapped': _OTHER,
     'x_posts': _OTHER,
-    'open_loops': Export(decode=_loop),
-    'open_loop_cards': Export(decode=_loop),
+    'open_loops': Export(decode=_loop, speech='row'),
+    'open_loop_cards': _DERIVED,
     'open_loop_claims': _LEASE,
-    'dream_vocabulary': _REVIEWED,
+    'dream_vocabulary': Export(decode=_review, speech='source'),
     'review_proposals': _REVIEWED,
     'review_answers': _REVIEWED,
     'review_changes': _REVIEWED,
     'review_do_not_redo': _REVIEWED,
-    'transcript_corrections': _REVIEWED,
-    'proactivity_items': Export(decode=_proactivity),
+    'transcript_corrections': Export(decode=_review, speech='id'),
+    'proactivity_items': Export(decode=_proactivity, speech='row'),
     'proactivity_preferences': _OTHER,
     'budget_choice': _OTHER,
     'phone_numbers': Export(decode=_phone_number),
@@ -241,6 +306,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'llm_usage': _BILLING,
     'chat_quota_events': _BILLING,
     'monthly_usage_totals': _BILLING,
+    'go_usage_cursor': _BILLING,
     'free_allowance_months': _BILLING,
     'free_allowance_operations': _BILLING,
     'free_allowance_receipts': _BILLING,

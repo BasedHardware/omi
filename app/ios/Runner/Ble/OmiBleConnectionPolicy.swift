@@ -97,10 +97,28 @@ struct OmiSavedReconnectTelemetry {
 /// within seconds, before Dart has started and asked for the saved pendant.
 /// Tracks which restored pendants still wait for Dart so the manager can hold
 /// one background task across that gap.
+///
+/// A pendant Dart misses within the limit is owed a wake: iOS reports no Bluetooth
+/// state to a background launch it did not start for Bluetooth, so a connect request
+/// left with the OS is the only thing that brings the app back before the user does.
 struct OmiHeadlessAdoptionHold {
     /// Shorter than the background-task allowance, so the hold ends itself.
     static let limit: TimeInterval = 25
     private(set) var waiting: Set<String> = []
+    private var wakes: [String: (attempt: Int, at: TimeInterval)] = [:]
+
+    /// Each wake costs one connection and up to `limit` of runtime: 1, 2, 4, 8, then 15 minutes.
+    static func wakeDelay(attempt: Int) -> TimeInterval {
+        min(900, 60 * pow(2, Double(min(max(attempt - 1, 0), 4))))
+    }
+
+    func owesWake(_ uuid: String) -> Bool { wakes[uuid] != nil }
+
+    /// Seconds until the owed wake may connect; nil when none is owed or Dart still has time.
+    func wakeRemaining(_ uuid: String, now: TimeInterval) -> TimeInterval? {
+        guard !waiting.contains(uuid), let wake = wakes[uuid] else { return nil }
+        return max(0, wake.at - now)
+    }
 
     /// True when the first pendant starts waiting: take the task.
     mutating func wait(_ uuid: String) -> Bool {
@@ -109,12 +127,17 @@ struct OmiHeadlessAdoptionHold {
 
     /// True when Dart manages the last waiting pendant: release the task.
     mutating func adopted(_ uuid: String) -> Bool {
-        waiting.remove(uuid) != nil && waiting.isEmpty
+        wakes.removeValue(forKey: uuid)
+        return waiting.remove(uuid) != nil && waiting.isEmpty
     }
 
     /// The pendants Dart never managed within the limit; non-empty means release the task.
-    mutating func expire() -> Set<String> {
+    mutating func expire(now: TimeInterval) -> Set<String> {
         defer { waiting.removeAll() }
+        for uuid in waiting {
+            let attempt = (wakes[uuid]?.attempt ?? 0) + 1
+            wakes[uuid] = (attempt, now + Self.wakeDelay(attempt: attempt))
+        }
         return waiting
     }
 }

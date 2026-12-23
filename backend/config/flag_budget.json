@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 145,
   "names": {
+    "GOOGLE_CLOUD_PROJECT": {
+      "owner": "Mobile",
+      "review_by": "2027-01-15",
+      "reason": "Use the existing Cloud Run project ID to link sync upload refusals to their request traces (#29267)"
+    },
     "K_SERVICE": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",
@@ -1502,6 +1507,11 @@
     "PENDANT_JOURNAL_SHADOW": {
       "owner": "Goal: Pipeline / SCA-6380",
       "review_by": "2026-12-31"
+    },
+    "SYNC_UPLOAD_RETRY_MARK_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-03-23",
+      "reason": "SCA-10562 kill switch for the retry mark on temporary upload refusals; keep while released apps can stop a file after 72 hours"
     },
     "SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED": {
       "owner": "Goal: Margin",

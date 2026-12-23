@@ -1033,7 +1033,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     }
 
     final firmware = _device?.firmwareRevision;
-    final usesLegacyFraming = (firmware == '3.0.20' || firmware == '3.0.21') &&
+    final usesLegacyFraming = isLegacyRingFirmware(firmware) &&
         ringInfo.infoBytes == 31 &&
         ringInfo.contractVersion == 0 &&
         effectiveCaps == 0;
@@ -1056,7 +1056,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       admittedGeneration: admittedGeneration,
       usesLegacyFraming: usesLegacyFraming,
       legacyNoCaptureMute: legacyNoCaptureMute,
-      legacyAppReclaim: usesLegacyFraming && firmware == '3.0.20',
+      legacyAppReclaim: usesLegacyFraming && RingProtocol.baseFirmwareVersion(firmware) == '3.0.20',
       manual: manual,
       custodyCapable: custodyCapable,
       isStableHardwareSerial: isStableHardwareSerial,

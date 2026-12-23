@@ -223,11 +223,13 @@ extension AppState {
     if active { meetingDetector?.clearPendingCallChange() }
     meetingBoundaryInProgress = true
     log("Transcription: meeting boundary — role=\(transition.nextRole.rawValue)\(callChanged ? " (call changed)" : "")")
+    let attempt = captureAttempt?.attemptId
     let result = await finishConversation(
       finalizationReason: transition.finalizationReason,
       allowEmptyRotation: true,
       nextConversationRole: transition.nextRole,
       finishedAt: MeetingSessionResumePolicy.finalizationTime(mode: audioRecordingMode, offAt: endedAt))
+    guard captureAttempt?.attemptId == attempt else { return }
     if case .busy = result {
       // A non-edge rotation (deferred .meetingEnded, BLE finish, Rewind finish)
       // holds the serializer. The edge stays pending — the in-flight rotation's

@@ -586,9 +586,12 @@ def _endpoint(
     version='1.0.700',
     paywall_plan=True,
     subscription=None,
+    also_active=(),
 ):
-    rule = omi_flags.FlagRule.from_doc(tests.HARD_POSITION_FLAG_KEY, rule_doc)
-    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
+    rules = {tests.HARD_POSITION_FLAG_KEY: omi_flags.FlagRule.from_doc(tests.HARD_POSITION_FLAG_KEY, rule_doc)}
+    for key in also_active:
+        rules[key] = omi_flags.FlagRule.from_doc(key, {'active': True, 'rollout_percentage': 100})
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules=rules))
     writes = []
     with (
         patch.object(
@@ -702,3 +705,114 @@ def test_endpoint_keeps_app_review_builds_out_and_never_holds_them(monkeypatch):
     assert response.model_dump(exclude_none=True) == {} and writes == []
     response, writes = _endpoint(doc, platform='ios', stored=stored, assign=False, monkeypatch=monkeypatch)
     assert response.hard_position == 'hard_start' and response.paywall_dismissible is False
+
+
+# --- the highest released version per platform (``max_version``) -------------------------------------
+
+LIMITED = '{"arms": {"hard_start": 1}, "max_version": {"ios": "1.0.618"}}'
+
+
+def test_a_version_limit_leaves_the_arms_as_they_were():
+    limited = FOUR_ARMS[:-1] + ', "max_version": {"ios": "1.0.618"}}'
+    assert tests.paywall_arms(limited) == tests.paywall_arms(FOUR_ARMS)
+    assert tests.within_max_version(FOUR_ARMS, 'ios', None) and tests.within_max_version(None, 'ios', '9.9.9')
+
+
+@pytest.mark.parametrize(
+    'platform, version, inside',
+    [
+        ('ios', '1.0.617+1880', True),
+        ('ios', '1.0.618', True),
+        ('ios', '1.0.618+1890', True),
+        ('ios', '1.0.619+1898', False),
+        ('ios', '1.1.0', False),
+        ('IOS ', ' 1.0.619+1898 ', False),
+        ('ios', None, False),
+        ('ios', '', False),
+        ('ios', 'latest', False),
+        ('ios', '1.0.618-beta', False),
+        # Android has no value in this payload, and a call that names no platform has none either.
+        ('android', '1.0.619+1895', True),
+        ('android', None, True),
+        (None, '1.0.619+1898', True),
+    ],
+)
+def test_a_phone_above_its_platform_limit_or_with_no_readable_version_is_outside(platform, version, inside):
+    assert tests.within_max_version(LIMITED, platform, version) is inside
+
+
+def test_a_build_number_in_the_limit_is_compared_too():
+    payload = '{"arms": {"hard_start": 1}, "max_version": {"ios": "1.0.619+1894", "android": "1.0.618"}}'
+    assert tests.within_max_version(payload, 'ios', '1.0.619+1894')
+    assert not tests.within_max_version(payload, 'ios', '1.0.619+1898')
+    assert not tests.within_max_version(payload, 'android', '1.0.619+1895')
+
+
+@pytest.mark.parametrize(
+    'limit',
+    ['"1.0.618"', '["ios"]', '{"ios": 1.0}', '{"ios": null}', '{"ios": "newest"}', '{"iphone": "1.0.618"}', 'null'],
+)
+def test_a_wrong_limit_leaves_every_phone_out(limit, monkeypatch):
+    payload = '{"arms": {"hard_start": 1}, "max_version": %s}' % limit
+    for platform, version in (('ios', '1.0.1'), ('android', '1.0.1'), (None, None)):
+        assert not tests.within_max_version(payload, platform, version)
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    response, writes = _endpoint(doc, platform='android', version='1.0.1', monkeypatch=monkeypatch)
+    assert response.model_dump(exclude_none=True) == {} and writes == []
+
+
+def test_endpoint_enrolls_only_versions_up_to_the_platform_limit(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': LIMITED}
+    for version in ('1.0.619+1898', None, 'unknown'):
+        response, writes = _endpoint(doc, platform='ios', version=version, monkeypatch=monkeypatch)
+        assert response.model_dump(exclude_none=True) == {} and writes == []
+    for version in ('1.0.618+1890', '1.0.617+1880'):
+        response, writes = _endpoint(doc, platform='ios', version=version, monkeypatch=monkeypatch)
+        assert (response.hard_position, response.paywall_dismissible) == ('hard_start', False)
+        assert writes == [('hard_position', 'hard_start')]
+    # A platform the payload gives no value is not limited, with or without a version.
+    for version in ('1.0.619+1895', None):
+        response, writes = _endpoint(doc, platform='android', version=version, monkeypatch=monkeypatch)
+        assert response.hard_position == 'hard_start' and writes == [('hard_position', 'hard_start')]
+
+
+def test_endpoint_without_a_limit_enrolls_any_version(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': '{"arms": {"hard_start": 1}}'}
+    for version in ('9.9.9+1', None):
+        response, writes = _endpoint(doc, platform='ios', version=version, monkeypatch=monkeypatch)
+        assert response.hard_position == 'hard_start' and writes == [('hard_position', 'hard_start')]
+
+
+def test_endpoint_hides_a_stored_arm_above_the_limit_and_returns_it_on_a_released_version(monkeypatch):
+    """An account enrolled on a released build and then seen on a build under review (a reviewer's
+    account) is neither held nor shown the arm there, and nothing stored is touched."""
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': LIMITED}
+    stored = {'hard_position': {'arm': 'hard_start'}}
+    for assign in (True, False):
+        response, writes = _endpoint(
+            doc, platform='ios', stored=stored, assign=assign, version='1.0.619+1898', monkeypatch=monkeypatch
+        )
+        assert response.model_dump(exclude_none=True) == {} and writes == []
+    response, writes = _endpoint(
+        doc, platform='ios', stored=stored, assign=False, version='1.0.618+1890', monkeypatch=monkeypatch
+    )
+    assert (response.hard_position, response.paywall_position, response.paywall_dismissible) == (
+        'hard_start',
+        'start',
+        False,
+    )
+    assert writes == []
+
+
+def test_above_the_limit_test_3_treats_the_reader_as_outside_the_hard_position_test(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': LIMITED}
+    response, writes = _endpoint(
+        doc, platform='ios', version='1.0.619+1898', also_active=(tests.PLACEMENT_KEY,), monkeypatch=monkeypatch
+    )
+    assert response.hard_position is None and response.placement in tests.PLACEMENT_ARMS
+    assert writes == [('placement', response.placement)]
+    response, writes = _endpoint(
+        doc, platform='ios', version='1.0.618+1890', also_active=(tests.PLACEMENT_KEY,), monkeypatch=monkeypatch
+    )
+    assert response.hard_position == 'hard_start' and response.placement is None
+    assert writes == [('hard_position', 'hard_start')]

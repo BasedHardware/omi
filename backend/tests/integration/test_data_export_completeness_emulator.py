@@ -66,7 +66,9 @@ def seed(user) -> None:
         collection = user.collection(parent)
         if child:
             collection = collection.document(marker(parent)).collection(child)
-        collection.document(marker(path)).set({**SHAPES.get(path, {}), 'id': marker(path), 'note': marker(path)})
+        # A correction is stored under its conversation's id and exported only while that conversation is whole.
+        key = marker('conversations') if entry.speech == 'id' else marker(path)
+        collection.document(key).set({**SHAPES.get(path, {}), 'id': key, 'note': marker(path)})
 
 
 @pytest.mark.parametrize('streaming', [False, True], ids=['spooled', 'streaming'])
@@ -99,6 +101,7 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
     deleted.set({**SHAPES['conversations'], 'id': 'deleted-one', 'deleted': True})
     for parent in (deleted, user.collection('conversations').document('hard-deleted')):
         parent.collection('prerecorded').document('a').set({'note': 'deleted-segment'})
+    user.collection('transcript_corrections').document('deleted-one').set({'note': 'deleted-segment'})
     user.collection('phone_numbers').document('damaged').set(
         {'data_protection_level': 'enhanced', 'phone_number': 'damaged-ciphertext'}
     )

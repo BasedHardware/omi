@@ -637,19 +637,22 @@ void main() {
       expect(all.where((f) => !_frameInvariant(f)), isNotEmpty);
     });
 
-    test('3.0.20 clean read preserves all frames and advances to the reported end', () async {
-      final (:files, :completed, :advances) = await _syncRead(_notifications(243), firmware: '3.0.20');
-      expect(sha256.convert(encodeWalFrames([for (final f in files) ...f])).toString(), _truthMeta['wal_sha256']);
-      expect(completed, isTrue);
-      expect(advances, [_readStart + _truthRecords.length]);
-    });
+    // A suffixed build has its base version's framing and reclaim quirks.
+    for (final firmware in ['3.0.20', '3.0.20-name.22', '3.0.20+tap7']) {
+      test('$firmware clean read preserves all frames and advances to the reported end', () async {
+        final (:files, :completed, :advances) = await _syncRead(_notifications(243), firmware: firmware);
+        expect(sha256.convert(encodeWalFrames([for (final f in files) ...f])).toString(), _truthMeta['wal_sha256']);
+        expect(completed, isTrue);
+        expect(advances, [_readStart + _truthRecords.length]);
+      });
 
-    test('3.0.20 persists recovered audio without advancing after duplicating notification 4', () async {
-      final result = await _syncRead(_mutate(_notifications(243), 'dup', 4), firmware: '3.0.20');
-      expect(result.files, hasLength(2));
-      // This duplicate can replace a real record with a plausible splice and
-      // still satisfy the advertised record count and leave no pending bytes.
-      expect(result.advances, isEmpty);
-    });
+      test('$firmware persists recovered audio without advancing after duplicating notification 4', () async {
+        final result = await _syncRead(_mutate(_notifications(243), 'dup', 4), firmware: firmware);
+        expect(result.files, hasLength(2));
+        // This duplicate can replace a real record with a plausible splice and
+        // still satisfy the advertised record count and leave no pending bytes.
+        expect(result.advances, isEmpty);
+      });
+    }
   });
 }

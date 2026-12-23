@@ -5,9 +5,10 @@ import base64
 import tempfile
 from datetime import datetime
 from itertools import chain
-from typing import IO, Any, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
+from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
+from database.conversation_disclosure import disclose
 from database import conversations as conversations_db
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
@@ -253,12 +254,13 @@ def _filter_export_records(rows: Iterable[Mapping[str, Any]]) -> Generator[Mappi
             yield row
 
 
-def _section_rows(uid: str, path: str) -> Iterator[Mapping[str, Any]]:
-    """Every row of one declared collection, decoded as declared."""
+def _section_rows(uid: str, path: str, whole: Collection[str]) -> Iterator[Mapping[str, Any]]:
+    """Every row of one declared collection, decoded as declared, without speech from outside ``whole``."""
     entry = cast(registry.Export, registry.USER_COLLECTIONS[path])
     parent, _, child = path.partition('/')
     rows = _iter_user_nested_subcollection(uid, parent, child) if child else _iter_user_subcollection(uid, path)
-    return (registry.decode_row(uid, entry, row) for row in rows)
+    decoded = (registry.decode_row(uid, entry, row) for row in rows)
+    return (row for item in decoded if (row := registry.without_cut_speech(entry, item, whole)) is not None)
 
 
 def _yield_section(name: str, sections: Mapping[str, Iterable[Mapping[str, Any]]]) -> Iterator[str]:
@@ -280,7 +282,7 @@ def _yield_nested_records(uid: str, found: set[str], conversation_ids: Sequence[
             for child in registry.children(parent)
             if getattr(registry.USER_COLLECTIONS[f'{parent}/{child}'], 'section', None) == 'nested_records'
         }
-        # Deleted, failed and quarantined conversations are not in the file, so neither is anything below them.
+        # Deleted, cut, failed and quarantined conversations are not whole in the file, so nothing below them is.
         rows = _iter_user_child_collections(
             uid, parent, wanted, found, parent_ids=conversation_ids if parent == 'conversations' else None
         )
@@ -317,13 +319,15 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     yield '  "conversations": [\n'
     first = True
+    incomplete = False
+    restricted = False
     raw_conversations = iter_portability_guarded(
         conversations_db.iter_all_conversations(uid, include_discarded=True, include_recordings=True)
     )
     claim_status_cache: dict[str, str] = {}
     anchor_by_device: dict[str, datetime | None] = {}
     quarantined_conv_ids: set[str] = set()
-    exported_conv_ids: list[str] = []
+    whole_conv_ids: list[str] = []
 
     def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
@@ -383,21 +387,32 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
                 continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
+            visible = disclose(uid, conv)
+            incomplete |= visible.incomplete
+            if visible.row is not conv:
+                restricted = True
+                if isinstance(conv_id, str) and conv_id:
+                    quarantined_conv_ids.add(conv_id)
+            if visible.row is None:
+                continue
             if not first:
                 yield ",\n"
             first = False
-            if isinstance(conv_id, str) and conv_id:
-                exported_conv_ids.append(conv_id)
-            yield "    " + _dumps_record(conv, indent=4)
+            # Below or beside a cut conversation, no raw transcript, quote or correction has a trustworthy boundary.
+            if visible.row is conv and isinstance(conv_id, str) and conv_id:
+                whole_conv_ids.append(conv_id)
+            yield "    " + _dumps_record(visible.row, indent=4)
     finally:
         raw_conversations.close()
     yield "\n  ],\n"
+
+    whole = frozenset(whole_conv_ids)
 
     # Durable JIT receipts are user data too. They contain no pixels, but the
     # bounded derived vision description and lifecycle metadata remain part of
     # an exhaustive portability export.
     for export_name, path in registry.section('top').items():
-        rows = iter(_section_rows(uid, path))
+        rows = iter(_section_rows(uid, path, whole))
         first_row = next(rows, None)
         if first_row is not None:
             yield f'  "{export_name}": '
@@ -422,7 +437,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         yield from _yield_section(
             section_name,
             {
-                key: _filter_export_records(_section_rows(uid, path))
+                key: _filter_export_records(_section_rows(uid, path, whole))
                 for key, path in registry.section(section_name).items()
             },
         )
@@ -430,7 +445,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     # JIT rows are content-free control/history records, but remain part of
     # the user's retained product history and therefore must be portable.
     yield from _yield_section(
-        'jit_data', {key: _section_rows(uid, path) for key, path in registry.section('jit_data').items()}
+        'jit_data', {key: _section_rows(uid, path, whole) for key, path in registry.section('jit_data').items()}
     )
 
     # Soft-dismissed people stay in the user's portable archive even though
@@ -450,7 +465,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         yield from _yield_section(
             section_name,
             {
-                key: _filter_export_records(_section_rows(uid, path))
+                key: _filter_export_records(_section_rows(uid, path, whole))
                 for key, path in registry.section(section_name).items()
             },
         )
@@ -573,12 +588,16 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     found = set(_list_user_collections(uid))
     yield ",\n"
-    yield from _yield_nested_records(uid, found, exported_conv_ids)
+    yield from _yield_nested_records(uid, found, whole_conv_ids)
     yield ',\n  "export_manifest": ' + _dumps(_export_manifest(found), indent=2)
 
     yield "\n"
 
-    if memories_spool is None:
+    if restricted:
+        yield ',\n  "recording_redactions": {"applied": true}'
+    if incomplete:
+        yield ',\n  "export_complete": false\n}\n'
+    elif memories_spool is None:
         yield ',\n  "export_complete": true\n}\n'
     else:
         yield "}\n"

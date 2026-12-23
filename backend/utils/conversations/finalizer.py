@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from typing import Any
 from enum import Enum
 
@@ -88,21 +87,6 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.live import register_recording, reserve_recording
 
 logger = logging.getLogger(__name__)
-
-
-def _maybe_start_shadow(uid: str, conversation) -> None:
-    # Keep the optional provider/storage import chain off the canonical
-    # finalizer path, including when this module is loaded by isolated tests.
-    if os.getenv('TRANSCRIPTION_SHADOW_ENABLED', 'false').lower() != 'true':
-        return
-    if os.getenv('TRANSCRIPTION_SHADOW_KILL_SWITCH', 'false').lower() == 'true':
-        return
-    try:
-        from utils.conversations.transcription_shadow import maybe_start_shadow
-
-        maybe_start_shadow(uid, conversation)
-    except Exception as error:
-        logger.warning('event=transcription_shadow outcome=admission_failed exception_type=%s', type(error).__name__)
 
 
 def _save_summary_vector_fail_soft(uid: str, conversation) -> None:
@@ -459,13 +443,9 @@ async def _finalize_admitted_conversation(
         # from WebSocket and Cloud Tasks event loops.
         conversation = await run_blocking(db_executor, apply_call_metadata, uid, conversation)
         resolved_language = language or getattr(conversation, 'language', None) or 'en'
-        # Admission only schedules a bounded shadow job. It never awaits audio,
-        # STT or metric persistence and cannot alter this processing input.
         stage = 'processing'
         if conversation.status != ConversationStatus.completed:
             await warm_rollout_cohorts(uid)
-            if not silent_backfill and not historical_tier.is_historical(conversation):
-                _maybe_start_shadow(uid, conversation)
         # Processing decides discard/revival. Register the retained snapshot
         # once, before the coordinator can write its result.
         registered = False

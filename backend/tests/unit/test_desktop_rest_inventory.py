@@ -173,8 +173,6 @@ def test_out_of_scope_prefixes_match_at_least_one_route():
 KNOWN_MISSING_ROUTES: Set[str] = {
     # Desktop calls these but no matching backend route exists — likely dead
     # endpoints or naming drift to be resolved in a follow-up slice.
-    '/v1/action-items/batch-scores',
-    '/v1/goals/completed',
     '/v1/personas/check-username',
     '/v1/personas/generate-prompt',
     '/v3/memories/mark-all-read',
@@ -190,7 +188,7 @@ KNOWN_MISSING_ROUTES: Set[str] = {
     # `unmodeled_success_response_count == 0` gate. They are tracked for a
     # follow-up that adds Pydantic response_models first, then exports them.
     '/v1/personas',
-    '/v1/scores',
+    '/v1/scores',  # apid serves it; never published in the app-client spec
     '/v1/staged-tasks',
     '/v1/staged-tasks/{param}',
     '/v1/staged-tasks/batch-scores',
