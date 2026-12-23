@@ -277,15 +277,27 @@ class WalRetentionRisk {
 }
 
 extension _DrainWaits on LocalWalSyncImpl {
+  /// When a refused row's next daily or weekly retry comes due, for a row the drain may not send yet.
+  int _refusalRetryAt(Wal wal, int nowSeconds) {
+    if (wal.status != WalStatus.uploadRejected || wal.uploadRefusalLastAttemptAt == 0) {
+      return SyncUploadDrain.untilChanged;
+    }
+    for (final interval in const [86400, 7 * 86400]) {
+      final at = wal.uploadRefusalLastAttemptAt + interval;
+      if (at > nowSeconds && wal.refusalRetryDue(at)) return at * 1000;
+    }
+    return SyncUploadDrain.untilChanged;
+  }
+
   /// The earliest time a wait that holds [wal] now can end by itself. Early is safe (the drain only asks
   /// again); late would leave sendable audio for a later pass.
-  int _waitEndsAt(Wal wal, WalCoverageTurn coverage) {
+  int _waitEndsAt(Wal wal, WalCoverageTurn coverage, int nowSeconds) {
     final group = recordingWaitGroupKey(wal);
     final ends = [
       coverage.nextChangeAt(LocalWalSyncImpl._coverageName(wal)),
       _uploadGate.recordingWaitEndsAt(filePath: wal.filePath),
       if (group != null) _uploadGate.recordingWaitEndsAt(recordingGroup: group),
-      if (wal.recordWaitUntil > 0) wal.recordWaitUntil * 1000,
+      if (wal.recordWaitHolds(nowSeconds)) wal.recordWaitUntil * 1000,
     ].whereType<int>();
     return ends.isEmpty ? SyncUploadDrain.untilChanged : max(ends.reduce(min), SyncUploadDrain.unbounded + 1);
   }

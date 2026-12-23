@@ -4506,7 +4506,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         drainPendingChecksForTesting++;
         // A phone batch hold ends on an event this drain does not see.
         if (batchHold?.isHeld(wal) ?? false) return SyncUploadDrain.unbounded;
-        if (!eligible(wal)) return SyncUploadDrain.untilChanged;
+        if (!eligible(wal)) return _refusalRetryAt(wal, batchNowSeconds);
         final waits = checkWait &&
             _isRecordingWaitingWith(
               wal,
@@ -4515,7 +4515,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               groupWaits: groupWaits,
             );
         return waits || _recordWaitHolds(wal, batchNowSeconds, coverage)
-            ? _waitEndsAt(wal, coverage)
+            ? _waitEndsAt(wal, coverage, batchNowSeconds)
             : SyncUploadDrain.ready;
       }
 

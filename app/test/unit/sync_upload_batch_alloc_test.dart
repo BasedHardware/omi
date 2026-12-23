@@ -588,6 +588,42 @@ void main() {
         expect([...paced, ...ready].every((wal) => wal.status == WalStatus.uploaded), isTrue);
       });
 
+      test('a refused WAL whose daily retry comes due during the drain is sent before it ends', () async {
+        final sync = newSync();
+        final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+        final ready = await readyWal('audio_ready.bin', 1790000000, 'c-ready');
+        final refused = await readyWal('audio_refused.bin', 1790000600, 'c-refused')
+          ..markUploadRejected(reasonCode: 'invalid_file', statusCode: 400, nowSeconds: nowSeconds - 86400 + 10)
+          ..uploadRefusalLastAttemptAt = nowSeconds - 86400 + 10;
+        expect(refused.refusalRetryDue(nowSeconds), isFalse);
+        sync.testWals = [ready, refused];
+        // Less than the timed rescan, so only the retry deadline can bring it back.
+        onUpload = () => now = now.add(const Duration(seconds: 12));
+
+        await sync.syncAll();
+
+        expect(uploaded, ['audio_ready.bin', 'audio_refused.bin']);
+      });
+
+      test('a record wait that already ended adds no scan while another wait holds the row', () async {
+        final sync = newSync();
+        final paced = pacedWals(3);
+        for (final wal in paced) {
+          for (var i = 0; i <= walRecordWaitLongAfterAnswers; i++) {
+            wal.noteRecordWait(nowSeconds: now.millisecondsSinceEpoch ~/ 1000 - 86400, longestServerHint: true);
+          }
+          expect(wal.recordWaitUntil, greaterThan(0));
+        }
+        sync.testWals = [...paced, await readyWal('audio_ready.bin', 1790000000, 'c-ready')];
+        await deferrals.defer({RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(paced.first))!}, 600);
+        LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
+
+        await sync.syncAll();
+
+        expect(uploaded, ['audio_ready.bin']);
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1);
+      });
+
       test('a WAL captured mid-drain preempts the remaining backlog without a full rescan', () async {
         final sync = newSync();
         final paced = pacedWals(500);
