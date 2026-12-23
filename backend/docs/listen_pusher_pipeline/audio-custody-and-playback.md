@@ -118,11 +118,10 @@ can carry the matching subset of a committed manifest's frames, with the origina
 manifest pins. A bare transcript range carries no audio release authority. If available,
 `audio_custody.recording_session_id` names the recording bound to the pack's conversation.
 `AUDIO_DURABLE_OUTBOX_ENABLED=false` is the emergency legacy rollback.
-`AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true`
-enables optional lossless FLAC for new mono PCM16 custody writes. Other values
-retain PCM. Both formats retain the same decoded samples and frame positions;
-media hashes pin stored plaintext, while `pcm_sha256` pins original samples.
-Existing FLAC readers remain available with this writer switch off.
+Only literal `true` (default) for `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` allows
+lossless FLAC on new mono PCM16 writes. Other values keep PCM. Both preserve
+frame positions and samples. FLAC stays readable. Media hashes pin plaintext.
+`pcm_sha256` pins samples. See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md).
 `AUDIO_CUSTODY_FRAMED_PERCENT` defaults to `0`, independently of archive percent.
 Admitted v2 16 kHz pusher windows retain frame starts, sample counts and gap
 markers across send pauses. The 60 s / 16 MiB and 4096-frame bounds still
