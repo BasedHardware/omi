@@ -99,11 +99,18 @@ type Ports struct {
 	Clock    clock.Clock
 	// Mode is typed configuration, read once by the binary.
 	Mode PointerMode
+	// Bridge is the Sparkle key-rotation bridge; the zero value is none.
+	Bridge rules.SparkleBridge
+	// BridgeMissed reports that the bridge was due but the release list could not supply it.
+	BridgeMissed func(tag string)
 }
 
 func (p Ports) validate() error {
 	if p.Registry == nil || p.Releases == nil || p.Pointers == nil || p.Previews == nil || p.Policies == nil || p.Notices == nil || p.Clock == nil {
 		return errors.New("updates: every port and a clock are required")
+	}
+	if p.Bridge != (rules.SparkleBridge{}) && p.BridgeMissed == nil {
+		return errors.New("updates: a Sparkle bridge needs a miss report")
 	}
 	if p.Mode != PointersPrimary && p.Mode != PointersLegacy {
 		return errors.New("updates: a pointer mode is required")

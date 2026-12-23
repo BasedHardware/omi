@@ -39,6 +39,9 @@ type world struct {
 	notice       *rules.Notice
 
 	mode updates.PointerMode
+
+	bridge       rules.SparkleBridge
+	bridgeMisses []string
 }
 
 func (w *world) Load(_ context.Context, call apix.Call, feed updates.Feed) (updates.ReleaseList, error) {
@@ -97,6 +100,7 @@ func (w *world) unit(t *testing.T) apix.Unit {
 	}
 	unit, err := updates.Unit(updates.Ports{
 		Registry: w, Releases: w, Pointers: w, Previews: w, Policies: w, Notices: w.notices(), Clock: clock.Fixed{T: now}, Mode: mode,
+		Bridge: w.bridge, BridgeMissed: func(tag string) { w.bridgeMisses = append(w.bridgeMisses, tag) },
 	})
 	if err != nil {
 		t.Fatal(err)

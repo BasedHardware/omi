@@ -30,7 +30,11 @@ from utils.admin_key import has_valid_admin_key
 from database.redis_db import delete_generic_cache
 from utils.desktop_update_resolver import live_cache_key, publish_beta_pointer_release, resolve_pointer_release
 from utils.executors import db_executor, run_blocking
-from utils.github_releases import get_omi_github_releases, extract_key_value_pairs
+from utils.github_releases import (
+    extract_key_value_pairs,
+    get_omi_github_release_by_tag,
+    get_omi_github_releases,
+)
 from utils.beta_candidate_evidence import BetaCandidateAdmissionError
 from utils.beta_breakglass_evidence import build_emergency_beta_manifest, build_signed_beta_manifest
 from utils.log_sanitizer import sanitize
@@ -802,10 +806,139 @@ def _generate_appcast_xml(items: List[Dict], platform: str) -> str:
     return '\n'.join(lines)
 
 
+async def _appcast_items(entries: List[Dict], platform: str, identity: str) -> List[Dict]:
+    """The appcast items one app identity is offered from newest-first entries."""
+    # Deduplicate: latest release per channel
+    seen_channels = set()
+    items: List[Dict] = []
+
+    for entry in entries:
+        channel = entry["channel"]
+        wanted_channel = "beta" if identity == "beta" else "stable"
+        if channel != wanted_channel:
+            continue
+        if channel in seen_channels:
+            continue
+        seen_channels.add(channel)
+
+        release = entry["release"]
+        version_info = entry["version_info"]
+        kv = entry["metadata"]
+
+        changelog = kv.get("changelog") or []
+        mandatory = str(kv.get("mandatory") or "false").lower() == "true"
+        ed_signature = kv.get("edSignature") or ""
+
+        changes = _parse_changelog_to_changes(changelog, release.get("body") or "")
+        if identity == "beta":
+            beta_enclosure = await _resolve_beta_identity_enclosure(entry)
+            if beta_enclosure is None:
+                seen_channels.discard(channel)
+                continue
+            download_url, ed_signature = beta_enclosure
+        else:
+            download_url = _get_sparkle_zip_download_url(release)
+
+        if not download_url:
+            seen_channels.discard(channel)
+            continue
+
+        items.append(
+            {
+                "version": version_info["version"],
+                "shortVersion": version_info["build"],
+                "changes": changes,
+                "date": release.get("published_at"),
+                "mandatory": mandatory,
+                "url": download_url,
+                "platform": platform,
+                "edSignature": ed_signature,
+                "channel": channel,
+            }
+        )
+    return items
+
+
+# Sparkle's User-Agent is "<app name>/<CFBundleShortVersionString> Sparkle/<version>", e.g.
+# "Omi Beta/0.12.585 Sparkle/2.9.4": it carries the marketing version, not CFBundleVersion.
+_SPARKLE_USER_AGENT = re.compile(r'/(\d{1,9}(?:\.\d{1,9}){0,2}) Sparkle/\d', re.ASCII)
+
+
+def _sparkle_client_build(user_agent: Optional[str]) -> Optional[int]:
+    """CFBundleVersion of the calling Sparkle app, or None when the caller is not Sparkle.
+
+    desktop_auto_release.yml derives the build by folding the version's components in base
+    1000 (0.12.585 -> 12585). The same fold leaves a bare build number unchanged.
+    """
+    match = _SPARKLE_USER_AGENT.search(user_agent or '')
+    if not match:
+        return None
+    build = 0
+    for component in match.group(1).split('.'):
+        build = build * 1000 + int(component)
+    return build
+
+
+def _sparkle_bridge() -> Optional[Tuple[int, str]]:
+    """(build, tag) of the EdDSA key-rotation bridge release, or None when it is not configured."""
+    build = os.getenv('OMI_DESKTOP_SPARKLE_BRIDGE_BUILD', '').strip()
+    tag = os.getenv('OMI_DESKTOP_SPARKLE_BRIDGE_TAG', '').strip()
+    if not build and not tag:
+        return None
+    version = _parse_desktop_version(tag)
+    # A build above the tag's own would offer clients already on the bridge that same release forever.
+    if not version or not tag.endswith('-macos') or version['build'] != build:
+        logger.warning('desktop_sparkle_bridge_misconfigured build=%s tag=%s', sanitize(build), sanitize(tag))
+        return None
+    return int(build), tag
+
+
+async def _sparkle_bridge_items(platform: str, identity: str, user_agent: Optional[str]) -> List[Dict]:
+    """The bridge release for a macOS client older than it; empty means serve the latest.
+
+    The bridge is the last release signed with the previous Sparkle key and the first to embed
+    the current one, so an app that trusts only the previous key can always install it.
+    """
+    bridge = _sparkle_bridge() if platform == 'macos' else None
+    if bridge is None:
+        return []
+    bridge_build, tag = bridge
+    client_build = _sparkle_client_build(user_agent)
+    if client_build is None or client_build >= bridge_build:
+        return []
+
+    items: List[Dict] = []
+    try:
+        release = await _find_desktop_release_by_tag(tag) or await get_omi_github_release_by_tag(tag)
+        if release and not release.get('draft'):
+            version = _parse_desktop_version(tag) or {}
+            entry = {
+                'channel': identity,
+                'release': release,
+                # Shown to the user, so without "+build", as a pointer entry shows it.
+                'version_info': {**version, 'version': version['version'].partition('+')[0]},
+                'metadata': extract_key_value_pairs(release.get('body') or ''),
+            }
+            items = [item for item in await _appcast_items([entry], platform, identity) if item['edSignature']]
+    except Exception as exc:
+        logger.warning('desktop_sparkle_bridge_error tag=%s error=%s', tag, sanitize(str(exc)))
+    if not items:
+        record_fallback(
+            component='other',
+            from_mode='desktop_sparkle_bridge',
+            to_mode='desktop_update_latest',
+            reason='config_incomplete',
+            outcome='degraded',
+            log=logger,
+        )
+    return items
+
+
 @router.get("/v2/desktop/appcast.xml")
 async def get_desktop_appcast_xml(
     platform: str = Query(default="macos", pattern="^(macos|windows|linux)$"),
     identity: str = Query(default="stable", pattern="^(stable|beta)$"),
+    user_agent: Optional[str] = Header(default=None, include_in_schema=False),
 ):
     """
     Sparkle appcast XML endpoint for desktop auto-updates.
@@ -820,6 +953,9 @@ async def get_desktop_appcast_xml(
     the same bundle on production APIs with newer Swift. Old Stable clients that
     still request Sparkle channel=beta therefore freeze until macos-stable
     surpasses their build.
+
+    While OMI_DESKTOP_SPARKLE_BRIDGE_BUILD and _TAG are set, a macOS Sparkle client older than
+    the bridge release is offered that release first (see _sparkle_bridge_items).
     """
     try:
         desktop_releases = await _get_live_desktop_releases(platform)
@@ -827,54 +963,9 @@ async def get_desktop_appcast_xml(
         if not desktop_releases:
             raise HTTPException(status_code=404, detail=f"No desktop releases found for platform: {platform}")
 
-        # Deduplicate: latest release per channel
-        seen_channels = set()
-        items = []
-
-        for entry in desktop_releases:
-            channel = entry["channel"]
-            wanted_channel = "beta" if identity == "beta" else "stable"
-            if channel != wanted_channel:
-                continue
-            if channel in seen_channels:
-                continue
-            seen_channels.add(channel)
-
-            release = entry["release"]
-            version_info = entry["version_info"]
-            kv = entry["metadata"]
-
-            changelog = kv.get("changelog") or []
-            mandatory = str(kv.get("mandatory") or "false").lower() == "true"
-            ed_signature = kv.get("edSignature") or ""
-
-            changes = _parse_changelog_to_changes(changelog, release.get("body") or "")
-            if identity == "beta":
-                beta_enclosure = await _resolve_beta_identity_enclosure(entry)
-                if beta_enclosure is None:
-                    seen_channels.discard(channel)
-                    continue
-                download_url, ed_signature = beta_enclosure
-            else:
-                download_url = _get_sparkle_zip_download_url(release)
-
-            if not download_url:
-                seen_channels.discard(channel)
-                continue
-
-            items.append(
-                {
-                    "version": version_info["version"],
-                    "shortVersion": version_info["build"],
-                    "changes": changes,
-                    "date": release.get("published_at"),
-                    "mandatory": mandatory,
-                    "url": download_url,
-                    "platform": platform,
-                    "edSignature": ed_signature,
-                    "channel": channel,
-                }
-            )
+        items = await _sparkle_bridge_items(platform, identity, user_agent) or await _appcast_items(
+            desktop_releases, platform, identity
+        )
 
         xml_content = _generate_appcast_xml(items, platform)
 
