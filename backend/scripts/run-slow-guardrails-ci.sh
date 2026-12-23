@@ -40,8 +40,9 @@ fi
 
 echo "Running slow-marked guardrails across ${#files[@]} file(s)."
 # 1,170 seeded sweeps in one file were 370 s of a 466 s single-process lane (merge-group run 51148136636), so
-# that file gets workers of its own beside the rest. Its xdist_group marks keep every seed of one rate in one
-# worker, because the module fixture asserts on the sum over seeds. The other files stay in one session.
+# that file runs on workers. Its xdist_group marks keep every seed of one rate in one worker, because the module
+# fixture asserts on the sum over seeds. It runs after the other files, never beside them: some of those wait
+# 100 ms for a thread, and failed when the workers took the cores.
 SWEEP=tests/unit/test_live_gate_replay.py
 rest=()
 sweep=()
@@ -53,12 +54,7 @@ if [ "${#sweep[@]}" -ne 1 ] || [ "${#rest[@]}" -eq 0 ]; then
   exit 1
 fi
 run=("$PYTHON_BIN" -m pytest -q -p no:cacheprovider -m "slow and not integration")
-sweep_log="$(mktemp)"
-trap 'rm -f "$sweep_log"' EXIT
-"${run[@]}" -n 3 --dist loadgroup "${sweep[@]}" >"$sweep_log" 2>&1 &
-sweep_pid=$!
 status=0
 "${run[@]}" "${rest[@]}" || status=$?
-wait "$sweep_pid" || status=$?
-cat "$sweep_log"
+"${run[@]}" -n 3 --dist loadgroup "${sweep[@]}" || status=$?
 exit "$status"
