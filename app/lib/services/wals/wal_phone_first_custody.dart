@@ -22,6 +22,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       // repair clear [Wal.onDeviceOnly] again on the next load.
       wal.capturedOnDeviceOnly ??= false;
       wal.keptForAllowance = true;
+      wal.repairAllowanceRecordWait();
     }
     DebugLogManager.logEvent('wal_kept_on_device', {'walIds': wals.map((w) => w.id).toList()});
     await _saveWalsToFile(generation);
