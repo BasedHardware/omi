@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/option"
@@ -291,7 +290,13 @@ func TestUnknownDeleteLeavesTheGateToExpire(t *testing.T) {
 		t.Fatal("released the gate while a delete could still land")
 	}
 	f.onDelete = nil
-	if _, err := f.db.Raw.Doc(eraseGatePath).Update(t.Context(), []firestore.Update{{Path: "expires_at", Value: time.Now().Add(-time.Second)}}); err != nil {
+	gate, err := f.db.Raw.Doc(eraseGatePath).Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := gate.Data()
+	expired["expires_at"] = time.Now().Add(-time.Second)
+	if _, err = gate.Ref.Set(t.Context(), expired); err != nil {
 		t.Fatal(err)
 	}
 	f.hold(holdDocument(true))
