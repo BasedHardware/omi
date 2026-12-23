@@ -222,13 +222,17 @@ def test_merge_publishes_a_stopped_writers_pack_or_stops_before_the_sources_are_
     assert _route(world)['published_for'] == CID
 
 
-def test_merge_stops_before_deleting_media_that_has_no_manifest(world):
+def test_merge_waits_for_media_without_a_manifest_and_succeeds_once_it_is_written(world):
     from utils.other.raw_live_source import publish_pending_packs
 
     _die(world, 'after_media')
     with pytest.raises(RuntimeError, match='could not be published'):
         publish_pending_packs(world.private, UID, CID)
     assert any(blob.data for blob in world.regional.blobs.values())
+    _die(world, 'before_receipt')  # The writer returns and stores the manifest, then stops again.
+    publish_pending_packs(world.private, UID, CID)
+    packs = _strict(world)
+    assert packs and raw_audio_read.read_pack(world.private, packs[0]['path'], UID) == MEDIA * 2
 
 
 def test_merge_ignores_a_reservation_that_holds_no_audio(world):
