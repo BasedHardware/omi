@@ -169,7 +169,9 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (wal.isSyncing) _retryCaptureCommit(wal);
     }
     final now = _now().millisecondsSinceEpoch ~/ 1000;
+    final retries = <Wal, WalRetryState>{};
     for (final wal in verified.keys) {
+      if (wal.retryState case final state?) retries[wal] = state;
       wal.status = WalStatus.synced;
       wal.syncedAt = now;
       wal.keptForTranscriptRecovery = false;
@@ -181,6 +183,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         for (final wal in verified.keys) {
           if (_isTrackedWal(wal)) {
             _keepForTranscriptRepair(wal);
+            wal.restoreRetryState(retries[wal]);
             _retryCaptureCommit(wal);
           }
         }
@@ -352,6 +355,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         if (!_isCurrent(generation) || owner != _currentWalOwnerUid()) return (released: 0, kept: 0);
       }
       final covered = <Wal>[], kept = <Wal>[];
+      final retries = <Wal, WalRetryState>{};
       for (final wal in stamped) {
         if (wal.conversationId != conversationId || !_activeWals.containsIdentity(wal)) continue;
         if (_captureCommitEligible(wal)) {
@@ -362,16 +366,17 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
               spans != null &&
               walCoveredByTranscript(wal, spans, conversationStartSeconds ?? sessionStartSeconds);
           final refused = wal.transcriptMatchedAfter503 != null;
-          if (refused) wal.transcriptMatchedAfter503 = isCovered;
           if (isCovered &&
               (!refused ||
                   proven.containsKey(wal) && proven[wal] == CaptureCommittedJournal.releaseIdentity(owner, wal))) {
+            if (wal.retryState case final state?) retries[wal] = state;
             wal.status = WalStatus.synced;
             wal.syncedAt = nowSeconds;
             wal.audioEvidence ??= WalAudioEvidence.transcriptOnly;
             wal.keptForTranscriptRecovery = false;
             covered.add(wal);
           } else {
+            if (refused) wal.transcriptMatchedAfter503 = isCovered;
             // An uncovered transport-only synced copy reclassifies to miss so
             // fail-closed recovery uploads it instead of status-skipping it.
             _keepForTranscriptRepair(wal);
@@ -407,6 +412,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
                 wal.keptForTranscriptRecovery = false;
               } else {
                 _keepForTranscriptRepair(wal);
+                wal.restoreRetryState(retries[wal]);
               }
             }
           }

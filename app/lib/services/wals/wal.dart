@@ -49,6 +49,8 @@ enum WalStatus {
 
 enum WalStorage { mem, disk, sdcard, flashPage }
 
+typedef WalRetryState = ({bool? matched, bool copy, int answers, int until});
+
 enum SyncMethod { ble }
 
 /// What the phone knows about the server holding a recording's sound. Persisted by name; absent on
@@ -1046,6 +1048,26 @@ class Wal implements CustodyIndexRow {
     _recordWaitCopy = true;
     _recordWaitLongAnswers = longAnswers;
     _recordWaitUntil = until;
+    _changed();
+  }
+
+  /// A provisional transcript release clears these fields before the index commits.
+  WalRetryState? get retryState => _transcriptMatchedAfter503 == null && !_recordWaitCopy
+      ? null
+      : (
+          matched: _transcriptMatchedAfter503,
+          copy: _recordWaitCopy,
+          answers: _recordWaitLongAnswers,
+          until: _recordWaitUntil
+        );
+
+  void restoreRetryState(WalRetryState? state) {
+    if (state == null || _status != WalStatus.miss) return;
+    _changing();
+    _transcriptMatchedAfter503 = state.matched;
+    _recordWaitCopy = state.copy;
+    _recordWaitLongAnswers = state.answers;
+    _recordWaitUntil = state.until;
     _changed();
   }
 

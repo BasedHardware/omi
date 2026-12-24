@@ -13,6 +13,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 
 import '../support/custody_test_helpers.dart';
 import '../support/refactor_flag_adapter.dart';
@@ -47,7 +48,10 @@ void main() {
   var reason = 'record_capture_pending';
   var queued = false;
 
-  Future<LocalWalSyncImpl> open() => custodyLedger(
+  Future<LocalWalSyncImpl> open({Future<void> Function(List<Wal>)? persist, Future<void> Function(Duration)? sleep}) =>
+      custodyLedger(
+        persist: persist,
+        sleep: sleep,
         now: () => now,
         gate: SyncUploadGate(
           limiter: SyncRateLimiter.instance,
@@ -67,6 +71,7 @@ void main() {
             dispatched.add(files.map((file) => file.uri.pathSegments.last).toList());
             bounds.add((conversationId, recordingSessionId, audioStartSeconds, audioEndSeconds));
             if (dispatched.length == 1) {
+              if (reason.isEmpty) throw SyncUploadHttpException.server(http.Response('', 503));
               throw SyncUploadHttpException.server(http.Response(
                   jsonEncode({'code': reason, 'retry_after_seconds': 1800}), 503,
                   headers: {'retry-after': '30', 'x-omi-record-retry': 'missing-jobs-v1'}));
@@ -187,6 +192,94 @@ void main() {
     expect(row.toJson(), isNot(contains('transcript_after_503')));
     expect(dispatched, hasLength(2));
   });
+
+  for (final receiptFirst in [false, true]) {
+    test('failed index save restores 503 protection and wait, receipt first: $receiptFirst', () async {
+      final row = copy(10);
+      final file = await writeWal(directory, row);
+      var fail = false;
+      final ledger = await open(persist: (rows) async {
+        if (fail) throw const FileSystemException('index write failed');
+        await WalFileManager.saveWals(rows);
+      });
+      ledger.testWals = [row];
+      for (var i = 0; i < walRecordWaitLongAfterAnswers; i++) {
+        row.noteRecordWait(nowSeconds: start, longestServerHint: true);
+      }
+      await ledger.syncAll();
+      final deadline = row.recordWaitUntil;
+      expect(deadline, greaterThan(start));
+      Future<void> receipt() => ledger.recordCustodyReceipt(audioReceipt(1000, 2000), owner: 'owner');
+      if (receiptFirst) {
+        await receipt();
+      } else {
+        await confirm(ledger);
+      }
+      expect(row.status, WalStatus.miss);
+      fail = true;
+      await expectLater(receiptFirst ? confirm(ledger) : receipt(), throwsA(isA<FileSystemException>()));
+      fail = false;
+      expect(row.transcriptMatchedAfter503, !receiptFirst);
+      final bytes = await file.readAsBytes();
+      bytes.last = 2;
+      await file.writeAsBytes(bytes);
+      await confirm(ledger);
+      expect(row.status, WalStatus.miss);
+      expect(row.transcriptMatchedAfter503, isTrue);
+      expect(row.recordWaitCopy, isTrue);
+      expect(row.recordWaitLongAnswers, walRecordWaitLongAfterAnswers + 1);
+      expect(row.recordWaitUntil, deadline);
+      expireWait();
+      await ledger.syncAll();
+      expect(dispatched, hasLength(1));
+    });
+  }
+
+  test('a platform 503 is durable before the unpaced drain sleeps', () async {
+    reason = '';
+    final row = copy(10);
+    await writeWal(directory, row);
+    Wal? duringPause;
+    final ledger = await open(sleep: (_) async {
+      if (dispatched.isEmpty || duringPause != null) return;
+      final restarted = await open();
+      await confirm(restarted);
+      duringPause = (await restarted.getAllWals()).single;
+    });
+    ledger.testWals = [row];
+    await ledger.syncAll();
+    expect(dispatched, hasLength(1));
+    expect(duringPause?.status, WalStatus.miss);
+    expect(duringPause?.transcriptMatchedAfter503, isTrue);
+  });
+
+  for (final owner in [null, 'legacy']) {
+    test('old index protects admitted owner $owner without claiming foreign rows', () async {
+      final row = copy(10)..ownerUid = owner;
+      final foreign = copy(20)..ownerUid = 'other';
+      await writeWal(directory, row);
+      await writeWal(directory, foreign);
+      final old = row.toJson();
+      if (owner == null) old.remove('owner_uid');
+      await File('${directory.path}/wals.json').writeAsString(jsonEncode({
+        'wals': [old, foreign.toJson()]
+      }));
+      final ledger = await open();
+      await ledger.syncAll();
+      expect(dispatched, [
+        [row.filePath]
+      ]);
+      final after = await open();
+      await confirm(after);
+      final pending = (await after.getAllWals()).single;
+      expect(pending.ownerUid, owner);
+      expect(pending.status, WalStatus.miss);
+      expect(pending.transcriptMatchedAfter503, isTrue);
+      final other = (await WalFileManager.loadIndexedWals()).singleWhere((w) => w.ownerUid == 'other');
+      expect(other.transcriptMatchedAfter503, isNull);
+      expect(other.recordWaitCopy, isFalse);
+    });
+  }
 
   test('proof for bytes since replaced cannot stop recovery', () async {
     final row = copy(10);
