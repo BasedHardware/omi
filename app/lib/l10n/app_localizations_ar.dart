@@ -34,6 +34,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deleteConversationTitle => 'حذف المحادثة؟';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'تُحذف النسخ السحابية من حسابك وجميع أجهزتك المتزامنة. يصبح الحذف نهائيًا عند انتهاء مهلة التراجع.';
+
+  @override
   String get deleteConversationMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت المرتبطة.';
 
   @override
@@ -9291,6 +9295,27 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'جارٍ الإيقاف…';
 
   @override
+  String get deviceRecordingAfterSetup => 'بعد إكمال الإعداد، اضغط مرتين على زر Omi لبدء التسجيل.';
+
+  @override
+  String get deviceRecordingAutomatic => 'دائمًا';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'يسجّل Omi تلقائيًا.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'تعذّر تأكيد حالة التسجيل. تحقّق من الاتصال وحاول مجددًا.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'متى تريد أن يسجّل Omi؟';
+
+  @override
+  String get deviceRecordingOnDemand => 'عند الطلب';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'عند الاتصال بالهاتف، اضغط على زر Omi مرتين لبدء التسجيل أو إيقافه مؤقتًا.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'تخصيص النقر المزدوج';
 
   @override
@@ -17639,4 +17664,47 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
+
+  @override
+  String get leadAgentTitle => 'الوكيل الرئيسي';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'انقر على قلادتك وتحدث. يتلقى $name ما تقوله ويرد في محادثته الخاصة.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name لم يقم بإعداد الصوت بعد. انسخ هذا الأمر والصقه إلى $name. أي شيء تقوله قبل ذلك سيبقى في الانتظار.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'نسخ أمر إعداد الصوت';
+
+  @override
+  String get leadAgentStatusListening => 'رئيسي · يستمع';
+
+  @override
+  String get leadAgentStatusWebhook => 'رئيسي · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'رئيسي · قيد الانتظار دون اتصال';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'الصوت جاهز';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'أُرسل إلى $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'أُرسل إلى $name · تم التسليم';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'أُرسل إلى $name · في قائمة الانتظار';
+  }
 }

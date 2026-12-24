@@ -13,6 +13,7 @@ import json
 import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -65,6 +66,9 @@ class _Query:
     def __init__(self, docs: List[_Doc]):
         self._docs = docs
 
+    def document(self, cid):
+        return cid
+
     def where(self, **_kwargs):
         return self
 
@@ -113,6 +117,11 @@ class _FakeDb:
     def collection(self, name: str) -> _UsersCollection:
         assert name == 'users'
         return _UsersCollection(self)
+
+    def get_all(self, refs, field_paths, **kwargs):
+        assert field_paths == ['id']
+        marked = {d['id'] for d in self.collections.get('deleted_conversations', [])}
+        return [SimpleNamespace(id=cid, exists=cid in marked) for cid in refs]
 
     def collection_group(self, name: str) -> _Query:
         assert name == 'photos'
@@ -207,6 +216,8 @@ def fake_db(monkeypatch):
     monkeypatch.setattr(data_export, 'get_people', MagicMock(return_value=[]))
     monkeypatch.setattr(data_export, 'export_plugin_user_state', MagicMock(return_value={}))
     monkeypatch.setattr(data_export, 'iter_all_action_items', MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+    monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
     _install_memory_history(monkeypatch, [])
     return db
 
@@ -264,16 +275,24 @@ def test_late_sections_follow_chat_messages_in_both_variants(fake_db, monkeypatc
     streaming_body = _export_body(True)
     streaming_payload = json.loads(streaming_body)
     assert streaming_body.endswith(',\n  "export_complete": true\n}\n')
-    assert list(streaming_payload)[-4:] == [
+    assert list(streaming_payload)[-6:] == [
         'chat_messages',
         'conversation_photo_manifest',
         'frame_requests',
+        'nested_records',
+        'export_manifest',
         'export_complete',
     ]
 
     legacy_payload = json.loads(_export_body(False))
     assert 'export_complete' not in legacy_payload
-    assert list(legacy_payload)[-3:] == ['chat_messages', 'conversation_photo_manifest', 'frame_requests']
+    assert list(legacy_payload)[-5:] == [
+        'chat_messages',
+        'conversation_photo_manifest',
+        'frame_requests',
+        'nested_records',
+        'export_manifest',
+    ]
 
 
 def _corrupt(payload: Dict[str, Any], field: str) -> Dict[str, Any]:
@@ -443,3 +462,20 @@ def test_failing_image_section_yields_no_completion(fake_db, monkeypatch):
     body = ''.join(parts)
     assert '"chat_messages"' in body
     assert not body.endswith(',\n  "export_complete": true\n}\n')
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'support'])
+def test_orphan_attachments_honor_delete_intent_before_bytes(fake_db, monkeypatch, path):
+    from utils.support import dsar_export
+
+    fake_db.collections['deleted_conversations'] = [{'id': 'removed'}]
+    fake_db.photos = [_photo_doc(UID, 'removed', 'photo', {'storage_id': 'photo-object'})]
+    fake_db.collections['frame_requests'] = [
+        dict(id='frame', state='attached', conversation_id='removed', storage_id='frame-object')
+    ]
+    monkeypatch.setattr(conversations_db, 'prepare_photo_for_read', lambda *_: pytest.fail('unexpected photo read'))
+    monkeypatch.setattr(data_export, 'download_frame_request_pixels', lambda *_: pytest.fail('unexpected pixel read'))
+    body = ''.join(dsar_export._export_chunks(UID)) if path == 'support' else _export_body(path == 'stream')
+    payload = json.loads(body)
+    assert 'conversation_photo_manifest' not in payload
+    assert 'frame_requests' not in payload

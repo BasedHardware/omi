@@ -1495,3 +1495,8 @@ def test_third_party_closure_leaves_patch_sensitive_python_markers_undecided(dep
     assert not applies("python_full_version == '3.11'")  # true only for 3.11.0
     assert not applies("python_full_version <= '3.11.99'")
     assert applies("python_full_version != '3.10.4'")
+
+
+def test_pr_source_closure_shares_repo_checkout():
+    workflow = (BACKEND_DIR.parent / '.github/workflows/repo-checks.yml').read_text()
+    assert "if: steps.contracts.outputs.runtime == 'true'\n        run: make runtime-image-source-closure" in workflow

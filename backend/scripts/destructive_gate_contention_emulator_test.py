@@ -22,6 +22,8 @@ memory-deletion 409-storm lane):
 5. A Go session erase and a legal hold contend for ``go_session_erase_gates``:
    exactly one wins each round. The Go side is the transaction of
    ``AcquireEraseGate`` (backend-go docstore/erase_gate.go) in the same shape.
+6. Python background cleanup takes the same gate: it has one winner against a
+   hold and against a Go erase, and never refuses the owner's own writes.
 """
 
 from __future__ import annotations
@@ -223,6 +225,43 @@ def _prove_go_erase_and_hold_have_one_winner(db_client: Any, uid: str) -> None:
     print(f"PASS: Go session erase and legal hold have one winner (erase won {erases} of 10)")
 
 
+def _prove_background_cleanup_blocks_only_holds(db_client: Any, uid: str) -> None:
+    def attempt(call: Any) -> bool:
+        try:
+            call()
+        except (DestructiveOperationInProgress, legal_holds.LegalHoldActive):
+            return False
+        return True
+
+    def acquire() -> None:
+        legal_holds._hold_background_erase_gate(uid, "python", db_client, renew=False)
+
+    def place() -> None:
+        legal_holds.place_legal_hold(uid, issuer="admin", active=True, firestore_client=db_client)
+
+    def live_write() -> None:
+        with legal_holds.external_write_fence(uid, firestore_client=db_client):
+            pass
+
+    erases = 0
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for _ in range(10):
+            erase, hold = pool.submit(attempt, acquire), pool.submit(attempt, place)
+            assert erase.result() != hold.result(), "a cleanup and a hold both won, or both lost"
+            erases += erase.result()
+            _clear(db_client, uid)
+        with legal_holds.background_erase_gate(uid, firestore_client=db_client):
+            assert pool.submit(attempt, live_write).result(), "cleanup refused the owner's own write"
+            assert not pool.submit(attempt, place).result(), "a hold landed during cleanup"
+            assert not pool.submit(attempt, acquire).result(), "two cleanups ran for one owner"
+            legal_holds.assert_background_erase_permitted(uid)
+    place()
+    _clear(db_client, uid)
+    assert _go_erase_gate_transaction(db_client.transaction(), db_client, uid)
+    assert not attempt(acquire), "cleanup ran during a Go session erase"
+    print(f"PASS: background cleanup blocks only holds and other erases (cleanup won {erases} of 10)")
+
+
 def _clear(db_client: Any, uid: str) -> None:
     db_client.document(f"{legal_holds.LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").delete()
     db_client.document(f"{legal_holds.GO_SESSION_ERASE_GATES_COLLECTION}/{uid}").delete()
@@ -232,11 +271,14 @@ def _clear(db_client: Any, uid: str) -> None:
 def main() -> int:
     _assert_emulator_only()
     db_client = firestore.Client(project=PROJECT_ID)
-    proof_uids = [f"gate-contention-proof-{suffix}" for suffix in ("fresh-block", "stale-takeover", "go-erase")]
+    proof_uids = [
+        f"gate-contention-proof-{suffix}" for suffix in ("fresh-block", "stale-takeover", "go-erase", "cleanup")
+    ]
     try:
         _prove_fresh_same_kind_holders_block(db_client, proof_uids[0])
         _prove_stale_takeover_fence(db_client, proof_uids[1])
         _prove_go_erase_and_hold_have_one_winner(db_client, proof_uids[2])
+        _prove_background_cleanup_blocks_only_holds(db_client, proof_uids[3])
     finally:
         for uid in proof_uids:
             _clear(db_client, uid)

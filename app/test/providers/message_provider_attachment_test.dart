@@ -4,8 +4,22 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/message_provider.dart';
+import 'package:omi/utils/logger.dart';
 
 void main() {
+  test('upload failures do not copy exception text to the diagnostic history', () async {
+    final talker = Logger.instance.talker;
+    talker.cleanHistory();
+    addTearDown(talker.cleanHistory);
+    final provider = MessageProvider(
+      filesUploader: (files, {appId}) async => throw const FormatException('private phrase'),
+    );
+    await provider.uploadFiles([File('/tmp/photo.jpg')], null);
+    final logs = talker.history.map((entry) => entry.message).join('\n');
+    expect(logs, contains('uploadFiles failed: FormatException'));
+    expect(logs, isNot(contains('private phrase')));
+  });
+
   // Regression: after a failed upload, uploadedFiles stays empty while selectedFiles
   // holds the picked file; removing the attachment threw RangeError on uploadedFiles.
   test('clearSelectedFile tolerates uploadedFiles shorter than selectedFiles', () {

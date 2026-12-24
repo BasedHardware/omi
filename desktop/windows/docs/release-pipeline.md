@@ -7,9 +7,23 @@ it is **manual only** (`workflow_dispatch`, no `push` trigger): Windows has no e
 CI (no Codemagic), so the same workflow also builds the installer on a `windows-latest`
 runner with electron-builder (NSIS).
 
+## Stage a Beta installer for review
+
+Run the workflow on main with `release_mode=draft_beta`. It builds the dispatch
+commit, stamps the version only on the runner and uploads the four verified
+assets to a draft prerelease. It does not push a tag, synchronize the version
+to main or publish an update. The normal release modes still publish directly.
+
+Record the source SHA, release ID, asset IDs and SHA-256 digests. Scan the
+installer with active, up-to-date Defender on an isolated Windows machine,
+then test installation and upgrade. Before approving publication, recheck
+the IDs, digests, manifest, version availability and both update feeds. If any
+asset changed, repeat qualification. Publish the approved draft itself,
+keeping the prerelease flag. Rerunning a build produces different bytes.
+
 ## What it does
 
-On a manual `workflow_dispatch`:
+For `release_now` and `force_release`:
 
 1. **plan-and-tag** (Ubuntu)
    - Finds the latest `v*-windows` tag (the version source of truth).
@@ -241,9 +255,37 @@ to the owner-tested 1.0.0 installer under `v1.0.1-windows`. The original version
 1.0.1 installer referenced by its manifest crashes on launch. Keep that alias
 intact. Clients using the repository-wide updater need a direct reinstall.
 
-Before a stable release, qualify a signed **production-profile** build on Windows
-with both a clean install and a reinstall over the pinned build. Test restart
-and update discovery. Clearing a prerelease flag does not change Beta endpoints.
+### Stable qualification
+
+For the Windows cleanup fixes in #30101 and #30108, wait until **28 December
+2026 or later** and at least 48 hours of healthy Beta operation, whichever
+comes later. Check for crashes, failed updates and lost recordings. Hold the
+release while any regression remains unresolved.
+
+Qualify a separate **production-profile** build on Windows. Clearing a
+prerelease flag does not change Beta endpoints. Until signing is provisioned,
+an unsigned installer may ship only after all checks below pass. Once signing
+is available, both the installer and the installed executable must have valid
+Authenticode signatures from the expected publisher. A failed signing attempt
+or missing credential after setup blocks release.
+
+1. Record the source commit, version, asset IDs and SHA-256 hashes. Verify the
+   manifest and both installer names against the same release.
+2. Scan the exact installer on an isolated Windows machine with active,
+   up-to-date Microsoft Defender. Require a clean result. Keep Defender and
+   SmartScreen enabled.
+3. Test a clean install and a separate upgrade over the pinned build. Restart
+   the app and check update discovery in both cases. Confirm that pending
+   recordings survive the upgrade.
+4. Recheck the hashes before publishing the tested files. Keep the pinned
+   installer and redirects untouched. Retain a private URL map backup and a
+   verified stable installer for recovery.
+
+If delivery fails, stop offering the affected update first. Restore the last
+verified stable installer for direct download and verify its hash and the
+stable feed independently. Do not restore the broken 1.0.1 manifest or
+assume the updater will downgrade an installed app.
+
 To check a downloaded release directory containing all four assets, run
 `python .github/scripts/verify_windows_release.py <directory> <version>` from
 the repository root with Python 3.11+ and PyYAML installed.

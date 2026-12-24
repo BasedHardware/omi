@@ -85,7 +85,7 @@ func removeQuietEmpty(tx *docstore.Tx, rows quietRows, ref finalization.Ref, rec
 	if linked {
 		return rules.QuietRepair, retireQuiet(tx, rows.jobPath, rows.job, now, "record_orphan_repair")
 	}
-	if err := deleteQuietEmpty(tx, rows.conversationPath, ref, recording, now); err != nil {
+	if err := deleteQuietEmpty(tx, rows, ref, recording, now); err != nil {
 		return rules.QuietWait, err
 	}
 	return rules.QuietRetire, retireQuiet(tx, rows.jobPath, rows.job, now, "")
@@ -104,7 +104,7 @@ func emptyHasSidecars(tx *docstore.Tx, path docstore.Ref, ref finalization.Ref) 
 	return tx.Get(link, &row)
 }
 
-func deleteQuietEmpty(tx *docstore.Tx, path docstore.Ref, ref finalization.Ref, recording recordingLease, now time.Time) error {
+func deleteQuietEmpty(tx *docstore.Tx, rows quietRows, ref finalization.Ref, recording recordingLease, now time.Time) error {
 	tombstone, err := docstore.Doc("users", ref.Owner, "deleted_conversations", ref.ID)
 	if err != nil {
 		return err
@@ -112,8 +112,8 @@ func deleteQuietEmpty(tx *docstore.Tx, path docstore.Ref, ref finalization.Ref, 
 	if err := tx.Update(recording.path, document{"lifecycle_phase": "discarded", "lifecycle_sequence": recording.sequence + 1, "updated_at": now}); err != nil {
 		return err
 	}
-	if err := tx.Set(tombstone, document{"conversation_id": ref.ID, "deleted_at": now}); err != nil {
+	if err := tx.Set(tombstone, docstore.ConversationTombstone(ref.ID, rows.row, now)); err != nil {
 		return err
 	}
-	return tx.Delete(path)
+	return tx.Delete(rows.conversationPath)
 }

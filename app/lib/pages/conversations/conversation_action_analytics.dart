@@ -11,6 +11,10 @@ export 'package:omi/utils/analytics/registry/events.g.dart'
 void trackConversationAction(ConversationActionAction action, ConversationActionSurface surface) =>
     const TypedEvents().emit(ConversationAction(action: action, surface: surface));
 
+/// Count confirmed targets once, before Undo or a server response.
+void trackConversationDeleteConfirmed(ConversationActionSurface surface, int count) => const TypedEvents()
+    .emit(ConversationAction(action: ConversationActionAction.delete, surface: surface, count: count));
+
 /// Where a conversation is when Ask is opened on its page: still going, ended but still being
 /// transcribed or summarised, or finished. [v3] is the account's v3 answer, which gates every
 /// tile-state reader; without it the conversation's own status decides.

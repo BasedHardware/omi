@@ -167,6 +167,42 @@ queryable enqueue clock. Enrichment re-stamps `first_pending_at` on
 supersession or transfer. Terminal job, recovery and projection outcomes and
 the undated legacy claimed projection have no waiting-age buckets.
 
+## People with stuck recordings
+
+The stocks above count rows. `omi_stuck_people{symptom,cause,age}` counts distinct
+people, so judge a fix by this number. The hourly request measures it after the
+waiting ages (`backend/utils/sync/stuck_people.py`). The dashboard panel and the
+`omi-stuck-people-rising` alert follow once the metric serves in production.
+[Why it exists](../listen_pusher_pipeline/changes/2026-12-22-stuck-people-count.md).
+
+| symptom | a person counts when |
+|---|---|
+| `refused_upload` | a file was first refused over a day ago, was never accepted, and was refused again in the last day |
+| `held_upload` | a server job accepted over a day ago has no final status |
+| `either` | one or both; the distinct union, so less than the sum |
+
+A person counts once per symptom, under the cause and age of their oldest stuck item.
+Plan holds, rate limits and day caps are excluded. Refusal causes come from the bounded
+answer attribution of `POST` and `PUT /v2/sync-local-files` and
+`POST /v2/capture-receipts/upload`. Held causes group job states in `HELD_CAUSES`.
+
+- **Read the newest observation per symptom.** A failed measurement
+  leaves the old observation to go stale; it never publishes zero.
+- **`refused_upload` is absent for the first 24 hours** after the recorder ships, and ages
+  start at that moment, so the 30-day bucket fills only after 30 days.
+- **Held age is a lower bound** outside `awaiting_recording`: it is the acceptance time of the
+  owner's first-captured job in the state, not a scan for the oldest acceptance.
+- **Not counted:** committed results that are not yet visible (`batch:committed_hidden`,
+  whose collection has no owner index), Go batch sessions, refusals produced outside the
+  application, and phones that made no attempt in the last day.
+
+Refusals live in Redis as `file hash -> first:last:cause` under a hashed owner, at most
+256 files per person, dropped three days after the last retry. No uid or filename is
+stored, logged or exported. The held count reads one job per person and state, two for
+`awaiting_recording`: about 11,500 reads a pass at the 2026-12-22 stock, or 276,000 a day. A
+person's limit-held jobs are skipped up to 50 deep. A pass stops at 20,000 reads and
+publishes nothing, so the ceiling is 480,000 a day.
+
 ## Cost
 
 At the ten-minute schedule, each count costs
@@ -191,6 +227,18 @@ current-hour cache skips the recovery. If the initial count and its one retry
 both fail, that stock stays closed for the rest of the hour and its observation
 timestamp goes stale. A count from an earlier UTC hour, a malformed value or a
 Redis outage is never published.
+
+On December 23, terminal count RPCs returned `DEADLINE_EXCEEDED` after
+17.6–18.3 seconds with a 20-second client timeout. Failures included the
+first range and later ranges pinned to the first response's read time.
+The two terminal stocks now each share their original 160 seconds across
+eight ranges per attempt. Each range gets the smallest of 30 seconds, the
+configured RPC timeout and the remaining monotonic budget. A configured
+timeout below 20 seconds also reduces the budget to eight times that timeout.
+An expired budget discards the entire attempt. If the pass finishes in a
+different UTC hour, it withholds both terminal readings. Compare `timeout_ms` with
+`elapsed_ms` in `batch_census_range` to check for earlier service deadlines.
+Reverting the SCA-10846 change restores the individual 20-second caps.
 
 The normal hourly allocation remains 81 count RPCs on the claiming pass and 65
 on each ordinary pass. A recovery pass can add up to eight RPCs per failed

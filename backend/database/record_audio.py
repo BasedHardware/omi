@@ -9,7 +9,7 @@ from google.cloud import firestore
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from config.capture_retention import RETAINED_AT
 from config import record_seal_rules
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD, holds_original
 from database.record_wal_merge import RetainedMergeDeferred
 from database import pipeline_ledger, record_pause_custody as custody
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
@@ -35,7 +35,7 @@ def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_clie
         row = current.to_dict() or {}
         if row.get(SETTLED_FIELD) is True and row.get(MERGE_TARGET_FIELD) and row.get('deleted') is True:
             return True
-        if row.get(ORIGINAL_FIELD) or row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD):
+        if holds_original(row) or row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD):
             raise RetainedMergeDeferred('retained merge is not published')
         if row.get('record_audio_removal_pending') is not True:
             tx.update(ref, {'record_audio_removal_pending': True})

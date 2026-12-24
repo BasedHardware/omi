@@ -11,6 +11,7 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
+from utils.action_item_visibility import removed_action_item_sources, visible_action_items
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
@@ -46,6 +47,7 @@ from utils.share_links import build_share_url
 from utils.other import endpoints as auth
 from utils.product_metrics import record_product_event
 from utils.other.list_budget import (
+    ListReadBudget,
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
     list_read_budget_for_request,
@@ -197,7 +199,7 @@ def _get_valid_action_item(uid: str, action_item_id: str) -> dict:
     if not action_item:
         raise HTTPException(status_code=404, detail="Action item not found")
 
-    if action_item.get('deleted', False):
+    if action_item.get('deleted', False) or not visible_action_items(uid, [action_item]):
         raise HTTPException(status_code=404, detail="Action item not found")
 
     if action_item.get('is_locked', False):
@@ -517,13 +519,9 @@ def _serve_action_items_list_from_cache(
     end_date: Optional[datetime],
     due_start_date: Optional[datetime],
     due_end_date: Optional[datetime],
+    budget: Optional[ListReadBudget] = None,
 ):
-    """Return a 304 or a cached 200 when one is available, else None.
-
-    Both return paths read **zero** Firestore documents — that is the entire
-    point of this function and what the ``omi_action_items_list_cache_total``
-    counter proves after a deploy.
-    """
+    """Reuse the page only after checking live markers, including for conditional GETs."""
     ttl = list_cache_ttl_seconds(uid) if lever_enabled('action_items_page', uid) else list_cache_ttl_seconds()
     if ttl <= 0:
         return None
@@ -555,14 +553,21 @@ def _serve_action_items_list_from_cache(
     if lever_enabled('action_items_page', uid) and get_action_items_list_version(uid) != version:
         record_action_items_list_cache('miss')
         return None
+    body = entry['body']
+    rows = body['action_items']
+    visible = visible_action_items(uid, rows, budget=budget)
     etag = entry['etag']
+    if len(visible) != len(rows):
+        # A deletion marker can precede the task write that bumps the cache version.
+        body = {**body, 'action_items': visible}
+        etag = compute_etag(body)
     inm = request.headers.get('if-none-match') if request is not None else None
     if if_none_match_matches(inm, etag):
         record_action_items_list_cache('not_modified')
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
     record_action_items_list_cache('hit')
     return JSONResponse(
-        content=entry['body'],
+        content=body,
         headers={"ETag": etag, "Cache-Control": "private, no-cache"},
     )
 
@@ -642,8 +647,10 @@ def get_action_items(
     enforce_stale_client_list_refusal(request)
     enforce_hot_client_list_ceiling(uid, request)
 
+    budget = list_read_budget_for_request(request, route='action-items')
     cached_response = _serve_action_items_list_from_cache(
         uid,
+        budget=budget,
         request=request,
         limit=limit,
         offset=offset,
@@ -660,7 +667,6 @@ def get_action_items(
     # Pin fills before the Firestore read so an intervening write cannot
     # address an old result with the newer version it just created.
     cache_version = get_action_items_list_version(uid) if lever_enabled('action_items_page', uid) else None
-    budget = list_read_budget_for_request(request, route='action-items')
     action_items = action_items_db.get_action_items(
         uid=uid,
         conversation_id=conversation_id,
@@ -678,7 +684,7 @@ def get_action_items(
     # A lookahead-derived has_more cannot report complete when the budget ended
     # the aggregate scan before the lookahead resolved.
     has_more = truncated or len(action_items) > limit
-    action_items = action_items[:limit]
+    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
 
     response_items = _safe_action_item_responses(action_items, uid=uid)
     if truncated and response is not None:
@@ -734,6 +740,7 @@ def search_action_items(
 
     action_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
     action_items = [item for item in action_items if not item.get('is_locked', False)]
+    action_items = visible_action_items(uid, action_items)
     return {"action_items": _safe_action_item_responses(action_items, uid=uid)}
 
 
@@ -977,6 +984,14 @@ def batch_delete_action_items(
 # *****************************
 
 
+def _require_action_item_conversation(uid: str, conversation_id: str) -> None:
+    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    if not conversation or conversation.get('deleted', False) or removed_action_item_sources(uid, [conversation_id]):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if conversation.get('is_locked', False):
+        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+
+
 @router.get(
     "/v1/conversations/{conversation_id}/action-items",
     response_model=ConversationActionItemsResponse,
@@ -984,11 +999,7 @@ def batch_delete_action_items(
 )
 def get_conversation_action_items(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Get all action items for a specific conversation."""
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    _require_action_item_conversation(uid, conversation_id)
     action_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
     response_items = _safe_action_item_responses(action_items, uid=uid, context=f'conversation {conversation_id}')
 
@@ -1011,11 +1022,7 @@ def get_conversation_action_items_count(conversation_id: str, uid: str = Depends
 
     A task-progress badge (e.g. 2 of 3 done) for a conversation without paging its items.
     """
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    _require_action_item_conversation(uid, conversation_id)
     return action_items_db.get_action_items_count_by_conversation(uid, conversation_id)
 
 
@@ -1121,6 +1128,15 @@ def _enforce_task_share_owner_active(sender_uid: str) -> None:
         raise HTTPException(status_code=503, detail="Shared tasks unavailable") from exc
 
 
+def _visible_shared_tasks(sender_uid: str, task_ids: list[str]) -> list[dict]:
+    items = []
+    for task_id in task_ids:
+        item = action_items_db.get_action_item(sender_uid, task_id)
+        if item and not item.get('deleted', False):
+            items.append({**item, 'id': task_id})
+    return visible_action_items(sender_uid, items)
+
+
 @router.get("/v1/action-items/shared/{token}", response_model=SharedActionItemsResponse, tags=['action-items'])
 def get_shared_action_items(token: str):
     """Public endpoint — get shared task preview (no auth required)."""
@@ -1132,17 +1148,11 @@ def get_shared_action_items(token: str):
     _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
-    # Fetch tasks — only expose description + due_at, skip locked items
-    tasks = []
-    for task_id in task_ids:
-        item = action_items_db.get_action_item(sender_uid, task_id)
-        if item and not item.get('deleted', False) and not item.get('is_locked', False):
-            tasks.append(
-                {
-                    "description": item.get('description', ''),
-                    "due_at": item.get('due_at'),
-                }
-            )
+    tasks = [
+        {"description": item.get('description', ''), "due_at": item.get('due_at')}
+        for item in _visible_shared_tasks(sender_uid, task_ids)
+        if not item.get('is_locked', False)
+    ]
 
     return {
         "sender_name": share_data['display_name'],
@@ -1166,17 +1176,9 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
     _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
-    # Pre-validate: check which items exist and which are locked
-    eligible_ids = []
-    existing_items_count = 0
-    for task_id in task_ids:
-        item = action_items_db.get_action_item(sender_uid, task_id)
-        if item and not item.get('deleted', False):
-            existing_items_count += 1
-            if not item.get('is_locked', False):
-                eligible_ids.append(task_id)
-
-    if existing_items_count == 0:
+    existing = _visible_shared_tasks(sender_uid, task_ids)
+    eligible_ids = [item['id'] for item in existing if not item.get('is_locked', False)]
+    if not existing:
         raise HTTPException(status_code=404, detail="Shared tasks were deleted or not found")
 
     if not eligible_ids:
@@ -1194,9 +1196,8 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
     # permanently preventing the recipient from retrying the missing tasks.
     items_to_create = []
     try:
-        for task_id in eligible_ids:
-            original = action_items_db.get_action_item(sender_uid, task_id)
-            if not original or original.get('deleted', False) or original.get('is_locked', False):
+        for original in _visible_shared_tasks(sender_uid, eligible_ids):
+            if original.get('is_locked', False):
                 continue
 
             new_item = {
@@ -1207,7 +1208,7 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
                     'token': request.token,
                     'sender_uid': sender_uid,
                     'sender_name': share_data['display_name'],
-                    'original_task_id': task_id,
+                    'original_task_id': original['id'],
                 },
             }
             items_to_create.append(new_item)

@@ -1900,6 +1900,29 @@ def test_chunk_window_rejects_invalid_capture_at_buckets_traversal_and_geometry(
         assert pd._derive_slices(uid, cid, 7, _closed_row(), [job], artifacts, archive.name, budget) is None
 
 
+@pytest.mark.parametrize('overlap_ms', [2, 200])
+async def test_overlapping_manifest_is_repeatably_unproven_only_on_strict_upload(strict, monkeypatch, overlap_ms):
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+    entries = [(bytes((0xF8, i + 1)), 320, 1000 + i * 0.02 - (overlap_ms / 1000 if i else 0)) for i in range(4)]
+    pack = _add_custom_opus_pack(archive, 'u1', 'c1', 'overlap', entries, frame_schema=FRAME_SCHEMA)
+    args = dict(
+        uid='u1',
+        cid='c1',
+        source='omi',
+        device='d1',
+        paths=[str(strict.wal_path)],
+        store=strict.store,
+        attestation=_attestation((pack.name, pack.generation, 0, 4)),
+    )
+    original = strict.wal_path.read_bytes()
+    for _ in range(2):
+        assert await pd.evaluate(mode='enforce', **args) == 'frame_overlap'
+    assert await pd.evaluate(mode='shadow', **args) == 'check_failed'
+    assert strict.wal_path.read_bytes() == original
+
+
 def test_unframed_zero_sample_diagnostic_rows_and_empty_run_and_reason_logs(monkeypatch, tmp_path, caplog):
     uid, cid = 'u1', 'c1'
     archive = _MemoryBucket('omi-private-cloud-sync')

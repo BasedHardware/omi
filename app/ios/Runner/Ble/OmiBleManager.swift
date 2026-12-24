@@ -668,6 +668,13 @@ final class OmiBleManager: NSObject {
         flutterApi = api
     }
 
+    // Flutter may destroy its context during the disconnect or termination
+    // notification. Drain on the delegate callback, while the channel is live.
+    func detachFlutterApi() {
+        audioBatches.flushAll()
+        flutterApi = nil
+    }
+
     // MARK: - Scanning
 
     func startScan(timeout: Int, serviceUuids: [String]) {
@@ -1549,7 +1556,6 @@ final class OmiBleManager: NSObject {
     }
 
     @objc private func markCleanExit() {
-        audioBatches.flushAll()
         try? SafeDefaults.store(.bool(false), forKey: "ble_diagnostics_run_open")
     }
 

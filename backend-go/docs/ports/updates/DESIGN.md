@@ -36,6 +36,17 @@ Only Redis cache fills and refreshes write data. Both runtimes share live
 and last-known-good keys. Go also records the release list refresh time.
 The process remembers the highest generation read from Firestore per channel.
 
+## Sparkle key-rotation bridge
+
+`OMI_DESKTOP_SPARKLE_BRIDGE_BUILD` and `OMI_DESKTOP_SPARKLE_BRIDGE_TAG` name one macOS release,
+the last signed with the previous EdDSA key and the first to embed the current one. While both
+are set and the channel's latest build is past the bridge, the appcast offers it to a Sparkle
+client whose User-Agent version is older. A channel at or before the bridge serves its own latest,
+so a bridge still on Beta never reaches Stable. Unset, or not naming one release, means off. If
+the release list lacks it, GitHub is asked for the tag and the answer is cached (Go in Redis,
+Python in memory): one hour when found, one minute when not. If it still cannot be served, the
+latest is, and `desktop_sparkle_bridge_missed` is logged.
+
 ## Crash and race table
 
 | Event | Result |

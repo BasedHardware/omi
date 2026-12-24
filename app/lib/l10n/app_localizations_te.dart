@@ -34,6 +34,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deleteConversationTitle => 'సంభాషణను తొలగించాలా?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'మీ ఖాతా మరియు సింక్ చేసిన అన్ని పరికరాల నుంచి క్లౌడ్ కాపీలు తొలగించబడతాయి. రద్దు చేసే సమయం ముగిశాక వాటిని తిరిగి పొందలేరు.';
+
+  @override
   String get deleteConversationMessage => 'ఇది సంబంధిత జ్ఞాపకాలు, పనులు మరియు ఆడియో ఫైల్‌లను కూడా తొలగిస్తుంది.';
 
   @override
@@ -9396,6 +9400,29 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'ఆఫ్ అవుతోంది…';
 
   @override
+  String get deviceRecordingAfterSetup => 'సెటప్ తర్వాత రికార్డింగ్ ప్రారంభించడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.';
+
+  @override
+  String get deviceRecordingAutomatic => 'ఎల్లప్పుడూ ఆన్‌లో';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ఆటోమేటిక్‌గా రికార్డ్ చేస్తుంది.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'రికార్డింగ్ స్థితిని నిర్ధారించలేకపోయాం. కనెక్షన్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi ఎప్పుడు రికార్డ్ చేయాలి?';
+
+  @override
+  String get deviceRecordingOnDemand => 'అవసరమైనప్పుడు';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'ఫోన్ కనెక్ట్ అయి ఉన్నప్పుడు, రికార్డింగ్ ప్రారంభించడానికి లేదా పాజ్ చేయడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'డబుల్ ట్యాప్‌ను అనుకూలీకరించండి';
 
   @override
@@ -17819,4 +17846,47 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'పునరుద్ధరణ పూర్తి కాలేదు';
+
+  @override
+  String get leadAgentTitle => 'లీడ్ ఏజెంట్';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'మీ పెండెంట్‌ను నొక్కి మాట్లాడండి. మీరు చెప్పినది $nameకి చేరుతుంది మరియు అది దాని స్వంత చాట్‌లో స్పందిస్తుంది.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ఇంకా వాయిస్ సెటప్ చేయలేదు. ఈ ప్రాంప్ట్‌ను కాపీ చేసి $nameకి పేస్ట్ చేయండి. అంత వరకు మీరు చెప్పేది దాని కోసం వేచి ఉంటుంది.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయండి';
+
+  @override
+  String get leadAgentStatusListening => 'లీడ్ · వింటున్నది';
+
+  @override
+  String get leadAgentStatusWebhook => 'లీడ్ · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'లీడ్ · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'వాయిస్ సిద్ధంగా ఉంది';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '$nameకి పంపబడింది';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '$nameకి పంపబడింది · చేరింది';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '$nameకి పంపబడింది · క్యూలో ఉంది';
+  }
 }

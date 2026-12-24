@@ -91,6 +91,7 @@ export class TranscriptionSocket {
   private refused = false; // The server said the next attempt would fail too
   private outage: { startedAt: number; deadline: ReturnType<typeof setTimeout> } | null =
     null;
+  private refreshNotice: ReturnType<typeof setTimeout> | null = null;
   private droppedSamples = 0;
   // Chunks handed to the browser that may still be in its send buffer.
   private inFlight: Int16Array[] = [];
@@ -158,6 +159,28 @@ export class TranscriptionSocket {
     }
   }
 
+  private beginOutage(): void {
+    this.outage = {
+      startedAt: Date.now(),
+      deadline: setTimeout(() => {
+        // Already back and only waiting for `ready`: send rather than give up.
+        if (this.isAuthenticated) this.goLive();
+        else
+          this.giveUp('expired', 'Recording stopped. The connection did not come back.');
+      }, TranscriptionSocket.MAX_OUTAGE_MS),
+    };
+  }
+
+  private announceRefreshDelay(): void {
+    this.clearRefreshNotice();
+    this.options.onReconnecting?.();
+  }
+
+  private clearRefreshNotice(): void {
+    if (this.refreshNotice !== null) clearTimeout(this.refreshNotice);
+    this.refreshNotice = null;
+  }
+
   /** The connection failed: hold audio and try again unless the server refused us. */
   private handleOutage(refusal?: string): void {
     this.state = 'disconnected';
@@ -169,19 +192,10 @@ export class TranscriptionSocket {
     this.inFlightBytes = 0;
     this.trimHeldAudio();
     if (!this.outage) {
-      this.outage = {
-        startedAt: Date.now(),
-        deadline: setTimeout(() => {
-          // Already back and only waiting for `ready`: send rather than give up.
-          if (this.isAuthenticated) this.goLive();
-          else
-            this.giveUp(
-              'expired',
-              'Recording stopped. The connection did not come back.',
-            );
-        }, TranscriptionSocket.MAX_OUTAGE_MS),
-      };
+      this.beginOutage();
       this.options.onReconnecting?.();
+    } else if (this.refreshNotice !== null) {
+      this.announceRefreshDelay();
     }
     if (refusal) {
       this.giveUp('refused', refusal);
@@ -209,6 +223,10 @@ export class TranscriptionSocket {
     clearTimeout(deadline);
     const unsavedSeconds = this.seconds(this.droppedSamples + unsentSamples);
     this.droppedSamples = 0;
+    if (this.refreshNotice !== null) {
+      this.clearRefreshNotice();
+      if (!unsavedSeconds && outcome === 'recovered') return 0;
+    }
     this.options.onOutageEnd?.({
       outcome,
       outageSeconds: (Date.now() - startedAt) / 1000,
@@ -290,6 +308,16 @@ export class TranscriptionSocket {
 
     // Buffer audio during reconnection
     this.isBuffering = true;
+
+    // Token and device lookup happen before the socket timeout starts. Bound the
+    // entire gap, but keep a normal refresh silent unless audio was lost.
+    if (this.holdsAudio) {
+      this.beginOutage();
+      this.refreshNotice = setTimeout(
+        () => this.announceRefreshDelay(),
+        TranscriptionSocket.CONNECTION_TIMEOUT_MS,
+      );
+    }
 
     // Close current connection gracefully
     if (this.ws) {
@@ -481,7 +509,7 @@ export class TranscriptionSocket {
 
         if (this.holdsAudio) {
           this.trimInFlight(socket);
-          if (!this.outage) this.options.onDisconnected();
+          if (!this.outage || this.isRefreshing) this.options.onDisconnected();
           this.handleOutage(
             this.refused || isRefusal(event)
               ? 'Recording stopped. The server refused the connection.'

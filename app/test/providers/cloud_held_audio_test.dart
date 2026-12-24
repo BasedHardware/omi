@@ -261,6 +261,43 @@ void main() {
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
     });
 
+    group('what an upgrade may send of the linked recordings kept on this phone', () {
+      Future<List<int?>> grants(List<UserSubscriptionResponse> reads, {bool lateCallback = false}) async {
+        final grants = <int?>[];
+        var next = 0;
+        final usage = UsageProvider(subscriptionRequest: () async => reads[next++], now: () => now);
+        addTearDown(usage.dispose);
+        void listen() => usage.onUpgradeMinutes = (seconds) async => grants.add(seconds);
+        if (!lateCallback) listen();
+        for (var i = 0; i < reads.length; i++) {
+          await usage.fetchSubscription(fresh: true);
+          await Future<void>.delayed(Duration.zero);
+        }
+        if (lateCallback) listen();
+        return grants;
+      }
+
+      final out = subscription(remaining: 0);
+      final unlimited = subscription(remaining: null, plan: PlanType.unlimited);
+
+      test('nothing for a new month on the free plan', () async {
+        expect(await grants([out, subscription(remaining: 18000)]), isEmpty);
+      });
+      test('everything on a plan without a monthly limit, also when it was bought before this version', () async {
+        expect(await grants([unlimited]), [null]);
+        expect(await grants([out, unlimited], lateCallback: true), [null]);
+      });
+      test('what fits on Plus, only on the read that finds the upgrade', () async {
+        final plus = subscription(remaining: 90000, plan: PlanType.plus);
+        expect(await grants([out, plus, plus]), [90000]);
+        expect(await grants([plus]), isEmpty);
+      });
+      test('nothing from an unknown plan or an allowance that could not be read', () async {
+        expect(await grants([out, subscription(remaining: null, plan: PlanType.unknown('enterprise_x'))]), isEmpty);
+        expect(await grants([out, subscription(remaining: 0, plan: PlanType.unlimited)]), isEmpty);
+      });
+    });
+
     test('only the current account and session can supply an allowance', () async {
       final original = PhoneFirst.captureAllowanceOwner()!;
       await PhoneFirst.recordAllowance(owner: original, freeOutOfMinutes: true, at: now);

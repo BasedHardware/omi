@@ -199,10 +199,11 @@ BODY_DIGEST = {
     'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
-    'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
+    'database.conversation_list_bookmarks.fill_offset_page': 'e8f4e9b6dcd29a2ebbf7a649cc21e9a0a94627ccedbba230142ad911295ad20e',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
+    'database.recurring_voice_privacy._resume': 'ca26bc4bf706eb8e09c990ab240aadecf4d8af451da252d491bcfad3fff8066c',
     'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
@@ -229,6 +230,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
     'database.batch_pipeline_store.FirestoreTransaction.protected_ready': 'c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
     'database.batch_census_export._filtered': '6bac588e6afae4b032a876bd6944c4e0a6ec9e5f6ef9a37a0a744ddc940cf4e7',
+    'database.stuck_people.held_people': '79af2217221de381fb42669782a0aecb477041b82b09c8840ce9190b9795104c',
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
@@ -279,10 +281,10 @@ BODY_DIGEST = {
     'database.batch_pipeline_projection_outbox.due_query': '093cc4ed40804c3a6ba19cfa4daf25e98d3751b0205abad00eecf9bd35a06917',
     'database.batch_pipeline_store.FirestoreStore.projection_outbox_page': '939b87e8f80f0643f1c90384f175b04e65e97a8f33c9c86d92d5500b572ef091',
     'database.batch_pipeline_store.FirestoreStore.projection_successor': '96adabf372104327c5a8065ef2ff06621648ee242b3415d04b047d50ded9e6b1',
-    'database.batch_pipeline_store.FirestoreTransaction.service_frontier': '56b1e013fd6925c981be2186d76458211b724187b771ddc5ebb0eaa47820c44b',
-    'database.batch_pipeline_store.reseed_hinted_activation': 'b962f088769367e4902876ef9dd91de299238b945f13610829e5f1f1acd8d449',
+    'database.batch_pipeline_store.FirestoreTransaction.service_frontier': '7d17aaf2cfd2ce50e440465819226c1ada909b330a7d3842aab311bb59072b65',
+    'database.batch_pipeline_store.reseed_hinted_activation': '291e5da2d4c6e71efd0228df175a5d33f4be713de834027c0aaa74d309678532',
     # SCA-3598: transaction-local point reads only. The frontier query and post-commit audit are unchanged.
-    'database.batch_pipeline_store.FirestoreStore.run': 'd4b393aa8d4af3a5048cf167b43108adf6008f5b2aa309ccdfed83edc29e0e8c',
+    'database.batch_pipeline_store.FirestoreStore.run': '12dc65dee72347d7c9343e193af6545451f98aec16478c8d8ebe6095c70892d8',
     'database.batch_pipeline_store.FirestoreStore.control_candidates': 'c1ce9e8170a7fde0e6a82c44a2db0c0c18909cba723e9cefd402cfe1f7993df9',
     'database.batch_pipeline_store.FirestoreStore.control_candidate': 'd82ee8b1c03be61b104e25304d6a0a732a9b59453fd302f4e7794a75622d65ad',
     'database.batch_pipeline_store.FirestoreStore.oldest_retry': '8d77904364b37100b5816f0252831ef6cf8807930dba8671cdc56bf603340315',
@@ -339,10 +341,12 @@ BODY_DIGEST = {
     # discarded-barrier scan is still covered by the same two driven callees.
     # Recorded-span recomputation is pure; barrier queries still run under the covered callees.
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
-    'database.smart_merge.absorb_conversation': '5a00a68f7b459be4d1e452d0c8698f12d8c6ab315d149f34e82f70e087512b18',
+    # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
+    'database.smart_merge.absorb_conversation': '8457edb6c73e9f303735944e18b3a798cf3bef50800fbecaba6ef72ad6140e17',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
+    'services.users.data_export_iterators.iter_user_child_collections': 'c133a6dde502864dbd469a117e3052f1e28230005133d49072040ae3af50f2d7',
     # Open-loop store: whole-subcollection stream by document id, filtered in Python.
     'database.open_loops.get_loops': 'f4d9bd449d4e45fbe81ce42d21c7f80d026dcb56369cf95cded23374b6828e2e',
     'database.memory_ledger._append_commit_transaction': 'a30c4549844f8f10865249fc2c4444476c92a4d901191c69d2bac89a657ee7a8',
@@ -506,7 +510,7 @@ _add(
         'database.conversation_batch_purge_jobs.due_jobs',
         neutrals={'now': _NOW, 'limit': _LIMIT},
         domains={
-            'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs'],
+            'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs', 'session_audio_purge_jobs'],
             'post_window': [False, True],
         },
     )
@@ -553,6 +557,12 @@ _add(
         'The Redis-admitted publisher delegates its only Firestore read to the aggregate count.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.batch_privacy_dead_letter_stock.publish_dead_letter_stock'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.privacy_check_metrics.observe_session_audio_overdue',
+        base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
 _add(
@@ -1132,6 +1142,7 @@ _add(
 _add(DriverEntry('database.apps.get_audio_apps_count', base={'app_ids': ['app-1', 'app-2']}))
 _add(DriverEntry('database.apps.get_omi_persona_apps_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_omi_personas_by_uid_db', base={'uid': UID}))
+_add(DriverEntry('database.apps.get_personas_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_persona_by_twitter_handle_db', base={'handle': 'shape-handle'}))
 _add(DriverEntry('database.apps.get_persona_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_persona_by_username_db', base={'username': 'shape-name'}))
@@ -1417,6 +1428,14 @@ _add(
         },
     )
 )
+_add(
+    DriverEntry(
+        'database.voice_inbox.list_routed_messages',
+        base={'uid': UID, 'key_id': 'key-1'},
+        domains={'status': ['pending', 'delivered', 'all'], 'created_after': [None, T0]},
+        neutrals={'limit': _LIMIT},
+    )
+)
 _add(DriverEntry('database.chat.update_message_rating', base={'uid': UID, 'message_id': 'msg-1', 'rating': 1}))
 
 _add(
@@ -1686,6 +1705,7 @@ _add(
         base={'uid': UID},
         profiles=(RECIPE_PROFILES[1],),
         neutrals={
+            'matches': (None, 'in-memory speaker predicate after hydration'),
             'budget': (
                 ListReadBudget(
                     deadline_monotonic=12.0,
@@ -1700,6 +1720,29 @@ _add(
     )
 )
 
+_add(
+    DriverEntry(
+        'database.conversation_markers.has_markers',
+        base={'uid': UID},
+        neutrals={
+            'timeout_limit': (2.0, 'bounds transcript RPCs only'),
+            'budget': (None, 'timeout and accounting only'),
+            'client': (None, 'defaults to the shared Firestore client'),
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.conversation_markers.deleted_ids',
+        base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
+        neutrals={
+            'read_deadline': (None, 'bounds transcript RPCs only'),
+            'batch_get': (False, 'point reads need no query index'),
+            'budget': (None, 'timeout and accounting only'),
+            'client': (None, 'defaults to the shared Firestore client'),
+        },
+    )
+)
 _add(
     CoveredByEntry(
         'database.conversations._collect_visible_conversation_page',
@@ -1985,11 +2028,46 @@ _add(
         neutrals={'now': (T1, 'claim clock; does not change serving query')},
     )
 )
+
+
+def _queue_recurring_voice_scrub(client, combo, trial):
+    client.queue_results(
+        [
+            client.snapshot(
+                f'users/{UID}',
+                {'speaker_recurring_voice_scrub': {'version': 1, 'cursor': 'conv-1', 'ready_at': T0, 'trace_id': '-'}},
+            )
+        ]
+    )
+
+
 _add(
     DriverEntry(
         'database.recurring_voice_privacy.scrub_transcripts',
         base={'uid': UID},
+        neutrals={
+            'progress': (None, 'the Scheduler driver witnesses the saved conversation cursor'),
+            'expected_job': (None, 'transaction fence only; no query shape change'),
+            'one_page': (False, 'limits the number of pages, not the query shape'),
+        },
         profiles=(CallerProfile('recurring-optout-transcript-scrub', {}),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.recurring_voice_privacy.resume_pending_scrubs',
+        profiles=(CallerProfile('scheduled-recurring-voice-scrub-resume', {}),),
+        setup=_queue_recurring_voice_scrub,
+        patchers=(_stub('database.recurring_voice_privacy.scrub_budget_seconds', 15),),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recurring_voice_privacy._resume',
+        covered_by=('database.recurring_voice_privacy.resume_pending_scrubs',),
+        reason='delegates the conversation page query to scrub_transcripts; the scheduled caller supplies its cursor',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.recurring_voice_privacy._resume'],
     )
 )
 _add(DriverEntry('database.conversations.iter_all_conversation_photos', base={'uid': UID}))
@@ -1998,7 +2076,11 @@ _add(
         'database.conversations.iter_all_conversations',
         base={'uid': UID},
         domains={'include_discarded': [True, False]},
-        neutrals={'batch_size': _PAGE, 'include_recordings': (False, 'post-read visibility only')},
+        neutrals={
+            'batch_size': _PAGE,
+            'include_recordings': (False, 'post-read visibility only'),
+            'on_read': (None, 'post-read links only'),
+        },
     )
 )
 _add(
@@ -2552,6 +2634,9 @@ for _fn in (
     _entry = DriverEntry(f'database.knowledge_graph.{_fn}', base={'uid': UID})
     if _fn in ('get_knowledge_edges', 'get_knowledge_nodes'):
         _entry.neutrals['limit'] = (100, 'graph bound; fixed, not filter-affecting')
+        _entry.neutrals['budget'] = _BUDGET
+    if _fn == 'get_knowledge_nodes':
+        _entry.neutrals['node_cache'] = (None, 'output cache only')
     _add(_entry)
 _add(DriverEntry('database.knowledge_graph.find_node_by_label_or_alias', base={'uid': UID, 'label': 'shape-label'}))
 _add(
@@ -2628,6 +2713,17 @@ _add(
             'database.mcp_api_key.get_user_id_by_api_key',
         ),
         reason='generic stream helper observed inside all three querying consumers',
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.mcp_conversation_pages._checked_cards',
+        covered_by=(
+            'database.mcp_conversation_pages.get_mcp_conversation_cards',
+            'database.mcp_conversation_pages.get_mcp_conversation_cards_page',
+            'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
+        ),
+        reason='Consumes each projected MCP card stream while checking owner-scoped visibility in batches.',
     )
 )
 _add(
@@ -2898,7 +2994,13 @@ _add(
 )
 _add(DriverEntry('database.memories.get_memories_to_migrate', base={'uid': UID, 'target_level': 'level-2'}))
 _add(DriverEntry('database.memories.get_memory_ids', base={'uid': UID}))
-_add(DriverEntry('database.memories.get_memory_ids_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.memories.get_memory_ids_for_conversation',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        neutrals={'budget': _BUDGET, 'limit': (101, 'citation count only, same filters')},
+    )
+)
 _add(
     DriverEntry(
         'database.memories.linked_conversation_ids',
@@ -4348,6 +4450,15 @@ _add(
 
 _add(
     SkipEntry(
+        'services.users.data_export_iterators.iter_user_child_collections',
+        reason='Export walk: streams whole subcollections of one owner, named at run time by '
+        'DocumentReference.collections(); no filter or order, so no composite index.',
+        body_digest='c133a6dde502864dbd469a117e3052f1e28230005133d49072040ae3af50f2d7',
+    )
+)
+
+_add(
+    SkipEntry(
         'database.client_telemetry.recent_owner_ids',
         reason='Ops helper streams the rate-limit collection by document id only '
         '(no query filters); the ingest path is the registered driver via '
@@ -4931,6 +5042,35 @@ _add(
 )
 
 
+# People with held recordings (SCA-6004): one ordered seek per owner and held state.
+from database.stuck_people import HELD_CAUSES as _HELD_CAUSES
+
+_add(
+    DriverEntry(
+        'database.stuck_people.next_held_job',
+        domains={'state': list(_HELD_CAUSES)},
+        neutrals={
+            'after': ('5', 'owner-key lower bound; always present'),
+            'before': ('6', 'owner-key upper bound; always present'),
+            'seen': (None, 'cursor within the same filters and order'),
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.stuck_people.oldest_owner_job',
+        domains={'state': ['record_pending', 'record_recovery_waiting']},
+        neutrals={'owner_id': ('u1', 'one owner; always present')},
+    )
+)
+_add(
+    SkipEntry(
+        'database.stuck_people.held_people',
+        reason='Loops over next_held_job and oldest_owner_job, both registered; it adds no query shape.',
+        body_digest=BODY_DIGEST['database.stuck_people.held_people'],
+    )
+)
+
 _add(
     DriverEntry(
         'database.cap_hold_redrive.page',
@@ -5406,6 +5546,10 @@ for _entry in (
             'limit': (64, 'inventory cap with one overflow sentinel'),
             'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
         },
+    ),
+    DriverEntry(
+        'database.conversation_merge_jobs.merged_away',
+        base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

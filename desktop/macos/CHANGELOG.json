@@ -2,6 +2,31 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.595",
+      "date": "2026-12-24",
+      "changes": [
+        "Fixed daily usage not syncing on Macs set to a non-Gregorian calendar"
+      ]
+    },
+    {
+      "version": "0.12.594",
+      "date": "2026-12-24",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.593",
+      "date": "2026-12-23",
+      "changes": [
+        "On-device transcription retries missed speech and alerts you if part of the recording could not be transcribed",
+        "Fixed conversation merging so only visible conversations in your confirmed selection are merged",
+        "Fixed missing transcript words when your Mac sleeps just after cloud recording starts",
+        "Fixed the last words of a stopped recording appearing in the next one when you quickly restart on-device transcription",
+        "Fixed the last words of a recording moving to the next conversation when your Mac wakes up"
+      ]
+    },
+    {
       "version": "0.12.592",
       "date": "2026-12-22",
       "changes": [

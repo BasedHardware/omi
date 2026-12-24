@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import timezone
 from typing import Any, Collection, Dict, List, Optional, cast
 
+from config.lexical_recall import lexical_recall_enabled
 from database._client import data_plane_db as default_db_client
 from database.memory_vector_metadata import canonical_memory_provider_id
 from database.legal_holds import external_write_fence
@@ -37,6 +38,14 @@ from utils.memory.memory_system import (
     resolve_memory_system as resolve_memory_system,  # compatibility export; user policy is not a UID gate
 )
 from utils.observability.fallback import record_fallback
+from utils.retrieval.lexical_recall import (
+    Document,
+    is_typesense_transient_error,
+    plan_query,
+    rank_documents,
+    recall_documents,
+    score_documents,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +58,8 @@ TYPESENSE_PROJECTION_READINESS_COLLECTION = "memory_typesense_readiness"
 TYPESENSE_PROJECTION_READINESS_DOCUMENT_ID = "memory_projection_readiness"
 TYPESENSE_PROJECTION_READINESS_SCHEMA_VERSION = "omi.memory.typesense.readiness.v1"
 _DEFAULT_CATEGORY = "interesting"
+# Memories are written as "The user ...", so the word says nothing about which one is meant.
+_OWNER_WORDS = ('user', 'users')
 _REQUIRED_SCHEMA_FIELDS = {
     "memory_id",
     "userId",
@@ -471,6 +482,45 @@ def sync_atom_keyword_index_for_item(item: MemoryItem, *, db_client: Any = None)
     return delete_atom_keyword_doc(item.uid, item.memory_id, db_client=db_client)
 
 
+def score_candidates_by_words(query: str, candidates: List[Dict[str, Any]]) -> None:
+    """Set each candidate's ``vector_score`` to the 0..1 share of ``query`` its content covers.
+
+    For similarity-ranked reads with no vector hit: every cosine is 0.0 there, so the
+    caller's sort would otherwise fall through to newest first.
+    """
+    if not lexical_recall_enabled():
+        return
+    documents = [Document(str(index), "", candidate["content"]) for index, candidate in enumerate(candidates)]
+    for candidate, score in zip(candidates, score_documents(plan_query(query, ignore=_OWNER_WORDS), documents)):
+        candidate["vector_score"] = round(min(1.0, score), 6)
+
+
+def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[List[str]]:
+    """Relevance-ranked memory ids, or None when the query has no searchable word."""
+    plan = plan_query(query, ignore=_OWNER_WORDS)
+    if not plan:
+        return None
+    rows = recall_documents(
+        _typesense_client(),
+        memories_collection_name(),
+        plan,
+        query_by="content,entity_terms,predicate",
+        filter_by=filter_by,
+        include_fields="id,memory_id,content,entity_terms,predicate,created_at",
+        want=limit,
+    )
+    documents = [
+        Document(
+            str(row.get("memory_id") or row["id"]),
+            "",
+            " ".join(str(row.get(field) or "") for field in ("content", "entity_terms", "predicate")),
+            float(row.get("created_at") or 0),
+        )
+        for row in rows
+    ]
+    return [hit.id for hit in rank_documents(plan, documents)][:limit]
+
+
 def keyword_search_memory_ids(
     uid: str,
     query: str,
@@ -497,6 +547,20 @@ def keyword_search_memory_ids(
             filter_by = filter_by + f" && created_at:>={start_date}"
         if end_date is not None:
             filter_by = filter_by + f" && created_at:<={end_date}"
+
+        if lexical_recall_enabled():
+            try:
+                ranked = _recall_memory_ids(query, filter_by=filter_by, limit=max(1, min(limit, 60)))
+                if ranked is not None:
+                    return ranked
+            except Exception as exc:
+                logger.warning("ranked memory keyword search failed uid=%s error_type=%s", uid, type(exc).__name__)
+                if is_typesense_transient_error(exc):
+                    # The index is down, so a second search would only double the wait.
+                    return []
+                record_fallback(
+                    component="other", from_mode="none", to_mode="none", reason="other", outcome="degraded", log=logger
+                )
 
         search_parameters = {
             "q": query,

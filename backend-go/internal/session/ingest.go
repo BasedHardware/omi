@@ -109,8 +109,9 @@ func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, e
 	return receipt.Chunks[0], receipt.Inserted, nil
 }
 
-// AdmitUpload stages speech at deterministic, create-only keys and commits
-// all resulting chunks in one transaction under the tenant's erasure barrier.
+// AdmitUpload stages speech at deterministic keys and commits all resulting
+// chunks in one transaction under the tenant's erasure barrier. Only a failed
+// chunk's new attempt replaces a staged copy.
 func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
 	return s.admit(ctx, uid, input, details, nil, nil)
 }
@@ -216,10 +217,10 @@ func (s Intake) stageAll(ctx context.Context, a queue.Admitting, chunks []Chunk,
 func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {
 	prior, err := s.Store.Lookup(ctx, a, chunk.Key)
 	if err == nil {
-		offered := chunk.State
+		offered := *chunk
 		*chunk = prior
-		if offered == Pending && prior.State == Failed && prior.Route == GPU {
-			return s.restage(ctx, a, chunk, audio)
+		if offered.State == Pending && prior.State == Failed {
+			return s.restage(ctx, a, chunk, offered, audio)
 		}
 		return nil
 	}
@@ -238,21 +239,28 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	return err
 }
 
-// restage gives a chunk the GPU failed its audio again, when the store will
-// reopen it. Arriving pending at admission is what asks for that.
-func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {
+// restage gives a failed chunk the audio, route and metadata of its new upload,
+// when the store will reopen it. Arriving pending at admission is what asks for that.
+func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, offered Chunk, audio []byte) error {
 	store, ok := s.Store.(interface {
-		Reopenable(context.Context, queue.Admitting, IdempotencyKey) (bool, error)
+		Reopenable(context.Context, queue.Admitting, IdempotencyKey) (reopen, replace bool, err error)
+		Replaced(ctx context.Context, a queue.Admitting, key IdempotencyKey, old, now ObjectRef) error
 	})
 	if !ok || s.Objects == nil {
 		return nil
 	}
-	reopen, err := store.Reopenable(ctx, a, chunk.Key)
+	reopen, replace, err := store.Reopenable(ctx, a, chunk.Key)
 	if err != nil || !reopen {
 		return err
 	}
-	chunk.State = Pending
-	chunk.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
+	if replace {
+		if offered.Object, err = s.Objects.Restage(ctx, a, chunk.Key, chunk.Object, audio); err == nil {
+			err = store.Replaced(ctx, a, chunk.Key, chunk.Object, offered.Object)
+		}
+	} else {
+		offered.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
+	}
+	*chunk = offered
 	return err
 }
 
