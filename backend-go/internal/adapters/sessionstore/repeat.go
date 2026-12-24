@@ -51,8 +51,10 @@ type RepeatReceipt struct {
 	Chunks    []RepeatPiece `json:"chunks"`
 }
 
-// RepeatPiece is one key of a receipt. A piece whose row is gone has no capture
-// and counts as complete: only a purge removes it, and that cancels the receipt.
+// RepeatPiece is one key of a receipt. A piece whose row is gone was purged. It
+// has no capture and counts as complete, and the edge must not send it again:
+// the receipt outlives it when another upload brought the piece, but its audio
+// is still refused.
 type RepeatPiece struct {
 	Key      session.IdempotencyKey `json:"key"`
 	Start    *float64               `json:"capture_start"`
@@ -153,7 +155,17 @@ func heldRepeats(ctx context.Context, tx pgx.Tx, uid string, details session.Upl
 
 // withRepeats adds the covered chunks to a retry of a committed upload, so the
 // retry reads as the same receipt. They were held when the upload committed.
+// Every piece of a committed upload had a row, so a sent one without a row was
+// purged. Refuse it: a closed recording's time fence misses audio under half a
+// second.
 func withRepeats(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, covered []session.IdempotencyKey) ([]session.Chunk, error) {
+	for _, sent := range chunks {
+		if _, err := lookup(ctx, tx, uid, sent.Key); errors.Is(err, session.ErrAbsent) {
+			return nil, session.ErrDeleted
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	for _, key := range slices.Compact(slices.Sorted(slices.Values(covered))) {
 		c, err := lookup(ctx, tx, uid, key)
 		switch {

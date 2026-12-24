@@ -178,9 +178,12 @@ class Repeats:
         return sorted(pieces, key=lambda part: part.capture_at)
 
     def _claim(self, wav, capture):
-        """The key proves both the samples and their time, so a piece that has it is the receipt's own."""
+        """The key proves both the samples and their time, so a piece that has it is the receipt's own.
+
+        A purged piece stays covered: Go refuses the whole upload if deleted audio is sent again.
+        """
         key = go_session.chunk_key(self.uid.encode(), wav, capture)
-        if key not in self._receipt:
+        if self._receipt.get(key, {}).get('capture_start') is None:
             return False
         self.covered.discard(key)
         return True

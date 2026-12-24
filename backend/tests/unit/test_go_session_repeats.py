@@ -439,6 +439,15 @@ def test_retry_waits_when_its_receipt_needs_audio_this_decode_did_not_make(edge)
     assert wire['captures'] == [] and wire['covered_keys'] == sorted([key('other cut'), key('purged')])
 
 
+def test_retry_does_not_send_a_purged_piece_again(held):
+    """B was only covered and its recording is deleted. The phone still sends B and C, each as its own unit."""
+    b, c = audio_unit(NOW - 900, samples(3, 2)), audio_unit(NOW - 500, samples(3, 3))
+    held.admitted((key_of(b), None, None, True), (key_of(c), NOW - 500, NOW - 497, False))
+    plan = repeats(held)
+    assert list(plan.prepare(iter([b, c]))) == [c]
+    assert plan.covered == {key_of(b)} and not plan.unfinished
+
+
 def test_unit_with_a_guessed_clock_still_asks_for_the_receipt(held):
     unit = replace(audio_unit(NOW - 598, samples(3, 2)), recovery_id='guessed')
     held.admitted((key_of(unit), NOW - 598, NOW - 595, False))

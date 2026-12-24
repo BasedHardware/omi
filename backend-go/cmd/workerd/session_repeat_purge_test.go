@@ -14,12 +14,17 @@ import (
 )
 
 // B+C covers B, which a closed conversation holds, and brings C, which fails. Deleting the first conversation
-// must not refuse the phone's retry of C. Deleting C's own conversation must.
+// must not refuse the phone's retry of C. Deleting C's own conversation must, and so must sending the deleted B again.
 func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 	for name, tc := range map[string]struct {
 		deleted string
+		resend  bool
 		code    int
-	}{"the covered recording": {"conv-1000", http.StatusOK}, "its own recording": {"conv-1010", http.StatusGone}} {
+	}{
+		"the covered recording":             {"conv-1000", false, http.StatusOK},
+		"the covered recording, sent again": {"conv-1000", true, http.StatusGone},
+		"its own recording":                 {"conv-1010", false, http.StatusGone},
+	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			store, privacy, pool, q := openSessionHTTPTestStores(t)
@@ -31,16 +36,18 @@ func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 				wav[len(wav)-1] = last
 				return wav
 			}
-			key := func(at float64, last byte) session.IdempotencyKey {
-				return session.Key("owner", at, sha256.Sum256(speech(last)))
+			piece := func(at float64, last byte) sessionAudioWire {
+				return sessionAudioWire{Bytes: speech(last), Capture: at, Route: session.GPU,
+					Meta: session.Metadata{EngineEpoch: 1, Source: "omi", ClientDeviceID: "phone"}}
 			}
-			admit := func(content string, at float64, last byte, covered ...session.IdempotencyKey) *httptest.ResponseRecorder {
+			admit := func(content string, chunks []sessionAudioWire, covered ...session.IdempotencyKey) *httptest.ResponseRecorder {
 				t.Helper()
-				wire := sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh", Covered: covered,
-					ContentID: string(session.Key("owner", 0, sha256.Sum256([]byte(content)))),
-					Keys:      append([]session.IdempotencyKey{key(at, last)}, covered...),
-					Chunks: []sessionAudioWire{{Bytes: speech(last), Capture: at, Route: session.GPU,
-						Meta: session.Metadata{EngineEpoch: 1, Source: "omi", ClientDeviceID: "phone"}}}}
+				wire := sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh", Covered: covered, Chunks: chunks,
+					ContentID: string(session.Key("owner", 0, sha256.Sum256([]byte(content))))}
+				for _, chunk := range chunks {
+					wire.Keys = append(wire.Keys, session.Key("owner", chunk.Capture, sha256.Sum256(chunk.Bytes)))
+				}
+				wire.Keys = append(wire.Keys, covered...)
 				if len(covered) > 0 {
 					wire.Epoch = 1
 				}
@@ -59,8 +66,9 @@ func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			held := key(1000, 0x7f)
-			if first := admit("A+B", 1000, 0x7f); first.Code != http.StatusOK {
+			b, c := piece(1000, 0x7f), piece(1010, 0x3f)
+			held := session.Key("owner", b.Capture, sha256.Sum256(b.Bytes))
+			if first := admit("A+B", []sessionAudioWire{b}); first.Code != http.StatusOK {
 				t.Fatalf("A+B = %d %s", first.Code, first.Body)
 			}
 			exec(`UPDATE session_chunks SET state='complete',settled_at=clock_timestamp()`)
@@ -68,7 +76,7 @@ func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 			if closed, err := privacy.CloseConversation(ctx, "owner", "conv-1000"); err != nil || !closed {
 				t.Fatalf("close = %t %v", closed, err)
 			}
-			if second := admit("B+C", 1010, 0x3f, held); second.Code != http.StatusOK {
+			if second := admit("B+C", []sessionAudioWire{c}, held); second.Code != http.StatusOK {
 				t.Fatalf("B+C = %d %s", second.Code, second.Body)
 			}
 			exec(`UPDATE session_chunks SET state='failed' WHERE state='pending'`)
@@ -83,12 +91,20 @@ func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if retry := admit("B+C", 1010, 0x3f, held); retry.Code != tc.code {
+			chunks, covered := []sessionAudioWire{c}, []session.IdempotencyKey{held}
+			if tc.resend {
+				chunks, covered = []sessionAudioWire{c, b}, nil
+			}
+			if retry := admit("B+C", chunks, covered...); retry.Code != tc.code {
 				t.Fatalf("retry after deleting %s = %d %s", tc.deleted, retry.Code, retry.Body)
 			}
-			var pending int
-			if err := pool.QueryRow(ctx, `SELECT count(*) FROM session_chunks WHERE state='pending'`).Scan(&pending); err != nil {
+			var pending, stored int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state='pending'),count(*) FILTER (WHERE chunk_key=$1)
+				FROM session_chunks`, held).Scan(&pending, &stored); err != nil {
 				t.Fatal(err)
+			}
+			if tc.deleted == "conv-1000" && stored != 0 {
+				t.Fatal("deleted audio was stored again")
 			}
 			if want := map[int]int{http.StatusOK: 1}[tc.code]; pending != want {
 				t.Fatalf("%d pieces to transcribe, want %d", pending, want)
