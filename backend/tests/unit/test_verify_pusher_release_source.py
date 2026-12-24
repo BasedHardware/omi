@@ -960,6 +960,70 @@ def test_rollback_evidence_compares_rendered_config_keys_and_preserves_out_of_ba
     )
 
 
+def test_legacy_forward_artifacts_accept_out_of_band_key_with_unchanged_whole_map(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    rendered_key = "BATCH_FINAL_PASS_ENABLED"
+    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    prior_cm = {
+        "metadata": {"name": "prod-omi-backend-config"},
+        "data": {rendered_key: "false", out_of_band: "true"},
+    }
+    packet = dict(f.packet, prior_live_config_sha256=f.verifier.config_map_fingerprint(prior_cm))
+    _, live, dep, svc, run, jobs, canary = _forward_evidence(
+        packet, receipt=False, shared_data={rendered_key: "false", out_of_band: "true"}
+    )
+    keys = f.verifier.workflow_rendered_config_map_keys()
+    live_fp = f.verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "false", out_of_band: "true"}}, rendered_keys=keys
+    )
+    canary_fp = f.verifier.config_map_projection_fingerprints({"data": {rendered_key: "false"}}, rendered_keys=keys)
+    live = {
+        **live,
+        "config_sha256": live_fp["config_sha256"],
+        "rendered_config_sha256": live_fp["rendered_config_sha256"],
+        "preserved_config_sha256": live_fp["preserved_config_sha256"],
+    }
+    legacy_canary = {**canary, "config_sha256": canary_fp["config_sha256"]}
+    legacy_preroll = _preroll(packet, run)
+    assert (
+        _check_forward(
+            f.verifier,
+            packet,
+            run,
+            jobs,
+            None,
+            live,
+            dep,
+            svc,
+            canary_receipt=legacy_canary,
+            preroll_receipt=legacy_preroll,
+        )
+        == []
+    )
+    changed_rendered = f.verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "true", out_of_band: "true"}}, rendered_keys=keys
+    )
+    assert any(
+        "pre-roll receipt lacks the preserved ConfigMap digest" in e
+        for e in _check_forward(
+            f.verifier,
+            packet,
+            run,
+            jobs,
+            None,
+            {
+                **live,
+                "config_sha256": changed_rendered["config_sha256"],
+                "rendered_config_sha256": changed_rendered["rendered_config_sha256"],
+            },
+            dep,
+            svc,
+            canary_receipt={**legacy_canary, "config_sha256": changed_rendered["rendered_config_sha256"]},
+            preroll_receipt=legacy_preroll,
+        )
+    )
+
+
 def test_historical_contract_root_separates_original_contract_from_current_control_code(tmp_path):
     f = _rollback_fixture(tmp_path)
     historical = tmp_path / "historical-contract"

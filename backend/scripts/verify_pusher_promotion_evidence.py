@@ -546,10 +546,22 @@ def _validate_final_deployment(
             errors.append("final production ConfigMap does not match the isolated canary-qualified ConfigMap")
         prior_projection, prior_errors = _preroll_projection(preroll_receipt)
         errors.extend(prior_errors)
-        if prior_projection is None:
-            errors.append("final production ConfigMap preserved keys require the pre-roll receipt digest")
-        elif projection["preserved_config_sha256"] != prior_projection["prior_preserved_config_sha256"]:
-            errors.append("final production ConfigMap preserved non-rendered keys changed from the pre-roll state")
+        if prior_projection is not None:
+            if projection["preserved_config_sha256"] != prior_projection["prior_preserved_config_sha256"]:
+                errors.append("final production ConfigMap preserved non-rendered keys changed from the pre-roll state")
+        elif (
+            isinstance(preroll_receipt, dict)
+            and DIGEST_RE.fullmatch(str(preroll_receipt.get("prior_config_sha256") or ""))
+            and final_receipt.get("config_sha256") == preroll_receipt.get("prior_config_sha256")
+        ):
+            # Legacy pre-roll receipt without projection digests: exact whole-map equality
+            # proves every key, rendered or preserved, stayed unchanged from the pre-roll state.
+            pass
+        else:
+            errors.append(
+                "final production ConfigMap preserved keys require the pre-roll receipt digest "
+                "or an unchanged whole-map pre-roll hash"
+            )
     elif final_receipt.get("config_sha256") != canary_receipt.get("config_sha256"):
         errors.append("final production ConfigMap does not match the isolated canary-qualified ConfigMap")
     return errors
@@ -1512,21 +1524,35 @@ def verify_forward_receipt(
         errors.extend(forward_projection_errors)
         preroll_projection, preroll_projection_errors = _preroll_projection(preroll_receipt)
         errors.extend(preroll_projection_errors)
+        legacy_forward_receipt = isinstance(receipt, dict) and forward_projection is None
         if live_projection is not None:
-            forward_rendered = (
-                forward_projection.get("rendered_config_sha256")
-                if forward_projection is not None
-                else (forward_evidence or {}).get("config_sha256")
-            )
-            if not DIGEST_RE.fullmatch(str(forward_rendered or "")):
-                errors.append("forward deployment evidence lacks an exact rendered ConfigMap sha256")
-            elif live_projection["rendered_config_sha256"] != forward_rendered:
-                errors.append("live ConfigMap workflow-rendered keys drifted from the forward deployment evidence")
+            if legacy_forward_receipt:
+                # A pre-projection forward deployment receipt records the whole-map digest.
+                if config_hash != receipt.get("config_sha256"):
+                    errors.append("live ConfigMap drifted from the forward deployment evidence")
+            else:
+                forward_rendered = (
+                    forward_projection.get("rendered_config_sha256")
+                    if forward_projection is not None
+                    else (forward_evidence or {}).get("config_sha256")
+                )
+                if not DIGEST_RE.fullmatch(str(forward_rendered or "")):
+                    errors.append("forward deployment evidence lacks an exact rendered ConfigMap sha256")
+                elif live_projection["rendered_config_sha256"] != forward_rendered:
+                    errors.append("live ConfigMap workflow-rendered keys drifted from the forward deployment evidence")
             if preroll_projection is not None:
                 if live_projection["preserved_config_sha256"] != preroll_projection["prior_preserved_config_sha256"]:
                     errors.append("live ConfigMap preserved non-rendered keys drifted from the pre-roll state")
-            elif receipt is not None and config_hash == receipt.get("config_sha256"):
-                # Legacy forward receipt without the preserved-key digest: require exact whole-map equality.
+            elif legacy_forward_receipt:
+                # Whole-map equality with the authenticated forward receipt is already required above.
+                pass
+            elif (
+                isinstance(preroll_receipt, dict)
+                and config_hash == preroll_receipt.get("prior_config_sha256")
+                and config_hash == packet["prior_live_config_sha256"]
+            ):
+                # Legacy pre-roll receipt without projection digests: an unchanged whole-map
+                # hash proves every key, rendered or preserved, stayed preserved.
                 pass
             else:
                 errors.append(

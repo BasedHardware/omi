@@ -665,6 +665,16 @@ def test_final_receipt_compares_rendered_config_keys_and_preserves_out_of_band_k
     )
     assert any("preserved non-rendered keys" in error for error in preserved_errors)
 
+    legacy_preroll = {"prior_config_sha256": final["config_sha256"]}
+    assert verifier._validate_final_deployment(final, canary, preroll_receipt=legacy_preroll, **options) == []
+    legacy_errors = verifier._validate_final_deployment(
+        final,
+        canary,
+        preroll_receipt={"prior_config_sha256": prior_fp["config_sha256"]},
+        **options,
+    )
+    assert any("preserved keys require the pre-roll receipt digest" in error for error in legacy_errors)
+
 
 @pytest.mark.parametrize(
     ("target", "key", "value", "expected"),

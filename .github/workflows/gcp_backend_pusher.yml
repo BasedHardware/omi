@@ -1008,6 +1008,10 @@ jobs:
           # committed per-pod startup budget without inheriting the fourteen-wave
           # timeout required by the shared 40-pod release.
           kubectl -n prod-omi-backend rollout status "deployment/$PUSHER_CANARY" --timeout=900s
+          MANIFEST_ARGS=()
+          if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            MANIFEST_ARGS=(--manifest "$RUNNER_TEMP/forward-src/backend/deploy/runtime_env.yaml")
+          fi
           if [[ "$CANARY_ONLY" == 'true' ]]; then
             python3 backend/scripts/pusher_release_receipt.py record-live \
               --environment prod \
@@ -1022,6 +1026,7 @@ jobs:
               --derived-from-live \
               --live-release-name prod-omi-pusher \
               --live-config-map-name prod-omi-backend-config \
+              "${MANIFEST_ARGS[@]}" \
               --output pusher-prod-canary-deployment-receipt.json
           else
             python3 backend/scripts/pusher_release_receipt.py record-live \
@@ -1034,6 +1039,7 @@ jobs:
               --release-name "$PUSHER_CANARY" \
               --isolated-canary \
               --config-map-name "$PUSHER_CANARY_CONFIG" \
+              "${MANIFEST_ARGS[@]}" \
               --output pusher-prod-canary-deployment-receipt.json
           fi
           PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py create-listener \
@@ -1352,6 +1358,10 @@ jobs:
         id: pusher-prod-receipt
         if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         run: |
+          MANIFEST_ARGS=()
+          if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            MANIFEST_ARGS=(--manifest "$RUNNER_TEMP/forward-src/backend/deploy/runtime_env.yaml")
+          fi
           python3 backend/scripts/pusher_release_receipt.py record-live \
             --environment "${{ vars.ENV }}" \
             --namespace "${{ vars.ENV }}-omi-backend" \
@@ -1359,6 +1369,7 @@ jobs:
             --digest "$PUSHER_IMAGE_DIGEST" \
             --source-sha "$CHECKED_OUT_SHA" \
             --run-id "$GITHUB_RUN_ID" \
+            "${MANIFEST_ARGS[@]}" \
             --output pusher-prod-deployment-receipt.json
 
       - name: Reverify live finalization alert route after production rollout
