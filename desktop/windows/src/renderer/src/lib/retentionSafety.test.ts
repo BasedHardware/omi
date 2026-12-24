@@ -55,6 +55,8 @@ const junk = {
   content: 'Uses Warp',
   uid: 'owner',
   is_locked: false,
+  edited: false,
+  manually_added: false,
   created_at: empty.created_at,
   updated_at: empty.finished_at
 }
@@ -118,13 +120,21 @@ it('only the direct user action carries manual delete intent', async () => {
   ])
 })
 
-it('checks a finished empty detail without enriching it, then deletes without manual intent', async () => {
+it('never sends an automatic conversation DELETE even when every visible field is empty', async () => {
   await run()
-  expect(api.get).toHaveBeenCalledWith('/v1/conversations/cloud', { params: { status_poll: 1 } })
-  expect(api.delete.mock.calls).toEqual([
-    ['/v1/conversations/cloud?cascade=true', expect.objectContaining({ __noRetry: true })]
-  ])
-  expect(api.delete.mock.calls[0][1].headers).toBeUndefined()
+  expect(api.delete).not.toHaveBeenCalled()
+  expect(localDelete).not.toHaveBeenCalled()
+})
+
+it('only prunes a local copy once when the same cloud conversation stays visible', async () => {
+  list.mockResolvedValue(response([spoken]))
+  detail.mockResolvedValue(response(spoken))
+  listLocals.mockResolvedValueOnce([synced]).mockResolvedValue([])
+  await run()
+  await run()
+  expect(localDelete.mock.calls).toEqual([['local']])
+  expect(detail).toHaveBeenCalledOnce()
+  expect(api.delete).not.toHaveBeenCalled()
 })
 
 it.each([
@@ -141,49 +151,44 @@ it.each([
   { home_step: 'writing_notes' },
   { home_step: 'future' },
   { recording_pieces: {} },
-  { user_corrections: {} },
-  { excluded_speakers: '' },
   { recording: 0 },
   { summary_retryable: '' },
   { processing_state: '' },
   { transcription_wait: false },
-  { structured: { ...empty.structured, note_claims: {} } },
   { transcript_segments: undefined },
   { processing_state: 'local_pending' },
   { transcription_admission: 'processing' },
   { transcript_segments: [{ text: 'You:' }] }
 ])('skips an unsafe list row %j', async (patch) => {
-  list.mockResolvedValue(response([{ ...empty, ...patch }]))
+  list.mockResolvedValue(response([{ ...spoken, ...patch }]))
+  listLocals.mockResolvedValue([synced])
   await run()
   expect(detail).not.toHaveBeenCalled()
   expect(api.delete).not.toHaveBeenCalled()
 })
 
 it.each([
-  response(spoken),
   ...[
     { structured: undefined },
     { structured: {} },
     { created_at: undefined },
     { started_at: undefined },
-    { user_overview: 'Personal note' },
     { summary_retryable: true },
     { summary_on_open: true },
-    { structured: { ...empty.structured, gist: 'One note' } },
-    { structured: { ...empty.structured, title: 'Saved title' } },
-    { audio_files: undefined },
-    { photos: undefined }
-  ].map((patch) => response({ ...empty, ...patch })),
-  response({ ...empty, is_locked: true }),
-  response({ ...empty, id: 'other' }),
-  response({ ...empty, status: 'processing' }),
-  response({ ...empty, finished_at: null }),
-  response({ ...empty, transcript_segments: null }),
-  response(empty, { 'x-omi-list-truncated': 'true' }),
-  { ...response(empty), status: 206 }
-])('requires a complete matching empty detail %j', async (result) => {
+    { id: 'other' },
+    { status: 'processing' },
+    { finished_at: null },
+    { transcript_segments: null }
+  ].map((patch) => response({ ...spoken, ...patch })),
+  response(spoken, { 'x-omi-list-truncated': 'true' }),
+  { ...response(spoken), status: 206 }
+])('requires a matching complete cloud detail before removing a local copy %j', async (result) => {
+  list.mockResolvedValue(response([spoken]))
+  listLocals.mockResolvedValue([synced])
   detail.mockResolvedValue(result)
   await run()
+  expect(detail).toHaveBeenCalledOnce()
+  expect(localDelete).not.toHaveBeenCalled()
   expect(api.delete).not.toHaveBeenCalled()
 })
 
@@ -238,6 +243,9 @@ it.each([
   response([junk, { id: 'malformed' }]),
   response([junk], { 'x-omi-has-more': 'true' })
 ])('does no cleanup on incomplete memory data %j', async (first) => {
+  list.mockResolvedValue(response([spoken]))
+  listLocals.mockResolvedValue([synced])
+  detail.mockResolvedValue(response(spoken))
   memories.mockResolvedValueOnce(first)
   await run()
   expect(api.delete).not.toHaveBeenCalled()
@@ -252,6 +260,8 @@ it('still removes junk after a complete memory walk', async () => {
 })
 
 it('stops automatic conversation and memory deletes on account change', async () => {
+  list.mockResolvedValue(response([spoken]))
+  listLocals.mockResolvedValue([synced])
   memories.mockResolvedValueOnce(response([junk]))
   detail.mockImplementationOnce(() => {
     session.currentUser = { uid: 'other' }
@@ -262,8 +272,12 @@ it('stops automatic conversation and memory deletes on account change', async ()
 })
 
 it('skips a failed detail read', async () => {
+  list.mockResolvedValue(response([spoken]))
+  listLocals.mockResolvedValue([synced])
   detail.mockRejectedValueOnce(Error('503'))
   await run()
+  expect(detail).toHaveBeenCalledOnce()
+  expect(localDelete).not.toHaveBeenCalled()
   expect(api.delete).not.toHaveBeenCalled()
 })
 
@@ -284,10 +298,10 @@ it('does not start a live sweep while Firebase and the local account disagree', 
   expect(api.delete).not.toHaveBeenCalled()
 })
 
-it('fences both automatic delete requests when the Firebase session changes', async () => {
+it('fences automatic memory deletion when the Firebase session changes', async () => {
   memories.mockResolvedValueOnce(response([junk]))
   await run()
-  expect(api.delete).toHaveBeenCalledTimes(2)
+  expect(api.delete).toHaveBeenCalledTimes(1)
   for (const [, config] of api.delete.mock.calls) expect(config.__canSend()).toBe(true)
   session.currentUser = { uid: 'other' }
   for (const [, config] of api.delete.mock.calls) expect(config.__canSend()).toBe(false)
@@ -355,3 +369,52 @@ it.each([' True ', 'TRUE', 'unknown'])(
     expect(localDelete).not.toHaveBeenCalled()
   }
 )
+
+it.each([
+  { user_overview: 'Personal note' },
+  { structured: { ...empty.structured, title: 'Saved title' } },
+  { calendar_event: { id: 'event' } },
+  { calendar_event_id: 'event' },
+  { capture_group: { id: 'group' } },
+  { call_id: 'call' },
+  { folder_id: 'personal' },
+  { starred: true },
+  { title_locked: true }
+])('keeps cloud rows with linked context or user curation %j', async (patch) => {
+  list.mockResolvedValue(response([{ ...empty, ...patch }]))
+  detail.mockResolvedValue(response({ ...empty, ...patch }))
+  await run()
+  expect(api.delete).not.toHaveBeenCalled()
+})
+it.each([
+  { conversation_id: 'cloud', content: 'My saved detail' },
+  { conversation_id: 'cloud', edited: true, content: 'My correction' },
+  { conversation_id: 'cloud', edited: true, content: 'Uses Warp' },
+  { conversation_id: 'cloud', edited: undefined, content: 'Uses Warp' },
+  { conversation_id: 'cloud', manually_added: true, content: 'Uses Warp' }
+])(
+  'keeps a conversation with linked memory and protects manual memory changes %j',
+  async (patch) => {
+    memories.mockResolvedValueOnce(response([{ ...junk, ...patch }]))
+    await run()
+    expect(api.delete).not.toHaveBeenCalled()
+  }
+)
+
+it.each(['chat', 'long'])('retains a fully synced %s row', async (kind) => {
+  const transcript = kind === 'chat' ? 'hi' : 'a longer conversation with more words'
+  const local = {
+    ...synced,
+    kind: kind === 'chat' ? 'chat' : 'recording',
+    transcript,
+    segments: [{ text: transcript }]
+  }
+  const peer = { ...spoken, transcript_segments: local.segments }
+  list.mockResolvedValue(response([peer]))
+  detail.mockResolvedValue(response(peer))
+  listLocals.mockResolvedValue([local])
+  getLocal.mockResolvedValue(local)
+  await run()
+  expect(localDelete).not.toHaveBeenCalled()
+  expect(api.delete).not.toHaveBeenCalled()
+})

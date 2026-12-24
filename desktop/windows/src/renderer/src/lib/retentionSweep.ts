@@ -1,16 +1,14 @@
-import type { AxiosRequestConfig } from 'axios'
 import type { LocalConversation } from '../../../shared/types'
 import { auth } from './firebase'
 import { getCacheUid } from './persistentCache'
 import { omiApi } from './apiClient'
-import { cloudConversationDeletePath } from './conversations/cloudConversationDelete'
 import {
   fetchAllMemories,
   deleteMemoriesPaced,
   incompleteConversationPage,
   listTruncatedFromResponse
 } from './memoriesBulk'
-import { planRetention, memoryJunkBreakdown, type SweepConvo } from './retentionRules'
+import { isEmptyConversation, junkMemoryIds, memoryJunkBreakdown } from './retentionRules'
 import { invalidateConversationsCache } from './pageCache'
 import { getPreferences } from './preferences'
 import type { CloudConversation } from './conversationTypes'
@@ -64,39 +62,6 @@ function finished(c: RetentionConversation): boolean {
   )
 }
 
-function empty(c: RetentionConversation): boolean {
-  if (!finished(c)) return false
-  const note = c.structured
-  // Require the full note and attachment collections. An omitted field in
-  // a projection is not evidence that the corresponding content is empty.
-  return (
-    emptyArray(c.transcript_segments) &&
-    [c.conversation_audio, c.live_summary, c.client_processing, c.external_data].every(
-      (value) => value == null
-    ) &&
-    (c.user_overview == null || (typeof c.user_overview === 'string' && !c.user_overview.trim())) &&
-    [
-      c.user_corrections,
-      c.apps_results,
-      c.plugins_results,
-      c.excluded_speakers,
-      note.note_claims
-    ].every((value) => value == null || emptyArray(value)) &&
-    [note.title, note.overview, note.gist].every(
-      (value) => typeof value === 'string' && !value.trim()
-    ) &&
-    [
-      c.audio_files,
-      c.photos,
-      note.sections,
-      note.action_items,
-      note.events,
-      note.insights,
-      note.participants
-    ].every(emptyArray)
-  )
-}
-
 function segmentText(segments?: { text: string }[] | null): string {
   if (!Array.isArray(segments) || !segments.every((s) => typeof s?.text === 'string')) return ''
   return segments
@@ -132,10 +97,9 @@ function syncedCopy(local: LocalConversation, peer: CloudConversation): boolean 
   )
 }
 
-async function loadConvos(): Promise<{
-  convos: SweepConvo[]
-  locals: Map<string, LocalConversation>
-}> {
+// Even an empty detail cannot prove there are no archived memories, tasks,
+// audio or other dependent data. Only a local copy may be pruned here.
+async function loadLocalCandidates(): Promise<LocalConversation[]> {
   const response = await omiApi.get<CloudConversation[]>('/v1/conversations', {
     params: { limit: PAGE_SIZE, offset: 0 }
   })
@@ -149,19 +113,11 @@ async function loadConvos(): Promise<{
     throw new Error('Incomplete conversation list during cleanup')
 
   const cloud = new Map(list.map((c) => [c.id, c]))
-  const out: SweepConvo[] = []
-  for (const c of cloud.values()) {
-    if (empty(c)) out.push({ id: c.id, source: 'cloud', text: '' })
-  }
-
-  const locals = new Map<string, LocalConversation>()
-  for (const c of await window.omi.listLocalConversations()) {
-    const peer = c.cloudId && cloud.get(c.cloudId)
-    if (!peer || !syncedCopy(c, peer)) continue
-    locals.set(c.id, c)
-    out.push({ id: c.id, source: 'local', kind: c.kind, text: c.transcript })
-  }
-  return { convos: out, locals }
+  const locals = await window.omi.listLocalConversations()
+  return locals.filter((local) => {
+    const peer = local.cloudId && cloud.get(local.cloudId)
+    return peer && syncedCopy(local, peer) && isEmptyConversation(local.transcript)
+  })
 }
 
 // status_poll reads the full detail without starting on-open processing.
@@ -174,23 +130,16 @@ async function readDetail(id: string): Promise<CloudConversation | null> {
     : null
 }
 
-// Delete conversations paced under the rate cap (live mode only).
-async function deleteConvosPaced(
-  localIds: string[],
-  locals: Map<string, LocalConversation>,
-  cloudIds: string[],
+async function deleteLocalCopies(
+  locals: LocalConversation[],
   canSend: () => boolean
 ): Promise<number> {
-  const config: AxiosRequestConfig & { __canSend: () => boolean; __noRetry: boolean } = {
-    __canSend: canSend,
-    __noRetry: true
-  }
   let n = 0
-  for (const id of localIds) {
+  for (const original of locals) {
     if (!canSend()) return n
+    const id = original.id
     try {
-      const original = locals.get(id)
-      if (!original?.cloudId) continue
+      if (!original.cloudId) continue
       const detail = await readDetail(original.cloudId)
       if (!canSend()) return n
       if (detail && syncedCopy(original, detail)) {
@@ -204,19 +153,6 @@ async function deleteConvosPaced(
       console.warn('[retention] local convo delete failed:', id, (e as Error).message)
     }
     await sleep(200)
-  }
-  for (const id of cloudIds) {
-    if (!canSend()) return n
-    try {
-      const detail = await readDetail(id)
-      if (detail && empty(detail) && canSend()) {
-        await omiApi.delete(cloudConversationDeletePath(id), config)
-        n++
-      }
-    } catch (e) {
-      console.warn('[retention] cloud convo delete failed:', id, (e as Error).message)
-    }
-    await sleep(1100) // stay under the per-hour cap
   }
   return n
 }
@@ -243,24 +179,23 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
   const sameOwner = (): boolean => auth.currentUser === owner && getCacheUid() === owner.uid
   running = true
   try {
-    const [{ convos, locals }, memories] = await Promise.all([
-      loadConvos(),
+    const [locals, memories] = await Promise.all([
+      loadLocalCandidates(),
       fetchAllMemories({ requireComplete: true })
     ])
     if (!sameOwner() || memories.some((m) => m.uid !== owner.uid)) return
-    const plan = planRetention(convos, memories)
-    const counts = {
-      convos: plan.localConvoIds.length + plan.cloudConvoIds.length,
-      memories: plan.memoryIds.length
-    }
-    if (counts.convos === 0 && counts.memories === 0) return
+    const eligibleMemories = memories.filter(
+      (m) => m.edited === false && m.manually_added === false
+    )
+    const memoryIds = junkMemoryIds(eligibleMemories)
+    if (locals.length === 0 && memoryIds.length === 0) return
 
     if (mode === 'dry-run') {
-      const memBreakdown = memoryJunkBreakdown(memories)
+      const memBreakdown = memoryJunkBreakdown(eligibleMemories)
       // Print the actual CONTENT of (up to 25 of) the memories that would be deleted
       // INLINE as readable lines (not a nested object that collapses to "Object" in
       // DevTools), so the user can read what they are before switching to live.
-      const junkSet = new Set(plan.memoryIds)
+      const junkSet = new Set(memoryIds)
       const sampleLines = memories
         .filter((m) => junkSet.has(m.id))
         .slice(0, 25)
@@ -270,9 +205,8 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
         )
         .join('\n')
       console.log(
-        `[retention] DRY-RUN would remove ${counts.convos} convos ` +
-          `(${plan.localConvoIds.length} local, ${plan.cloudConvoIds.length} cloud), ` +
-          `${counts.memories} memories — ` +
+        `[retention] DRY-RUN would remove ${locals.length} local copies, ` +
+          `${memoryIds.length} memories — ` +
           `${memBreakdown.screenSynth} screen-synth, ${memBreakdown.appIndex} app-index, ` +
           `${memBreakdown.meta} meta, ${memBreakdown.duplicate} duplicate\n` +
           `Sample memories that would be deleted:\n${sampleLines}`
@@ -282,17 +216,17 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
 
     // mode === 'live'
     const canSend = (): boolean => sameOwner() && getPreferences().retentionMode === 'live'
-    const convoN = await deleteConvosPaced(plan.localConvoIds, locals, plan.cloudConvoIds, canSend)
+    const convoN = await deleteLocalCopies(locals, canSend)
     const memRes = await deleteMemoriesPaced(
-      plan.memoryIds,
+      memoryIds,
       () => {},
       () => !canSend()
     )
     if (!canSend()) return
     console.log(
-      `[retention] removed ${convoN} convos, ${memRes.deleted} memories (${memRes.failed} failed)`
+      `[retention] removed ${convoN} local copies, ${memRes.deleted} memories (${memRes.failed} failed)`
     )
-    invalidateConversationsCache()
+    if (convoN > 0) invalidateConversationsCache()
   } catch (e) {
     console.warn('[retention] sweep failed:', (e as Error).message)
   } finally {

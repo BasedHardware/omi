@@ -491,36 +491,50 @@ export function Conversations(): React.JSX.Element {
 
   // --- Row mutations (optimistic; revert on error) ---
 
-  const patchRow = (id: string, patch: Partial<ConversationRow>): void => {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
+  // Partial refreshes and delete rollback both read the shared snapshot.
+  // Update the same field there and in the view, leaving newer edits intact.
+  const patchRow = <K extends 'starred' | 'folderId' | 'title'>(
+    row: ConversationRow,
+    key: K,
+    value: ConversationRow[K]
+  ): (() => void) => {
+    const apply = (rollback: boolean): void => {
+      if (!owner || owner !== getCacheUid() || auth.currentUser !== session) return
+      const update = (rows: ConversationRow[]): ConversationRow[] =>
+        rows.map((r) =>
+          r.id === row.id && (!rollback || r[key] === value)
+            ? { ...r, [key]: rollback ? row[key] : value }
+            : r
+        )
+      if (mountedRef.current) setRows(update)
+      if (conversationsCache.rows) publishConversationsCache(update(conversationsCache.rows))
+    }
+    apply(false)
+    return () => apply(true)
   }
 
   const handleStar = (row: ConversationRow, next: boolean): void => {
-    patchRow(row.id, { starred: next })
-    void setConversationStarred(row.id, next).catch(() => {
-      patchRow(row.id, { starred: !next }) // revert
-    })
+    const revert = patchRow(row, 'starred', next)
+    void setConversationStarred(row.id, next).catch(revert)
   }
 
   const handleMoveToFolder = (row: ConversationRow, folderId: string | null): void => {
-    const prev = row.folderId ?? null
-    patchRow(row.id, { folderId })
+    const revert = patchRow(row, 'folderId', folderId)
     void moveConversationToFolder(row.id, folderId)
       .then(() => {
         // Folder counts changed — refresh the strip (light call, cache-backed).
         void fetchFolders().then(setFolders)
       })
-      .catch(() => patchRow(row.id, { folderId: prev }))
+      .catch(revert)
   }
 
   const handleRename = (row: ConversationRow, title: string): void => {
-    const prev = row.title
-    patchRow(row.id, { title })
+    const revert = patchRow(row, 'title', title)
     const write =
       row.source === 'cloud'
         ? setConversationTitle(row.id, title)
         : window.omi.updateLocalConversationTitle(row.id, title)
-    void Promise.resolve(write).catch(() => patchRow(row.id, { title: prev }))
+    void Promise.resolve(write).catch(revert)
   }
 
   // --- Delete (5s undo, batched) ---

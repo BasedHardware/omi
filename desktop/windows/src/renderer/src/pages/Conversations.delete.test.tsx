@@ -10,10 +10,10 @@ import {
   type ConversationRow
 } from '../lib/pageCache'
 
-const h = vi.hoisted(() => ({ get: vi.fn(), del: vi.fn(), local: vi.fn() }))
+const h = vi.hoisted(() => ({ get: vi.fn(), del: vi.fn(), patch: vi.fn(), local: vi.fn() }))
 const session = vi.hoisted(() => ({ currentUser: { uid: 'owner' } }))
 vi.mock('../lib/firebase', () => ({ auth: session }))
-vi.mock('../lib/apiClient', () => ({ omiApi: { get: h.get, delete: h.del } }))
+vi.mock('../lib/apiClient', () => ({ omiApi: { get: h.get, delete: h.del, patch: h.patch } }))
 vi.mock('../lib/analytics', () => ({ trackEvent: vi.fn() }))
 vi.mock('../lib/conversations/folders', () => ({
   fetchFolders: async () => [],
@@ -314,4 +314,60 @@ it('adds fresh rows from a truncated response without reverting edits or droppin
   await expire()
   expect(conversationsCache.rows?.map((r) => r.title)).toEqual(['Beta', 'Edited', 'Fresh'])
   expect(screen.getByText('Fresh')).toBeTruthy()
+})
+
+async function renameFirst(): Promise<void> {
+  fireEvent.click(screen.getAllByLabelText('Rename')[0])
+  const field = screen.getByDisplayValue('Alpha')
+  fireEvent.change(field, { target: { value: 'Edited' } })
+  await act(async () => {
+    fireEvent.keyDown(field, { key: 'Enter' })
+  })
+  expect(h.patch).toHaveBeenCalledWith('/v1/conversations/Alpha/title', null, {
+    params: { title: 'Edited' }
+  })
+}
+
+it.each([false, true])(
+  'preserves a successful inline rename through a rejected delete (206 %s)',
+  async (partial) => {
+    h.patch.mockResolvedValueOnce({})
+    h.del.mockRejectedValueOnce({ response: { status: 409 } })
+    mount()
+    await renameFirst()
+    expect(screen.getByText('Edited')).toBeTruthy()
+    fireEvent.click(screen.getAllByLabelText('Delete')[0])
+    if (partial) {
+      h.get.mockResolvedValueOnce({
+        status: 206,
+        data: [{ id: 'Alpha', structured: { title: 'Alpha' } }]
+      })
+      await act(async () => {
+        refreshCloudConversations()
+        await vi.advanceTimersByTimeAsync(400)
+      })
+    }
+    await expire()
+    expect(screen.getByText('Delete failed')).toBeTruthy()
+    expect(screen.getByText('Edited')).toBeTruthy()
+    expect(conversationsCache.rows?.map((r) => r.title)).toEqual(['Edited', 'Beta'])
+  }
+)
+it('does not roll a rejected rename back over a newer cloud edit', async () => {
+  let fail!: (reason: Error) => void
+  h.patch.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject
+    })
+  )
+  mount()
+  await renameFirst()
+  h.get.mockResolvedValue({ data: [{ id: 'Alpha', structured: { title: 'Newer' } }] })
+  await act(async () => {
+    refreshCloudConversations()
+    await vi.advanceTimersByTimeAsync(400)
+    fail(Error('409'))
+  })
+  expect(screen.getByText('Newer')).toBeTruthy()
+  expect(conversationsCache.rows?.map((r) => r.title)).toEqual(['Newer'])
 })
