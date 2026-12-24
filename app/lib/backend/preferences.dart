@@ -29,6 +29,7 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
@@ -149,6 +150,7 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await _migrateAppearanceDefault();
+    await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
     await _loadCapturePolicy();
     await _reconcileNativeCapturePolicy();
@@ -812,6 +814,7 @@ class SharedPreferencesUtil {
     if (id.isEmpty) return;
     bool matches(BtDevice device) => device.id.toUpperCase() == id.toUpperCase();
     // Read the list first: an install from before the list existed has only the active entry.
+    if (uid.isNotEmpty) unawaited(remove(_offlineKey(id)));
     final remaining = btDevices.where((device) => !matches(device)).toList();
     if (matches(btDevice)) {
       final removal = _preferences?.remove('btDevice');
@@ -951,6 +954,57 @@ class SharedPreferencesUtil {
   int get lastSyncAlertTimestamp => getInt('lastSyncAlertTimestamp', defaultValue: 0);
 
   set lastSyncAlertTimestamp(int value) => saveInt('lastSyncAlertTimestamp', value);
+
+  // An open link has no offline interval. After a process death with a live
+  // link, start counting at the first observed absence, never at link start.
+  String _offlineKey(String id) => 'pendant_offline_since:${_pairedReceipt(id, uid)}';
+
+  int get pendantOfflineSince {
+    final saved = savedDeviceOwnership;
+    if (saved == null || saved.paired != true) return 0;
+    return getInt(_offlineKey(saved.id));
+  }
+
+  void recordPendantLink(BtDevice device, {DateTime? disconnectedAt}) {
+    if (uid.isEmpty || !PendantAbsence.isPendant(device)) return;
+    final key = _offlineKey(device.id);
+    if (disconnectedAt == null) {
+      if (getInt(key) != 0) unawaited(remove(key));
+    } else if (getInt(key) == 0) {
+      unawaited(saveInt(key, disconnectedAt.millisecondsSinceEpoch));
+    }
+  }
+
+  static const _pendantReconnectNudgeLastShownKey = 'pendant_reconnect_nudge_last_shown_at';
+
+  int get pendantReconnectNudgeLastShownAt => getInt(_pendantReconnectNudgeLastShownKey);
+
+  set pendantReconnectNudgeLastShownAt(int value) => unawaited(saveInt(_pendantReconnectNudgeLastShownKey, value));
+
+  static Future<void> _migratePendantReconnectNudgeCap(SharedPreferences prefs) async {
+    if (prefs.containsKey(_pendantReconnectNudgeLastShownKey)) return;
+    var latest = 0;
+    for (final key in prefs.getKeys().where((key) => key.startsWith('$_pendantReconnectNudgeLastShownKey:'))) {
+      final value = prefs.get(key);
+      if (value is int && value > latest) latest = value;
+    }
+    if (latest > 0) await prefs.setInt(_pendantReconnectNudgeLastShownKey, latest);
+  }
+
+  int get pendantReconnectNudgeLastEnrolledAt =>
+      uid.isEmpty ? 0 : getInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid));
+
+  set pendantReconnectNudgeLastEnrolledAt(int value) {
+    if (uid.isNotEmpty) unawaited(saveInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid), value));
+  }
+
+  // Shared with SCA-4815's drop-off question. Both surfaces check and claim
+  // this same local calendar day (yyyy-MM-dd) when showing, in one sync turn.
+  static const _pendantDropoffSurfaceLastDayKey = 'pendant_dropoff_surface_last_day';
+
+  String get pendantDropoffSurfaceLastDay => getString(_pendantDropoffSurfaceLastDayKey);
+
+  set pendantDropoffSurfaceLastDay(String value) => unawaited(saveString(_pendantDropoffSurfaceLastDayKey, value));
 
   // Per-provider config storage
   CustomSttConfig? getConfigForProvider(SttProvider provider) {
@@ -1322,6 +1376,12 @@ class SharedPreferencesUtil {
 
   int get enabledAppsIntegrationsCount =>
       appsList.where((element) => element.enabled && element.worksExternally()).length;
+
+  // An opt-out made before the cloud warning, or on a phone-only row, must not hide it.
+  bool get showCloudConversationDeleteConfirmation =>
+      getBool('showCloudConversationDeleteConfirmation', defaultValue: true);
+
+  set showCloudConversationDeleteConfirmation(bool value) => saveBool('showCloudConversationDeleteConfirmation', value);
 
   bool get showConversationDeleteConfirmation {
     if (!getBool('conversationDeleteCascadeMigrated')) {
@@ -2064,7 +2124,14 @@ class SharedPreferencesUtil {
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
-    final kept = {...keep, ownerStampPendingKey, deviceIdHashKey, deviceIdHashPinnedKey};
+    // The reconnect display cap also belongs to this installation across accounts.
+    final kept = {
+      ...keep,
+      ownerStampPendingKey,
+      deviceIdHashKey,
+      deviceIdHashPinnedKey,
+      _pendantReconnectNudgeLastShownKey
+    };
     for (final key in prefs.getKeys().difference(kept)) {
       if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);

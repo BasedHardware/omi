@@ -73,6 +73,16 @@ async function capture(ms: number) {
   }
 }
 
+function holdToken() {
+  let finish!: (token: string) => void;
+  vi.mocked(getIdToken).mockReturnValueOnce(
+    new Promise<string>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  return finish;
+}
+
 async function start(surviveOutages = true) {
   client = new TranscriptionSocket({
     clientConversationId: 'recording-1',
@@ -225,6 +235,82 @@ describe('recording through a dropped connection', () => {
       onError.mockReset();
     },
   );
+
+  it('keeps a quick token refresh silent and sends the held chunks once', async () => {
+    await start();
+    await vi.advanceTimersByTimeAsync(50 * 60 * 1000);
+    await capture(500);
+    FakeWebSocket.last.ready();
+    await capture(500);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(FakeWebSocket.delivered).toEqual(range(0, 10));
+    expect(onReconnecting).not.toHaveBeenCalled();
+    expect(onOutageEnd).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('accounts for unsent audio when stopped during a token read', async () => {
+    await start();
+    const finish = holdToken();
+    await vi.advanceTimersByTimeAsync(50 * 60 * 1000);
+    await capture(3000);
+    client.disconnect();
+    finish('late');
+    await vi.advanceTimersByTimeAsync(301_000);
+    expect(onReconnecting).not.toHaveBeenCalled();
+    expect(onOutageEnd).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        outcome: 'stopped',
+        unsavedSeconds: 3,
+        deliveredSeconds: 0,
+      }),
+    );
+    expect(FakeWebSocket.all).toHaveLength(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports the lost prefix when a slow token refresh recovers', async () => {
+    await start();
+    const finish = holdToken();
+    await vi.advanceTimersByTimeAsync(50 * 60 * 1000);
+    await capture(150_000);
+    finish('fresh');
+    await vi.advanceTimersByTimeAsync(10);
+    FakeWebSocket.last.ready();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(FakeWebSocket.delivered).toEqual(range(300, 1500));
+    expect(onReconnecting).toHaveBeenCalledOnce();
+    expect(onOutageEnd).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        outcome: 'recovered',
+        unsavedSeconds: 30,
+        deliveredSeconds: 120,
+      }),
+    );
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('includes a stalled refresh token read in the five-minute limit', async () => {
+    await start();
+    const finish = holdToken();
+    await vi.advanceTimersByTimeAsync(50 * 60 * 1000);
+    await capture(15_000);
+    expect(onReconnecting).toHaveBeenCalledOnce();
+    await capture(285_000);
+    finish('late');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeWebSocket.all).toHaveLength(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      'Recording stopped. The connection did not come back. About 5 min of audio was not saved.',
+    );
+    expect(onOutageEnd).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        outcome: 'expired',
+        unsavedSeconds: 300,
+        deliveredSeconds: 0,
+      }),
+    );
+  });
 
   it('holds audio when the connection drops during a token refresh', async () => {
     await start();

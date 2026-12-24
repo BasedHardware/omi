@@ -115,6 +115,9 @@ fi
 if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
   echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
 fi
+[[ "$intake_render" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
+  { echo 'audio save kill switch did not render' >&2; exit 1; }
 
 # SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
 # neither until Release turns them on, together, after SCA-2520.
@@ -182,7 +185,7 @@ claims_ok() {
 toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
 claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
-off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"}]'
+off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
 # SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.

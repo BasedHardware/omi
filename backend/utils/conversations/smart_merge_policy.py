@@ -47,6 +47,7 @@ from config.conversation_smart_merge import (
     STRETCH_LINK_SECONDS,
     smart_merge_flatten_enabled,
 )
+from database.go_conversation_purge import merged_cloud_sync
 from utils.conversations.smart_merge_state import Fragment
 from utils.conversations.wake_word import find_wake_word_matches
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
@@ -576,9 +577,7 @@ def absorb_payloads(
         'transcript_segments': rebase_donor_segments(survivor, survivor_segments, donor, donor_segments),
         'finished_at': max(survivor['finished_at'], donor['finished_at']),
         'has_content': True,
-        'private_cloud_sync_enabled': bool(
-            survivor.get('private_cloud_sync_enabled') or donor.get('private_cloud_sync_enabled')
-        ),
+        'private_cloud_sync_enabled': merged_cloud_sync([survivor, donor]),
         'data_protection_level': _stronger_protection(
             survivor.get('data_protection_level'), donor.get('data_protection_level')
         ),

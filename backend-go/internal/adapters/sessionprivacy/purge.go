@@ -275,6 +275,10 @@ const waitRangeSQL = `UPDATE session_privacy_purges p SET capture_start_s=s.capt
 
 const matchesPurge = "uid=$1 AND ($2='' OR conversation_id=$2 OR (conversation_id IS NULL AND (session_id=$2 OR target_conversation_id=$2)))"
 
+// closedEdge takes back the join gap that captures are compared with. Audio beside a closed session
+// belongs to another one, so only its own range stays refused. Half a second covers clock rounding.
+const closedEdge = "CASE WHEN closed_at IS NULL THEN 0 ELSE 120.5 END"
+
 func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
 	if _, err := tx.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE deleted_at IS NULL AND "+matchesPurge, uid, conversation); err != nil {
 		return err
@@ -286,8 +290,8 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 			SELECT LEAST(COALESCE(max(c.lease_until),clock_timestamp()),clock_timestamp()+interval '15 minutes')
 			FROM session_chunks c JOIN sessions s USING (uid,session_id)
 			WHERE s.`+matchesPurge+`),clock_timestamp())),
-		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`) END,
-		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s) FROM sessions WHERE `+matchesPurge+`) END
+		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s+`+closedEdge+`) FROM sessions WHERE `+matchesPurge+`) END,
+		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s-`+closedEdge+`) FROM sessions WHERE `+matchesPurge+`) END
 		WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 	if err != nil || conversation == "" {
 		return err

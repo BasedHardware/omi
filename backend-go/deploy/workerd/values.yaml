@@ -51,6 +51,8 @@ intake:
   gpuSecondTranscriber: ""
   # GO_BATCH_KEEP_STAGED_AUDIO: settled chunks keep their source audio until the bucket lifecycle or a privacy purge. "" or "on" is on; "off" deletes it at settlement.
   keepStagedAudio: ""
+  # GO_BATCH_SAVE_SESSION_AUDIO: ask Python to save a published session's playable audio. "" or "on" is on; "off" asks for nothing, and the sessions stay owed.
+  saveSessionAudio: ""
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true

@@ -25,15 +25,36 @@ checks:
     lanes: ["local", "ci"]
     reason: "event:ev-23cc5cb9c1750350fd06: the pre-push one-owner-per-PR guard refuses queued, frozen and foreign-owned PR branches, takes only a reasoned override and fails open without GitHub"
   - id: openai-gateway-boundary
-    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
-    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py", "--base", "{base}"]
+    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/actions/deploy-backend-stack/action.yml", "backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/scripts/economic_diff.py", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-7488: reject new backend OpenAI SDK access and direct API URLs outside the gateway"
+    reason: "SCA-7488: reject new direct vendor SDK access, API URLs and credential bindings outside the gateway"
   - id: openai-gateway-boundary-tests
     command: ["python3", ".github/scripts/test_check_openai_gateway_boundary.py"]
     triggers: ["backend/scripts/rag/_shared.py", "backend/scripts/stt/h_brainstorming.py", "backend/scripts/smoke-llm-gateway-openai-schemas.py", "backend/tests/eval/test_proactive_tools_eval.py", ".github/scripts/check_openai_gateway_boundary.py", ".github/scripts/test_check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-7488: verify dedicated workload credentials and direct LangChain submodule detection"
+  - id: prod-resource-raises
+    command: ["python3", ".github/scripts/check_prod_resource_raises.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/actions/deploy-backend-stack/action.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/scripts/check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    requires_pr_body: true
+    reason: "Require a dated cost declaration for production capacity or retention raises, including controller ceilings and rendered HPAs"
+  - id: prod-resource-raises-tests
+    command: ["python3", ".github/scripts/test_check_prod_resource_raises.py"]
+    triggers: [".github/scripts/check_prod_resource_raises.py", ".github/scripts/test_check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Exercise production overlays, quantity normalization, removed retention bounds and the 14-day lease"
+  - id: flag-budget-deadlines
+    command: ["python3", ".github/scripts/check_flag_budget_deadlines.py", "--base", "{base}"]
+    triggers: ["backend/config/flag_budget.json", "backend/tests/unit/test_flag_budget.py", ".github/scripts/check_flag_budget_deadlines.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "ADR 0009: block added or edited overdue rows without making existing debt break unrelated PRs"
+  - id: hot-path-cost-budget
+    command: ["python3", "backend/tests/unit/test_hot_path_cost_budget.py"]
+    triggers: ["backend/database/**/*.py", "backend/tests/unit/test_hot_path_cost_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Bound Firestore RPCs, payload bytes and retries on full pages and contention. Backend pytest adds the #26512 expiry scan"
   - id: notifications-job-image-only-tests
     command: ["python3", ".github/scripts/test_notifications_job_image_only.py"]
     triggers: ["backend/scripts/notifications_job_image_only*.py", "backend/scripts/render_backend_runtime_env.py", "backend/scripts/verify-llm-gateway-serving.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/**", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
@@ -894,6 +915,16 @@ checks:
     triggers: [".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/gradle/wrapper/gradle-wrapper.properties", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) failed Android JVM Unit Tests on HTTP 504 fetching gradle-8.14.2-all.zip from the gradle-distributions GitHub release before any test ran, and attempt 2 of the same commit fetched it in 5.5 s and passed; the wrapper's download retries nothing, so the fetch is retried and verified ahead of the build while the build itself is never retried"
+  - id: mobile-log-privacy
+    command: ["python3", "app/scripts/log_privacy_test.py"]
+    triggers: ["app/lib/backend/http/api/conversations.dart", "app/lib/backend/http/api/memories.dart", "app/lib/backend/http/api/phone_calls.dart", "app/lib/backend/http/api/messages.dart", "app/lib/providers/message_provider.dart", "app/lib/pages/onboarding/primary_language/primary_language_widget.dart", "app/lib/main.dart", "app/lib/utils/logger.dart", "app/lib/utils/debugging/non_fatal_reporter.dart", "app/scripts/log_privacy_test.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR #29636 fixed diagnostic output containing response data. Check the arguments at the logging sites as well as the formatters."
+  - id: macos-log-privacy
+    command: ["python3", "desktop/macos/scripts/tests/test_log_privacy.py"]
+    triggers: ["desktop/macos/Desktop/Sources/AuthService.swift", "desktop/macos/Desktop/Sources/Auth/AuthService+ErrorLogging.swift", "desktop/macos/Desktop/Sources/AppState/AppState+ListenEvents.swift", "desktop/macos/Desktop/Sources/Chat/AgentRuntimeProcess.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationsPage.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/MemoriesPage.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/TasksPage.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalsAIService.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/MemoryExtraction/MemoryAssistant.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationService.swift", "desktop/macos/agent/src/adapters/acp.ts", "desktop/macos/scripts/tests/test_log_privacy.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR #29636 fixed diagnostic output containing response data. Check the arguments at the logging sites as well as the formatters."
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]

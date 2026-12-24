@@ -24,6 +24,7 @@
     "@deleteConversationTitle": {
         "description": "Title for delete confirmation dialog"
     },
+    "conversationDeleteCloudWarning": "Воблачныя копіі выдаляюцца з вашага ўліковага запісу і ўсіх сінхранізаваных прылад. Пасля заканчэння часу на адмену выдаленне незваротнае.",
     "deleteConversationMessage": "Гэта таксама выдаліць звязаныя ўспаміны, задачы і аўдыёфайлы.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
