@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 """Count or save the playable audio of Go Batch conversations published before it was saved automatically.
 
+OPEN BEFORE THIS RUNS: old rows whose own ``private_cloud_sync_enabled`` is False. Many are a default that a summary
+write added, but some are real, and the flag also permits voice learning. A save stores nothing there and records
+``row_sync_off``. Correcting a False is its own change, and only when all of these hold; otherwise leave it and count it:
+
+- Go created the row, proven by more than its ``sync_batch_session_id``.
+- It has no merged sources and no speech from a Python writer.
+- The owner's setting is read again in the same transaction.
+- A v3 card is corrected only if every recording it draws on passes, not just the first.
+
+The input query below must then also take ``c.audio_state = 'row_sync_off'``. It reads only NULL today.
+
 Dry run is the default and writes nothing: it checks every unsaved piece against the bucket, never
 ``audio_files``, and that the staged source still exists. ``--apply`` saves what is missing, as the serving task
 does, and records a state for each piece in workerd's session log.
