@@ -74,14 +74,14 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
     row(client)['conversation_id'] = 'card'
     client.rows[CARD] = {}
     world = SimpleNamespace(card=client.rows[CARD], posts=[], utterances=WORDS, on_modulate=lambda: None)
-    world.on_probe = world.on_files = lambda: None
+    world.on_probe = world.on_files = world.on_create = lambda: None
 
     def handler(request):
         if request.method == 'POST':
             world.posts.append(request.url.path.rsplit('/', 1)[-1])
         if request.url.path.endswith('velma-2-stt-batch'):
-            world.on_modulate()
-            return httpx.Response(200, json={'text': '', 'duration_ms': 5000, 'utterances': world.utterances})
+            answer = world.on_modulate()
+            return answer or httpx.Response(200, json={'text': '', 'duration_ms': 5000, 'utterances': world.utterances})
         if 'language-detection' in request.url.path:
             world.on_probe()
             return httpx.Response(200, json={'predicted_language_code': 'vi', 'confidence': 0.99})
@@ -89,6 +89,9 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
             return httpx.Response(200, json=TRANSCRIPT)
         if request.method == 'POST' and request.url.path.endswith('/files'):
             world.on_files()
+        if request.method == 'POST' and request.url.path.endswith('/transcriptions'):
+            if (answer := world.on_create()) is not None:
+                return answer
         created = TRANSCRIPTION if 'transcriptions' in request.url.path else FILE
         return httpx.Response(200, json={'id': created, 'status': 'completed'})
 
@@ -393,6 +396,82 @@ def test_a_refusal_before_any_paid_request_leaves_the_intent_unspent(live, block
         del world.card[key]
     assert recover(recovery, driver) == 'recovered'
     assert world.posts == posts + [STT]
+
+
+def turned_away(world, answer, fields):
+    """One vendor answer (a status or a transport error), after which the marks change."""
+
+    def reply():
+        world.card.update(fields)
+        if isinstance(answer, int):
+            return httpx.Response(answer, json={'error': 'synthetic'})
+        raise answer('synthetic')
+
+    return reply
+
+
+UNPAID = [401, 402, 403, 429, httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout]
+MAYBE_PAID = [500, 503, httpx.ReadTimeout, httpx.RemoteProtocolError]
+
+
+@pytest.mark.parametrize('driver', ['async', 'sync'])
+@pytest.mark.parametrize('answer', UNPAID + MAYBE_PAID)
+def test_only_an_answer_that_costs_nothing_leaves_the_intent_unspent(live, blocked, answer, driver):
+    client, _, recovery, world = live
+    fields = MARKS['broken_link'][0]
+    world.on_modulate = turned_away(world, answer, fields)
+    unpaid = answer in UNPAID
+    assert recover(recovery, driver) == ('held' if unpaid else 'failed_held')
+    assert set(world.posts) == {STT} and blocked == ['unavailable'] and unspent(row(client)) is unpaid
+    del world.card['sync_merged_into']
+    world.on_modulate, sent = lambda: None, len(world.posts)
+    assert recover(recovery, driver) == ('recovered' if unpaid else 'held')
+    assert world.posts[sent:] == ([STT] if unpaid else [])
+
+
+@pytest.mark.parametrize('driver', ['async', 'sync'])
+@pytest.mark.parametrize('answer, unpaid', [(429, True), (httpx.ConnectTimeout, False)])
+def test_a_refused_second_vendor_leaves_the_payment_as_the_first_one_did(
+    live, blocked, monkeypatch, answer, unpaid, driver
+):
+    client, _, recovery, world = live
+    fields = MARKS['broken_link'][0]
+    # Unpaid: the first vendor gets nothing and the second one's own retry is refused. Paid: the first vendor
+    # may have worked, and neither the free upload nor the lost connection after it takes that back.
+    if unpaid:
+        breaker = lambda service, *_: (_ for _ in ()).throw(vendor_admission.AdmissionRefused('synthetic'))
+        monkeypatch.setattr(vendor_admission, 'before_post', lambda s, *a: breaker(s) if s == 'modulate' else None)
+    else:
+        world.on_modulate = lambda: httpx.Response(503, json={})
+    world.on_create = turned_away(world, answer, fields)
+    assert recover(recovery, driver) == ('held' if unpaid else 'failed_held')
+    assert world.posts[-2:] == ['files', 'transcriptions'] and unspent(row(client)) is unpaid
+
+
+def test_a_paid_attempt_stays_paid_when_a_later_free_request_was_the_last(live, blocked):
+    client, _, recovery, world = live
+    world.on_modulate = lambda: httpx.Response(503, json={})
+    world.on_files = lambda: world.card.update(MARKS['broken_link'][0])
+    assert recover(recovery) == 'failed_held'
+    assert world.posts[-1] == 'files' and row(client)['recovery']['started_at']
+
+
+def test_a_stale_reader_never_abandons_the_attempt_that_followed(live):
+    client, _, recovery, _ = live
+    protocol = recovery.protocol
+    protocol.prepare('bad', 'synthetic-owner', recovery.clock())
+    token = row(client)['recovery']['token']
+    first = recovery.clock()
+    assert protocol.start('bad', token, first, provider='modulate')
+    seen = row(client)['recovery']['started_at']
+    refused = dispatch_hold.DispatchBlocked(dispatch_hold.DispatchRefusalReason.UNAVAILABLE)
+    protocol.refuse_send('bad', token, first, refused, started=True)
+    assert protocol.start('bad', token, first + 2000, provider='modulate')
+    failure = {'stage': 'provider', 'reason': 'abandoned_running'}
+    assert not protocol.settle('bad', token, first + 2001, failure=failure, started_at=seen)
+    assert row(client)['recovery_state'] == 'running'
+    assert protocol.settle('bad', token, first + 4000, failure=failure, started_at=first + 2000)
+    assert row(client)['recovery_state'] == 'failed_held'
 
 
 def test_the_second_vendor_still_answers_for_a_wanted_unit(live):

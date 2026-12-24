@@ -995,7 +995,9 @@ class RecoveryStore(RecoveryFence):
         independent_silence=False,
         speech_floor_limit_seconds=None,
         previous_token=None,
+        started_at=None,
     ):
+        """``started_at``: settle only this attempt. An intent given back unspent starts again with the same token."""
         retirement = bool(result_uri) and result_attach_retirement_enabled()
 
         def commit(tx):
@@ -1036,6 +1038,7 @@ class RecoveryStore(RecoveryFence):
                 or (job.get('recovery_state') != 'running' and not previous_result)
                 or (previous_token is not None and not previous_result)
                 or marker.get('token') != token
+                or started_at not in (None, marker.get('started_at'))
                 or job.get('result')
                 or existing
             ):

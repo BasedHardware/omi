@@ -722,8 +722,8 @@ def modulate_prerecorded_from_bytes(
             guard = AudioDispatch()
             try:
                 response = client.post(url, headers=headers, files=files, data=data, **guard.options())
-            except Exception:
-                posted = not guard.refused()  # refused before its first byte: no burn, no breaker
+            except Exception as error:
+                posted = not guard.refused(error)  # refused before its first byte: no burn, no breaker
                 raise
         try:
             response.raise_for_status()

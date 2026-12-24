@@ -682,7 +682,8 @@ class QuarantineRecovery:
                         return 'held'
                     # No usable receipt: retain the existing bounded dwell.
                     failure = {'stage': 'provider', 'reason': 'abandoned_running'}
-                    if self.protocol.settle(segment_id, token, self.clock(), failure=failure):
+                    started_at = job['recovery']['started_at']
+                    if self.protocol.settle(segment_id, token, self.clock(), failure=failure, started_at=started_at):
                         log_failure(failure)
                 return 'held'
             previous = self._previous_result(job, item, token)

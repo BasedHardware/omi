@@ -203,7 +203,7 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         decision = LanguageDecision(code.lower(), float(confidence), 'audio_lid', seconds)
         return decision, outcome
     except Exception as e:
-        if sent and guard.refused():
+        if sent and guard.refused(e):
             # The caller's audio may not leave at all, so no other recognizer gets it either.
             outcome, sent = 'skipped', False
             raise

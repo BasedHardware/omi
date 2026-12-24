@@ -12,8 +12,12 @@ download and inside every `POST` that carries audio or starts a paid job, for th
 | `unavailable`, nothing billable sent yet | The same intent goes back to `prepared`, unspent. Nothing passes it: the next read may allow it |
 | The same outcomes after a request that may cost money | The unit is `failed_held` with its audio and the receipt `refused`, as when the allowance denies a second opinion |
 
+A request costs nothing when it never connected, or when the vendor turned it away with 401, 402, 403 or 429.
+Any other error, a 5xx or a lost answer may have been charged and counts as paid.
+
 A refusal before the download can only return a `prepared` intent. If another delivery of the same wake has
-started its paid request meanwhile, that attempt stays as it is and is not paid twice.
+started its paid request meanwhile, that attempt stays as it is and is not paid twice. A returned intent starts
+again under the same token, so a reader that finds an old attempt abandoned ends only the attempt it read.
 
 The request is checked with the decoded length, never the declared one. If the declared time is deleted right
 up to its end, the audio is downloaded and decoded first, because live audio may follow the cut.
