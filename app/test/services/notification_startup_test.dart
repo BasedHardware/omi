@@ -34,7 +34,7 @@ class _Messaging extends FirebaseMessagingPlatform {
 }
 
 class _StartupBinding extends AutomatedTestWidgetsFlutterBinding {
-  final rasterized = Completer<void>();
+  late Completer<void> rasterized;
 
   @override
   Future<void> get waitUntilFirstFrameRasterized => rasterized.future;
@@ -117,6 +117,7 @@ void main() {
   testWidgets('iOS renders the first frame while the badge service is unresponsive', (tester) async {
     final calls = <String>[];
     final stalled = Completer<void>();
+    binding.rasterized = Completer<void>();
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
       if (call.method == 'getBadgeCount' || call.method == 'resetBadge') {

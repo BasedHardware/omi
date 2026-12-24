@@ -94,6 +94,10 @@ void main() {
   });
 
   testWidgets('older iOS engine without launch channel still records the session', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.omi/launch'),
+      (_) async => throw MissingPluginException(),
+    );
     telemetry.recordColdStart(firstFrameMs: AppSessionTelemetry.iosFirstFrameMs());
     await tester.pump();
     await AnalyticsManager.flushPending(force: true);
