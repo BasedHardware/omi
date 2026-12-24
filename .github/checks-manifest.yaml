@@ -1575,12 +1575,12 @@ checks:
     lanes: ["local", "ci"]
     local: fast
     ci_p90_s: 2.8
-    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. PRs and pre-push stop at 95 % of a budget so the merge queue can compose them; merge_group and push use 100 %. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
   - id: pipeline-docs-tests
     command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
     triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
+    reason: "budget (95 % PR ceiling, 100 % merge-group cap), index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
