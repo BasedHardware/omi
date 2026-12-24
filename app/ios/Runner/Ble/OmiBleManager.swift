@@ -26,9 +26,9 @@ final class OmiBleManager: NSObject {
         guard !standard.bool(forKey: migrated) else { return histories }
         for (key, value) in standard.dictionaryRepresentation()
         where historyKeyPrefixes.contains(where: { key.hasPrefix($0) }) {
+            guard let typed = plistValue(value) else { continue }
             // omi-perf-allow: swift-userdefaults-write-on-main -- once per install, before the first history read
-            guard let typed = plistValue(value),
-                  (try? SafeDefaults.store(typed, forKey: key, in: histories)) != nil else { continue }
+            guard (try? SafeDefaults.store(typed, forKey: key, in: histories)) != nil else { continue }
             standard.removeObject(forKey: key)
         }
         // omi-perf-allow: swift-userdefaults-write-on-main -- once per install
