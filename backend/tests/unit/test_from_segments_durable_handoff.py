@@ -10,12 +10,27 @@ from fastapi.testclient import TestClient
 import pytest
 
 import database.conversations as conversations_db
-from database import legal_holds
+from database import conversation_tombstones, legal_holds
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
+from utils.byok import set_byok_keys
 from utils.conversations import deleted_upload, finalizer
 
 PATH = '/v1/conversations/from-segments'
+
+
+DISPATCH_BINDING = (
+    'SYNC_TASKS_PROJECT',
+    'SYNC_TASKS_LOCATION',
+    'LISTEN_FINALIZATION_TASKS_QUEUE',
+    'LISTEN_FINALIZATION_TASKS_HANDLER_URL',
+    'LISTEN_FINALIZATION_TASKS_INVOKER_SA',
+)
+HOLD_ERRORS = {
+    'none': None,
+    'active': legal_holds.LegalHoldActive('held'),
+    'unreadable': legal_holds.LegalHoldAuthorityUnavailable('down'),
+}
 
 
 class Store:
@@ -27,6 +42,10 @@ class Store:
         self.tombstones = set()
         self.unavailable = None
         self.after_admit = lambda conversation_id: None
+        self.on_read = lambda: None
+        self.hold = 'none'
+        self.persisted = []
+        self.byok_keys = {}
 
     def create(self, _uid, data, **_kwargs):
         if data['id'] in self.rows:
@@ -35,7 +54,25 @@ class Store:
         return True
 
     def get(self, _uid, conversation_id, **_kwargs):
+        self.on_read()
+        return self.snapshot(_uid, conversation_id)
+
+    def snapshot(self, _uid, conversation_id, **_kwargs):
         return copy.deepcopy(self.rows.get(conversation_id))
+
+    def persist(self, _uid, data, **_kwargs):
+        self.persisted.append(data['id'])
+        return True
+
+    def delete(self, _uid, conversation_id):
+        self.rows.pop(conversation_id, None)
+
+    def is_deleted(self, _uid, identity):
+        return identity in self.tombstones
+
+    def check_hold(self, _uid):
+        if HOLD_ERRORS[self.hold]:
+            raise HOLD_ERRORS[self.hold]
 
     def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure):
         assert legal_hold_deferred and not arm_erasure
@@ -65,31 +102,41 @@ def store(monkeypatch):
     store = Store()
     monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 0.05)
     monkeypatch.setattr(developer, 'FROM_SEGMENTS_POLL_SECONDS', 0.01)
-    monkeypatch.setattr(developer, 'is_listen_finalization_dispatch_configured', lambda: True)
     monkeypatch.setenv('LISTEN_FINALIZATION_DISPATCH_MODE', 'cloud_tasks')
-    monkeypatch.setattr(developer, 'record_finalized_meeting_receipt', lambda *_a, **_k: None)
+    for name in DISPATCH_BINDING:
+        monkeypatch.setenv(name, 'configured')
     monkeypatch.setattr(developer, 'record_product_event', MagicMock())
     monkeypatch.setattr(developer, 'process_conversation', MagicMock(side_effect=AssertionError('ran in request')))
-    monkeypatch.setattr(developer.lifecycle_service, 'create_unadmitted_conversation', store.create)
     monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', store.request_finalization)
+    monkeypatch.setattr(conversations_db, 'create_conversation_if_absent_with_lifecycle', store.create)
+    monkeypatch.setattr(conversations_db, 'persist_processing_result_with_lifecycle', store.persist)
     monkeypatch.setattr(conversations_db, 'get_conversation', store.get)
-    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', store.get)
-    monkeypatch.setattr(conversations_db, 'delete_conversation', lambda _uid, cid: store.rows.pop(cid, None))
-    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', lambda _uid: None)
-    monkeypatch.setattr(deleted_upload.conversation_tombstones, 'accept_deletion', store.hide)
-    monkeypatch.setattr(
-        developer.conversation_tombstones, 'is_deleted', lambda _uid, identity: identity in store.tombstones
-    )
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', store.snapshot)
+    monkeypatch.setattr(conversations_db, 'delete_conversation', store.delete)
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', store.hide)
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', store.is_deleted)
+    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', store.check_hold)
     return store
 
 
 @pytest.fixture
-def client():
+def client(store):
+    async def authenticate():
+        set_byok_keys(store.byok_keys)
+        return 'uid1'
+
     app = FastAPI()
     app.include_router(developer.router)
-    app.dependency_overrides[developer.get_current_user_uid] = lambda: 'uid1'
+    app.dependency_overrides[developer.get_current_user_uid] = authenticate
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def byok(store, monkeypatch):
+    """Requests carry their own keys, so their notes run in the request, which waits for them."""
+    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
+    store.byok_keys = {'openai': 'synthetic'}
 
 
 def _body(**overrides):
@@ -175,12 +222,7 @@ def test_unkeyed_upload_keeps_one_identity_across_retries(store, client):
     assert len(store.jobs) == 1
 
 
-def test_byok_upload_runs_with_the_request_keys_and_never_enters_the_queue(store, client, monkeypatch):
-    monkeypatch.setattr(developer, 'has_byok_keys', lambda: True)
-    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', lambda *_a, **_k: True)
-    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
-    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
-
+def test_byok_upload_runs_with_the_request_keys_and_never_enters_the_queue(store, client, byok):
     def process(_uid, _language, conversation, **_kwargs):
         conversation.status = ConversationStatus.completed
         return conversation
@@ -191,6 +233,7 @@ def test_byok_upload_runs_with_the_request_keys_and_never_enters_the_queue(store
 
     assert response.status_code == 200
     assert store.jobs == []
+    assert store.persisted == [response.json()['id']]
 
 
 @pytest.mark.parametrize('identity', ['row', 'session'])
@@ -206,19 +249,16 @@ def test_delete_wins_while_the_row_is_still_there(store, client, identity):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('tombstoned', 'removes_row'), [('c1', False), ('session-1', True)])
-async def test_finalization_job_stops_for_a_deleted_upload(store, monkeypatch, tombstoned, removes_row):
+async def test_finalization_job_stops_for_a_deleted_upload(store, tombstoned, removes_row):
     store.tombstones.add(tombstoned)
     store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
-    delete = MagicMock()
-    monkeypatch.setattr(finalizer.conversations_db, 'delete_conversation', delete)
-    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', lambda _uid: None)
 
     disposition, _data, _conversation = await finalizer._load_admitted_conversation(
         'uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE
     )
 
     assert disposition == finalizer.ConversationFinalizationDisposition.fenced
-    assert delete.called is removes_row
+    assert (store.rows == {}) is removes_row
 
 
 def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store, client):
@@ -230,17 +270,6 @@ def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store
     assert response.json()['status'] == 'deleted'
 
 
-HOLD_ERRORS = {
-    'none': None,
-    'active': legal_holds.LegalHoldActive('held'),
-    'unreadable': legal_holds.LegalHoldAuthorityUnavailable('down'),
-}
-
-
-def _set_hold(monkeypatch, hold):
-    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', MagicMock(side_effect=HOLD_ERRORS[hold]))
-
-
 def _row_after(store, hold):
     """What a delete leaves: nothing without a hold, a hidden row under one, the untouched row if unreadable."""
     rows = [bool(row.get('deleted')) for row in store.rows.values()]
@@ -249,8 +278,8 @@ def _row_after(store, hold):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('hold', list(HOLD_ERRORS))
-async def test_finalization_job_erases_a_deleted_upload_unless_a_hold_may_retain_it(store, monkeypatch, hold):
-    _set_hold(monkeypatch, hold)
+async def test_finalization_job_erases_a_deleted_upload_unless_a_hold_may_retain_it(store, hold):
+    store.hold = hold
     store.tombstones.add('session-1')
     store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
     load = finalizer._load_admitted_conversation('uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE)
@@ -265,15 +294,10 @@ async def test_finalization_job_erases_a_deleted_upload_unless_a_hold_may_retain
 
 @pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
 @pytest.mark.parametrize('hold', list(HOLD_ERRORS))
-def test_upload_answers_deleted_only_once_its_row_is_gone_or_hidden(store, client, monkeypatch, inline, hold):
+def test_upload_answers_deleted_only_once_its_row_is_gone_or_hidden(store, client, request, inline, hold):
     """The delete is recorded under the client session id only, which does not hide the row."""
-    _set_hold(monkeypatch, hold)
-    persist = MagicMock()
-    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persist)
-    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', store.create)
-    monkeypatch.setattr(developer, 'has_byok_keys', lambda: inline)
     if inline:
-        monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
+        request.getfixturevalue('byok')
 
     def process(_uid, _language, conversation, **_kwargs):
         store.tombstones.add('session-1')
@@ -287,7 +311,7 @@ def test_upload_answers_deleted_only_once_its_row_is_gone_or_hidden(store, clien
     store.after_admit = finish_and_delete
 
     for attempt_hold in (hold, 'active' if hold == 'unreadable' else hold):  # the retry can read the hold
-        _set_hold(monkeypatch, attempt_hold)
+        store.hold = attempt_hold
         response = client.post(PATH, json=_body())
         if attempt_hold == 'unreadable':
             assert response.status_code == 503
@@ -295,21 +319,20 @@ def test_upload_answers_deleted_only_once_its_row_is_gone_or_hidden(store, clien
         else:
             assert response.json()['status'] == 'deleted'
         _row_after(store, attempt_hold)
-    persist.assert_not_called()
+    assert store.persisted == []
 
 
-def test_an_upload_no_retry_can_match_waits_for_its_notes(store, client, monkeypatch):
+def test_an_upload_no_retry_can_match_waits_for_its_notes(store, client):
     body = _body()
     del body['client_session_id'], body['started_at']
-    get, polls = store.get, []
+    polls = []
 
-    def finish_after_the_ordinary_wait(uid, conversation_id, **kwargs):
-        polls.append(conversation_id)
+    def finish_after_the_ordinary_wait():
+        polls.append(1)
         if len(polls) == 20:  # 20 polls of 0.01 s: past the 0.05 s wait of an upload that can be sent again
             store.finish()
-        return get(uid, conversation_id, **kwargs)
 
-    monkeypatch.setattr(conversations_db, 'get_conversation', finish_after_the_ordinary_wait)
+    store.on_read = finish_after_the_ordinary_wait
 
     response = client.post(PATH, json=body)
 
@@ -318,16 +341,15 @@ def test_an_upload_no_retry_can_match_waits_for_its_notes(store, client, monkeyp
     assert len(store.rows) == len(store.jobs) == 1
 
 
-def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, monkeypatch):
+def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, byok):
     threads = []
-    monkeypatch.setattr(developer, 'has_byok_keys', lambda: True)
-    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
 
-    def inline(_uid, upload, **_kwargs):
+    def process(_uid, _language, conversation, **_kwargs):
         threads.append(threading.current_thread().name)
-        return developer.ConversationResponse(id=upload.conversation_id, status='completed', discarded=False)
+        conversation.status = ConversationStatus.completed
+        return conversation
 
-    monkeypatch.setattr(developer, '_process_from_segments_inline', inline)
+    developer.process_conversation.side_effect = process
 
     assert client.post(PATH, json=_body()).status_code == 200
     assert [name.startswith('from-segments') for name in threads] == [True]
