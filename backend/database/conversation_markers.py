@@ -2,13 +2,33 @@
 
 from collections.abc import Iterable
 
+from google.api_core.exceptions import DeadlineExceeded
 from google.cloud.firestore_v1 import FieldFilter
+
+from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 BATCH_READ_SECONDS = 2.0
 
 
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
+
+    @property
+    def budget_or_timeout(self) -> bool:
+        return isinstance(self.__cause__, (ListReadBudgetExhausted, DeadlineExceeded, TimeoutError))
+
+
+def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = False) -> float:
+    if budget is None:
+        return 2.0
+    # Recompute before each RPC, including after a nonempty probe. Allow
+    # slow reads past 2 s while leaving time for a retry and row preparation.
+    # Standard deadline queries skip the probe and can use the remaining time.
+    remaining = budget.remaining_seconds
+    timeout = min(BATCH_READ_SECONDS, remaining) if standard_tail else min(4.0, remaining / 2)
+    if timeout < LIST_READ_MIN_RPC_SECONDS:
+        raise ListReadBudgetExhausted('deadline')
+    return timeout
 
 
 def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) -> set[str]:
@@ -54,13 +74,8 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
         refs = [markers.document(key) for key in batch]
         for attempt in range(2):
             try:
-                timeout = 2.0 if budget is None else min(2.0, budget.remaining_seconds / 2)
-                if budget is not None and standard_tail:
-                    # The retry shares the deadline. Never reserve time beyond it.
-                    timeout = min(BATCH_READ_SECONDS, budget.remaining_seconds)
-                if timeout <= 0:
-                    raise ConversationMarkersUnavailable()
                 if probe:
+                    timeout = _marker_timeout(budget)
                     if budget is not None:
                         budget.charge()
                     exists = list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
@@ -69,6 +84,7 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
                             budget.visibility_pending = False
                         return set()
                     probe = False
+                timeout = _marker_timeout(budget, standard_tail=standard_tail)
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
@@ -91,7 +107,7 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
                 deleted.update(key for key, exists in seen.items() if exists)
                 break
             except Exception as exc:
-                if attempt:
+                if attempt or isinstance(exc, ListReadBudgetExhausted):
                     raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     if budget is not None:
         budget.visibility_pending = False
