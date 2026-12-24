@@ -127,7 +127,7 @@ def test_bad_ingest_filters_fail_before_firestore(feed, since, options):
     feed[2].where.assert_not_called()
 
 
-def test_empty_budget_cut_has_cursor_and_no_watermark(feed, monkeypatch):
+def test_empty_budget_cut_returns_retryable_error(feed, monkeypatch):
     now, _, _ = feed
 
     def stop(query, budget, **kwargs):
@@ -135,10 +135,10 @@ def test_empty_budget_cut_has_cursor_and_no_watermark(feed, monkeypatch):
         raise ListReadBudgetExhausted('deadline')
 
     monkeypatch.setattr(mcp_conversation_pages, 'projected_stream_iter', stop)
-    cut = read((now - timedelta(hours=1)).isoformat())
-    assert cut['conversations'] == []
-    assert cut['has_more'] and cut['next_cursor']
-    assert 'next_ingested_since' not in cut
+    with pytest.raises(ToolExecutionError) as error:
+        read((now - timedelta(hours=1)).isoformat())
+    assert error.value.code == -32009
+    assert error.value.http_status == 503
 
 
 def test_raw_scan_cap_and_cursor_filter_binding(feed, monkeypatch):
