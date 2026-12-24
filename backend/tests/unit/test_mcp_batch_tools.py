@@ -97,6 +97,20 @@ def _batch_fetch(rows_by_id):
 
 
 class TestGetConversationsByIds:
+    def test_marker_failure_is_retryable_in_batch(self):
+        from database.conversation_markers import ConversationMarkersUnavailable
+
+        with (
+            patch.object(
+                conversations_handler.conversations_db,
+                "get_mcp_conversations_by_id",
+                side_effect=ConversationMarkersUnavailable,
+            ),
+            pytest.raises(ToolExecutionError) as error,
+        ):
+            conversations_handler.get_conversations_by_ids(UID, {"conversation_ids": ["c1"]})
+        assert error.value.http_status == 503
+
     def test_one_batch_read_dedupes_in_encounter_order(self):
         with patch.object(
             conversations_handler.conversations_db, "get_mcp_conversations_by_id", return_value=[]

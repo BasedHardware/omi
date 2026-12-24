@@ -501,6 +501,15 @@ class TestRestListIncludeTranscript:
         body = client.get("/v1/mcp/conversations").json()
         assert "transcript_segments" not in body[0] and "transcript_error" not in body[0]
 
+    def test_failed_child_read_does_not_return_stale_card(self, monkeypatch, client):
+        rows = [_conversation("c1", created_at=NOW)]
+        docs = {"c1": _conversation("c1", created_at=NOW, _mcp_transcript_unavailable=True)}
+        self._wire(monkeypatch, rows, docs)
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true"})
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"]
+        assert "c1" not in resp.text
+
     def test_vanished_card_is_omitted_and_cursor_advances(self, monkeypatch, client):
         rows = [_conversation("c2", created_at=NOW), _conversation("c1", created_at=NOW)]
         calls = self._wire(monkeypatch, rows, {"c1": self._doc("c1", "first")}, resume=(NOW, "c1"))
