@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-delete-failed.png",
+      "platform": "desktop-windows",
+      "description": "Synthetic Electron list after a failed delete with a rename and an intervening update",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-windows-auto-cleanup.png",
+      "platform": "desktop-windows",
+      "description": "Auto-cleanup in Preview with the revised scope",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
