@@ -244,7 +244,12 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
 
 @router.post('/v1/conversations-v3/sweep', include_in_schema=False)
 async def sweep(_retry: int = Depends(verify_cloud_tasks_oidc)):
-    enqueued = await service.sweep()
+    try:
+        enqueued = await service.sweep()
+    except service.SweepIncomplete:
+        # Planned backfills still get their turn; the scheduler still sees the failure.
+        await backfill.start_planned()
+        raise
     return {'enqueued': enqueued, 'backfill_started': await backfill.start_planned()}
 
 

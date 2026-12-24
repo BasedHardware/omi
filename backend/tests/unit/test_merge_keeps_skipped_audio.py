@@ -216,6 +216,20 @@ def test_a_readable_pack_left_out_for_an_unmeasured_chunk_needs_the_same_audio_i
         assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
 
 
+@pytest.mark.parametrize('start', ['nan', 'inf', '-inf'])
+@pytest.mark.parametrize('held', [True, False])
+def test_a_chunk_whose_recorded_start_is_not_finite_counts_as_unmeasured(world, caplog, start, held):
+    store_pack(world)
+    chunk = store_chunk(world, START, 1)
+    set_metadata(chunk, v2_start=start)
+    if held:
+        chunk.data = PCM
+        done, (line,) = run_merge(world, caplog)
+        assert done is True and 'outcome=covered' in line and line.endswith('reasons=unmeasured_chunk')
+    else:
+        assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
+
+
 @pytest.mark.parametrize('framed', [True, False])
 @pytest.mark.parametrize('held', [True, False])
 def test_a_readable_pack_with_a_gap_stops_beside_an_unmeasured_chunk(world, caplog, framed, held):

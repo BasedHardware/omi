@@ -897,8 +897,8 @@ class SharedPreferencesUtil {
 
   // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
   int get doubleTapAction => getInt('doubleTapAction');
-
-  set doubleTapAction(int value) => saveInt('doubleTapAction', value);
+  set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
+  Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;

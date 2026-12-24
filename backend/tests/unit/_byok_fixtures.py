@@ -51,6 +51,7 @@ def _make_db_fakes() -> dict:
     fakes["utils.apps"] = apps
 
     stripe_utils = ModuleType("utils.stripe")
+    stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES = frozenset({'canceled', 'incomplete_expired'})
     stripe_utils.cancel_subscription = MagicMock(return_value=True)
     fakes["utils.stripe"] = stripe_utils
 
