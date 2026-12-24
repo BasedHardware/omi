@@ -55,6 +55,12 @@ def virtual_clock(monkeypatch):
     monkeypatch.setattr(replay_delivery, 'sleep', timer.sleep)
     monkeypatch.setattr(resilient_stream, 'clock', lambda: timer.now)
     monkeypatch.setattr(recovery_state, 'clock', lambda: timer.now)
+    # Live connects read per-user keyterms on a real thread with a real-time
+    # 0.75s bound. Under a virtual clock that wall wait suspends the connector
+    # while the audio producer keeps advancing virtual time, letting the
+    # producer race arbitrarily far ahead of failover. Replay timing tests need
+    # the caller's own terms without that external I/O wait.
+    monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', 'false')
     return timer
 
 

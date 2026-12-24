@@ -223,6 +223,8 @@ def test_canonical_capture_owner_gate_and_shared_prefix(monkeypatch, pc, owners)
     assert (payload['subject_attribution'] == 'user') == trusted
     if not trusted:
         assert payload['subject_entity_id'] is None
-        assert 'UNTRUSTED' in captured['transcript']
+        # Weak labels stay untrusted; with no label at all the extraction call judges the owner.
+        header = 'UNTRUSTED' if any(owners) else 'No voice is labelled as the account owner'
+        assert header in captured['transcript']
         assert 'David:' not in captured['transcript']
         assert captured['speaker_map'] == {}

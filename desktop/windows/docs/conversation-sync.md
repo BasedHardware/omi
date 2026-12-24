@@ -42,8 +42,8 @@ behavior, not assumptions.
 
 ## Outbox semantics (`lib/sync/outbox.ts`)
 
-**Prod does NOT honor `client_session_id` — a blind retry duplicates.** Retry
-idempotency is therefore client-owned:
+The outbox sends a stable `client_session_id` on every attempt. Older cloud
+rows may lack the key, so retries still check the list before posting.
 
 ```
 local_only ─▶ pending ─▶ posting ─▶ done
@@ -57,9 +57,10 @@ local_only ─▶ pending ─▶ posting ─▶ done
   re-post. `unconfirmed` = timeout / network drop after send (ambiguous).
   Unclassified errors default to ambiguous.
 - A retry from `unconfirmed` **must** first check `GET /v1/conversations` for a
-  conversation whose `started_at`/`finished_at` match ours (they round-trip from
-  our own POST; segment count breaks ties — `findCloudMatch`). Match → adopt it
-  as `done` without posting. No match → the earlier POST never landed → re-post.
+  matching `external_data.from_segments_client_session_id`. An explicit different
+  session or non-desktop source rules out adoption. Only unconfirmed uploads
+  can match a legacy row by time. Both timestamps must be within two seconds
+  and segment count breaks ties. A malformed list defers the retry.
 - **The pending→posting flip is a DB compare-and-swap** (`db.claimConversationForPosting`
   — `UPDATE … SET sync_state='posting' WHERE id=? AND sync_state IN (pending,failed,unconfirmed)`,
   returning whether it won). Two drivers can target one row (stop()'s
@@ -74,6 +75,17 @@ local_only ─▶ pending ─▶ posting ─▶ done
 - Auto-retries stop after `MAX_AUTO_SYNC_ATTEMPTS` (10); the row stays visible as
   **Sync failed** with a **Retry** action (`resyncConversation`, resets the
   attempt counter via `claimConversationForPosting(id, resetAttempts=true)`).
+- The server accepts at most 500 segments, so `compactSegments` merges neighbours
+  (all text kept, mixed groups labelled `MIXED`) for the request only; the stored row
+  keeps the originals. A row refused for its size before compaction existed gets one
+  fresh set of attempts; errors from a compacted upload start with `compacted: `.
+- Sign Out wipes this table. `requestSignOut` (`lib/signOut.ts`) first gives pending
+  rows up to 10s to upload, then asks before deleting any recording with no cloud copy,
+  including `local_only` rows. Before counting it closes the upload gate
+  (`src/main/ipc/uploadGate.ts`), which every window passes before each send, and waits
+  for requests already sent. The gate reopens when sign-out ends, fails or is declined.
+  A response lost after the server accepted an upload still leaves the row `unconfirmed`,
+  so it is counted as not uploaded. The kill switch is `windows_recording_recovery_kill`.
 - State lives in `local_conversation` (columns `sync_state`, `segments_json`,
   `cloud_id`, `sync_attempts`, `sync_error`) added by **versioned migration 1**
   (`src/main/ipc/dbMigrations.ts` — `PRAGMA user_version`, ordered, exactly-once,

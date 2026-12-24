@@ -34,6 +34,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteConversationTitle => 'Delete Conversation?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.';
+
+  @override
   String get deleteConversationMessage => 'This also deletes its memories, tasks, and audio files.';
 
   @override
@@ -9059,7 +9063,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncStatusRetrying => 'Couldn’t process — retrying';
 
   @override
-  String get syncStatusFailed => 'Failed — tap Retry';
+  String get syncStatusFailed => 'Upload failed';
 
   @override
   String get syncStatusFileUnavailable => 'File unavailable';
@@ -9105,10 +9109,10 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 's',
-      one: '',
+      other: '$count recordings need attention',
+      one: '1 recording needs attention',
     );
-    return '$count recording$_temp0 need attention';
+    return '$_temp0';
   }
 
   @override
@@ -9340,6 +9344,28 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Turning off…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'After setup, double tap Omi to start recording.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Always on';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi records automatically.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Couldn’t confirm the recording state. Check your connection and try again.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'When should Omi record?';
+
+  @override
+  String get deviceRecordingOnDemand => 'On demand';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'With your phone connected, double tap Omi to start or pause.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Customize double tap';
@@ -14393,7 +14419,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncRejectionTooLarge => 'Too large';
 
   @override
-  String get syncCardUploadsPaused => 'Uploads paused for a moment — they\'ll resume automatically';
+  String get syncCardUploadsPaused => 'Uploads paused for a moment. They will resume automatically.';
 
   @override
   String episodeContinues(Object title) {
@@ -15298,7 +15324,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi is still recording.';
+  String get freeCapBody => 'Your free cloud transcription has paused.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15313,10 +15339,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get freeCapProWaiting => 'Transcribes your waiting recordings';
 
   @override
-  String get planChoiceRowTitle => 'Omi is still recording';
+  String get planChoiceRowTitle => 'Choose how to keep transcribing';
 
   @override
-  String get planChoiceRowSubtitle => 'Choose how to keep transcribing';
+  String get planChoiceRowSubtitle => 'Omi Pro or on this phone';
 
   @override
   String get freeCapPhoneSubtitle => 'Free. Stays on until you switch back.';
@@ -16029,7 +16055,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeLockedSubtitle => 'Kept safe · unlock to read';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kept safe · upgrade to process';
+  String get homeLockedSubtitleNoPlans => 'Kept safe · processing paused';
 
   @override
   String get homeTakingLonger => 'Taking longer than usual';
@@ -17521,6 +17547,173 @@ class AppLocalizationsEn extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Connection history unavailable';
 
   @override
+  String get beeAudioKeyTitle => 'Bee audio key';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your bracelet\'s key. A bracelet that already has a key won\'t accept a new one, so Omi needs the key it already uses. Fetch it with your Bee login, or paste it if you have it. A key only needs to be fetched once and is reused after that.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'No key stored for this bracelet';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Stored: full Bee key token';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Stored: 16-byte audio key';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Last connection: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Fetch key with your Bee login';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi makes the same requests the Bee app does. Paste your session token (the x-bee-token header from a Bee app request) and your recovery passphrase, or the x-bee-proof and x-bee-secret values from the same request. They go only to Bee\'s servers and are not saved. Only the fetched key is kept, in this phone\'s secure storage.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Connect the bracelet first so Omi can read its device ID.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Session token (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Recovery passphrase';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Or, instead of the passphrase:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Proof (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Secret (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Fetch key';
+
+  @override
+  String get beeAudioKeyFetching => 'Fetching...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Paste a key you already have';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Paste the 16-byte audio key or the full 108-byte Bee key token, as hex or base64. A whole key install frame works too; the leading 18 C0 is removed for you.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Key or key token';
+
+  @override
+  String get beeAudioKeyInvalid => 'Expected a 16-byte key or a 108-byte Bee key token, as hex or base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'This key token was issued for a different bracelet.';
+
+  @override
+  String get beeAudioKeySave => 'Save key';
+
+  @override
+  String get beeAudioKeyReplace => 'Replace key';
+
+  @override
+  String get beeAudioKeyCopy => 'Copy key';
+
+  @override
+  String get beeAudioKeyRemove => 'Remove key';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Remove the Bee audio key?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi won\'t be able to decrypt audio from this bracelet until you add the key again. The key on the bracelet doesn\'t change. Copy the key first if you want to keep it.';
+
+  @override
+  String get beeAudioKeySaved => 'Key saved. Disconnect and reconnect the bracelet to use it.';
+
+  @override
+  String get beeAudioKeyCopied => 'Key copied. Keep it somewhere private.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Couldn\'t save the key.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Couldn\'t fetch the key. Try again.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee didn\'t accept the session token. Copy a fresh one and try again.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee didn\'t return a recovery key for this account.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'The recovery passphrase didn\'t match. Check the words and try again.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee didn\'t accept the proof and secret.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee\'s reply didn\'t contain a key token for this bracelet.';
+
+  @override
+  String get beeFetchNetwork => 'Couldn\'t reach Bee\'s servers. Check your connection and try again.';
+
+  @override
+  String get beeFetchServerError => 'Bee\'s server returned an error. Try again later.';
+
+  @override
+  String get beeEncryptionReady => 'Encrypted audio is working.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Key set. Waiting for audio from the bracelet to confirm it.';
+
+  @override
+  String get beeEncryptionOpus => 'The bracelet sends Opus audio, which Omi doesn\'t decode from Bee yet.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'The bracelet didn\'t answer the secure ID request.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'The bracelet already has a key. Fetch or paste it here, then reconnect.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'The bracelet has no key yet and needs the full 108-byte Bee key token. Fetch it with your Bee login.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'The bracelet didn\'t answer the key install.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'The bracelet refused the key token.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'The bracelet didn\'t send a session nonce.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'This key is invalid for this bracelet, so no audio is coming through. Enter the right key and audio starts again on its own.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Encrypted audio setup failed. Reconnect to try again.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Your $name is running firmware v$version, which encrypts its audio.\n\nOmi can decode it once it has the bracelet\'s audio key: open Device settings, tap Bee audio key, fetch the key with your Bee login or paste one you already have, then reconnect.\n\nUntil a key is added, audio capture won\'t work with this firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Copy the key?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Anyone with this key can decrypt your bracelet\'s audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.';
+
+  @override
   String get restoreNoPlanHint =>
       'No active plan found. Did your purchase include Pro? Check your order email for a link or code.';
 
@@ -17552,4 +17745,108 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Restore didn’t finish';
+
+  @override
+  String get leadAgentTitle => 'Lead Agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+
+  @override
+  String get leadAgentStatusListening => 'Lead · Listening';
+
+  @override
+  String get leadAgentStatusWebhook => 'Lead · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voice ready';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Sent to $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Sent to $name · Delivered';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Sent to $name · Queued';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

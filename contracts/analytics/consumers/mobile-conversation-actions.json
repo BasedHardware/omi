@@ -2,7 +2,7 @@
   "id": "mobile-conversation-actions",
   "kind": "question",
   "owner": "Mobile product",
-  "question": "Which conversation actions do people use, and from which surface (top bar, overflow menu, page body, row long-press, row swipe)? Counts are taps on the action, not completed outcomes.",
+  "question": "Which conversation actions do people tap on each surface, and how many conversations do they confirm for deletion from the selection toolbar or an episode? Each confirmation counts once before Undo.",
   "query": "contracts/analytics/consumers/mobile-conversation-actions.sql",
   "events": [
     "conversationAction"
@@ -12,5 +12,5 @@
     "git_sha",
     "build_number"
   ],
-  "zero_policy": "No rows means nobody used a conversation action in this namespace/build; do not infer an instrumentation failure without conversation-page traffic."
+  "zero_policy": "No observed event in this namespace and build cannot establish that no one confirmed a deletion. Confirmations can be undone or fail."
 }

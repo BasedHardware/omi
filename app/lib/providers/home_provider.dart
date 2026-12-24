@@ -469,7 +469,9 @@ class HomeProvider extends ChangeNotifier {
   }
 
   Future setUserPeople() async {
+    final generation = _sessionGeneration;
     final response = await getAllPeople();
+    if (generation != _sessionGeneration) return;
     if (response != null) {
       SharedPreferencesUtil().cachedPeople =
           preserveCachedPeopleStats(response.people, SharedPreferencesUtil().cachedPeople);
@@ -479,6 +481,7 @@ class HomeProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sessionGeneration++;
     chatFieldFocusNode.removeListener(_onFocusChange);
     appsSearchFieldFocusNode.removeListener(_onFocusChange);
     convoSearchFieldFocusNode.removeListener(_onConvoSearchFocusChange);

@@ -15,26 +15,50 @@ import (
 
 const privacyCollection = "batch_pipeline_privacy"
 
+// refreshSlices spreads owners whose only remaining interest is retained audio.
+// Each pass reads one slice, so a lost notice is found within four hours.
+const refreshSlices = 24
+
+// The bucket's age rule removes staged audio after at most 21 days, whatever
+// object_uri still says. A copy replaced by a later upload is younger than
+// received_at, and its generation is its creation time in microseconds. A
+// scheduled purge needs no further notice. LATERAL keeps the owner's own key
+// range as the only way into session_chunks.
 const refreshOwnersSQL = `
 		SELECT uid FROM session_chunks WHERE state IN ('pending','reserved')
 		UNION
 		SELECT uid FROM session_chunks WHERE staging_purge_if_refused_at IS NOT NULL
 		UNION
 		SELECT uid FROM sessions WHERE deleted_at IS NULL AND
-		  (dirty_since IS NOT NULL OR conversation_id IS NULL)`
+		  (dirty_since IS NOT NULL OR conversation_id IS NULL)
+		UNION
+		SELECT q.uid COLLATE "C" FROM queue_tenants q CROSS JOIN LATERAL (
+			SELECT FROM session_chunks c WHERE c.uid=q.uid COLLATE "C" AND c.object_uri IS NOT NULL
+			  AND c.staging_purge_at IS NULL AND GREATEST(c.received_at,to_timestamp(c.object_generation/1000000.0))
+			    >clock_timestamp()-interval '22 days' LIMIT 1) retained
+		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
-// Refresh reads one projection per owner with active work or deferred staging cleanup.
+// Refresh reads one projection per owner with active work or deferred staging cleanup,
+// and per owner of retained audio in this interval's slice.
 // The database gives one replica each interval even when several workerd pods are running.
+// Intervals start on a fixed ten-minute grid, so a late pass cannot step over a slice.
 func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
-	var claimed bool
-	err := s.pool.QueryRow(ctx, `WITH claim AS (
-		UPDATE session_privacy_refresh SET due_at=clock_timestamp()+interval '10 minutes'
-		WHERE singleton AND due_at<=clock_timestamp() RETURNING 1
-	) SELECT EXISTS (SELECT FROM claim)`).Scan(&claimed)
-	if err != nil || !claimed {
+	var interval int64
+	err := s.pool.QueryRow(ctx, `UPDATE session_privacy_refresh
+		SET due_at=to_timestamp((floor(extract(epoch FROM statement_timestamp())/600)+1)*600)
+		WHERE singleton AND due_at<=statement_timestamp()
+		RETURNING floor(extract(epoch FROM statement_timestamp())/600)::bigint`).Scan(&interval)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	rows, err := s.pool.Query(ctx, refreshOwnersSQL)
+	return s.refreshSlice(ctx, docs, interval%refreshSlices)
+}
+
+func (s Store) refreshSlice(ctx context.Context, docs *docstore.Store, slice int64) error {
+	rows, err := s.pool.Query(ctx, refreshOwnersSQL, slice)
 	if err != nil {
 		return err
 	}
@@ -60,7 +84,8 @@ func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
 	return ctx.Err()
 }
 
-func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
+// readProjection returns the owner's current flags from the authority, or nil when it has none.
+func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[string]any, error) {
 	hash := sha256.Sum256([]byte(uid))
 	key := hex.EncodeToString(hash[:])
 	rows, err := docs.ScanCollection(ctx, docstore.GroupScan{
@@ -69,22 +94,46 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_deletion_refused", "go_deleting"},
 	})
 	if err != nil || len(rows) == 0 {
-		return err
+		return nil, err
 	}
-	row := rows[0]
-	revision, ok := row.Fields["go_revision"].(time.Time)
-	if !ok || row.Path != privacyCollection+"/"+key {
-		return errors.New("invalid session privacy projection")
+	fields := rows[0].Fields
+	if _, ok := fields["go_revision"].(time.Time); !ok || rows[0].Path != privacyCollection+"/"+key {
+		return nil, errors.New("invalid session privacy projection")
 	}
-	fields := row.Fields
 	// Older projections may omit flags. A malformed flag must never be
 	// interpreted as a restore and cancel a pending owner purge.
 	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_deletion_refused"} {
 		if value, present := fields[name]; present {
 			if _, ok := value.(bool); !ok {
-				return errors.New("invalid session privacy flag")
+				return nil, errors.New("invalid session privacy flag")
 			}
 		}
+	}
+	return fields, nil
+}
+
+// OwnerPending reports that the authority holds no lasting refusal of an owner this store refuses:
+// a protection cleanup is running, or this store's copy is behind. A missing or unreadable
+// projection is not evidence of that. It reads only; the next notice or refresh moves the copy.
+func OwnerPending(ctx context.Context, docs *docstore.Store, uid string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	fields, err := readProjection(ctx, docs, uid)
+	if err != nil || fields == nil {
+		return false, err
+	}
+	return fields["blocked"] != true && fields["go_deleting"] != true &&
+		fields["go_user_refused"] != true && fields["go_deletion_refused"] != true, nil
+}
+
+func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
+	fields, err := readProjection(ctx, docs, uid)
+	if err != nil || fields == nil {
+		return err
+	}
+	revision, ok := fields["go_revision"].(time.Time)
+	if !ok {
+		return errors.New("invalid session privacy projection")
 	}
 	deleting := fields["blocked"] == true || fields["go_deleting"] == true
 	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true

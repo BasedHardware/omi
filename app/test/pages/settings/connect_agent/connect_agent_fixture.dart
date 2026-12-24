@@ -10,6 +10,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/services/agent_connect/zkr_share.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/app_channel.dart';
 
 const fakeAgentLink = 'https://zkr.scalingforever.com/a/AbCdEfGhIjKlMnOpQrStUv#v1.KEYKEYKEY.TOKENTOKEN';
 
@@ -23,6 +24,9 @@ class FakeAgentBackend {
     Map<String, DateTime?> keys = const {},
     this.failLoad = false,
     this.chatGptScopes,
+    this.channel = AppChannel.store,
+    this.leadKeyId,
+    Map<String, Map<String, dynamic>> voiceInbox = const {},
   }) : keys = {
           for (final entry in keys.entries)
             'key-${entry.key}': McpApiKey.fromJson({
@@ -31,10 +35,18 @@ class FakeAgentBackend {
               'key_prefix': 'omi_mcp_ab',
               'created_at': '2026-10-14T09:00:00Z',
               if (entry.value != null) 'last_used_at': entry.value!.toUtc().toIso8601String(),
+              if (voiceInbox[entry.key] != null) 'voice_inbox': voiceInbox[entry.key],
             }),
         };
 
   bool chatGptConnected;
+
+  /// The build the screens run in; TestFlight ([AppChannel.beta]) shows the Lead Agent.
+  final AppChannel channel;
+  String? leadKeyId;
+  bool failLeadAgent = false;
+  int leadAgentReads = 0;
+  final leadAgentWrites = <String?>[];
 
   /// A Claude custom connector, granted through Claude's metadata-document client id.
   bool claudeConnected;
@@ -70,6 +82,17 @@ class FakeAgentBackend {
 
   AgentConnectService service() => AgentConnectService(
         apiBase: 'https://api.omi.me/',
+        channel: () => channel,
+        loadLeadAgent: () async {
+          leadAgentReads++;
+          if (failLeadAgent) throw Exception('offline');
+          return leadKeyId;
+        },
+        saveLeadAgent: (keyId) async {
+          if (failLeadAgent) throw Exception('offline');
+          leadAgentWrites.add(keyId);
+          return leadKeyId = keyId;
+        },
         loadGrants: () async {
           if (failLoad) throw Exception('offline');
           return McpOauthGrants(grants: [

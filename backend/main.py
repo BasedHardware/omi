@@ -46,7 +46,9 @@ install_firebase_auth_mutation_guard()
 
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
+from utils.observability.held_replay import HeldReplayMetricsMiddleware
 from utils.observability import listen_rollout
+from utils.ws_drain import LISTEN_DRAIN, ListenDrainMiddleware
 
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
@@ -94,6 +96,7 @@ from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
+from utils.other.storage import reconcile_audio_purges
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.local_storage import local_storage_root_from_env
 
@@ -182,6 +185,7 @@ methods_timeout = {
 
 # Keep the in-request Cloud Tasks pipeline cap below its 1800s lock TTL so no lock expires under live work.
 paths_timeout = {
+    "/v1/mcp/voice-inbox/wait": 60,  # Same 50s wake as /v1/mcp/chat/wait.
     "/v1/mcp/chat/wait": 60,  # Allow a 50s authenticated wake plus connection and authorization checks.
     "/v2/cap-hold-recovery/sweep": 1710,  # Await bounded redrive under Scheduler's 1740s deadline.
     "/v2/batch-pipeline/recover-quarantine": 1500,  # Await paid STT and durable settlement within the task request.
@@ -218,6 +222,7 @@ from database.firestore_tier_context import FirestoreTierMiddleware
 app.add_middleware(FirestoreTierMiddleware)
 app.add_middleware(SyncUploadMetricsMiddleware)
 app.add_middleware(ExternalListMetricsMiddleware)
+app.add_middleware(ListenDrainMiddleware)
 if listen_rollout.ENABLED:
     app.add_middleware(listen_rollout.ListenRolloutMiddleware)
 
@@ -229,6 +234,7 @@ if listen_rollout.ENABLED:
 from utils.other.response_gzip import GatedGZipMiddleware
 
 app.add_middleware(GatedGZipMiddleware)
+app.add_middleware(HeldReplayMetricsMiddleware)  # Count encoded body bytes outside gzip.
 
 app.add_middleware(DesktopProxyDeadlineMiddleware)
 
@@ -255,8 +261,9 @@ install_loop_lease_sigterm_handler()
 # Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
 from utils.stt.pod_drain import install_drain_signal_marker
 from utils.listen_finalization_local import drain_local_byok_finalizations
+from utils.other.live_audio_hold import drain_held_audio
 
-install_drain_signal_marker()
+install_drain_signal_marker(LISTEN_DRAIN)
 
 
 @app.on_event("startup")  # type: ignore[reportDeprecated]  # FastAPI on_event still functional; lifespan migration would change app wiring
@@ -431,6 +438,10 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 def _reconcile_batch_erasure():
     from database.go_conversation_purge import reconcile
 
+    try:
+        reconcile_audio_purges()
+    except Exception as error:
+        logger.error("Audio gate recovery failed (%s)", type(error).__name__)
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()
@@ -680,6 +691,8 @@ async def shutdown_event():
     # Run before other bounded drains consume the platform shutdown grace.
     # Do not queue behind the same DB workers whose provider calls are draining.
     await drain_on_shutdown(drain_mutations)
+    # Before anything that closes the executors, Firestore or storage clients its last attempts need.
+    await drain_held_audio()
     await drain_local_byok_finalizations()
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()

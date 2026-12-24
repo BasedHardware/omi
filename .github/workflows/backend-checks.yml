@@ -9,8 +9,6 @@ on:
         type: string
         required: false
         default: ''
-  pull_request:
-    branches: main
 
 concurrency:
   group: backend-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
@@ -36,6 +34,7 @@ env:
 jobs:
   changes:
     name: Detect Changes
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
@@ -50,7 +49,9 @@ jobs:
         timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
+          # A pull request needs only its merge commit and parents here;
+          # detect-changes fetches the merge base it diffs against (SCA-9202).
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '0' }}
           filter: blob:none
           # Detection reads the commit graph, the scripts below, and changed files from HEAD.
           # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
@@ -142,7 +143,10 @@ jobs:
     name: Static Contracts
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.has_backend_runtime_env == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.changes.outputs.has_backend_runtime_env == 'true')
+      }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

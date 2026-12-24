@@ -25,6 +25,7 @@ function RecordPageContent() {
     audioMode,
     segments,
     isBatchSession,
+    isReconnecting,
     duration,
     micLevel,
     systemLevel,
@@ -118,6 +119,7 @@ function RecordPageContent() {
                 micLevel={micLevel}
                 systemLevel={systemLevel}
                 audioMode={audioMode}
+                isReconnecting={isReconnecting}
                 onPause={pauseRecording}
                 onResume={resumeRecording}
                 onStop={stopRecording}

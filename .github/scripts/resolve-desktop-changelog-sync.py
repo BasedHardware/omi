@@ -9,9 +9,12 @@ see:
 - consolidate dirt left in the worktree that blocks ``git checkout -B`` reuse;
 - an exact-parent consolidate already merged on main.
 
-This helper reuses only a main-reachable consolidate whose first parent is the
-exact planned source. An orphan returns a recoverable mode so the workflow can
-publish a run-qualified branch instead of wedging every later train.
+This helper reuses only a main-reachable consolidate for the untagged version.
+A changelog PR can sit in the merge queue for hours while later desktop merges
+move the planned source, so a landed consolidate keeps its own first parent as
+the release source (returned as ``source_sha``) and later merges ride the next
+train. An orphan returns a recoverable mode so the workflow can publish a
+run-qualified branch instead of wedging every later train.
 
 Never scan every commit on main (rev-list + per-sha rev-parse): that path is
 O(history) and hung M1 tag-release for 15+ minutes while v0.12.143 was blocked.
@@ -78,9 +81,10 @@ def find_main_reachable_consolidate(
 ) -> str | None:
     """Return consolidate commit on main for this version.
 
-    Only a consolidate whose first parent is the exact green planner source is
-    reusable. A later planned source simply consolidates again (or finds no
-    diff), which avoids binding a candidate to stale release notes.
+    Prefer the one based on the planned source. Otherwise reuse the newest one
+    whose first parent the planned source already contains: consolidating the
+    same version again would conflict with the landed release file, or drop its
+    notes. The candidate then ships that parent, so notes and source still match.
     """
     planned_source_sha = require_sha("planned_source_sha", planned_source_sha)
     subject_pattern = consolidate_subject_re(version)
@@ -88,6 +92,7 @@ def find_main_reachable_consolidate(
         repository_root,
         ["log", main_ref, "--format=%H%x00%P%x00%s", "--grep", f"consolidate changelog for v{version}"],
     )
+    landed_for_older_source: str | None = None
     for line in log.splitlines():
         if not line.strip():
             continue
@@ -101,7 +106,9 @@ def find_main_reachable_consolidate(
             continue
         if parent_list[0] == planned_source_sha:
             return sha
-    return None
+        if landed_for_older_source is None and is_ancestor(repository_root, parent_list[0], planned_source_sha):
+            landed_for_older_source = sha
+    return landed_for_older_source
 
 
 def find_changelog_merge_on_main(
@@ -191,6 +198,7 @@ def resolve_changelog_sync(
         return {
             "mode": "stale-orphan" if orphaned_branch else "missing",
             "commit": "",
+            "source_sha": "",
             "pr_url": "",
             "merged_main_sha": "",
             "already_on_main": False,
@@ -217,6 +225,7 @@ def resolve_changelog_sync(
     return {
         "mode": mode,
         "commit": commit,
+        "source_sha": git(repository_root, ["rev-parse", f"{commit}^1"]),
         "pr_url": pr_url,
         "merged_main_sha": merged_main_sha,
         "already_on_main": already_on_main,
@@ -258,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
             print("GITHUB_OUTPUT is not set", file=sys.stderr)
             return 2
         with open(gh_out, "a", encoding="utf-8") as handle:
-            for key in ("mode", "commit", "pr_url", "merged_main_sha"):
+            for key in ("mode", "commit", "source_sha", "pr_url", "merged_main_sha"):
                 handle.write(f"{key}={result[key]}\n")
             handle.write(f"already_on_main={'true' if result['already_on_main'] else 'false'}\n")
     if not args.output_json and not args.github_output:

@@ -34,6 +34,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get deleteConversationTitle => 'حذف گفتگو؟';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'نسخه‌های ابری از حساب شما و همه دستگاه‌های همگام‌سازی‌شده حذف می‌شوند. پس از پایان مهلت بازگشت، حذف دائمی است.';
+
+  @override
   String get deleteConversationMessage => 'این عمل باعث حذف یادداشت‌های، وظایف و فایل‌های صوتی مرتبط نیز می‌شود.';
 
   @override
@@ -9065,7 +9069,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncStatusRetrying => 'پردازش ناموفق — تلاش مجدد';
 
   @override
-  String get syncStatusFailed => 'ناموفق — روی تلاش مجدد بزنید';
+  String get syncStatusFailed => 'بارگذاری ناموفق بود';
 
   @override
   String get syncStatusFileUnavailable => 'فایل در دسترس نیست';
@@ -9348,6 +9352,27 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'در حال خاموش شدن…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'پس از راه‌اندازی، برای شروع ضبط دو بار دکمهٔ Omi را فشار دهید.';
+
+  @override
+  String get deviceRecordingAutomatic => 'همیشه روشن';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi خودکار ضبط می‌کند.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'وضعیت ضبط تأیید نشد. اتصال را بررسی و دوباره امتحان کنید.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi چه زمانی ضبط کند؟';
+
+  @override
+  String get deviceRecordingOnDemand => 'در صورت نیاز';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'وقتی تلفن متصل است، برای شروع یا مکث ضبط، دکمهٔ Omi را دو بار فشار دهید.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'سفارشی‌سازی دو ضربه';
@@ -14405,7 +14430,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncRejectionTooLarge => 'بیش از حد بزرگ';
 
   @override
-  String get syncCardUploadsPaused => 'بارگذاری لحظه‌ای متوقف شد — به‌طور خودکار ادامه می‌یابد';
+  String get syncCardUploadsPaused => 'بارگذاری لحظه‌ای متوقف شد. به‌طور خودکار ادامه می‌یابد.';
 
   @override
   String episodeContinues(Object title) {
@@ -15311,7 +15336,7 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi همچنان در حال ضبط است.';
+  String get freeCapBody => 'رونویسی رایگان شما در فضای ابری موقتاً متوقف شده است.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15326,10 +15351,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get freeCapProWaiting => 'ضبط‌های در انتظار شما را رونویسی می‌کند';
 
   @override
-  String get planChoiceRowTitle => 'Omi همچنان در حال ضبط است';
+  String get planChoiceRowTitle => 'انتخاب کنید رونویسی چگونه ادامه پیدا کند';
 
   @override
-  String get planChoiceRowSubtitle => 'انتخاب کنید رونویسی چگونه ادامه پیدا کند';
+  String get planChoiceRowSubtitle => 'Omi Pro یا روی این گوشی';
 
   @override
   String get freeCapPhoneSubtitle => 'رایگان. تا وقتی برنگردید روشن می‌ماند.';
@@ -16044,7 +16069,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeLockedSubtitle => 'ایمن نگهداری شده · برای خواندن باز کنید';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'ایمن نگه داشته شده · برای پردازش ارتقا دهید';
+  String get homeLockedSubtitleNoPlans => 'در جای امن · پردازش موقتاً متوقف است';
 
   @override
   String get homeTakingLonger => 'بیشتر از معمول طول می‌کشد';
@@ -17541,6 +17566,174 @@ class AppLocalizationsFa extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'سابقه اتصال در دسترس نیست';
 
   @override
+  String get beeAudioKeyTitle => 'کلید صوتی Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'میان‌افزار Bee نسخه 0.6.1 و بالاتر صدا را رمزگذاری می‌کند. Omi آن را روی همین گوشی با کلید دستبند شما رمزگشایی می‌کند. دستبندی که از قبل کلید دارد کلید جدید نمی‌پذیرد، پس Omi به همان کلیدی نیاز دارد که دستبند اکنون استفاده می‌کند. آن را با ورود به حساب Bee دریافت کنید، یا اگر دارید جای‌گذاری کنید. کلید فقط یک بار دریافت می‌شود و پس از آن دوباره استفاده می‌شود.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'هیچ کلیدی برای این دستبند ذخیره نشده است';
+
+  @override
+  String get beeAudioKeyStoredToken => 'ذخیره‌شده: توکن کامل کلید Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'ذخیره‌شده: کلید صوتی 16 بایتی';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'آخرین اتصال: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'دریافت کلید با ورود به Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi همان درخواست‌هایی را می‌فرستد که برنامه Bee می‌فرستد. توکن نشست خود (سرآیند x-bee-token از یک درخواست برنامه Bee) و عبارت بازیابی را جای‌گذاری کنید، یا مقدارهای x-bee-proof و x-bee-secret را از همان درخواست وارد کنید. این‌ها فقط به سرورهای Bee فرستاده می‌شوند و ذخیره نمی‌شوند. فقط کلید دریافت‌شده در فضای ذخیره‌سازی امن این گوشی نگه داشته می‌شود.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'ابتدا دستبند را وصل کنید تا Omi بتواند شناسه دستگاه آن را بخواند.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'توکن نشست (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'عبارت بازیابی';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'یا به جای عبارت بازیابی:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'اثبات (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'رمز (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'دریافت کلید';
+
+  @override
+  String get beeAudioKeyFetching => 'در حال دریافت...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'کلیدی را که از قبل دارید جای‌گذاری کنید';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'کلید صوتی 16 بایتی یا توکن کامل 108 بایتی کلید Bee را به صورت hex یا base64 جای‌گذاری کنید. یک فریم کامل نصب کلید هم قابل قبول است و 18 C0 ابتدای آن به طور خودکار حذف می‌شود.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'کلید یا توکن کلید';
+
+  @override
+  String get beeAudioKeyInvalid => 'یک کلید 16 بایتی یا توکن کلید Bee با 108 بایت به صورت hex یا base64 لازم است.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'این توکن کلید برای دستبند دیگری صادر شده است.';
+
+  @override
+  String get beeAudioKeySave => 'ذخیره کلید';
+
+  @override
+  String get beeAudioKeyReplace => 'جایگزینی کلید';
+
+  @override
+  String get beeAudioKeyCopy => 'کپی کلید';
+
+  @override
+  String get beeAudioKeyRemove => 'حذف کلید';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'کلید صوتی Bee حذف شود؟';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'تا وقتی کلید را دوباره اضافه نکنید، Omi نمی‌تواند صدای این دستبند را رمزگشایی کند. کلید روی دستبند تغییر نمی‌کند. اگر می‌خواهید کلید را نگه دارید، ابتدا آن را کپی کنید.';
+
+  @override
+  String get beeAudioKeySaved => 'کلید ذخیره شد. برای استفاده از آن، دستبند را قطع و دوباره وصل کنید.';
+
+  @override
+  String get beeAudioKeyCopied => 'کلید کپی شد. آن را در جای خصوصی نگه دارید.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'ذخیره کلید ممکن نشد.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'دریافت کلید ممکن نشد. دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee توکن نشست را نپذیرفت. یک توکن تازه کپی کنید و دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee هیچ کلید بازیابی برای این حساب برنگرداند.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'عبارت بازیابی مطابقت نداشت. کلمات را بررسی کنید و دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee اثبات و رمز را نپذیرفت.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'پاسخ Bee شامل توکن کلید برای این دستبند نبود.';
+
+  @override
+  String get beeFetchNetwork => 'دسترسی به سرورهای Bee ممکن نشد. اتصال خود را بررسی کنید و دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchServerError => 'سرور Bee خطا برگرداند. بعدا دوباره امتحان کنید.';
+
+  @override
+  String get beeEncryptionReady => 'صدای رمزگذاری‌شده کار می‌کند.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'کلید تنظیم شد. در انتظار صدا از دستبند برای تأیید آن.';
+
+  @override
+  String get beeEncryptionOpus => 'دستبند صدای Opus می‌فرستد که Omi هنوز آن را از Bee رمزگشایی نمی‌کند.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'دستبند به درخواست شناسه امن پاسخ نداد.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'دستبند از قبل کلید دارد. آن را اینجا دریافت یا جای‌گذاری کنید، سپس دوباره وصل شوید.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'دستبند هنوز کلیدی ندارد و به توکن کامل 108 بایتی کلید Bee نیاز دارد. آن را با ورود به Bee دریافت کنید.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'دستبند به نصب کلید پاسخ نداد.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'دستبند توکن کلید را رد کرد.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'دستبند nonce نشست را ارسال نکرد.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'صدا می‌رسد اما رمزگشایی نمی‌شود. احتمالا کلید ذخیره‌شده متعلق به این دستبند نیست.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'راه‌اندازی صدای رمزگذاری‌شده ناموفق بود. برای تلاش دوباره، دوباره وصل شوید.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name شما میان‌افزار v$version را اجرا می‌کند که صدا را رمزگذاری می‌کند.\n\nOmi پس از دریافت کلید صوتی دستبند می‌تواند آن را رمزگشایی کند: تنظیمات دستگاه را باز کنید، روی کلید صوتی Bee بزنید، کلید را با ورود به Bee دریافت کنید یا کلیدی را که دارید جای‌گذاری کنید، سپس دوباره وصل شوید.\n\nتا زمانی که کلیدی اضافه نشود، ضبط صدا با این میان‌افزار کار نمی‌کند.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'کلید کپی شود؟';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'هر کسی که این کلید را داشته باشد می‌تواند صدای دستبند شما را رمزگشایی کند و برنامه‌های دیگر می‌توانند کلیپ‌بورد را بخوانند. فوراً آن را در جایی خصوصی جای‌گذاری کنید. Omi کلیپ‌بورد را پس از یک دقیقه پاک می‌کند.';
+
+  @override
   String get restoreNoPlanHint =>
       'هیچ طرح فعالی یافت نشد. آیا خرید شما شامل Pro بود؟ برای دریافت لینک یا کد، ایمیل سفارش خود را بررسی کنید.';
 
@@ -17572,4 +17765,108 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'بازیابی کامل نشد';
+
+  @override
+  String get leadAgentTitle => 'ایجنت اصلی';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'آویز خود را لمس کنید و صحبت کنید. $name آنچه می‌گویید را دریافت می‌کند و در چت خودش پاسخ می‌دهد.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name هنوز صدا را راه‌اندازی نکرده است. این پرامپت را کپی کنید و برای $name پیست کنید. هرچه پیش از آن بگویید، در انتظار می‌ماند.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'کپی پرامپت راه‌اندازی صدا';
+
+  @override
+  String get leadAgentStatusListening => 'اصلی · در حال گوش دادن';
+
+  @override
+  String get leadAgentStatusWebhook => 'اصلی · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'اصلی · در صف آفلاین';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'صدا آماده است';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'ارسال‌شده به $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'ارسال‌شده به $name · تحویل شد';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'ارسال‌شده به $name · در صف';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

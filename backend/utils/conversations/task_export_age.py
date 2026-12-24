@@ -4,7 +4,8 @@ A backlog drain can turn weeks-old audio into conversations today. The automatic
 their tasks into the user's task app (Todoist, Google Tasks, Apple Reminders), because an exported task
 cannot be taken back. Nor may automatic processing create them as brand-new Omi tasks dated today: an
 11-day-old promise surfaces as if it were made this morning. A task the user exports by hand, and tasks
-from a conversation the user reprocesses, merges or opens, are not affected.
+from a conversation the user reprocesses, merges or opens, are not affected. The automatic summary retry
+shares the user's reprocess path, but nobody asked for it, so it follows the age rule.
 
 The age is the conversation's own end time, never the processing time. A conversation with no
 readable time, or with a capture clock flagged untrusted, exports as before.
@@ -66,9 +67,12 @@ def too_old_to_auto_export(ended_at: datetime | None, now: datetime | None = Non
     return auto_export_age_guard_enabled() and _older_than_max_age(ended_at, now)
 
 
-def skip_old_creation(conversation: Any, trigger: ProcessingTrigger | None, items: Sequence[object]) -> bool:
+def skip_old_creation(
+    conversation: Any, trigger: ProcessingTrigger | None, items: Sequence[object], *, automatic_retry: bool = False
+) -> bool:
     """True when automatic processing must not create (or replace) this conversation's tasks; counts and logs."""
-    if not items or trigger in USER_TRIGGERS or not creation_age_guard_enabled():
+    asked_for = trigger in USER_TRIGGERS and not automatic_retry
+    if not items or asked_for or not creation_age_guard_enabled():
         return False
     if not _older_than_max_age(conversation_ended_at(conversation)):
         return False

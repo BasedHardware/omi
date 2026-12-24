@@ -269,6 +269,16 @@ metric.
 | `batch_projection:completed` | `P:ProjectionStore.acknowledge.commit` | Terminal | none | none | none | No held-specific switch | Keep receipts; no automatic reopening |
 | `batch_projection:erased` | `database/batch_pipeline_purge.py:_write_erased_result` | Terminal privacy disposition | none | none | none | No held switch bypasses privacy | This is explicit privacy deletion, never dead-lettering |
 
+#### Playback storage and overlap masks
+
+A receipt that requires audio stays `persisted` while its playback store fails transiently, and the step retries
+on the same pinned staging input. The async follow-up closes the step after the 24 h head bound. A strict chunk upload never overwrites
+different bytes already committed under its key; that conflict closes the step.
+
+A live/WAL overlap proof may mask samples only when the opposite job already holds a durable result
+(`result_ready` or `committed`) and retained input. A queued, leased, held or quarantined job never owns
+samples another job skips, and a masked job proves later overlaps only from its unmasked ranges.
+
 #### Projection delivery scheduling
 
 The normal merge and source-alias fallback stamp an obligation on the committed

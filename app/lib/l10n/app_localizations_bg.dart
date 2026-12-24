@@ -34,6 +34,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get deleteConversationTitle => 'Изтриване на разговор?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Облачните копия се изтриват от акаунта ви и всички синхронизирани устройства. След като изтече времето за отмяна, изтриването е окончателно.';
+
+  @override
   String get deleteConversationMessage => 'Това ще изтрие и свързаните спомени, задачи и аудио файлове.';
 
   @override
@@ -9098,7 +9102,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncStatusRetrying => 'Неуспешна обработка — нов опит';
 
   @override
-  String get syncStatusFailed => 'Неуспешно — натиснете „Опитай отново“';
+  String get syncStatusFailed => 'Качването не бе успешно';
 
   @override
   String get syncStatusFileUnavailable => 'Файлът е недостъпен';
@@ -9381,6 +9385,29 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Изключване…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'След настройката натиснете два пъти бутона на Omi, за да започнете запис.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Винаги';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi записва автоматично.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Не успяхме да потвърдим състоянието на записа. Проверете връзката и опитайте отново.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Кога да записва Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'При поискване';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'При свързан телефон натиснете два пъти бутона на Omi за старт или пауза на записа.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Персонализиране на двойното докосване';
@@ -14455,7 +14482,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncRejectionTooLarge => 'Твърде голям';
 
   @override
-  String get syncCardUploadsPaused => 'Качването е спряно за момент — ще продължи автоматично';
+  String get syncCardUploadsPaused => 'Качването е спряно за момент. Ще продължи автоматично.';
 
   @override
   String episodeContinues(Object title) {
@@ -15362,7 +15389,7 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi продължава да записва.';
+  String get freeCapBody => 'Безплатната транскрипция в облака е временно спряна.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15377,10 +15404,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get freeCapProWaiting => 'Транскрибира чакащите ви записи';
 
   @override
-  String get planChoiceRowTitle => 'Omi продължава да записва';
+  String get planChoiceRowTitle => 'Изберете как да продължи транскрипцията';
 
   @override
-  String get planChoiceRowSubtitle => 'Изберете как да продължи транскрипцията';
+  String get planChoiceRowSubtitle => 'Omi Pro или на този телефон';
 
   @override
   String get freeCapPhoneSubtitle => 'Безплатно. Остава включено, докато не превключите обратно.';
@@ -16100,7 +16127,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeLockedSubtitle => 'Запазено безопасно · отключете, за да прочетете';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Съхранени сигурно · надградете за обработка';
+  String get homeLockedSubtitleNoPlans => 'На сигурно място · обработката е на пауза';
 
   @override
   String get homeTakingLonger => 'Отнема повече време от обичайното';
@@ -17608,6 +17635,176 @@ class AppLocalizationsBg extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Историята на връзката не е налична';
 
   @override
+  String get beeAudioKeyTitle => 'Аудио ключ за Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Фърмуерът на Bee 0.6.1 и по-нов криптира аудиото. Omi го декриптира на този телефон с ключа на гривната ви. Гривна, която вече има ключ, не приема нов, затова Omi се нуждае от ключа, който тя вече използва. Изтеглете го с данните си за вход в Bee или го поставете, ако го имате. Ключът се изтегля само веднъж и след това се използва отново.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Няма запазен ключ за тази гривна';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Запазено: пълен токен на ключа на Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Запазено: 16-байтов аудио ключ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Последна връзка: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Изтеглете ключа с вход в Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi изпраща същите заявки като приложението Bee. Поставете токена на сесията (заглавката x-bee-token от заявка на приложението Bee) и фразата за възстановяване или стойностите x-bee-proof и x-bee-secret от същата заявка. Те отиват само до сървърите на Bee и не се запазват. Пази се само изтегленият ключ, в защитеното хранилище на този телефон.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Първо свържете гривната, за да може Omi да прочете ID на устройството ѝ.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Токен на сесията (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Фраза за възстановяване';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Или вместо фразата за възстановяване:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Доказателство (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Тайна (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Изтегли ключа';
+
+  @override
+  String get beeAudioKeyFetching => 'Изтегляне...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Поставете ключ, който вече имате';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Поставете 16-байтовия аудио ключ или пълния 108-байтов токен на ключа на Bee, като hex или base64. Може и цял кадър за инсталиране на ключ: началното 18 C0 се премахва автоматично.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Ключ или токен на ключа';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Очаква се 16-байтов ключ или 108-байтов токен на ключа на Bee, като hex или base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Този токен на ключ е издаден за друга гривна.';
+
+  @override
+  String get beeAudioKeySave => 'Запази ключа';
+
+  @override
+  String get beeAudioKeyReplace => 'Замени ключа';
+
+  @override
+  String get beeAudioKeyCopy => 'Копирай ключа';
+
+  @override
+  String get beeAudioKeyRemove => 'Премахни ключа';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Да се премахне ли аудио ключът за Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi няма да може да декриптира аудио от тази гривна, докато не добавите ключа отново. Ключът на гривната не се променя. Първо копирайте ключа, ако искате да го запазите.';
+
+  @override
+  String get beeAudioKeySaved => 'Ключът е запазен. Изключете и свържете отново гривната, за да го използвате.';
+
+  @override
+  String get beeAudioKeyCopied => 'Ключът е копиран. Пазете го на сигурно място.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Ключът не можа да бъде запазен.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Ключът не можа да бъде изтеглен. Опитайте отново.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee не прие токена на сесията. Копирайте нов и опитайте отново.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee не върна ключ за възстановяване за този акаунт.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Фразата за възстановяване не съвпада. Проверете думите и опитайте отново.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee не прие доказателството и тайната.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Отговорът на Bee не съдържаше токен на ключ за тази гривна.';
+
+  @override
+  String get beeFetchNetwork => 'Няма връзка със сървърите на Bee. Проверете връзката си и опитайте отново.';
+
+  @override
+  String get beeFetchServerError => 'Сървърът на Bee върна грешка. Опитайте отново по-късно.';
+
+  @override
+  String get beeEncryptionReady => 'Криптираното аудио работи.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Ключът е зададен. Изчаква се звук от гривната, за да се потвърди.';
+
+  @override
+  String get beeEncryptionOpus => 'Гривната изпраща аудио във формат Opus, което Omi все още не декодира от Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Гривната не отговори на заявката за защитен ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Гривната вече има ключ. Изтеглете го или го поставете тук, след което се свържете отново.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Гривната все още няма ключ и се нуждае от пълния 108-байтов токен на ключа на Bee. Изтеглете го с вход в Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Гривната не отговори на инсталирането на ключа.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Гривната отхвърли токена на ключа.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Гривната не изпрати nonce за сесията.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Аудиото пристига, но не се декриптира. Запазеният ключ вероятно не е на тази гривна.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Настройката на криптираното аудио не бе успешна. Свържете се отново, за да опитате пак.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Вашият $name работи с фърмуер v$version, който криптира аудиото.\n\nOmi може да го декодира, след като получи аудио ключа на гривната: отворете Настройки на устройството, докоснете Аудио ключ за Bee, изтеглете ключа с вход в Bee или поставете ключ, който вече имате, след което се свържете отново.\n\nДокато не бъде добавен ключ, записът на аудио няма да работи с този фърмуер.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Да се копира ли ключът?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Всеки, който има този ключ, може да декриптира аудиото от вашата гривна, а други приложения могат да четат клипборда. Поставете го веднага на място, достъпно само за вас. Omi изчиства клипборда след 1 минута.';
+
+  @override
   String get restoreNoPlanHint =>
       'Не е намерен активен план. Включва ли покупката ви Pro? Проверете имейла с поръчката за връзка или код.';
 
@@ -17639,4 +17836,108 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Възстановяването не завърши';
+
+  @override
+  String get leadAgentTitle => 'Водещ агент';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Докоснете медальона си и говорете. $name получава това, което казвате, и отговаря в собствения си чат.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name все още няма настроен глас. Копирайте тази инструкция и я поставете в чата с $name. Всичко, което кажете преди това, ще чака.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Копирай инструкцията за гласова настройка';
+
+  @override
+  String get leadAgentStatusListening => 'Водещ · Слуша';
+
+  @override
+  String get leadAgentStatusWebhook => 'Водещ · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Водещ · Изчаква офлайн';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Гласът е готов';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Изпратено до $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Изпратено до $name · Доставено';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Изпратено до $name · В опашка';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }
