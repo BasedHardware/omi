@@ -185,6 +185,8 @@ def test_a_mark_written_during_the_first_call_stops_the_second_vendor(live, bloc
         return
     receipts = row(client)['recovery']['recognizers']
     assert receipts['modulate']['outcome'] == 'empty' and receipts['soniox']['outcome'] == 'refused'
+    # The first vendor was paid. A unit that stays keeps the proof of that.
+    assert outcome == 'cancelled' or row(client)['recovery']['started_at']
 
 
 @pytest.mark.parametrize('mark', ['purge', 'covered', 'overlap', 'broken_link'])
