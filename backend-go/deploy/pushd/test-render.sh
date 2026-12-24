@@ -223,7 +223,7 @@ grep -Fxq '  maxReplicas: 12' <<<"$cutover"
 grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$cutover"
 grep -qF '{name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: "omi-audio-canonical-uc1"}' <<<"$cutover"
 grep -qF '{name: BUCKET_AUDIO_DERIVED, value: "omi-audio-derived-uc1"}' <<<"$cutover"
-grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "25"}' <<<"$cutover"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "100"}' <<<"$cutover"
 fails "regionalRawLiveOptIn must match" "${approved[@]}" --set regionalRawLiveOptIn=false
 fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-audio-derived-uc1
 fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-private-cloud-sync
