@@ -19,7 +19,7 @@ class HomePromptHeading extends InheritedWidget {
 class HomeRowShell extends StatelessWidget {
   const HomeRowShell({
     super.key,
-    required this.tile,
+    this.tile,
     required this.title,
     this.subtitle,
     this.subtitleWidget,
@@ -45,7 +45,7 @@ class HomeRowShell extends StatelessWidget {
   /// Inside a list that already has its sides (Activity): the gap above only.
   static const EdgeInsets listMargin = EdgeInsets.only(top: 8);
 
-  final Widget tile;
+  final Widget? tile;
   final String title;
   final String? subtitle;
 
@@ -143,8 +143,10 @@ class HomeRowShell extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: alignContentToTop ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                   children: [
-                    tile,
-                    const SizedBox(width: 12),
+                    if (tile != null) ...[
+                      tile!,
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

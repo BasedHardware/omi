@@ -97,6 +97,20 @@ def _batch_fetch(rows_by_id):
 
 
 class TestGetConversationsByIds:
+    def test_marker_failure_is_retryable_in_batch(self):
+        from database.conversation_markers import ConversationMarkersUnavailable
+
+        with (
+            patch.object(
+                conversations_handler.conversations_db,
+                "get_mcp_conversations_by_id",
+                side_effect=ConversationMarkersUnavailable,
+            ),
+            pytest.raises(ToolExecutionError) as error,
+        ):
+            conversations_handler.get_conversations_by_ids(UID, {"conversation_ids": ["c1"]})
+        assert error.value.http_status == 503
+
     def test_one_batch_read_dedupes_in_encounter_order(self):
         with patch.object(
             conversations_handler.conversations_db, "get_mcp_conversations_by_id", return_value=[]
@@ -819,6 +833,11 @@ class _DescKeysetQuery:
 
 
 class TestConversationKeysetPage:
+    @pytest.fixture(autouse=True)
+    def _no_markers(self, monkeypatch):
+        pages = _import_real_module("database.mcp_conversation_pages")
+        monkeypatch.setattr(pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
+
     def _stub_client(self, query):
         pages_db = _import_real_module("database.mcp_conversation_pages")
 
@@ -1169,16 +1188,16 @@ class TestGetConversationsIncludeTranscript:
         assert "hello there" in card["transcript"]
         assert "transcript_segments" not in card
 
-    def test_locked_and_vanished_cards_carry_an_error_and_no_transcript(self):
+    def test_locked_card_has_an_error_and_vanished_card_is_omitted(self):
         rows = [_conversation("locked"), _conversation("gone"), _conversation("open")]
         docs = {
             "locked": _conversation("locked", locked=True, text="PRIVATE-TRANSCRIPT"),
             "open": _conversation("open"),
         }
         result, _, _ = self._run(rows, docs, {"include_transcript": True})
-        locked, gone, open_card = result["conversations"]
+        locked, open_card = result["conversations"]
         assert locked["transcript_error"]["code"] == "paid_plan_required"
-        assert gone["transcript_error"]["code"] == "not_found"
+        assert [locked["id"], open_card["id"]] == ["locked", "open"]
         assert "PRIVATE-TRANSCRIPT" not in json.dumps(result)
         assert open_card["transcript_segments"]
 
@@ -1224,6 +1243,18 @@ class TestGetConversationsIncludeTranscript:
                 UID, "get_conversations", {"include_transcript": True, "limit": 6, "cursor": result["next_cursor"]}
             )
         assert page_fn2.call_args.kwargs["after"] == (last["created_at"], last["id"])
+
+    def test_vanished_first_card_does_not_prevent_resizing_the_next_transcript(self):
+        doc = _conversation("live", text="x" * 100_000)
+        result, _, _ = self._run(
+            [_conversation("gone"), _conversation("live")],
+            {"live": doc},
+            {"include_transcript": True, "max_chars": 100_000},
+        )
+        (card,) = result["conversations"]
+        assert card["id"] == "live"
+        assert card["transcript_truncated"] and card["transcript_next_cursor"]
+        assert tool_response_serialized_chars(result) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
 
     def test_one_card_larger_than_the_budget_gets_a_smaller_page_not_an_error(self):
         doc = _conversation("c1", text="x" * 100_000)

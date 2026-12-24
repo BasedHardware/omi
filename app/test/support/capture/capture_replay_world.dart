@@ -371,6 +371,7 @@ class CaptureReplayWorld {
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
   CaptureWedgeMonitor? captureWedgeMonitor;
+  ConversationLocationCapture? conversationLocationCapture;
 
   bool _disposed = false;
   bool _controllerDisposed = false;
@@ -387,6 +388,7 @@ class CaptureReplayWorld {
     Future<void> Function(String, bool)? deviceMuteWriter,
     Future<bool?> Function(String)? deviceMuteReader,
     CaptureWedgeMonitor? captureWedgeMonitor,
+    ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function(List<Wal>)? phonePersistWals,
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -402,6 +404,7 @@ class CaptureReplayWorld {
     world.deviceMuteWriter = deviceMuteWriter;
     world.deviceMuteReader = deviceMuteReader;
     world.captureWedgeMonitor = captureWedgeMonitor;
+    world.conversationLocationCapture = conversationLocationCapture;
     world.phonePersistWals = phonePersistWals;
     world.connected = initiallyConnected;
     await world._bootGeneration(initialPrefs: initialPrefs, firstBoot: true);
@@ -548,12 +551,13 @@ class CaptureReplayWorld {
         if (loader != null) return loader(deviceId);
         return (await audioCodecRead?.call(deviceId)) ?? pendantCodec;
       },
-      conversationLocationCapture: ConversationLocationCapture(
-        isLocationServiceEnabled: () async => false,
-        checkPermission: () async => LocationPermission.denied,
-        requestPermission: () async => LocationPermission.denied,
-        now: clock.now,
-      ),
+      conversationLocationCapture: conversationLocationCapture ??
+          ConversationLocationCapture(
+            isLocationServiceEnabled: () async => false,
+            checkPermission: () async => LocationPermission.denied,
+            requestPermission: () async => LocationPermission.denied,
+            now: clock.now,
+          ),
     );
     coordinator = RecordingTransferCoordinator(
       reconcile: () async {

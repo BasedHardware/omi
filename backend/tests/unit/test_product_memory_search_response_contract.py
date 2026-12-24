@@ -258,9 +258,12 @@ def budgeted_product_search(monkeypatch):
         },
     )
     legacy_documents = {legacy_path: legacy}
+    # A one-row cap can verify an unlinked memory. The next record also
+    # exercises source checks when the full budget is available.
+    first = _memory_item('canonical-b', tier=MemoryLayer.long_term).model_dump()
     canonical = [
-        snapshot(f'{canonical_path}/{name}', _memory_item(name, tier=MemoryLayer.long_term).model_dump())
-        for name in ('canonical-b', 'canonical-a')
+        snapshot(f'{canonical_path}/canonical-b', {**first, 'evidence': [], 'user_asserted': True}),
+        snapshot(f'{canonical_path}/canonical-a', _memory_item('canonical-a', tier=MemoryLayer.long_term).model_dump()),
     ]
     query = Mock()
     query.select.return_value = query
@@ -280,6 +283,9 @@ def budgeted_product_search(monkeypatch):
         paths = [reference.path for reference in refs]
         if not paths:
             return []
+        if paths == ['users/u1/deleted_conversations/conv1']:
+            assert kwargs.pop('field_paths') == ['id']
+            return rpc('source check', [snapshot(paths[0])], control=True)(**kwargs)
         if paths and all(path in legacy_documents for path in paths):
             return rpc('hydrate', [legacy_documents[path] for path in paths])(**kwargs)
         if paths and all(
@@ -290,12 +296,17 @@ def budgeted_product_search(monkeypatch):
         return rpc('suppression batch', [SimpleNamespace(exists=False)])(**kwargs)
 
     query.document.side_effect = lambda name: document(f'users/u1/memories/{name}')
+    markers = SimpleNamespace(document=lambda name: document(f'users/u1/deleted_conversations/{name}'))
     db = SimpleNamespace(
         document=document,
         collection=lambda path: (
             SimpleNamespace(stream=scan)
             if path == canonical_path
-            else SimpleNamespace(document=lambda uid: SimpleNamespace(collection=lambda name: query))
+            else SimpleNamespace(
+                document=lambda uid: SimpleNamespace(
+                    collection=lambda name: markers if name == 'deleted_conversations' else query
+                )
+            )
         ),
         get_all=get_all,
     )
@@ -381,6 +392,7 @@ def test_product_search_budget_reaches_all_reads_and_preserves_released_page(bud
         'suppression batch',
         'suppression batch',
         'hydrate',
+        'source check',
     ]
     body = response.json()
     assert [item['memory_id'] for item in body['items']] == ['canonical-a', 'canonical-b']
@@ -532,7 +544,8 @@ def test_product_search_failure_before_scan(budgeted_product_search, monkeypatch
 
 def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_product_search, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger=memory_product.logger.name)
-    monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '2')
+    # Allow two canonical candidates even with room for their source checks.
+    monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '5')
     client, calls, failing_scan, _, _, _ = budgeted_product_search
     failing_scan(DeadlineExceeded('synthetic deadline'))
 
@@ -545,7 +558,7 @@ def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_pr
     _assert_search_failure(
         caplog,
         'reason=deadline phase=search cap_enabled=True cap_reached=False '
-        'remaining_scan_rows=1 docs_scanned=2 elapsed_seconds=20.000 firestore_deadline=True',
+        'remaining_scan_rows=4 docs_scanned=2 elapsed_seconds=20.000 firestore_deadline=True',
     )
 
 

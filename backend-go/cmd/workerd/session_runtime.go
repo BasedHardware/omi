@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
@@ -53,6 +54,8 @@ type sessionRuntime struct {
 	close             func()
 }
 
+var errPrivacyMigrationLock = errors.New("privacy_migration_lock_timeout")
+
 func migrateSession(ctx context.Context, databaseURL string) error {
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
@@ -62,7 +65,11 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 	if err := sessionstore.New(pool, nil).Migrate(ctx); err != nil {
 		return err
 	}
-	return sessionprivacy.New(pool).Migrate(ctx)
+	privacyErr := sessionprivacy.New(pool).Migrate(ctx)
+	if pg, ok := errors.AsType[*pgconn.PgError](privacyErr); ok && pg.Code == "55P03" {
+		return errPrivacyMigrationLock
+	}
+	return privacyErr
 }
 
 func newCustodyFailures() *prometheus.CounterVec {
@@ -107,6 +114,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+		PartsEnabled:       s.parts,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, logger, store)

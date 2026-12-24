@@ -994,12 +994,7 @@ def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
     if not ids:
         return set()
     check_portability_read()
-    collection = db.collection('users').document(uid).collection('deleted_conversations')
-    refs = [collection.document(cid) for cid in dict.fromkeys(ids)]
-    markers = {snap.id: snap.exists for snap in db.get_all(refs, field_paths=['id'])}
-    if markers.keys() != set(ids):
-        raise RuntimeError('Incomplete export deletion check')
-    return {cid for cid, deleted in markers.items() if deleted}
+    return conversation_markers.deleted_ids(uid, ids, client=db)
 
 
 def iter_all_conversation_photos(uid: str):
@@ -3524,11 +3519,11 @@ def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListR
         return None
     prepared.pop('transcript_correction_overlay', None)
     if deadline is not None and 'transcript_segments' in prepared:
-        return _fence_mcp_multipart_read(uid, prepared, deadline, fence)
+        return _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget)
     return prepared
 
 
-def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
+def _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget):
     from google.api_core.exceptions import GoogleAPICallError
 
     from database.account_deletion_marker import account_deletion_document
@@ -3536,24 +3531,28 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
     client, cid, fields, include_discarded, legacy_overlay = fence
     card = client.collection('users').document(uid).collection(conversations_collection).document(cid)
     marker = account_deletion_document(uid, firestore_client=client)
+    # A deletion can be recorded without changing the parent during child reads.
+    removed = client.collection('users').document(uid).collection('deleted_conversations').document(cid)
+    refs = [card, marker, removed]
     try:
+        if read_budget is not None:
+            read_budget.charge(len(refs))
         snapshots = {
             snap.reference.path: snap
             for snap in client.get_all(
-                [card, marker],
+                refs,
                 field_paths=fields,
                 timeout=deadline.remaining(),
                 retry=None,
             )
         }
         deadline.remaining()
-    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired):
-        snapshots = {}
-    if card.path not in snapshots or marker.path not in snapshots:
-        prepared.pop('transcript_segments')
-        prepared['_mcp_transcript_unavailable'] = True
-        return prepared
-
+    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired) as exc:
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    if any(ref.path not in snapshots for ref in refs) or type(snapshots[removed.path].exists) is not bool:
+        raise conversation_markers.ConversationMarkersUnavailable('Incomplete conversation visibility check')
+    if snapshots[removed.path].exists:
+        return None
     deletion = snapshots[marker.path]
     if account_deletion_marker_blocks_access(
         marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
@@ -3685,12 +3684,27 @@ def get_mcp_conversations_by_id(
         if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
             # The handler still checks current visibility and access before it returns restart.
             data.pop('transcript_segments', None)
-        data.setdefault('id', doc.id)
-        conversations_by_id[str(data['id'])] = data
+        data['id'] = doc.id
+        conversations_by_id[doc.id] = data
+    try:
+        removed = conversation_markers.deleted_ids(
+            uid,
+            list(conversations_by_id),
+            client=client,
+            budget=budget,
+            read_deadline=deadline if include_transcript else None,
+        )
+        if include_transcript and conversations_by_id:
+            deadline.remaining()
+    except transcript_multipart.MultipartReadExpired as exc:
+        if budget is None:
+            raise
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id
+        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
     ]
 
 
@@ -4455,8 +4469,8 @@ def _get_conversations_by_id(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            data.setdefault('id', doc.id)
-            conversations_by_id[str(data['id'])] = data
+            data['id'] = doc.id
+            conversations_by_id[doc.id] = data
         else:
             misses += 1
 
@@ -4465,10 +4479,11 @@ def _get_conversations_by_id(
     if misses:
         record_document_read(read_site, FirestoreReadOutcome.MISS, count=misses)
 
+    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=db, budget=read_budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id
+        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
     ]
 
 

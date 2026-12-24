@@ -489,10 +489,19 @@ Failed probes defer another metadata check for at least 15 minutes. A later
 recording conflict sets a daily deadline for the check. It never grants permission
 to send a file. A kept-on-device answer also leaves the park intact.
 The first refusal binds the hold to the digest of the completed upload stream.
-An incomplete read grants no retry. After the account check, the phone verifies
+The digest is computed from the exact chunks sent, never the path, and only when
+such a refusal or a `bp_wh_` receipt arrives. The park is stored before that hash starts,
+already marked as a known refusal, and the proof is added after it. A failed hash
+leaves a park with no retry, never one the phone asks about as unexplained. An
+incomplete read grants no retry. After the account check, the phone verifies
 a snapshot of the whole batch and uses it for receipt fallback and authentication
 replays. A batch over 16 MiB stays parked. If the path has changed when the
 response arrives, that response cannot retire the replacement file.
+
+A park, an opt-out and a daily deadline are on disk before the call that set them
+returns. Ordinary transient waits may share one write per ten seconds: a process
+death can cost one early repeat request, never a park. An unwritten wait is dropped
+at sign-out or an account change, never written late over that account's row.
 
 Sign-out saves only hashed keys, fingerprints and integer wait values for parked
 files. A new login must reconfirm the cloud setting. Returning to the same account

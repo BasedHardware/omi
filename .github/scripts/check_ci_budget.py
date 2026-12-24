@@ -464,6 +464,13 @@ def trigger_widened(before: dict, after: dict) -> bool:
             if event == "workflow_dispatch" and field == "inputs" and isinstance(old_val, dict) and isinstance(new_val, dict):
                 old_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in old_val.items()}
                 new_val = {k: {ik: iv for ik, iv in v.items() if ik != "description"} if isinstance(v, dict) else v for k, v in new_val.items()}
+            # Dropping optional workflow_call inputs cannot admit new callers.
+            # Keep checking changes to retained inputs and required inputs.
+            if event == "workflow_call" and field == "inputs" and isinstance(old_val, dict) and isinstance(new_val, dict):
+                old_val = {
+                    name: spec for name, spec in old_val.items()
+                    if name in new_val or str(spec.get("required", "false")).lower() != "false"
+                }
             if old_val != new_val:
                 return True
     return False

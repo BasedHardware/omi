@@ -233,7 +233,7 @@ def world(monkeypatch):
     monkeypatch.setattr(go_session, '_call', world.workerd)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: world.bucket)
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', _encode)
-    project = lambda uid, cid, _row, on_listing: (on_listing(), world.projected.append((uid, cid)))
+    project = lambda uid, cid, _row, on_listing, **_: (on_listing(), world.projected.append((uid, cid)))
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', project)
     monkeypatch.setattr(record_projection_jobs, 'mark_due', lambda uid, cid: world.relisted.append((uid, cid)))
     return world
@@ -609,9 +609,15 @@ def test_a_v3_card_plays_the_audio_saved_on_its_hidden_recording(world, monkeypa
     assert parts[0]['intervals'] == [(1.0, 12.0)] and parts[0]['source']['chunk_timestamps'] == [START, START + 10]
 
 
-def test_a_failed_listing_leaves_the_session_owed(world, monkeypatch):
+def test_a_list_over_its_limit_is_given_up_at_once(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing, **_: 'too_large')
+    assert save() == {'stored': 2, 'unlisted': 1} and world.finished
+
+
+@pytest.mark.parametrize('outcome', ['error', 'deferred', 'held'])
+def test_an_unwritten_list_leaves_the_session_owed(world, monkeypatch, outcome):
     """Nothing drains the list repair queue in production, so only another save can make the recording play."""
-    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing: 'error')
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing, **_: outcome)
     with pytest.raises(GoAdmissionUnavailable) as raised:
         save()
     assert go_session_audio.transient(raised.value) and len(world.stored) == 2 and not world.finished
@@ -622,7 +628,7 @@ def test_a_failed_listing_leaves_the_session_owed(world, monkeypatch):
     world.states.clear()
     listed = []
     monkeypatch.setattr(
-        go_session_audio, 'persist_sync_playback', lambda _uid, cid, *_args, on_listing: listed.append(cid)
+        go_session_audio, 'persist_sync_playback', lambda _uid, cid, *_args, on_listing, **_: listed.append(cid)
     )
     assert save() == {'present': 2, 'saved': 1}
     assert listed == [CID] and world.finished

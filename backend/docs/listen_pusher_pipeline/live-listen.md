@@ -533,10 +533,6 @@ access; no independent buffer may guess conversation boundaries or retain a
 discarded recording for the next conversation. Architecture, unprovisioned
 runtime bindings and release checklist: [`plugin-transport.md`](../plugin-transport.md).
 
-The optional cached-evidence alternatives, encrypted shadow receipts, cohort,
-metrics and promotion criteria are documented in the
-[speaker grouping shadow runbook](../speaker_grouping_shadow.mdx).
-
 ### Connect-time audio format admission
 
 `validate_audio_format` (`backend/utils/transcribe_decisions.py`) runs before any

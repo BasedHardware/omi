@@ -300,6 +300,9 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
 
 ## 12. Settings
 
+- At text scales of 1.6 and above, `OmiSettingsRow` wraps the value below the title and any subtitle.
+  The chevron stays at the trailing edge.
+
 - Everyday settings live in top-level Settings (D4): data & privacy, export/import, transcription,
   conversation display and timeout, payment methods, phone calls. Developer Settings keeps only
   developer tools (webhooks, MCP, API keys, firmware channels, experiments).

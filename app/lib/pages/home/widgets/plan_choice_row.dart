@@ -130,19 +130,22 @@ class _PlanChoiceRowState extends State<PlanChoiceRow> {
     final onPhone = widget.choice.kind == PlanChoiceKind.onPhone;
     final title = onPhone ? l10n.transcribingOnThisPhone : l10n.planChoiceRowTitle;
     final subtitle = onPhone ? l10n.freeCapPhoneSubtitle : l10n.planChoiceRowSubtitle;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
     return HomeRowShell(
       key: const ValueKey('plan_choice_row'),
-      tile: HomeRowTile(
-        child: Icon(
-          onPhone ? Icons.phone_iphone_rounded : Icons.timelapse_rounded,
-          size: 20,
-          color: OmiColors.textPrimary,
-        ),
-      ),
+      tile: largeText
+          ? null
+          : HomeRowTile(
+              child: Icon(
+                onPhone ? Icons.phone_iphone_rounded : Icons.timelapse_rounded,
+                size: 20,
+                color: OmiColors.textPrimary,
+              ),
+            ),
       title: title,
-      titleMaxLines: 2,
+      titleMaxLines: largeText ? null : 2,
       subtitle: subtitle,
-      subtitleMaxLines: 2,
+      subtitleMaxLines: largeText ? null : 2,
       semanticsLabel: '$title, $subtitle',
       trailing: HomeRowShell.chevron(),
       onTap: () => unawaited(_open()),

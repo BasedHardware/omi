@@ -382,9 +382,10 @@ class _Save:
                     except NotFound:
                         pass  # Another erasure was first.
             relist = self._relist()
-            PIECES.labels('erased').inc(len(self.unchecked))
-            logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(self.unchecked), relist)
-            for key in {key for key, _ in self.unchecked}:
+            erased = {key for key, _ in self.unchecked}  # A piece can have written several objects.
+            PIECES.labels('erased').inc(len(erased))
+            logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(erased), relist)
+            for key in erased:
                 if self.states.pop(key, None) == 'saved':
                     self.counts['stored'] -= 1
         self.unchecked = []
@@ -465,21 +466,23 @@ class _Save:
         return 'failed' if self.counts['failed'] and published != 'handed_back' else published
 
     def _publish(self) -> str:
-        """``saved``, or ``unlisted`` when the last try could not write the playback list: the audio is stored, and the
-        recording plays once its next save lists it. ``handed_back`` when the saver may not list all of its audio."""
+        """``saved``, or ``unlisted`` when the playback list stays unwritten: the audio is stored, and the recording
+        plays once its next save lists it. ``handed_back`` when the saver may not list all of its audio."""
         if self.row.get(GO_SESSION_BINDING) == self.session and self.row.get('private_cloud_sync_enabled') is None:
             # Before the wake below rebuilds a v3 card from the row.
             _mark_synced(self.client, self.uid, self.session, self.target)
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
-        if saver_chunks_only():
-            if not _go_only(self.target, self.row):
-                return 'handed_back'
-            outcome = persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=True)
-            # A merge while this save ran brings audio it cannot list. The repair queue alone may take weeks.
-            return 'handed_back' if outcome in ('deferred', 'error') else 'saved'
-        if persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc) != 'error':
+        chunks_only = saver_chunks_only()
+        if chunks_only and not _go_only(self.target, self.row):
+            return 'handed_back'
+        outcome = persist_sync_playback(
+            self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=chunks_only
+        )
+        if outcome not in ('error', 'deferred', 'held', 'too_large'):
             return 'saved'
-        if self.last_try:
+        if chunks_only and outcome != 'too_large':
+            return 'handed_back'  # A merge while this save ran brings audio it cannot list.
+        if self.last_try or outcome == 'too_large':  # Asking again would find the same pieces and the same limit.
             return 'unlisted'
         raise GoAdmissionUnavailable('playback list not written')  # The session stays owed, and the next save lists.
 

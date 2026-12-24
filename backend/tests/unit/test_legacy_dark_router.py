@@ -6,6 +6,7 @@ fast-unit duration allowlist next to test_sync_cloud_tasks.py.
 
 import json
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -217,5 +218,54 @@ def test_v1_sync_local_files_is_gone():
         assert response.status_code == 410
         assert json.loads(response.body)['code'] == 'sync_v1_retired'
         assert response.headers['deprecation'] == 'true'
+    finally:
+        _restore(saved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['expired', 'no_reason', 'completed', 'partial', 'unreadable'])
+async def test_router_takes_an_expired_go_receipt_as_a_new_attempt(monkeypatch, case):
+    """A phone re-uploading audio Go failed for lapsed allowance gets a new job, never the old failed handle."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from utils.batch_pipeline import go_session
+    from utils.batch_pipeline.go_session_intake import GoAdmissionUnavailable
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    module, saved, _, BytesIO = _router()
+    try:
+        handle = 'bp_go_' + 'd' * 64
+        monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: DARK)
+        row = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle}
+        monkeypatch.setattr(legacy_dark, 'read_ledger_row', lambda uid, content_id: row)
+        answer = dict(job_id=handle, status='failed', total_files=1, total_segments=1, poll_after_ms=0, lane='fresh')
+        if case == 'expired':
+            answer['reason_code'] = 'allowance_expired'
+        elif case == 'completed':
+            answer['status'] = 'completed'
+        elif case == 'partial':
+            answer.update(status='partial_failure', reason_code='allowance_expired')
+        status = MagicMock(side_effect=GoAdmissionUnavailable('lost') if case == 'unreadable' else None)
+        status.return_value = answer
+        monkeypatch.setattr(go_session, 'status', status)
+        module.accept_batch_upload = AsyncMock(
+            return_value=module.JSONResponse(status_code=202, content={'job_id': 'bp_new', 'status': 'queued'})
+        )
+        module.create_sync_job = MagicMock()
+        enabled = module.resolve_batch_policy('test-uid')
+        module.resolve_batch_policy = lambda uid: replace(enabled, batch_enabled=True)
+        from starlette.datastructures import UploadFile
+
+        upload = UploadFile(filename=f'omi_{int(module.time.time())}.bin', file=BytesIO(b'\x00' * 10))
+        # Direct calls get FastAPI's Form() defaults, which are truthy; a plain upload has no target.
+        response = await module.sync_local_files_v2(files=[upload], uid='test-uid', conversation_id=None)
+        body = json.loads(response.body)
+        if case == 'expired':
+            assert response.status_code == 202 and body['job_id'] == 'bp_new'
+            module.accept_batch_upload.assert_awaited_once()
+        else:
+            module.accept_batch_upload.assert_not_called()
+            assert response.status_code == (503 if case == 'unreadable' else 202)
+            assert case == 'unreadable' or body['job_id'] == handle
     finally:
         _restore(saved)

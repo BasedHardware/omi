@@ -259,7 +259,8 @@ rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing dra
 and rebuild its list by hand once the owner's sync is on again.
 
 `omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
-playback list in ten tries. The recording plays once its next save lists it. Expect 0.
+playback list, in ten tries or because it is over its size limit. The recording plays once its next save lists it.
+Expect only the few recordings over the limit.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of

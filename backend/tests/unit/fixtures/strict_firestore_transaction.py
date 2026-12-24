@@ -32,10 +32,11 @@ unrelated in-memory stores; it is not a claim about Firestore client identity.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
-from google.cloud.firestore_v1.transforms import Increment
+from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
 
@@ -168,6 +169,7 @@ class StrictFirestoreDocument:
             if supported_field_paths not in (
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
+                ['stripe_checkout_intent', 'stripe_customer_id'],
                 ['subscription', 'stripe_checkout_state'],
                 ['subscription', 'paid_since', 'first_week_trialing', 'first_week_pending_paid_start'],
                 [
@@ -201,6 +203,7 @@ class StrictFirestoreDocument:
                 ],
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
+                ['subscription', 'stripe_renewal_state', 'stripe_customer_id'],
                 ['subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
@@ -272,6 +275,7 @@ class StrictFirestoreDocument:
                 [
                     'external_data',
                     'created_at',
+                    'started_at',
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',
@@ -680,6 +684,10 @@ class StrictFirestoreTransaction:
         if ref.path not in self._database.rows:
             raise RuntimeError('missing row')
         payload = deepcopy(patch)
+        # Model the nested checkout publication timestamp at write time,
+        # never when the request prepared the receipt.
+        if (patch.get('stripe_checkout_intent') or {}).get('published_at') is SERVER_TIMESTAMP:
+            payload['stripe_checkout_intent']['published_at'] = datetime.now(timezone.utc)
         self.updates.append((ref.path, payload))
         # Emulator proof: test_conversation_terminal_family_firestore.py covers
         # nested updates, quoted keys, and replacement of non-map ancestors.

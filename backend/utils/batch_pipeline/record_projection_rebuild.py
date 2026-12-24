@@ -245,7 +245,7 @@ def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None, chu
     """Best effort once the chunks are durable: a failure leaves cold repair debt and never raises.
 
     Returns the outcome, None when nothing is to be listed. Nothing drains the debt in production, so a caller that
-    can ask again should do so on ``error``.
+    can ask again should do so on ``error``, ``deferred`` and ``held``.
     """
     if not sync_playback_audio_files.enabled() or row.get('v3_derived'):
         return None

@@ -33,7 +33,8 @@ def listed(world, monkeypatch):
             float(name.split('/')[3].split('.opus')[0]) for name in world.bucket.names if f'/{cid}/' in name
         )
         file = {'id': 'file', 'uid': UID, 'conversation_id': cid, 'chunk_timestamps': stamps, 'duration': 20.0}
-        return [], [], [SimpleNamespace(model_dump=lambda: file)] if stamps else [], True
+        current = world.client.rows[('users', UID, 'conversations', cid)].get('audio_files') or []
+        return current, [], [SimpleNamespace(model_dump=lambda: file)] if stamps else [], True
 
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', record_projection_rebuild.persist_sync_playback)
     monkeypatch.setattr(record_projection_rebuild, 'discover', discover)

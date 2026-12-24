@@ -71,6 +71,7 @@ from utils.llms.memory import get_prompt_memories
 from database.vector_db import query_vectors_by_metadata
 import database.conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from utils.app_integration_ownership import AppIntegrationAccountBlocked, AppIntegrationOwnershipLost
 from database.pushd_app_integration_claims import (
     guarded_incr,
@@ -327,6 +328,10 @@ async def trigger_external_integrations(
             if idempotency_key:
                 headers['X-Omi-Idempotency-Key'] = idempotency_key
             async with get_webhook_semaphore():
+                # Delivery may have waited in the queue after the original claim.
+                if await run_blocking(db_executor, deleted_ids, uid, [conversation.id]):
+                    cb.release_unused_probe()
+                    return
                 if transport:
                     if BACKUP_AUDIO in transport.capabilities:
                         payload['_omi_backup_audio_token'] = transport.token(
@@ -422,6 +427,13 @@ async def trigger_external_integrations(
                     results[app.id] = message
             except Exception:
                 pass
+        except ConversationMarkersUnavailable:
+            # Internal read failures must not count against the endpoint's health.
+            journey_attempt.fail('dependency_unavailable')
+            cb.release_unused_probe()
+            if require_delivery:
+                processing_failures.append('visibility_unavailable')
+            return
         except Exception as e:
             if require_delivery:
                 # Only errors from the HTTP request above are retryable delivery failures.

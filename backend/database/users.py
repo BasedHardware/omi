@@ -93,6 +93,7 @@ from database.redis_db import (
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
+from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -2182,6 +2183,7 @@ def update_user_subscription(
     subscription_data: dict,
     *,
     expected_stripe_grace: Subscription | None = None,
+    stripe_write: StripeSubscriptionWrite | None = None,
     checkout_token: str | None = None,
     checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
@@ -2201,20 +2203,31 @@ def update_user_subscription(
     }
 
     client = db
-    if expected_stripe_grace is not None:
+    if expected_stripe_grace is not None or stripe_write is not None:
         authority = get_data_plane_firestore_client()
         if (client.project, client._database) != (authority.project, authority._database):
-            raise RuntimeError('Stripe grace write requires the account deletion authority in the same database')
+            raise RuntimeError('Stripe write requires the account deletion authority in the same database')
     user_ref = client.collection('users').document(uid)
 
-    def check_stripe_grace(transaction, raw: Any) -> StripeGraceWriteOutcome | None:
-        if expected_stripe_grace is None:
-            return None
+    def check_stripe_write(transaction, data: dict) -> StripeGraceWriteOutcome | None:
+        raw = data.get('subscription')
         try:
             require_active_account(transaction, client, uid)
         except ConversationEffectFenced:
             return 'deleting'
-        if raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
+        if stripe_write is not None:
+            # A checkout or another event may have committed during provider reads.
+            if data.get('stripe_customer_id') != stripe_write.previous_customer:
+                return 'changed'
+            current = None
+            if raw is not None:
+                payload = dict(raw)
+                _apply_stripe_renewal_projection(payload, data)
+                if payload.get('plan') == 'free':
+                    payload['plan'] = PlanType.basic.value
+                current = parse_payload_strict(Subscription, payload, document_path=f'users/{uid}')
+            return None if current == stripe_write.previous else 'changed'
+        if expected_stripe_grace is None or raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
             return 'obsolete'
         current = parse_payload_strict(Subscription, raw, document_path=f'users/{uid}')
         if (
@@ -2230,7 +2243,7 @@ def update_user_subscription(
             return 'changed'
         return None
 
-    guard = check_stripe_grace if expected_stripe_grace is not None else None
+    guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
     invalidate_subscription(uid)
     try:
         if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
@@ -2240,6 +2253,8 @@ def update_user_subscription(
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if stripe_write is not None:
+                fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
             if checkout_token:
                 fields.append(stripe_checkout.FIELD)
             if feature_enabled:
@@ -2251,8 +2266,10 @@ def update_user_subscription(
                 if checkout_customer:
                     checkout_patch['stripe_customer_id'] = checkout_customer
             stored = data.get('subscription')
-            if guard is not None and (refusal := guard(transaction, stored)) is not None:
+            if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
+            if stripe_write is not None and stripe_write.customer:
+                checkout_patch['stripe_customer_id'] = stripe_write.customer
             paid_patch = {}
             pending_patch = {}
             trialing_patch = {}

@@ -10,8 +10,12 @@ func TestMCPPostRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, vector := range []bool{false, true} {
-		classify, e := HostedRouter(vector)
+	for _, mode := range []struct {
+		vector, search bool
+		native         int
+	}{{false, true, 16}, {false, false, 18}, {true, true, 14}, {true, false, 14}} {
+		vector := mode.vector
+		classify, e := HostedRouter(vector, mode.search)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -27,18 +31,21 @@ func TestMCPPostRouting(t *testing.T) {
 			case "create_memory", "create_memories", "delete_memory", "edit_memory", "create_action_item", "complete_action_item", "update_action_item", "delete_action_item", "rename_person", "dismiss_person", "process_recent_conversations":
 				reason = "python_tool"
 			case "search_conversations", "search_memories", "search_action_items", "search_x_posts":
+				ranked := tool.Name == "search_conversations" || tool.Name == "search_memories"
 				if vector {
 					reason = "vector"
+				} else if mode.search && ranked {
+					reason = "search_forward"
 				}
 			}
 			if d.Reason != reason || d.Forward != (reason != "read") {
-				t.Fatalf("%s vector=%t: %+v", tool.Name, vector, d)
+				t.Fatalf("%s mode=%+v: %+v", tool.Name, mode, d)
 			}
 			if !d.Forward {
 				native++
 			}
 		}
-		if len(reg.Tools) != 29 || !vector && native != 18 || vector && native != 14 {
+		if len(reg.Tools) != 29 || native != mode.native {
 			t.Fatal(len(reg.Tools), native)
 		}
 		for _, method := range []string{"initialize", "ping", "notifications/initialized", "server/discover", "tools/list"} {
