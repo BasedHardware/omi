@@ -36,7 +36,7 @@ from pydantic import ValidationError
 
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
-from database.conversation_markers import has_markers
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 from database.conversation_sources import memory_conversation_ids, visible_records
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
@@ -2979,16 +2979,43 @@ class MemoryService:
         if target > maximum:
             raise HTTPException(status_code=413, detail="Memory pagination window exceeded")
 
+        developer_budget = budget if budget is not None and budget.route == 'developer-memories' else None
         visible: List[MemoryDB] = []
         scanned = 0
         end = target
         while True:
             take = end - scanned
-            rows = self._read_merged_window(
-                uid, limit=take, offset=scanned, skip_content=max(0, offset - len(visible)), budget=budget, **options
-            )
-            prefix = _checkable_memory_prefix(rows, budget)
-            visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
+            prefix = []
+            try:
+                rows = self._read_merged_window(
+                    uid,
+                    limit=take,
+                    offset=scanned,
+                    skip_content=max(0, offset - len(visible)),
+                    budget=budget,
+                    **options,
+                )
+                # The merge can finish after its last budget check. With no RPC
+                # headroom the checkable prefix ends at the first linked row.
+                if developer_budget is not None and developer_budget.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS:
+                    developer_budget.mark_exhausted('deadline')
+                prefix = _checkable_memory_prefix(rows, budget)
+                visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
+            except ConversationMarkersUnavailable:
+                if developer_budget is None:
+                    raise
+                # The verifier already owns retries. Never replay the scan or
+                # advance past the first row with unknown visibility.
+                developer_budget.mark_partial()
+                for memory in prefix:
+                    if any(memory_conversation_ids(memory)):
+                        break
+                    visible.append(memory)
+                if len(visible) <= offset:
+                    raise
+                break
+            if developer_budget is not None and len(prefix) < len(rows) and len(visible) <= offset:
+                raise ConversationMarkersUnavailable()
             if len(visible) >= target or len(rows) < take or (budget is not None and budget.truncated):
                 break
             if end == maximum:
