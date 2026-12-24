@@ -114,7 +114,10 @@ PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 # Release Eligibility runs on pull requests only to report its required check
 # (the job is skipped there); every main push already runs its verdict.
 PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml", "release-eligibility.yml"}
-NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
+NIGHTLY_ONLY_WORKFLOWS = {
+    "backend-slow-timing-tests.yml", "backend-checks.yml", "openapi-contract.yml",
+    "desktop-backend-contracts.yml", "runtime_image_contracts.yml",
+}
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
 REMOVED_NIGHTLY_JOBS = {
@@ -191,6 +194,12 @@ INTENTIONAL_BUDGET_CHANGES = {
     # job ceilings must admit both plus the existing work.
     ("desktop-backend-contracts.yml", "desktop-core-e2e-t0", "timeout-minutes"): "30",
     ("desktop-backend-contracts.yml", "contracts", "timeout-minutes"): "30",
+    # SCA-10772 (FC-shallow-checkout-fetch-outage-terminal): Role Images' two
+    # shallow checkouts now carry a 10-minute ceiling and a 10-minute fetch
+    # recovery under the same wall-clock retry window, so the job ceilings must
+    # admit both plus the existing image builds.
+    ("role_images.yml", "roles", "timeout-minutes"): "80",
+    ("role_images.yml", "edge", "timeout-minutes"): "65",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
@@ -576,6 +585,46 @@ class WorkflowTests(unittest.TestCase):
 
     def test_adversarial_desktop_backend_contracts_checkout_recovery_removal_detected(self):
         text = (WORKFLOWS / "desktop-backend-contracts.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout"),
+            ("--depth=1", "--depth=2"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
+            ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            mutated = text.replace(tamper, replacement)
+            self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+
+    def test_role_images_shallow_checkouts_retry_through_a_github_outage(self):
+        """SCA-10772: a brief github.com outage must not red Role Images.
+
+        Role Images run 50374238409 attempt 1 (listen-edge image job
+        155408840933, push on main 014c3c56) died inside its shallow
+        fetch-depth: 1 checkout with `RPC failed; curl 92 HTTP/2 stream 3 was
+        not closed cleanly: CANCEL (err 8)` / `fatal: early EOF`, then two
+        failed retries including `fatal: protocol error: bad pack header`;
+        attempt 2 of the same commit passed. Neither shallow checkout had a
+        recovery step, and actions/checkout's own retries span only about 40 s.
+        """
+        text = (WORKFLOWS / "role_images.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        shallow_jobs = [
+            name for name, job_text in jobs(text).items()
+            if any(
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
+                for step in steps(job_text)
+            )
+        ]
+        self.assertEqual(shallow_jobs, ["roles", "edge"])
+
+    def test_adversarial_role_images_checkout_recovery_removal_detected(self):
+        text = (WORKFLOWS / "role_images.yml").read_text()
         self.assertEqual(shallow_checkout_recovery_gaps(text), [])
         for tamper, replacement in (
             ("continue-on-error: true", "continue-on-error: false"),

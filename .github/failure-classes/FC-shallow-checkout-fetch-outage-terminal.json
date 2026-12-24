@@ -7,6 +7,7 @@
   "canonical_prevention_artifact": [
     ".github/workflows/web-checks.yml",
     ".github/workflows/desktop-backend-contracts.yml",
+    ".github/workflows/role_images.yml",
     "scripts/ci/test_nightly_main_workflow.py"
   ],
   "evidence_prs": [],

@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 import json
 import struct
 from types import SimpleNamespace
@@ -23,7 +24,9 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransact
 # Load the supervisor once during collection, outside per-test call CPU accounting.
 from utils.batch_pipeline import serving, upload_coalescing
 from utils.batch_pipeline.artifacts import ProtectionContext
+from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.batch_pipeline.upload_coalescing import _pack, _unpack, member_status, queued
+from utils.metrics import OMI_FALLBACK_TOTAL
 from utils.sync.upload_response_attribution import attribute
 
 
@@ -275,6 +278,143 @@ def test_fanout_cannot_complete_from_missing_target_or_partial_set():
         rows.finish(s, claimed, ['bp_missing'], 71)
     assert group(s)['state'] == 'sealed'
     assert s.rows['coalesce_quota', 'global']['groups'] == 1
+
+
+GO_HANDLE = 'bp_go_' + 'd' * 64
+
+
+def held_by_go(**changes):
+    """One sealed individual group whose upload Go holds, with the stored original."""
+    from database.batch_pipeline_staging import artifact_id
+
+    s = store()
+    rows.enqueue(s, member('first'), 'key', 10)
+    artifact = artifact_id('hold-first', 'gs://synthetic/object#1')
+    s.rows['artifacts', artifact] = {'uri': 'gs://synthetic/object', 'segment_id': 'hold-first', 'kind': 'audio'}
+    s.rows['content', 'owner/first'] = {'engine': 'go', 'job_id': GO_HANDLE, 'status': 'go_session_receipt', **changes}
+    return s, group(s)['id'], artifact
+
+
+@pytest.mark.asyncio
+async def test_a_group_go_holds_closes_on_its_receipt_without_python_work(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', raising=False)
+    s, group_id, artifact = held_by_go()
+    content = deepcopy(s.rows['content', 'owner/first'])
+    custody = {key: deepcopy(s.rows[key]) for key in (('artifacts', artifact), ('coalesce_sources', 'hold-first'))}
+    artifacts, admit_upload = Mock(), AsyncMock()
+    read_receipt = Mock(wraps=rows._go_receipt)
+    monkeypatch.setattr(rows, '_go_receipt', read_receipt)
+
+    assert await upload_coalescing.drain_group(s, artifacts, group_id, admit_upload=admit_upload, now=70)
+    assert read_receipt.call_count == 1  # finish reuses the receipt the drain read
+    artifacts.fetch_audio.assert_not_called()
+    admit_upload.assert_not_called()
+    assert group(s)['state'] == 'done' and 'scan_at' not in group(s)
+    assert s.rows['coalesce_quota', 'global'] == {'groups': 0, 'owners': {}, 'last_scan_at': 10}
+    assert s.rows['content', 'owner/first'] == content
+    # Closing never schedules a deletion of the held audio.
+    assert {key: s.rows[key] for key in custody} == custody
+    assert not await upload_coalescing.drain_group(s, artifacts, group_id, admit_upload=admit_upload, now=1000)
+    assert {key for table, key in s.rows if table == 'intakes'} == {'bp_first'}
+
+    intake = s.rows['intakes', 'bp_first']
+    assert intake['coalesce_target'] == GO_HANDLE
+    assert intake['expires_at'] == datetime.fromtimestamp(70, timezone.utc) + timedelta(days=45)
+    monkeypatch.setattr(upload_coalescing.go_session, 'status', lambda *_: {'job_id': GO_HANDLE, 'status': 'completed'})
+    read_status = Mock()
+    assert member_status(s, 'owner', intake, read_status) == {'job_id': 'bp_first', 'status': 'completed'}
+    read_status.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'reply, reason',
+    [
+        (None, 'unconfigured'),
+        (AdmissionFailure.TIMEOUT, 'timeout'),
+        (AdmissionFailure.TRANSPORT, 'connection_error'),
+        (AdmissionFailure.UNAUTHORIZED, 'auth_error'),
+        (AdmissionFailure.HTTP, 'http_error'),
+        ({'job_id': 'bp_go_' + 'e' * 64}, 'malformed'),
+        (AdmissionFailure.GONE, 'unavailable'),
+    ],
+)
+def test_an_unreadable_go_status_answers_queued_and_is_counted(monkeypatch, reply, reason):
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
+    if reply is not None:
+
+        def call(*_args, **_kwargs):
+            if isinstance(reply, dict):
+                return reply
+            raise GoAdmissionUnavailable('synthetic outage', reason=reply)
+
+        monkeypatch.setattr(upload_coalescing.go_session, '_call', call)
+    s = store()
+    intake = {**member('first'), 'coalesce_group': 'group', 'coalesce_target': GO_HANDLE}
+    counted = OMI_FALLBACK_TOTAL.labels(
+        component='sync_dispatch', from_mode='go_status', to_mode='queued', reason=reason, outcome='degraded'
+    )
+    before = counted._value.get()
+    assert member_status(s, 'owner', intake, Mock()) == queued(intake)
+    assert counted._value.get() == before + 1
+
+
+def test_a_go_job_that_go_no_longer_has_answers_queued_and_is_counted(monkeypatch):
+    monkeypatch.setattr(upload_coalescing.go_session, '_call', lambda *_a, **_k: None)  # Go's 404 or 410
+    s = store()
+    intake = {**member('first'), 'coalesce_group': 'group', 'coalesce_target': GO_HANDLE}
+    counted = OMI_FALLBACK_TOTAL.labels(
+        component='sync_dispatch', from_mode='go_status', to_mode='queued', reason='input_missing', outcome='degraded'
+    )
+    before = counted._value.get()
+    assert member_status(s, 'owner', intake, Mock()) == queued(intake)
+    assert counted._value.get() == before + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'content',
+    [
+        {'engine': 'python'},
+        {'status': 'processing'},
+        {'status': 'owner_cancelled'},
+        {'job_id': 'bp_first'},
+        {'job_id': None},
+    ],
+)
+async def test_only_a_committed_go_receipt_closes_a_group(monkeypatch, content):
+    monkeypatch.delenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', raising=False)
+    s, group_id, _ = held_by_go(**content)
+    artifacts = Mock()
+    artifacts.fetch_audio.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):  # the ordinary drain, which needs the audio
+        await upload_coalescing.drain_group(s, artifacts, group_id, admit_upload=AsyncMock(), now=70)
+    with pytest.raises(ValueError, match='target intake missing'):
+        rows.finish(s, group(s), [GO_HANDLE], 71)
+    assert group(s)['state'] == 'sealed'
+    assert s.rows['coalesce_quota', 'global']['groups'] == 1
+
+
+@pytest.mark.parametrize('address', ['other/first', 'owner/second'])
+def test_an_unrelated_go_receipt_leaves_the_sealed_group_untouched(address):
+    s = store()
+    rows.enqueue(s, member('first'), 'key', 10)
+    s.rows['content', address] = {'engine': 'go', 'job_id': GO_HANDLE, 'status': 'go_session_receipt'}
+    claimed = rows.claim(s, group(s)['id'], 70, producer_enabled=False)
+    before = deepcopy(s.rows)
+
+    assert rows.go_receipts(s, claimed) == {}
+    with pytest.raises(ValueError, match='target intake missing'):
+        rows.finish(s, claimed, [GO_HANDLE], 71)
+    assert s.rows == before
+
+
+def test_a_merged_group_never_closes_on_a_go_receipt():
+    s, group_id, _ = held_by_go()
+    claimed = rows.claim(s, group_id, 70, producer_enabled=True)
+    assert claimed['mode'] == 'merged' and rows.go_receipts(s, claimed) == {}
+    with pytest.raises(ValueError, match='target intake missing'):
+        rows.finish(s, claimed, [GO_HANDLE], 71)
 
 
 def test_revocation_blocks_join_seal_and_fanout(monkeypatch):

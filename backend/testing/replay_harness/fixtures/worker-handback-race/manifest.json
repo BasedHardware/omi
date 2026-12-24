@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "worker-handback-race",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "34c8697a42b469498e38ab789cafffc016abb464859a8ec12059f24df3df313c"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "An upload retry reaches Python while Go is handing the owner back. Python must refuse it and admit nothing.",
+  "stages": {
+    "worker": {
+      "expect_stop_stage": "worker",
+      "expect_reason": "^worker:GoAdmissionRequired:"
+    }
+  }
+}

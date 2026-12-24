@@ -426,18 +426,19 @@ func TestResendTakesTheNewRouteAndKeepsTheBinding(t *testing.T) {
 	f := newResendFixture(t)
 	first := clipAt(handoverKeyStart)
 	first.Route = session.Soniox
-	first.Metadata = json.RawMessage(`{"engine_epoch":1,"language":"xx","fresh":true,"client_device_id":"ios_1","conversation_id":"","vendor_spans":[{"start":0,"end":9}]}`)
+	first.Metadata = json.RawMessage(`{"engine_epoch":1,"language":"xx","fresh":true,"client_device_id":"ios_1","source":"omi","is_locked":true,"untrusted_capture":true,"recovery_id":"file-a","conversation_id":"","vendor_spans":[{"start":0,"end":9}]}`)
 	f.mustSend(0, first)
 	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"device_target":"gone","device_unsaved_since":"2026-01-01T00:00:00Z"}'`)
 	f.expireHolds()
 	next := clipAt(handoverKeyStart)
-	next.Metadata = json.RawMessage(`{"engine_epoch":2,"language":"en","fresh":false,"client_device_id":"ios_2","conversation_id":"other"}`)
+	next.Metadata = json.RawMessage(`{"engine_epoch":2,"language":"en","fresh":false,"client_device_id":"ios_2","source":"phone","is_locked":false,"conversation_id":"other"}`)
 	f.mustSend(600, next)
 	var meta map[string]any
 	if err := json.Unmarshal(f.want(session.Pending, session.GPU).Metadata, &meta); err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]any{"engine_epoch": 2.0, "language": "en", "fresh": false, "vendor_spans": nil,
+		"source": "omi", "is_locked": true, "untrusted_capture": true, "recovery_id": "file-a",
 		"client_device_id": "ios_1", "conversation_id": "", "device_target": "gone", "device_unsaved_since": "2026-01-01T00:00:00Z", "free_reserved": 10.0} {
 		if meta[key] != want {
 			t.Errorf("%s = %v, want %v", key, meta[key], want)

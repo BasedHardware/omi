@@ -1,0 +1,3 @@
+{
+  "change": "Fixed recordings from saved conversations that stayed on the phone after monthly minutes ran out, even after an upgrade"
+}

@@ -79,7 +79,7 @@ def test_batch_query_selects_batch_and_migrated_callers_and_uses_real_counters()
         assert not re.fullmatch(pattern, 'database.users:get')
         assert "increase(omi_firestore_billed_reads_by_caller_total" in nodes[0]["model"]["expr"]
         assert nodes[1]["model"]["expr"] == (
-            "(sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600) or vector(0)"
+            '(sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job="prod-omi-batch-pipeline-worker"}[1h])) / 3600) or vector(0)'
         )
     assert "clamp_min(" in RULES[RATIO]["data"][0]["model"]["expr"]
 

@@ -179,7 +179,7 @@ def test_off_reads_nothing(monkeypatch, env):
     monkeypatch.setattr(grants_db, 'get_firestore_client', lambda: pytest.fail('off must not read Firestore'))
     assert paid(order(item('omi-q4-free-month', 1))) == {'status': 'disabled'}
     assert grants.process_orders_refunded(b'{}', None) == {'status': 'disabled'}
-    assert grants.auto_claim_for_user(UID) is False
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is False
     assert env.emails == []
 
 
@@ -213,7 +213,12 @@ def test_shadow_records_without_email_or_claim(monkeypatch, env):
     [(grant_id, grant)] = env.store.grants().items()
     assert grant['shadow'] is True and grant['mode'] == 'shadow' and grant['status'] == 'unclaimed'
     assert env.emails == []
-    assert grants.auto_claim_for_user(UID) is False  # logs the match only
+    from utils.executors import in_db_worker
+
+    lookups = []
+    monkeypatch.setattr(grants_db, 'claim_auto_check_slot', lambda uid: lookups.append(in_db_worker()) or True)
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is False  # logs the match only
+    assert lookups == [True]
     assert env.store.grants()[grant_id]['status'] == 'unclaimed'
     assert 'subscription_promo' not in env.store.rows[('users', UID)]
 
@@ -340,7 +345,7 @@ def test_redelivery_never_rotates_a_claimed_grant(monkeypatch, env):
     with pytest.raises(grants.WebhookError):
         paid(payload)
     [grant_id] = env.store.grants()
-    assert grants.auto_claim_for_user(UID) is True
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is True
     before = deepcopy(env.store.grants()[grant_id])
     assert paid(payload) == {'status': 'recorded', 'grants': 0}
     assert env.store.grants()[grant_id] == before
@@ -623,28 +628,28 @@ def test_auto_claim_claims_oldest_matching_grant(env):
     paid(order(item('omi-q4-free-month', 1), order_id=1))
     stored = env.store.grants()
     stored['1_1_1']['created_at'] = NOW - timedelta(days=1)
-    assert grants.auto_claim_for_user(UID) is True
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is True
     stored = env.store.grants()
     assert stored['1_1_1']['status'] == 'claimed' and stored['1_1_1']['claim_method'] == 'auto_email'
     assert stored['2_1_1']['status'] == 'unclaimed'
     assert env.store.rows[('users', UID)]['subscription_promo']['shopify_grant_id'] == '1_1_1'
-    assert grants.auto_claim_for_user(UID) is False  # now has a plan: the second unit stays a gift
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is False  # now has a plan: the second unit stays a gift
 
 
 def test_auto_claim_skips_unverified_or_unknown_email(env):
     paid(order(item('omi-q4-free-month', 1)))
     env.users[UID]['email_verified'] = False
-    assert grants.auto_claim_for_user(UID) is False
-    assert grants.auto_claim_for_user('nobody') is False
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is False
+    assert asyncio.run(grants.auto_claim_for_user('nobody')) is False
     env.users[UID] = {'email': 'someone-else@example.com', 'email_verified': True}
-    assert grants.auto_claim_for_user(UID) is False
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is False
     assert next(iter(env.store.grants().values()))['status'] == 'unclaimed'
 
 
 def test_auto_claim_throttle_skips_lookup(monkeypatch, env):
     monkeypatch.setattr(grants_db, 'claim_auto_check_slot', lambda uid: False)
     monkeypatch.setattr(grants, 'get_user_from_uid', lambda uid: pytest.fail('throttled: no auth lookup'))
-    assert grants.auto_claim_for_user(UID) is False
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is False
 
 
 def _subscription_response(plan):
@@ -775,7 +780,7 @@ def test_expanded_shopify_promo_tiers_gated_to_on_and_shadow_and_duration_aware(
 def test_partial_refund_revokes_sku_less_variant_grant_by_variant_id(monkeypatch, env):
     monkeypatch.setenv(grant_config.ENV, 'on')
     paid(order({'id': 31, 'sku': None, 'variant_id': 68201365242148, 'quantity': 1}, order_id=901))
-    assert grants.auto_claim_for_user(UID) is True
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is True
     assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
 
     refund_payload = {

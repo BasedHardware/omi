@@ -9,9 +9,12 @@ from uuid import UUID
 
 import typesense
 
+from config.lexical_recall import lexical_recall_enabled
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.retrieval.lexical_recall import Document, QueryPlan, plan_query, rank_documents, recall_documents
 from utils.share_links import accepted_share_hosts, share_base_url
 
 logger = logging.getLogger(__name__)
@@ -143,28 +146,7 @@ def conversation_matches_date_range(
     return (start_date is None or timestamp >= start_date) and (end_date is None or timestamp <= end_date)
 
 
-def _is_typesense_transient_error(exc: BaseException) -> bool:
-    message = str(exc).lower()
-    transient_markers = (
-        'timed out',
-        'timeout',
-        'connection refused',
-        'connection reset',
-        'temporarily unavailable',
-        'service unavailable',
-    )
-    if any(marker in message for marker in transient_markers):
-        return True
-    module = type(exc).__module__
-    name = type(exc).__name__
-    return module.endswith('exceptions') and name in {
-        'Timeout',
-        'ConnectTimeout',
-        'ReadTimeout',
-        'ConnectionError',
-        'ServiceUnavailable',
-    }
-
+from utils.retrieval.lexical_recall import is_typesense_transient_error as _is_typesense_transient_error
 
 # Client creation must remain lazy: retrieval helpers import this module in
 # offline tests and unrelated request paths where Typesense is intentionally
@@ -480,6 +462,49 @@ def search_conversations(
         raise Exception("Failed to search conversations") from e
 
 
+_RECALL_FIELDS = (
+    'id,created_at,is_locked,pre_pairing_quarantined,home_hidden_reason,structured.title,structured.overview'
+)
+
+
+def _index_field(document: Dict[str, Any], name: str) -> str:
+    structured = document.get('structured')
+    value = structured.get(name) if isinstance(structured, dict) else document.get(f'structured.{name}')
+    return value if isinstance(value, str) else ''
+
+
+def _recall_conversation_ids(
+    uid: str, plan: QueryPlan, *, limit: int, page: int, start_date: Optional[int], end_date: Optional[int]
+) -> List[str]:
+    """Relevance-ranked ids; the same owner, date, lock and quarantine rules as ``search_conversations``."""
+    filter_by = f'userId:={uid} && discarded:=false'
+    if start_date is not None:
+        filter_by += f' && created_at:>={start_date}'
+    if end_date is not None:
+        filter_by += f' && created_at:<={end_date}'
+    page, limit = clamp_conversation_search_pagination(page, limit)
+    rows = recall_documents(
+        client,
+        'conversations',
+        plan,
+        query_by='structured.title,structured.overview',
+        filter_by=filter_by,
+        include_fields=_RECALL_FIELDS,
+        want=page * limit,
+    )
+    documents = [
+        Document(
+            str(row['id']),
+            _index_field(row, 'title'),
+            _index_field(row, 'overview'),
+            float(row['created_at']) if isinstance(row.get('created_at'), (int, float)) else 0.0,
+        )
+        for row in rows
+        if not row.get('is_locked', False) and not is_pre_pairing_quarantined(row)
+    ]
+    return [hit.id for hit in rank_documents(plan, documents)[(page - 1) * limit : page * limit]]
+
+
 def keyword_search_conversation_ids(
     uid: str,
     query: str,
@@ -492,10 +517,27 @@ def keyword_search_conversation_ids(
 ) -> List[str]:
     """Typesense keyword search returning only conversation ids, for hybrid (keyword + vector) retrieval.
 
+    Ranked by relevance; an empty list means no title or overview covers enough of the query.
+    OMI_LEXICAL_RECALL_ENABLED=false restores one newest-first search.
     Fail-open by default; raise_on_error lets chat disclose keyword degradation.
     """
     if not query.strip():
         return []
+
+    plan = plan_query(query) if lexical_recall_enabled() else None
+    if plan:
+        try:
+            return _recall_conversation_ids(uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date)
+        except Exception as e:
+            logger.warning("ranked conversation keyword search failed uid=%s error_type=%s", uid, type(e).__name__)
+            if _is_typesense_transient_error(e):
+                # The index is down, so a second search would only double the wait.
+                if raise_on_error:
+                    raise ConversationSearchUnavailableError("Keyword index unavailable") from e
+                return []
+            record_fallback(
+                component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
+            )
 
     try:
         results = search_conversations(
