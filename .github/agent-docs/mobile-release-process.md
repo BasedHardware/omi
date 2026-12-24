@@ -25,6 +25,10 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
    Only distribution evidence advances the baseline. A failed build can
    retry on the next batch. Manual runs remain independent.
+   Both iOS publishers run `python3 scripts/verify_ios_system_imports.py build/ios/ipa/*.ipa`
+   from `app/` before collecting verified exports in `build/ios/testflight/`.
+   If a strong system import is unknown, check its iOS availability before updating
+   the inventory. Use weak linking and runtime availability checks for newer APIs.
    During an upload key change, set the repository variable
    `ANDROID_INTERNAL_BUILD_PAUSED=true` to omit Android from scheduled, push
    and manual dispatches through this workflow. iOS and production continue.
@@ -52,6 +56,14 @@ before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
 (previously 12). `ANDROID_THIN_LIMIT_HOURS` bounds only the wait for unreadable capture
 metrics on both platforms and defaults to 12 hours per published stage.
 Use positive whole hours. Removing overrides restores the defaults.
+
+To hold one approved iOS build before rollout, set repository variable
+`IOS_PENDING_RELEASE_HOLD` to its exact `X.Y.Z/build` (for example `1.0.621/1926`)
+before the run queues. Confirm `ios=hold (operator hold on approved X.Y.Z/build)`
+in the train summary once admission passes. Only a matching approved build
+stops before phase attachment and release. Android, TestFlight, App Review
+and active rollouts keep their usual checks. Delete the variable to restore
+normal admission on the next run. It is unset by default.
 
 ### Urgent iOS fix and optional must-have notice
 

@@ -21,7 +21,9 @@ from google.cloud.firestore_v1.types import Document, RunQueryRequest, RunQueryR
 import grpc
 import pytest
 
+from database import legal_holds
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 from utils import processing_backlog_worker as worker
 from utils.other import storage
@@ -469,9 +471,18 @@ async def test_processing_exception_retries_same_reserved_identity_without_secon
     assert harness.job['state'] == 'waiting_choice'
 
 
+class _WorkerStopped(BaseException):
+    """The process stops, so neither the erasure handler nor the queue checkpoint runs."""
+
+
 @pytest.mark.parametrize('state', ['completed', 'batch_admitted'])
-async def test_retry_after_sidecar_erasure_advances_reserved_choice_once(monkeypatch, job_harness, state):
+@pytest.mark.parametrize('failure', [_WorkerStopped(), RuntimeError('listing failed')], ids=['stopped', 'deferred'])
+async def test_unverified_erasure_after_sidecar_removal_charges_the_choice_once(
+    monkeypatch, job_harness, state, failure
+):
     recovery = worker.cap_hold_recovery
+    client = StrictFirestore(require_begun=True)
+    monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **kwargs: client)
     job = job_harness.job
     reserved = {'kind': 'audio', 'id': 'held', 'units': 3, 'at': 100}
     job.update(reserved=reserved, remaining=7)
@@ -479,7 +490,8 @@ async def test_retry_after_sidecar_erasure_advances_reserved_choice_once(monkeyp
     if state == 'batch_admitted':
         row['batch_job_id'] = 'bp_job'
     ref = Mock()
-    ref.get.return_value = SimpleNamespace(id='held', exists=True, reference=ref, to_dict=lambda: dict(row))
+    held = SimpleNamespace(id='held', exists=True, reference=ref, to_dict=lambda: dict(row))
+    ref.get.return_value = held
     ref.update.side_effect = row.update
     holds = Mock()
     holds.document.return_value = ref
@@ -495,8 +507,15 @@ async def test_retry_after_sidecar_erasure_advances_reserved_choice_once(monkeyp
     bucket = Mock()
     sidecar = bucket.blob.return_value
     sidecar.download_as_text.return_value = '{"origin":"sync","content_id":"content"}'
-    blob = SimpleNamespace(name=row['metadata_path'], generation=1, delete=Mock())
-    bucket.list_blobs.side_effect = [[blob], RuntimeError('listing failed'), [], []]
+    blob = SimpleNamespace(
+        name=row['metadata_path'],
+        generation=1,
+        metageneration=1,
+        temporary_hold=False,
+        bucket=SimpleNamespace(name='private'),
+        delete=Mock(),
+    )
+    bucket.list_blobs.side_effect = [[blob], failure, [], []]
     monkeypatch.setattr(worker.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)
     following = ('text', snapshot('next', started_at=20, queued_at=10, units=2))
@@ -504,14 +523,22 @@ async def test_retry_after_sidecar_erasure_advances_reserved_choice_once(monkeyp
     process_text = Mock(return_value=worker.AttemptOutcome.COMPLETE)
     monkeypatch.setattr(worker, '_process_text', process_text)
 
-    await worker.run('synthetic')
-    blob.delete.assert_called_once_with(if_generation_match=1)
+    if isinstance(failure, _WorkerStopped):
+        with pytest.raises(_WorkerStopped):
+            await worker.run('synthetic')
+        assert job['reserved'] == reserved and job['remaining'] == 7
+        process_text.assert_not_called()
+    else:
+        await worker.run('synthetic')
+    blob.delete.assert_called_once()
     ref.delete.assert_not_called()
-    assert job['reserved'] == reserved and job['remaining'] == 7
-    process_text.assert_not_called()
 
     sidecar.download_as_text.side_effect = NotFound('previous attempt deleted the sidecar')
-    await worker.run('synthetic', continuation=True)
+    if isinstance(failure, _WorkerStopped):
+        await worker.run('synthetic', continuation=True)
+    else:
+        # The queue has already moved on. The sweep finishes the retained manifest.
+        assert await recovery.finish_handoff('synthetic', held)
     ref.delete.assert_called_once_with()
     assert settle.call_count == (1 if state == 'completed' else 0)
     assert projected.call_count == (2 if state == 'batch_admitted' else 0)

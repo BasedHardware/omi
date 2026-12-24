@@ -19,6 +19,7 @@ import {
   getPendingConversations,
   reconcilePending,
   publishConversationsCache,
+  clearCompletedUploads,
   hydrateConversationsFromDisk,
   type ConversationRow
 } from '../lib/pageCache'
@@ -26,7 +27,6 @@ import { getCacheUid } from '../lib/persistentCache'
 import { hideSyncedLocals, reconcileSyncedLocals } from '../lib/sync/conversationsReconcile'
 import { resyncConversation, retryUnsyncedConversations } from '../lib/sync/conversationSync'
 import { backfillCandidates, runBackfill, type BackfillProgress } from '../lib/sync/backfill'
-import type { CloudConversationLite } from '../lib/sync/outbox'
 import {
   applyFilters,
   buildConversationQuery,
@@ -196,10 +196,11 @@ export function Conversations(): React.JSX.Element {
       // that resolves after an account switch can't publish A's rows under B.
       const originUid = getCacheUid()
       if (showLoading) setLoading(true)
+      clearCompletedUploads()
       conversationsCache.error = null
       setError(null)
       const out: ConversationRow[] = []
-      let cloudLite: CloudConversationLite[] = []
+      let cloudLite: CloudConversation[] = []
       // Null unless the cloud fetch succeeds; the merge poll only trusts a real
       // fetch to decide whether the originals are gone.
       let cloudIds: Set<string> | null = null
@@ -289,7 +290,7 @@ export function Conversations(): React.JSX.Element {
       }
       // Only the default view is the canonical shared cache.
       if (isDefaultView(folderFilter, dateRange)) {
-        publishConversationsCache(merged)
+        publishConversationsCache(merged, cloudLite)
         conversationsCache.loaded = true
       }
       setRows(merged)

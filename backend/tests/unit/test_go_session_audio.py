@@ -5,6 +5,7 @@ import base64
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 import wave
@@ -121,7 +122,7 @@ class _World:
         self.staged, self.bucket, self.projected = {}, Bucket(), []
         self.states, self.finished, self.gone, self.routed = {}, 0, False, True
         self.fetches, self.fetch_error, self.on_fetch, self.on_settle = [], None, None, None
-        self.chunks = []
+        self.chunks, self.asked, self.old_workerd = [], [], False
         for i, (key, segments) in enumerate(zip(KEYS, (2, 1))):
             self.stage(key, 10.0)
             start = START + 10 * i
@@ -188,8 +189,22 @@ class _World:
                 self.states.update({key: state for key in keys if self.states.get(key) != 'saved'})
             self.finished += request['finished']
             return {'version': 1, 'saved': True}
+        if path == go_session.AUDIO_OWNED_PATH:
+            if self.old_workerd:
+                return None  # Its answer to an unknown route is 404.
+            assert 0 < len(request['keys']) <= go_session.AUDIO_PIECES_PER_CALL
+            assert all(re.fullmatch('[0-9a-f]{64}', key) for key in request['keys'])  # It refuses any other.
+            self.asked.append(request['keys'])
+            mine = {chunk['key'] for chunk in self.chunks if self.states.get(chunk['key']) != 'sync_off'}
+            return {'version': 1, 'owned': set(request['keys']) <= mine}
         assert path == go_session.AUDIO_PATH
-        looked_at_again = (None, 'no_retained_text', 'conflict', 'row_sync_off')  # sessionstore's ``unsavedAudio``.
+        looked_at_again = (
+            None,
+            'no_retained_text',
+            'conflict',
+            'row_sync_off',
+            'unlisted_card',
+        )  # sessionstore's ``unsavedAudio``.
         unsaved = [chunk for chunk in self.chunks if self.states.get(chunk['key']) in looked_at_again]
         rows = [chunk for chunk in unsaved if chunk['key'] > request['after']]
         reply = {'version': 1, 'conversation_id': CID}

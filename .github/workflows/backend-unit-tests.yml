@@ -297,6 +297,7 @@ jobs:
         if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Plan backend unit selection
         env:
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           NIGHTLY_MAIN_SHA: ${{ inputs.nightly_main_sha }}
@@ -324,6 +325,7 @@ jobs:
           UNIT_GROUP_BASE: ${{ steps.unit-plan.outputs.group_base }}
           UNIT_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           # The shard count is chosen against budget x fraction, so these move
           # together: 1200 x 0.6 keeps the 720s planning wall the current
@@ -502,6 +504,7 @@ jobs:
           BACKEND_UNIT_SHARD_SUMMARY: "1"
           BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
           BACKEND_UNIT_TIMING_ENFORCE: "0"
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ steps.unit-shards.outputs.mode }}
           UNIT_MAIN_BASE: ''
@@ -836,6 +839,7 @@ jobs:
           # group (#29139/#29192, #29138 twice, #29195, #29185 on 2026-12-18/19).
           BACKEND_UNIT_TIMING_ENFORCE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           # Kill switch for import-graph selection (on unless set to 0/false/off).
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}
           UNIT_MAIN_BASE: ${{ needs.ci-tier.outputs.unit_main_base }}

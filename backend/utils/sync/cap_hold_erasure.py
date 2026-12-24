@@ -5,6 +5,8 @@ from typing import Any
 
 from google.api_core.exceptions import NotFound
 
+from database import audio_purge, legal_holds
+from database.account_deletion_operational_holds import OperationalStorageHoldBlocked, assert_no_protected_object_hold
 from utils.observability.held_content import record_erasure
 from utils.other import storage
 from utils.sync import cap_hold
@@ -72,16 +74,33 @@ def terminal_receipts(row: dict) -> dict:
     return {'version': 1, 'pieces': pieces, 'conversation_ids': sorted(destinations)}
 
 
+def cleanup_due(row: dict) -> bool:
+    return (
+        row.get('state') == 'completed'
+        and row.get('cleanup_pending') is True
+        and row.get('settled') is True
+        and not row.get('retain_audio')
+        and not row.get('failed_reconciliation')
+    )
+
+
 def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     try:
-        _erase_objects(uid, snapshot, row)
+        # Owner cancellation already holds this gate. Recovery must acquire it independently.
+        with legal_holds.destructive_operation_gate(uid, kind=legal_holds.AUDIO_GATE_KIND, recoverable_audio=True):
+            _erase_objects(uid, snapshot, row)
     except Exception:
         record_erasure('failure')
         raise
 
 
 def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
-    if row.get('live_custody_version') == 4:
+    if row.get('cleanup_pending'):
+        # A rotating sweep can hold a stale snapshot. Never act on a replaced or retained manifest.
+        row = snapshot.reference.get().to_dict() or {}
+        if not cleanup_due(row):
+            raise RuntimeError('cleanup manifest changed')
+    elif row.get('live_custody_version') == 4:
         # Ingest proofs are written in a separate conversation transaction and
         # may be newer than the coordinator's in-memory completion checkpoint.
         row = {**row, **(snapshot.reference.get().to_dict() or {})}
@@ -96,7 +115,11 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     if any(not path.startswith(f'chunks/{uid}/cap-held/') for path in paths):
         raise ValueError('hold audio owner mismatch')
     if paths:
-        _erase_and_verify(cap_hold.get_private_cloud_sync_bucket(), paths)
+        bucket = cap_hold.get_private_cloud_sync_bucket()
+        for path in paths:
+            _delete_every_generation(uid, bucket, path)
+        _verify_erased(bucket, paths)
+    _check_authority(uid)
     if row.get('live_custody_version') == 4:
         # Keep the publication idempotency barrier after source deletion. A lost
         # writer reply must not recreate/retranscribe a capture already recovered.
@@ -114,20 +137,18 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         snapshot.reference.delete()
 
 
-def _erase_and_verify(bucket: Any, paths: set[str]) -> None:
-    if not storage.uses_real_gcs_bucket(bucket):
-        for path in paths:
-            try:
-                bucket.blob(path).delete()
-            except NotFound:
-                pass
-        return
+def _check_authority(uid: str) -> None:
+    legal_holds.assert_destructive_gate_still_ours(uid, legal_holds.AUDIO_GATE_KIND)
+    legal_holds.assert_account_deletion_permitted(uid)
 
+
+def _verify_erased(bucket: Any, paths: set[str]) -> None:
+    """A generation can appear under an earlier name while the last one is deleted.
+
+    Only the normal retry may act on a newly observed generation."""
+    if not storage.uses_real_gcs_bucket(bucket):
+        return
     try:
-        for path in paths:
-            _delete_every_generation(bucket, path)
-        # A generation can appear under an earlier name while we delete the last one.
-        # Only the normal retry may act on a newly observed generation.
         remaining = any(
             blob.name == path
             for path in paths
@@ -140,12 +161,31 @@ def _erase_and_verify(bucket: Any, paths: set[str]) -> None:
         raise RuntimeError('held object erasure unverified')
 
 
-def _delete_every_generation(bucket: Any, path: str) -> None:
+def _delete_every_generation(uid: str, bucket: Any, path: str) -> None:
+    """The sync bucket keeps object versions, so a delete without a generation only hides the audio."""
+    if not storage.uses_real_gcs_bucket(bucket):
+        _check_authority(uid)
+        try:
+            bucket.blob(path).delete()
+        except NotFound:
+            pass
+        return
     # A prefix listing also returns longer names; erase only this exact object.
     for blob in list(bucket.list_blobs(prefix=path, versions=True)):
         if blob.name != path:
             continue
+        assert_no_protected_object_hold(blob)
+        if blob.temporary_hold:
+            raise OperationalStorageHoldBlocked('held audio is protected')
+        # Recoverable purges recheck the hold and token transactionally in delete_generation.
+        if legal_holds.audio_purge_authority() is None:
+            _check_authority(uid)
         try:
-            blob.delete(if_generation_match=blob.generation)
+            audio_purge.delete_generation(blob)
         except NotFound:
-            pass
+            # Firestore authority checks can also raise NotFound. Confirm the version is gone.
+            if any(
+                b.name == path and b.generation == blob.generation
+                for b in bucket.list_blobs(prefix=path, versions=True)
+            ):
+                raise

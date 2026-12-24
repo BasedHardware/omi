@@ -237,9 +237,48 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ github.event.inputs.environment == 'prod' && github.workflow_sha || github.event.inputs.branch }}
           fetch-depth: 0
+          filter: blob:none
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ github.event.inputs.environment == 'prod' && github.workflow_sha || github.event.inputs.branch }}
+        run: |
+          # Development dispatches may name a branch. Never pass unchecked refspecs to git.
+          source_ref="$TARGET_SHA"
+          if [[ ! "$source_ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            source_ref="refs/heads/${source_ref#refs/heads/}"
+            git check-ref-format "$source_ref"
+          fi
+          retry_deadline=$(( SECONDS + 480 ))
+          retry_delay=10
+          while :; do
+            rm -f .git/index.lock
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none origin "$source_ref" \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+              && { [[ "$source_ref" == refs/heads/* ]] || [[ "$(git rev-parse FETCH_HEAD)" == "$source_ref" ]]; } \
+              && TARGET_SHA="$(git rev-parse --verify 'FETCH_HEAD^{commit}')" \
+              && git checkout --progress --force "$TARGET_SHA" \
+              && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then break; fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then sleep_for=$(( remaining / 2 )); fi
+            if (( sleep_for < 1 )); then sleep_for=1; fi
+            sleep "$sleep_for"
+            if (( retry_delay < 60 )); then retry_delay=$(( retry_delay * 2 )); fi
+          done
+          exit 1
 
       - name: Admit checked-out production source and image identity
         env:
@@ -265,7 +304,7 @@ jobs:
               echo "Production branch must be main or a full nonzero lowercase commit SHA." >&2
               exit 1
             fi
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main --filter=blob:none
             # Admission compares only the Pusher/shared ConfigMap projection.
             python3 -m pip install -q pyyaml
             cp backend/scripts/verify_pusher_promotion_evidence.py "$RUNNER_TEMP/verifier.py"

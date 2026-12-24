@@ -119,8 +119,13 @@ def image_tag(name: str, sha: str, registry: str | None) -> str:
     return f"omi-role-{name}:{sha[:12]}"
 
 
-def build_command(entry: dict[str, Any], tag: str, sha: str, base: str | None) -> list[str]:
-    command = ["docker", "build", "--file", entry["dockerfile"]]
+def build_command(
+    entry: dict[str, Any], tag: str, sha: str, base: str | None, registry: str | None = None
+) -> list[str]:
+    command = ["docker", "buildx", "build", "--load", "--file", entry["dockerfile"]]
+    # Only the authenticated train can import the runtime builder's dependency layers.
+    if registry and entry["kind"] != "native":
+        command += ["--cache-from", f"type=registry,ref={registry.rstrip('/')}/backend:buildcache"]
     if entry.get("target"):
         command += ["--target", entry["target"]]
     command += ["--build-arg", f"OMI_RELEASE_SHA={sha}"]
@@ -156,7 +161,7 @@ def build(args: argparse.Namespace, run: Runner = _run, sleep: Callable[[float],
     manifest = {"sha": args.sha, "registry": args.registry, "base": args.base, "images": []}
     for entry in entries:
         tag = image_tag(entry["name"], args.sha, args.registry if entry["kind"] != "baseline" else None)
-        command = build_command(entry, tag, args.sha, args.base)
+        command = build_command(entry, tag, args.sha, args.base, args.registry)
         started = time.monotonic()
         for attempt in range(1, BUILD_ATTEMPTS + 1):
             result = run(command, cwd=args.context, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

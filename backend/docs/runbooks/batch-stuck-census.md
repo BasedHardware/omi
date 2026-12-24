@@ -192,6 +192,18 @@ both fail, that stock stays closed for the rest of the hour and its observation
 timestamp goes stale. A count from an earlier UTC hour, a malformed value or a
 Redis outage is never published.
 
+On December 23, terminal count RPCs returned `DEADLINE_EXCEEDED` after
+17.6–18.3 seconds with a 20-second client timeout. Failures included the
+first range and later ranges pinned to the first response's read time.
+The two terminal stocks now each share their original 160 seconds across
+eight ranges per attempt. Each range gets the smallest of 30 seconds, the
+configured RPC timeout and the remaining monotonic budget. A configured
+timeout below 20 seconds also reduces the budget to eight times that timeout.
+An expired budget discards the entire attempt. If the pass finishes in a
+different UTC hour, it withholds both terminal readings. Compare `timeout_ms` with
+`elapsed_ms` in `batch_census_range` to check for earlier service deadlines.
+Reverting the SCA-10846 change restores the individual 20-second caps.
+
 The normal hourly allocation remains 81 count RPCs on the claiming pass and 65
 on each ordinary pass. A recovery pass can add up to eight RPCs per failed
 terminal stock, so the two stocks can add at most 16 RPCs in an hour. The
