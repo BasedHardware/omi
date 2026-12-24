@@ -2438,17 +2438,30 @@ def _ocr_batch(task_type="RETRIEVAL_DOCUMENT"):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("client_platform", ["macos", "windows"])
-async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(monkeypatch, client_platform):
+@pytest.mark.parametrize(
+    ("client_platform", "user_agent"),
+    [
+        ("macos", None),
+        ("windows", None),
+        (None, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) omi-windows/1.0.35 Chrome/142.0.7444.265 Electron/39.8.10"),
+        (None, "Omi/12144 CFNetwork/3860.600.21 Darwin/25.5.0"),
+    ],
+)
+async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(
+    monkeypatch, client_platform, user_agent
+):
     monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
     monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
     monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
     provider = AsyncMock()
     monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
 
+    request = make_request(_ocr_batch(), client_platform=client_platform)
+    if user_agent is not None:
+        request.scope["headers"].append((b"user-agent", user_agent.encode()))
     with pytest.raises(HTTPException) as refused:
         await desktop_proxy._proxy(
-            make_request(_ocr_batch(), client_platform=client_platform),
+            request,
             "models/gemini-embedding-001:batchEmbedContents",
             False,
             "user-1",
