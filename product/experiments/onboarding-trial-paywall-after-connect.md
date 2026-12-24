@@ -1,9 +1,7 @@
 # Pre-registration: where onboarding offers the trial (`onboarding-trial-paywall-after-connect`)
 
-**Status: built, not enrolling.** No rule exists. The split and the screens are Nik's; the rule is
-created only after he approves them and the open preconditions at the end of this page are
-accepted or closed. The Dec 2 money review (NO-GO for exposure) still applies to the items marked
-open.
+**Status: ended 2026-12-23 22:38 UTC**, Omi rule v324 inactive, PostHog 708395 ended. Numbers are in
+the [registry](README.md#ended-tests). The pre-registration below is kept as written.
 
 **Question.** Does offering the 7-day trial after the Connect step, or at sign-up and again after
 Connect, earn more paid subscribers per onboarding entrant than offering it only at sign-up?

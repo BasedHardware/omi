@@ -177,7 +177,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
             const SizedBox(height: OmiSpacing.md),
           ],
           OmiSectionHeader(l10n.prompt),
-          AgentPromptPreview(prompt: prepared?.prompt ?? widget.service.previewPrompt()),
+          AgentPromptPreview(prompt: prepared?.prompt ?? widget.service.previewPrompt(agent)),
           const SizedBox(height: OmiSpacing.lg),
           OmiButton(
             key: const ValueKey('agent_key_copy_prompt'),
@@ -220,7 +220,8 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
 /// What the person chose on an agent's sheet.
 enum ActiveAgentAction { revoked, newLink }
 
-/// An agent that already holds a key: when it was last used, a new link, and Revoke.
+/// An agent that already holds a key: when it was last used, a new link, and Revoke. A key made
+/// outside Connect an Agent gets no new link, which would make a second agent under its name.
 Future<ActiveAgentAction?> showActiveAgentSheet(
   BuildContext context, {
   required KeyAgent agent,
@@ -229,6 +230,7 @@ Future<ActiveAgentAction?> showActiveAgentSheet(
   required AgentConnectService service,
   bool isLeadAgent = false,
   bool voiceReady = false,
+  String? keyPrefix,
 }) {
   return showOmiSheet<ActiveAgentAction>(
     context: context,
@@ -239,6 +241,7 @@ Future<ActiveAgentAction?> showActiveAgentSheet(
       service: service,
       isLeadAgent: isLeadAgent,
       voiceReady: voiceReady,
+      keyPrefix: keyPrefix,
     ),
   );
 }
@@ -252,6 +255,7 @@ class ActiveAgentSheet extends StatefulWidget {
     required this.service,
     this.isLeadAgent = false,
     this.voiceReady = false,
+    this.keyPrefix,
   });
 
   final KeyAgent agent;
@@ -264,6 +268,9 @@ class ActiveAgentSheet extends StatefulWidget {
 
   /// Whether the agent has set up a way to receive them.
   final bool voiceReady;
+
+  /// The shown part of the key.
+  final String? keyPrefix;
 
   @override
   State<ActiveAgentSheet> createState() => _ActiveAgentSheetState();
@@ -330,24 +337,30 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
             ],
           ),
           const SizedBox(height: OmiSpacing.xl),
-          // An agent that has not used its key yet has nothing to receive voice with.
-          if (widget.service.leadAgentEnabled && lastUsed != null) ...[
+          // An agent that has not used its key yet has nothing to receive voice with. A key made
+          // elsewhere is listed only for voice, so it can always be chosen or given up.
+          if (widget.service.leadAgentEnabled &&
+              widget.agent.supportsLeadAgent &&
+              (lastUsed != null || widget.agent.isManual)) ...[
             LeadAgentControls(
               agent: widget.agent,
               keyId: widget.keyId,
               service: widget.service,
               isLeadAgent: widget.isLeadAgent,
               voiceReady: widget.voiceReady,
+              keyPrefix: widget.keyPrefix,
             ),
             const SizedBox(height: OmiSpacing.xl),
           ],
-          OmiButton.secondary(
-            key: const ValueKey('agent_key_reconnect'),
-            label: l10n.connectAgentNewLinkShort,
-            expand: true,
-            onPressed: _revoking ? null : () => Navigator.of(context).pop(ActiveAgentAction.newLink),
-          ),
-          const SizedBox(height: OmiSpacing.xs),
+          if (!widget.agent.isManual) ...[
+            OmiButton.secondary(
+              key: const ValueKey('agent_key_reconnect'),
+              label: l10n.connectAgentNewLinkShort,
+              expand: true,
+              onPressed: _revoking ? null : () => Navigator.of(context).pop(ActiveAgentAction.newLink),
+            ),
+            const SizedBox(height: OmiSpacing.xs),
+          ],
           OmiButton.destructive(
             key: const ValueKey('agent_key_revoke'),
             label: l10n.revoke,

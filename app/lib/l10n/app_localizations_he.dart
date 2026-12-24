@@ -16329,7 +16329,7 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle => 'מעבר למכסת הדקות בענן החודש. הטלפון שלך מתמלל את ההקלטה בחינם בזמן הטעינה.';
+  String get phoneKeptAudioSubtitle => 'Omi שמר את זה בטלפון שלך. הטלפון שלך מתמלל אותו בחינם בזמן שהוא נטען.';
 
   @override
   String get phoneKeptAudioTranscribing => 'מתמלל בטלפון הזה…';
@@ -16341,10 +16341,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'התחבר ל-Wi-Fi כדי להגדיר תמלול בטלפון';
 
   @override
-  String get phoneKeptAudioUnsupported => 'אי אפשר לתמלל את ההקלטה בטלפון הזה. השתמש בדקות של החודש או שדרג.';
+  String get phoneKeptAudioUnsupported => 'הטלפון הזה לא יכול לתמלל במכשיר. שדרג ל-Omi Pro לתמלול בענן.';
 
   @override
-  String get processOnPhoneNow => 'תמלל עכשיו בטלפון';
+  String get processOnPhoneNow => 'תמלול בטלפון הזה';
 
   @override
   String get useThisMonthsMinutes => 'השתמש בדקות של החודש';
@@ -17634,6 +17634,89 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'התוכנית החינמית שלך מתמללת בטלפון שלך. שדרג לתמלול בענן.';
+
+  @override
+  String get cloudHeldAudioBodyFree => 'כל לחיצה הופכת הקלטה אחת לתמלול, ללא סיכום, תוך שימוש בדקות החודש.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'האודיו הזה שייך לשיחות שנשמרו, ולכן הטלפון שלך לא יכול לתמלל אותו. שדרג ל-Omi Pro לתמלול בענן.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'הטלפון שלך מתמלל את $freeAmount בחינם בזמן שהוא נטען. ה-$linkedAmount הנוסף שייך לשיחות שנשמרו ודורש Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'המשך בטלפון הזה';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'תמלול בענן מסתיים בתאריך $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'תמלול בענן עד $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'שמור על תמלולי ענן מיידיים עם Omi Pro. אחרת Omi עובר לתמלול חינמי ובלתי מוגבל במכשיר — באופן אוטומטי בלילה בזמן שהטלפון נטען, או לפי דרישה בכל עת (צורך סוללה).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'הטלפון הזה לא יכול לתמלל במכשיר. שדרג ל-Omi Pro כדי להמשיך לתמלל אחרי $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'מדוע הטלפון הזה לא יכול לתמלל';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'תמלול אופליין מושהה זמנית ב-Android 17 כדי למנוע קריסות. ההקלטות שלך נשמרות בבטחה בטלפון שלך — או שדרג ל-Omi Pro לתמלול ענן מיידי.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'תמלול במכשיר דורש מעבד טלפון נתמך בן 64 סיביות. ההקלטות שלך נשמרות בבטחה בטלפון שלך — או שדרג ל-Omi Pro לתמלול ענן מיידי.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'תמלול במכשיר עדיין לא זמין לטלפון או לשפה הזו. ההקלטות שלך נשמרות בבטחה בטלפון שלך — או שדרג ל-Omi Pro לתמלול ענן מיידי.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'מדוע הטלפון שלך לא יכול לתמלל את זה';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'האודיו הזה הוא דיבור נוסף לשיחות שכבר נשמרו בענן. תמלול שלו בטלפון שלך ייצור שיחות כפולות. שדרג ל-Omi Pro כדי למזג אותו אוטומטית לשיחות השמורות שלך.';
+
+  @override
+  String get phoneHelpHowTitle => 'כיצד פועל תמלול בטלפון';
+
+  @override
+  String get phoneHelpChargingTitle => 'בחינם בלילה בזמן טעינה';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi מתמלל הקלטות שנשמרו באופן אוטומטי בזמן שהטלפון מחובר לחשמל (נדרשת רשת Wi-Fi פעם אחת להורדת מודל הדיבור).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'לפי דרישה, בכל עת';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'הקש על $button לעיבוד מיידי (צורך סוללה).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'מיידי עם Omi Pro';
+
+  @override
+  String get phoneHelpProBody => 'שדרג לקבלת תמלולי ענן בזמן אמת ותוויות דובר, בלי לחכות למטען.';
 
   @override
   String get leadAgentTitle => 'סוכן ראשי';

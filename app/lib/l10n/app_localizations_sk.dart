@@ -16453,7 +16453,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Nad limitom cloudových minút na tento mesiac. Telefón bezplatne prepíše nahrávky počas nabíjania.';
+      'Omi to ponechal vo vašom telefóne. Váš telefón to prepisuje bezplatne počas nabíjania.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Prepisuje sa v tomto telefóne…';
@@ -16466,10 +16466,10 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Tento telefón nedokáže nahrávku prepísať. Použite minúty na tento mesiac alebo prejdite na vyšší plán.';
+      'Tento telefón nevie prepisovať priamo na zariadení. Inovujte na Omi Pro a získajte prepis v cloude.';
 
   @override
-  String get processOnPhoneNow => 'Spracovať teraz v telefóne';
+  String get processOnPhoneNow => 'Prepisovať na tomto telefóne';
 
   @override
   String get useThisMonthsMinutes => 'Použiť minúty na tento mesiac';
@@ -17770,6 +17770,92 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovenie nebolo dokončené';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Váš bezplatný plán prepisuje v telefóne. Inovujte, aby ste mali prepis v cloude.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Každé stlačenie premení jednu nahrávku na prepis, bez zhrnutia, s využitím minút na tento mesiac.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Tento zvuk patrí k uloženým konverzáciám, preto ho váš telefón nevie prepísať. Inovujte na Omi Pro a získajte prepis v cloude.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Váš telefón bezplatne prepisuje $freeAmount počas nabíjania. Ostatné $linkedAmount patria k uloženým konverzáciám a vyžadujú Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Pokračovať na tomto telefóne';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Prepis v cloude končí $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Prepis v cloude do $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Získajte okamžité prepisy v cloude s Omi Pro. Inak Omi prejde na neobmedzený bezplatný prepis na zariadení — automaticky cez noc počas nabíjania telefónu alebo na požiadanie kedykoľvek (spotrebováva batériu).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Tento telefón nevie prepisovať na zariadení. Inovujte na Omi Pro, aby ste mohli prepisovať aj po $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Prečo tento telefón nevie prepisovať';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Offline prepis je na Androide 17 dočasne pozastavený, aby sa predišlo zlyhaniam. Vaše nahrávky zostávajú bezpečne v telefóne — alebo inovujte na Omi Pro a získajte okamžitý prepis v cloude.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Prepis na zariadení vyžaduje podporovaný 64-bitový procesor telefónu. Vaše nahrávky zostávajú bezpečne v telefóne — alebo inovujte na Omi Pro a získajte okamžitý prepis v cloude.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Prepis na zariadení zatiaľ nie je dostupný pre tento telefón alebo jazyk. Vaše nahrávky zostávajú bezpečne v telefóne — alebo inovujte na Omi Pro a získajte okamžitý prepis v cloude.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Prečo to váš telefón nevie prepísať';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Tento zvok je ďalšia reč konverzácií už uložených v cloude. Jeho prepísanie v telefóne by vytvorilo duplicitné konverzácie. Inovujte na Omi Pro a automaticky ho zlúčte s uloženými konverzáciami.';
+
+  @override
+  String get phoneHelpHowTitle => 'Ako funguje prepis v telefóne';
+
+  @override
+  String get phoneHelpChargingTitle => 'Bezplatne cez noc počas nabíjania';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi automaticky prepisuje ponechané nahrávky počas nabíjania (raz potrebuje Wi-Fi na stiahnutie rečového modelu).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Na požiadanie kedykoľvek';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Ťuknite na $button pre okamžité spracovanie (spotrebováva batériu).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Okamžite s Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Inovujte kvôli prepisom v cloude v reálnom čase a menovkám rečníkov bez čakania na nabíjačku.';
 
   @override
   String get leadAgentTitle => 'Hlavný agent';

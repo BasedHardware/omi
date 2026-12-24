@@ -16447,7 +16447,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'بیشتر از دقایق ابری این ماه است. تلفن شما هنگام شارژ، آن را رایگان رونویسی می‌کند.';
+      'Omi این را روی گوشی شما نگه داشته است. گوشی شما هنگام شارژ شدن، آن را رایگان متن‌نگاری می‌کند.';
 
   @override
   String get phoneKeptAudioTranscribing => 'در حال رونویسی در این تلفن…';
@@ -16460,10 +16460,10 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'این تلفن نمی‌تواند آن را رونویسی کند. از دقایق این ماه استفاده کنید یا ارتقا دهید.';
+      'این گوشی نمی‌تواند روی خود دستگاه متن‌نگاری کند. برای متن‌نگاری ابری، به Omi Pro ارتقا دهید.';
 
   @override
-  String get processOnPhoneNow => 'همین حالا روی تلفن پردازش کنید';
+  String get processOnPhoneNow => 'متن‌نگاری روی این گوشی';
 
   @override
   String get useThisMonthsMinutes => 'استفاده از دقایق این ماه';
@@ -17765,6 +17765,92 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'بازیابی کامل نشد';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'در طرح رایگان، متن‌نگاری روی گوشی شما انجام می‌شود. برای متن‌نگاری در فضای ابر، ارتقا دهید.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'هر بار زدن دکمه، یک ضبط را بدون خلاصه و با مصرف دقیقه‌های این ماه به متن مکالمه تبدیل می‌کند.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'این صدا به گفتگوهای ذخیره‌شده تعلق دارد، بنابراین گوشی شما نمی‌تواند آن را متن‌نگاری کند. برای متن‌نگاری ابری، به Omi Pro ارتقا دهید.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'گوشی شما هنگام شارژ شدن، $freeAmount را رایگان متن‌نگاری می‌کند. $linkedAmount باقی‌مانده به گفتگوهای ذخیره‌شده تعلق دارد و به Omi Pro نیاز دارد.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'ادامه روی این گوشی';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'متن‌نگاری ابری در $date پایان می‌یابد';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'متن‌نگاری ابری تا $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'با Omi Pro متن‌های مکالمه ابری فوری را داشته باشید. در غیر این صورت Omi به متن‌نگاری رایگان و نامحدود روی خود دستگاه تغییر می‌کند — شبانه و به‌طور خودکار هنگام شارژ شدن گوشی شما، یا هر زمان که بخواهید (باتری مصرف می‌کند).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'این گوشی نمی‌تواند روی خود دستگاه متن‌نگاری کند. برای ادامه متن‌نگاری پس از $date، به Omi Pro ارتقا دهید.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'چرا این گوشی نمی‌تواند متن‌نگاری کند';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'متن‌نگاری آفلاین روی اندروید ۱۷ برای جلوگیری از کرش، به‌طور موقت متوقف شده است. ضبط‌های شما با ایمنی روی گوشی شما می‌مانند — یا برای متن‌نگاری ابری فوری، به Omi Pro ارتقا دهید.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'متن‌نگاری روی خود دستگاه به پردازنده ۶۴ بیتی پشتیبانی‌شدهٔ گوشی نیاز دارد. ضبط‌های شما با ایمنی روی گوشی شما می‌مانند — یا برای متن‌نگاری ابری فوری، به Omi Pro ارتقا دهید.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'متن‌نگاری روی خود دستگاه هنوز برای این گوشی یا زبان در دسترس نیست. ضبط‌های شما با ایمنی روی گوشی شما می‌مانند — یا برای متن‌نگاری ابری فوری، به Omi Pro ارتقا دهید.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'چرا گوشی شما نمی‌تواند این را متن‌نگاری کند';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'این صدا گفتار اضافه‌ای برای گفتگوهایی است که از قبل در فضای ابر ذخیره شده‌اند. متن‌نگاری آن روی گوشی شما، گفتگوهای تکراری ایجاد می‌کند. برای ادغام خودکار آن با گفتگوهای ذخیره‌شدهٔ خود، به Omi Pro ارتقا دهید.';
+
+  @override
+  String get phoneHelpHowTitle => 'متن‌نگاری روی گوشی چگونه کار می‌کند';
+
+  @override
+  String get phoneHelpChargingTitle => 'شبانه و هنگام شارژ، رایگان';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi ضبط‌های نگه‌داشته‌شده را هنگام اتصال به برق به‌طور خودکار متن‌نگاری می‌کند (برای دانلود مدل گفتار، یک بار به وای‌فای نیاز دارد).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'هر زمان که بخواهید';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'برای پردازش فوری، $button را ضربه بزنید (باتری مصرف می‌کند).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'فوری با Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'برای متن‌های مکالمه ابری بلادرنگ و برچسب‌های گوینده، بدون انتظار برای شارژر، ارتقا دهید.';
 
   @override
   String get leadAgentTitle => 'ایجنت اصلی';
