@@ -303,6 +303,7 @@ async def test_verified_go_replay_releases_lease_without_append(monkeypatch):
     monkeypatch.setattr(lease.record_custody_append, 'finish', lambda *a, **kw: finished.append(kw['accepted']))
     handle = 'bp_go_' + 'a' * 64
     status = dict(job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='fresh')
+
     def get_status(uid, job_id, *, replay):
         assert replay
         return status
