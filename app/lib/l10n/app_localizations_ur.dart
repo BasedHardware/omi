@@ -17766,4 +17766,47 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'بحالی مکمل نہیں ہو سکی';
+
+  @override
+  String get leadAgentTitle => 'لیڈ ایجنٹ';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'اپنے پینڈنٹ پر ٹیپ کریں اور بولیں۔ جو آپ کہتے ہیں وہ $name تک پہنچ جاتا ہے اور اپنی الگ چیٹ میں جواب دیتا ہے۔';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name نے ابھی وائس سیٹ اپ نہیں کیا۔ یہ پرامپٹ کاپی کریں اور اسے $name کی چیٹ میں پیسٹ کریں۔ اس سے پہلے جو کچھ آپ کہیں گے، وہ اس کا انتظار کرے گا۔';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'وائس سیٹ اپ پروپٹ کاپی کریں';
+
+  @override
+  String get leadAgentStatusListening => 'لیڈ · سن رہا ہے';
+
+  @override
+  String get leadAgentStatusWebhook => 'لیڈ · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'لیڈ · آف لائن، قطار میں';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'وائس تیار ہے';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '$name کو بھیجا گیا';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '$name کو بھیجا گیا · ڈیلیور ہو گیا';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '$name کو بھیجا گیا · قطار میں';
+  }
 }

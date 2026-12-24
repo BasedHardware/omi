@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
@@ -66,13 +67,26 @@ class AgentLogo extends StatelessWidget {
 }
 
 /// What an agent's row says under its name. A key the agent has not used yet means the prompt was
-/// not run, not that it is connected.
-String? agentRowSubtitle(BuildContext context, KeyAgent agent, AgentConnections connections) {
+/// not run, not that it is connected. [leadAgentEnabled] shows how the agent takes pendant voice
+/// instead of when it was last used.
+String? agentRowSubtitle(
+  BuildContext context,
+  KeyAgent agent,
+  AgentConnections connections, {
+  bool leadAgentEnabled = false,
+}) {
   final l10n = context.l10n;
   final key = connections.keyFor(agent);
   if (key == null) return null;
   final lastUsed = key.lastUsedAt;
   if (lastUsed == null) return l10n.connectAgentWaitingToConnect;
+  if (leadAgentEnabled) {
+    final inbox = key.voiceInbox;
+    final ready = inbox?.ready ?? false;
+    if (connections.leadAgent != agent) return ready ? l10n.leadAgentStatusVoiceReady : l10n.connected;
+    if (ready && inbox?.mode == McpVoiceInbox.webhook) return l10n.leadAgentStatusWebhook;
+    return inbox?.listening == true ? l10n.leadAgentStatusListening : l10n.leadAgentStatusQueuing;
+  }
   return l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()));
 }
 

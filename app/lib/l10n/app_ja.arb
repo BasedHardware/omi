@@ -5298,5 +5298,16 @@
     "shopifyClaimFailed": "Omi Proの受け取りに失敗しました。もう一度お試しください。",
     "shopifyClaimSuccess": "Omi Proは{date}まで有効です。",
     "playRestoreOtherSignInTitle": "Omi Proが見つかりました",
-    "playRestoreUnavailableTitle": "復元が完了しませんでした"
+    "playRestoreUnavailableTitle": "復元が完了しませんでした",
+    "leadAgentTitle": "リードエージェント",
+    "leadAgentDescription": "ペンダントをタップして話しかけてください。{name}があなたの言葉を受け取り、専用のチャットで返信します。",
+    "leadAgentNeedsSetup": "{name}はまだ音声をセットアップしていません。このプロンプトをコピーして{name}に貼り付けてください。それまでにお話しした内容は順番待ちになります。",
+    "leadAgentCopySetupPrompt": "音声セットアッププロンプトをコピー",
+    "leadAgentStatusListening": "リード · リスニング中",
+    "leadAgentStatusWebhook": "リード · Webhook",
+    "leadAgentStatusQueuing": "リード · オフラインで待機中",
+    "leadAgentStatusVoiceReady": "音声の準備ができました",
+    "leadAgentSentTo": "送信先: {name}",
+    "leadAgentSentDelivered": "送信先: {name} · 配信済み",
+    "leadAgentSentQueued": "送信先: {name} · 送信待ち"
 }

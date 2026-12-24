@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -76,6 +77,20 @@ class Blob:
         self.stored_metadata = dict(self.metadata)
         self.generation = 17
 
+    def exists(self, **kwargs):
+        return self.data is not None
+
+    def open(self, mode, *, if_generation_match=None, **kwargs):
+        blob = self
+
+        class Writer(io.BytesIO):
+            def close(self):
+                if not self.closed:
+                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match or 0)
+                super().close()
+
+        return Writer()
+
     def reload(self, **kwargs):
         if self.data is None:
             raise NotFound('missing')
@@ -102,6 +117,17 @@ class Bucket:
         if generation is not None and blob.generation != generation:
             raise NotFound('pinned generation missing')
         return blob
+
+    def get_blob(self, name, **kwargs):
+        blob = self.blobs.get(name)
+        return blob if blob is not None and blob.data is not None else None
+
+    def copy_blob(self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None):
+        if if_source_generation_match not in (None, source.generation):
+            raise PreconditionFailed('source generation changed')
+        copy = bucket.blob(name)
+        copy.metadata = dict(source.stored_metadata)
+        copy.upload_from_string(source.data, if_generation_match=if_generation_match)
 
     def list_blobs(self, prefix, **kwargs):
         return [blob for name, blob in self.blobs.items() if name.startswith(prefix) and blob.data is not None]

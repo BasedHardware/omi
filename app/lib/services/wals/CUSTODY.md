@@ -453,7 +453,9 @@ Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend
 the recording-wide wait for unsent files. Within a pass, files on a daily
 probe go after all other pending audio and never share its requests, so a pass
-that is cut short sends unseen audio before asking about refused files again. Earlier parks have no stored
+that is cut short sends unseen audio before asking about refused files again.
+Only a file with a known capture time, in the last 3 days before
+`serverSyncLookbackSeconds`, keeps its oldest-first place. Earlier parks have no stored
 reason and remain parked. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.

@@ -131,7 +131,10 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
 
   static bool _isBee(BlePeripheral p) {
     // A Bee may advertise its service in the 128-bit or the 16-bit (D5C4) form.
-    return p.name.toLowerCase().contains('bee') || _hasService(p, beeServiceUuid) || _hasService(p, 'd5c4');
+    return p.name.toLowerCase().contains('bee') ||
+        _hasService(p, beeServiceUuid) ||
+        _hasService(p, 'd5c4') ||
+        _hasService(p, '0000d5c4-0000-1000-8000-00805f9b34fb');
   }
 
   static bool _isPlaud(BlePeripheral p) {

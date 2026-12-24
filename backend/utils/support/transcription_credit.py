@@ -65,6 +65,7 @@ def _allowance(uid: str, raw: Any, now: float) -> dict[str, Any]:
     if grants and allowance is not None and used is not None:
         remaining = support_credit.remaining_by_grant(
             grants,
+            uid=uid,
             now=now,
             current_used=used,
             current_allowance=allowance,

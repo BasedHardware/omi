@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -68,6 +69,30 @@ String beeFetchFailureText(AppLocalizations l10n, BeeFetchFailure failure) => sw
       BeeFetchFailure.serverError => l10n.beeFetchServerError,
     };
 
+Timer? _beeKeyExpiryTimer;
+
+/// Expire the key even if the page closes. iOS can do this without a paste prompt.
+Future<void> copyBeeKey(BuildContext context, String text) async {
+  if (Platform.isIOS) {
+    await const MethodChannel('com.omi/bee_clipboard').invokeMethod<void>('copy', text);
+    if (context.mounted) await OmiClipboard.confirmCopied(context);
+    return;
+  }
+  if (!await OmiClipboard.copy(context, text)) return;
+  _beeKeyExpiryTimer?.cancel();
+  late final Timer expiry;
+  expiry = Timer(const Duration(minutes: 1), () async {
+    final current = await Clipboard.getData(Clipboard.kTextPlain);
+    if (_beeKeyExpiryTimer != expiry) return;
+    _beeKeyExpiryTimer = null;
+    // Android may deny clipboard reads while Omi is in the background.
+    if (current == null || current.text == text) {
+      await Clipboard.setData(const ClipboardData(text: '')); // omi-ux-allow: raw-clipboard -- expire the Bee key
+    }
+  });
+  _beeKeyExpiryTimer = expiry;
+}
+
 class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   final _controller = TextEditingController();
   BeeKeyMaterial? _stored;
@@ -82,10 +107,6 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   final _proof = TextEditingController();
   final _secret = TextEditingController();
   bool _fetching = false;
-
-  /// Clears the clipboard a minute after Copy key, so the key doesn't stay
-  /// readable by other apps.
-  static const Duration clipboardClearDelay = Duration(minutes: 1);
 
   String get _deviceId => widget.deviceId;
 
@@ -112,9 +133,11 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   /// itself has a time limit (bee_cloud_api.dart), so the button always comes back.
   Future<void> _runFetch(Future<BeeKeyMaterial> Function() fetch) async {
     final l10n = context.l10n;
+    final generation = BeeKeyStore.generation(_deviceId);
     setState(() => _fetching = true);
     try {
       await fetch();
+      if (!mounted || BeeKeyStore.generation(_deviceId) != generation) return;
       // Install the freshly saved key on the live link so audio starts now, not
       // only on the bracelet's next connect. Reruns the handshake on the
       // existing connection; never disconnects the band or drops its transport.
@@ -126,16 +149,17 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
           await connection.installKeyOnLiveLink();
         } catch (_) {} // omi-ux-allow: silent-catch -- key is saved; the next connect installs it
       }
+      if (!mounted) return;
       _sessionToken.clear();
       _passphrase.clear();
       _proof.clear();
       _secret.clear();
       await _reload();
-      AppSnackbar.showSnackbarSuccess(l10n.beeAudioKeySaved);
+      if (mounted) AppSnackbar.showSnackbarSuccess(l10n.beeAudioKeySaved);
     } on BeeCloudException catch (e) {
-      AppSnackbar.showSnackbarError(beeFetchFailureText(l10n, e.reason));
+      if (mounted) AppSnackbar.showSnackbarError(beeFetchFailureText(l10n, e.reason));
     } catch (_) {
-      AppSnackbar.showSnackbarError(l10n.beeAudioKeyFetchFailed);
+      if (mounted) AppSnackbar.showSnackbarError(l10n.beeAudioKeyFetchFailed);
     } finally {
       if (mounted) setState(() => _fetching = false);
     }
@@ -207,7 +231,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   /// Copies the stored key (hex) so it can be kept and pasted again later, here or
   /// on another phone. The key does not change between fetches, so a saved copy
   /// keeps working (observed, not guaranteed by Bee). The user confirms first,
-  /// and the clipboard is cleared after [clipboardClearDelay], because other
+  /// and the clipboard is cleared after one minute, because other
   /// apps can read it.
   Future<void> _copy() async {
     final stored = _stored;
@@ -219,13 +243,7 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
       confirmLabel: context.l10n.beeAudioKeyCopy,
     );
     if (!confirmed || !mounted) return;
-    await OmiClipboard.copy(context, stored.hex);
-    // Runs even after the page closes. Clearing is unconditional: reading the
-    // clipboard back to compare would make iOS show a paste prompt.
-    // OmiClipboard.copy ignores empty text, so the clear writes the clipboard directly.
-    unawaited(Future<void>.delayed(clipboardClearDelay, () {
-      return Clipboard.setData(const ClipboardData(text: '')); // omi-ux-allow: raw-clipboard -- 60s key clear
-    }));
+    await copyBeeKey(context, stored.hex);
   }
 
   String _storedText(AppLocalizations l10n) {

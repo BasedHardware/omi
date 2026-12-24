@@ -1,13 +1,17 @@
 package batchobjects
 
 import (
+	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
@@ -16,32 +20,59 @@ import (
 func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	key := strings.Repeat("a", 64)
 	prefix := fmt.Sprintf("batch-pipeline/batch_pipeline_dev/session-staging/owners/%x/%s/", sha256.Sum256([]byte("owner")), key)
-	var deleted atomic.Bool
+	audio := prefix + "audio"
+	neighbor := strings.TrimSuffix(prefix, "/") + "-neighbor/audio"
+	const concurrentlyRemoved = 41
+	remaining := []*gcs.Object{
+		{Name: audio, Generation: concurrentlyRemoved},
+		{Name: audio, Generation: 42},
+		{Name: audio, Generation: 43},
+		{Name: neighbor, Generation: 44},
+	}
+	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		query := r.URL.Query()
 		switch r.Method {
 		case http.MethodGet:
-			if r.URL.Query().Get("prefix") != prefix || r.URL.Query().Get("versions") != "true" {
+			if query.Get("prefix") != prefix || query.Get("versions") != "true" {
 				t.Errorf("wrong listing scope: %s", r.URL.RawQuery)
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			body := `{}`
-			if !deleted.Load() {
-				body = fmt.Sprintf(`{"items":[{"name":%q,"generation":"42"}]}`, prefix+"audio")
+			var page gcs.Objects
+			for _, object := range remaining {
+				if strings.HasPrefix(object.Name, query.Get("prefix")) {
+					page.Items = append(page.Items, object)
+				}
 			}
-			if _, err := w.Write([]byte(body)); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(page); err != nil {
 				t.Error(err)
 			}
 		case http.MethodDelete:
-			if !strings.HasSuffix(r.URL.Path, "/o/"+prefix+"audio") ||
-				r.URL.Query().Get("generation") != "42" || r.URL.Query().Get("ifGenerationMatch") != "42" {
+			generation := query.Get("generation")
+			if !strings.HasSuffix(r.URL.Path, "/o/"+audio) || generation == "" || query.Get("ifGenerationMatch") != generation {
 				t.Errorf("wrong deletion scope: %s", r.URL)
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			deleted.Store(true)
-			w.WriteHeader(http.StatusNoContent)
+			for i, object := range remaining {
+				if object.Name != audio || generation != strconv.FormatInt(object.Generation, 10) {
+					continue
+				}
+				remaining = append(remaining[:i], remaining[i+1:]...)
+				if object.Generation == concurrentlyRemoved {
+					// Another eraser removed this listed generation before our delete.
+					w.WriteHeader(http.StatusNotFound)
+				} else {
+					w.WriteHeader(http.StatusNoContent)
+				}
+				return
+			}
+			t.Errorf("unexpected delete of generation %s", generation)
+			w.WriteHeader(http.StatusBadRequest)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -52,10 +83,23 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	staging := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, func() bool { return true }); gone || err != nil || deleted.Load() {
-		t.Fatalf("deleted after the time was up: gone=%t %v", gone, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if gone, err := staging.RemoveStaged(ctx, "owner", key, func() bool { return true }); gone || err != nil {
+		t.Fatalf("removal after the time was up: gone=%t %v", gone, err)
 	}
-	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, func() bool { return false }); !gone || err != nil || !deleted.Load() {
-		t.Fatalf("object was not deleted: gone=%t %v", gone, err)
+	mu.Lock()
+	untouched := len(remaining)
+	mu.Unlock()
+	if untouched != 4 {
+		t.Fatalf("deleted after the time was up: %d versions left, want 4", untouched)
+	}
+	if gone, err := staging.RemoveStaged(ctx, "owner", key, func() bool { return false }); !gone || err != nil {
+		t.Fatalf("staged audio was not removed: gone=%t %v", gone, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(remaining) != 1 || remaining[0].Name != neighbor || remaining[0].Generation != 44 {
+		t.Fatalf("remaining versions = %v, want only the neighboring object", remaining)
 	}
 }

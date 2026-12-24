@@ -292,7 +292,7 @@ func termsFor(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (admis
 	return terms, err
 }
 
-// stampAdmission only sees newly inserted rows. A replay cannot re-arm a grant.
+// stampAdmission only sees new rows and reopened holds. A replay cannot re-arm a grant.
 func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, plan *AudioPlan) error {
 	if len(keys) == 0 {
 		return nil

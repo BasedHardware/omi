@@ -141,10 +141,10 @@ jobs:
     # tests here (see the inline step). Kill switch: repository variable
     # BACKEND_UNIT_MERGE_GROUP_INLINE=off sends every group to the matrix.
     runs-on: ${{ (vars.OMI_CI_SLIM_DISABLED == 'true' || (github.event_name == 'merge_group' && vars.BACKEND_UNIT_MERGE_GROUP_INLINE != 'off')) && 'ubuntu-latest' || 'ubuntu-slim' }}
-    # The sum of the shard and guardrail hang bounds this job can stand in for.
-    timeout-minutes: 70
+    # The sum of the shard (55m) and guardrail (35m) hang bounds this job can stand in for.
+    timeout-minutes: 90
     outputs:
-      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || steps.resolve.outputs.full_ci }}
+      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || (github.event_name == 'push' && 'false') || steps.resolve.outputs.full_ci }}
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}
       unit_mode: ${{ steps.unit-shards.outputs.mode }}
       unit_main_base: ${{ steps.unit-plan.outputs.main_base }}
@@ -550,7 +550,7 @@ jobs:
   # sizing), and otherwise-green shard walls reached 729s against the 720s
   # regression gate (run 41672443401). Eight shards project ~555s at the
   # measured 740s six-shard upper wall, leaving ~165s of headroom without
-  # changing the gate or the 35-minute job hang bound. Standard runners on
+  # changing the gate or the job hang bound. Standard runners on
   # this public repository are free; selection-sized PR matrices avoid paying
   # setup for empty shards while full-CI tiers retain all eight.
   backend-unit-shard:
@@ -574,8 +574,11 @@ jobs:
     # + ~90s toolchain + 420s apt) and teardown — 72+90+420+1200 = 1782s,
     # leaving the same 318s reserve inside the line that 30m held for the 900s
     # budget; slow TEST steps still fail loudly through the step's own budget
-    # check, so this ceiling stays a hang bound, not the gate.
-    timeout-minutes: 35
+    # check, so this ceiling stays a hang bound, not the gate. SCA-10761: also
+    # admits the bounded 10-minute blobless checkout and its 10-minute
+    # hydration recovery (480s retry window plus margin) on a transient
+    # github.com failure instead of cancelling a recovering shard at 35m.
+    timeout-minutes: 55
     strategy:
       # Merge groups stop at the first failed shard. The queue reads only the
       # Backend unit suite gate, which waited for every sibling shard, so a
@@ -605,12 +608,26 @@ jobs:
         env: *evicted_group_env
         run: *evicted_group_script
 
-      - name: Checkout code with history for backend unit test baselines
-        if: needs.ci-tier.outputs.unit_history_required == 'true'
+      - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout v7 makes every
+        # sparse checkout blobless and hydrates its working tree inside the
+        # action without retrying that lazy fetch. Run 51390342120 attempt 1
+        # (this shard) timed out on the hydration's HTTP transfer with
+        # "Operation too slow. Less than 1000 bytes/sec transferred the last
+        # 60 seconds" / "could not fetch ... from promisor remote"; attempt 2
+        # of the same commit passed. Keep the shard alive and retry the
+        # hydration against HEAD (FC-blobless-checkout-truncated-hydration).
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
+          # Explicit so the blobless-checkout recovery contract inspects this
+          # sparse checkout; actions/checkout would still select blob:none.
+          # The quoted strings keep '0' truthy after && (GitHub treats 0 as false).
+          fetch-depth: ${{ needs.ci-tier.outputs.unit_history_required == 'true' && '0' || '1' }}
+          filter: blob:none
           # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
           sparse-checkout: |
             /*
@@ -619,19 +636,84 @@ jobs:
             !/omiGlass/
           sparse-checkout-cone-mode: false
 
-      - name: Shallow checkout code
-        if: needs.ci-tier.outputs.unit_history_required != 'true'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 1
-          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
-          sparse-checkout: |
-            /*
-            !/.agent-artifacts/
-            !/omi/
-            !/omiGlass/
-          sparse-checkout-cone-mode: false
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its sparse tree with one on-demand blob
+        # pack inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration. Retry both the ref fetch and hydrate
+        # the same cone under a wall-clock deadline, restoring full history
+        # only for the baseline jobs that need it
+        # (FC-blobless-checkout-truncated-hydration).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          UNIT_HISTORY_REQUIRED: ${{ needs.ci-tier.outputs.unit_history_required }}
+          # Space-separated cone this checkout materializes; empty for a full tree.
+          SPARSE_PATTERNS: "/* !/.agent-artifacts/ !/omi/ !/omiGlass/"
+        run: |
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --no-cone \
+                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          fetch_and_hydrate() {
+            if [ "$UNIT_HISTORY_REQUIRED" = "true" ]; then
+              # Full-history baseline shards need branch heads and tags for
+              # the cross-repo unit contracts' merge-base and ancestry reads.
+              git -c protocol.version=2 fetch --no-tags --prune \
+                --no-recurse-submodules --filter=blob:none origin \
+                '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+                && hydrate
+            else
+              git -c protocol.version=2 fetch --no-tags --prune \
+                --no-recurse-submodules --filter=blob:none --depth=1 origin "$TARGET_SHA" \
+                && hydrate
+            fi
+          }
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            if fetch_and_hydrate; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
 
       - name: Download backend unit changed-file list
         if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
@@ -767,9 +849,10 @@ jobs:
   # `run-unit-ci.sh` runs `not integration and not slow`, which is correct
   # for PR latency but meant every `slow`-marked codebase guardrail in the
   # repository executed nowhere. This job runs exactly those, unselected, on
-  # every in-scope merge group and main push and nightly. Pull requests skip
-  # it: it failed 1 of 73 PR runs (SCA-9202), and the merge queue still runs it
-  # before anything lands.
+  # every in-scope merge group and nightly. Pull requests skip it: it failed 1
+  # of 73 PR runs (SCA-9202), and the merge queue still runs it before anything
+  # lands. A main push skips it too (ci-tier's full_ci): its SHA is the merge
+  # group's SHA, where the required suite already ran it.
   backend-unit-guardrails:
     name: Backend unit guardrails
     needs: ci-tier
@@ -782,7 +865,7 @@ jobs:
     # SCA-10073: 15m then sat inside the wall distribution. Run 50464042139 attempt 1
     # (PR #29035) was cancelled at 15m with only 52% done on a ~4.6x slower runner; the
     # same commit passed attempt 2 in 324s (372s job). Run 50422687889 passed at 893s of
-    # 900s (357s checkout + 528s tests). 35m matches the unit shard hang bound.
+    # 900s (357s checkout + 528s tests). 35m covers this job's checkout and tests.
     timeout-minutes: 35
     steps:
       - name: Checkout code
@@ -889,7 +972,7 @@ jobs:
           guardrails_required=success
           if [ "$EVENT_NAME" = "pull_request" ] || [ "$FULL_CI" != true ]; then
             guardrails_required=skipped
-            notice='slow backend guardrails run in the merge queue, on main and nightly'
+            notice='slow backend guardrails run in the merge queue and nightly'
             echo "::notice title=Heavy CI deferred::$notice"
             echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"
           fi

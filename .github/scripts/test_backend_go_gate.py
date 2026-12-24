@@ -79,6 +79,25 @@ class NightlyRunsMakeCheck(unittest.TestCase):
         self.assertEqual("false", setup["with"]["cache"])
 
 
+class CheckoutsReadOnlyWhatTheyOpen(unittest.TestCase):
+    # Both jobs run on every in-scope change and the scope job on every change;
+    # the full tree was about 50 s of each (SCA-9202).
+    CONES = {
+        "port-task-tests": [".github", "backend-go/docs", "backend-go/tools/replay", "scripts"],
+        "check": [".github", "backend", "backend-go", "contracts", "scripts"],
+    }
+
+    def test_both_checkouts_are_sparse_and_recover_the_same_cone(self):
+        for job_id, cone in self.CONES.items():
+            with self.subTest(job_id=job_id):
+                steps = DOC["jobs"][job_id]["steps"]
+                checkout = next(step for step in steps if step.get("id") == "checkout")
+                self.assertEqual(cone, checkout["with"]["sparse-checkout"].split())
+                self.assertEqual("0", checkout["with"]["fetch-depth"])  # both diff from the merge base
+                recovery = steps[steps.index(checkout) + 1]
+                self.assertEqual(" ".join(cone), recovery["env"]["SPARSE_PATTERNS"])
+
+
 class GateReportsEverywhere(unittest.TestCase):
     def test_pull_requests_and_merge_groups_start_the_workflow_unfiltered(self):
         triggers = DOC["on"]

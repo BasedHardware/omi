@@ -8,7 +8,7 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals
+from database.conversation_disclosure import disclose, project_intervals, transcript_fits_card
 from utils.conversations import pre_pairing_quarantine as pairing
 
 PAIRING_FIELDS = (
@@ -74,6 +74,14 @@ def _interval(span: object) -> _Window:
     return start, end
 
 
+def _claim_window(claim: dict[str, Any]) -> _Window:
+    instant = pairing.utc_datetime(claim.get('start'))
+    if instant is not None and instant == pairing.utc_datetime(claim.get('end')):
+        # The planner claims a recording that added one single-instant word this way.
+        return instant, instant
+    return _interval(claim)
+
+
 def _valid_id(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value) and '/' not in value
 
@@ -88,26 +96,59 @@ def _windows(
     others: dict[str, list[dict[str, Any]]],
     allowed: list[_Window],
     removed: list[_Window],
+    reach: list[_Window],
 ) -> bool:
     claims = source.get('claims', [])
     deleted = source.get('deleted_spans', [])
     if not isinstance(claims, list) or not isinstance(deleted, list):
         raise ValueError
     removed.extend(_interval(span) for span in deleted)
-    matched = False
+    mine: list[_Window] = []
     for claim in claims:
         if not isinstance(claim, dict) or not _valid_id(claim.get('conversation_id')):
             raise ValueError
         if claim['conversation_id'] != cid:
             others.setdefault(claim['conversation_id'], []).append(claim)
             continue
-        allowed.append(_interval(claim))
-        matched = True
-    return matched
+        mine.append(_claim_window(claim))
+    allowed.extend(mine)
+    if mine:
+        reach.append((min(start for start, _ in mine), max(end for _, end in mine)))
+    return bool(mine)
+
+
+def _touches(claim: dict[str, Any], left: datetime, right: datetime) -> bool:
+    start, end = pairing.utc_datetime(claim.get('start')), pairing.utc_datetime(claim.get('end'))
+    return start is None or end is None or (start < right and end > left)
+
+
+def _is_pause(left: datetime, right: datetime, reach: list[_Window]) -> bool:
+    """Each recording claims from its first line to its last, so the silence between two recordings has no claim.
+
+    A hole inside one recording's own claims is still a boundary.
+    """
+    return (
+        any(end <= left for _, end in reach)
+        and any(start >= right for start, _ in reach)
+        and not any(start < right and end > left for start, end in reach)
+    )
+
+
+def _claimed(segments: object, origin: datetime, windows: list[_Window]) -> bool:
+    """Every line sits inside one claimed window, allowing for float rounding of its offsets."""
+    if not isinstance(segments, list):
+        return False
+    bounds = [((a - origin).total_seconds() - 0.01, (b - origin).total_seconds() + 0.01) for a, b in windows]
+    return all(any(a <= line['start'] and line['end'] <= b for a, b in bounds) for line in segments)
 
 
 def _project(
-    row: dict[str, Any], allowed: list[_Window], removed: list[_Window], withheld: bool
+    row: dict[str, Any],
+    allowed: list[_Window],
+    removed: list[_Window],
+    withheld: bool,
+    reach: list[_Window],
+    elsewhere: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     if not allowed:
         return None
@@ -119,8 +160,8 @@ def _project(
         return [dict(start=a, end=b) for a, b in windows]
 
     cuts = [(a, b) for a, b in removed if a < end and b > start]
-    # Ownership is continuous across touching claims. A real gap is a boundary
-    # even if no stored word happens to cross it.
+    # Ownership is continuous across touching claims. A gap is a boundary even if no
+    # stored word happens to cross it, unless it is only the pause between two recordings.
     intervals: list[_Window] = []
     for left, right in sorted(allowed):
         if left >= end or right <= start:
@@ -133,17 +174,22 @@ def _project(
             intervals.append((left, right))
     if not intervals:
         return None
-    result = project_intervals(row, spans(cuts), claims=spans(intervals))
-    if not result.row:
-        return None
+    segments = row.get('transcript_segments')
     if (
-        intervals == [(start, end)]
+        intervals[0][0] == start
+        and intervals[-1][1] == end
+        and all(_is_pause(a[1], b[0], reach) for a, b in zip(intervals, intervals[1:]))
+        # Joining across a pause needs a card no other conversation claims any part of.
+        and (len(intervals) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
         and not withheld
         and not cuts
-        and not result.incomplete
-        and len(result.row['transcript_segments']) == len(row['transcript_segments'])
+        and transcript_fits_card(segments, (end - start).total_seconds())
+        and _claimed(segments, start, intervals)
     ):
         return row
+    result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
+    if not result.row:
+        return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded') if k in row})
     return view
@@ -250,6 +296,9 @@ def project_card(
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         removed: list[_Window] = []
+        reach: list[_Window] = []
+        shared: list[_Window] = []
+        elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
         withheld = uncertain = False
         for rid in dict.fromkeys(ids):
@@ -260,7 +309,7 @@ def project_card(
                 # An unavailable source can only be isolated with authoritative bounds.
                 removed.append(_interval(dict(start=source.get('started_at'), end=source.get('finished_at'))))
                 withheld = True
-            elif not _windows(source, cid, others, allowed, removed):
+            elif not _windows(source, cid, others, allowed, removed, reach):
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
@@ -271,9 +320,21 @@ def project_card(
             for ref in refs:
                 if intents[ref.path]:
                     removed.extend(_interval(claim) for claim in others[ref.id])
+                    continue
+                for claim in others[ref.id]:
+                    # A line can straddle two live conversations. That hides nothing from the person who owns both.
+                    if owner and claim.get('start') and claim.get('end'):
+                        shared.append(_claim_window(claim))
+                    else:
+                        elsewhere.append(claim)
         if uncertain:
-            return _owner_text(row) if owner and not removed else None
-        view = _project(row, allowed, removed, withheld)
+            start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+            # A deletion elsewhere in the same recording says nothing about this card.
+            clear = not removed or bool(
+                not withheld and start and end and not any(a < end and b > start for a, b in removed)
+            )
+            return _owner_text(row) if owner and clear else None
+        view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return view
