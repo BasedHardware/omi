@@ -121,6 +121,10 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
         firestore_client=firestore_client,
         empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(tx, uid, cid, firestore_client=firestore_client),
     )
+    # An instance may handle its first review before the first counter scrape.
+    disposition = check.get('mobile_review')
+    if disposition in checks_db.MOBILE_REVIEW_DISPOSITIONS:
+        logger.warning('event=quiet_finalization outcome=operator_review reason=%s', disposition)
     if check['status'] not in {'ready', 'empty_ready', 'deferred'}:
         return check['status']
     if account_deletion_blocks_user_work(check['uid'], firestore_client=firestore_client):

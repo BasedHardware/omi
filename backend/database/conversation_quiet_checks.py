@@ -48,10 +48,10 @@ ARM_METRICS = {
 EMPTY_OUTCOMES = Counter(
     'listen_quiet_check_empty_exit_total', 'Would-be empty exits, including dark observations', ['disposition', 'mode']
 )
-
+MOBILE_REVIEW_DISPOSITIONS = ('mobile_archive_review', 'mobile_pending_review')
 
 # Seed both rare series so a first event can be measured from zero.
-for _review in ('mobile_archive_review', 'mobile_pending_review'):
+for _review in MOBILE_REVIEW_DISPOSITIONS:
     EMPTY_OUTCOMES.labels(disposition=_review, mode='serve')
 
 
@@ -358,7 +358,7 @@ def _evaluate_quiet_check(
                 },
             )
             result = {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
-            if mobile_review:
+            if mobile_review and reason == 'operator_review':
                 result['mobile_review'] = (
                     'mobile_archive_review' if row.get('mobile_batch_archived') else 'mobile_pending_review'
                 )
@@ -404,7 +404,7 @@ def _evaluate_quiet_check(
         bump.bind_uid(closed_row.get('uid'))
         bump.add(closed_row.get('conversation_id'))
     # Only the committed transition counts. Firestore can rerun the callback.
-    disposition = result.pop('mobile_review', None)
+    disposition = result.get('mobile_review')
     if disposition:
         try:
             EMPTY_OUTCOMES.labels(disposition=disposition, mode='serve').inc()
