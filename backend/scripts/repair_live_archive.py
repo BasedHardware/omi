@@ -40,6 +40,7 @@ from config.server_batch import has_retained_audio
 from database.owner_edit_fields import OWNER_EDIT_FIELDS
 
 MARK = 'live_archive_repair'
+NOTES_RESERVE = 64 * 1024
 RATE = 16000
 JOBS = 'conversation_finalization_jobs'
 WINDOWS = [('terminal_at', 'dead_letter'), ('live_archive_wait_started_at', 'completed')]
@@ -297,6 +298,8 @@ def find(db, bucket, since, cap, totals):
                 row = quiet.user_conversations(db, uid).document(rid).get(retry=None).to_dict()
                 try:
                     eligible(job, row, snap.id)
+                    if not row.get('claims'):
+                        require_visible_plain(row)
                     protected(uid, row)
                     require(not row.get(MARK) and job.get('requires_byok') is False, 'claimed_or_byok')
                     totals['reads'] += 1
@@ -306,6 +309,7 @@ def find(db, bucket, since, cap, totals):
                     totals[str(error)] += 1
                     continue
                 totals[status] += 1
+                totals['plain'] += int(not row.get('claims'))
             query = query.start_after(page[-1])
     if totals['reads'] >= cap:
         totals['cap_reached'] += 1
@@ -395,6 +399,36 @@ def inside_claims(row, card, cid, words, *, forecast):
             yield {**word, 'start': a, 'end': b}
 
 
+def shown(row):
+    from database import conversations, home_feed
+
+    # The feed reads a projection without transcript blobs. Passing the full row
+    # here can turn an expired, untitled capture into an apparently visible one.
+    projected = {k: row[k] for k in home_feed.CONVERSATION_FIELDS if k in row}
+    return conversations.is_visible_conversation(row, hide_home=True), home_feed.is_home_visible(projected)
+
+
+def require_visible_plain(row):
+    structured = dict(row.get('structured') or {})
+    if not has_notes(row):
+        for key in ('title', 'overview'):
+            structured[key] = structured.get(key) or 'x'
+    filled = {**row, 'has_content': True, 'structured': structured}
+    before = shown(row)
+    require(
+        not any(row.get(k) for k in ('recording', 'v3_derived', 'v3_recording_ids', 'discarded'))
+        and row.get('home_list_visible') is not False
+        and before[0]
+        and shown(filled) == before,
+        'would_add_item',
+    )
+
+
+def has_notes(row):
+    structured = row.get('structured') or {}
+    return bool(row.get('notes') or any(structured.get(k) for k in ('overview', 'sections', 'gist', 'note_claims')))
+
+
 class Recording:
     def __init__(self, db, jid, totals, report):
         self.db, self.jid, self.totals, self.report = db, jid, totals, report
@@ -420,6 +454,8 @@ class Recording:
         require(not get(batch_ref(self.db, uid, rid)).exists, 'batch_job')
         ids = {c['conversation_id'] for c in row.get('claims') or []}
         require(len(ids) <= quiet.MAX_CARDS and rid not in ids, 'card_shape')
+        if not ids:
+            require_visible_plain(row)
         protected(uid, row)
         docs, self.actions = {rid: source}, {}
         self.ledger = source.reference.collection('pipeline_ledger').document(MARK)
@@ -463,6 +499,11 @@ class Recording:
         require(not quiet.privacy_refusal(tx, masked, uid, list(docs)), 'privacy')
         require(masked.snapshots[f'users/{uid}'].to_dict().get('private_cloud_sync_enabled') is True, 'account_sync')
         self.uid, self.rid, self.docs = uid, rid, docs
+        self.notes_to_write = (
+            not ids
+            and not has_notes(row)
+            and ('result' not in self.history or bool(self.history['result'] or segments(uid, row)))
+        )
         return row
 
     def versions(self):
@@ -477,7 +518,8 @@ class Recording:
         require(all(len(wire(data)) < 1_040_000 for data in after.values()), 'document_size')
         now = datetime.now(timezone.utc)
         expiry = now + timedelta(days=30) if step in ('claim', 'write') else self.expiry
-        history = dict(self.history, **{step: True})
+        history = dict(self.history)
+        history.setdefault(step, True)
         if step == 'claim':
             history.update(versions=expected, committed=list(patches))
         if step == 'write':
@@ -507,7 +549,8 @@ class Recording:
         from utils.encryption import encrypt_audio_chunk
 
         payload = encrypt_audio_chunk(zlib.compress(wire(history)), self.uid)
-        require(len(payload) < 1_040_000, 'ledger_size')
+        reserve = NOTES_RESERVE if step == 'notes_intent' else 0
+        require(len(payload) + reserve < 1_040_000, 'ledger_size')
 
         def write(tx):
             self.read(tx)
@@ -550,6 +593,53 @@ class Recording:
                 patches.setdefault(cid, {}).update(transcript(mod, self.uid, card, inside))
         return patches
 
+    def refresh_stage(self):
+        row = self.read(None)
+        require(self.versions() == self.history['versions'], 'changed')
+        require(self.expiry > datetime.now(timezone.utc), 'expired')
+        return row
+
+    def plain_notes(self, row):
+        from models.conversation import Conversation
+        from utils.conversations.process_conversation import get_structured, ProcessingTrigger
+
+        # Run only the first-party notes stage. Preview mode omits merge, task context
+        # and app selection. Persistence stays inside the ledgered transaction below.
+        if 'notes_result' not in self.history:
+            require('notes_intent' not in self.history, 'notes_uncertain')
+            require(len(wire(row)) + NOTES_RESERVE < 1_040_000, 'document_size')
+            conversation = Conversation(
+                id=self.rid,
+                created_at=row['created_at'],
+                started_at=row['started_at'],
+                finished_at=row['finished_at'],
+                language=row.get('language') or 'en',
+                transcript_segments=segments(self.uid, row),
+                structured={},
+                v3_quiet_repair=True,
+            )
+            self.commit('notes_intent', {})
+            self.refresh_stage()
+            result, discarded = get_structured(
+                self.uid,
+                conversation.language,
+                conversation,
+                people=[],
+                trigger=ProcessingTrigger.SILENT_BACKFILL,
+                live_recap=True,
+                user_kept=True,
+            )
+            notes = result.model_dump(mode='json', include={'title', 'overview', 'sections', 'gist', 'note_claims'})
+            require(not discarded and has_notes({'structured': notes}), 'notes_missing')
+            self.history['notes_result'] = notes
+            self.commit('notes_result', {})
+            self.refresh_stage()
+        structured = dict(row.get('structured') or {})
+        for key, value in self.history['notes_result'].items():
+            if value and not structured.get(key):
+                structured[key] = value
+        return structured
+
     def current(self):
         row = self.read(None)
         if hasattr(self, 'approved'):
@@ -557,13 +647,21 @@ class Recording:
         return row
 
     def binding(self):
-        return dict(job=self.jid, version=self.version, rows=self.versions(), actions=self.actions)
+        return dict(
+            job=self.jid,
+            version=self.version,
+            rows=self.versions(),
+            actions=self.actions,
+            notes_to_write=self.notes_to_write,
+        )
 
     def repair(self, mod, storage, apply):
         row = self.current()
         uid, rid = self.uid, self.rid
         self.report['cards'] = len(self.actions)
-        if all(a == 'left_deleted' for a in self.actions.values()):
+        self.report['notes_to_write'] = int(self.notes_to_write)
+        require('notes_intent' not in self.history or 'notes_result' in self.history, 'notes_uncertain')
+        if self.actions and all(a == 'left_deleted' for a in self.actions.values()):
             self.report['cards_left_deleted'] = len(self.actions)
             raise Refused('no_card')
         old = segments(uid, row)
@@ -586,10 +684,11 @@ class Recording:
                 return 'resume_staged'
         else:
             require(not self.history, 'prior_intent')
-            # Reserve room for fingerprints, versions and the claim. The paid
-            # result replaces the claim, then the before-images replace the result.
+            # Allow for generated notes in addition to versions, fingerprints and the claim.
+            reserve = NOTES_RESERVE if self.notes_to_write else 0
             require(
-                sum(len(wire(v.to_dict())) + len(k.encode()) * 6 + 1024 for k, v in self.docs.items()) < 1_030_000,
+                sum(len(wire(v.to_dict())) + len(k.encode()) * 6 + 1024 for k, v in self.docs.items())
+                < 1_030_000 - reserve,
                 'ledger_size',
             )
             blobs = getattr(self, 'blobs', None) or listed(storage.bucket(CUSTODY_BUCKET), uid, rid)
@@ -601,24 +700,42 @@ class Recording:
                 return 'append_if_speech'
             audio = prepare(mod, storage, uid, rid, parts)
             self.commit('claim', {rid: {MARK: {'state': 'claimed', 'token': secrets.token_hex(16)}}})
-            row = self.read(None)
-            require(self.versions() == self.history['versions'], 'changed')
+            row = self.refresh_stage()
             extra = recognize(audio, self.totals)
             self.history['result'] = extra
             self.commit('staged', {})
-            row = self.read(None)
+            row = self.refresh_stage()
         require(self.versions() == self.history['versions'], 'changed')
         outcome = 'words' if extra else 'no_speech'
-        patch = dict(status='completed', finalization_status='completed', summary_retryable=False, v3_quiet_repair=True)
+        patch = (
+            {
+                'status': 'completed',
+                'finalization_status': 'completed',
+                'summary_retryable': False,
+                'v3_quiet_repair': True,
+            }
+            if self.actions
+            else {'v3_quiet_repair': True}
+        )
         patch[MARK] = {**row[MARK], 'state': 'completed'}
         patches = {rid: patch}
         if extra:
             patch.update(transcript(mod, uid, row, extra))
         if old and not row.get('has_content'):
             patch['has_content'] = True
-        patches.update(self.cards(mod, row, extra))
+        if self.actions:
+            patches.update(self.cards(mod, row, extra))
+        else:
+            if self.notes_to_write:
+                patch['structured'] = self.plain_notes({**row, **patch})
+                if row.get('home_display'):
+                    from utils.home_feed import projection
+
+                    display = projection.stamp(uid, {**row, **patch}, 'conversation')
+                    patch.update({key: display[key] for key in (projection.DISPLAY, projection.VERSION)})
+            require(shown({**row, **patch}) == shown(row), 'would_add_item')
         self.commit('write', patches)
-        if outcome == 'words' and len(patches) == 1:
+        if outcome == 'words' and len(patches) == 1 and 'structured' not in patch:
             self.totals['words_only'] += 1
         return outcome
 
@@ -675,6 +792,8 @@ class Recording:
         if apply and 'settled' not in self.history:
             self.history.update(versions=self.versions(), hashes={k: digest(self.docs[k].to_dict()) for k in hashes})
             self.commit('settled', {})
+        if not self.actions:
+            return 'notes_landed' if has_notes(row) else 'settled_without_full_notes'
         if len(hashes) == 1:
             return 'no_cards'
         self.totals['cards_with_notes'] += notes
@@ -727,7 +846,11 @@ def run(args, totals, details):
         try:
             row = item.read(None)
             require(item.version[0] == revision(snap), 'changed')
-            if action == 'apply' and MARK not in row and any(a != 'left_deleted' for a in item.actions.values()):
+            if (
+                action == 'apply'
+                and MARK not in row
+                and (not item.actions or any(a != 'left_deleted' for a in item.actions.values()))
+            ):
                 item.blobs = listed(storage.bucket(CUSTODY_BUCKET), item.uid, item.rid)
                 generations.append(digest({b.name: [str(b.generation), b.metadata] for b in item.blobs}))
         except Refused as error:

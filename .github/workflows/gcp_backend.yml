@@ -1827,6 +1827,7 @@ jobs:
                    "ERASE_FIRESTORE_PROJECT", "ERASE_FIRESTORE_DATABASE", "INTAKE_PORT", "INTAKE_TLS_CERT",
                    "INTAKE_TLS_KEY", "GO_BATCH_SESSION_EDGE_KEY", "GO_BATCH_SESSION_BUCKET", "GO_BATCH_SESSION_NAMESPACE",
                    "GO_BATCH_COMPUTE_AUDIENCE", "GO_BATCH_COMPUTE_SUBJECT", "GO_BATCH_PRIVACY_SUBJECT",
+                   "CONVERSATIONS_V3_MULTIPART_WRITES", "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT",
                    "GO_BATCH_SESSION_SUMMARY_QUEUE", "GO_BATCH_SESSION_SUMMARY_HANDLER", "GO_BATCH_SESSION_SUMMARY_INVOKER",
                    "MODULATE_API_KEY", "SONIOX_API_KEY", "GO_BATCH_SESSION_NATIVE_RECORD",
                    "GO_BATCH_ROUTE_METRICS_ENABLED", "GO_BATCH_VENDOR_CONCURRENCY", "GO_BATCH_GPU_SECOND_TRANSCRIBER",
@@ -1835,6 +1836,8 @@ jobs:
                 {replicas: .spec.replicas, account: $pod.serviceAccountName,
                  # Admission, metrics and vendor slot settings, not claim inputs (SCA-9678, SCA-10220): they may change on a running worker.
                  env: [$worker.env[] | select(
+                   # SCA-10726: who may start a multipart transcript, not a claim input.
+                   (.name == "CONVERSATIONS_V3_MULTIPART_WRITES" or .name == "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT") or
                    (.name == "GO_BATCH_SESSION_NATIVE_RECORD" or .name == "GO_BATCH_ROUTE_METRICS_ENABLED" or
                     .name == "GO_BATCH_VENDOR_CONCURRENCY" or .name == "GO_BATCH_GPU_SECOND_TRANSCRIBER" or
                     .name == "GO_BATCH_KEEP_STAGED_AUDIO" or .name == "GO_BATCH_SAVE_SESSION_AUDIO") or

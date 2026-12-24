@@ -339,6 +339,13 @@ def test_finder(setup, monkeypatch, cap, expected):
     tool.find(db, setup.bucket, START, cap, totals)
     assert totals['dead_letter'] + totals['completed'] == len(expected)
     assert totals['reads'] <= cap
+    if cap == 20:
+        db.rows[ROW].update(claims=[], structured={'title': 'Original'})
+        db.rows[USER + '/conversations/late'].update(claims=[], recording=True)
+        totals = Counter()
+        tool.find(db, setup.bucket, START, cap, totals)
+        assert totals['plain'] == totals['dead_letter'] == totals['would_add_item'] == 1
+        assert not totals['completed']
 
 
 def test_enhanced_reuses_codec(setup):
@@ -467,8 +474,8 @@ def test_apply_withdrawn_authority_before_undo(setup):
 
 @pytest.mark.parametrize('hidden', [False, True])
 def test_no_card_before_payment(setup, hidden):
-    setup.db.rows[ROW].update(claims=[], discarded=hidden)
-    with pytest.raises(tool.Refused, match='hidden' if hidden else 'no_card'):
+    setup.db.rows[ROW].update(claims=[], recording=True, discarded=hidden)
+    with pytest.raises(tool.Refused, match='hidden' if hidden else 'would_add_item'):
         setup.run()
     setup.paid.assert_not_called()
 
@@ -721,7 +728,7 @@ def test_enhanced_settle(setup, monkeypatch):
     assert setup.db.rows[CARD] == card
 
 
-def test_hidden_recordings_are_refused_before_audio(setup):
+def test_hidden_recordings_are_refused(setup):
     setup.db.rows[ROW]['discarded'] = True
     setup.bucket.list_blobs = Mock(side_effect=AssertionError('read hidden audio'))
     with pytest.raises(tool.Refused, match='hidden'):
@@ -729,11 +736,15 @@ def test_hidden_recordings_are_refused_before_audio(setup):
     setup.paid.assert_not_called()
 
 
-def test_second_run_does_not_pay_twice(setup):
+@pytest.mark.parametrize('fixture', ['setup', 'plain'])
+def test_second_run_does_not_pay_twice(request, fixture):
+    setup = request.getfixturevalue(fixture)
     setup.run()
     with pytest.raises(tool.Refused, match='claimed'):
         setup.run()
     assert setup.paid.call_count == 1
+    if fixture == 'plain':
+        setup.model.assert_called_once()
 
 
 def test_expiry_and_encryption(setup):
@@ -863,3 +874,258 @@ def test_changed_audio_generation_invalidates_approval(setup, cli):
     setup.bucket.list_blobs = lambda **_: [changed]
     assert cli('apply', '--execute', '--approve', approval, code=1)['totals']['approval']
     setup.paid.assert_not_called()
+
+
+@pytest.fixture
+def plain(setup, monkeypatch):
+    from models.structured import Structured
+    from utils.conversations import process_conversation as processor
+
+    row = setup.db.rows[ROW]
+    row.update(id='rec', created_at=START, structured={'title': 'Original', 'action_items': [{'description': 'Old'}]})
+    plain_job = setup.db.rows[JOB]
+    plain_job.update(status='completed', live_archive_wait_started_at=START, completed_at=START + timedelta(minutes=11))
+    row['finalization_status'] = 'completed'
+    del row['claims']
+    setup.db.rows.pop(CARD)
+    monkeypatch.setattr(processor.notification_db, 'get_user_time_zone', lambda *_: 'UTC')
+    monkeypatch.setattr(processor, 'resolve_output_language', lambda *_: 'en')
+    monkeypatch.setattr(processor, 'conversation_known_spellings', lambda *_: [])
+    setup.model = Mock(
+        return_value=Structured(title='New', overview='Meeting notes', action_items=[dict(description='New')])
+    )
+    monkeypatch.setattr(processor, 'get_conversation_notes', setup.model)
+    setup.effects = Mock()
+    for name in (
+        'trigger_conversation_apps',
+        '_save_action_items',
+        '_extract_memories',
+        'submit_with_context',
+        'conversation_created_webhook',
+        'dispatch_primary_notes_refresh',
+        'save_structured_vector',
+    ):
+        monkeypatch.setattr(processor, name, setup.effects)
+    return setup
+
+
+@pytest.mark.parametrize('prior', [True, False])
+def test_plain_quiet_finish(plain, prior):
+    from utils.home_feed import projection
+
+    row = plain.db.rows[ROW]
+    if prior:
+        row.update(projection.stamp('secret', row, 'conversation'))
+        row['transcript_segments'] = [word('existing', 12, 18)]
+    before = deepcopy(row)
+    assert plain.run(False).startswith('append')
+    plain.paid.assert_not_called()
+    plain.model.assert_not_called()
+    assert plain.run() == 'words'
+    now = plain.db.rows[ROW]
+    assert now['structured'] == {**before['structured'], 'overview': 'Meeting notes'}
+    assert tool.segments('secret', now) == [word()] + before['transcript_segments']
+    assert not now.get('discarded') and now['v3_quiet_repair']
+    assert now['created_at'] == now['started_at'] == START
+    if prior:
+        assert now['home_sort_at'] == before['home_sort_at']
+        assert projection.reveal_display('secret', now['home_display'])['preview'] == 'Meeting notes'
+    else:
+        assert 'home_sort_at' not in now
+    assert not any(now.get(k) for k in ('v3_pending', 'recording', 'v3_derived', 'v3_memory_pending'))
+    assert plain.item().finish(False, False) == 'notes_landed'
+    assert plain.item().finish(True, True) == 'undone'
+    assert {k: v for k, v in plain.db.rows[ROW].items() if k != tool.MARK} == before
+    with pytest.raises(tool.Refused):
+        plain.run()
+    plain.paid.assert_called_once()
+    plain.model.assert_called_once()
+    plain.effects.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        dict(discarded=True),
+        dict(home_hidden=True),
+        dict(home_list_visible=False),
+        dict(recording=True, claims=[]),
+        dict(v3_derived=True),
+        dict(structured={}, transcript_segments=[word('existing', 12, 18)]),
+        dict(structured={'title': '', 'overview': ''}, transcript_segments=[word('existing', 12, 18)]),
+    ],
+)
+def test_unlisted_before_payment(plain, change):
+    plain.db.rows[ROW].update(change)
+    before = deepcopy(plain.db.rows)
+    for apply in (False, True):
+        with pytest.raises(tool.Refused, match='hidden' if change.get('discarded') else 'would_add_item'):
+            plain.run(apply)
+    assert plain.db.rows == before
+    plain.model.assert_not_called()
+    plain.paid.assert_not_called()
+
+
+@pytest.mark.parametrize('structured', [{'title': 'Original', 'overview': 'Original notes'}, {'title': 'Original'}, {}])
+def test_failed_plain_row_stays_out_of_home(plain, structured):
+    # Home hides a failed plain row, but the conversation list shows it. A repair fills it in and keeps both.
+    row = plain.db.rows[ROW]
+    row.update(finalization_status='dead_letter', structured=structured)
+    row['transcript_segments'] = [word('existing', 12, 18)]
+    before = deepcopy(row)
+    assert tool.shown(row) == (True, False)
+    assert plain.run() == 'words'
+    now = plain.db.rows[ROW]
+    assert tool.shown(now) == (True, False)
+    assert now['finalization_status'] == 'dead_letter'
+    assert now['structured'].get('overview') == structured.get('overview', 'Meeting notes')
+    assert plain.item().finish(False, False) == 'notes_landed'
+    assert plain.item().finish(True, True) == 'undone'
+    assert {k: v for k, v in plain.db.rows[ROW].items() if k != tool.MARK} == before
+
+
+def test_recording_is_not_a_list_item(plain):
+    from database import conversations, conversations_v3_rederive, home_feed
+    from utils.home_feed import projection
+
+    row = plain.db.rows[ROW]
+    row.update(recording=True, claims=[], v3_pending=False)
+    row.update(projection.stamp('secret', row, 'conversation'))
+    assert not home_feed.is_home_visible(row)
+    assert not conversations.is_visible_conversation(row, presentation=True)
+    assert not conversations.is_visible_conversation(row)
+    row.update(transcript_segments=[word()], v3_quiet_repair=True, has_content=True)
+    assert quiet.policy.builder_eligible(row)
+    assert conversations_v3_rederive.live_source_block(row) is None
+
+
+def test_existing_notes_stay_unchanged(plain):
+    row = plain.db.rows[ROW]
+    row['structured']['overview'] = 'Old notes'
+    assert plain.run() == 'words'
+    assert plain.db.rows[ROW]['structured'] == row['structured']
+    plain.model.assert_not_called()
+    assert plain.item().finish(False, False) == 'notes_landed'
+
+
+def test_plain_uncertain_notes(plain):
+    from fastapi import HTTPException
+
+    plain.model.side_effect = RuntimeError('lost response')
+    with pytest.raises(HTTPException):
+        plain.run()
+    with pytest.raises(tool.Refused, match='notes_uncertain'):
+        plain.run()
+    plain.paid.assert_called_once()
+    plain.model.assert_called_once()
+
+
+def test_plain_resume_after_account_change(plain):
+    def revoke(*args, **kwargs):
+        plain.db.rows[USER]['private_cloud_sync_enabled'] = False
+        return plain.model.return_value
+
+    plain.model.side_effect = revoke
+    with pytest.raises(tool.Refused):
+        plain.run()
+    assert not plain.db.rows[ROW]['transcript_segments']
+    plain.db.rows[USER]['private_cloud_sync_enabled'] = True
+    with pytest.raises(tool.Refused, match='notes_uncertain'):
+        plain.run()
+    plain.paid.assert_called_once()
+    plain.model.assert_called_once()
+
+
+def test_plain_edit_after_settle(plain):
+    assert plain.run() == 'words'
+    assert plain.item().finish(False, True) == 'notes_landed'
+    plain.db.rows[ROW]['structured']['overview'] = 'Edited after settle'
+    with pytest.raises(tool.Refused, match='changed'):
+        plain.item().finish(True, True)
+
+
+@pytest.mark.parametrize('prior', [True, False])
+def test_plain_silence(plain, prior):
+    if prior:
+        plain.db.rows[ROW]['transcript_segments'] = [word('existing', 12, 18)]
+    plain.paid.side_effect = lambda *_: []
+    assert plain.run() == 'no_speech'
+    assert plain.model.call_count == int(prior)
+    assert plain.item().finish(False, False) == ('notes_landed' if prior else 'settled_without_full_notes')
+    assert plain.item().finish(True, True) == 'undone'
+
+
+def test_plain_enhanced(plain):
+    from utils import encryption
+
+    plain.mod.encryption = encryption
+    plain.db.rows[USER]['data_protection_level'] = 'enhanced'
+    plain.db.rows[ROW]['data_protection_level'] = 'enhanced'
+    assert plain.run() == 'words'
+    row = plain.db.rows[ROW]
+    assert SPEECH not in row['transcript_segments']
+    assert tool.segments('secret', row) == [word()]
+    assert plain.item().finish(False, False) == 'notes_landed'
+    assert plain.item().finish(True, True) == 'undone'
+
+
+@pytest.mark.parametrize('step', ['notes_intent', 'notes_result'])
+def test_crash_after_notes_commit(plain, monkeypatch, step):
+    commit = tool.Recording.commit
+
+    def crash(self, phase, patches):
+        commit(self, phase, patches)
+        if phase == step:
+            raise OSError()
+
+    with monkeypatch.context() as m:
+        m.setattr(tool.Recording, 'commit', crash)
+        with pytest.raises(OSError):
+            plain.run()
+    item = plain.item()
+    item.read(None)
+    assert item.history[step]
+    assert b'Meeting notes' not in plain.db.rows[item.ledger.path]['payload']
+    if step == 'notes_intent':
+        with pytest.raises(tool.Refused, match='notes_uncertain'):
+            plain.run()
+        plain.model.assert_not_called()
+    else:
+        assert plain.run() == 'words'
+        assert plain.db.rows[ROW]['structured']['overview'] == 'Meeting notes'
+        plain.model.assert_called_once()
+    plain.paid.assert_called_once()
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_plain_numbered_plan_settle_and_undo(plain, cli, existing):
+    row = plain.db.rows[ROW]
+    if existing:
+        row['notes'] = 'Original'
+    before = deepcopy(row)
+    plan = cli('plan')
+    (detail,) = plan['rows']
+    assert detail['number'] == 1 and detail['notes_to_write'] == int(not existing)
+    plain.model.assert_not_called()
+    plain.paid.assert_not_called()
+    for action, outcome in [('apply', 'words'), ('settle', 'notes_landed'), ('undo', 'undone')]:
+        approval = plan['approval'] if action == 'apply' else cli(action)['approval']
+        assert cli(action, '--execute', '--approve', approval)['totals'][outcome] == 1
+    assert {k: v for k, v in plain.db.rows[ROW].items() if k != tool.MARK} == before
+    assert plain.model.call_count == int(not existing)
+
+
+def test_plain_notes_bound_to_approval(plain, cli):
+    approval = cli('plan')['approval']
+    plain.db.rows[ROW]['notes'] = 'Existing'
+    assert cli('apply', '--execute', '--approve', approval, code=1)['totals']['approval']
+    plain.paid.assert_not_called()
+    plain.model.assert_not_called()
+
+
+def test_plain_notes_budget_before_payment(plain):
+    plain.db.rows[ROW]['padding'] = 'x' * 980_000
+    with pytest.raises(tool.Refused, match='ledger_size'):
+        plain.run()
+    plain.paid.assert_not_called()
+    plain.model.assert_not_called()

@@ -39,6 +39,7 @@ import 'package:omi/pages/action_items/action_items_page.dart';
 import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/action_items/widgets/task_selection_action_bar.dart';
+import 'package:omi/pages/apps/widgets/persona_sources_sheet.dart';
 import 'package:omi/pages/conversations/widgets/merge_action_bar.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
@@ -679,6 +680,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _maybeOfferHomePrompts() async {
+    await _maybeAskPersonaSources();
     await _maybeAskRecapNotifications();
     // Already queued from an earlier open that Home was covered for: try them again now.
     PromptQueue.instance.pump();
@@ -704,6 +706,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         if (outcome == RecapNotificationOutcome.viewRecap) {
           await routeToPage(context, DailySummaryDetailPage(summaryId: check.recap.id, summary: check.recap));
         }
+      },
+    );
+  }
+
+  /// Asks the owner of a public persona what it may use, once ([PersonaSourcesAsk]).
+  Future<void> _maybeAskPersonaSources() async {
+    final ask = PersonaSourcesAsk.instance;
+    final uid = SharedPreferencesUtil().uid;
+    final persona = await ask.check();
+    if (persona == null || !mounted) return;
+    PromptQueue.instance.enqueue(
+      PersonaSourcesAsk.promptId,
+      PromptPriority.low + 2,
+      canShowNow: _homeIsVisible,
+      show: (_) async {
+        // It may have waited behind a recording: the owner can have answered in Settings since.
+        final current = await ask.check();
+        if (current == null || !mounted || SharedPreferencesUtil().uid != uid || _homePromptShownThisOpen) return;
+        if (!_homeIsVisible() || PromptQueue.instance.blocked()) return;
+        _homePromptShownThisOpen = true;
+        await ask.show(context, current);
       },
     );
   }
@@ -1179,6 +1202,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       'device-tutorial',
       'firmware-announcements',
       'recap-notifications',
+      PersonaSourcesAsk.promptId,
       PendantStopQuestion.promptId,
     ]) {
       PromptQueue.instance.remove(id);

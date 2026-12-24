@@ -52,7 +52,8 @@ gcloud run jobs delete backend-sync-live-archive --project=based-hardware --regi
 
 Use each dry run's `approval` for its matching action. Plan is dry apply.
 The digest binds action, ordered picks, job, recording, eligible card and
-ledger versions, card decisions and the selected audio generations and metadata. At most five picks per write. Reports
+ledger versions, `notes_to_write`, card decisions and the selected audio
+generations and metadata. At most five picks per write. Reports
 include numbered rows up to ten picks. Check every outcome. Stop on a
 refusal or unexpected result. Replan changed rows and shared cards separately.
 Reads, silence, missing bounds and uncovered seconds are counts or estimates,
@@ -60,12 +61,19 @@ never cost. Card intersections are upper bounds until recognition.
 
 ## Safety and retention
 
-Discarded recordings, missing cards and privacy failures stop repair before
-payment. Live encrypted audio excludes sync copies, proven sync windows and
+Discarded recordings, recordings with only deleted cards and privacy
+failures stop repair before payment. Live encrypted audio excludes sync copies, proven sync windows and
 existing speech. Words crossing gaps are withheld. The original order, dates,
 titles, notes and edits survive. Finished cards receive no work. Eligible
 transcription failures receive only quiet processing, even on silence. Shared
 failures wait for their other recording. No notifications, tasks or recap.
+
+A plain conversation without claims must already appear in the conversation
+list. A recording without claims or a change in list or Home visibility
+returns `would_add_item`. Discarded rows return `hidden`. Status and existing
+notes stay intact. A plan with `notes_to_write=1` fills missing notes quietly
+if speech exists. A saved notes result resumes without another call. Stop
+and investigate `notes_uncertain` if only the notes intent was saved.
 
 The recording claim commits with the intent before one Modulate request.
 A claim without a result requires investigation. Never clear it. A staged

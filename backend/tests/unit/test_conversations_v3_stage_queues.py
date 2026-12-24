@@ -621,9 +621,13 @@ class SweepQuery(StrictFirestore):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('reclaim', 'retirement_fails'), [('off', False), ('on', False), ('on', True)])
+@pytest.mark.parametrize(
+    ('reclaim', 'retirement_fails', 'writes'),
+    # Reclamation follows its own switch only: parts retired while writes are off still drain.
+    [('off', False, 'on'), ('on', False, 'on'), ('on', True, 'on'), ('on', False, 'off')],
+)
 async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
-    monkeypatch, inline, tasks, reclaim, retirement_fails
+    monkeypatch, inline, tasks, reclaim, retirement_fails, writes
 ):
     def doc(uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
@@ -635,8 +639,8 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
     monkeypatch.setattr(store, 'get_firestore_client', lambda: SweepQuery(owed))
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
     off(monkeypatch)
-    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
-    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', writes)
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all' if writes == 'on' else '')
     monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_RECLAIM', reclaim)
     reliability_experiments.configure_resolver(lambda key, uid: (key, uid) == (handoff.FLAG, 'staged'))
     woken = []
