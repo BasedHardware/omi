@@ -319,7 +319,7 @@ class MobileBatchBuffer {
     if (indexed != null) {
       // Nobody else deletes the file being written or the sealed ones still being published.
       final own = _pendingSeals.length + (_wal == null ? 0 : 1);
-      if (_files <= own || indexed.files >= _fileLimit || indexed.bytes >= maxBytes) return;
+      if (_files <= own || indexed.files >= maxFiles || indexed.bytes >= maxBytes) return;
       final counts = (indexed, _files, _bytes);
       if (counts != _refusedCounts) {
         _refusedCounts = counts;
