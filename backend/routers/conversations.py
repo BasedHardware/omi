@@ -1446,6 +1446,9 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
     if future.cancelled():
         return
     error = future.exception()
+    if isinstance(error, ConversationMarkersUnavailable) and error.budget_or_timeout:
+        # The wall deadline already handled this abandoned read.
+        return
     if error is not None and not isinstance(error, ListReadBudgetExhausted):
         logger.error(
             'conversation_list_abandoned_work_failed',
@@ -1606,6 +1609,8 @@ def get_conversations(
             # The index was rolled back for this owner: its continuation restarts at page one.
             page_offset, page_cursor = 0, None
         read_options = {'metadata_only': True, 'on_prepared': record_prepared} if wall_budget else {}
+        if wall_budget and accepts_compact:
+            read_options['rewind_prepared'] = rewind_prepared
         options = dict(
             include_discarded=include_discarded,
             statuses=status_filter,
@@ -1658,6 +1663,9 @@ def get_conversations(
     def record_prepared(row, checkpoint):
         prepared.append((row, checkpoint))
 
+    def rewind_prepared(count):
+        del prepared[-count:]
+
     try:
         raw, page_result, show_held = (
             _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
@@ -1668,12 +1676,18 @@ def get_conversations(
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
-    except ConversationMarkersUnavailable as error:
-        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
-    except ListReadBudgetExhausted as error:
-        if budget.visibility_pending:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
+        # The worker can still be running. Only on_prepared checkpoints have
+        # passed visibility and preparation, including during a lean refill.
+        scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
+        if isinstance(error, ConversationMarkersUnavailable):
+            if not scanned or not error.budget_or_timeout:
+                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+            budget.mark_partial()
+        elif budget.visibility_pending and not scanned:
             raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
-        budget.mark_exhausted(error.reason)
+        else:
+            budget.mark_exhausted(error.reason)
         record_fallback(
             component='firestore_read',
             from_mode='complete_page',
@@ -1682,12 +1696,11 @@ def get_conversations(
             outcome='degraded',
             log=logger,
         )
-        scanned = prepared.copy()
-        rows = [row for row, _ in scanned if row is not None]
+        rows = [row for row, _ in scanned]
         # A wall deadline can expire before the reader publishes its first
         # checkpoint. Keep the caller at the same offset and report that the
         # incomplete scan may have more rows, so pagination can retry it.
-        page_result = scanned[-1][1] if scanned else {'storage_rows': 0, 'has_more': True}
+        page_result = dict(scanned[-1][1], has_more=True) if scanned else {'storage_rows': 0, 'has_more': True}
         show_held = default_home and read_mode == 'legacy'
 
     read_done = time.monotonic()
