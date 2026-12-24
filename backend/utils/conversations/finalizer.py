@@ -23,6 +23,7 @@ from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
 from config.server_batch import has_retained_audio as server_batch_has_retained_audio
 from config.server_batch import live_audio_uncommitted as server_batch_live_audio_uncommitted
+from config.server_batch import no_live_audio_evidence
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
 
@@ -162,9 +163,10 @@ def _go_holds_only_audio(row: dict[str, Any]) -> bool:
     transactions require a durable first-frame mark for a first commit. Unacknowledged frames stay on the phone.
     """
     return bool(
-        listen_reconnect.producer(row)
+        row.get(GO_SESSION_BINDING)
+        and listen_reconnect.producer(row)
         and row.get('record_audio_closed') is True
-        and server_batch_audio.go_upload_without_live_audio(row)
+        and no_live_audio_evidence(row)
     )
 
 
@@ -255,7 +257,7 @@ async def _registration_window(
             row.get('server_batch_audio_closed') and not row.get('transcript_segments')
         ):
             return 'ready'
-    elif row.get('transcript_segments') and server_batch_audio.go_upload_without_live_audio(row):
+    elif row.get('transcript_segments') and row.get(GO_SESSION_BINDING) and no_live_audio_evidence(row):
         # The normal close may still arrive. Without a reconnect producer even
         # a closed recording needs the archive fence before we can skip registration.
         go_session_id = row[GO_SESSION_BINDING]

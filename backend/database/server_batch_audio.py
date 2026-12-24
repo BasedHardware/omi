@@ -7,12 +7,12 @@ from typing import Any, Literal
 from google.cloud import firestore
 
 from config import listen_reconnect
-from config.capture_retention import RETAINED_AT
 from config.server_batch import (
     MARKER,
     PREVIEW_CUSTODY_MARKER,
     has_retained_audio,
     language_compatible,
+    no_live_audio_evidence,
     owned as server_batch_owned,
 )
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
@@ -37,32 +37,6 @@ def _bound_job(client, transaction, row, uid, conversation_id):
     return job
 
 
-def go_upload_without_live_audio(row: dict[str, Any]) -> bool:
-    """A bound Go upload with no evidence of a separate live or pusher obligation.
-
-    This alone cannot exempt a recording from registration. The producer or the
-    missing-window transaction must also fence a late first commit.
-    """
-    return bool(
-        row.get(GO_SESSION_BINDING)
-        and server_batch_owned(row)
-        and row.get('status') in {'processing', 'completed'}
-        and not row.get('server_batch_audio_received')
-        and not has_retained_audio(row)
-        and RETAINED_AT not in row
-        and not any(
-            row.get(key)
-            for key in (
-                'record_upload_revision',  # Opening an upload session alone can advance it.
-                'record_wal_handoff_present',
-                'record_upload_failed',
-                'record_upload_sessions',
-                'record_audio_partial',
-            )
-        )
-    )
-
-
 def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_session_id=None, firestore_client=None):
     """Serialize the notes fallback against the first stamp. A winning stamp needs a fresh admission."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -85,7 +59,7 @@ def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_
             lease = listen_reconnect.utc(producer.get('lease_expires_at'))
             if (
                 row.get(GO_SESSION_BINDING) != go_session_id
-                or not go_upload_without_live_audio(row)
+                or not no_live_audio_evidence(row)
                 or not row.get('transcript_segments')
                 or (producer and row.get('record_audio_closed') is True)
                 or (producer.get('phase') == 'active' and lease and lease > datetime.now(timezone.utc))
@@ -245,7 +219,7 @@ def note_server_batch_audio_received(
                 listen_reconnect.producer(row)
                 and (row.get('status') != 'in_progress' or row.get('server_batch_audio_closed'))
             )
-            or (row.get('server_batch_audio_closed') and go_upload_without_live_audio(row))
+            or (row.get('server_batch_audio_closed') and row.get(GO_SESSION_BINDING) and no_live_audio_evidence(row))
             or not listen_reconnect.write_owned(row, producer_token)
             or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         ):
