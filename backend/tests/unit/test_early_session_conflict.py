@@ -498,7 +498,7 @@ def test_every_answer_is_byte_identical_with_the_switch_on_and_off(send, name):
 
 
 @pytest.mark.parametrize('jobs', [1, 4])
-def test_a_session_mismatch_costs_nine_reads_and_no_staging_or_hashing(send, jobs):
+def test_a_session_mismatch_costs_ten_reads_and_no_staging_or_hashing(send, jobs):
     def recorded(rows):
         segments = [f'segment-{n}' for n in range(jobs)]
         rows['batch_pipeline_prod_intakes', 'bp_' + RECORD] = {'segment_ids': segments}
@@ -510,7 +510,7 @@ def test_a_session_mismatch_costs_nine_reads_and_no_staging_or_hashing(send, job
     assert (off.staged, off.hashed) == (1, 2)  # content id and clock-anchor key
     assert (on.staged, on.hashed) == (0, 0)
     # Billed reads after the admission gates both routes share, the early check's own included.
-    assert (on.reads, off.reads) == (9, 19 + jobs)
+    assert (on.reads, off.reads) == (10, 19 + jobs)
 
 
 @pytest.mark.parametrize('name', [name for name, case in CASES.items() if case.outcome == HIT])

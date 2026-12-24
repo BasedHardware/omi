@@ -149,7 +149,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'once per qualifying late upload; no recurring selector or cursor',
         date(2027, 1, 31),
         'delete with SYNC_EARLY_SESSION_CONFLICT_ENABLED',
-        '1aafbdfa72df863d7111d2de3c049719ad3cd311c411b3f818fee4faba2682e9',
+        'b5ffebb360319169c82daeb37e3a561eee9d220b3ef278144a5cc683a95e855a',
     ),
     'database.missing_target_placement_reads.committed_between': SelectorException(
         'omi-pipeline',

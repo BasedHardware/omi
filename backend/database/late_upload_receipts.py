@@ -14,15 +14,18 @@ def has_deciding_receipt(client: Any, uid: str, record_content_id: str, *, trans
 
     The rows that matter, whichever bytes were sent: a file the owner cancelled, a Go receipt bound to this
     recording, or Go's own fence on it. Python's aliases for the recording match the query but change nothing.
-    Bills one read when nothing matches. A full page may hide a row, so it counts as deciding.
+    Bills two reads when nothing matches. A full page may hide a row, so it counts as deciding.
     """
-    ledger = sync_content_document(client, uid, record_content_id).parent
-    query = ledger.where(
+    fence = sync_content_document(client, uid, record_content_id)
+    fence_row = fence.get(transaction=transaction).to_dict() or {}
+    if fence_row.get('engine') == 'go':
+        return True
+    # The fence is its own read: Firestore refuses a document-name branch in this OR without a new index.
+    query = fence.parent.where(
         filter=Or(
             [
                 FieldFilter('status', '==', 'owner_cancelled'),
                 FieldFilter('record_content_id', '==', record_content_id),
-                FieldFilter('__name__', '==', ledger.document(record_content_id)),
             ]
         )
     )

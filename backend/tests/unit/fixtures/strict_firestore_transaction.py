@@ -545,20 +545,16 @@ class StrictFirestoreIdQuery:
         for leaf in filter.filters:
             if not isinstance(leaf, FieldFilter) or leaf.op_string != '==':
                 raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
-            if leaf.field_path == '__name__' and not isinstance(leaf.value, StrictFirestoreDocument):
-                raise InvalidFirestoreValueError('__key__ filter value must be a Key')
+            if leaf.field_path == '__name__':
+                # Production refuses a document-name branch without a composite index.
+                raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         result = self._copy()
         result._any = filter
         return result
 
-    def _matches_any(self, path: tuple[str, ...], value: dict[str, Any]) -> bool:
+    def _matches_any(self, value: dict[str, Any]) -> bool:
         return self._any is None or any(
-            (
-                path == leaf.value.path
-                if leaf.field_path == '__name__'
-                else leaf.field_path in value and value[leaf.field_path] == leaf.value
-            )
-            for leaf in self._any.filters
+            leaf.field_path in value and value[leaf.field_path] == leaf.value for leaf in self._any.filters
         )
 
     def select(self, fields: tuple[str, ...]) -> StrictFirestoreIdQuery:
@@ -591,7 +587,7 @@ class StrictFirestoreIdQuery:
         for path, value in sorted(self._database.rows.items()):
             if (
                 path[:-1] == self._path
-                and self._matches_any(path, value)
+                and self._matches_any(value)
                 and all(
                     field in value and (value[field] == expected if op == '==' else value[field] in expected)
                     for field, op, expected in self._filters

@@ -8,15 +8,15 @@ qualify. The counter below measures the real share.
 
 `utils/batch_pipeline/early_session_conflict.py` now runs after every admission gate and before staging. For an
 owner in Go custody, one read-only snapshot checks the binding, owner pin, account and conversation privacy, the
-Record row, and one ledger query for any receipt that could change the answer. A probe then rules out a repaired
+Record row, and any receipt that could change the answer. A probe then rules out a repaired
 capture clock. Any hit, other state or error takes the full route.
 
 The status, headers and body do not change, and neither do the refusal's attribution labels. An open live recording
 (SCA-10615) keeps its paced 503 and retry header. Owners in Python custody always take the full route: an earlier
 receipt answers them, and only the hash can find it.
 
-**Reads after the shared gates, per refusal:** 19 plus one per record job before, 9 after, counted over the unit
-matrix. A qualifying upload whose binding matches costs one extra read, and a later mismatch up to nine.
+**Reads after the shared gates, per refusal:** 19 plus one per record job before, 10 after, counted over the unit
+matrix. A qualifying upload whose binding matches costs one extra read, and a later mismatch ten, or up to 13 with existing receipts.
 
 **Measurements:** the 1% refused-speech sample never covered Go-custody owners, so it is unaffected. The rollover
 probe selects by content hash, so the early check stands aside while `RECORD_WAL_ROLLOVER_SHADOW_PERMILLE` is set.
