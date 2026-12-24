@@ -209,7 +209,7 @@ def purge_user_subtree(
     preserved_creator_app_ids: set[str] = set()
     deleted_popular = False
     for doc_id, app in _creator_owned_apps(uid, client):
-        if not isinstance(doc_id, str) or not doc_id:
+        if not doc_id:
             raise ValueError('creator-owned app missing id during account deletion')
         if doc_id in preserved_ids:
             preserved_creator_app_ids.add(doc_id)

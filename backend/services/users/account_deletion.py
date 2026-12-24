@@ -482,10 +482,10 @@ def background_wipe_user_data(
         # removing Auth, or erasing any data if the creator-app holdback list cannot
         # be read or validated.
         current_operation = 'plugin_holdback_read'
-        raw_preserved: object = read_preserved_plugin_app_ids(uid, require_marker=True)
-        if not isinstance(raw_preserved, frozenset):
+        raw_preserved: Any = read_preserved_plugin_app_ids(uid, require_marker=True)
+        if type(raw_preserved) is not frozenset:
             raise PluginHoldbackReadError('plugin holdback reader returned unexpected type')
-        preserved_plugin_app_ids: frozenset[str] = raw_preserved
+        preserved_plugin_app_ids: frozenset[str] = cast(frozenset[str], raw_preserved)
         # Transition to ``running`` so the reconciler can distinguish a
         # genuinely orphaned ``pending`` marker (queued but never started)
         # from a wipe that is actively executing. Without this, a slow wipe
