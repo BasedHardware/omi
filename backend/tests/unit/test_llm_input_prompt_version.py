@@ -122,7 +122,9 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-18 adds the task ownership and implicit-commitment rules (SCA-10325).
         # Re-pinned in place (from-segments durable handoff): a dependency deadline in the notes step now always
         # raises TimeoutError. Prompt inputs and output are unchanged, so notes-18 checkpoints stay reusable.
-        'notes-18': 'c79090d2d13073f9a1261fa7a1d0f1f1427ec9454018fa93307f2478084efa2b',
+        # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
+        # without changing what any account sends, so notes-18 checkpoints stay reusable.
+        'notes-18': '2e671cc19fee39676b3a71f1f34ebe40cfd211a7527f38d2559550bce64c613e',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

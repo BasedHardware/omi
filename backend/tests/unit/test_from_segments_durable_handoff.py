@@ -1,6 +1,7 @@
 """POST /v1/conversations/from-segments stores the transcript and leaves the notes to the finalization job."""
 
 import copy
+import threading
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 import database.conversations as conversations_db
+from database import legal_holds
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
 from utils.conversations import finalizer
@@ -201,6 +203,7 @@ async def test_finalization_job_stops_for_a_deleted_upload(store, monkeypatch, t
     store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
     delete = MagicMock()
     monkeypatch.setattr(finalizer.conversations_db, 'delete_conversation', delete)
+    monkeypatch.setattr(finalizer, 'assert_account_deletion_permitted', lambda _uid: None)
 
     disposition, _data, _conversation = await finalizer._load_admitted_conversation(
         'uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE
@@ -217,3 +220,59 @@ def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store
 
     assert response.status_code == 200
     assert response.json()['status'] == 'deleted'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('error', 'fenced'),
+    [(legal_holds.LegalHoldActive('held'), True), (legal_holds.LegalHoldAuthorityUnavailable('down'), False)],
+)
+async def test_finalization_job_never_erases_an_upload_a_legal_hold_may_retain(store, monkeypatch, error, fenced):
+    store.tombstones.add('session-1')
+    store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
+    delete = MagicMock()
+    monkeypatch.setattr(finalizer.conversations_db, 'delete_conversation', delete)
+    monkeypatch.setattr(finalizer, 'assert_account_deletion_permitted', MagicMock(side_effect=error))
+    load = finalizer._load_admitted_conversation('uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE)
+
+    if fenced:
+        assert (await load)[0] == finalizer.ConversationFinalizationDisposition.fenced
+    else:
+        with pytest.raises(legal_holds.LegalHoldAuthorityUnavailable):
+            await load
+    delete.assert_not_called()
+
+
+def test_an_upload_no_retry_can_match_waits_for_its_notes(store, client, monkeypatch):
+    body = _body()
+    del body['client_session_id'], body['started_at']
+    get, polls = store.get, []
+
+    def finish_after_the_ordinary_wait(uid, conversation_id, **kwargs):
+        polls.append(conversation_id)
+        if len(polls) == 20:  # 20 polls of 0.01 s: past the 0.05 s wait of an upload that can be sent again
+            store.finish()
+        return get(uid, conversation_id, **kwargs)
+
+    monkeypatch.setattr(conversations_db, 'get_conversation', finish_after_the_ordinary_wait)
+
+    response = client.post(PATH, json=body)
+
+    assert response.status_code == 200
+    assert response.json()['status'] == 'completed'
+    assert len(store.rows) == len(store.jobs) == 1
+
+
+def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, monkeypatch):
+    threads = []
+    monkeypatch.setattr(developer, 'has_byok_keys', lambda: True)
+    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
+
+    def inline(_uid, upload, **_kwargs):
+        threads.append(threading.current_thread().name)
+        return developer.ConversationResponse(id=upload.conversation_id, status='completed', discarded=False)
+
+    monkeypatch.setattr(developer, '_process_from_segments_inline', inline)
+
+    assert client.post(PATH, json=_body()).status_code == 200
+    assert [name.startswith('from-segments') for name in threads] == [True]

@@ -356,6 +356,15 @@ sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_
 auth_deadline_executor = MonitoredThreadPoolExecutor(
     name="auth_deadline", max_workers=16, max_queue_size=64, thread_name_prefix="auth-deadline"
 )
+# Uploads no durable job can take run their notes here, and may outlive the HTTP wait.
+# Bounded and apart from the shared postprocess pool, which they could otherwise fill.
+from_segments_executor = MonitoredThreadPoolExecutor(
+    name="from_segments",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="from-segments",
+)
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
 record_language_executor = MonitoredThreadPoolExecutor(
@@ -477,6 +486,7 @@ _ALL_EXECUTORS = [
     batch_vocabulary_executor,
     sync_executor,
     auth_deadline_executor,
+    from_segments_executor,
     record_language_executor,
     intake_vad_executor,
     postprocess_executor,

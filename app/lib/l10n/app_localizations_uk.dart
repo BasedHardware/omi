@@ -34,6 +34,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get deleteConversationTitle => 'Видалити розмову?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Хмарні копії буде видалено з вашого облікового запису й усіх синхронізованих пристроїв. Після завершення часу на скасування відновити їх буде неможливо.';
+
+  @override
   String get deleteConversationMessage => 'Це також видалить пов\'язані спогади, завдання та аудіофайли.';
 
   @override

@@ -149,6 +149,7 @@ from utils.conversations.meeting_receipt import (
 )
 from utils.executors import (
     db_executor,
+    from_segments_executor,
     postprocess_executor,
     run_blocking,
     start_background_task,
@@ -176,6 +177,9 @@ FROM_SEGMENTS_CLAIM_STALE_AFTER = timedelta(minutes=15)
 # that snapshot), so the upload answers 200 only once the notes exist. It waits this long,
 # then answers the retryable 503 while the durable job carries on.
 FROM_SEGMENTS_RESPONSE_WAIT_SECONDS = 20.0
+# An upload with no session id and no start time gets a new identity each time it is sent, so a
+# retry would store it twice. Its one response waits for the notes.
+FROM_SEGMENTS_UNREPEATABLE_WAIT_SECONDS = 300.0
 FROM_SEGMENTS_POLL_SECONDS = 1.0
 
 _FROM_SEGMENTS_CONVERSATION_NAMESPACE = uuid.UUID('fb2f1f36-3c84-47a4-9c62-b3f6fdb3fd13')
@@ -2568,10 +2572,10 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
 
 
 async def _await_from_segments(
-    uid: str, request: CreateConversationFromTranscriptRequest, conversation_id: str
+    uid: str, request: CreateConversationFromTranscriptRequest, conversation_id: str, wait_seconds: float
 ) -> ConversationResponse:
     """Answer with the finished conversation, or the retryable 503 while it is still being written."""
-    deadline = time.monotonic() + FROM_SEGMENTS_RESPONSE_WAIT_SECONDS
+    deadline = time.monotonic() + wait_seconds
     while True:
         conversation = await run_blocking(
             db_executor,
@@ -2617,14 +2621,15 @@ async def create_conversation_from_segments_user(
     client_kind = extract_client_kind(http_request)
     app_build = extract_app_build(http_request)
     request = developer_segments.repair_segments(request, client_kind)
+    wait_seconds = FROM_SEGMENTS_RESPONSE_WAIT_SECONDS
     if not request.client_session_id:
         # Every upload gets a retry identity. One with no clock of its own cannot be
         # told apart from another with the same words, so it gets a fresh one.
-        session_id = (
-            _derived_client_session_id(uid, request)
-            if request.started_at or request.sent_blank_client_session_id
-            else f'unkeyed:{uuid.uuid4()}'
-        )
+        if request.started_at or request.sent_blank_client_session_id:
+            session_id = _derived_client_session_id(uid, request)
+        else:
+            session_id = f'unkeyed:{uuid.uuid4()}'
+            wait_seconds = FROM_SEGMENTS_UNREPEATABLE_WAIT_SECONDS
         request = request.model_copy(update={'client_session_id': session_id})
     # BYOK keys live only in this request, so a durable job cannot use them.
     durable = (
@@ -2654,16 +2659,16 @@ async def create_conversation_from_segments_user(
     elif upload.conversation is not None:
         worker = start_background_task(
             run_blocking(
-                postprocess_executor,
+                from_segments_executor,
                 partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build),
             ),
             name='from_segments_processing',
         )
-        done, _ = await asyncio.wait({worker}, timeout=FROM_SEGMENTS_RESPONSE_WAIT_SECONDS)
+        done, _ = await asyncio.wait({worker}, timeout=wait_seconds)
         if not done:
             raise retryable_processing_response('from_segments_processing_in_flight')
         return worker.result()
-    return await _await_from_segments(uid, upload.request, upload.conversation_id)
+    return await _await_from_segments(uid, upload.request, upload.conversation_id, wait_seconds)
 
 
 @router.post(

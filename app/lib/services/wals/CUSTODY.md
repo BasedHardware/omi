@@ -453,7 +453,9 @@ Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend
 the recording-wide wait for unsent files. Within a pass, files on a daily
 probe go after all other pending audio and never share its requests, so a pass
-that is cut short sends unseen audio before asking about refused files again. Earlier parks have no stored
+that is cut short sends unseen audio before asking about refused files again.
+Only a file with a known capture time, in the last 3 days before
+`serverSyncLookbackSeconds`, keeps its oldest-first place. Earlier parks have no stored
 reason and remain parked. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
@@ -747,7 +749,12 @@ production admission window (`serverSyncLookbackSeconds`, mirroring
 `SYNC_BACKFILL_MAX_AGE_SECONDS` since #25677). A dev build against a 30-day dev
 server adopts 30–58-day orphans that the server then refuses; the row stays held
 as `outsideRecoveryWindow` and its audio is retained, so that mismatch only costs
-a refused request. Older audio
+a refused request. One such refusal also retires every waiting row with an equal or
+earlier real start time. Rows dated before 2024 (0 = unknown) only look old (VP-04): the
+server refuses 0 as `invalid_capture_time` and reads the other times as now. A refused request that holds one is sent
+again file by file. If the server refuses such a file on its own, it refused the clock:
+the file goes on the `invalid_capture_time` retry (daily for a week, then weekly) and
+sorts behind all dated audio. Older audio
 stays on disk. A different account's owner in any custody source prevents
 single-owner proof; at least one index/memory row must prove the current owner.
 Rows with no recorded account (unstamped or the anonymous `legacy` marker,

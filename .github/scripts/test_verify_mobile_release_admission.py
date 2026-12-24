@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import os
+import re
 import subprocess
 from unittest.mock import patch
 
@@ -369,6 +370,8 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             with self.subTest(expected=key):
                 self.assertIn("merge_group", aggregate_env[key])
                 self.assertIn("workflow_dispatch", aggregate_env[key])
+        for job_id in ("dart-tests-kiritimati", "dart-tests-pago-pago"):
+            self.assertNotIn("github.event_name == 'push'", parsed["jobs"][job_id]["if"])
         self.assertIn("workflow_dispatch", parsed["jobs"]["android-emulator-checks"]["if"])
         self.assertIn("always()", parsed["jobs"]["mobile-release-eligibility"]["if"])
         self.assertIn("github.event_name == 'schedule'", parsed["jobs"]["post-merge-failure-issues"]["if"])
@@ -379,6 +382,44 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', detect_changes)
         self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', detect_changes)
         self.assertIn('FILES=$(scripts/changed-files "$DIFF_SPEC")', detect_changes)
+
+    def test_job_selection_matches_what_the_aggregate_requires(self) -> None:
+        import yaml
+
+        jobs = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())["jobs"]
+        expected = jobs["mobile-release-eligibility"]["steps"][0]["env"]
+
+        def selected(condition: str, event: str, nightly: str = "") -> bool:
+            # Every path selector is true: an app change that owns all the lanes.
+            text = re.sub(r"needs\.changes\.outputs\.\w+", "'true'", condition.removeprefix("${{").removesuffix("}}"))
+            for name, value in (
+                ("needs.changes.result", "success"),
+                ("inputs.nightly_main_sha", nightly),
+                ("github.event_name", event),
+            ):
+                text = text.replace(name, repr(value))
+            text = text.replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
+            # A leftover name raises, so an unknown term fails the test.
+            return bool(eval(" ".join(text.split()), {"__builtins__": {}}))
+
+        everywhere = {"pull_request", "push", "schedule", "workflow_dispatch", "nightly"}
+        lanes = {
+            "android-compile-smoke": ("ANDROID_COMPILE_EXPECTED", everywhere - {"pull_request"}),
+            "android-unit-tests": ("ANDROID_UNIT_EXPECTED", everywhere),
+            "android-emulator-checks": ("EMULATOR_EXPECTED", everywhere),
+            "journeys-hermetic": ("JOURNEYS_EXPECTED", everywhere),
+            "dart-tests-kiritimati": ("DART_TIMEZONE_EXPECTED", everywhere - {"pull_request", "push"}),
+            "dart-tests-pago-pago": ("DART_TIMEZONE_EXPECTED", everywhere - {"pull_request", "push"}),
+        }
+        for job_id, (key, events) in lanes.items():
+            for event in sorted(everywhere):
+                with self.subTest(job_id=job_id, event=event):
+                    # The nightly workflow calls this one from its own schedule or a manual run.
+                    names = ("schedule", "workflow_dispatch") if event == "nightly" else (event,)
+                    for name in names:
+                        args = (name, SHA if event == "nightly" else "")
+                        self.assertEqual(selected(jobs[job_id]["if"], *args), event in events)
+                        self.assertEqual(selected(expected[key], *args), event in events)
 
     def hotfix_proof(self, platform: str = "ios") -> dict[str, object]:
         dispatch = {"event": "workflow_dispatch", "head_branch": "release/ota-3.44.9", "head_repository": REPOSITORY}

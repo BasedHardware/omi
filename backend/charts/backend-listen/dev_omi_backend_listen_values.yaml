@@ -231,7 +231,7 @@ env:
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
     value: "true"
   - name: BATCH_GO_USAGE_PUBLISH_ENABLED
-    value: "false"
+    value: "true"
   - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
@@ -364,10 +364,6 @@ env:
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
   - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
-  - name: NOTES_PACKET_V2_MODE
-    value: "off"
-  - name: CALLS_RECAP_MODE
     value: "off"
   # Keep these aligned with the development GitHub environment variables used
   # by the Cloud Run backend; api.omiapi.com is served by backend-listen.

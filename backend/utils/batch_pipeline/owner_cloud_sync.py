@@ -19,11 +19,13 @@ def owner_cloud_sync(client: Any, binding: Any, transaction: Any = None) -> bool
     Read in the assignment transaction, an opt-out that commits first is seen and one that
     commits later aborts the assignment. A binding without sync reads nothing.
     """
-    if not binding.private_cloud_sync_enabled:
-        return False
+    return bool(binding.private_cloud_sync_enabled) and owner_allows(client, binding.owner_id, transaction)
+
+
+def owner_allows(client: Any, uid: str, transaction: Any = None) -> bool:
     user = (
         client.collection('users')
-        .document(binding.owner_id)
+        .document(uid)
         .get(field_paths=['private_cloud_sync_enabled'], transaction=transaction)
     )
     return bool(user.exists) and not account_recording_policy_denies(user.to_dict() or {})
