@@ -22,6 +22,8 @@ audio and again inside each `POST` that carries audio or starts a paid job, retr
   declared or its decoded length, whichever is longer, and the decoder accepts up to 0.1 s more than declared.
   So a piece whose declared time is deleted right up to its end is decoded before it is answered: live audio
   after the cut makes it `span_overlap`. The Go sender uses the same outcome names.
+- Audio from a recorder whose clock was reset is placed at its receipt time, so where it was recorded is
+  unknown. Such a unit now carries `capture_clock_reset` and is `span_unknown` as soon as any time was deleted.
 - A broken merge chain never ends a vendor unit, also when it breaks between the check and the revoke.
 
 An attempt starts with `sent_at: null`, and the last step before the billable request writes the time in the
@@ -39,6 +41,7 @@ unit that waits on deleted time carries `dispatch_cut`: the ordered merge lets t
 at once, also later pieces of the same recording, until a check allows the unit again. "At once" is the
 gone-head skip of rule `commit_wake`, on for every account today. Without that rule later audio waits for the
 normal head wait of 60 seconds. Later pieces of a recording also pass a piece that left the queue as deleted.
+Both wake the owner's merge. The upload a waiting piece came with stays incomplete until that piece is decided.
 
 `omi_batch_pipeline_vendor_dispatch_blocked_total{outcome}` counts every refusal.
 

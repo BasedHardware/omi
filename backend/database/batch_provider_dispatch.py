@@ -108,7 +108,7 @@ def _micros(value) -> int | None:
 
 def _bounds(item, measured: float) -> tuple[int, int] | None:
     # A receipt clock places audio when it arrived, not when it was recorded.
-    if item.capture_time_trust == 'untrusted':
+    if item.capture_time_trust == 'untrusted' or item.capture_clock_reset:
         return None
     start, seconds = item.capture_at, max(item.duration_seconds, measured)
     if not (math.isfinite(start) and math.isfinite(seconds) and start > 0 and seconds > 0):

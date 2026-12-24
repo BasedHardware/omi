@@ -1901,7 +1901,9 @@ class ProviderSttConsumer:
         self.pump = pump
 
     def _wake_merge(self, owner_id: str, unit: UnitOutcome) -> None:
-        if self.settled is None or (unit.outcome, unit.reason) != ('done', 'processed'):
+        # A unit that settled, was deleted or waits on deleted time no longer holds the owner's later audio.
+        passed = unit.outcome == 'discarded' or (unit.defer_cause or '').startswith('dispatch_span_')
+        if self.settled is None or not (passed or (unit.outcome, unit.reason) == ('done', 'processed')):
             return
         try:
             self.settled(owner_id)

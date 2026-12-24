@@ -2420,9 +2420,10 @@ def test_a_link_that_moves_between_reads_cannot_retire_live_audio(world):
     assert dispatch(client) is None and len(reads) == 3
 
 
-def test_a_receipt_clock_cannot_place_audio_against_deleted_time(world):
+@pytest.mark.parametrize('clock', [{'capture_time_trust': 'untrusted'}, {'capture_clock_reset': True}])
+def test_a_receipt_clock_cannot_place_audio_against_deleted_time(world, clock):
     rows = world[0].client.rows
-    work = replace(item('p1', 10), capture_time_trust='untrusted')
+    work = replace(item('p1', 10), **clock)
     batch_provider_dispatch.check_dispatch(world[0].client, work, {'owner_id': OWNER, 'capture_at': 10})
     rows[CARDS + ('conv-1',)]['deleted_spans'] = [cut(0, 60)]
     with pytest.raises(batch_provider_dispatch.DispatchBlocked) as refused:
