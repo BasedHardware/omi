@@ -1234,6 +1234,18 @@ class ListenSessionRuntime:
             )
             if not self.use_custom_stt:
                 self._no_audio_observation = ListenNoAudioObservation()
+            # Do not advertise phone-file routing until empty cleanup is fenced.
+            if self.local_preview_batch:
+                cid = self.state.current_conversation_id
+                if not cid or not await self.persistence.call(
+                    quiet_finalization.arm,
+                    self.request.uid,
+                    cid,
+                    self.conversation_creation_timeout,
+                    mobile_preview=True,
+                ):
+                    self.local_preview_batch = False
+                    restore_non_preview_path(self.receiver)
             await self._start_pusher()
             receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
             background.extend(
@@ -1478,6 +1490,7 @@ class ListenSessionRuntime:
                                 conversation_id,
                                 self.conversation_creation_timeout,
                                 requires_byok=bool(get_byok_keys()),
+                                **({'mobile_preview': True} if getattr(self, 'local_preview_batch', False) else {}),
                             )
                         except Exception as error:
                             logger.error('Quiet disconnect check persistence failed type=%s', type(error).__name__)
