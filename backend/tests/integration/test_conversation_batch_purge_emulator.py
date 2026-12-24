@@ -968,7 +968,7 @@ def test_delayed_pass_notifies_every_member_and_keeps_all_jobs_if_the_last_notic
         assert _quick(immediate, generation) == 'purged'
     sent, fail = [], [True]
 
-    def send(_target, payload):
+    def send(_target, payload, *, read_timeout=2):
         sent.append(payload['conversation_id'])
         if fail[0] and len(sent) == len(cids):
             raise RuntimeError('synthetic notice failure')
