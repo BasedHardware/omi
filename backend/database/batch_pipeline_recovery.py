@@ -5,6 +5,7 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from database.batch_account_authority_schema import account_recording_policy_denies
+from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
@@ -34,7 +35,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 client,
                 transaction,
                 job['owner_id'],
-                conversation_ids=job_privacy_conversation_ids(job),
+                conversation_ids=unit_privacy_ids(job),
                 expected_generation=job.get('privacy_generation'),
             )
             # A revoked journal generation leaves the account privacy row unchanged.

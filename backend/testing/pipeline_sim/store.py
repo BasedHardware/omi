@@ -33,6 +33,7 @@ from config import batch_pipeline_packing as batch_packing
 from config import batch_pipeline_protected_share as protected_share
 from config.batch_ready_count_cap import effective as ready_count_cap
 from database import batch_pipeline_projection_outbox as outbox
+from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
@@ -446,7 +447,7 @@ class SimStore:
             return False
         if not self.customer.blocked(
             job['owner_id'],
-            job_privacy_conversation_ids(job),
+            unit_privacy_ids(job),
             job.get('privacy_generation'),
         ):
             return False

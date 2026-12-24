@@ -507,6 +507,8 @@ def check_new_attempt(attempts: list[VendorAttempt], service: str) -> int:
 #   surfaces as a wedge instead of hiding behind the exclusion.
 VENDOR_HELD: Final = 'vendor_held'
 HOLD_FIELD: Final = 'vendor_hold'
+# A pending unit that waits because its owner deleted part of its time (dispatch_hold). The merge passes it.
+CUT_FIELD: Final = 'dispatch_cut'
 
 
 @dataclass(frozen=True)

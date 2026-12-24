@@ -175,16 +175,19 @@ class AudioDispatch(httpx.Auth):
     def options(self):
         return {'auth': self} if self.check is not None else {}
 
-    def sync_auth_flow(self, request):
-        self.check()
+    def _authorize(self):
+        if self.check is not None:
+            self.check()
         self.started = True
+
+    def sync_auth_flow(self, request):
+        self._authorize()
         yield request
 
     async def async_auth_flow(self, request):
         from utils.executors import db_executor, run_blocking
 
-        await run_blocking(db_executor, self.check)
-        self.started = True
+        await run_blocking(db_executor, self._authorize)
         yield request
 
     def refused(self):

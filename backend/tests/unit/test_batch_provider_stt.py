@@ -33,6 +33,7 @@ from testing.pipeline_sim.trace import GOLDEN_CONFIGS
 from utils.batch_pipeline import admission  # warm its fair-use/backfill imports outside the call budget
 from utils.batch_pipeline.provider_stt import ABANDON_SECONDS, RUNNING, ProviderSttStage
 from utils.batch_pipeline.provider_stt_admission import PENDING, SttRoute, resolve_route
+from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
 from utils.batch_pipeline.recovery_disposition import RecoveryFailure
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.observability.reasons import VendorAttemptOutcome
@@ -2332,6 +2333,86 @@ def test_dispatch_resolves_the_whole_merge_chain(world, change, expected):
     assert refused.value.outcome == expected
 
 
+def claim(start, end, card='card'):
+    return {'conversation_id': card, 'start': at(start), 'end': at(end)}
+
+
+# Deleting a card marks it first; its claim leaves the recording and its span appears a moment later.
+@pytest.mark.parametrize(
+    'claims,spans,marked,expected',
+    [
+        ([claim(0, 60)], None, (), None),
+        ([claim(0, 60)], None, ('card',), 'span_overlap'),  # a surviving card may keep part of it: never final
+        ([claim(12, 60)], None, ('card',), 'span_overlap'),
+        ([claim(15, 60)], None, ('card',), None),
+        ([claim(0, 60, 'kept'), claim(60, 90)], None, ('card',), None),
+        ([claim(0, 60)], [cut(0, 60)], ('card',), 'deleted'),  # published time decides
+        ([claim(0, 12)], [cut(12, 60)], ('card',), 'span_overlap'),
+        ([{'conversation_id': 'card'}], None, ('card',), 'span_unknown'),
+        ([{'conversation_id': 'card'}], None, (), None),
+        ([{'start': at(0), 'end': at(60)}], None, (), 'span_unknown'),
+        ('synthetic', None, (), 'span_unknown'),
+    ],
+)
+def test_a_card_being_deleted_holds_the_audio_it_claims(world, claims, spans, marked, expected):
+    client = world[0].client
+    client.rows[CARDS + ('conv-1',)].update(claims=claims, deleted_spans=spans)
+    client.rows.update({('users', OWNER, 'deleted_conversations', card): {} for card in marked})
+    assert dispatch(client) == expected
+
+
+def dispatch(client, work=item('p1', 10), **kwargs):
+    try:
+        batch_provider_dispatch.check_dispatch(client, work, {'owner_id': OWNER, 'capture_at': 10}, **kwargs)
+    except batch_provider_dispatch.DispatchBlocked as refused:
+        return refused.outcome
+    return None
+
+
+def test_a_deletion_under_legal_hold_blocks_only_the_deleted_part(world, monkeypatch):
+    """Accepted but not erasable yet: the mark exists, the claim stays and no span is published until the hold ends."""
+    customer, store = world
+    rows = customer.client.rows
+    customer.add_conversation(OWNER, 'removed')
+    customer.add_conversation(OWNER, 'kept')
+    rows[CARDS + ('conv-1',)].update(recording=True, claims=[claim(0, 30, 'removed'), claim(30, 60, 'kept')])
+    rows[CARDS + ('removed',)].update(deleted=True)
+    rows['users', OWNER, 'deleted_conversations', 'removed'] = {}
+    rows['legal_holds', OWNER] = {'active': True}
+    admit(monkeypatch, store, [item('removed-part', 10), item('kept-part', 40)], 'content-p', JA)
+    sent = {name: Vendor() for name in ('removed-part', 'kept-part')}
+    outcomes = {name: stage(store, Artifacts(), vendor).run(name) for name, vendor in sent.items()}
+    assert {name: vendor.calls for name, vendor in sent.items()} == {'removed-part': 0, 'kept-part': 1}
+    assert outcomes['removed-part'].defer_cause == 'dispatch_span_overlap_1' and outcomes['kept-part'].outcome == 'done'
+    waiting = job(store, 'removed-part')
+    assert waiting['state'] == PENDING and provider_stt.ATTEMPTS_FIELD not in waiting
+
+
+def test_the_measured_length_decides_when_it_is_longer_than_the_declared_one(world):
+    client = world[0].client
+    client.rows[CARDS + ('conv-1',)].update(deleted_spans=[cut(15, 60)])
+    assert dispatch(client) is None and dispatch(client, seconds=4.9) is None
+    assert dispatch(client, seconds=5.05) == 'span_overlap'
+
+
+def test_a_link_that_moves_between_reads_cannot_retire_live_audio(world):
+    client = world[0].client
+    first, second, live = (CARDS + (cid,) for cid in ('conv-1', 'b', 'c'))
+    client.rows[first].update(deleted=True, sync_merged_into='b')
+    client.rows.update({second: {}, live: {}})
+    reads, get_all = [], client.get_all
+
+    def moving(*args, **kwargs):
+        reads.append(1)
+        if len(reads) == 2:
+            client.rows[first]['sync_merged_into'] = 'c'
+            client.rows[second]['deleted'] = True
+        return get_all(*args, **kwargs)
+
+    client.get_all = moving
+    assert dispatch(client) is None and len(reads) == 3
+
+
 def test_a_receipt_clock_cannot_place_audio_against_deleted_time(world):
     rows = world[0].client.rows
     work = replace(item('p1', 10), capture_time_trust='untrusted')
@@ -2391,9 +2472,10 @@ def test_a_blocked_unit_sends_nothing_and_keeps_no_attempt(world, monkeypatch, o
     else:
         assert result.outcome == 'deferred' and result.defer_cause == f'dispatch_{outcome}_1'
         assert row['state'] == PENDING and row['merge_pending'] is True
-        # The merge sees an old unit, so the owner's later audio does not wait for this one.
-        row.update(enqueued_at=0)
-        assert merge._gone(row, 200.0 + merge.MERGE_GONE_HEAD_SECONDS, 600.0) == 'aged'
+        # Deleted time does not clear by itself: the owner's later audio passes at once.
+        later = {'segment_id': 'p2', 'state': 'result_ready', 'ready_at': 200.0}
+        picked, _ = merge._fresh_pick([row, later], 200.0, 600.0, skip_gone=True)
+        assert picked == (None if outcome == 'unavailable' else later)
     if outcome == 'span_overlap':
         # The neighbour lies outside the cut and is sent.
         assert stage(store, artifacts, dispatching()).run('p2').reason == 'processed'
@@ -2411,6 +2493,15 @@ def test_a_deleted_piece_of_a_live_recording_completes_without_words_or_charge(w
     blocked = vendor_route_metrics.DISPATCH_BLOCKED.labels(outcome='deleted')
     counted = blocked._value.get()
     result = stage(store, artifacts, dispatching(cover)).run('p1')
+    if moment == 'at_request':
+        assert (result.outcome, result.available_at) == ('deferred', 200.0)
+        assert job(store, 'p1')['state'] == PENDING and not job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
+        artifacts.fail_persist = True
+        assert stage(store, artifacts, sent).run('p1').outcome == 'retry'
+        artifacts.fail_persist = False
+        # A lost save is answered again as silence, never as a sent and billed attempt.
+        result = stage(store, artifacts, sent, now=200.0 + ABANDON_SECONDS + 1).run('p1')
+        assert not sent.calls
     row = job(store, 'p1')
     assert result.reason == 'processed' and blocked._value.get() == counted + 1
     assert row['state'] == 'result_ready' and row['result']['outcome'] == 'silence'
@@ -2429,6 +2520,65 @@ def test_a_tombstone_during_the_call_ends_the_unit(world, monkeypatch):
     outcome = stage(store, Artifacts(), dispatching(mark)).run('p1')
     assert (outcome.outcome, outcome.reason) == ('discarded', 'privacy_blocked')
     assert job(store, 'p1')['state'] == 'privacy_blocked' and job(store, 'p1')['merge_pending'] is False
+
+
+def test_a_broken_link_during_the_call_gives_the_attempt_back_once_the_fence_lifts(world, monkeypatch):
+    customer, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    card, vendor = customer.client.rows[CARDS + ('conv-1',)], Vendor()
+    fail = lambda: card.update(deleted=True, sync_merged_into='missing')
+    late, clock = 200.0 + ABANDON_SECONDS + 1, [200.0]
+    calls = [dispatching(fail), vendor, vendor]
+    consumer = provider_stt.ProviderSttConsumer(lambda: stage(store, Artifacts(), calls.pop(0), now=clock[0]))
+    payload = {'segment_id': 'p1'}
+
+    def deliver():
+        result = consumer.process(Mock(row_id='p1', owner_id=OWNER, payload=payload), lambda: True)
+        payload['deferred_reason'] = result.defer_cause
+        return result
+
+    deliver()
+    (attempt,) = job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
+    assert payload['deferred_reason'] == f"dispatch_unavailable_1:{attempt['token']}"
+    clock[0] = late
+    card.update(deleted=False, sync_merged_into=None)
+    deliver()
+    assert job(store, 'p1')['state'] == PENDING and not job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
+    deliver()
+    (attempt,) = job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
+    assert (attempt['outcome'], attempt['audio_seconds'], vendor.calls) == ('ok', 5.0, 1)
+
+
+def test_a_deleted_chunk_leaves_the_queue_and_the_merge(world, monkeypatch):
+    customer, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    (chunk,) = unit_privacy_ids(job(store, 'p1')) - {'conv-1'}
+    customer.client.rows[('users', OWNER, 'deleted_conversations', chunk)] = {}
+    customer.delete_conversation(OWNER, chunk)
+    assert stage(store, Artifacts(), Vendor()).run('p1').reason == 'privacy_blocked'
+    assert job(store, 'p1')['state'] == 'privacy_blocked' and job(store, 'p1')['merge_pending'] is False
+
+
+def test_a_unit_whose_revoke_changed_nothing_is_not_acked(world, monkeypatch):
+    customer, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    customer.delete_conversation(OWNER, 'conv-1')
+    monkeypatch.setattr(store, 'quarantine_fenced', lambda *_: False)
+    assert stage(store, Artifacts(), Vendor()).run('p1').outcome == 'retry'
+
+
+def test_decoded_audio_that_runs_into_a_cut_is_refused_at_the_request(world, monkeypatch):
+    customer, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    card, sent = customer.client.rows[CARDS + ('conv-1',)], dispatching()
+    card.update(deleted_spans=[cut(15.5, 60)])
+    longer = lambda *_: (SPEECH[0], 6.0, SPEECH[2])
+    assert stage(store, Artifacts(), sent, inspect=longer).run('p1').defer_cause == 'dispatch_span_overlap_1'
+    waiting = job(store, 'p1')
+    assert (waiting['state'], waiting[provider_stt.ATTEMPTS_FIELD], waiting[CUT_FIELD]) == (PENDING, [], True)
+    card.update(deleted_spans=None)
+    assert stage(store, Artifacts(), sent, inspect=longer).run('p1').reason == 'processed'
+    assert CUT_FIELD not in job(store, 'p1')
 
 
 def test_a_read_failure_at_the_request_is_retried_without_a_spent_attempt(world, monkeypatch):

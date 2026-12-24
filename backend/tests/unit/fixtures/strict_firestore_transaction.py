@@ -74,6 +74,7 @@ _STT_DISPATCH_FIELDS = [
     'v3_audio_purge_pending',
     'v3_audio_erased',
     'deleted_spans',
+    'claims',
 ]
 
 
