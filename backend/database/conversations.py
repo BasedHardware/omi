@@ -3367,24 +3367,7 @@ def get_conversations_without_photos(
         budget.check()
         on_prepared(prepared, checkpoint)
 
-    def record_checkpoint(row, checkpoint):
-        nonlocal published
-        # Only publish a contiguous prefix. A row without evidence needs a
-        # full snapshot before it or anything behind it can advance the cursor.
-        if rewind_prepared is not None and not checkpoints and attach_evidence(row):
-            publish(row, checkpoint)
-            published += 1
-            return
-        checkpoints[id(row)] = checkpoint
-
-    rows = collect(
-        conversations_ref.select(hydrate_fields),
-        hydrate_fields,
-        record_checkpoint if on_prepared is not None else None,
-    )
-    pending = rows[published:]
-    missing = [row for row in pending if not attach_evidence(row)]
-    if missing:
+    def hydrate(missing) -> Optional[str]:
         # A certified account can still have stale or ineligible rows. Hydrate
         # only those rows. A newer snapshot may use the original checkpoint
         # if neither its ordering nor the fields used by the query changed.
@@ -3395,7 +3378,7 @@ def get_conversations_without_photos(
         except ListReadBudgetExhausted as exc:
             if published:
                 raise
-            return full_page_fallback('timeout' if exc.reason == 'deadline' else 'capacity_full')
+            return 'timeout' if exc.reason == 'deadline' else 'capacity_full'
         full_rows = {doc.id: document_data_with_revision(doc) for doc in snapshots}
         visible = _visibility(
             include_discarded=include_discarded,
@@ -3412,19 +3395,54 @@ def get_conversations_without_photos(
         for row in missing:
             full = full_rows.get(row['_home_list_snapshot_id'])
             if not full or not row.get('updated_at') or not full.get('updated_at'):
-                return full_page_fallback('input_missing')
+                return 'input_missing'
             if any(type(row.get(key)) is not type(full.get(key)) or row.get(key) != full.get(key) for key in page_keys):
-                return full_page_fallback('revision_changed')
+                return 'revision_changed'
             # datetime equality ignores Firestore timestamp precision below a microsecond.
             if (
                 getattr(row.get('created_at'), 'nanosecond', 0) % 1000
                 != getattr(full.get('created_at'), 'nanosecond', 0) % 1000
             ):
-                return full_page_fallback('revision_changed')
+                return 'revision_changed'
             if not visible(full):
-                return full_page_fallback('policy')
+                return 'policy'
             row.clear()
             row.update(full)
+        return None
+
+    replay_reason = None
+
+    def record_checkpoint(row, checkpoint):
+        nonlocal published, replay_reason
+        if rewind_prepared is None or checkpoints:
+            checkpoints[id(row)] = checkpoint
+            return
+        if not attach_evidence(row):
+            # Prepare a first verified row before a refill can time out.
+            # Later gaps and pages that cannot return a prefix stay batched.
+            if published or budget.large_conversation_page:
+                checkpoints[id(row)] = checkpoint
+                return
+            replay_reason = hydrate([row])
+            if replay_reason:
+                checkpoints[id(row)] = checkpoint
+                return
+        publish(row, checkpoint)
+        published += 1
+
+    rows = collect(
+        conversations_ref.select(hydrate_fields),
+        hydrate_fields,
+        record_checkpoint if on_prepared is not None else None,
+    )
+    if replay_reason:
+        return full_page_fallback(replay_reason)
+    pending = rows[published:]
+    missing = [row for row in pending if not attach_evidence(row)]
+    if missing:
+        replay_reason = hydrate(missing)
+        if replay_reason:
+            return full_page_fallback(replay_reason)
     if on_prepared is not None:
         for row in pending:
             publish(row, checkpoints[id(row)])
