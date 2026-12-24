@@ -1,8 +1,8 @@
 {
   "census": {
-    "description": "Stuck-state census dashboard and generated rules, plus only the three explicitly listed Goal Pipeline warning UIDs for the reviewed shared-muted route cutover (SCA-10020).",
+    "description": "Stuck-state census dashboard and generated rules, the stuck-people rule, plus only the three explicitly listed Goal Pipeline warning UIDs for the reviewed shared-muted route cutover (SCA-10020).",
     "dashboard_files": ["batch-stuck-census.json"],
-    "alert_sources": ["alerts/batch-census.json"],
+    "alert_sources": ["alerts/batch-census.json", "alerts/stuck-people.json"],
     "alert_uids": [
       "omi-enrichment-recovery-failing",
       "omi-summary-auto-retry-failing",
