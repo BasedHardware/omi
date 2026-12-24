@@ -112,6 +112,15 @@ class OmiDeviceConnection extends DeviceConnection {
   static const Duration _defaultEnableAckTimeout = Duration(seconds: 5);
   final Duration _enableAckTimeout;
 
+  /// Tries of one opt-in. Without the grant the pendant keeps no copy of live
+  /// audio; until somebody subscribes it stores all of it. So asking again
+  /// delays the live transcript and loses nothing.
+  static const int _enableAttempts = 3;
+  static const Duration _enableRetryDelay = Duration(milliseconds: 250);
+
+  /// The opt-in ran out of tries without a yes or a no.
+  bool _optInUnsettled = false;
+
   int _audioSubscribers = 0;
   Completer<void>? _physicalReady = Completer<void>();
   Future<void>? _enableFuture;
@@ -137,6 +146,7 @@ class OmiDeviceConnection extends DeviceConnection {
     RingCustodyDiagnostics.shared.event(device.id, RingDiagnosticEvent.connection, epoch: _custodyEpoch);
     _custodyProbeResolved = false;
     _optInAttempted = false;
+    _optInUnsettled = false;
     _probeFuture = null;
     _enableFuture = null;
     final ready = _physicalReady;
@@ -344,6 +354,8 @@ class OmiDeviceConnection extends DeviceConnection {
 
   Future<void> _enableLiveCustody() async {
     await _probeRingCustody();
+    // Only a new start asks again: the transport gate of this one must not wait twice.
+    if (_optInUnsettled) _optInAttempted = _optInUnsettled = false;
     await _enableAfterProbe();
   }
 
@@ -372,10 +384,20 @@ class OmiDeviceConnection extends DeviceConnection {
     if (info == null || !info.capLivePersist) return;
     _optInAttempted = true;
 
-    final ack = await enableRingCustody(info.effectiveCaps);
-    if (epoch != _custodyEpoch || token != _custodyToken) return;
+    RingCommandAck? ack;
+    var legacy = false;
+    for (var attempt = 1; attempt <= _enableAttempts; attempt++) {
+      if (attempt > 1) {
+        await Future<void>.delayed(_enableRetryDelay);
+        if (epoch != _custodyEpoch || token != _custodyToken) return;
+      }
+      ack = await enableRingCustody(info.effectiveCaps);
+      if (epoch != _custodyEpoch || token != _custodyToken) return;
+      legacy = ack?.status == RingProtocol.ackInvalidCommand;
+      if (legacy || (ack?.isOk ?? false)) break;
+    }
     if (ack == null || !ack.isOk) {
-      final legacy = ack != null && ack.status == RingProtocol.ackInvalidCommand;
+      _optInUnsettled = !legacy;
       Logger.debug(
         'OmiDeviceConnection: custody opt-in ${ack == null ? "unacknowledged" : "rejected (status=${ack.status})"} — ${legacy ? "staying legacy" : "live custody off, ring-id custody retained"}',
       );

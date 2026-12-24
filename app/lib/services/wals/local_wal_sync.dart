@@ -48,6 +48,7 @@ import 'package:omi/utils/free_disk_space.dart';
 import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_worker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show GestureBinding, PointerDownEvent, PointerEvent, PointerMoveEvent;
 import 'package:flutter/widgets.dart';
 
@@ -98,6 +99,7 @@ import 'package:omi/services/wals/wal_evidence_runs.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart' show walMinPlausibleTimerStartSeconds;
 import 'package:omi/utils/wal_file_manager.dart';
 
 import 'capture_committed_journal.dart';
@@ -4951,6 +4953,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           wal.syncStartedAt = null;
           wal.syncEtaSeconds = null;
         }
+        if (await refuseUnknownCaptureTime(batchWals, generation,
+            isolateAfterRefusal: isolateAfterRefusal, attemptedWalIds: attemptedWalIds, walAttemptKey: walAttemptKey)) {
+          continue;
+        }
         final retired = _retireOutsideRecoveryWindow(batchWals);
         DebugLogManager.logEvent('local_upload_outside_recovery_window', {
           'batchWalIds': batchWals.map((w) => w.id).toList(),
@@ -5377,6 +5383,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       walToSync.isSyncing = false;
       walToSync.syncStartedAt = null;
       walToSync.syncEtaSeconds = null;
+      if (await refuseUnknownCaptureTime([walToSync], generation)) return resp;
       if (!syncWalHasUnresolvedCoverage(walToSync.filePath)) walToSync.markOutsideRecoveryWindow();
       final retired = _retireOutsideRecoveryWindow([walToSync]);
       DebugLogManager.logEvent('single_wal_outside_recovery_window', {
@@ -5471,6 +5478,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               w.status == WalStatus.miss &&
               w.storage == WalStorage.disk &&
               w.timerStart <= provenTooOld &&
+              walCaptureTimeKnown(w) &&
               !syncWalHasUnresolvedCoverage(w.filePath),
         )
         .toList();
