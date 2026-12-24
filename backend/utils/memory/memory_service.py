@@ -36,6 +36,8 @@ from pydantic import ValidationError
 
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
+from database.conversation_markers import has_markers
+from database.conversation_sources import memory_conversation_ids, visible_records
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
@@ -301,6 +303,24 @@ class UniversalMemoryListPage:
     memories: List[MemoryDB]
     next_cursor: Optional[str]
     truncated: bool = False
+
+
+def _checkable_memory_prefix(page: List[MemoryDB], budget: Optional[ListReadBudget]) -> List[MemoryDB]:
+    """Bound source checks after merging and hydrating both memory stores."""
+    if budget is None:
+        return page
+    available = budget.remaining_documents if budget.exhaustion_reason is None else 0
+    if budget.available_scan_rows is not None:
+        available = min(available, budget.available_scan_rows)
+    ids: Set[str] = set()
+    for index, memory in enumerate(page):
+        ids.update(key for key in memory_conversation_ids(memory) if isinstance(key, str) and key)
+        # deleted_ids can also probe before point reads when documents remain.
+        probe = len(ids) >= 10 and budget.remaining_documents > len(ids)
+        if len(ids) + int(probe) > available:
+            budget.mark_partial()
+            return page[:index]
+    return page
 
 
 def resolve_external_memory_write_context(
@@ -2950,11 +2970,42 @@ class MemoryService:
         )
 
     def _read_compatibility_window(
+        self, uid: str, *, limit: int, offset: int, budget: Optional[ListReadBudget] = None, **options: Any
+    ) -> List[MemoryDB]:
+        """Count only source-checked memories toward both the offset and lookahead."""
+        maximum = HistoricalMemoryAdapter.MAX_COMPATIBILITY_WINDOW
+        offset = max(0, int(offset or 0))
+        target = offset + max(1, min(int(limit or 100), maximum))
+        if target > maximum:
+            raise HTTPException(status_code=413, detail="Memory pagination window exceeded")
+
+        visible: List[MemoryDB] = []
+        scanned = 0
+        end = target
+        while True:
+            take = end - scanned
+            rows = self._read_merged_window(
+                uid, limit=take, offset=scanned, skip_content=max(0, offset - len(visible)), budget=budget, **options
+            )
+            prefix = _checkable_memory_prefix(rows, budget)
+            visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
+            if len(visible) >= target or len(rows) < take or (budget is not None and budget.truncated):
+                break
+            if end == maximum:
+                if budget is not None:
+                    budget.mark_partial()
+                break
+            scanned = end
+            end = self._next_historical_scan_limit(end, step=target - len(visible))
+        return visible[offset:target]
+
+    def _read_merged_window(
         self,
         uid: str,
         *,
         limit: int = 100,
         offset: int = 0,
+        skip_content: int = 0,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_pending_processing: bool = False,
         include_archive: bool = False,
@@ -2987,7 +3038,17 @@ class MemoryService:
             }
             if as_of is not None:
                 canonical_kwargs["as_of"] = as_of
-            canonical = self._canonical_read(uid, authoritative=authoritative, **canonical_kwargs)
+            if authoritative and budget is not None and budget.scan_cap_enabled:
+                # The collection scan can otherwise spend all rows before
+                # visibility checks. Keep one per candidate plus probe room.
+                remaining = budget.remaining_scan_rows or 0
+                budget.reserve_scan_rows(remaining - max(1, (remaining - 1) // 2))
+                try:
+                    canonical = self._canonical_read(uid, authoritative=True, **canonical_kwargs)
+                finally:
+                    budget.reserve_scan_rows(0)
+            else:
+                canonical = self._canonical_read(uid, authoritative=authoritative, **canonical_kwargs)
         except ListReadBudgetExhausted:
             if authoritative:
                 raise
@@ -3011,7 +3072,7 @@ class MemoryService:
             logger.warning("canonical list keyset unavailable; merging historical rows only")
             canonical_unavailable = exc
             canonical = []
-        if authoritative and budget is not None and budget.scan_cap_reached:
+        if authoritative and budget is not None and budget.scan_cap_enabled and budget.truncated:
             MEMORY_UNIVERSAL_READ_ORIGIN_TOTAL.labels(origin="canonical").inc(len(canonical))
             return canonical[bounded_offset : bounded_offset + bounded_limit]
         canonical_ids = {memory.id for memory in canonical}
@@ -3173,6 +3234,11 @@ class MemoryService:
             # and time remain, and the route then 500s instead of returning
             # this page.
             try:
+                # The index omits sources. Only skip content reads for the
+                # offset when a fresh probe proves no sources are removed.
+                skipped_stubs = {row.id for row in page[:skip_content]} & kept_stub_ids
+                if skipped_stubs and not has_markers(uid, client=self.db_client, budget=budget):
+                    kept_stub_ids -= skipped_stubs
                 page = self._hydrate_merged_historical_stubs(uid, page, kept_stub_ids, budget=budget)
             except ListReadBudgetExhausted:
                 # Nothing fetched survived. Drop the empty stubs. Rows already
@@ -3303,7 +3369,10 @@ class MemoryService:
         self, uid: str, *, filters: Dict[str, Any], budget: Optional[ListReadBudget] = None, max_candidates: int = 5000
     ) -> Tuple[List[Dict[str, Any]], int]:
         """Complete bounded MCP candidate read under the universal row policies."""
-        return collect_filtered_mcp_memories(self, uid, filters=filters, budget=budget, max_candidates=max_candidates)
+        rows, count = collect_filtered_mcp_memories(
+            self, uid, filters=filters, budget=budget, max_candidates=max_candidates
+        )
+        return visible_records(uid, rows, client=self.db_client, budget=budget), count
 
     @resilient_memory_read
     def read_page(
@@ -3564,6 +3633,12 @@ class MemoryService:
                     raise
                 truncated = True
                 next_cursor = None
+        prefix = _checkable_memory_prefix(page, request_budget)
+        if len(prefix) < len(page):
+            # The merged cursor includes rows we could not check.
+            next_cursor = None
+            truncated = True
+        page = visible_records(uid, prefix, client=self.db_client, budget=request_budget)
         return UniversalMemoryListPage(memories=page, next_cursor=next_cursor, truncated=truncated)
 
     def read_pinned(
@@ -3616,6 +3691,8 @@ class MemoryService:
             ):
                 raise HTTPException(status_code=404, detail="Memory not found")
             memory = memory_item_to_memorydb(item)
+            if not visible_records(uid, [memory], client=self.db_client, budget=budget):
+                raise HTTPException(status_code=404, detail="Memory not found")
             if memory.is_locked:
                 raise HTTPException(status_code=402, detail="A paid plan is required to access this memory.")
             return memory
@@ -3623,7 +3700,7 @@ class MemoryService:
         if status is not None:
             raise HTTPException(status_code=404, detail="Memory not found")
         record = self.history.get(uid, memory_id, **budget_kwargs)
-        if record is None:
+        if record is None or not visible_records(uid, [record.memory], client=self.db_client, budget=budget):
             raise HTTPException(status_code=404, detail="Memory not found")
         if record.memory.is_locked:
             raise HTTPException(status_code=402, detail="A paid plan is required to access this memory.")
@@ -3724,7 +3801,9 @@ class MemoryService:
             return value.timestamp()
 
         results.sort(key=lambda match: (-float(match.score), -timestamp(match), match.memory.id))
-        results = results[:capped]
+        results = visible_records(
+            uid, results[:capped], client=self.db_client, budget=budget or mcp_keyword_budget.get()
+        )
         matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
         budget = budget or mcp_keyword_budget.get()
         if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
@@ -3765,7 +3844,7 @@ class MemoryService:
             canonical_count = len(results)
             if hits and hits[0].score and canonical_count == capped:
                 canonical_count -= 1
-            returned = hits[: capped - canonical_count]
+            returned = visible_records(uid, hits[: capped - canonical_count], client=self.db_client, budget=budget)
             outcome = (
                 HistoricalKeywordSearchOutcome.MATCH
                 if returned
@@ -3865,7 +3944,7 @@ class MemoryService:
             next_start_after = (last_item.updated_at, last_item.memory_id)
             truncated = True
         return LedgerHistoryPage(
-            memories=tuple(row for _, row in page_items),
+            memories=tuple(visible_records(uid, [row for _, row in page_items], client=self.db_client, budget=budget)),
             truncated=truncated,
             scanned_count=scanned_count,
             next_start_after=next_start_after,

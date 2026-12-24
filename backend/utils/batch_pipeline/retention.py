@@ -1307,7 +1307,9 @@ def _keep_receipt(artifact: Any, now: datetime, gone: str | None) -> _Prepared:
     return _Prepared('kept', object=gone, touched=True)
 
 
-def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None):
+def batch_artifact_authorize(
+    store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None, allow_token_mint=True
+):
     """Authorize artifact IO with partial exports on owner-memo hits.
 
     The walk fills ``loaded`` whenever it walks live (identical reads and order
@@ -1352,6 +1354,7 @@ def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = 
             ),
             expected_generation=item.privacy_generation,
             snapshots=None if decision_only else loaded,
+            allow_token_mint=allow_token_mint,
             read_budget=read_budget,
         )
         if 'user' not in loaded:

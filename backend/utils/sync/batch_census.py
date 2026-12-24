@@ -333,12 +333,17 @@ async def snapshot(
 
     samples: dict[str, Any] = {}
     failures: list[str] = []
-    for key, sample in await asyncio.gather(*(one(entry) for entry in entries)):
-        if sample is None:
+    results = await asyncio.gather(*(one(entry) for entry in entries))
+    # A slow pass can cross the UTC hour after the cache or claim was checked.
+    # Use the same instant for expiry and the observation timestamp.
+    observed_at = time.time() if now is None else now
+    hour_expired = observed_at // 3600 != moment // 3600
+    for key, sample in results:
+        if sample is None or (hour_expired and key in batch_census_export.HOURLY_COUNT_STOCKS):
             failures.append(key)
         else:
             samples[key] = sample
-    published = publish(samples, failures=failures, now=now)
+    published = publish(samples, failures=failures, now=observed_at)
     units = sum(int(sample.units) for key, sample in samples.items() if key in RUNNABLE_STOCKS)
     outcome = OUTCOME_PARTIAL if failures else OUTCOME_OK
     logger.info(

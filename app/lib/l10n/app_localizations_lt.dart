@@ -9076,7 +9076,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncStatusRetrying => 'Nepavyko apdoroti — bandoma dar kartą';
 
   @override
-  String get syncStatusFailed => 'Nepavyko — palieskite Bandyti dar kartą';
+  String get syncStatusFailed => 'Įkelti nepavyko';
 
   @override
   String get syncStatusFileUnavailable => 'Failas nepasiekiamas';
@@ -14454,7 +14454,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Per didelis';
 
   @override
-  String get syncCardUploadsPaused => 'Įkėlimai trumpai pristabdyti — jie atsinaujins automatiškai';
+  String get syncCardUploadsPaused => 'Įkėlimai trumpai pristabdyti. Jie atsinaujins automatiškai.';
 
   @override
   String episodeContinues(Object title) {
@@ -15360,7 +15360,7 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi vis dar įrašinėja.';
+  String get freeCapBody => 'Nemokamas transkribavimas debesyje pristabdytas.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15375,10 +15375,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get freeCapProWaiting => 'Transkribuoja laukiančius įrašus';
 
   @override
-  String get planChoiceRowTitle => 'Omi vis dar įrašinėja';
+  String get planChoiceRowTitle => 'Pasirinkite, kaip tęsti transkribavimą';
 
   @override
-  String get planChoiceRowSubtitle => 'Pasirinkite, kaip tęsti transkribavimą';
+  String get planChoiceRowSubtitle => 'Omi Pro arba šiame telefone';
 
   @override
   String get freeCapPhoneSubtitle => 'Nemokama. Lieka įjungta, kol perjungsite atgal.';
@@ -16099,7 +16099,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get homeLockedSubtitle => 'Saugiai išsaugoti · atrakinkite, kad skaitytumėte';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Saugiai išsaugoti · pereikite prie aukštesnio plano apdorojimui';
+  String get homeLockedSubtitleNoPlans => 'Saugiai išsaugota · apdorojimas pristabdytas';
 
   @override
   String get homeTakingLonger => 'Trunka ilgiau nei įprasta';
@@ -17846,4 +17846,65 @@ class AppLocalizationsLt extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Išsiųsta: $name · Eilėje';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

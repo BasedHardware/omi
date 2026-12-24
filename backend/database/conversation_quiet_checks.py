@@ -53,6 +53,11 @@ ARM_METRICS = {
 EMPTY_OUTCOMES = Counter(
     'listen_quiet_check_empty_exit_total', 'Would-be empty exits, including dark observations', ['disposition', 'mode']
 )
+MOBILE_REVIEW_DISPOSITIONS = ('mobile_archive_review', 'mobile_pending_review')
+
+# Seed both rare series so a first event can be measured from zero.
+for _review in MOBILE_REVIEW_DISPOSITIONS:
+    EMPTY_OUTCOMES.labels(disposition=_review, mode='serve')
 
 
 def _now() -> datetime:
@@ -315,7 +320,7 @@ def _evaluate_quiet_check(
             and empty_storage_proof is not None
             and empty_storage_proof(transaction, job['uid'], job['conversation_id'])
         )
-        if refusal == 'no_content':
+        if refusal == 'no_content' and not mobile_review:
             try:
                 EMPTY_OUTCOMES.labels(
                     disposition='delete_empty' if quiet_empty_candidate(row) else 'orphan_repair',
@@ -362,7 +367,12 @@ def _evaluate_quiet_check(
                     'last_failure_code': reason,
                 },
             )
-            return {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
+            result = {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
+            if mobile_review and reason == 'operator_review':
+                result['mobile_review'] = (
+                    'mobile_archive_review' if row.get('mobile_batch_archived') else 'mobile_pending_review'
+                )
+            return result
         empty = empty or empty_exit
         if deadline is None:
             stage_quiet_retirement(transaction, job)
@@ -405,6 +415,13 @@ def _evaluate_quiet_check(
         bump.add(closed_row.get('conversation_id'))
     if marked_pending:
         mobile_late_metrics.observe('empty_marked')
+    # Only the committed transition counts. Firestore can rerun the callback.
+    disposition = result.get('mobile_review')
+    if disposition:
+        try:
+            EMPTY_OUTCOMES.labels(disposition=disposition, mode='serve').inc()
+        except Exception:
+            pass  # Telemetry must not retry a committed transition.
     return result
 
 

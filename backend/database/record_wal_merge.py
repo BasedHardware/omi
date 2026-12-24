@@ -7,8 +7,8 @@ from config.record_wal_duplicate import (
     PROJECTED_ORIGINAL_IDS_FIELD,
     RETAINED_DONORS_FIELD,
     SETTLED_FIELD,
-    has_separate_original,
     has_duplicate_custody,
+    holds_original,
 )
 
 MAX_RETAINED_DONORS = 16
@@ -33,7 +33,7 @@ def plan_retention(sources):
     plans = {}
     original_ids = set()
     for cid, row in sources.items():
-        if has_separate_original(row):
+        if holds_original(row):
             raise RetainedMergeDeferred('separate original has no transferable lineage')
         inherited = _lineage(row.get(RETAINED_DONORS_FIELD, []))
         if not inherited and row.get(SETTLED_FIELD) is not True:

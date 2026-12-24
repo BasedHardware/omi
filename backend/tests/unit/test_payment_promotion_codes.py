@@ -321,6 +321,7 @@ def test_session_and_subscription_receive_identical_provenance_without_overridin
         checkout_stripe_utils.create_subscription_checkout_session(
             'authenticated_uid',
             'price_fixture',
+            idempotency_key='fixture',
             customer_id='cus_fixture',
             promotion_code_id='promo_fixture',
             trial_period_days=7,

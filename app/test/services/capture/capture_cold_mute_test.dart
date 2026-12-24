@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_policy.dart';
+import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/utils/enums.dart';
 
@@ -29,7 +31,11 @@ void main() {
   final muteWrites = <bool>[];
   void Function(bool muted)? onMuteWrite;
 
-  Future<void> boot({required bool? firmwareMuted, bool batchMode = false}) async {
+  Future<void> boot({
+    required bool? firmwareMuted,
+    bool batchMode = false,
+    ConversationLocationCapture? conversationLocationCapture,
+  }) async {
     directory = await Directory.systemTemp.createTemp('capture_cold_mute_');
     reportedMute = firmwareMuted;
     muteWrites.clear();
@@ -46,6 +52,7 @@ void main() {
         if (reportedMute != null) reportedMute = muted;
         onMuteWrite?.call(muted);
       },
+      conversationLocationCapture: conversationLocationCapture,
     );
     world.deviceConnection = ScriptedDeviceConnection();
   }
@@ -144,6 +151,33 @@ void main() {
       expect(world.controller.liveCaptureSource, 'omi');
       expect(world.controller.recordingState, RecordingState.deviceRecord);
       expect(world.deviceConnection!.openAudioSubscriptions, 1);
+    });
+
+    test('resume from an idle muted pendant asks for denied location once (device control: $deviceControl)', () async {
+      var requests = 0;
+      await boot(
+        firmwareMuted: true,
+        conversationLocationCapture: ConversationLocationCapture(
+          isLocationServiceEnabled: () async => true,
+          checkPermission: () async => LocationPermission.denied,
+          requestPermission: () async {
+            requests++;
+            return LocationPermission.deniedForever;
+          },
+        ),
+      );
+      world.controller.updateRecordingDevice(pendant);
+      await world.controller.pendingSourceSwitch;
+      await world.settle();
+      expect(requests, 0);
+
+      if (deviceControl) {
+        await world.controller.resumeDeviceRecording();
+      } else {
+        await world.controller.resumeCapture();
+      }
+      await world.settle();
+      expect(requests, 1);
     });
   }
 

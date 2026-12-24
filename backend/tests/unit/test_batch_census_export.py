@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
 from google.cloud.firestore_v1.types import document as firestore_document
 from google.cloud.firestore_v1.types import firestore as firestore_types
 from google.cloud.firestore_v1.types import query_profile
@@ -406,7 +408,8 @@ def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(k
         assert all(len(call) == 9 and call[8] == {'analyze': True} for call in counts)
     else:
         assert all(len(call) == 9 and call[8] is None for call in counts)
-    assert all(call[4] == batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS for call in counts)
+    expected_timeout = 30 if key in batch_census_export.HOURLY_COUNT_STOCKS else 20
+    assert all(call[4] == expected_timeout for call in counts)
     name_filters = [tuple((op, value) for field, op, value in call[3] if field == '__name__') for call in counts]
     expected_name_filters = []
     for lower, upper in ranges:
@@ -432,6 +435,7 @@ def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(k
         'outcome=ok' in message and 'attempted=true' in message and 'status=OK' in message for message in range_messages
     )
     assert all('elapsed_ms=' in message for message in range_messages)
+    assert all(f'timeout_ms={expected_timeout * 1000}' in message for message in range_messages)
     explain_messages = [
         record.getMessage() for record in caplog.records if 'event=batch_census_query_explain ' in record.getMessage()
     ]
@@ -1367,6 +1371,32 @@ def test_dashboard_reads_the_census_series_and_is_not_empty():
     assert len(expressions) >= 4
 
 
+@pytest.mark.parametrize('ref, metric', [('A', 'units'), ('B', 'oldest_age_seconds')])
+def test_dashboard_covers_each_registered_stock_once(ref, metric):
+    dashboard = json.loads((MONITORING / 'dashboards/general/batch-stuck-census.json').read_text())
+    tables = {p['id']: p for row in dashboard['panels'] for p in row.get('panels', [])}
+    coverage = {key: [] for key in BY_KEY}
+    for panel_id in (100, 110, 120, 130, 140, 150):
+        target = next(t for t in tables[panel_id]['targets'] if t['refId'] == ref)
+        expr = target['expr']
+        # Check the value selector and both newest-observation selectors before the history filter.
+        selectors = re.findall(r'omi_batch_pipeline_census_state_(\w+)\{[^}]*machine=~"([^"]+)"', expr)
+        assert selectors, panel_id
+        machines = selectors[0][1]
+        assert selectors == [(metric, machines), ('observed_at_seconds', machines), ('observed_at_seconds', machines)]
+        terminal = set(re.findall(r'machine="(\w+)",state="(\w+)"', expr))
+        if terminal or panel_id == 150:
+            operator = 'and' if panel_id == 150 else 'unless'
+            assert f'{operator} on(machine, state)' in expr
+        for entry in ENTRIES:
+            in_history = (entry.machine, entry.state) in terminal
+            if re.fullmatch(machines, entry.machine) and in_history == (panel_id == 150):
+                coverage[entry.key].append(panel_id)
+
+    assert {key: panels for key, panels in coverage.items() if len(panels) != 1} == {}
+    assert coverage['batch:committed'] == [150]
+
+
 def test_changed_exporter_sources_select_the_export_contract():
     import runpy
 
@@ -1615,6 +1645,124 @@ def _hourly_pass(monkeypatch, *, counts=None):
 
 
 _HOURLY_ENTRIES = tuple(BY_KEY[key] for key in ('batch:committed', 'batch_projection:completed', 'batch:ready'))
+
+
+@pytest.mark.parametrize(
+    ('hour', 'initial', 'recovery', 'delay'),
+    [
+        (11, (None, 1), (None, 7), 1200),
+        (12, (6, 6), (3, 1), 600),
+        (23, (2, 3), (5, None), 1200),
+        (0, (8, 8), (8, 8), 600),  # worst case, both stocks use all 16 calls
+    ],
+)
+@pytest.mark.parametrize('slow_seconds', [22, 35])
+def test_terminal_deadlines_on_different_ranges(monkeypatch, hour, initial, recovery, delay, slow_seconds):
+    """Dec 23 ordinals (committed, completed). Model a slow recovery or a second hard deadline."""
+    import asyncio
+
+    from utils.sync import batch_census as sweep
+
+    redis = _fake_redis(monkeypatch)
+    start = datetime(2026, 12, 23, hour, tzinfo=timezone.utc).timestamp()
+    entries = _HOURLY_ENTRIES[:2]
+    names = [batch_census_export.collection_names(entry)[0] for entry in entries]
+    labels = [{'machine': entry.machine, 'state': entry.state} for entry in entries]
+    metrics.publish({entry.key: StockSample(19, start - 3600) for entry in entries}, now=start - 600)
+
+    def run(client, offset):
+        return asyncio.run(sweep.snapshot(firestore_client=client, entries=entries, now=start + offset))
+
+    first = FakeClient(
+        partition_counts={
+            name: [99] * (ordinal - 1) + [DeadlineExceeded('private')] if ordinal else [3] * 8
+            for name, ordinal in zip(names, initial)
+        },
+        read_time=datetime.fromtimestamp(start, timezone.utc),
+    )
+    assert run(first, 0)['failed'] == sum(bool(ordinal) for ordinal in initial)
+    early = FakeClient()
+    run(early, 599)
+    assert not any(call[0] == 'count' for call in early.calls)
+
+    retry = FakeClient(
+        partition_counts={name: [5] * 8 for name in names},
+        oldest={name: start - 3600 for name in names},
+        read_time=datetime.fromtimestamp(start + delay, timezone.utc),
+    )
+    original = retry._firestore_api.run_aggregation_query
+    remaining = dict(zip(names, recovery))
+
+    def timed_range(**kwargs):
+        name = kwargs['request']['structured_aggregation_query'].name
+        frames = list(original(**kwargs))
+        if remaining[name]:
+            remaining[name] -= 1
+            if remaining[name] == 0 and kwargs['timeout'] < slow_seconds:
+                raise DeadlineExceeded('private')
+        return frames
+
+    monkeypatch.setattr(retry._firestore_api, 'run_aggregation_query', timed_range)
+    result = run(retry, delay)
+    assert result['failed'] == (sum(bool(ordinal) for ordinal in recovery) if slow_seconds > 30 else 0)
+    for entry, name, label, failed, slow in zip(entries, names, labels, initial, recovery):
+        counts = [call for call in retry.calls if call[:2] == ('count', name)]
+        streams = [call for call in retry.calls if call[:2] == ('stream', name)]
+        assert sum(call[:2] == ('count', name) for call in first.calls) == (failed or 8)
+        assert all(call[7] is None for call in counts)
+        if failed:
+            assert counts[0][5:7] == (b'snapshot', None)
+            assert all(call[5:7] == (None, retry.read_time) for call in counts[1:])
+        if slow and slow_seconds > 30:
+            assert len(counts) == slow and not streams
+            assert sweep._exact_count_key(entry.key) not in redis.values
+            assert metrics.UNITS.labels(**label)._value.get() == 19
+            assert metrics.OBSERVED_AT.labels(**label)._value.get() == start - 600
+            assert metrics.OLDEST_AGE.labels(**label)._value.get() == 3000
+        else:
+            assert len(counts) == (8 if failed else 0)
+            assert len(streams) == 1 and streams[0][5] == (entry.clock,)
+            assert metrics.UNITS.labels(**label)._value.get() == (40 if failed else 24)
+            assert metrics.OBSERVED_AT.labels(**label)._value.get() == start + delay
+            assert metrics.OLDEST_AGE.labels(**label)._value.get() == 3600 + delay
+    late = FakeClient()
+    run(late, 3000)
+    assert not any(call[0] == 'count' for call in late.calls)
+
+
+def test_terminal_range_timeouts_share_the_original_stock_budget(monkeypatch):
+    client = FakeClient()
+    clock = [0.0]
+    monkeypatch.setattr(batch_census_export, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    original = client._firestore_api.run_aggregation_query
+
+    def delayed(**kwargs):
+        frames = list(original(**kwargs))
+        clock[0] += min(23, kwargs['timeout'])
+        return frames
+
+    monkeypatch.setattr(client._firestore_api, 'run_aggregation_query', delayed)
+    with pytest.raises(batch_census_export.CensusOperationError):
+        sample_entry(client, BY_KEY['batch:committed'], now=1000, timeout=25)
+    assert [call[4] for call in client.calls] == [25] * 6 + [22]
+    assert clock[0] == 160
+
+
+def test_terminal_result_expiring_during_pass_cannot_refresh_observation(monkeypatch):
+    import asyncio
+
+    from utils.sync import batch_census as sweep
+
+    _fake_redis(monkeypatch)
+    start = datetime(2026, 12, 23, 23, tzinfo=timezone.utc).timestamp()
+    entry = BY_KEY['batch:committed']
+    metrics.publish({entry.key: StockSample(19, start - 3600)}, now=start - 600)
+    times = iter([start + 3590, start + 3601])
+    monkeypatch.setattr(sweep, 'time', SimpleNamespace(time=lambda: next(times)))
+    result = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=(entry, BY_KEY['batch:ready'])))
+    assert result['stocks'] == result['failed'] == 1
+    assert metrics.OBSERVED_AT.labels(machine='batch', state='committed')._value.get() == start - 600
+    assert metrics.OBSERVED_AT.labels(machine='batch', state='ready')._value.get() == start + 3601
 
 
 def test_hourly_stocks_count_once_per_hour_and_publish_fresh_ages_every_pass(monkeypatch):
