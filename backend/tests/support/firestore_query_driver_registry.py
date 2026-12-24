@@ -194,6 +194,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversation_batch_purge_jobs.owner_batch': 'ea36dd77517de8410868747d1064cf99926e9bff7594125cdce2bc9868b64f38',
     'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
     'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
     'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
@@ -222,8 +223,8 @@ BODY_DIGEST = {
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
     # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '60068097cf0a2d6450048699719f19500453d2e39bf367322dd594e71ca2137a',
-    'database.batch_privacy_late_sweeps._execution_candidates': '591e2f4347a58f95071e6820444769dbc08353b10301f044c55c7286eb8b987f',
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '96f69e9b63abfde27fc39a9c05af8e80e7ab9895d0d1e4a0e6b48efab336a02d',
+    'database.batch_privacy_late_sweeps._execution_candidates': '11fb23ce3fa9bc98e89887537dd403df0a0516036d46951da267ac018242d283',
     'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
     'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
@@ -241,7 +242,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': '9dacbd7acb165dee4c34f88b06979add2ec784a458aa75a75a81b979e8b71f81',
+    'database.conversation_batch_purge_jobs.run_job': '758954fabc31385776764b182faa5af4c4fa798811802a72db66f7e9e27d6123',
     'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -734,6 +735,15 @@ _add(
         reason='delegates its only stream to segment_records, which owns the recorded caller',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_batch_purge_jobs._owes_segments'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversation_batch_purge_jobs.owner_batch',
+        covered_by=('database.batch_pipeline_conversation_purge_scans.owner_candidates',),
+        reason="the delayed pass's owner lookup is the same single-field uid equality, bounded by its limit",
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversation_batch_purge_jobs.owner_batch'],
     )
 )
 _add(
