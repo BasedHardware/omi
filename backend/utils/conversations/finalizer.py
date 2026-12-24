@@ -32,7 +32,7 @@ from database import conversations as conversations_db
 from database import finalization_tasks
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
-from database.go_conversation_purge import go_bound
+from database.go_conversation_purge import GO_SESSION_BINDING, go_bound
 from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
@@ -150,11 +150,22 @@ class ConversationFinalizationDisposition(str, Enum):
 
 
 def _record_registration_required(row: dict[str, Any]) -> bool:
-    """Retain required audio obligations; discarded and proven-empty rows have none."""
+    """Retain required audio obligations; discarded, proven-empty and Go-only rows have none.
+
+    The words of a Go-only row came from a phone upload that Go holds. The live socket closed without
+    retained audio, so there is nothing for the record lane to register.
+    """
     return (
         row.get('record_lane_owner') == 'batch_live_v1'
         and not row.get('discarded')
         and not server_batch_proven_empty(row)
+        and not (
+            row.get(GO_SESSION_BINDING)
+            and row.get('record_audio_closed')
+            and not row.get('server_batch_audio_received')
+            and server_batch_owned(row)
+            and not server_batch_has_audio(row)
+        )
     )
 
 
