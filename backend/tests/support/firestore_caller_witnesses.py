@@ -416,18 +416,15 @@ def _stub_persona(monkeypatch: pytest.MonkeyPatch) -> None:
     _stub(monkeypatch, apps_utils, 'get_user_name', lambda uid: 'User')
 
 
-def _run_persona_create(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+def _run_persona_sources(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub_persona(monkeypatch)
-    with contextlib.suppress(CapturedCall):
-        asyncio.run(apps_utils.generate_persona_prompt('u1', {'connected_accounts': {}}))
-    assert len(capture.calls) == 1
-
-
-def _run_persona_update(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub_persona(monkeypatch)
-    with contextlib.suppress(CapturedCall):
-        asyncio.run(apps_utils.update_persona_prompt({'uid': 'u1', 'connected_accounts': {}}))
-    assert len(capture.calls) == 1
+    for build, args in (
+        (apps_utils.generate_persona_prompt, ('u1', {'connected_accounts': {}})),
+        (apps_utils.update_persona_prompt, ({'uid': 'u1', 'connected_accounts': {}},)),
+    ):
+        with contextlib.suppress(CapturedCall):
+            asyncio.run(build(*args))
+    assert len(capture.calls) == 2
 
 
 def _run_prior_meetings(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -744,20 +741,12 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_daily_summary_test_route,
         ),
         CallerWitness(
-            'utils/apps.py:generate_persona_prompt:database.conversations.get_conversations',
+            'utils/apps.py:_persona_sources:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'utils.apps.get_conversations',
-            ('persona-create',),
+            ('persona-build',),
             1,
-            _run_persona_create,
-        ),
-        CallerWitness(
-            'utils/apps.py:update_persona_prompt:database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            'utils.apps.get_conversations',
-            ('persona-update',),
-            1,
-            _run_persona_update,
+            _run_persona_sources,
         ),
         CallerWitness(
             'utils/ai_profile_refresh.py:_conversations:database.conversations.get_conversations_without_photos',

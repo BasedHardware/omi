@@ -24,7 +24,6 @@ def client(monkeypatch):
     client = firestore.Client(project='demo-late-sweep-paging', credentials=AnonymousCredentials())
     for snapshot in client.collection(late_sweeps.COLLECTION).stream():
         snapshot.reference.delete()
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":100}')
     monkeypatch.setattr(late_sweeps, 'RESTRICTED_EXECUTE_SCAN', 5)
     yield client
     for snapshot in client.collection(late_sweeps.COLLECTION).stream():

@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 func (s Store) remove(ctx context.Context, c apix.Call, r request) (apix.Output, error) {
@@ -197,6 +198,10 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 	if s.Erase == nil {
 		return unavailable()
 	}
+	parts, getErr := transcriptparts.Children(tx, path)
+	if getErr != nil {
+		return getErr
+	}
 	outcome, getErr := s.Erase.Arm(tx, uid, r.ID, r.Flag, m)
 	if getErr != nil {
 		return getErr
@@ -207,8 +212,8 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 	default:
 		return unavailable()
 	}
-	fields := row{"conversation_id": r.ID, "created_at": m["created_at"], "deleted_at": now,
-		"client_session_id": obj(m["external_data"])["from_segments_client_session_id"]}
+	fields := docstore.ConversationTombstone(r.ID, m, now)
+	fields["client_session_id"] = obj(m["external_data"])["from_segments_client_session_id"]
 	if marked {
 		fields = row{}
 	}
@@ -221,7 +226,11 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 			return err
 		}
 	}
-	if exists && outcome != "tombstoned" {
+	if outcome == "tombstoned" {
+		// Transcript parts go now. A deferred or held delete keeps them with its row.
+		return transcriptparts.Erase(tx, parts)
+	}
+	if exists {
 		return tx.Update(path, row{"deleted": true})
 	}
 	return nil

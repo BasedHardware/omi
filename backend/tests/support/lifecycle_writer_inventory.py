@@ -26,6 +26,10 @@ FIELD_SITES = {
     'utils/plugin_transport_wire.py': [
         ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
     ],
+    # A user's Retry clears a recording's failure once its words are saved and no live audio is owed.
+    'utils/conversations/recording_retry.py': [
+        ('_changes', 'finalization_status', "'completed'", ('finalization_status', 'summary_retryable')),
+    ],
     # Redis End receipt outcomes are independent of conversation and job status.
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
@@ -2679,6 +2683,35 @@ FIELD_SITES = {
             ('album_ready_at', 'channel', 'created_at', 'payload', 'provider', 'status'),
         ),
     ],
+    # Private retry inputs. complete_retry_partial publishes the completed row with its coordinator.
+    'database/mobile_late_admission.py': [
+        ('_claimed', 'record_audio_closed', 'False', ('record_audio_closed', 'server_batch_audio_closed')),
+        (
+            '_snapshot',
+            'status',
+            "'in_progress'",
+            (
+                'client_device_id',
+                'client_platform',
+                'created_at',
+                'data_protection_level',
+                'deleted',
+                'discarded',
+                'external_data',
+                'finished_at',
+                'has_content',
+                'id',
+                'language',
+                'private_cloud_sync_enabled',
+                'record_lane_owner',
+                'server_batch_audio_received',
+                'source',
+                'started_at',
+                'status',
+                'uid',
+            ),
+        ),
+    ],
     'database/open_loops.py': [
         ('upsert_loop', 'status', "loop.get('status')", ('data', 'data_compressed', 'id', 'last_activity_at', 'status'))
     ],
@@ -3561,6 +3594,8 @@ FIELD_SITES = {
             ('failure', 'merge_pending', 'quarantine_reason', 'quarantined_at', 'recovery_state', 'state'),
         ),
         ('ProviderSttStore.settle.commit', 'state', "'result_ready'", ('result', 'state')),
+        # Admission refusal before submission and failover after an attempt each return the job to pending.
+        ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         (
             'ProviderSttStore.start.commit',
@@ -4724,12 +4759,13 @@ FIELD_SITES = {
     ],
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
+        ('_prepaid_on_trial', 'status', "'applied'", ('applies_at', 'status')),
         (
             '_redeem_on_subscription',
             'status',
             "'applied'",
             ('amount_off', 'applies_at', 'currency', 'percent_off', 'status'),
-        )
+        ),
     ],
     'utils/pusher_record_barrier.py': [
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),

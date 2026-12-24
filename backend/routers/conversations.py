@@ -38,6 +38,7 @@ from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
+from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -152,6 +153,7 @@ from utils.executors import (
     submit_with_context,
 )
 from utils.memory.memory_service import MemoryService
+from utils.home_feed.windows_retention import OMI_WINDOWS_RETENTION_GUARD_TOTAL, is_legacy_retention_sweep
 from utils.metrics import OMI_CONVERSATION_LIST_PAGES_TOTAL, record_lazy_desktop_deferral
 from utils.memory.retraction_scope import retraction_can_be_skipped
 from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
@@ -342,6 +344,8 @@ def _get_valid_conversation_by_id(
         if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
+    if not follow_sync_bridge:
+        _require_shareable_conversation(uid, conversation_id)
     visible = (
         media_disclosure.is_visible(uid, conversation.get('id'), conversation)
         if follow_sync_bridge
@@ -1352,6 +1356,7 @@ def execute_reprocess(
     response,
     *,
     first_party_only: bool = False,
+    automatic_retry: bool = False,
     user_kept: bool = False,
     derived_effects_transcript_sha256: Optional[str] = None,
 ):
@@ -1371,6 +1376,7 @@ def execute_reprocess(
         ),
         speaker_receipt_observer=receipt_applied.append,
         first_party_only=first_party_only,
+        automatic_retry=automatic_retry,
         derived_effects_transcript_sha256=derived_effects_transcript_sha256,
     )
 
@@ -1440,6 +1446,9 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
     if future.cancelled():
         return
     error = future.exception()
+    if isinstance(error, ConversationMarkersUnavailable) and error.budget_or_timeout:
+        # The wall deadline already handled this abandoned read.
+        return
     if error is not None and not isinstance(error, ListReadBudgetExhausted):
         logger.error(
             'conversation_list_abandoned_work_failed',
@@ -1534,6 +1543,13 @@ def get_conversations(
     reject_oversized_filter(status_filter, "statuses")
     reject_oversized_filter(source_list, "sources")
 
+    # Old Windows cleanup treats redacted or pending transcripts as empty and deletes them.
+    # Retire this guard once those builds can no longer issue automatic cloud deletes.
+    if limit == 200 and offset == 0 and is_legacy_retention_sweep(request):
+        response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
+        OMI_WINDOWS_RETENTION_GUARD_TOTAL.inc()
+        return []
+
     from utils.home_feed import list_transcript
 
     # Request-scoped budget: the server-side offset is charged before the
@@ -1550,6 +1566,9 @@ def get_conversations(
     )
     budget = list_read_budget_for_request(request, route='conversations', **budget_options)
     wall_budget = wall_budget and budget is not None
+    if budget is not None:
+        budget.large_conversation_page = limit > 50
+        budget.standard_conversation_page = limit == 50
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
     day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
@@ -1590,6 +1609,8 @@ def get_conversations(
             # The index was rolled back for this owner: its continuation restarts at page one.
             page_offset, page_cursor = 0, None
         read_options = {'metadata_only': True, 'on_prepared': record_prepared} if wall_budget else {}
+        if wall_budget and accepts_compact:
+            read_options['rewind_prepared'] = rewind_prepared
         options = dict(
             include_discarded=include_discarded,
             statuses=status_filter,
@@ -1642,6 +1663,9 @@ def get_conversations(
     def record_prepared(row, checkpoint):
         prepared.append((row, checkpoint))
 
+    def rewind_prepared(count):
+        del prepared[-count:]
+
     try:
         raw, page_result, show_held = (
             _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
@@ -1652,12 +1676,18 @@ def get_conversations(
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
-    except ConversationMarkersUnavailable as error:
-        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
-    except ListReadBudgetExhausted as error:
-        if budget.visibility_pending:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
+        # The worker can still be running. Only on_prepared checkpoints have
+        # passed visibility and preparation, including during a lean refill.
+        scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
+        if isinstance(error, ConversationMarkersUnavailable):
+            if not scanned or not error.budget_or_timeout:
+                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+            budget.mark_partial()
+        elif budget.visibility_pending and not scanned:
             raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
-        budget.mark_exhausted(error.reason)
+        else:
+            budget.mark_exhausted(error.reason)
         record_fallback(
             component='firestore_read',
             from_mode='complete_page',
@@ -1666,12 +1696,11 @@ def get_conversations(
             outcome='degraded',
             log=logger,
         )
-        scanned = prepared.copy()
-        rows = [row for row, _ in scanned if row is not None]
+        rows = [row for row, _ in scanned]
         # A wall deadline can expire before the reader publishes its first
         # checkpoint. Keep the caller at the same offset and report that the
         # incomplete scan may have more rows, so pagination can retry it.
-        page_result = scanned[-1][1] if scanned else {'storage_rows': 0, 'has_more': True}
+        page_result = dict(scanned[-1][1], has_more=True) if scanned else {'storage_rows': 0, 'has_more': True}
         show_held = default_home and read_mode == 'legacy'
 
     read_done = time.monotonic()
@@ -1746,6 +1775,15 @@ def get_conversations(
             'storage_rows': 0,
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
+
+    # Some released clients replace their local index on a short page.
+    # A standard Home page at the hidden-row cap still has a valid storage
+    # advance. Only a budget interruption invalidates that checkpoint.
+    if budget is not None and (
+        (budget.truncated and (limit > 50 or budget.used_deadline_queries))
+        or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
+    ):
+        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -3114,6 +3152,14 @@ class SendShareEmailResponse(BaseModel):
     sent_to: List[str]
 
 
+def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
+    try:
+        if deleted_ids(uid, [conversation_id]):
+            raise HTTPException(status_code=404, detail='Conversation not found')
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3122,6 +3168,7 @@ class SendShareEmailResponse(BaseModel):
 def get_conversation_share_recipients(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Who the meeting summary could be sent to: calendar-detected participants minus the owner."""
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    _require_shareable_conversation(uid, conversation_id)
     recipients = share_email.get_share_recipients(uid, conversation)
     return {'recipients': recipients}
 
@@ -3147,6 +3194,7 @@ def send_conversation_share_email(
     share link) so the emailed link resolves.
     """
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    _require_shareable_conversation(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3219,6 +3267,7 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
+        _require_shareable_conversation(uid, conversation_id)
         share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
@@ -3270,6 +3319,7 @@ def send_conversation_share_email(
         _release_reservation_and_quota()
         raise HTTPException(status_code=502, detail="Email delivery service temporarily unavailable.")
     except HTTPException:
+        _release_reservation_and_quota()
         raise
     except Exception:
         # Any other pre-delivery failure (e.g. Redis raising inside the publish
@@ -3455,7 +3505,12 @@ async def _browse_speaker_conversations(
             db_executor,
             lambda: browse_conversations_by_speaker(
                 conversation_scan_db.speaker_browse_scan(
-                    uid, include_discarded=include_discarded, start_date=start_dt, end_date=end_dt, budget=budget
+                    uid,
+                    include_discarded=include_discarded,
+                    start_date=start_dt,
+                    end_date=end_dt,
+                    budget=budget,
+                    matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
                 ),
                 search_request.speaker_id,
                 page=browse_page,
@@ -3465,6 +3520,8 @@ async def _browse_speaker_conversations(
                 can_recover_locked=recovery.can_recover,
             ),
         )
+        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
+            raise ListReadBudgetExhausted('deadline')
         await run_blocking(db_executor, recovery.heal, browse_results['items'])
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise HTTPException(
@@ -3504,9 +3561,13 @@ async def search_conversations_endpoint(
     try:
         async with asyncio.timeout(timeout_seconds):
             return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}
+        ) from exc
     except (TimeoutError, ListReadBudgetExhausted) as exc:
         error = tag_raise_site(
-            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            HTTPException(status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}),
             CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
         )
         _log_conversation_search_503(error, started)

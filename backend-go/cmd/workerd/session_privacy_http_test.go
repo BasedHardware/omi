@@ -132,7 +132,7 @@ func TestDeletionGraceStopsAdmissionAndComputeAndRevokesReservations(t *testing.
 				t.Fatalf("refused owner claimed on %s: %+v, %v", route, claims, err)
 			}
 		}
-		if changed, err := s.Settle(ctx, a, paid.Chunk.Key, paid.Reservation(), session.Result{Paid: true}); err != nil || changed {
+		if changed, err := s.Settle(ctx, a, paid.Chunk.Key, paid.Reservation(), session.Result{Paid: true}); !errors.Is(err, session.ErrLease) || changed {
 			t.Fatalf("late settlement after refusal = %t, %v", changed, err)
 		}
 		// Model a claim with a snapshot from before the refusal committed.
@@ -239,7 +239,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		if granted, err := s.Authorize(ctx, a, unpaid.Chunk.Key, unpaid.Reservation()); err != nil || granted {
 			t.Fatalf("unpaid lease authorized after refusal: %t, %v", granted, err)
 		}
-		if changed, err := s.Settle(ctx, a, paid.Chunk.Key, paid.Reservation(), session.Result{Paid: true}); err != nil || changed {
+		if changed, err := s.Settle(ctx, a, paid.Chunk.Key, paid.Reservation(), session.Result{Paid: true}); !errors.Is(err, session.ErrLease) || changed {
 			t.Fatalf("late settlement = %t, %v", changed, err)
 		}
 		return nil

@@ -75,10 +75,19 @@ def recap_end(row: Dict[str, Any], day_start_utc: datetime, date_str: str) -> Op
     return min(created, day_end) if created else day_end
 
 
+def _may_cover(row: Dict[str, Any]) -> bool:
+    return not (row.get('v3_quiet_repair') or is_pre_pairing_quarantined(row))
+
+
+def may_read(row: Dict[str, Any]) -> bool:
+    """What a calendar-day recap someone asks for may use."""
+    return not row.get('is_locked') and _may_cover(row)
+
+
 def read_started_between(
     uid: str, start: datetime, end: datetime, keep: Callable[[Dict[str, Any]], bool] = lambda row: True
 ) -> List[Dict[str, Any]]:
-    """Visible, unquarantined rows that ``keep`` accepts, in start order.
+    """Visible rows a recap may cover that ``keep`` accepts, in start order.
 
     A projected pass picks the ids, so only the kept rows pay for a full read and their photos.
     """
@@ -87,7 +96,7 @@ def read_started_between(
     )
     ids = [str(row['id']) for row in index if keep(row)]
     rows = conversations_db.get_conversations_by_id(uid, ids) if ids else []
-    rows = [row for row in rows if not is_pre_pairing_quarantined(row)]
+    rows = [row for row in rows if _may_cover(row)]
     return sorted(rows, key=lambda row: parse_utc(row.get('started_at')) or end)
 
 
@@ -131,7 +140,7 @@ def recorded_rows(uid: str, summary: Dict[str, Any]) -> Optional[List[Dict[str, 
     if not ids or not (summary.get('window_start') or summary.get('coverage_basis') == COVERAGE_BASIS):
         return None
     rows = conversations_db.get_conversations_by_id(uid, ids) or []
-    return [row for row in rows if not is_pre_pairing_quarantined(row)]
+    return [row for row in rows if _may_cover(row)]
 
 
 def stored_fields(summary: Dict[str, Any]) -> Dict[str, Any]:

@@ -458,6 +458,24 @@ final class SignInFailureDetail extends RegisteredEvent {
   Map<String, Object> get properties => {"provider": provider.wireName, "error_code": errorCode.wireName};
 }
 
+enum OnboardingNotificationRequestStage {
+  requested("requested"),
+  allowed("allowed"),
+  notAllowed("not_allowed"),
+  error("error");
+  const OnboardingNotificationRequestStage(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingNotificationRequest extends RegisteredEvent {
+  const OnboardingNotificationRequest({required this.stage});
+  final OnboardingNotificationRequestStage stage;
+  @override
+  String get wireName => "Onboarding Notification Request";
+  @override
+  Map<String, Object> get properties => {"stage": stage.wireName};
+}
+
 enum OnboardingPermissionResultPermission {
   notifications("notifications"),
   location("location"),
@@ -2830,7 +2848,8 @@ enum PaywallOpenedSource {
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
-  heldAudio("held_audio");
+  heldAudio("held_audio"),
+  homeNextLaunch("home_next_launch");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -3569,7 +3588,8 @@ enum PaywallVariantShownSource {
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
-  heldAudio("held_audio");
+  heldAudio("held_audio"),
+  homeNextLaunch("home_next_launch");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }

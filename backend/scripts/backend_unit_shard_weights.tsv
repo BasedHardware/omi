@@ -217,7 +217,6 @@ tests/unit/test_dream_capacity_retry.py	10.5
 tests/unit/test_record_custody_admission_privacy.py	10.5
 tests/unit/test_live_shadow_replay.py	10.4
 tests/unit/test_firestore_cutover_workloads.py	10.4
-tests/unit/test_capture_containment.py	10.1
 tests/unit/test_mcp_streamable_http.py	10.0
 tests/unit/test_enrichment_held_backlog.py	10.0
 tests/unit/test_batch_pipeline_serving.py	10.0
@@ -315,7 +314,6 @@ tests/unit/test_firestore_index_oracle.py	7.0
 tests/unit/test_batch_final_pass_transient.py	7.0
 tests/unit/test_record_gap_fill.py	7.0
 tests/unit/test_gpu_fleet_retirement.py	7.0
-tests/unit/test_capture_containment_policy.py	7.0
 tests/unit/test_conversation_frame_evidence.py	7.0
 tests/unit/test_dev_api_action_items_poison.py	7.0
 tests/unit/test_dev_api_folder_filters.py	7.0
@@ -416,7 +414,6 @@ tests/unit/test_attach_cloud_run_gmp_sidecar.py	5.3
 tests/unit/test_stt_cap_recovery_cohort.py	5.3
 tests/unit/test_modulate_batch_language_hint.py	5.3
 tests/unit/test_embeddings_gateway.py	5.3
-tests/unit/test_from_segments_request_deadline.py	5.3
 tests/unit/test_bpp_cert_permit_tracking.py	5.3
 tests/unit/test_schedule_discount_preservation.py	5.3
 tests/unit/test_audio_projection_raw_read.py	5.2

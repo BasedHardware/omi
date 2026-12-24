@@ -96,7 +96,7 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 	}
 	store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.Fixed{T: now}}
 	edge := sessionHTTP{queue: q, store: store, secret: grantSecret, clock: clock.Fixed{T: now},
-		intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}, admitUpload: privacy.Admit}
+		intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}, admitUpload: privacy.AdmitPrepared}
 	mux := http.NewServeMux()
 	edge.mount(mux)
 	period := now.Format("2006-01")

@@ -11,6 +11,7 @@
     "signInStarted",
     "signInFailed",
     "signInFailureDetail",
+    "onboardingNotificationRequest",
     "onboardingPermissionResult",
     "devicePairingBlocked",
     "deviceScanEmpty",

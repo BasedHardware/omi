@@ -133,7 +133,8 @@ func (s *Store) RecordMemo(ctx context.Context, c apix.Call, cid string) (api.Re
 		Reason string `json:"reason"`
 	}
 	valid := json.Unmarshal([]byte(raw), &memo) == nil
-	if !valid || (memo.Reason != "record_jobs_missing" && memo.Reason != "reservation_pending") {
+	// Older writers cached missing jobs across files. A job may already exist.
+	if !valid || memo.Reason != "reservation_pending" {
 		return answer, nil
 	}
 	uid := c.Tenant()

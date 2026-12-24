@@ -8999,7 +8999,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncStatusRetrying => 'העיבוד נכשל — מנסה שוב';
 
   @override
-  String get syncStatusFailed => 'נכשל — הקש על נסה שוב';
+  String get syncStatusFailed => 'ההעלאה נכשלה';
 
   @override
   String get syncStatusFileUnavailable => 'הקובץ אינו זמין';
@@ -9282,6 +9282,28 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'מכבה…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'בסיום ההגדרה, לחצו פעמיים על כפתור Omi כדי להתחיל להקליט.';
+
+  @override
+  String get deviceRecordingAutomatic => 'תמיד פעיל';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi מקליט אוטומטית.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'לא ניתן לאמת את מצב ההקלטה. בדקו את החיבור ונסו שוב.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'מתי Omi יקליט?';
+
+  @override
+  String get deviceRecordingOnDemand => 'לפי הצורך';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'כשהטלפון מחובר, לחצו פעמיים על הכפתור של Omi כדי להתחיל או להשהות את ההקלטה.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'התאמת הקשה כפולה';
@@ -14310,7 +14332,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncRejectionTooLarge => 'גדול מדי';
 
   @override
-  String get syncCardUploadsPaused => 'ההעלאות הושהו לרגע — הן יימשכו אוטומטית';
+  String get syncCardUploadsPaused => 'ההעלאות הושהו לרגע. הן יימשכו אוטומטית.';
 
   @override
   String episodeContinues(Object title) {
@@ -15208,7 +15230,7 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi ממשיך להקליט.';
+  String get freeCapBody => 'התמלול החינמי שלך בענן הושהה.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15223,10 +15245,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get freeCapProWaiting => 'מתמלל את ההקלטות הממתינות שלך';
 
   @override
-  String get planChoiceRowTitle => 'Omi ממשיך להקליט';
+  String get planChoiceRowTitle => 'בחרו איך להמשיך בתמלול';
 
   @override
-  String get planChoiceRowSubtitle => 'בחרו איך להמשיך בתמלול';
+  String get planChoiceRowSubtitle => 'Omi Pro או בטלפון הזה';
 
   @override
   String get freeCapPhoneSubtitle => 'חינם. נשאר פעיל עד שתחזרו.';
@@ -15932,7 +15954,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeLockedSubtitle => 'נשמרה בבטחה · בטל נעילה כדי לקרוא';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'נשמרות בבטחה · שדרג לעיבוד';
+  String get homeLockedSubtitleNoPlans => 'שמורות בבטחה · העיבוד הושהה';
 
   @override
   String get homeTakingLonger => 'לוקח יותר זמן מהרגיל';
@@ -17612,4 +17634,108 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
+
+  @override
+  String get leadAgentTitle => 'סוכן ראשי';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'הקש על התליון ודבר. $name מקבל את מה שאתה אומר ועונה בצ\'אט משלו.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל $name. כל מה שתגיד לפני כן ימתין לו.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'העתק פרומפט הגדרת קול';
+
+  @override
+  String get leadAgentStatusListening => 'ראשי · מאזין';
+
+  @override
+  String get leadAgentStatusWebhook => 'ראשי · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'ראשי · בתור אופליין';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'הקול מוכן';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'נשלח אל $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'נשלח אל $name · נמסר';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'נשלח אל $name · בתור';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

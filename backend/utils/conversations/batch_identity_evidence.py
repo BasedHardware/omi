@@ -16,7 +16,6 @@ from typing import Callable
 import numpy as np
 from google.api_core.exceptions import DeadlineExceeded
 
-from config.backend_sync_workers import worker_budget
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
@@ -37,7 +36,7 @@ from utils.executors import BATCH_IDENTITY_REVALIDATION_WORKERS, batch_identity_
 # nothing, so they skip that serial check (ro-prod 2026-12-13: the serial checks
 # plus a third, back-to-back pass spent revalidation p50 13.8 s of the 45 s
 # budget on the 208 exits that then failed in ``revalidation_s``; SCA-8833).
-REVALIDATION_WORKERS = worker_budget(BATCH_IDENTITY_REVALIDATION_WORKERS)
+REVALIDATION_WORKERS = BATCH_IDENTITY_REVALIDATION_WORKERS
 REVALIDATION_PASSES = 2
 # Voiceprint load, grouping (bounded at 2 s) and cache upload: p95 2.6 s, p99 5.7 s (ro-prod 2026-12-13).
 POST_DECODE_SECONDS = 4.0

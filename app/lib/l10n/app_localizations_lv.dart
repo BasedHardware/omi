@@ -9090,7 +9090,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncStatusRetrying => 'Neizdevās apstrādāt — mēģina vēlreiz';
 
   @override
-  String get syncStatusFailed => 'Neizdevās — pieskarieties Mēģināt vēlreiz';
+  String get syncStatusFailed => 'Augšupielāde neizdevās';
 
   @override
   String get syncStatusFileUnavailable => 'Fails nav pieejams';
@@ -9375,6 +9375,29 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Izslēdzas…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Pēc iestatīšanas divreiz nospied Omi pogu, lai sāktu ierakstu.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vienmēr ieslēgts';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ieraksta automātiski.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Neizdevās apstiprināt ieraksta statusu. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kad Omi jāveic ieraksts?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Pēc vajadzības';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kad tālrunis ir pievienots, divreiz nospiediet Omi pogu, lai sāktu vai pauzētu ierakstu.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Pielāgo dubultpieskārienu';
@@ -14443,7 +14466,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncRejectionTooLarge => 'Pārāk liels';
 
   @override
-  String get syncCardUploadsPaused => 'Augšupielādes īsu brīdi ir pauzētas — tās automātiski atsāksies';
+  String get syncCardUploadsPaused => 'Augšupielādes īsu brīdi ir pauzētas. Tās automātiski atsāksies.';
 
   @override
   String episodeContinues(Object title) {
@@ -15350,7 +15373,7 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi joprojām ieraksta.';
+  String get freeCapBody => 'Bezmaksas transkribēšana mākonī ir apturēta.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15365,10 +15388,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get freeCapProWaiting => 'Transkribē jūsu gaidošos ierakstus';
 
   @override
-  String get planChoiceRowTitle => 'Omi joprojām ieraksta';
+  String get planChoiceRowTitle => 'Izvēlieties, kā turpināt transkribēšanu';
 
   @override
-  String get planChoiceRowSubtitle => 'Izvēlieties, kā turpināt transkribēšanu';
+  String get planChoiceRowSubtitle => 'Omi Pro vai šajā tālrunī';
 
   @override
   String get freeCapPhoneSubtitle => 'Bez maksas. Paliek ieslēgts, līdz pārslēdzat atpakaļ.';
@@ -16084,7 +16107,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get homeLockedSubtitle => 'Uzglabātas drošībā · atbloķēt lasīšanai';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Droši saglabāti · jauniniet, lai apstrādātu';
+  String get homeLockedSubtitleNoPlans => 'Droši saglabāts · apstrāde apturēta';
 
   @override
   String get homeTakingLonger => 'Aizņem vairāk laika nekā parasti';
@@ -17787,4 +17810,108 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
+
+  @override
+  String get leadAgentTitle => 'Vadošais aģents';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Pieskarieties savam kulonam un runājiet. $name saņem to, ko jūs sakat, un atbild savā čatā.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Balss vēl nav iestatīta $name pusē. Nokopējiet šo uzvedni un ielīmējiet to $name čatā. Viss, ko sakat pirms tam, gaidīs savu rindu.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopēt balss iestatīšanas uzvedni';
+
+  @override
+  String get leadAgentStatusListening => 'Vadošais · Klausās';
+
+  @override
+  String get leadAgentStatusWebhook => 'Vadošais · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Vadošais · Rindā bezsaistē';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Balss gatava';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Nosūtīts: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Nosūtīts: $name · Piegādāts';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Nosūtīts: $name · Rindā';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

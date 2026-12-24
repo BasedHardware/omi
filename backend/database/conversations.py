@@ -127,7 +127,7 @@ from database.sync_live_overlap import find_sync_live_overlap_candidates
 from utils.sync.live_overlap import live_overlap_enabled
 from .conversation_status_transitions import recovery_discard_payload
 from .notes_identity import plan_notes_identity, stage_notes_identity, stage_notes_people
-from .audio_timeline import group_chunks_by_coverage
+from .audio_timeline import group_playback_parts
 from .capture_groups import CAPTURE_GROUP_FIELD, leave_capture_group, preserve_duplicate_hint, transcript_fingerprint
 from .firestore_index_registry import (
     CONVERSATIONS_BY_STATUS_FINISHED_AFTER_QUERY,
@@ -994,12 +994,7 @@ def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
     if not ids:
         return set()
     check_portability_read()
-    collection = db.collection('users').document(uid).collection('deleted_conversations')
-    refs = [collection.document(cid) for cid in dict.fromkeys(ids)]
-    markers = {snap.id: snap.exists for snap in db.get_all(refs, field_paths=['id'])}
-    if markers.keys() != set(ids):
-        raise RuntimeError('Incomplete export deletion check')
-    return {cid for cid, deleted in markers.items() if deleted}
+    return conversation_markers.deleted_ids(uid, ids, client=db)
 
 
 def iter_all_conversation_photos(uid: str):
@@ -1310,8 +1305,13 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         rows = []
         ids = []
         candidates = 0
-        # Leave room for marker verification and preparation even on a slow stream.
-        reserve = budget.remaining_seconds / 2 if budget is not None else None
+        remaining = budget.remaining_seconds if budget is not None else 0
+        if budget is not None and budget.large_conversation_page:
+            # Avoid repeated half-page splits as a slow scan approaches its deadline.
+            reserve = min(remaining / 2, conversation_markers.BATCH_READ_SECONDS)
+        else:
+            # Verify an early prefix before a slow stream can strand the whole page.
+            reserve = remaining - min(2.0, remaining / 2)
         for _ in range(100 if uid is not None else 1):
             try:
                 doc = next(stream, None)
@@ -1337,7 +1337,9 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
                 break
         if not rows:
             return
-        blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
+        blocked = set()
+        if uid is not None:
+            blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget, timeout_limit=4.0)
         for doc, row, candidate in rows:
             allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
             if allowed:
@@ -1747,7 +1749,7 @@ def _collect_visible_conversation_page(
     def consume(row, doc, storage_rows, hidden_rows):
         budget.check()
         try:
-            # The projected page resolves missing evidence before preparing any row.
+            # The projected reader checks compact evidence before preparation.
             prepared = (
                 row if hydrate_fields is not None else prepare_conversation_for_read(row, uid, read_budget=budget)
             )
@@ -3173,6 +3175,7 @@ def get_conversations_without_photos(
     indexed_home: bool = False,
     metadata_only: bool = False,
     on_prepared=None,
+    rewind_prepared: Optional[Callable[[int], None]] = None,
     home_cutoff: Optional[datetime] = None,
     home_branch: Optional[str] = None,
     list_route: Optional[str] = None,
@@ -3329,6 +3332,10 @@ def get_conversations_without_photos(
         return collect(conversations_ref, None, on_prepared)
 
     def full_page_fallback(reason: str):
+        # A replay can change order or visibility. Rewind just this branch,
+        # preserving any indexed rows preceding a replay of the legacy tail.
+        if published and rewind_prepared is not None:
+            rewind_prepared(published)
         record_fallback(
             component='firestore_read',
             from_mode='projected',
@@ -3339,16 +3346,44 @@ def get_conversations_without_photos(
         )
         return collect(conversations_ref, None, on_prepared)
 
+    published = 0
     checkpoints = {}
 
+    def attach_evidence(row):
+        value = None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row)
+        if value is None:
+            return False
+        row.pop('_home_list_snapshot_id', None)
+        row['home_list_transcript_evidence'] = value
+        return True
+
+    def publish(row, checkpoint):
+        budget.check()
+        try:
+            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
+        except ListReadBudgetExhausted as error:
+            budget.mark_exhausted(error.reason)
+            raise
+        budget.check()
+        on_prepared(prepared, checkpoint)
+
     def record_checkpoint(row, checkpoint):
+        nonlocal published
+        # Only publish a contiguous prefix. A row without evidence needs a
+        # full snapshot before it or anything behind it can advance the cursor.
+        if rewind_prepared is not None and not checkpoints and attach_evidence(row):
+            publish(row, checkpoint)
+            published += 1
+            return
         checkpoints[id(row)] = checkpoint
 
     rows = collect(
-        conversations_ref.select(hydrate_fields), hydrate_fields, record_checkpoint if on_prepared is not None else None
+        conversations_ref.select(hydrate_fields),
+        hydrate_fields,
+        record_checkpoint if on_prepared is not None else None,
     )
-    compact = [None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row) for row in rows]
-    missing = [row for row, value in zip(rows, compact) if value is None]
+    pending = rows[published:]
+    missing = [row for row in pending if not attach_evidence(row)]
     if missing:
         # A certified account can still have stale or ineligible rows. Hydrate
         # only those rows. A newer snapshot may use the original checkpoint
@@ -3358,6 +3393,8 @@ def get_conversations_without_photos(
                 db, [collection.document(row['_home_list_snapshot_id']) for row in missing], budget
             )
         except ListReadBudgetExhausted as exc:
+            if published:
+                raise
             return full_page_fallback('timeout' if exc.reason == 'deadline' else 'capacity_full')
         full_rows = {doc.id: document_data_with_revision(doc) for doc in snapshots}
         visible = _visibility(
@@ -3388,16 +3425,9 @@ def get_conversations_without_photos(
                 return full_page_fallback('policy')
             row.clear()
             row.update(full)
-    for row, value in zip(rows, compact):
-        row.pop('_home_list_snapshot_id', None)
-        if value is not None:
-            row['home_list_transcript_evidence'] = value
     if on_prepared is not None:
-        for row in rows:
-            budget.check()
-            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
-            budget.check()
-            on_prepared(prepared, checkpoints[id(row)])
+        for row in pending:
+            publish(row, checkpoints[id(row)])
     return rows
 
 
@@ -3521,11 +3551,11 @@ def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListR
         return None
     prepared.pop('transcript_correction_overlay', None)
     if deadline is not None and 'transcript_segments' in prepared:
-        return _fence_mcp_multipart_read(uid, prepared, deadline, fence)
+        return _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget)
     return prepared
 
 
-def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
+def _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget):
     from google.api_core.exceptions import GoogleAPICallError
 
     from database.account_deletion_marker import account_deletion_document
@@ -3533,24 +3563,28 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
     client, cid, fields, include_discarded, legacy_overlay = fence
     card = client.collection('users').document(uid).collection(conversations_collection).document(cid)
     marker = account_deletion_document(uid, firestore_client=client)
+    # A deletion can be recorded without changing the parent during child reads.
+    removed = client.collection('users').document(uid).collection('deleted_conversations').document(cid)
+    refs = [card, marker, removed]
     try:
+        if read_budget is not None:
+            read_budget.charge(len(refs))
         snapshots = {
             snap.reference.path: snap
             for snap in client.get_all(
-                [card, marker],
+                refs,
                 field_paths=fields,
                 timeout=deadline.remaining(),
                 retry=None,
             )
         }
         deadline.remaining()
-    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired):
-        snapshots = {}
-    if card.path not in snapshots or marker.path not in snapshots:
-        prepared.pop('transcript_segments')
-        prepared['_mcp_transcript_unavailable'] = True
-        return prepared
-
+    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired) as exc:
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    if any(ref.path not in snapshots for ref in refs) or type(snapshots[removed.path].exists) is not bool:
+        raise conversation_markers.ConversationMarkersUnavailable('Incomplete conversation visibility check')
+    if snapshots[removed.path].exists:
+        return None
     deletion = snapshots[marker.path]
     if account_deletion_marker_blocks_access(
         marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
@@ -3682,12 +3716,27 @@ def get_mcp_conversations_by_id(
         if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
             # The handler still checks current visibility and access before it returns restart.
             data.pop('transcript_segments', None)
-        data.setdefault('id', doc.id)
-        conversations_by_id[str(data['id'])] = data
+        data['id'] = doc.id
+        conversations_by_id[doc.id] = data
+    try:
+        removed = conversation_markers.deleted_ids(
+            uid,
+            list(conversations_by_id),
+            client=client,
+            budget=budget,
+            read_deadline=deadline if include_transcript else None,
+        )
+        if include_transcript and conversations_by_id:
+            deadline.remaining()
+    except transcript_multipart.MultipartReadExpired as exc:
+        if budget is None:
+            raise
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id
+        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
     ]
 
 
@@ -4085,7 +4134,7 @@ def create_audio_files_from_chunks(
     # Group chunks based on gap rule (90s threshold accommodates both 5s and 60s
     # chunk durations). v2 listings split at actual uncovered ends or overlaps.
     audio_files = []
-    for chunk_group in group_chunks_by_coverage(chunks, gap_threshold=90):
+    for chunk_group in group_playback_parts(chunks, gap_threshold=90):
         audio_file = _finalize_audio_file_group(uid, conversation_id, chunk_group, audio_files)
         if audio_file:
             audio_files.append(audio_file)
@@ -4452,8 +4501,8 @@ def _get_conversations_by_id(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            data.setdefault('id', doc.id)
-            conversations_by_id[str(data['id'])] = data
+            data['id'] = doc.id
+            conversations_by_id[doc.id] = data
         else:
             misses += 1
 
@@ -4462,10 +4511,11 @@ def _get_conversations_by_id(
     if misses:
         record_document_read(read_site, FirestoreReadOutcome.MISS, count=misses)
 
+    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=db, budget=read_budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id
+        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
     ]
 
 

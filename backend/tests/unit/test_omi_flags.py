@@ -1371,3 +1371,46 @@ def test_set_dry_run_says_how_a_wear_sequence_reads_the_payload(monkeypatch, cap
         (41, 'nothing', 'tip_5', 2)
     ]
     assert counts['trials_whose_next_lesson_changes'] == 2
+
+
+def test_snapshot_age_counts_only_successful_store_reads(store):
+    def age_after(seconds):
+        store.now[0] += seconds
+        omi_flags.snapshot()
+        return omi_flags.snapshot_age_seconds()
+
+    assert omi_flags.snapshot_age_seconds() == float('inf')  # never read
+    assert age_after(0) == 0
+    store.now[0] += 10
+    assert omi_flags.snapshot_age_seconds() == 10
+    store.fail = True
+    assert age_after(omi_flags.STORE_POLL_SECONDS) == float('inf')  # unreadable: at once, not after a bound
+    # Redis still names the cached version, as it also does when an "off" reached only Firestore.
+    store.redis = store.version
+    assert age_after(omi_flags.REDIS_CHECK_SECONDS) == float('inf')
+    # Recovery needs no Redis answer and no new version: one successful version read is enough.
+    store.redis, store.fail, reads = None, False, store.reads
+    assert age_after(omi_flags.STORE_POLL_SECONDS) == 0
+    assert store.reads == reads  # unchanged version, so no documents were reloaded
+
+
+def test_cloud_admission_goes_off_with_an_unreadable_store_and_stays_off_on_redis_alone(monkeypatch, store):
+    from config.policy.kill_switches import cloud_admission_enabled, cloud_admission_upload_scope
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    store.docs['cloud_admission_gate'] = {'active': True, 'rollout_percentage': 100, 'allow_uids': ['named']}
+
+    def scopes():
+        return cloud_admission_enabled('named'), cloud_admission_upload_scope('u', True)
+
+    assert scopes() == (True, 'percent')
+    store.fail = True
+    store.now[0] += omi_flags.STORE_POLL_SECONDS
+    assert scopes() == (False, None)
+    store.redis = store.version
+    store.now[0] += omi_flags.REDIS_CHECK_SECONDS
+    assert scopes() == (False, None)
+    assert omi_flags.resolve('proactivity_v2', 'u').enabled  # other flags keep the last good snapshot
+    store.fail = False
+    store.now[0] += omi_flags.STORE_POLL_SECONDS
+    assert scopes() == (True, 'percent')

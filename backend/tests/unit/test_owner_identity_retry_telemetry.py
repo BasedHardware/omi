@@ -307,6 +307,11 @@ def baseline_module(monkeypatch):
         'from config.audio_timeline import live_speaker_span_resolution_enabled',
         'def live_speaker_span_resolution_enabled(): return True',
     )
+    # The grouping shadow is deleted; it was served off, where it returned the resolution unchanged.
+    source = source.replace(
+        'from utils.conversations.speaker_grouping_shadow import compare_and_select',
+        'def compare_and_select(uid, conversation, resolution, *args, **kwargs): return resolution',
+    )
     module = types.ModuleType('owner_retry_funnel_baseline')
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, 'baseline_speaker_resolution.py', 'exec'), module.__dict__)

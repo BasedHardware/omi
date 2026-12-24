@@ -111,7 +111,7 @@ from utils.other.storage import AudioChunkContentConflict, upload_audio_chunks_b
 from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import monotonic_frame_start
 from utils.other.audio_outbox import AudioReceipt, AudioProjection, commit_pcm_window, read_pcm
-from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
+from utils.other.audio_outbox_metrics import BACKPRESSURE, LiveAudioWindow, record_failure, record_would_drop
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind
 from utils.metrics import (
     OMI_AUDIO_TIMELINE_CHUNKS_WRITTEN_TOTAL,
@@ -365,20 +365,15 @@ async def _commit_durable_audio_window(
     budget: ByteBudget,
     queue_wait_timeout: float | None,
     on_committed: Optional[Callable[[], None]] = None,
+    observation: LiveAudioWindow | None = None,
     framed: bool = False,
     tail: bool = False,
 ) -> Optional[AudioReceipt]:
     """Commit one immutable media+manifest pair for a buffered audio window.
 
-    The per-message path this replaces wrote a custody pair per opcode-101
-    frame; at the ~0.5-1 s message cadence that was ~15-18M GCS writes/day
-    fleet-wide. Windows ride the same flush boundaries the batched .batch.enc
-    path always used (60 s of audio, conversation switch, discontinuity,
-    process request, shutdown), so a receipt still exists only after both
-    immutable objects commit and nothing acknowledged is ever uncommitted.
-    An audio ACK still requires both remote objects; a failed commit leaves
-    the producer unacknowledged. Returns None when there is no window to
-    commit.
+    Windows close at 60 seconds, conversation switches, discontinuities,
+    process requests or shutdown. Only acknowledge after both objects commit.
+    Empty windows and admission refusals return None without transferring custody.
     """
     if not frames or start is None:
         return None
@@ -429,6 +424,7 @@ async def _commit_durable_audio_window(
                 data_protection_level=protection_level,
                 clock_source='server_projected' if timeline_v2 else 'arrival_estimate',
                 framed=framed,
+                observation=observation,
             )
             if reserved:
                 # Shield this await independently of the socket tracker: byte
@@ -438,6 +434,8 @@ async def _commit_durable_audio_window(
                 receipt = await asyncio.shield(storage_task)
             else:
                 receipt = await storage_call  # Flag 0 retains today's exact dispatch.
+            if observation is not None:
+                observation.stored = True
     finally:
 
         def settled(done=None):
@@ -1453,9 +1451,8 @@ async def _run_websocket_util_trigger(
         private_cloud_window_opened_at: Optional[float] = None
         durable_tail_has_receipt = False
         durable_commit_unresolved = False
-        # The socket's one terminal disposition for a durable window whose
-        # commit outcome is unknown. Set together with the fence; later flushes
-        # and the teardown tail observe it instead of attempting storage again.
+        discarded: LiveAudioWindow | None = None
+        # Later flushes and shutdown share this terminal disposition.
         durable_commit_disposition: Optional[str] = None
         pcm_admission_cancelled = False
         # Audio-timeline v2 continuity for this socket: the projected end of
@@ -1466,17 +1463,8 @@ async def _run_websocket_util_trigger(
         def settle_durable_commit_unresolved(exc: BaseException, *, stage: str) -> None:
             """Close the producer fence with exactly one recorded disposition.
 
-            An unknown storage outcome is never rerun, so the retained window
-            stays unacknowledged for client WAL replay and its producer token
-            stays held. The fence and its disposition are set once: every later
-            flush or tail on this socket observes them instead of raising, so a
-            single failed or unknown commit produces one record, not one per
-            tail. Telemetry faults never change the socket outcome.
-
-            Failure-counter ownership stays with the storage helper, which
-            records the dispatch failure before re-raising; this settlement
-            adds only the pre-durability loss signal, so one disposition can
-            never increment the same failure series twice.
+            Hold the token for client WAL replay. The storage helper already
+            counts dispatch failures, so only record the prevented drop here.
             """
             nonlocal durable_commit_unresolved, durable_commit_disposition
             durable_commit_unresolved = True
@@ -1532,21 +1520,22 @@ async def _run_websocket_util_trigger(
                         budget=audio_budget,
                         queue_wait_timeout=queue_wait_timeout,
                         on_committed=committed,
+                        observation=window.observation,
                         framed=framed_audio,
                         tail=tail,
                     )
             except BaseException as exc:
-                # A failed/cancelled dispatch can have committed remotely. The
-                # shutdown tail must never rerun that unknown storage operation:
-                # close the fence with one disposition and let the socket end
-                # once instead of raising again on every later tail.
+                # A cancelled dispatch may have committed remotely. Never retry it at shutdown.
                 if not durable_tail_has_receipt:
+                    window.observation.failed(exc)
                     settle_durable_commit_unresolved(exc, stage='window_tail' if tail else 'commit')
                 raise
 
         async def _queue_private_cloud_chunk(*, skip_if_silent: bool = False, tail: bool = False) -> None:
-            nonlocal durable_window_frames, pcm_admission_wait_active, pcm_admission_cancelled
+            nonlocal durable_window_frames, pcm_admission_wait_active, pcm_admission_cancelled, discarded
             if current_conversation_id in deleted_conversations:
+                if durable_audio and private_cloud_sync_buffer:
+                    discarded = LiveAudioWindow(reason='deletion_gate')
                 # A gone-owner result is terminal for both encoded projection
                 # and future raw custody windows in this socket.
                 audio_budget.release(len(private_cloud_sync_buffer))
@@ -1556,10 +1545,7 @@ async def _run_websocket_util_trigger(
                     return
             if durable_audio:
                 if durable_commit_unresolved:
-                    # The outcome is unknown and its one disposition is already
-                    # recorded. Later flushes and the teardown tail must never
-                    # rerun that storage operation or raise: the retained window
-                    # and its producer token stay fenced for client WAL replay.
+                    # Keep the original window and token fenced for client WAL replay.
                     return
                 if private_cloud_sync_enabled and private_cloud_sync_buffer:
                     # Move the originals, without copying or releasing their
@@ -1571,6 +1557,7 @@ async def _run_websocket_util_trigger(
                             durable_window_frames,
                             current_conversation_id,
                             private_cloud_chunk_start_time,
+                            LiveAudioWindow(),
                         )
                     )
                     _reset_private_cloud_buffer()
@@ -1580,6 +1567,8 @@ async def _run_websocket_util_trigger(
                     if window.conversation_id in deleted_conversations:
                         # Apply the existing gone-owner disposition to each
                         # retained owner, even after the socket switches owner.
+                        if window.payload and not window.observation.stored:
+                            discarded = LiveAudioWindow(reason='deletion_gate')
                         audio_budget.release(len(window.payload))
                         refused_windows.popleft()
                         window.payload.clear()
@@ -1669,22 +1658,14 @@ async def _run_websocket_util_trigger(
         async def finish_receive() -> None:
             nonlocal inline_finish_conversation, websocket_active, websocket_close_code
             nonlocal application_failed, durable_tail_has_receipt
-            # Flush any remaining private cloud sync buffer before shutdown.
-            # The durable window tail is the last-chance custody commit: if it
-            # fails, the producer stays unacknowledged (never a false receipt)
-            # and the tail is replayable by the client — count it, never mask
-            # the close path with the commit failure.
+            # Shutdown is the final commit opportunity. The client can replay an unacknowledged tail.
             if len(private_cloud_sync_buffer) > 0:
                 logger.info(f"Flushed final private cloud buffer: {len(private_cloud_sync_buffer)} bytes {uid}")
             tail_committed = False
             durable_tail_has_receipt = False
             try:
-                # Cancelling admission leaves the unacknowledged window for
-                # WAL replay. Never start storage (or ACK a departed peer) in
-                # this cancellation cleanup, which must not wait on GCS retries.
-                # A settled unknown outcome is equally untouchable: its one
-                # disposition already holds the fence, so retrying here would
-                # rerun storage and turn one failure into a raise per tail.
+                # Cancellation must not start storage or ACK a departed peer.
+                # An unresolved dispatch already holds the fence and cannot be rerun.
                 if not pcm_admission_cancelled and not durable_commit_unresolved:
                     await _queue_private_cloud_chunk(tail=True)
                     tail_committed = durable_audio and not refused_windows
@@ -1719,6 +1700,13 @@ async def _run_websocket_util_trigger(
                 # ACK departure before later retained windows are attempted.
                 # A receipt for A can never certify the buffered tail of B.
                 if durable_audio:
+                    # Count one outstanding window per socket, even when a different
+                    # window has a receipt but failed during projection or ACK.
+                    missing = next((w.observation for w in refused_windows if not w.observation.stored), discarded)
+                    if missing is not None:
+                        missing.record_unreceipted()
+                    elif private_cloud_sync_buffer:
+                        LiveAudioWindow().record_unreceipted()
                     if refused_windows:
                         tail_committed = False
                     for window in refused_windows:
@@ -1778,7 +1766,7 @@ async def _run_websocket_util_trigger(
                 audio_bytes_event.set()
 
         async def process_frame(data: bytes) -> None:
-            nonlocal conversation_generation, custody_sequence
+            nonlocal conversation_generation, custody_sequence, discarded
             nonlocal audiobuffer, trigger_audiobuffer, private_cloud_chunk_start_time, private_cloud_window_opened_at
             nonlocal current_conversation_id, audio_timeline_last_end
             try:
@@ -2102,6 +2090,8 @@ async def _run_websocket_util_trigger(
                     )
                     custody_sequence += 1
                     if not stored_capture:
+                        if durable_audio and audio_data and discarded is None:
+                            discarded = LiveAudioWindow()
                         if current_conversation_id:
                             await record_barrier.fail_recording(current_conversation_id)
                     elif frame_checkpoint is not None:
@@ -2181,6 +2171,8 @@ async def _run_websocket_util_trigger(
         except Exception as e:
             observation.reason = 'application_error'
             stage = e.stage if isinstance(e, AudioBackpressure) else 'other'
+            if durable_audio and isinstance(e, AudioBackpressure) and e.stage == 'pusher_budget' and e.pending:
+                discarded = discarded or LiveAudioWindow()
             logger.error(
                 'event=pusher_receive_failed exception_type=%s stage=%s',
                 type(e).__name__,

@@ -15,7 +15,9 @@ import pytest
 import stripe
 
 from models.users import PlanType, Subscription, SubscriptionStatus
+from database import checkout_intents
 from routers import payment
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 UID = 'checkout-owner'
 # The default checkout target is the new-buyer single plan (Omi Pro /
@@ -58,6 +60,22 @@ def checkout(monkeypatch):
     monkeypatch.setattr(payment.subscription_utils.play_subscriptions_db, 'get_user_fields', lambda uid: {})
     monkeypatch.setattr(payment.play_subscriptions_db, 'is_play_customer', lambda uid: False)
     state.writes = MagicMock()
+    state.store = StrictFirestore({('users', UID): {}})
+    monkeypatch.setattr(checkout_intents, 'get_data_plane_firestore_client', lambda: state.store)
+    monkeypatch.setattr(checkout_intents, 'rollout', lambda _: 'qa')
+    state.expire = MagicMock(return_value={'status': 'expired'})
+    monkeypatch.setattr(stripe.checkout.Session, 'expire', state.expire)
+    state.search = MagicMock(return_value=SimpleNamespace(data=[]))
+    state.customer = MagicMock(return_value=SimpleNamespace(id='cus_pending'))
+    state.sessions = MagicMock(return_value=SimpleNamespace(data=[]))
+    monkeypatch.setattr(stripe.Subscription, 'search', state.search)
+    monkeypatch.setattr(stripe.Customer, 'create', state.customer)
+    monkeypatch.setattr(stripe.checkout.Session, 'list', state.sessions)
+    monkeypatch.setattr(
+        stripe.checkout.Session,
+        'retrieve',
+        MagicMock(return_value=stripe.checkout.Session.construct_from({'id': 'cs_test', 'status': 'expired'}, 'fake')),
+    )
     state.customer_writes = MagicMock()
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', state.writes)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', state.customer_writes)

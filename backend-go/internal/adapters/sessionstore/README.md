@@ -25,6 +25,7 @@
 | Only the original journal work owns projected speech. Pending results withhold usage and failed or reused chunks contribute zero. | `TestJournalUsageOnlyChargesInsertingWorkAfterProjection` |
 | A Soniox staging path waits out the vendor lease, then goes to one sweeper per 15 minutes until its DELETE is confirmed. Rows hold no owner, so erasure keeps the duty. | `TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten`, `TestSonioxStagingOutlivesTheVendorPass` in workerd |
 | `PromoteFinished` promotes only a finished recording whose latest revision is published with every chunk settled, and only under its current Finish. | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce`, `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` in workerd |
+| A chunk whose allowance hold ran out starts again when its audio is uploaded again. It takes the new copy, route and metadata, keeps its session and recording binding, and gets one new allowance decision with the rest of that upload. A failure for any other reason keeps its state. | `TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes`, `TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes`, `TestResendKeepsOtherFailuresOfHeldAudioClosed` in workerd |
 | Tombstoning a deleted session settles its unclaimable pending chunks and expired unauthorized reservations, `Release` settles chunks of already-deleted sessions directly to `failed`, and `SealEpoch` settles any pre-existing orphaned deleted-session chunks while still waiting on active/authorized leases and unfinished privacy purges. | `TestSealEpochSettlesOrphanedDeletedSessionChunks` |
 | `SealEpochEarly` reports the receipts final without waiting for chunks, sessions or summaries, which finish in the sealed epoch. An unfinished purge still holds them back. A recording-policy refusal may seal; a deletion may not. | `TestEarlySealHandsOverReceiptsWhileTheEpochFinishes`, `TestEarlySealKeepsPrivacyRefusals`, `TestEarlySealReportsAFinishedDeletion` in workerd |
 
@@ -42,7 +43,8 @@ included. NULL is a piece no save has settled.
 | `no_words` | The piece contributed no text | No |
 | `no_retained_text` | None of its text is in the conversation | With the session's next save |
 | `conflict` | Its name holds other audio, or audio without a length or hash. It is left alone | With the session's next save |
-| `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there | With the session's next save |
+| `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote | With the session's next save |
+| `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |
 | `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
 

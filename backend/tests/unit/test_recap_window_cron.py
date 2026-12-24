@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -85,3 +85,20 @@ def test_scheduled_recap_takes_uncovered_conversations_and_records_coverage(fake
     assert stored['window_start'] == fakes.previous_end.isoformat()
     assert stored['window_end'] == run['end'].isoformat() == stored['covers_until']
     assert 'carry_conversation_ids' not in stored
+
+
+def test_quietly_repaired_card_is_left_out_but_the_recap_push_and_webhook_still_go(fakes, monkeypatch):
+    monkeypatch.setattr(
+        notif.conversations_db,
+        'get_conversations_by_id',
+        lambda uid, ids: [{'id': i, 'v3_quiet_repair': i == 'busy'} for i in ids],
+    )
+    push, webhook = MagicMock(return_value=1), AsyncMock()
+    monkeypatch.setattr(notif, 'send_notification_result', push)
+    monkeypatch.setattr(notif, 'day_summary_webhook', webhook)
+
+    notif._send_summary_notification(('u1', ['token'], 'America/New_York'))
+
+    assert fakes.generated[0]['ids'] == ['c1']
+    push.assert_called_once()
+    webhook.assert_awaited_once()

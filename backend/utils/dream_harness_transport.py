@@ -345,4 +345,6 @@ async def model_turn(
         # Preserve the provider's thought signatures and tool ids on round trips.
         turn.messages = (message,)
         turn.value = message.get('content')
+    if usage_sink is not None and usage_sink.get('shadow') is not None:
+        usage_sink['shadow'].observe(request, turn)
     return turn

@@ -54,13 +54,24 @@ def _dispatch(check: dict[str, Any]) -> None:
 
 
 def arm(
-    uid: str, conversation_id: str, timeout: float, *, requires_byok: bool = False, firestore_client: Any = None
+    uid: str,
+    conversation_id: str,
+    timeout: float,
+    *,
+    requires_byok: bool = False,
+    mobile_preview: bool = False,
+    firestore_client: Any = None,
 ) -> bool:
     """Return whether a durable quiet check now owns this conversation's finalization."""
     if not enabled():
         return False
     check = checks_db.arm_quiet_check(
-        uid, conversation_id, timeout, requires_byok=requires_byok, firestore_client=firestore_client
+        uid,
+        conversation_id,
+        timeout,
+        requires_byok=requires_byok,
+        mobile_preview=mobile_preview,
+        firestore_client=firestore_client,
     )
     if check is not None:
         _dispatch(check)
@@ -110,6 +121,10 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
         firestore_client=firestore_client,
         empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(tx, uid, cid, firestore_client=firestore_client),
     )
+    # An instance may handle its first review before the first counter scrape.
+    disposition = check.get('mobile_review')
+    if disposition in checks_db.MOBILE_REVIEW_DISPOSITIONS:
+        logger.warning('event=quiet_finalization outcome=operator_review reason=%s', disposition)
     if check['status'] not in {'ready', 'empty_ready', 'deferred'}:
         return check['status']
     if account_deletion_blocks_user_work(check['uid'], firestore_client=firestore_client):

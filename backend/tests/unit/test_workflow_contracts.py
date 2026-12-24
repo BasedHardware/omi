@@ -608,8 +608,7 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}" in workflow
     assert "max-parallel: 8" in workflow
     assert "name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}" in workflow
-    assert "fetch-depth: 1" in workflow
-    assert "fetch-depth: 0" in workflow
+    assert "fetch-depth: ${{ needs.ci-tier.outputs.unit_history_required == 'true' && '0' || '1' }}" in workflow
     assert "unit_history_required: ${{ steps.unit-shards.outputs.history_required }}" in workflow
     assert "unit_artifact_attempt: ${{ github.run_attempt }}" in workflow
     assert "name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
@@ -617,8 +616,6 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
         "name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}"
         in workflow
     )
-    assert "if: needs.ci-tier.outputs.unit_history_required == 'true'" in workflow
-    assert "if: needs.ci-tier.outputs.unit_history_required != 'true'" in workflow
     assert "actions/upload-artifact@v7" in workflow
     assert "actions/download-artifact@v8" in workflow
     assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.6\"" in workflow
@@ -921,9 +918,10 @@ def test_shared_change_detection_and_backend_isolation_are_ci_wired():
     assert 'if [ -z "${OMI_SWIFT_TEST_DISCOVERY_ROOT:-}" ]; then' in swift_test_suites
 
 
-def test_backend_static_contract_job_uses_the_pinned_backend_environment():
+@pytest.mark.parametrize('filename', ['backend-checks.yml', 'repo-checks.yml'])
+def test_backend_static_contract_job_uses_the_pinned_backend_environment(filename):
     repo = BACKEND_DIR.parent
-    workflow = (repo / '.github/workflows/backend-checks.yml').read_text(encoding='utf-8')
+    workflow = (repo / '.github/workflows' / filename).read_text(encoding='utf-8')
     pre_deploy = (BACKEND_DIR / 'scripts/pre-deploy-check.sh').read_text(encoding='utf-8')
 
     assert 'uses: actions/setup-python@v6' in workflow
@@ -1068,12 +1066,13 @@ def test_backend_unit_inline_merge_group_runs_the_same_work_as_the_matrix():
     assert not any(step.get("continue-on-error") for step in inline)
 
     def work(steps):
-        # Checkout and artifact transfer are the matrix's own; its cache save runs on main only.
+        # Checkout, its recovery and artifact transfer are the matrix's own; its cache save runs on main only.
         ours = ("actions/checkout@", "actions/download-artifact@", "actions/cache/save@")
         return [
             (step["name"], step.get("uses"), step.get("with"), step.get("run"), step.get("working-directory"))
             for step in steps
             if not str(step.get("uses", "")).startswith(ours)
+            and not str(step.get("name", "")).startswith("Recover checkout")
         ]
 
     guardrails = work(jobs["backend-unit-guardrails"]["steps"])
@@ -1953,20 +1952,25 @@ def test_pushd_route_stop_cannot_authorize_an_image_shipment():
         assert any(':deploy: image shipment' in error for error in violations(changed))
 
 
-def test_mobile_priority_call_cannot_forward_deployment_credentials():
+def test_mobile_pr_call_is_local_and_cannot_forward_deployment_credentials():
     policy = _workflow_policy()
     name = '.github/workflows/mobile-pr-checks.yml'
     original = (BACKEND_DIR.parent / name).read_text()
-    call = 'uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
-    for changed in (
-        original.replace(call, call + '\n    secrets: inherit'),
-        original.replace('issues: write', 'id-token: write'),
-        original.replace(call, call.replace('@main', '@candidate')),
-    ):
-        assert any(
-            'cannot prove Firestore gate coverage' in error
-            for error in policy.workflow_gate_violations(changed, name=name)
-        )
+    jobs = yaml.safe_load(original)['jobs']
+    assert set(jobs) == {'standard', 'eligibility'}
+    worker = jobs['standard']
+    assert worker['uses'] == './.github/workflows/mobile-app-checks.yml'
+    assert worker['permissions'] == {'contents': 'read', 'issues': 'read'}
+    assert 'secrets' not in worker
+    assert not policy.workflow_gate_violations(original, name=name)
+
+    # The former external call must no longer bypass the local workflow scan.
+    worker['uses'] = 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
+    external = yaml.safe_dump({'jobs': {'priority': worker}})
+    assert any(
+        'cannot prove Firestore gate coverage' in error
+        for error in policy.workflow_gate_violations(external, name=name)
+    )
 
 
 def test_firestore_notifications_forward_gate_cannot_be_bypassed():
@@ -3727,7 +3731,7 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             if keeps_history:
                 if "'+refs/heads/*:refs/remotes/origin/*'" not in script:
                     gaps.append(f"{where} recovery re-fetches without the branch heads its merge base needs")
-            elif shallow_only and "--depth=1" not in script:
+            elif shallow_only and f"--depth={depth or 1} " not in script:
                 gaps.append(f"{where} shallow recovery does not re-fetch at its own depth")
             if script.strip().splitlines()[-1].strip() != "exit 1":
                 gaps.append(f"{where} recovery does not fail the job when exhausted")
@@ -3793,6 +3797,86 @@ def test_every_blobless_checkout_in_every_workflow_retries_its_hydration():
     for name, document in documents.items():
         gaps.extend(f"{name}: {gap}" for gap in _blobless_checkout_recovery_gaps(document))
     assert gaps == [], "\n".join(gaps)
+
+
+def test_backend_unit_shard_sparse_checkout_keeps_blobless_recovery_contract():
+    """A sparse checkout is blobless in actions/checkout v7 even without ``filter``.
+
+    Backend Unit Tests run 51390342120 attempt 1 (Backend unit shard 6/8, job
+    158790950760) died in its lazy blob hydration with "Operation too slow.
+    Less than 1000 bytes/sec transferred the last 60 seconds" / "could not fetch
+    ... from promisor remote"; attempt 2 of the same commit passed. The shard
+    checkout keeps an explicit ``filter: blob:none`` so the blobless recovery
+    sweep inspects it; removing that filter would silently reopen the hole
+    because actions/checkout still defaults a sparse checkout to blob:none.
+    """
+    repo = BACKEND_DIR.parent
+    document = yaml.load(
+        (repo / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8"),
+        Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+    )
+    shard = document["jobs"]["backend-unit-shard"]
+    checkouts = [
+        (index, step)
+        for index, step in enumerate(shard["steps"])
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    assert len(checkouts) == 1
+    index, checkout = checkouts[0]
+    assert checkout["with"]["filter"] == "blob:none"
+    assert checkout["with"]["sparse-checkout"]
+    assert _blobless_checkout_recovery_gaps({"jobs": {"backend-unit-shard": shard}}) == []
+    recovery = shard["steps"][index + 1]
+    assert recovery["env"]["UNIT_HISTORY_REQUIRED"] == "${{ needs.ci-tier.outputs.unit_history_required }}"
+    assert "--depth=1" in recovery["run"]
+
+
+def test_backend_unit_shard_recovery_replays_the_claimed_fetch_depth(tmp_path):
+    """The shard recovery must fetch full history for baselines and depth 1 otherwise."""
+    repo = BACKEND_DIR.parent
+    document = yaml.load(
+        (repo / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8"),
+        Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+    )
+    recovery = next(
+        step
+        for step in document["jobs"]["backend-unit-shard"]["steps"]
+        if step.get("name") == "Recover checkout after a truncated blob fetch"
+    )
+    script = recovery["run"]
+    for history in ("true", "false"):
+        git_log = tmp_path / f"git-{history}.log"
+        harness = (
+            "SECONDS=0\n"
+            'git() { printf "%s\\n" "$*" >> "$GIT_LOG"; return 0; }\n'
+            'sleep() { SECONDS=$(( SECONDS + $1 )); }\n'
+            f"{script}\n"
+        )
+        env = dict(
+            os.environ,
+            TARGET_SHA="0" * 40,
+            UNIT_HISTORY_REQUIRED=history,
+            SPARSE_PATTERNS="/* !/.agent-artifacts/ !/omi/ !/omiGlass/",
+            GIT_LOG=str(git_log),
+        )
+        result = subprocess.run(
+            ["bash", "-e", "-c", harness],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert result.returncode == 0, result.stderr
+        calls = git_log.read_text(encoding="utf-8").splitlines()
+        fetch = next(call for call in calls if " fetch " in f" {call} ")
+        assert "--filter=blob:none" in fetch
+        assert ("--depth=1" in fetch) == (history == "false")
+        if history == "true":
+            assert "+refs/heads/*:refs/remotes/origin/*" in fetch
+        assert any("sparse-checkout set --no-cone" in call for call in calls)
+        assert any("checkout --progress --force" in call for call in calls)
+        assert any("diff --quiet HEAD --" in call for call in calls)
 
 
 def test_adversarial_blobless_checkout_recovery_removal_detected():

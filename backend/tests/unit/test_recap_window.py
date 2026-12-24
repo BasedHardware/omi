@@ -138,6 +138,7 @@ def test_reads_stop_at_the_lookback_and_skip_quarantined_rows(rw, store):
         _row('old', 24 * 3 + 1),
         _row('fresh', 1),
         {**_row('quarantined', 2), 'pre_pairing_quarantined': True},
+        {**_row('quietly repaired', 2), 'v3_quiet_repair': True},
     ]
 
     assert _recap(rw, store, '2026-12-03', NOW) == ['fresh']
@@ -162,3 +163,11 @@ def test_regenerate_of_an_old_calendar_day_recap_reads_its_day(rw):
 def test_public_projection_drops_screen_hours(rw):
     public = rw.public_projection({'stats': {'watching_by_hour': [1], 'x': 1}, 'secret': 1}, {'stats'})
     assert public == {'stats': {'x': 1}}
+
+
+def test_regenerate_drops_a_recorded_row_that_was_quietly_repaired(rw, store):
+    store.conversations = [_row('a', 5), _row('b', 4)]
+    _recap(rw, store, '2026-12-03', NOW)
+    store.conversations[0]['v3_quiet_repair'] = True
+
+    assert [r['id'] for r in rw.recorded_rows('u', store.recaps[0])] == ['b']

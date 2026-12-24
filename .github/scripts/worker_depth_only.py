@@ -12,7 +12,17 @@ import re
 import subprocess
 import sys
 
-from worker_image_only import NAMESPACE, REPOSITORY, TARGET, kubectl, pod_spec, require, target_state
+from worker_image_only import (
+    NAMESPACE,
+    PB_LIST,
+    REPOSITORY,
+    TARGET,
+    kubectl,
+    pod_spec,
+    require,
+    require_pb_inactive,
+    target_state,
+)
 
 DEPTH = "BATCH_PIPELINE_WORKER_PIPELINE_DEPTH"
 SIBLINGS = (
@@ -119,6 +129,7 @@ def execute(operation, current, target, digest, uid, version, emit, *, run=kubec
     require(state["image"] == image, "worker image does not match expected digest")
     require(entry["value"] == current, "worker depth does not match expected current depth")
     siblings = sibling_specs(run)
+    require_pb_inactive(run(*PB_LIST)["items"], DEPTH)
 
     worker_path = f"/spec/template/spec/containers/{index}"
     entry_path = f"{worker_path}/env/{env_index}"

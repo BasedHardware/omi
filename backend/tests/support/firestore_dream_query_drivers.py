@@ -62,7 +62,10 @@ def entries():
         DriverEntry(
             'utils.dream_seed.load',
             base={'uid': UID},
-            neutrals={'caps': (Caps(), 'seed size and model ceilings; no filter changes')},
+            neutrals={
+                'caps': (Caps(), 'seed size and model ceilings; no filter changes'),
+                'shadow': (None, 'observes the already loaded owner run'),
+            },
         ),
         DriverEntry(
             'database.dream_history.history_page',
@@ -154,6 +157,7 @@ def entries():
                 'now': (datetime(2026, 10, 9, tzinfo=timezone.utc), 'UTC reset metadata only'),
                 'reviewed': ([], 'metadata writes only'),
                 'seeded': ([], 'direct settlement document selection only'),
+                'reuse_snapshot': (None, 'encrypted run metadata only'),
                 'cleanup_cursor': (None, 'metadata writes only'),
                 'consumed': ([], 'settlement metadata; watermark uses the separately driven dirty_refs builder'),
                 'unavailable': ([], 'settlement metadata; watermark uses the separately driven dirty_refs builder'),
