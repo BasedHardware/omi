@@ -55,8 +55,12 @@ def _owes_audio(row):
     after the end no listen session can still hold frames, so then the missing record proves nothing either way.
     """
     end = row.get('finished_at')
-    if isinstance(end, datetime) and end < datetime.now(timezone.utc) - timedelta(days=1):
-        row = {listen_reconnect.FIELD: {'version': 1, 'phase': 'ended'}, **row}
+    if (
+        isinstance(end, datetime)
+        and end < datetime.now(timezone.utc) - timedelta(days=1)
+        and not listen_reconnect.producer(row)
+    ):
+        row = {**row, listen_reconnect.FIELD: {'version': 1, 'phase': 'ended'}}
     return _record_registration_required(row)
 
 
@@ -155,7 +159,9 @@ def _changes(tx, ref, uid, row, now):
     tombstones = client.collection('users').document(uid).collection('deleted_conversations')
     marks = client.get_all([tombstones.document(cid) for cid in sorted(owed)], transaction=tx) if owed else []
     deleted = {snap.reference.id for snap in marks if snap.exists}
-    writable = {cid: c for cid, c in owed.items() if cid not in deleted and not blocked & set(c['v3_recording_ids'])}
+    writable = {
+        cid: c for cid, c in owed.items() if cid not in deleted and not blocked & set(c.get('v3_recording_ids') or [])
+    }
     if owed.keys() - deleted and not writable:
         return []  # A recording this can't release still holds every card.
     busy = [leases.lease_ref(client, uid, 'summary-' + cid) for cid in sorted(writable)]

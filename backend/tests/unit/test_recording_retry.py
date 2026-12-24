@@ -160,12 +160,38 @@ def test_refuse(client, key, value):
     assert client.rows == before
 
 
+@pytest.mark.parametrize('record', [{}, {listen_reconnect.FIELD: None}, {listen_reconnect.FIELD: {'version': 2}}])
 @pytest.mark.parametrize('days, received, released', [(2, False, True), (0, False, False), (2, True, False)])
-def test_a_missing_reconnect_record_stops_mattering_after_a_day(client, days, received, released):
+def test_a_missing_reconnect_record_stops_mattering_after_a_day(client, record, days, received, released):
     row = client.rows[ROW]
     row.pop(listen_reconnect.FIELD)
-    row.update(finished_at=NOW - timedelta(days=days), server_batch_audio_received=received)
+    row.update(record, finished_at=NOW - timedelta(days=days), server_batch_audio_received=received)
     assert recording_retry.can_release(row) is released
+
+
+@pytest.mark.parametrize('record', [True, False])
+@pytest.mark.parametrize(
+    'stored',
+    [
+        {'server_batch_audio_received': True},
+        {'server_batch_audio_start': 1.0, 'server_batch_audio_end': 2.0},
+        {'record_upload_revision': 1},
+    ],
+)
+def test_the_press_itself_checks_that_no_live_audio_is_stored(client, record, stored):
+    """The button was offered while nothing was stored. What counts is the recording at the moment of the press."""
+    row = client.rows[ROW]
+    row['finished_at'] = NOW - timedelta(days=2)
+    if not record:
+        row.pop(listen_reconnect.FIELD)
+    assert recording_retry.can_release(row)
+    row.update(stored)
+    before = deepcopy(client.rows)
+    assert retry().status_code == 409
+    assert client.rows == before
+    for key in stored:
+        row.pop(key)
+    assert retry('again')['state'] == 'in_progress'
 
 
 def test_limit(client):
