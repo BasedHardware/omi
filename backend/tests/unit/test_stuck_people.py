@@ -302,3 +302,5 @@ def test_alert_reads_the_published_metric(request):
     expr = rule['data'][0]['model']['expr']
     assert 'omi_stuck_people{' in expr and 'omi_stuck_people_observed_at_seconds{' in expr
     assert f'symptom="{stuck_people.HELD}"' in expr
+    # A failed measurement keeps exporting the old stamp, so the missing arm must judge its age.
+    assert 'absent(max(last_over_time(omi_stuck_people_observed_at_seconds{' in expr and '> time() - 10800)' in expr
