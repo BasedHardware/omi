@@ -411,7 +411,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
     states: dict[str, str] = {}
     kept, corrected = None, {}
     state, target, row = _target(client, uid, session, origin)
-    if state == 'live':
+    if state == 'live' and row is not None:
         outcome, level = _policy(client, uid, row)
         if outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
