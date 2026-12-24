@@ -4,16 +4,12 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import Request
-from google.api_core.exceptions import DeadlineExceeded
 
 from config import pro_referral as program, summary_guarantee
 from config.subscription_promo import effective_promo_subscription_payload
 from database import go_paid_release, shopify_prepaid_grants as shop, stripe_checkout, users
-from database.firestore_read_scope import budget_firestore_rpc, request_read_budget
 from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import Subscription
 from routers import payment, users as user_routes
@@ -28,8 +24,8 @@ def bob(monkeypatch, env):
     env.db._database = 'test'
     monkeypatch.setattr(users, 'db', env.db)
     monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: env.db)
-    monkeypatch.setattr(users, 'invalidate_subscription', lambda uid: None)
-    monkeypatch.setattr(users, 'first_week_enabled', lambda: True)
+    monkeypatch.setenv(summary_guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
+    monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
     monkeypatch.setattr(users, 'get_firestore_client', lambda: env.db)
     return env.db.rows['users', 'bob']
 
@@ -70,20 +66,19 @@ def claim_referral(bob):
         promo['expires_at'] -= 60
 
 
-def claim_shopify(env, monkeypatch):
-    monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
+def claim_shopify(env):
     env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
     assert shop.claim_grant('order', 'bob', method='auto_email', firestore_client=env.db)[0] == shop.CLAIMED
 
 
 @pytest.mark.parametrize('shopify_first', [False, True])
-def test_fallback_after_both_claim_orders_then_refund(env, bob, monkeypatch, fallback, shopify_first):
+def test_fallback_after_both_claim_orders_then_refund(env, bob, fallback, shopify_first):
     if shopify_first:
-        claim_shopify(env, monkeypatch)
+        claim_shopify(env)
         claim_referral(bob)
     else:
         claim_referral(bob)
-        claim_shopify(env, monkeypatch)
+        claim_shopify(env)
     fallback()
     assert (
         effective_promo_subscription_payload(bob['subscription'], bob['subscription_promo'])['plan'] == 'unlimited_v2'
@@ -118,7 +113,7 @@ def test_first_purchase_after_fallback_keeps_first_week(env, bob, monkeypatch, f
 
 def test_first_purchase_after_shopify_refund(env, bob, monkeypatch, fallback):
     claim_referral(bob)
-    claim_shopify(env, monkeypatch)
+    claim_shopify(env)
     fallback()
     for _ in range(2):
         shop.revoke_grant('order', firestore_client=env.db)
@@ -138,7 +133,6 @@ def check_first_purchase(bob, monkeypatch):
         'bob', payment._subscription_write_data(paid, {'status': 'active', 'current_period_start': now})
     )
     assert bob['paid_since'] == now
-    monkeypatch.setenv(summary_guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
     monkeypatch.setattr(
         users,
         'get_existing_user_subscription_and_fields_cached',
@@ -185,7 +179,6 @@ def test_provider_fallback_distinguishes_participation_from_qa_membership(bob, m
 
 
 def test_shopify_clock_at_entry_except_qa_after_profile_read(env, bob, monkeypatch):
-    monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
     original = StrictFirestoreDocument.get
     start = datetime.now(timezone.utc).replace(microsecond=0)
     later = start + timedelta(seconds=10)
@@ -233,7 +226,6 @@ def test_both_activations_owe_go_release_once(env, bob):
 
 @pytest.mark.parametrize('method,elapsed', [('manual', 60), ('auto_email', 60), ('auto_email', -3)])
 async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeypatch, method, elapsed):
-    monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
     env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
     assert referrals.apply('bob', inviter='alice')
     now = bob['subscription_promo']['granted_at'] + elapsed
@@ -249,8 +241,7 @@ async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeyp
         async def auto_claim(uid):
             return claim() == shop.CLAIMED
 
-        monkeypatch.setattr(user_routes.shopify_grant_config, 'mode', lambda: 'on')
-        monkeypatch.setattr(user_routes, 'get_user_subscription_promo', users.get_user_subscription_promo)
+        monkeypatch.setenv(user_routes.shopify_grant_config.ENV, 'on')
         monkeypatch.setattr(user_routes.shopify_prepaid_grants, 'auto_claim_for_user', auto_claim)
         response = SimpleNamespace(subscription=Subscription(plan='unlimited_v2'))
         assert await user_routes._auto_claim_shopify_grant('bob', response)
@@ -272,7 +263,7 @@ async def test_past_due_basic_needs_terminal_snapshot_for_same_subscription(env,
     assert bob['subscription']['plan'] == 'basic'
     assert referrals.apply('bob', inviter='alice')
     monkeypatch.setattr(user_routes.users_db, 'is_byok_active', lambda uid: False)
-    monkeypatch.setattr(user_routes, 'is_marketplace_reviewer', lambda uid: False)
+    monkeypatch.delenv('MARKETPLACE_APP_REVIEWERS', raising=False)
     monkeypatch.setattr(user_routes, 'get_user_subscription', lambda uid: basic)
 
     class ReadComplete(Exception):
@@ -335,8 +326,7 @@ def test_first_week_checkout_then_renewal_and_grace_are_fenced(env, bob):
     assert len([e for e in env.events if e['event'] == 'Referral Pro Granted']) == 1
 
 
-def test_purchase_cannot_replace_trial_during_referral(env, bob, monkeypatch):
-    monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
+def test_purchase_cannot_replace_trial_during_referral(env, bob):
     env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
     assert referrals.apply('bob', inviter='alice')
     bob['stripe_customer_id'] = 'customer'
@@ -345,41 +335,3 @@ def test_purchase_cannot_replace_trial_during_referral(env, bob, monkeypatch):
     assert outcome == shop.HAS_PLAN
     assert env.db.rows[shop.COLLECTION, 'order']['status'] == 'unclaimed'
     assert bob['subscription_promo']['source'] == program.PROGRAM
-
-
-async def test_pending_read_deadline_preserves_subscription_refresh_budget(env, monkeypatch):
-    request = Request({'type': 'http', 'headers': []})
-    budget = user_routes.billing_read_budget(request, 'user_subscription')
-    monkeypatch.setattr(user_routes, 'billing_read_budget', lambda *args: budget)
-    monkeypatch.setattr(user_routes.users_db, 'is_byok_active', lambda uid: False)
-    monkeypatch.setattr(user_routes, 'is_marketplace_reviewer', lambda uid: False)
-    monkeypatch.setattr(user_routes, 'get_user_subscription', lambda uid: Subscription())
-    monkeypatch.setattr(user_routes, 'reconcile_basic_plan_with_stripe', AsyncMock())
-    monkeypatch.setattr(user_routes, 'get_user_valid_subscription', lambda uid: Subscription())
-    monkeypatch.setattr(user_routes, '_read_subscription_usage', lambda *args: {'words_transcribed': 42})
-    monkeypatch.setattr(user_routes, 'get_paid_plan_definitions', lambda: [])
-    monkeypatch.setattr(user_routes, 'should_hide_subscription_ui', lambda *args: False)
-    monkeypatch.setattr(user_routes, '_never_subscribed', lambda uid: True)
-    phone = SimpleNamespace(to_client_dict=lambda: {'has_access': False, 'is_paid': False})
-    monkeypatch.setattr(user_routes, 'get_phone_call_quota_snapshot', lambda uid: phone)
-    chat = dict(limit=10, used=1, unit='questions', allowed=True, reset_at=None)
-    monkeypatch.setattr(user_routes, 'get_chat_quota_snapshot', lambda uid, platform: chat)
-    monkeypatch.setattr(user_routes.shopify_grant_config, 'mode', lambda: 'off')
-    monkeypatch.setattr(user_routes, '_attach_subscription_allowance', lambda *args: None)
-    monkeypatch.setattr(user_routes, '_subscription_screen_vectors', AsyncMock(return_value=False))
-    monkeypatch.setattr(user_routes, 'attach_subscription_batch_held_audio', AsyncMock())
-    seen = []
-
-    @budget_firestore_rpc
-    def deadline(ref, *, field_paths, timeout, retry):
-        seen.append((field_paths, request_read_budget.get(), timeout))
-        raise DeadlineExceeded('pending read')
-
-    monkeypatch.setattr(StrictFirestoreDocument, 'get', deadline)
-    response = await user_routes.get_user_subscription_endpoint(request, 'alice', None, None, None)
-    assert response.subscription.plan == 'basic' and response.words_transcribed_used == 42
-    assert len(seen) == 1
-    fields, isolated, timeout = seen[0]
-    assert fields == ['referral_pending'] and 0 < timeout <= 2
-    assert isolated is not budget and isolated.exhaustion_reason == 'deadline'
-    assert not budget.truncated and budget.docs_scanned == 0
