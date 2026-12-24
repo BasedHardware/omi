@@ -159,6 +159,11 @@ def release_projected(uid: str, hold_id: str, batch_job_id: str) -> None:
     _settle(uid, {hold_id: (batch_job_id, 'projected')}, {}, time.time(), get_firestore_client())
 
 
+def release_deleted(uid: str, hold_id: str, batch_job_id: str) -> None:
+    """The owner deleted this audio before its hand-off finished."""
+    _settle(uid, {hold_id: (batch_job_id, 'abandoned')}, {}, time.time(), get_firestore_client())
+
+
 def open_units(
     uid: str,
     period: str,

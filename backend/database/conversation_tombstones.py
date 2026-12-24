@@ -80,7 +80,14 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
         'deleted_at': now,
         'created_at': row.get('created_at'),
         'started_at': row.get('started_at'),
+        # The row goes first. Its audio may still owe words to the conversation that took it in, or to a card.
+        # ``None`` says that nothing took it in. A tombstone without the field does not say.
+        'merged_into': row.get('sync_merged_into'),
     }
+    if claims := row.get('claims'):
+        marker['claimed_by'] = sorted(
+            {str(c.get('conversation_id') or '') if isinstance(c, dict) else '' for c in claims}
+        )
     # A manual merge names its sources in merge_metadata. Its own times come
     # from one source and cannot exclude the others.
     external = row.get('external_data')
@@ -148,6 +155,7 @@ def accept_deletion(
                 'deleted',
                 'sync_merged_from',
                 'sync_merged_into',
+                'claims',
                 'status',
                 GO_SESSION_BINDING,
             ],

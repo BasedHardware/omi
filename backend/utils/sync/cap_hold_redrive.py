@@ -13,7 +13,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, st
 from utils import funded_processing, processing_backlog_worker
 from config.stt_cap_dispatch import execution_admission_configured, recovery_cohort_admits
 from utils.observability.held_content import publish_fleet, publish_paid_oldest, record_owner_result
-from utils.sync import cap_hold_recovery, live_cap_staging
+from utils.sync import cap_hold_recovery, held_copy_deletion, live_cap_staging
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +285,10 @@ async def sweep() -> dict:
             await run_blocking(storage_executor, live_cap_staging.cleanup, uid, snap.reference)
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=cleanup_deferred exception_type=%s', type(error).__name__)
+    try:
+        await held_copy_deletion.sweep()
+    except Exception as error:
+        logger.warning('event=held_copy_deletion outcome=sweep_failed exception_type=%s', type(error).__name__)
     handoffs = await run_blocking(db_executor, store.discover, 'handoff', limit=store.HANDOFF_PAGE)
     for snap in handoffs:
         uid = owner(snap, 'stt_cap_holds')

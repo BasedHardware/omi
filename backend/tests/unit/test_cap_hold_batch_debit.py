@@ -231,6 +231,7 @@ def full_reservation_ledger(reservation_db):
 async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_ledger, monkeypatch):
     db = full_reservation_ledger
     snapshot = SimpleNamespace(id='hold-0', to_dict=lambda: {'state': 'batch_admitted', 'batch_job_id': 'bp_0'})
+    snapshot.reference = SimpleNamespace(get=lambda: snapshot)
     original = deepcopy(entries(db))
     released = reservations.CAP_HOLD_RESERVATIONS_RELEASED.labels(outcome='projected')
     before = released._value.get()

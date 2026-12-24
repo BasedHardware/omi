@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Callable, Protocol
 
+from database import held_copy_deletions
 from database.sync_ledger import (
     LEDGER_RETENTION_DAYS,
     is_valid_completed_sync_content_result,
@@ -149,6 +150,8 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
             'updated_at': updated,
         },
     )
+    # The background erasure finishes this if the request cannot.
+    tx.put('erasure', uid, job_id, held_copy_deletions.upload_fields(uid, job_id))
     paths = tuple(ledger.get('raw_capture_paths') or ())
     return CancelResult(Outcome.CANCELLED, erasure='pending', archive_paths=paths), hold_ids
 
@@ -162,6 +165,14 @@ def _mark_erased(tx: Any, uid: str, job_id: str, content_id: str, now: float) ->
     expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
     ledger.pop('raw_capture_paths', None)
     tx.put('ledger', uid, content_id, {**ledger, 'owner_cancel_erased_at': now, 'expires_at': expires})
+
+
+def erasure_unfinished(uid: str, job_id: str, *, store: LegacyStore) -> bool:
+    content_id = store.find_content(uid, job_id)
+    if content_id is None:
+        return False
+    ledger = store.run(lambda tx: tx.get('ledger', uid, content_id))
+    return ledger.get('status') == LEDGER_STATUS and ledger.get('owner_cancel_erased_at') is None
 
 
 def cancel_legacy_upload(
@@ -179,7 +190,7 @@ def cancel_legacy_upload(
             eraser.erase_hold(uid, hold_id)
         eraser.erase_archives(uid, job_id, result.archive_paths)
         store.run(lambda tx: _mark_erased(tx, uid, job_id, content_id, now))
-    except Exception as error:  # The fence holds; the owner's next call resumes erasure.
+    except Exception as error:  # The fence holds; the owner's next call or the background erasure resumes it.
         logger.warning(
             'event=sync_owner_cancel lane=legacy outcome=cancelled erasure=pending exception_type=%s',
             type(error).__name__,
@@ -205,6 +216,8 @@ class _FirestoreTx:
             return user.collection(cap_hold.COLLECTION).document(key)
         if kind == 'summary':
             return user.collection(cap_hold.SUMMARY_COLLECTION).document(key)
+        if kind == 'erasure':
+            return held_copy_deletions.reference(self.client, uid, key)
         raise ValueError(f'unknown legacy cancel row kind: {kind}')
 
     def get(self, kind: str, uid: str, key: str) -> dict:

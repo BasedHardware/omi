@@ -1136,6 +1136,7 @@ def _load_sync_router_for_fast_path():
         'utils.multipart',
         'utils.request_validation',
         'utils.sync.files',
+        'utils.sync.held_copy_deletion',
         'utils.sync.playback',
         'utils.sync.backfill',
         'utils.sync.content_id',

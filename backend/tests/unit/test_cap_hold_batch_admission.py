@@ -255,7 +255,8 @@ def hook(monkeypatch):
         return 'sync'  # main #22494: recovery follows the hold's original lane (missing legacy origin = sync)
 
     monkeypatch.setattr(cap_hold_recovery, '_selected_lane', selected_lane)
-    snapshot = SimpleNamespace(id='hold-1', reference=object(), to_dict=lambda: dict(row))
+    snapshot = SimpleNamespace(id='hold-1', to_dict=lambda: dict(row))
+    snapshot.reference = SimpleNamespace(get=lambda: snapshot)
     return SimpleNamespace(events=events, snapshot=snapshot, row=row, paced=paced)
 
 

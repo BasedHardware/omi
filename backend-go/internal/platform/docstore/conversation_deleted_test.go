@@ -1,6 +1,7 @@
 package docstore
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -20,5 +21,19 @@ func TestConversationTombstoneMarksMergedSources(t *testing.T) {
 		if got := marker["has_merged_sources"] == true; got != tc.want || marker["external_data"] != nil {
 			t.Fatalf("%s: marker %v", tc.name, marker)
 		}
+	}
+}
+
+func TestConversationTombstoneNamesWhoCanStillNeedTheAudio(t *testing.T) {
+	claim := func(id string) any { return map[string]any{"conversation_id": id} }
+	marker := ConversationTombstone("id", map[string]any{
+		"sync_merged_into": "joined", "claims": []any{claim("card-b"), claim("card-a"), claim("card-b"), "odd"},
+	}, time.Now())
+	if marker["merged_into"] != "joined" || !slices.Equal(marker["claimed_by"].([]string), []string{"", "card-a", "card-b"}) {
+		t.Fatalf("marker %v", marker)
+	}
+	plain := ConversationTombstone("id", map[string]any{}, time.Now())
+	if merged, said := plain["merged_into"]; !said || merged != nil || plain["claimed_by"] != nil {
+		t.Fatalf("marker %v", plain)
 	}
 }

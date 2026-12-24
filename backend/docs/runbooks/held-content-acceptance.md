@@ -118,6 +118,16 @@ Do not `sum()` these gauges, and do not `max()` the gauge itself.
 | Spend and reconciliation | Zero unexplained duplicate usage keys or repeat provider dispatch, no increase in `omi_stt_cap_recovery_reconciliation_total{outcome="redispatched"}` / `failed`; any lost or doubly funded probe audio stops immediately. Preserve receipts/audio for investigation. Compare vendor usage with internal accepted seconds; internal counters alone are not invoice proof. |
 | Custody maintenance and deletion | `omi_held_content_erasure_total{outcome="failure"}` stays at zero new events after the retry budget. `{outcome="post_delete_publication"}` stays at zero: it increments only when a publish observes a `purged` receipt and returns before any manifest commit or upload. `event=cap_hold_redrive` progresses with no repeated `worker_deferred`, `seal_deferred`, `cleanup_deferred`, or `fleet_snapshot_deferred`. No launch-config errors; stable live STT and sync/client 5xx. |
 
+Source copies in `chunks/{uid}/cap-held/` go within 24 hours of a deletion.
+`omi_held_content_copy_deletion_oldest_age_seconds` is the age of the oldest request whose copy is released and still
+stored; read it from the newest `cap-hold-durable-redrive` worker. `omi_held_content_copy_deletion_total{outcome}`
+counts `erased`, `failed` (retried) and `held` (legal hold). `omi_held_content_copy_kept_total{reason,change}` counts
+copies that stay: `marked` minus `cleared` is how many wait now. `shared`, `claimed`, `merged`, `coalesced` and
+`retained` mean that a living conversation can still need the audio. `before_cutoff` and `no_date` wait for
+`HELD_COPY_DELETIONS_SINCE`. `unknown` stays for good: an older worker wrote the deletion and did not say whether the
+recording was merged. `go_outdated` waits for a Go worker that sends `released`; it must fall to 0 after that
+worker is live.
+
 `omi_processing_backlog_choice_total{source,outcome}` counts owner choices:
 `source="manual"` is each `POST /v1/users/processing-backlog/process` (including
 out-of-scope 404s), `source="trial"` is each Stripe trial start, `source="conversion"`
