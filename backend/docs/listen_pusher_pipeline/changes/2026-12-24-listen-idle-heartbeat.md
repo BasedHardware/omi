@@ -21,15 +21,24 @@ On FFmpeg 6.1.1 each legacy tick produced one 183-byte Opus fragment.
 Held duration includes legacy padding. Both inputs contain 12 seconds of real
 PCM. Genuine gaps and short captures still consume separate slots.
 
+The lease test sends 15 s heartbeats through more than six minutes of idle time.
+Before the next PCM frame, the five-minute lease still covers the session,
+the audio clock remains at the first frame and recovery has not started.
+Renewals use the same one-minute limit as audio. A completed session refuses them.
+
 ## Release check
 
-Keep the explicit production `false` pending pre-live approval through Release.
+SCA-7923 requires pre-live approval. Release: Omi prod owns activation.
+Keep both production pins `false` until separately approved and the compatible
+client has been verified. Review the hold by 2026-12-31. The review date grants
+no permission to activate.
 The code default enables the negotiated capability, so rollback must set
 `LISTEN_IDLE_HEARTBEAT_ENABLED=false` in the Listen chart and runtime overlay.
 Regenerate the manifest with `python3 backend/deploy/compose_runtime_env.py`.
 Stage Listen and the compatible Electron build, establish a control baseline,
 then enable on a Listen canary. Old builds keep sending PCM. Check an idle period over
-90 s followed by real capture on both direct and LEP1 sockets. Confirm rising
+five minutes followed by real capture on both direct and LEP1 sockets. Verify
+the lease remains current through idle and the audio clock advances only on audio. Confirm rising
 `omi_listen_idle_heartbeats_total`, normal close, and complete replay and archive
 receipts after resuming. The Go direct batch path excludes desktop sources.
 Python batch-only sockets bypass the live hold writer and keep the old protocol.

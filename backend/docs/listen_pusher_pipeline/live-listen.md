@@ -10,7 +10,9 @@ The Electron conversation socket (Windows and Linux, both reporting `windows`) o
 on `service_status` / `ready` for desktop mono 16 kHz PCM16 with server STT outside batch-only.
 Only that socket may then replace idle padding with text `{"type":"listen_idle_v1"}`.
 The 15 s timer starts sending after 30 s without a feed. Missing or unknown grants keep
-the legacy send. LEP1 relays the text as a barrier. Only transport activity advances.
+the legacy send. LEP1 relays the text as a barrier. A granted heartbeat refreshes
+transport activity and shares the once-per-minute recording lease renewal with
+accepted audio. It cannot reopen a closed session or advance the audio clock.
 The next binary frame retains its claim and all capture obligations, even for 320 zeros.
 See the [rollout and measurement note](changes/2026-12-24-listen-idle-heartbeat.md).
 

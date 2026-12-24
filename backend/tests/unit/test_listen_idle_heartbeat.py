@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 import struct
@@ -14,13 +15,17 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from database import recording_sessions
 from routers import transcribe
 from routers.listen import receiver as ingress
 from routers.listen.contracts import CustomSttMode, ListenRequest, ListenSessionState
+from routers.listen.conversations import LiveConversationController
 from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
 from tests.unit.test_cap_hold_durability import fragment_sink  # noqa: F401
+from tests.unit.test_recording_sessions import recording_store  # noqa: F401
 from utils.observability import held_content
+from utils.sync import capture_deadline
 from utils.sync import live_cap_hold as live
 from utils.sync import live_cap_capture, live_cap_tail
 from utils.sync.live_cap_codec import encode
@@ -182,7 +187,7 @@ def test_upgrade_still_requires_auth():
     assert error.value.code == 1008
 
 
-async def test_only_activity_advances_on_idle(stream):
+async def test_idle_renews_liveness_without_audio(stream):
     host = stream.host
     before = held_content.IDLE_HEARTBEATS._value.get()
 
@@ -198,11 +203,82 @@ async def test_only_activity_advances_on_idle(stream):
     assert host.state.capture_timeline.next_sample == 0
     assert not host.state.active and host.state.ws_close_code == 1000
     host.receiver.raw_archive.append.assert_not_awaited()
-    host.conversations.note_audio_activity.assert_not_called()
+    assert host.conversations.note_audio_activity.call_count == 2
     # Only the existing empty teardown flush reaches admission.
     host.receiver.cap_admission.packet_allowed.assert_called_once_with(bytearray(), 'soniox', 16000)
     live.live_cap_capacity.release.assert_not_called()
     host.audio_bytes_send.assert_not_called()
+
+
+async def test_ungranted_idle_cannot_renew_lease(stream, monkeypatch):
+    monkeypatch.setenv('LISTEN_IDLE_HEARTBEAT_ENABLED', 'false')
+    assert await stream.run([(30, IDLE)]) == []
+    stream.host.conversations.note_audio_activity.assert_not_called()
+
+
+@pytest.fixture
+def lease(stream, recording_store, monkeypatch):
+    host = stream.host
+    host.recording_session_id = 'session'
+
+    def now():
+        return datetime.fromtimestamp(ingress.time.time(), timezone.utc)
+
+    monkeypatch.setattr(recording_sessions, '_now', now)
+    recording_sessions.create_or_get_recording_session(
+        host.request.uid, 'session', 'first', firestore_client=recording_store
+    )
+    session = recording_store.documents[('users', host.request.uid, 'recording_sessions', 'session')]
+    renewals = []
+
+    async def persist(fn, *args):
+        renewed = fn(*args, firestore_client=recording_store)
+        renewals.append((ingress.time.time() - START, renewed))
+        return renewed
+
+    host.persistence = SimpleNamespace(call=persist)
+    host.conversations = LiveConversationController(host, clock=now)
+    return SimpleNamespace(session=session, renewals=renewals, now=now)
+
+
+async def test_idle_past_original_lease_and_resume(stream, lease, recording_store, monkeypatch):
+    host = stream.host
+    initial_expiry = lease.session['lease_expires_at']
+    monkeypatch.setattr(capture_deadline, 'datetime', Mock(now=lambda tz: lease.now()))
+    monkeypatch.setattr(capture_deadline.conversations_db, 'get_firestore_client', lambda: recording_store)
+    recovery = Mock(return_value={'status': 'refused'})
+    monkeypatch.setattr(capture_deadline.lifecycle, 'request_finalization', recovery)
+    before_resume = {}
+
+    def resume():
+        row = {'status': 'in_progress', 'source': 'desktop', 'external_data': {'recording_session_id': 'session'}}
+        before_resume.update(
+            finishing=capture_deadline.finishing(host.request.uid, 'first', row),
+            last_audio=host.state.last_audio_received_time,
+            samples=host.state.capture_timeline.next_sample,
+        )
+        return SILENCE
+
+    beats = [(t, IDLE) for t in range(46, 362, 15)]
+    groups = await stream.run([(1, SILENCE), *beats, (370, resume)])
+    assert host.state.close_code == 1000
+    assert initial_expiry < lease.now() < lease.session['lease_expires_at']
+    assert lease.renewals == [(t, True) for t in range(1, 362, 60)]
+    assert before_resume == dict(finishing=True, last_audio=START + 1, samples=160)
+    recovery.assert_not_called()
+    assert groups == [0.01, 0.01]
+    assert host.state.capture_timeline.next_sample == 320
+    assert host.receiver.raw_archive.append.await_count == 2
+
+
+async def test_idle_cannot_revive_completed_owner(stream, lease, recording_store):
+    recording_sessions.record_lifecycle_event(
+        stream.host.request.uid, 'session', 'first', 'completed', firestore_client=recording_store
+    )
+    completed = lease.session.copy()
+    assert await stream.run([(45, IDLE), (60, IDLE), (105, IDLE)]) == []
+    assert lease.renewals == [(45, False), (105, False)]
+    assert lease.session == completed
 
 
 @pytest.mark.parametrize('edge', [False, True])
@@ -241,7 +317,7 @@ async def test_claim_and_real_silence_survive_idle(stream, edge):
     assert calls[2].kwargs['source_frame'] is None
     assert host.state.source_position_map.runs[0]['decoded_sample_start'] == 160
     assert host.state.capture_timeline.next_sample == 480
-    assert host.conversations.note_audio_activity.call_count == 3
+    assert host.conversations.note_audio_activity.call_count == 4
 
 
 async def test_real_gaps_at_heartbeat_cadence_and_owner_boundaries_still_charge(stream):

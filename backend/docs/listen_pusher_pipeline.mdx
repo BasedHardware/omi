@@ -222,7 +222,7 @@ on backend-sync before Listen advertises permission. During rollback keep accept
 |------|--------|-------|
 | Audio | Binary frames | PCM16LE bytes |
 | Legacy silence keepalive | `b'\x00' * 320` | Binary audio. Indistinguishable from genuine digital silence, including for archive and held custody. |
-| [Negotiated idle heartbeat](listen_pusher_pipeline/live-listen.md#desktop-idle-heartbeat) | WS text `{"type":"listen_idle_v1"}` | Refreshes transport activity only. |
+| [Negotiated idle heartbeat](listen_pusher_pipeline/live-listen.md#desktop-idle-heartbeat) | WS text `{"type":"listen_idle_v1"}` | Refreshes transport activity and renews the active recording lease without advancing audio. |
 
 ## 7. Timing Constants
 

@@ -916,7 +916,7 @@ class ListenReceiver(ReplayFilterMixin):
         return getattr(getattr(self.host, 'client_device_context', None), 'platform', None)
 
     def _note_audio_activity(self) -> None:
-        """Renew the recovery fence from the accepted-frame path."""
+        """Renew the recording lease for accepted audio or a negotiated idle heartbeat."""
 
         conversations = getattr(self.host, 'conversations', None)
         note_audio_activity = getattr(conversations, 'note_audio_activity', None)
@@ -2449,9 +2449,9 @@ class ListenReceiver(ReplayFilterMixin):
         payload = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
         kind = payload.get('type')
         if kind == 'listen_idle_v1':
-            # receive_data already refreshed transport activity. Leave the next
-            # binary frame's claim, capture clock and audio ownership untouched.
+            # Share the audio lease throttle without touching capture clocks or pending claims.
             if len(payload) == 1 and self.host.state.idle_heartbeat_mode == 'text':
+                self._note_audio_activity()
                 record_idle_heartbeat()
         elif kind == 'end_checkpoint' and payload.get('version') == 1 and buffer is not None:
             from routers.listen.end_checkpoint import drain
