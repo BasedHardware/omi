@@ -92,6 +92,7 @@ LockedUplinkParkInputs _with({
 class _Harness {
   _Harness({Future<bool> Function()? enter, bool disabled = false, bool Function()? retryReady, this.held}) {
     park = LockedUplinkPark(
+      onUplinkOwed: () => log.add('reopen'),
       nativeRetryReady: retryReady,
       heldDispatches: held == null ? null : () => held!.value,
       scheduling: scheduler,
@@ -318,6 +319,55 @@ void main() {
       expect(h.park.parked, isFalse, reason: 'a native fallback does not flap back at custody speed');
       await h.elapse(LockedUplinkPark.debounce);
       expect(h.park.parked, isTrue);
+    });
+
+    test('a reconnect in the background re-parks on custody progress without reopening the socket', () async {
+      final h = _Harness();
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.inputs = _with(pendantLive: false);
+      h.park.unpark('session_changed');
+      expect(h.park.defersUplink, isTrue);
+      expect(h.park.awaitsCustody, isTrue);
+      await h.elapse(const Duration(seconds: 4));
+      h.inputs = _clear;
+      h.park.custodyChanged();
+      expect(h.park.parked, isTrue, reason: 'not 30 s later');
+      expect(h.park.defersUplink, isFalse);
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.log, isNot(contains('reopen')));
+      h.park.close();
+    });
+
+    test('a reconnect whose park cannot resume reopens the socket once, at the recheck', () async {
+      final h = _Harness();
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.inputs = _with(retentionRisk: true);
+      h.park.unpark('session_changed');
+      await h.elapse(LockedUplinkPark.debounce * 3);
+      expect(h.log.where((e) => e == 'reopen'), hasLength(1));
+      expect(h.park.defersUplink, isFalse);
+      h.park.close();
+    });
+
+    test('End, app resume and a foreground session change never defer the socket', () async {
+      for (final reason in ['end', 'app_resumed', 'button']) {
+        final h = _Harness();
+        h.park.appPaused();
+        await h.elapse(LockedUplinkPark.debounce);
+        reason == 'app_resumed' ? h.park.appResumed() : h.park.unpark(reason);
+        expect(h.park.defersUplink, isFalse, reason: reason);
+        h.park.close();
+      }
+      final resumed = _Harness();
+      resumed.park.appPaused();
+      await resumed.elapse(LockedUplinkPark.debounce);
+      resumed.park.unpark('session_changed');
+      resumed.park.appResumed();
+      expect(resumed.park.defersUplink, isFalse, reason: 'the resumed app recovers the socket itself');
+      await resumed.elapse(LockedUplinkPark.debounce);
+      expect(resumed.log, isNot(contains('reopen')));
     });
 
     test('repeated pauses keep one debounce per pause and custody re-entry only after it', () async {
@@ -1339,6 +1389,50 @@ void main() {
       emitSequentialAudio(1);
       await world.settle();
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+    });
+
+    test('a lost BLE packet does not end the park: the pendant still holds the audio', () async {
+      await lockAndPark();
+      emitSequentialAudio(10);
+      nextSeq += 3; // three packets never arrive
+      emitSequentialAudio(600); // 12 s
+      await world.settle();
+      expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+      expect(world.controller.lockedUplinkParkForTesting.interval, 1);
+      PendantRingCustody.shared.noteMismatch(pendant.id, 1);
+      emitSequentialAudio(1);
+      await world.settle();
+      expect(world.controller.lockedUplinkParkForTesting.parked, isFalse, reason: 'another ring holds nothing of ours');
+    });
+
+    test('a pendant reconnect while locked opens no live socket before the park resumes', () async {
+      await lockAndPark();
+      final sockets = world.sockets.length;
+      await reconnectPendant();
+      expect(world.sockets.length, sockets);
+      expect(world.controller.transcriptServiceReady, isFalse);
+      emitSequentialAudio(20);
+      PendantRingCustody.shared
+          .observeLiveMark(pendant.id, 1, LiveMarkNotification(ringId: 42, ringSeq: 11, liveIndex: nextSeq));
+      await world.settle();
+      expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+      await world.elapse(const Duration(minutes: 1));
+      expect(world.sockets.length, sockets);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      await world.elapse(const Duration(seconds: 25));
+      expect(world.controller.transcriptServiceReady, isTrue);
+    });
+
+    test('a reconnect that cannot park again gets its live socket back while still locked', () async {
+      await lockAndPark();
+      final sockets = world.sockets.length;
+      await reconnectPendant();
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
+      await world.elapse(LockedUplinkPark.debounce);
+      await world.elapse(const Duration(seconds: 25));
+      expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+      expect(world.sockets.length, greaterThan(sockets));
+      expect(world.controller.transcriptServiceReady, isTrue);
     });
 
     test('battery-RC4 a mismatched ring must recover before live persistence can park the uplink', () async {
