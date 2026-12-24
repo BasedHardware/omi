@@ -18,6 +18,7 @@ from utils.billing_reads import billing_read_budget, read_billing_db, read_billi
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from config import prepaid_year
+from config.pro_referral import commercial_fallback
 from config.subscription_promo import promo_subscription_payload
 from utils import late_subscription_event
 import functools
@@ -2240,7 +2241,7 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
 
 def _promo_fallback_subscription(uid: str, now: int) -> Optional[Subscription]:
     """Restore an unexpired ``subscription_promo`` floor when a paid Stripe subscription ends."""
-    promo = users_db.get_commercial_fallback_promo(uid)
+    promo = commercial_fallback(users_db.get_user_subscription_promo(uid))
     payload = promo_subscription_payload(promo, now=datetime.fromtimestamp(now, tz=timezone.utc))
     if payload is None:
         return None

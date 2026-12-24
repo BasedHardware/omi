@@ -409,7 +409,7 @@ async def test_stripe_terminal_delete_restores_unexpired_subscription_promo(monk
     monkeypatch.setattr(payment.late_subscription_event, 'guard_enabled', lambda: False)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: stored_pro)
-    monkeypatch.setattr(payment.users_db, 'get_commercial_fallback_promo', lambda uid: promo)
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda uid, data, **kw: writes.append(data))
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, sub_id: None)
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: None)
@@ -476,7 +476,7 @@ async def test_stripe_nonterminal_past_due_preserves_stripe_id_for_duplicate_che
     monkeypatch.setattr(payment.late_subscription_event, 'guard_enabled', lambda: False)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: stored_pro)
-    monkeypatch.setattr(payment.users_db, 'get_commercial_fallback_promo', lambda uid: promo)
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda uid, data, **kw: writes.append(data))
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: None)
     monkeypatch.setattr(payment, '_record_trial_decline_owner_state', AsyncMock())
@@ -532,7 +532,7 @@ async def test_cancel_grace_end_restores_unexpired_subscription_promo(monkeypatc
     basic = Subscription(plan=PlanType.basic, status=SubscriptionStatus.active, stripe_subscription_id='sub_pro_1')
     writes: list[dict] = []
 
-    monkeypatch.setattr(payment.users_db, 'get_commercial_fallback_promo', lambda uid: promo)
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: promo)
 
     def fake_update(uid, data, *, expected_stripe_grace=None):
         assert expected_stripe_grace is current
@@ -564,7 +564,7 @@ def test_play_revoke_restores_unexpired_subscription_promo(monkeypatch):
 
     monkeypatch.setattr(play_billing.play_db, 'get_user_pointer', lambda uid: 'tok_hash')
     monkeypatch.setattr(play_billing.users_db, 'get_user_subscription', lambda uid: play_sub)
-    monkeypatch.setattr(play_billing.users_db, 'get_commercial_fallback_promo', lambda uid: promo)
+    monkeypatch.setattr(play_billing.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(play_billing.users_db, 'update_user_subscription', lambda uid, data: writes.append(data))
     monkeypatch.setattr(play_billing.redis_db, 'set_credits_invalidation_signal', lambda uid: None)
 
@@ -578,7 +578,7 @@ def test_play_revoke_restores_unexpired_subscription_promo(monkeypatch):
     writes.clear()
     monkeypatch.setattr(
         play_billing.users_db,
-        'get_commercial_fallback_promo',
+        'get_user_subscription_promo',
         lambda uid: {**promo, 'expires_at': now - timedelta(seconds=1)},
     )
     assert play_billing._revoke('grant_user', 'tok_hash') is True
@@ -606,7 +606,7 @@ def test_play_hold_revoke_then_recovery_and_repurchase_with_active_promo(monkeyp
     monkeypatch.setattr(play_billing.play_db, 'set_user_fields', lambda uid, fields: None)
     monkeypatch.setattr(play_billing.users_db, 'get_user_subscription', lambda uid: state_box['row'])
     monkeypatch.setattr(play_billing.users_db, 'get_user_valid_subscription', lambda uid: state_box['row'])
-    monkeypatch.setattr(play_billing.users_db, 'get_commercial_fallback_promo', lambda uid: promo)
+    monkeypatch.setattr(play_billing.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(play_billing.users_db, 'get_stripe_customer_id', lambda uid: None)
     monkeypatch.setattr(play_billing.redis_db, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(play_billing.conversations_db, 'unlock_all_conversations', lambda uid: None)

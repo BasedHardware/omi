@@ -2756,14 +2756,6 @@ def get_user_subscription_promo(uid: str, *, firestore_client: Any | None = None
     return dict(promo) if isinstance(promo, Mapping) else None
 
 
-def get_commercial_fallback_promo(uid: str, *, firestore_client: Any | None = None) -> Optional[dict]:
-    """Read promo and participation together. The shared entitlement snapshot omits referral state."""
-    client = firestore_client or get_firestore_client()
-    fields = [PROMO_FIELD, 'referral.program', pro_referral.CREDIT, 'referral_pending', 'referral_rewards']
-    snapshot = client.collection('users').document(uid).get(field_paths=fields)
-    return pro_referral.commercial_fallback(snapshot.to_dict() or {})
-
-
 def get_existing_user_subscription(uid: str, *, firestore_client: Any | None = None) -> Optional[Subscription]:
     """Gets the user's stored subscription without creating a default record."""
     return get_existing_user_subscription_and_fields(uid, (), firestore_client=firestore_client)[0]
