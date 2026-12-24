@@ -243,18 +243,6 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
 }
 
-// settleRefusal turns an owner refusal into a retryable one only when the authority shows nothing
-// lasting against the owner. The upload stays refused either way.
-func (s sessionHTTP) settleRefusal(ctx context.Context, uid string, err error) error {
-	if s.ownerPending == nil || !errors.Is(err, session.ErrOwnerRefused) {
-		return err
-	}
-	if pending, readErr := s.ownerPending(ctx, uid); readErr != nil || !pending {
-		return err
-	}
-	return session.ErrPrivacyPending
-}
-
 func admissionFailure(err error) (int, string) {
 	switch {
 	case errors.Is(err, session.ErrPrivacyPending):
