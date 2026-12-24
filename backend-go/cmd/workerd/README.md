@@ -379,9 +379,9 @@ allowance; without it, workerd reads the plan and releases nothing for an unpaid
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 A copy the bucket's age rule is about to delete counts only under a temporary hold, which that rule skips.
-Chunks of a sealed epoch come back while Go owns them: one is still unsettled, or Go took the owner's next epoch.
-An expired chunk whose time the owner's other audio covers by more than a tenth was cut differently and sent again:
-it stays closed, counted as `sent_again` in the log.
+Chunks of a sealed epoch come back while Go owns them: one is still unsettled, or Go took every epoch since.
+An expired chunk stays closed when a deleted recording's time meets it, or when the owner's other audio from the same
+source covers more than a tenth of it: it was cut differently and sent again, counted as `sent_again` in the log.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.

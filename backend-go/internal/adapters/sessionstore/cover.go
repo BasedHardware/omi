@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -37,19 +36,29 @@ const oldCopy = `(CASE WHEN c.object_generation>1000000000000000
 // gets another estimate, so its time cannot show whether it was already transcribed.
 const guessedTime = `COALESCE((c.metadata->>'untrusted_capture')::boolean,false)`
 
+// erasedTime says a deleted recording's time meets an expired chunk's. The deletion
+// removed that recording's rows, so nothing else shows that the chunk may be another
+// cut of it. A new upload of that time is refused the same way (pg.SessionCaptureBlocked,
+// within session.CaptureGap).
+const erasedTime = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id<>''
+ AND (p.fenced_at IS NULL AND (p.capture_start_s IS NULL OR p.capture_end_s IS NULL)
+  OR p.capture_start_s<=c.capture_end_s+120 AND p.capture_end_s>=c.capture_start_s-120))`
+
 // expiredFence keeps an expired chunk closed when an owner privacy purge began after
 // its upload, or once a handback to Python could have finished. A sealed epoch is
-// still Go's while one of its chunks is unsettled, and when Go took the owner's next
-// epoch itself: a handback gives that one to Python (batch_engine_pin.py).
+// still Go's while one of its chunks is unsettled, and when Go itself took every
+// epoch since: a handback gives the next one to Python (batch_engine_pin.py).
 const expiredFence = `(c.kind='external_upload'
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
   AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))
+ AND NOT ` + erasedTime + `
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
   AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1)
   AND NOT EXISTS (SELECT FROM session_chunks o WHERE o.uid=e.uid AND o.state IN ('pending','reserved')
    AND COALESCE((o.metadata->>'engine_epoch')::bigint,1)<=e.sealed_through)
-  AND (` + guessedTime + ` OR NOT EXISTS (SELECT FROM session_external_receipts r WHERE r.uid=e.uid AND r.committed
-   AND r.epoch=COALESCE((c.metadata->>'engine_epoch')::bigint,1)+1))))`
+  AND (` + guessedTime + ` OR EXISTS (
+   SELECT FROM generate_series(COALESCE((c.metadata->>'engine_epoch')::bigint,1)+1,e.sealed_through+1) AS later(epoch)
+   WHERE NOT EXISTS (SELECT FROM session_external_receipts r WHERE r.uid=e.uid AND r.committed AND r.epoch=later.epoch)))))`
 
 // coverable is a held or expired chunk a covered owner may have transcribed. A
 // deleted, refused or retained recording is never one.
@@ -65,13 +74,15 @@ const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
 
 const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation,` + oldCopy + `,` + guessedTime + ownerCoverable + ` AND c.state='failed'` + oldestFirst
 
-const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0)` +
+const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->>'source',''),COALESCE(c.object_generation,0)` +
 	ownerCoverable + oldestFirst + ` FOR UPDATE OF c`
 
-// transcribedSQL lists the time the owner's other audio covers, merged and in order:
-// what is transcribed, silent or still going to be.
-const transcribedSQL = `SELECT lower(r)::float8,upper(r)::float8 FROM unnest((SELECT range_agg(numrange(capture_start_s::numeric,capture_end_s::numeric))
- FROM session_chunks WHERE uid=$1 AND state<>'failed' AND capture_end_s>capture_start_s)) r ORDER BY 1`
+// transcribedSQL lists the time the owner's other audio covers for each kind of
+// source, merged and in order: what is transcribed, silent or still going to be. A
+// phone and a pendant may record the same time, and neither replaces the other.
+const transcribedSQL = `SELECT o.source,lower(r)::float8,upper(r)::float8 FROM (
+ SELECT COALESCE(metadata->>'source','') AS source,range_agg(numrange(capture_start_s::numeric,capture_end_s::numeric)) AS spans
+ FROM session_chunks WHERE uid=$1 AND state<>'failed' AND capture_end_s>capture_start_s GROUP BY 1) o, unnest(o.spans) r ORDER BY 1,2`
 
 // sentAgain is the share of an expired chunk that other audio may cover before the
 // chunk counts as a recording the phone cut differently and sent again. Neighbouring
@@ -178,8 +189,13 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 	if err != nil {
 		return pick, out, err
 	}
-	done, err := pgx.CollectRows(rows, pgx.RowToStructByPos[span])
-	if err != nil {
+	var source string
+	var c span
+	done, picked := make(map[string][]span), make(map[string]float64)
+	if _, err = pgx.ForEachRow(rows, []any{&source, &c.Start, &c.End}, func() error {
+		done[source] = append(done[source], c)
+		return nil
+	}); err != nil {
 		return pick, out, err
 	}
 	if rows, err = tx.Query(ctx, coveredSQL, uid); err != nil {
@@ -187,16 +203,16 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 	}
 	var key string
 	var expired bool
-	var c span
 	var generation int64
-	picked := math.Inf(-1)
-	_, err = pgx.ForEachRow(rows, []any{&key, &expired, &c.Start, &c.End, &generation}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&key, &expired, &c.Start, &c.End, &source, &generation}, func() error {
 		duration := c.End - c.Start
 		stored, checked := copies[stagedCopy{session.IdempotencyKey(key), generation}]
-		for len(done) > 0 && done[0].End <= c.Start {
-			done = done[1:]
+		same := done[source]
+		for len(same) > 0 && same[0].End <= c.Start {
+			same = same[1:]
 		}
-		if expired && c.covered(done, picked) > sentAgain*duration {
+		done[source] = same
+		if expired && c.covered(same, picked[source]) > sentAgain*duration {
 			out.SentAgain++
 			return nil
 		}
@@ -213,7 +229,7 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 		out.Chunks++
 		if expired {
 			out.Reopened++
-			picked = max(picked, c.End)
+			picked[source] = max(picked[source], c.End)
 		}
 		return nil
 	})
