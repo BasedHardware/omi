@@ -9073,7 +9073,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncStatusRetrying => 'Gagal diproses — mencoba lagi';
 
   @override
-  String get syncStatusFailed => 'Gagal — ketuk Coba Lagi';
+  String get syncStatusFailed => 'Unggahan gagal';
 
   @override
   String get syncStatusFileUnavailable => 'File tidak tersedia';
@@ -14444,7 +14444,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncRejectionTooLarge => 'Terlalu besar';
 
   @override
-  String get syncCardUploadsPaused => 'Unggahan dijeda sejenak — akan dilanjutkan otomatis';
+  String get syncCardUploadsPaused => 'Unggahan dijeda sejenak. Akan dilanjutkan otomatis.';
 
   @override
   String episodeContinues(Object title) {

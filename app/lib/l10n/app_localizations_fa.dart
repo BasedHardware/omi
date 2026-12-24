@@ -9069,7 +9069,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncStatusRetrying => 'پردازش ناموفق — تلاش مجدد';
 
   @override
-  String get syncStatusFailed => 'ناموفق — روی تلاش مجدد بزنید';
+  String get syncStatusFailed => 'بارگذاری ناموفق بود';
 
   @override
   String get syncStatusFileUnavailable => 'فایل در دسترس نیست';
@@ -14430,7 +14430,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncRejectionTooLarge => 'بیش از حد بزرگ';
 
   @override
-  String get syncCardUploadsPaused => 'بارگذاری لحظه‌ای متوقف شد — به‌طور خودکار ادامه می‌یابد';
+  String get syncCardUploadsPaused => 'بارگذاری لحظه‌ای متوقف شد. به‌طور خودکار ادامه می‌یابد.';
 
   @override
   String episodeContinues(Object title) {

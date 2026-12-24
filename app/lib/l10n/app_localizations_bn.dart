@@ -9074,7 +9074,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncStatusRetrying => 'প্রক্রিয়া করা যায়নি — আবার চেষ্টা চলছে';
 
   @override
-  String get syncStatusFailed => 'ব্যর্থ — Retry চাপুন';
+  String get syncStatusFailed => 'আপলোড ব্যর্থ হয়েছে';
 
   @override
   String get syncStatusFileUnavailable => 'ফাইল অনুপলব্ধ';
@@ -14429,7 +14429,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncRejectionTooLarge => 'খুব বড়';
 
   @override
-  String get syncCardUploadsPaused => 'আপলোড কিছুক্ষণের জন্য বিরত — স্বয়ংক্রিয়ভাবে আবার শুরু হবে';
+  String get syncCardUploadsPaused => 'আপলোড কিছুক্ষণের জন্য বিরত। স্বয়ংক্রিয়ভাবে আবার শুরু হবে।';
 
   @override
   String episodeContinues(Object title) {

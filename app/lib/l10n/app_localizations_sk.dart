@@ -9058,7 +9058,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncStatusRetrying => 'Spracovanie zlyhalo — opakuje sa';
 
   @override
-  String get syncStatusFailed => 'Zlyhalo — ťuknite na Skúsiť znova';
+  String get syncStatusFailed => 'Odoslanie zlyhalo';
 
   @override
   String get syncStatusFileUnavailable => 'Súbor nie je dostupný';
@@ -14431,7 +14431,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncRejectionTooLarge => 'Príliš veľké';
 
   @override
-  String get syncCardUploadsPaused => 'Nahrávanie je na chvíľu pozastavené — automaticky pokračuje';
+  String get syncCardUploadsPaused => 'Nahrávanie je na chvíľu pozastavené. Automaticky pokračuje.';
 
   @override
   String episodeContinues(Object title) {

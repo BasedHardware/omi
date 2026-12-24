@@ -9064,7 +9064,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncStatusRetrying => 'Töötlemine ebaõnnestus — proovin uuesti';
 
   @override
-  String get syncStatusFailed => 'Ebaõnnestus — puuduta Proovi uuesti';
+  String get syncStatusFailed => 'Üleslaadimine ebaõnnestus';
 
   @override
   String get syncStatusFileUnavailable => 'Fail pole saadaval';
@@ -14429,7 +14429,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Liiga suur';
 
   @override
-  String get syncCardUploadsPaused => 'Üleslaadimine on hetkeks peatatud — see jätkub automaatselt';
+  String get syncCardUploadsPaused => 'Üleslaadimine on hetkeks peatatud. See jätkub automaatselt.';
 
   @override
   String episodeContinues(Object title) {

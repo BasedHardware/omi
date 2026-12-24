@@ -9107,7 +9107,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncStatusRetrying => 'A feldolgozás sikertelen — újrapróbálkozás';
 
   @override
-  String get syncStatusFailed => 'Sikertelen — koppintson az Újra gombra';
+  String get syncStatusFailed => 'A feltöltés sikertelen';
 
   @override
   String get syncStatusFileUnavailable => 'A fájl nem érhető el';
@@ -14489,7 +14489,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncRejectionTooLarge => 'Túl nagy';
 
   @override
-  String get syncCardUploadsPaused => 'A feltöltések rövid szünetben vannak — automatikusan folytatódnak';
+  String get syncCardUploadsPaused => 'A feltöltések rövid szünetben vannak. Automatikusan folytatódnak.';
 
   @override
   String episodeContinues(Object title) {

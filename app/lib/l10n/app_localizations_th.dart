@@ -9024,7 +9024,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncStatusRetrying => 'ประมวลผลไม่สำเร็จ — กำลังลองใหม่';
 
   @override
-  String get syncStatusFailed => 'ล้มเหลว — แตะ ลองใหม่';
+  String get syncStatusFailed => 'อัปโหลดไม่สำเร็จ';
 
   @override
   String get syncStatusFileUnavailable => 'ไม่พบไฟล์';
@@ -14365,7 +14365,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncRejectionTooLarge => 'ใหญ่เกินไป';
 
   @override
-  String get syncCardUploadsPaused => 'การอัปโหลดหยุดชั่วคราว — จะดำเนินต่อโดยอัตโนมัติ';
+  String get syncCardUploadsPaused => 'การอัปโหลดหยุดชั่วคราว จะดำเนินต่อโดยอัตโนมัติ';
 
   @override
   String episodeContinues(Object title) {

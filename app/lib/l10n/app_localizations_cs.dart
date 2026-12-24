@@ -9067,7 +9067,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncStatusRetrying => 'Zpracování selhalo — opakuji';
 
   @override
-  String get syncStatusFailed => 'Selhalo — klepněte na Opakovat';
+  String get syncStatusFailed => 'Odeslání se nezdařilo';
 
   @override
   String get syncStatusFileUnavailable => 'Soubor není k dispozici';
@@ -14436,7 +14436,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncRejectionTooLarge => 'Příliš velké';
 
   @override
-  String get syncCardUploadsPaused => 'Nahrávání bylo na chvíli pozastaveno — bude automaticky pokračovat';
+  String get syncCardUploadsPaused => 'Nahrávání bylo na chvíli pozastaveno. Bude automaticky pokračovat.';
 
   @override
   String episodeContinues(Object title) {

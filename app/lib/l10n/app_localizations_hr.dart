@@ -9097,7 +9097,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncStatusRetrying => 'Obrada nije uspjela — ponovni pokušaj';
 
   @override
-  String get syncStatusFailed => 'Neuspjelo — dodirnite Pokušaj ponovno';
+  String get syncStatusFailed => 'Prijenos nije uspio';
 
   @override
   String get syncStatusFileUnavailable => 'Datoteka nije dostupna';
@@ -14469,7 +14469,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncRejectionTooLarge => 'Preveliko';
 
   @override
-  String get syncCardUploadsPaused => 'Prijenos je kratko pauziran — nastavit će se automatski';
+  String get syncCardUploadsPaused => 'Prijenos je kratko pauziran. Nastavit će se automatski.';
 
   @override
   String episodeContinues(Object title) {

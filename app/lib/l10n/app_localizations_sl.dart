@@ -9089,7 +9089,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncStatusRetrying => 'Obdelava ni uspela — vnovični poskus';
 
   @override
-  String get syncStatusFailed => 'Ni uspelo — tapnite Poskusi znova';
+  String get syncStatusFailed => 'Nalaganje ni uspelo';
 
   @override
   String get syncStatusFileUnavailable => 'Datoteka ni na voljo';
@@ -14459,7 +14459,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncRejectionTooLarge => 'Preveliko';
 
   @override
-  String get syncCardUploadsPaused => 'Nalaganje je za trenutek zaustavljeno — samodejno se bo nadaljevalo';
+  String get syncCardUploadsPaused => 'Nalaganje je za trenutek zaustavljeno. Samodejno se bo nadaljevalo.';
 
   @override
   String episodeContinues(Object title) {

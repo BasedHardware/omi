@@ -108,6 +108,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // An account whose recordings are all older history has no warm row.
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
         _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid);
+        final rowShowsError = syncState.hasError &&
+            SyncProvider.isPendingUploadError(syncState.errorMessage) &&
+            _singleRowRetry &&
+            (syncState.failedWal == null || syncProvider.retryableAttentionWals.contains(syncState.failedWal));
         final blocks = hasAnyRecording && _filter == WalDisplayFilter.synced
             // Older history lives in wal_index.sqlite; loaded pages join the list in place.
             ? _synced.of(history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
@@ -134,7 +138,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
-                    if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
+                    if (syncState.hasError && !rowShowsError) ...[
+                      const SizedBox(height: 16),
+                      _buildErrorCard(syncState, syncProvider),
+                    ],
                     if (ringFirmware && ringStatus != null) ...[
                       const SizedBox(height: 16),
                       DeviceStorageCard(status: ringStatus),
@@ -165,6 +172,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
   // Overall status card
   // ─────────────────────────────────────────
+
+  // The Synced tab hides Pending rows, so it still needs the card action.
+  bool get _singleRowRetry =>
+      _filter == WalDisplayFilter.pending && _pending.attentionCount == 1 && _pending.retryableCount == 1;
 
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
@@ -268,7 +279,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
-      if (p.retryableAttentionWals.isNotEmpty) {
+      if (!_singleRowRetry && p.retryableAttentionWals.isNotEmpty) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {

@@ -9086,7 +9086,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncStatusRetrying => 'پروسیس نہیں ہو سکا — دوبارہ کوشش';
 
   @override
-  String get syncStatusFailed => 'ناکام — Retry دبائیں';
+  String get syncStatusFailed => 'اپ لوڈ ناکام ہو گیا';
 
   @override
   String get syncStatusFileUnavailable => 'فائل دستیاب نہیں';
@@ -14448,7 +14448,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncRejectionTooLarge => 'بہت بڑا';
 
   @override
-  String get syncCardUploadsPaused => 'اپلوڈز چند لمحے کے لیے روک دیے گئے ہیں — یہ خودکار طور پر دوبارہ شروع ہوں گے';
+  String get syncCardUploadsPaused => 'اپلوڈز چند لمحے کے لیے روک دیے گئے ہیں۔ یہ خودکار طور پر دوبارہ شروع ہوں گے۔';
 
   @override
   String episodeContinues(Object title) {

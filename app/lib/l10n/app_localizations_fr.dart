@@ -9153,7 +9153,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get syncStatusRetrying => 'Échec du traitement — nouvelle tentative';
 
   @override
-  String get syncStatusFailed => 'Échec — appuyez sur Réessayer';
+  String get syncStatusFailed => 'Échec de l\'envoi';
 
   @override
   String get syncStatusFileUnavailable => 'Fichier indisponible';
@@ -14552,7 +14552,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get syncRejectionTooLarge => 'Trop volumineux';
 
   @override
-  String get syncCardUploadsPaused => 'Envois en pause un instant — ils reprendront automatiquement';
+  String get syncCardUploadsPaused => 'Envois en pause un instant. Ils reprendront automatiquement.';
 
   @override
   String episodeContinues(Object title) {

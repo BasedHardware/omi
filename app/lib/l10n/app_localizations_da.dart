@@ -9058,7 +9058,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncStatusRetrying => 'Kunne ikke behandles — prøver igen';
 
   @override
-  String get syncStatusFailed => 'Mislykkedes — tryk på Prøv igen';
+  String get syncStatusFailed => 'Upload mislykkedes';
 
   @override
   String get syncStatusFileUnavailable => 'Filen er utilgængelig';
@@ -14424,7 +14424,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncRejectionTooLarge => 'For stor';
 
   @override
-  String get syncCardUploadsPaused => 'Uploads er sat på pause et øjeblik — de fortsætter automatisk';
+  String get syncCardUploadsPaused => 'Uploads er sat på pause et øjeblik. De fortsætter automatisk.';
 
   @override
   String episodeContinues(Object title) {

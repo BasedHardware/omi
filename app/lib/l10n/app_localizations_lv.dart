@@ -9090,7 +9090,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncStatusRetrying => 'Neizdevās apstrādāt — mēģina vēlreiz';
 
   @override
-  String get syncStatusFailed => 'Neizdevās — pieskarieties Mēģināt vēlreiz';
+  String get syncStatusFailed => 'Augšupielāde neizdevās';
 
   @override
   String get syncStatusFileUnavailable => 'Fails nav pieejams';
@@ -14466,7 +14466,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncRejectionTooLarge => 'Pārāk liels';
 
   @override
-  String get syncCardUploadsPaused => 'Augšupielādes īsu brīdi ir pauzētas — tās automātiski atsāksies';
+  String get syncCardUploadsPaused => 'Augšupielādes īsu brīdi ir pauzētas. Tās automātiski atsāksies.';
 
   @override
   String episodeContinues(Object title) {

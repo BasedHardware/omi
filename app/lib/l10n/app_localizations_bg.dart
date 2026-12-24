@@ -9102,7 +9102,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncStatusRetrying => 'Неуспешна обработка — нов опит';
 
   @override
-  String get syncStatusFailed => 'Неуспешно — натиснете „Опитай отново“';
+  String get syncStatusFailed => 'Качването не бе успешно';
 
   @override
   String get syncStatusFileUnavailable => 'Файлът е недостъпен';
@@ -14482,7 +14482,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncRejectionTooLarge => 'Твърде голям';
 
   @override
-  String get syncCardUploadsPaused => 'Качването е спряно за момент — ще продължи автоматично';
+  String get syncCardUploadsPaused => 'Качването е спряно за момент. Ще продължи автоматично.';
 
   @override
   String episodeContinues(Object title) {

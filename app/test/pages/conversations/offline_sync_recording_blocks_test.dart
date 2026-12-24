@@ -29,6 +29,7 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/services/wals/local_wal_sync.dart' show PhoneRecordingReview;
 import 'package:omi/services/wals/server_cancel_pause.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
@@ -153,7 +154,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get displaySortedWals => wals;
   @override
-  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => wals;
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => filter == WalDisplayFilter.synced
+      ? wals.where((w) => w.syncDisplayState == WalSyncDisplayState.synced).toList()
+      : wals;
   @override
   Future<SyncJobCancelResult?> deleteWal(Wal wal) async {
     deleted.add(wal);
@@ -193,7 +196,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   int get missingWalsInSeconds => 0;
   @override
-  bool get isRateLimited => false;
+  bool get isRateLimited => rateLimitReason != null;
+  @override
+  RateLimitReason? rateLimitReason;
   @override
   Future<void> discoverDeviceWals({String? firmwareVersion}) async {
     discovered++;
@@ -291,8 +296,8 @@ Future<_Sync> _pump(
   return sync;
 }
 
-Wal _spentRecording() => Wal(
-      timerStart: DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000,
+Wal _spentRecording([int hours = 2]) => Wal(
+      timerStart: DateTime.now().subtract(Duration(hours: hours)).millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
       seconds: 60,
       status: WalStatus.miss,
@@ -619,14 +624,51 @@ void main() {
     )..retryCount = walMaxAutoRetries;
     final sync = await _pump(tester, [spent]);
 
-    final cardRetry = find.byKey(const Key('offline_sync_card_retry_attention'));
     expect(find.text('Sync'), findsNothing);
-    expect(cardRetry, findsOneWidget);
-
-    await tester.tap(cardRetry);
+    expect(find.text('Try Again'), findsOneWidget);
+    expect(find.text('Upload failed'), findsOneWidget);
+    await tester.tap(find.text('Try Again'));
     await tester.pump();
+    expect(sync.manuallyRetried, [spent]);
+  });
 
+  testWidgets('the header keeps retry reachable on the Synced tab', (tester) async {
+    final sync = await _pump(tester, [_spentRecording()]);
+    await tester.tap(find.text('Synced'));
+    await tester.pump();
+    expect(find.text('Try Again'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('offline_sync_card_retry_attention')));
+    await tester.pump();
     expect(sync.retried, 1);
+  });
+
+  testWidgets('two failed recordings keep both row actions and bulk retry', (tester) async {
+    final sync = await _pump(tester, [_spentRecording(), _spentRecording(4)]);
+    expect(find.text('Try Again'), findsNWidgets(3));
+    await tester.tap(find.byKey(const Key('offline_sync_card_retry_attention')));
+    await tester.pump();
+    expect(sync.retried, 1);
+  });
+
+  testWidgets('dispatch hold explains the pause without a retry instruction in the failure label', (tester) async {
+    final sync = await _pump(tester, [_spentRecording()]);
+    sync.rateLimitReason = RateLimitReason.dispatchHold;
+    sync.notifyListeners();
+    await tester.pump();
+    expect(find.text('Uploads paused for a moment. They will resume automatically.'), findsOneWidget);
+    expect(find.text('Upload failed'), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
+  });
+
+  testWidgets('a grouped failure with an upload error has one row retry for both files', (tester) async {
+    final older = _spentRecording();
+    final newer = _spentRecording()..timerStart = older.timerStart + 60;
+    final sync = await _pump(tester, [newer, older],
+        syncState: const SyncState().toError(message: SyncProvider.pendingUploadErrorCode, failedWal: older));
+    expect(find.text('Try Again'), findsOneWidget);
+    await tester.tap(find.text('Try Again'));
+    await tester.pump();
+    expect(sync.manuallyRetried, unorderedEquals([older, newer]));
   });
 
   group('status card heading', () {
@@ -641,10 +683,10 @@ void main() {
       for (final brightness in Brightness.values) {
         testWidgets('keeps words whole and retries ($locale, $width wide, text $scale, ${brightness.name})',
             (tester) async {
-          final sync = await _pump(tester, [_spentRecording()],
+          final sync = await _pump(tester, [_spentRecording(), _spentRecording(4)],
               render: true, textScale: scale, size: Size(width, 852), locale: Locale(locale), brightness: brightness);
           final l = lookupAppLocalizations(Locale(locale));
-          final title = find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(1)}');
+          final title = find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(2)}');
 
           expect(tester.takeException(), isNull);
           expect(_brokenWords(tester, title), isEmpty);
@@ -659,7 +701,7 @@ void main() {
 
     for (final locale in ['ta', 'de', 'fr', 'ar', 'ja']) {
       testWidgets('the longest labels stay inside the card at the largest text ($locale)', (tester) async {
-        final sync = await _pump(tester, [_spentRecording()],
+        final sync = await _pump(tester, [_spentRecording(), _spentRecording(4)],
             render: true, textScale: largest, size: const Size(320, 852), locale: Locale(locale));
         expect(tester.takeException(), isNull);
         await tester.ensureVisible(retry);
@@ -673,8 +715,8 @@ void main() {
     }
 
     testWidgets('keeps the action beside the title at the default text size', (tester) async {
-      await _pump(tester, [_spentRecording()], render: true);
-      final title = tester.getRect(find.text('Needs attention · 1 recording'));
+      await _pump(tester, [_spentRecording(), _spentRecording(4)], render: true);
+      final title = tester.getRect(find.text('Needs attention · 2 recordings'));
       expect(tester.getRect(retry).left, greaterThan(title.right));
       expect(tester.getRect(retry).right, 393 - 36);
       expect(tester.getRect(retry).center.dy, title.center.dy);

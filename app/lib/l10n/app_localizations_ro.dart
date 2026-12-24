@@ -9111,7 +9111,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncStatusRetrying => 'Procesarea a eșuat — se reîncearcă';
 
   @override
-  String get syncStatusFailed => 'A eșuat — atinge Reîncearcă';
+  String get syncStatusFailed => 'Încărcarea a eșuat';
 
   @override
   String get syncStatusFileUnavailable => 'Fișierul nu este disponibil';
@@ -14496,7 +14496,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncRejectionTooLarge => 'Prea mare';
 
   @override
-  String get syncCardUploadsPaused => 'Încărcările sunt pauzate pentru o clipă — vor reveni automat';
+  String get syncCardUploadsPaused => 'Încărcările sunt pauzate pentru o clipă. Vor reveni automat.';
 
   @override
   String episodeContinues(Object title) {
