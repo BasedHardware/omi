@@ -158,6 +158,66 @@ def test_conversation_create_process_finalize_lifecycle(client, auth_headers, mo
     assert kg_calls == []
 
 
+def test_quiet_repair_saves_memories_without_sending_anything(client, auth_headers, monkeypatch):
+    """The repair of wrongly failed cards (SCA-10783): real memory storage, with every way out watched."""
+    from utils import notifications, webhooks
+    from utils.conversations.v3 import memory, policy
+
+    _patch_process_conversation_boundaries(monkeypatch)
+    sent = Mock()
+    for module, name in (
+        (notifications.messaging, 'send_each'),
+        (notifications, '_send_to_user'),
+        (notifications, '_send_to_user_async'),
+        (webhooks, '_post_dev_webhook'),
+        (process_module, 'conversation_created_webhook'),
+        (process_module, 'trigger_conversation_apps'),
+        (process_module, 'send_action_item_data_message'),
+        (process_module, 'auto_sync_action_items_batch'),
+    ):
+        monkeypatch.setattr(module, name, sent)
+    started = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=5)
+    text = 'I want conversation lifecycle tests to fail hard, and I want every durable memory to be checked. ' * 10
+    row = Conversation(
+        id='quiet-card',
+        created_at=started,
+        started_at=started,
+        finished_at=started + timedelta(minutes=5),
+        source='omi',
+        language='en',
+        kind='conversation',
+        v3_derived=True,
+        v3_quiet_repair=True,
+        structured=Structured(title='Outline'),
+        transcript_segments=[
+            TranscriptSegment(id='s', text=text, speaker='SPEAKER_00', is_user=True, start=0.0, end=60.0)
+        ],
+    ).model_dump()
+    row.update(v3_derived=True, v3_quiet_repair=True, kind='conversation')
+    seed_conversation('123', row)
+    owed = Mock()
+    process_module.process_conversation(
+        '123',
+        'en',
+        Conversation(**row),
+        trigger=process_module.ProcessingTrigger.CAPTURE_END,
+        defer_memory_extraction=True,
+        memory_deferred_observer=owed,
+    )
+    owed.assert_called_once()
+    stored = read_conversation('123', 'quiet-card')
+    assert stored['structured']['overview'] and policy.memory_eligible(stored)
+    assert client.get('/v3/memories', headers=auth_headers).json() == []
+
+    memory._extract('123', 'quiet-card', conversations.get_conversation('123', 'quiet-card'))
+
+    saved = client.get('/v3/memories', headers=auth_headers).json()
+    assert [item['content'] for item in saved] == ['David wants conversation lifecycle tests to fail hard.']
+    # The conversation's date. Storage time (created_at) still orders the list and starts the 48-hour clock.
+    assert datetime.fromisoformat(saved[0]['valid_at']) == started
+    sent.assert_not_called()
+
+
 @pytest.mark.parametrize('existing_debt', [False, True])
 def test_short_recording_minimum_survives_api_readback_without_paid_intelligence(
     client, auth_headers, monkeypatch, existing_debt

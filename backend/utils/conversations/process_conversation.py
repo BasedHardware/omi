@@ -1678,7 +1678,7 @@ def _canonical_quote_ref(
 
 
 # A memory extracted from a conversation older than this is a backfill, not something learned now.
-MEMORY_BACKFILL_AGE = timedelta(days=7)
+MEMORY_BACKFILL_AGE = timedelta(days=3)
 
 
 def _canonical_conversation_write_payload(
@@ -3438,6 +3438,8 @@ def _process_conversation_steps(
         action_items_db.create_action_items_batch(uid, quiet_tasks, quiet_card=conversation.id)
     if quiet and not (historical or content_excluded):
         submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)  # Search and chat find it.
+        if memory_deferred_observer is not None:
+            memory_deferred_observer()  # The memory stage saves them. Nothing is sent when a memory is saved.
     if quiet or historical or content_excluded:
         # Historical and repaired summaries must never enter the ordinary delivery path.
         if derived_effects_disposition_observer is not None:
