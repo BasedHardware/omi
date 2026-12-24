@@ -158,3 +158,66 @@ def test_no_ordinals_in_aggregate_stdout(monkeypatch, capsys):
     out = capsys.readouterr()
     assert '123456' not in out.out and '987654' not in out.out and not out.err
     assert json.loads(out.out)['completed'] == dict(owners=1, cards=1)
+
+
+def stopped(installation, **extra):
+    return dict(kind='phone_stopped', installation=installation, deadline_ms=-1) | extra
+
+
+def test_phone_snapshot_counts_installations_not_owners_files_or_profiles(capsys, monkeypatch):
+    rows = [
+        event('completed', owner=1),
+        event('completed', owner=2),
+        stopped(12345, reason='privacy'),
+        stopped(12345, reason='privacy'),
+        stopped(12345, reason='temporary_503'),
+        dict(kind='phone_daily', installation=12345),
+        dict(kind='phone_daily', installation=12345),
+        stopped(12346),
+        stopped(12346, reason=None),
+        stopped(12347, reason='unexpected-private-value'),
+        stopped(12348, reason='account_sync_disabled'),
+        stopped(12349, reason='byok'),
+        dict(kind='phone_daily', installation=12350),
+    ]
+    data = export(*rows, sources=['completed', 'phone_stopped', 'phone_daily'])
+    monkeypatch.setattr(sys, 'stdin', io.StringIO('\n'.join(data)))
+    assert daily.main() == 0
+    out = capsys.readouterr()
+    assert not out.err and '12345' not in out.out and 'unexpected-private-value' not in out.out
+    result = json.loads(out.out)
+    assert result['completed']['owners'] == 2
+    assert result['phone_daily'] == 2
+    assert result['phone_stopped'] == 5
+    assert result['phone_stopped_by_reason'] == {
+        'temporary_503': 1,
+        'privacy': 1,
+        'byok': 1,
+        'account_sync_disabled': 1,
+        'unknown': 2,
+    }
+
+
+def test_phone_snapshot_missing_and_empty_are_different():
+    missing = daily.report(export())
+    assert missing['phone_stopped_by_reason'] is None
+    snapshot = daily.report(export(sources=['phone_stopped']))
+    assert snapshot['phone_stopped'] == 0 and snapshot['phone_daily'] is None
+    assert all(value == 0 for value in snapshot['phone_stopped_by_reason'].values())
+    assert daily.report(export(stopped(1), sources=['phone_stopped']))['phone_stopped_by_reason']['unknown'] == 1
+
+
+@pytest.mark.parametrize(
+    'rows',
+    [
+        [stopped(1, deadline_ms=100)],
+        [stopped(1, deadline_ms=-1.0)],
+        [stopped(2), stopped(1)],
+        [stopped(True)],
+        [stopped(2, owner=1)],
+        [stopped('private-no-echo')],
+    ],
+)
+def test_phone_snapshot_rejects_wrong_states_or_installation_order(rows):
+    with pytest.raises(ValueError):
+        daily.report(export(*rows, sources=['phone_stopped']))

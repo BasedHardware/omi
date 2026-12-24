@@ -12,6 +12,8 @@ from typing import Iterable
 HOUR = 3_600_000
 AGES = (1, 24)
 REFUSALS = ('409', '503')
+PHONE = ('phone_stopped', 'phone_daily')
+STOP_REASONS = ('temporary_503', 'privacy', 'byok', 'account_sync_disabled', 'unknown')
 SOURCE = {
     'completed': 'completed',
     '409': 'responses',
@@ -46,13 +48,34 @@ def _object(items):
     return out
 
 
-def _events(lines, header):
+def _events(lines, header, phones):
+    # Installations are distinct from authenticated owners. Stream both phone feeds in
+    # installation order so a change of profile cannot increase the installation count.
+    last_install = 0
+    seen = set()
     previous = (0, 0)
     count = 0
     for count, line in enumerate(lines, 1):
         event = json.loads(line, object_pairs_hook=_object)
         _check(isinstance(event, dict))
         kind = event['kind']
+        if kind in PHONE:
+            install = event['installation']
+            _check(kind in header['sources'] and _integer(install) and install > 0 and install >= last_install)
+            if install != last_install:
+                seen.clear()
+                last_install = install
+            labels = {kind}
+            if kind == 'phone_stopped':
+                _check(set(event) <= {'kind', 'installation', 'deadline_ms', 'reason'})
+                _check(type(event['deadline_ms']) is int and event['deadline_ms'] == -1)
+                reason = event.get('reason')
+                labels.add(reason if reason in STOP_REASONS else 'unknown')
+            else:
+                _check(set(event) == {'kind', 'installation'})
+            phones.update(labels - seen)
+            seen.update(labels)
+            continue
         _check(SOURCE[kind] in header['sources'])
         fields = {'owner', 'card', 'at_ms'}
         if kind != 'completed':
@@ -112,13 +135,13 @@ def report(lines: Iterable[str]) -> dict:
     _check(all(_integer(header[k]) for k in ('from_ms', 'until_ms', 'rows')))
     _check(header['from_ms'] < header['until_ms'])
     sources = header['sources']
-    _check(isinstance(sources, list) and set(sources) <= set(SOURCE.values()))
+    _check(isinstance(sources, list) and set(sources) <= set(SOURCE.values()).union(PHONE))
     day = date.fromisoformat(header['day'])
     start = int(datetime.combine(day, time(), tzinfo=timezone.utc).timestamp()) * 1000
     end = start + 24 * HOUR
-    owners, cards, spans = Counter(), Counter(), Counter()
+    owners, cards, spans, phones = Counter(), Counter(), Counter(), Counter()
     # Sorted ordinals bound memory to one conversation and the fixed set of stages per owner.
-    for _, group in groupby(_events(stream, header), lambda row: row['owner']):
+    for _, group in groupby(_events(stream, header, phones), lambda row: row['owner']):
         seen = {'completed'}
         for _, events in groupby(group, lambda row: row['card']):
             matches = _card(events, start)
@@ -133,8 +156,11 @@ def report(lines: Iterable[str]) -> dict:
         'day': day.isoformat(),
         'until_ms': header['until_ms'],
         'completed': {'owners': owners['completed'], 'cards': cards['completed']} if cohort else None,
-        'phone_daily': None,
-        'phone_stopped': None,
+        'phone_daily': phones['phone_daily'] if 'phone_daily' in sources else None,
+        'phone_stopped': phones['phone_stopped'] if 'phone_stopped' in sources else None,
+        'phone_stopped_by_reason': (
+            {reason: phones[reason] for reason in STOP_REASONS} if 'phone_stopped' in sources else None
+        ),
     }
     for hours in AGES:
         label = f'at_least_{hours}h'
