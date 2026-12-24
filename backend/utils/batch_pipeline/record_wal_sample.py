@@ -202,7 +202,7 @@ def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
-def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False):
+def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False, receipt=None):
     before = listed.metadata or {}
     live = media.metadata or {}
     pcm = positions and live.get('codec') == 'pcm16' and live.get('format') == 'pcm16le'
@@ -274,7 +274,9 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, stric
     ):
         raise ValueError('inconsistent S1 capture')
     # Never drop a diagnostic frame from the source uniqueness check.
-    validate_frames(frames, rate, allow_empty=not framed and not strict_s1)
+    total = validate_frames(frames, rate, allow_empty=not framed and not strict_s1)
+    if receipt is not None and (receipt['sample_rate'], receipt['samples']) != (rate, total):
+        raise ValueError('regional raw-live object differs from its receipt')
     result = []
     cursor = 0
     for frame in frames:
@@ -431,6 +433,16 @@ def _regional_bucket(obj):
     return obj.bucket if regional and obj.bucket.name == regional else None
 
 
+def slice_address(entry):
+    return entry.get('bucket'), entry['path'], entry['generation']
+
+
+def pack_address(obj):
+    """``obj`` as ``slice_address`` names it, so equal paths in two archives never match each other."""
+    regional = _regional_bucket(obj)
+    return regional and regional.name, obj.name, obj.generation
+
+
 def _committed_receipts(uid, cid, max_entries, budget):
     budget.begin()
     receipts = raw_live_routes.committed_receipts(uid, cid, limit=max_entries + 1, timeout=budget.timeout(2))
@@ -450,7 +462,7 @@ def _shared_packs(uid, media, manifests):
         if name in by_name:
             raise ValueError('conflicting live manifests')
         by_name[name] = manifest
-    return [(item, by_name[media_name(item.name, uid)]) for item in media]
+    return [(item, by_name[media_name(item.name, uid)], None) for item in media]
 
 
 def _regional_packs(uid, cid, regional, receipts, media, manifests):
@@ -473,7 +485,7 @@ def _regional_packs(uid, cid, regional, receipts, media, manifests):
             ):
                 raise ValueError('regional raw-live object differs from its receipt')
         if not _is_non_opus_live_object(pair[0]):
-            packs.append(pair)
+            packs.append((*pair, receipt))
     return packs
 
 
@@ -512,20 +524,21 @@ def read_opus_manifest_inventory(
             listings(receipt_bucket(bucket, regional), max_listed - len(media), max_listed - len(manifests))
         )
         # One recording kept in both archives counts once, at the shared copy that playback reads first.
-        held = {(media_name(item.name, uid), (item.metadata or {}).get('sha256')) for item, _ in packs}
+        held = {(media_name(item.name, uid), (item.metadata or {}).get('sha256')) for item, _, _ in packs}
         packs += [
-            pair
-            for pair in _regional_packs(uid, cid, regional, receipts, *found)
-            if (media_name(pair[0].name, uid), pair[0].metadata['sha256']) not in held
+            pack
+            for pack in _regional_packs(uid, cid, regional, receipts, *found)
+            if (media_name(pack[0].name, uid), pack[0].metadata['sha256']) not in held
         ]
         if len(packs) > max_packs:
             raise ArtifactReadLimit('WAL packet diff pack count')
 
-    def read(item, manifest):
-        return _manifest(_regional_bucket(item) or bucket, uid, cid, item, manifest, budget, strict_s1=strict_s1)
+    def read(item, manifest, receipt):
+        source = _regional_bucket(item) or bucket
+        return _manifest(source, uid, cid, item, manifest, budget, strict_s1=strict_s1, receipt=receipt)
 
     runs = []
-    for (item, manifest), run in zip(packs, run_all([functools.partial(read, *pair) for pair in packs])):
+    for (item, manifest, _), run in zip(packs, run_all([functools.partial(read, *pack) for pack in packs])):
         if not run:
             continue
         runs.append(run)
@@ -583,9 +596,7 @@ def admitted_positions(slices, ordered, budget, *, allow_chunk_windows=False):
     for entry in slices:
         kind = entry.get('kind', 'raw_live')
         if kind == 'raw_live':
-            raw_spans.setdefault((entry.get('bucket'), entry['path'], entry['generation']), []).append(
-                (entry['first'], entry['first'] + entry['count'])
-            )
+            raw_spans.setdefault(slice_address(entry), []).append((entry['first'], entry['first'] + entry['count']))
         elif kind == 'chunk_window':
             if not allow_chunk_windows:
                 raise ValueError('chunk_window slices require shadow mode')
@@ -598,8 +609,7 @@ def admitted_positions(slices, ordered, budget, *, allow_chunk_windows=False):
             raise ValueError('unknown slice kind')
     covered = set()
     for index, (obj, _, run) in enumerate(ordered):
-        regional = _regional_bucket(obj)
-        obj_spans = raw_spans.get((regional and regional.name, obj.name, obj.generation), ())
+        obj_spans = raw_spans.get(pack_address(obj), ())
         is_16k = (obj.metadata or {}).get('sample_rate') == '16000'
         # At 16 kHz the admitted PCM offsets count the same samples as the
         # packet frame table. Other rate/trim conventions stay ineligible for raw_live slices.

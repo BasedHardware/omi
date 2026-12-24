@@ -17,6 +17,7 @@ from tests.unit.test_record_wal_packet_diff import (
     _stage_record_job,
 )
 from utils.batch_pipeline import record_wal_packet_diff as pd, record_wal_sample
+from utils.batch_pipeline.record_wal_unsigned import RetainedProof
 
 UID, CID = 'u1', 'c1'
 PACKS = {f'pack{n}': ([bytes((0xF8, 20 * n + i + 1)) for i in range(12)], 1000.0 + n * 0.24) for n in range(2)}
@@ -25,8 +26,6 @@ PACKS = {f'pack{n}': ([bytes((0xF8, 20 * n + i + 1)) for i in range(12)], 1000.0
 @pytest.fixture
 def archive(monkeypatch, tmp_path):
     shared, regional = _MemoryBucket(), _MemoryBucket('canonical-regional')
-    # Distinct generations: only the bucket may tell two copies of one path apart.
-    regional._gen = 500
     client = _MemoryClient([shared, regional])
     shared.client = regional.client = client
     receipts = []
@@ -95,6 +94,8 @@ def _receipt(bucket, path, manifest_path):
         'manifest_path': manifest_path,
         'manifest_generation': str(manifest.generation),
         'manifest_sha256': manifest.metadata['sha256'],
+        'samples': 12 * 320,
+        'sample_rate': 16000,
     }
 
 
@@ -133,23 +134,43 @@ def test_a_pack_held_in_both_archives_counts_once_at_the_shared_copy(archive):
     assert [len(run) for run in runs] == [12, 12]
     result = archive.verdict(*blobs)
     assert (result.state, result.matched_seconds) == ('matched', pytest.approx(0.48))
-    # The same path at the other archive's address was not what the record used.
+    # Same path, same generation, other archive: not the object the record used.
+    assert (copy.name, copy.generation) == (blobs[0].name, blobs[0].generation)
     result = archive.verdict(copy, blobs[1])
     assert (result.state, result.matched_seconds) == ('partial', pytest.approx(0.24))
+    span = {'path': copy.name, 'generation': copy.generation, 'first': 0, 'count': 12 * 320}
+    assert RetainedProof.disjoint([span], versions)
+    assert not RetainedProof.disjoint([{**span, 'bucket': archive.regional.name}], versions)
 
 
-def test_only_receipts_admit_regional_objects_and_stale_receipts_fail_the_check(archive):
+def test_only_receipts_admit_regional_objects(archive):
     first = archive.add(archive.shared, 'pack0')
     unfinished = archive.add(archive.regional, 'pack1', commit=False)
     assert archive.verdict(first, unfinished).state == 'partial'
     path, manifest_path = unfinished.name, f'audio-outbox/{UID}/{CID}/pack1/manifest.json'
     archive.receipts.append(_receipt(archive.regional, path, manifest_path))
     assert archive.verdict(first, unfinished).state == 'matched'
-    # A later object generation must never replace the acknowledged one.
-    archive.regional.blobs[manifest_path].generation += 1
-    assert archive.verdict(first, unfinished).state == 'check_failed'
-    del archive.regional.blobs[path]
-    assert archive.verdict(first, unfinished).state == 'check_failed'
+
+
+@pytest.mark.parametrize(
+    'field, value',
+    [
+        ('bucket', 'elsewhere'),
+        ('path', f'raw-live/{UID}/other/pack1/0.bin'),
+        ('generation', '999'),
+        ('sha256', '0' * 64),
+        ('manifest_path', f'audio-outbox/{UID}/{CID}/gone/manifest.json'),
+        ('manifest_generation', '999'),
+        ('manifest_sha256', '0' * 64),
+        ('samples', 12 * 320 - 1),
+        ('sample_rate', 48000),
+    ],
+)
+def test_a_receipt_that_playback_would_reject_fails_the_check(archive, field, value):
+    blobs = [archive.add(archive.regional, name) for name in PACKS]
+    assert archive.verdict(*blobs).state == 'matched'
+    archive.receipts[1][field] = value
+    assert archive.verdict(*blobs).state == 'check_failed'
 
 
 def test_a_regional_object_replaced_after_the_read_cannot_release_the_phone_copy(archive, monkeypatch):
