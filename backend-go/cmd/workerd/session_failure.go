@@ -25,6 +25,10 @@ func sessionFailureCause(err error) string {
 		return "deleted"
 	case errors.Is(err, session.ErrRetained):
 		return "retained"
+	case errors.Is(err, session.ErrInitializeRefused):
+		return "first_publish_refused"
+	case errors.Is(err, session.ErrMissingBinding):
+		return "conversation_unconfirmed"
 	case errors.Is(err, docstore.ErrFieldSize):
 		return "size"
 	}
