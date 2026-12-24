@@ -108,9 +108,8 @@ def permissions(text, indentation):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
-# PR Metadata is event-only: it reads the live PR body and labels on edited,
-# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
-# body or label context; Repo Checks still covers its code and hygiene lanes.
+# PR Metadata reads the live PR body on code and metadata events.
+# The nightly main snapshot has no PR body or label context.
 # Release Eligibility runs on pull requests only to report its required check
 # (the job is skipped there); every main push already runs its verdict.
 PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml", "release-eligibility.yml"}
