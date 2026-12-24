@@ -8,6 +8,7 @@
     "transcriptTab": "Transkrip",
     "actionItemsTab": "Tugas",
     "deleteConversationTitle": "Padam Perbualan?",
+    "conversationDeleteCloudWarning": "Salinan dalam awan dipadamkan daripada akaun anda dan semua peranti yang disegerakkan. Pemadaman menjadi kekal apabila masa untuk membuat asal tamat.",
     "deleteConversationMessage": "Ini juga akan memadam kenangan, tugasan dan fail audio yang berkaitan.",
     "confirm": "Sahkan",
     "cancel": "Batal",

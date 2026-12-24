@@ -34,6 +34,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deleteConversationTitle => '대화를 삭제하시겠습니까?';
 
   @override
+  String get conversationDeleteCloudWarning => '클라우드 사본이 계정과 동기화된 모든 기기에서 삭제됩니다. 실행 취소 시간이 지나면 영구 삭제됩니다.';
+
+  @override
   String get deleteConversationMessage => '관련된 기억, 작업 및 오디오 파일도 삭제됩니다.';
 
   @override

@@ -34,6 +34,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deleteConversationTitle => 'ลบบทสนทนา?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'สำเนาบนคลาวด์จะถูกลบออกจากบัญชีและอุปกรณ์ทุกเครื่องที่ซิงค์ไว้ เมื่อหมดเวลาเลิกทำแล้วจะเป็นการลบถาวร';
+
+  @override
   String get deleteConversationMessage => 'การดำเนินการนี้จะลบความทรงจำ งาน และไฟล์เสียงที่เกี่ยวข้องด้วย';
 
   @override

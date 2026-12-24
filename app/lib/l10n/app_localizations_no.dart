@@ -34,6 +34,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deleteConversationTitle => 'Slette samtale?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopier i skyen slettes fra kontoen din og alle synkroniserte enheter. Slettingen er permanent når angrefristen er ute.';
+
+  @override
   String get deleteConversationMessage => 'Dette vil også slette tilknyttede minner, oppgaver og lydfiler.';
 
   @override

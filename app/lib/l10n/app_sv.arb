@@ -8,6 +8,7 @@
     "transcriptTab": "Transkription",
     "actionItemsTab": "Uppgifter",
     "deleteConversationTitle": "Ta bort konversation?",
+    "conversationDeleteCloudWarning": "Kopior i molnet tas bort från ditt konto och alla synkroniserade enheter. Raderingen är permanent när tiden för att ångra har gått ut.",
     "deleteConversationMessage": "Detta kommer också att radera tillhörande minnen, uppgifter och ljudfiler.",
     "confirm": "Bekräfta",
     "cancel": "Avbryt",

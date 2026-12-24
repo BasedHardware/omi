@@ -24,6 +24,7 @@
     "@deleteConversationTitle": {
         "description": "Title for delete confirmation dialog"
     },
+    "conversationDeleteCloudWarning": "Mabubura ang mga kopya sa cloud mula sa iyong account at sa lahat ng naka-sync na device. Permanente na ang pagbura kapag lumipas ang oras para sa Undo.",
     "deleteConversationMessage": "Tatanggalin din nito ang mga nauugnay na alaala, gawain, at audio file.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"

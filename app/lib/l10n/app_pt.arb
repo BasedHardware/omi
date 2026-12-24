@@ -8,6 +8,7 @@
     "transcriptTab": "Transcrição",
     "actionItemsTab": "Tarefas",
     "deleteConversationTitle": "Apagar conversa?",
+    "conversationDeleteCloudWarning": "As cópias na nuvem são excluídas da sua conta e de todos os dispositivos sincronizados. A exclusão é permanente quando acaba o prazo para desfazer a ação.",
     "deleteConversationMessage": "Isso também excluirá as memórias, tarefas e arquivos de áudio associados.",
     "confirm": "Confirmar",
     "cancel": "Cancelar",

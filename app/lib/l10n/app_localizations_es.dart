@@ -34,6 +34,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get deleteConversationTitle => '¿Borrar conversación?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Las copias en la nube se eliminan de tu cuenta y de todos los dispositivos sincronizados. La eliminación es permanente cuando vence el plazo para deshacerla.';
+
+  @override
   String get deleteConversationMessage => 'Esto también eliminará los recuerdos, tareas y archivos de audio asociados.';
 
   @override

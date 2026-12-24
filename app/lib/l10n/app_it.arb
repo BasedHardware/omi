@@ -8,6 +8,7 @@
     "transcriptTab": "Trascrizione",
     "actionItemsTab": "Attività",
     "deleteConversationTitle": "Eliminare Conversazione?",
+    "conversationDeleteCloudWarning": "Le copie nel cloud vengono eliminate dal tuo account e da tutti i dispositivi sincronizzati. L’eliminazione è definitiva quando scade il tempo per annullarla.",
     "deleteConversationMessage": "Questo eliminerà anche i ricordi, le attività e i file audio associati.",
     "confirm": "Conferma",
     "cancel": "Annulla",

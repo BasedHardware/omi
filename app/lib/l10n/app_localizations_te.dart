@@ -34,6 +34,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deleteConversationTitle => 'సంభాషణను తొలగించాలా?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'మీ ఖాతా మరియు సింక్ చేసిన అన్ని పరికరాల నుంచి క్లౌడ్ కాపీలు తొలగించబడతాయి. రద్దు చేసే సమయం ముగిశాక వాటిని తిరిగి పొందలేరు.';
+
+  @override
   String get deleteConversationMessage => 'ఇది సంబంధిత జ్ఞాపకాలు, పనులు మరియు ఆడియో ఫైల్‌లను కూడా తొలగిస్తుంది.';
 
   @override

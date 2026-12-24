@@ -34,6 +34,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deleteConversationTitle => 'Ta bort konversation?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopior i molnet tas bort från ditt konto och alla synkroniserade enheter. Raderingen är permanent när tiden för att ångra har gått ut.';
+
+  @override
   String get deleteConversationMessage => 'Detta kommer också att radera tillhörande minnen, uppgifter och ljudfiler.';
 
   @override

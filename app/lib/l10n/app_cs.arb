@@ -8,6 +8,7 @@
     "transcriptTab": "Přepis",
     "actionItemsTab": "Úkoly",
     "deleteConversationTitle": "Smazat konverzaci?",
+    "conversationDeleteCloudWarning": "Cloudové kopie se smažou z vašeho účtu a všech synchronizovaných zařízení. Jakmile vyprší čas na vrácení akce, smazání je trvalé.",
     "deleteConversationMessage": "Tím se také smažou související vzpomínky, úkoly a zvukové soubory.",
     "confirm": "Potvrdit",
     "cancel": "Zrušit",

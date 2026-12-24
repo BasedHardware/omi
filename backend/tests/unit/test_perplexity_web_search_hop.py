@@ -167,3 +167,20 @@ def test_answer_provenance_and_citation_cap_are_explicit():
     assert "10 shown of 12, citation order" in result
     assert "Showing 10 of 12 web citations" in result
     assert result.count("</untrusted>") == 11
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'outcomes',
+    [
+        [httpx.Response(200, json={'unexpected': 'private phrase'})],
+        [httpx.Response(400, text='private phrase')],
+        [_ok(_THIN_ANSWER), httpx.Response(500, text='private phrase')],
+        [RuntimeError('private phrase')],
+    ],
+)
+async def test_gateway_errors_omit_content(gateway, outcomes, caplog):
+    gateway(outcomes)
+    await perplexity_tools._perplexity_gateway_search(_QUERY)
+    assert 'perplexity_web_search_tool' in caplog.text
+    assert 'private phrase' not in caplog.text

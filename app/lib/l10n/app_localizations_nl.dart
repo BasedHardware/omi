@@ -34,6 +34,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deleteConversationTitle => 'Gesprek verwijderen?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'De cloudkopieën worden uit je account en van alle gesynchroniseerde apparaten verwijderd. Zodra de tijd om dit ongedaan te maken voorbij is, is de verwijdering definitief.';
+
+  @override
   String get deleteConversationMessage =>
       'Dit zal ook de bijbehorende herinneringen, taken en audiobestanden verwijderen.';
 

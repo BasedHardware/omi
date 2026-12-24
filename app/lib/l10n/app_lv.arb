@@ -8,6 +8,7 @@
     "transcriptTab": "Transkripcija",
     "actionItemsTab": "Uzdevumi",
     "deleteConversationTitle": "Dzēst sarunu?",
+    "conversationDeleteCloudWarning": "Mākoņa kopijas tiks dzēstas no jūsu konta un visām sinhronizētajām ierīcēm. Kad beigsies darbības atsaukšanas laiks, dzēšana būs neatgriezeniska.",
     "deleteConversationMessage": "Tas arī izdzēsīs saistītās atmiņas, uzdevumus un audio failus.",
     "confirm": "Apstiprināt",
     "cancel": "Atcelt",

@@ -10,6 +10,13 @@ from database import batch_pipeline_purge, user_data_deletion
 from utils.other import storage
 from utils.sync import cap_hold_recovery as recovery
 from utils.sync.cap_hold_erasure import terminal_receipts
+from database import owner_data_registry
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 @pytest.fixture

@@ -2,7 +2,7 @@
 // move to monthly) and recordings at risk on this phone come the plan choice of a free account out
 // of cloud minutes, voice setup, the device guide, the new-owner offer, free minutes, a locked row in
 // Today and Review. Connect an Agent and the quiet-payer row fill an empty slot, after the
-// switch-to-yearly row on its days.
+// switch-to-yearly row on its days. The pendant reconnect reminder takes only an unused slot.
 
 import 'dart:async';
 
@@ -29,6 +29,7 @@ import 'package:omi/pages/home/widgets/home_discovery_prompts.dart';
 import 'package:omi/pages/home/widgets/monthly_move_row.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
+import 'package:omi/pages/home/widgets/pendant_reconnect_nudge_row.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
@@ -143,6 +144,10 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   /// arrive: coming back to the app looks again, at most this often.
   static const _resumeRefreshInterval = Duration(minutes: 5);
   DateTime _lastLoad = DateTime.now();
+
+  // Discovery moves its fallback when the Home tab goes offstage. Keep the
+  // same presentation across that move without spending a second impression.
+  final _reconnectKey = GlobalKey();
 
   /// Fires when the usage month of the free-minutes row ends: its numbers are last month's then.
   HomeSetupReminder? _setup;
@@ -334,7 +339,11 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ),
       HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const YearlySwitchHomeRow(fallback: HomeDiscoveryPrompts(fallback: QuietPayerRow())),
+      null => YearlySwitchHomeRow(
+          fallback: HomeDiscoveryPrompts(
+            fallback: QuietPayerRow(fallback: HomePendantReconnectNudge(key: _reconnectKey, homeSelected: homeActive)),
+          ),
+        ),
     };
   }
 }

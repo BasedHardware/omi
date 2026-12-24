@@ -8,6 +8,7 @@
     "transcriptTab": "Transkriptsioon",
     "actionItemsTab": "Ülesanded",
     "deleteConversationTitle": "Kustuta vestlus?",
+    "conversationDeleteCloudWarning": "Pilvekoopiad kustutatakse sinu kontolt ja kõigist sünkroonitud seadmetest. Kui tagasivõtmise aeg lõpeb, on kustutamine lõplik.",
     "deleteConversationMessage": "See kustutab ka seotud mälestused, ülesanded ja helifailid.",
     "confirm": "Kinnita",
     "cancel": "Tühista",

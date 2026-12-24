@@ -34,6 +34,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deleteConversationTitle => 'Poista keskustelu?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Pilvikopiot poistetaan tililtäsi ja kaikilta synkronoiduilta laitteilta. Poisto on pysyvä, kun kumoamisaika päättyy.';
+
+  @override
   String get deleteConversationMessage => 'Tämä poistaa myös liittyvät muistot, tehtävät ja äänitiedostot.';
 
   @override

@@ -32435,6 +32435,11 @@
             "title": "Conversation Id",
             "type": "string"
           },
+          "no_stored_reason": {
+            "default": false,
+            "title": "No Stored Reason",
+            "type": "boolean"
+          },
           "recording_session_id": {
             "title": "Recording Session Id",
             "type": "string"

@@ -8,6 +8,7 @@
     "transcriptTab": "文字记录",
     "actionItemsTab": "任务",
     "deleteConversationTitle": "删除对话？",
+    "conversationDeleteCloudWarning": "云端副本将从你的账号和所有已同步的设备中删除。撤销期限过后将永久删除。",
     "deleteConversationMessage": "这也将删除相关的记忆、任务和音频文件。",
     "confirm": "确认",
     "cancel": "取消",

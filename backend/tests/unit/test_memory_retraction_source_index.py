@@ -10,9 +10,16 @@ from google.cloud.firestore_v1.transforms import Increment
 from database import memories
 from database import memory_source_index as msi
 from utils.memory import memory_service as service_mod
+from database import owner_data_registry
 
 UID = 'index-owner'
 INDEX_PATH = ('users', UID, 'memory_state', msi.DOC)
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 class _Snapshot:

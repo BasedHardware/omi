@@ -34,6 +34,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deleteConversationTitle => '会話を削除しますか？';
 
   @override
+  String get conversationDeleteCloudWarning => 'クラウド上のコピーはアカウントと同期済みのすべての端末から削除されます。「元に戻す」の期限を過ぎると復元できません。';
+
+  @override
   String get deleteConversationMessage => '関連する記憶、タスク、音声ファイルも削除されます。';
 
   @override

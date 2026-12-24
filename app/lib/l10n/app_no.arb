@@ -8,6 +8,7 @@
     "transcriptTab": "Transkripsjon",
     "actionItemsTab": "Oppgaver",
     "deleteConversationTitle": "Slette samtale?",
+    "conversationDeleteCloudWarning": "Kopier i skyen slettes fra kontoen din og alle synkroniserte enheter. Slettingen er permanent når angrefristen er ute.",
     "deleteConversationMessage": "Dette vil også slette tilknyttede minner, oppgaver og lydfiler.",
     "confirm": "Bekreft",
     "cancel": "Avbryt",

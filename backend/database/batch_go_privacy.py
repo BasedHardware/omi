@@ -195,6 +195,23 @@ def push_owner_privacy(client, uid: str) -> None:
         logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
 
 
+def close_conversation(uid: str, conversation_id: str) -> bool:
+    """Whether workerd holds no unfinished speech for the conversation and will bind no more to it.
+
+    False also when workerd cannot be asked: the caller keeps the recording and asks again.
+    """
+    try:
+        target = _target()
+        if target is None:
+            return False
+        url, audience = target
+        _send((url + '/conversation-close', audience), {'uid': uid, 'conversation_id': conversation_id})
+        return True
+    except Exception as error:
+        logger.info('Go batch conversation close waits (%s)', type(error).__name__)
+        return False
+
+
 def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
     # A durable notice for recorded Go custody still requires delivery after cohort handback.
     try:

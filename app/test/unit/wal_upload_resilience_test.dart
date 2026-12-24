@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -777,6 +778,9 @@ void main() {
   // -------------------------------------------------------------------------
 
   group('recording older than the automatic-recovery window', () {
+    // A real date: files from before 2024 have an unknown capture time (VP-04).
+    const old = 1720000000;
+
     setUp(() {
       uploadFailure = const SyncRecoveryWindowExceededException();
     });
@@ -790,7 +794,7 @@ void main() {
     test('a batch upload rejection is terminal and is never retried', () async {
       const filename = 'too_old_8000.bin';
       final file = await writeAudio(filename);
-      final wal = _makeWal(timerStart: 8000, filePath: filename);
+      final wal = _makeWal(timerStart: old + 8000, filePath: filename);
       sync.testWals = [wal];
 
       await sync.syncAll();
@@ -812,7 +816,7 @@ void main() {
     test('a manual single-recording sync is terminal too', () async {
       const filename = 'too_old_9000.bin';
       await writeAudio(filename);
-      final wal = _makeWal(timerStart: 9000, filePath: filename);
+      final wal = _makeWal(timerStart: old + 9000, filePath: filename);
       sync.testWals = [wal];
 
       await sync.syncWal(wal: wal);
@@ -861,8 +865,8 @@ void main() {
       final file = await writeAudio(name);
       await persistCoverageWait(name, recoveryDue: false);
       await writeAudio('outside_8100.bin');
-      final protected = _makeWal(timerStart: 8000, filePath: name);
-      final rejected = _makeWal(timerStart: 8100, filePath: 'outside_8100.bin');
+      final protected = _makeWal(timerStart: old + 8000, filePath: name);
+      final rejected = _makeWal(timerStart: old + 8100, filePath: 'outside_8100.bin');
       sync.testWals = [protected, rejected];
 
       await sync.syncAll();
@@ -882,9 +886,9 @@ void main() {
       for (final t in [8100, 8200, 8300]) {
         await writeAudio('mixed_$t.bin');
       }
-      final oldest = _makeWal(timerStart: 8100, filePath: 'mixed_8100.bin');
-      final middle = _makeWal(timerStart: 8200, filePath: 'mixed_8200.bin');
-      final newest = _makeWal(timerStart: 8300, filePath: 'mixed_8300.bin');
+      final oldest = _makeWal(timerStart: old + 8100, filePath: 'mixed_8100.bin');
+      final middle = _makeWal(timerStart: old + 8200, filePath: 'mixed_8200.bin');
+      final newest = _makeWal(timerStart: old + 8300, filePath: 'mixed_8300.bin');
       sync.testWals = [oldest, middle, newest];
 
       await sync.syncAll();
@@ -910,9 +914,10 @@ void main() {
       for (final t in [8000, 8100, 8400]) {
         await writeAudio('tail_$t.bin');
       }
-      final outsideBatch = _makeWal(timerStart: 8000, filePath: 'tail_8000.bin')..conversationId = 'other-conversation';
-      final oldestInBatch = _makeWal(timerStart: 8100, filePath: 'tail_8100.bin');
-      final newest = _makeWal(timerStart: 8400, filePath: 'tail_8400.bin');
+      final outsideBatch = _makeWal(timerStart: old + 8000, filePath: 'tail_8000.bin')
+        ..conversationId = 'other-conversation';
+      final oldestInBatch = _makeWal(timerStart: old + 8100, filePath: 'tail_8100.bin');
+      final newest = _makeWal(timerStart: old + 8400, filePath: 'tail_8400.bin');
       sync.testWals = [outsideBatch, oldestInBatch, newest];
 
       await sync.syncAll();
@@ -1561,7 +1566,35 @@ void main() {
       expect(files.map((file) => file.jobId), everyElement('accepted'));
     });
 
-    test('repeated bare 503s park only refused files across restart without acknowledging or deleting', () async {
+    for (final entry in <String, Object>{
+      'bare': const SyncUploadHttpException(503, 'unavailable'),
+      'pending': const SyncUploadHttpException(503, 'Custody pending', reasonCode: recordCapturePending),
+    }.entries) {
+      test('two ${entry.key} 503s three days apart never strand the file', () async {
+        final sync = ledger();
+        await seed(sync);
+        answer = () => entry.value;
+        await sync.syncAll();
+        now = now.add(const Duration(hours: 73));
+        await sync.syncAll();
+        expect(posts, hasLength(2));
+
+        answer = () => null;
+        final restarted = ledger()..testWals = await WalFileManager.loadWals();
+        now = now.add(const Duration(hours: 23));
+        await restarted.syncAll();
+        expect(posts, hasLength(2), reason: 'one retry a day');
+        now = now.add(const Duration(hours: 2));
+        await restarted.syncAll();
+        expect(posts, hasLength(3));
+        expect(restarted.testWals.single.status, WalStatus.uploaded);
+        expect(restarted.testWals.single.jobId, 'accepted');
+      });
+    }
+
+    test('switch off: a 503 past 72 hours parks the file across restart without deleting it', () async {
+      WalTemporary503Retry.readFlag = (flag) => flag == WalTemporary503Retry.killSwitchFlag;
+      addTearDown(() => WalTemporary503Retry.readFlag = null);
       final sync = ledger();
       final copy = await seed(sync);
       answer = () => const SyncUploadHttpException(503, 'unavailable');

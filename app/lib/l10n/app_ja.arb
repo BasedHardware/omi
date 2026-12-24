@@ -8,6 +8,7 @@
     "transcriptTab": "文字起こし",
     "actionItemsTab": "タスク",
     "deleteConversationTitle": "会話を削除しますか？",
+    "conversationDeleteCloudWarning": "クラウド上のコピーはアカウントと同期済みのすべての端末から削除されます。「元に戻す」の期限を過ぎると復元できません。",
     "deleteConversationMessage": "関連する記憶、タスク、音声ファイルも削除されます。",
     "confirm": "確認",
     "cancel": "キャンセル",

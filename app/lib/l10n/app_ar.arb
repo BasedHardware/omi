@@ -8,6 +8,7 @@
     "transcriptTab": "النص المكتوب",
     "actionItemsTab": "المهام",
     "deleteConversationTitle": "حذف المحادثة؟",
+    "conversationDeleteCloudWarning": "تُحذف النسخ السحابية من حسابك وجميع أجهزتك المتزامنة. يصبح الحذف نهائيًا عند انتهاء مهلة التراجع.",
     "deleteConversationMessage": "سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت المرتبطة.",
     "confirm": "تأكيد",
     "cancel": "إلغاء",
