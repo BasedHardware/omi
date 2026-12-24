@@ -818,6 +818,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     for (final wal in wals) {
       if (wal.status != WalStatus.miss) continue;
+      if (e.statusCode == 503 && !e.localWait && wal.ownerUid == _currentWalOwnerUid() && !_isDiscardedRecording(wal)) {
+        wal.transcriptMatchedAfter503 ??= false;
+      }
       recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
     }
   }
