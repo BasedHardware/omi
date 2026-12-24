@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -122,6 +123,28 @@ func (c *Client) List(ctx context.Context, live interface{ Err() error }, keep f
 		kept = nil
 	}
 	return rules.Refresh{Outcome: outcome, Raw: kept}
+}
+
+// ByTag reads one release by its exact tag. found is false when GitHub has none or did not answer.
+func (c *Client) ByTag(ctx context.Context, tag string) (release json.RawMessage, found bool) {
+	if !c.breakers.Allow(c.target) {
+		return nil, false
+	}
+	fault := c.http.Do(ctx, httpx.Request{
+		Method: "GET", Path: c.path + "/tags/" + url.PathEscape(tag), Out: &release, Header: c.headers(),
+	})
+	switch {
+	case fault == nil:
+		c.breakers.Success(c.target)
+		return release, true
+	case ctx.Err() != nil:
+		c.breakers.Release(c.target)
+	case fault.Kind == httpx.FaultStatus && fault.Status == 404:
+		c.breakers.Success(c.target) // GitHub answered: there is no such release
+	default:
+		c.breakers.Failure(c.target)
+	}
+	return nil, false
 }
 
 func (c *Client) page(ctx context.Context, number int) ([]json.RawMessage, rules.FetchCause) {

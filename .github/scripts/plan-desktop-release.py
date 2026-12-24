@@ -145,6 +145,25 @@ def latest_releasable_desktop_sha(paths: list[str]) -> str | None:
         return None
 
 
+def source_containing_latest_tag(source_sha: str, latest_tag: str | None) -> str:
+    """Move a source that predates the latest tag's landing up to that landing.
+
+    The previous changelog can land after ``source_sha`` merged. A changelog
+    built on ``source_sha`` would then conflict with it and never merge. The
+    first main commit containing the tag has the same releasable desktop tree.
+    """
+    if latest_tag is None:
+        return source_sha
+    try:
+        git(["merge-base", "--is-ancestor", latest_tag, source_sha])
+        return source_sha
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+    landings = git(["log", "--first-parent", "--ancestry-path", "--reverse", "--format=%H", f"{latest_tag}..HEAD"])
+    return landings.splitlines()[0] if landings else source_sha
+
+
 # A blocked newest SHA must not wedge the train indefinitely: fall back to the
 # newest older releasable SHA whose exact-SHA checks already succeeded, so the
 # last green tree keeps shipping while the tip is being fixed. Bounded so a
@@ -887,6 +906,8 @@ def main() -> int:
 
     if args.codemagic_source_gate:
         print("Codemagic owns candidate compile, signing, notarization, and signed-smoke admission.")
+        source_sha = source_containing_latest_tag(source_sha, latest_tag)
+        set_output("source_sha", source_sha)
     else:
         source_check_gate = evaluate_source_checks(args.repository, source_sha)
         if source_check_gate.state == "defer":

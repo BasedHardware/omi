@@ -6,6 +6,8 @@ import 'package:omi/utils/logger.dart';
 
 typedef MergeConversationFetcher = Future<ApiResult<ServerConversation>> Function(String id);
 
+enum MergeRefreshReason { inconclusive, sourcesGone, sourcesReleased }
+
 /// Observes server completion; absence is proved only by 404, never by a
 /// network, decode, permission or subscription failure. The provider owns all
 /// list/cache mutations and supplies the account/backend generation fence.
@@ -26,15 +28,15 @@ class ConversationMergeWatch {
     _timer = Timer.periodic(interval, (_) => unawaited(probe()));
     _deadline = Timer(limit, () {
       if (_cancelled || !isCurrent()) return cancel();
-      if (_serverStillMerging && !_sourcesGone) {
+      if (_sawMerging && _reason != MergeRefreshReason.sourcesGone) {
         // A durable cleanup retry may take longer than the initial fast window.
         // Keep observing at a bounded lower rate; no push/resume is required.
         _timer.cancel();
         _timer = Timer.periodic(recoveryInterval, (_) => unawaited(probe()));
-        _deadline = Timer(recoveryLimit, _expire);
+        _deadline = Timer(recoveryLimit, _stopAndRefresh);
         unawaited(_refreshRecovery());
       } else {
-        _expire();
+        _stopAndRefresh();
       }
     });
   }
@@ -44,7 +46,7 @@ class ConversationMergeWatch {
   final MergeConversationFetcher fetch;
   final bool Function() isCurrent;
   final Future<void> Function(ServerConversation) onCompleted;
-  final Future<void> Function(bool sourcesGone) onRefresh;
+  final Future<void> Function(MergeRefreshReason reason) onRefresh;
   final Future<void> Function()? onRecoveryRefresh;
   final Duration recoveryInterval;
   final Duration recoveryLimit;
@@ -52,12 +54,12 @@ class ConversationMergeWatch {
   late Timer _deadline;
   bool _cancelled = false;
   bool _probing = false;
-  bool _sourcesGone = false;
-  bool _serverStillMerging = false;
-  bool _sourcesPresentNotMerging = false;
+  MergeRefreshReason _reason = MergeRefreshReason.inconclusive;
+  bool _sawMerging = false;
+  Map<String, ServerConversation> _releasedSources = const {};
 
-  /// The last probe read a source that is still there and not merging: the merge has not started.
-  bool get sourcesPresentNotMerging => _sourcesPresentNotMerging;
+  /// The complete set of point reads that proved the originals were released.
+  Map<String, ServerConversation> get releasedSources => _releasedSources;
 
   Future<void> _refreshRecovery() async {
     try {
@@ -67,10 +69,10 @@ class ConversationMergeWatch {
     }
   }
 
-  void _expire() {
+  void _stopAndRefresh() {
     if (_cancelled || !isCurrent()) return cancel();
     cancel();
-    unawaited(onRefresh(_sourcesGone).catchError((Object _) {
+    unawaited(onRefresh(_reason).catchError((Object _) {
       Logger.debug('Merge observation refresh failed; pending journal remains retryable');
     }));
   }
@@ -84,27 +86,42 @@ class ConversationMergeWatch {
   Future<void> probe() async {
     if (_cancelled || _probing || !isCurrent()) return;
     _probing = true;
-    _sourcesGone = false;
-    _sourcesPresentNotMerging = false;
+    _reason = MergeRefreshReason.inconclusive;
+    _releasedSources = const {};
     try {
+      final completed = <String, ServerConversation>{};
       for (final id in sourceIds) {
         final result = await fetch(id);
         if (_cancelled || !isCurrent()) return;
         // Manual merge allocates a NEW ID. A remaining original is never
         // inferred to be the merged result, even if it is completed.
         if (result is ApiSuccess<ServerConversation>) {
-          _serverStillMerging = result.data.status == ConversationStatus.merging;
-          _sourcesPresentNotMerging = !_serverStillMerging;
-          return;
+          if (result.data.id != id) return;
+          if (result.data.status == ConversationStatus.merging) {
+            _sawMerging = true;
+            return;
+          }
+          if (result.data.status != ConversationStatus.completed) return;
+          completed[id] = result.data;
+          continue;
         }
         if (result is! ApiFailure<ServerConversation> || result.problem.kind != ApiProblemKind.notFound) return;
       }
-      _sourcesGone = true;
+      if (completed.isNotEmpty) {
+        if (completed.length != sourceIds.length) return;
+        // Admission marks every source merging before returning the target ID.
+        // Without admission evidence, allow a lost response the full fast window.
+        _releasedSources = completed;
+        _reason = MergeRefreshReason.sourcesReleased;
+        if (targetId != null || _sawMerging) _stopAndRefresh();
+        return;
+      }
+      _reason = MergeRefreshReason.sourcesGone;
       if (targetId == null) {
         // Compatibility with an older server that does not return a target.
         // All sources are authoritatively gone; reconcile the server list.
         cancel();
-        await onRefresh(true);
+        await onRefresh(_reason);
         return;
       }
       final target = await fetch(targetId!);
