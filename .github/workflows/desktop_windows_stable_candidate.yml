@@ -21,13 +21,13 @@ jobs:
         shell: pwsh
     env:
       # Separate, reviewed hotfix tree. Never build the current desktop app here.
-      CANDIDATE_SHA: 0a91664b0ea65242369d039be1b5bd5839559842
+      CANDIDATE_SHA: d205eca0e79ce59893e578e16b83a2e28c12da33
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.CANDIDATE_SHA }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
@@ -40,7 +40,7 @@ jobs:
       - name: Check the reviewed base and select the production profile
         run: |
           if ((git rev-parse HEAD) -ne $env:CANDIDATE_SHA) { throw 'Unexpected candidate SHA' }
-          if ((git rev-parse 'HEAD^') -ne '0f70bada12fe3d8f91151c84177a1949a2d8e44d') { throw 'Unexpected Windows base' }
+          if ((git rev-parse 'HEAD~2') -ne '0f70bada12fe3d8f91151c84177a1949a2d8e44d') { throw 'Unexpected Windows base' }
           Copy-Item .env.example .env
           if (!(Select-String -Quiet -Path .env -Pattern '^VITE_OMI_API_BASE=https://api\.omi\.me$')) {
             throw 'Expected production API'
@@ -67,7 +67,18 @@ jobs:
             src/renderer/src/lib/memoriesBulk.test.ts src/renderer/src/pages/Conversations.delete.test.tsx `
             src/main/updater.test.ts src/main/updaterChannel.test.ts src/main/windowsUpdateFeed.test.ts
       - run: pnpm run build
-      - run: pnpm exec electron-builder --win --x64 --config electron-builder.config.mjs --publish never
+      - name: Package the frozen installation with the npm dependency collector
+        run: |
+          # Builder 26.8.1's pnpm collector drops hoisted runtime dependencies, including ms.
+          # The lock selects the collector. Keep the installed tree and package.json intact.
+          $lock = Join-Path $env:RUNNER_TEMP 'windows-candidate-pnpm-lock.yaml'
+          Move-Item pnpm-lock.yaml $lock
+          try {
+            node node_modules/electron-builder/cli.js --win --x64 --config electron-builder.config.mjs --publish never
+            if ($LASTEXITCODE) { throw 'Windows packaging failed' }
+          } finally {
+            Move-Item $lock pnpm-lock.yaml
+          }
       - name: Probe the packaged main dependency tree
         run: |
           node --input-type=module -e "import { verifyPackagedMainRuntime } from '../../validation/desktop/windows/scripts/verify-packaged-main-runtime.mjs'; verifyPackagedMainRuntime({ unpackedDir: 'dist/win-unpacked' })"
