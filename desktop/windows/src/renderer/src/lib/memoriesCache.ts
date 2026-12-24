@@ -8,10 +8,7 @@
 // `import type` is erased at runtime, so importing the Memory type back from the
 // hook creates no runtime cycle (localAgentMemoryCache.ts does the same).
 import type { Memory } from '../hooks/useMemories'
-import {
-  readPersistedCache,
-  writePersistedCache,
-} from './persistentCache'
+import { readPersistedCache, writePersistedCache } from './persistentCache'
 
 export const cache = {
   generation: 0,
@@ -21,7 +18,7 @@ export const cache = {
   // The device-scope capability also establishes canonical lifecycle on this
   // route, including for an empty account. Set before publish() so its
   // re-render sees the value.
-  canonicalLifecycleExposed: false,
+  canonicalLifecycleExposed: false
 }
 
 // Persist at most this many memories to the per-uid cold-start snapshot. The page
@@ -65,6 +62,7 @@ export function hydrateFromDisk(): void {
 // singleton. The per-uid disk snapshot is purged separately by
 // clearAllPersistedCaches in the same teardown. Called from authTeardown.
 export function resetMemoriesCache(): void {
+  // Sign-out clears the cache before Firebase releases the current user.
   cache.generation++
   cache.list = null
   cache.error = null
