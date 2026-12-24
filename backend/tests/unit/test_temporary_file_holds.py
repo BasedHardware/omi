@@ -302,17 +302,26 @@ def test_a_hold_placed_right_before_the_erase_takes_a_mark_off_keeps_it(world, n
     assert version.temporary_hold and version.time_deleted is None
 
 
-def test_a_hold_placed_after_the_gate_ran_out_keeps_the_file(world, name, monkeypatch):
-    receipt, unmark = upload(name), temporary_files._unmark
+@pytest.mark.parametrize('step', ['_unmark', 'carries_legal_hold'])
+def test_a_hold_placed_after_the_gate_ran_out_keeps_the_file(world, name, monkeypatch, step):
+    """The gate covers 20 seconds and one erase sends two requests: each is allowed on its own."""
+    operator(holds.place)
+    receipt, real = upload(name), getattr(temporary_files, step)
+    legal_holds.place_legal_hold('owner', issuer='admin', active=False)  # The release has not reached the file yet.
 
-    def slow(uid, blob):
-        unmark(uid, blob)
-        world.authority.document('go_session_erase_gates/owner').delete()  # The request took all of the gate's time.
+    def slow(*args):
+        done, token = real(*args), legal_holds._BACKGROUND_ERASE.get().token
+        legal_holds._release_background_erase_transaction(
+            world.authority.transaction(), world.authority, 'owner', token
+        )
         legal_holds.place_legal_hold('owner', issuer='admin')
+        return done
 
-    monkeypatch.setattr(temporary_files, '_unmark', slow)
+    monkeypatch.setattr(temporary_files, step, slow)
+    before = counted('hold')
     erase(name, receipt)
-    assert len(world.stored(name)) == 1
+    (version,) = world.stored(name)
+    assert version.temporary_hold == (step == 'carries_legal_hold') and counted('hold') == before + 1
 
 
 def test_a_change_between_reading_and_erasing_is_retried(world, name, monkeypatch):
