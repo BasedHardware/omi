@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -80,6 +81,28 @@ class ConversationLocationCapture {
     return !age.isNegative && age <= lastKnownMaxAge;
   }
 
+  // Android reports even permanent refusals as denied on later checks.
+  // The OS grant belongs to this app installation, across accounts and sessions.
+  static const _refusalKey = 'conversationLocationPermissionRefused';
+  static Future<bool>? _pendingRequest;
+
+  static bool _granted(LocationPermission permission) =>
+      permission == LocationPermission.whileInUse || permission == LocationPermission.always;
+
+  Future<bool> _requestOnce() async {
+    final permission = await _requestPermission();
+    if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+      await SharedPreferencesUtil().saveBool(_refusalKey, true);
+    }
+    if (!_granted(permission)) return false;
+    try {
+      await _onNewlyGranted?.call();
+    } catch (e) {
+      Logger.log('Post-grant location hook failed: $e');
+    }
+    return true;
+  }
+
   /// Returns the recording-owned snapshot without writing the compatibility
   /// user cache. Permission prompting is outside the capture deadline so a
   /// human response cannot consume the location-fix budget.
@@ -90,26 +113,14 @@ class ConversationLocationCapture {
         return null;
       }
 
-      var permission = await _checkPermission();
-      var newlyGranted = false;
-      if (permission == LocationPermission.denied) {
-        if (!promptIfDenied) {
-          Logger.log('Location permission not granted, skipping conversation location');
-          return null;
-        }
-        permission = await _requestPermission();
-        newlyGranted = permission == LocationPermission.whileInUse || permission == LocationPermission.always;
-      }
-      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
-        Logger.log('Location permission not granted, skipping conversation location');
-        return null;
-      }
-      if (newlyGranted) {
-        try {
-          await _onNewlyGranted?.call();
-        } catch (e) {
-          Logger.log('Post-grant location hook failed: $e');
-        }
+      final permission = await _checkPermission();
+      final refused = SharedPreferencesUtil().getBool(_refusalKey);
+      if (_granted(permission)) {
+        if (refused) await SharedPreferencesUtil().saveBool(_refusalKey, false);
+      } else {
+        if (permission != LocationPermission.denied || !promptIfDenied || refused) return null;
+        final request = _pendingRequest ??= _requestOnce().whenComplete(() => _pendingRequest = null);
+        if (!await request) return null;
       }
 
       return await _capturePosition();
