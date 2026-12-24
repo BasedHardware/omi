@@ -484,13 +484,13 @@ class HeldRecoverySkipOutcome(StrEnum):
 
 
 class TemporaryFileReason(StrEnum):
-    """What became of a chat input or import archive that the normal path (upload, then erase) did not cover."""
+    """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
 
     UNKNOWN = 'unknown'
     # At upload.
     PROTECTED = 'protected'  # The owner is under a legal hold.
     UNVERIFIED = 'unverified'  # The hold could not be read: the file expires later instead.
-    UNPROTECTED = 'unprotected'  # Storage refused the protection.
+    UNPROTECTED = 'unprotected'  # The protection failed or could not be confirmed.
     # The erase left the file.
     HOLD = 'hold'
     BUSY = 'busy'

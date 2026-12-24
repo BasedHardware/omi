@@ -16,9 +16,9 @@ can stop. ``place`` therefore also sets a GCS temporary hold and
 on the account's live staging and ``syncing-local`` objects; ``release`` clears
 only objects carrying this hold's marker and restores an operational hold that
 was there first. Re-running ``place`` on an active hold is the idempotent
-backfill. Chat inputs and import archives uploaded after a ``place`` protect
-themselves (``utils/other/temporary_files.py``); other objects staged later are
-not covered until ``place`` runs again.
+backfill. Chat voice messages and import archives uploaded after a ``place``
+protect themselves (``utils/other/temporary_files.py``); other objects staged
+later are not covered until ``place`` runs again.
 """
 
 from __future__ import annotations

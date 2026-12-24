@@ -80,14 +80,15 @@ an operational temporary hold that was there before.
   with `apply: true` for each uid that `GET /holds` lists as active. It is
   idempotent: objects already held are skipped and the Firestore hold only gets
   its audit fields refreshed.
-- **New objects:** chat inputs (`/tmp/<uid>_`) and import archives (`imports/<uid>/`)
-  protect themselves: the upload and the delete both check the hold
-  (`utils/other/temporary_files.py`). If the hold cannot be read, the file gets
+- **New objects:** chat voice messages (`/tmp/<uid>_` and `syncing/<uid>/`) and import
+  archives (`imports/<uid>/`) protect themselves: the upload and the delete both check
+  the hold (`utils/other/temporary_files.py`). If the hold cannot be read, the file gets
   `owner_check=pending` and a `custom_time` seven days ahead, and nothing is erased
   meanwhile. Watch `omi_temporary_files_total{reason}`: `unverified` and `unprotected`
   should stay near zero. Every other object staged after a placement is not covered
-  until `place` runs again. Re-run it for each active hold before day 60 of any new
-  staging.
+  until `place` runs again. An operations job outside this repository protects new
+  objects of every active hold each six hours and checks the pending marks. Without it,
+  re-run `place` for each active hold before day 6 of any new staging.
 - A partial failure or a capped scan answers 409 after the account hold is
   written; re-run the same call. `release` can be re-run after the account hold
   is already released, to finish clearing staging markers.

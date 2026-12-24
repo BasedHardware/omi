@@ -192,8 +192,8 @@ PUBLICATION_RETRY = Counter(
 )
 TEMPORARY_FILES = Counter(
     'omi_temporary_files',
-    'Chat inputs and import archives that a legal hold kept or that an erase left behind. '
-    'busy and other are retried; unverified and unprotected at upload need a look when they grow',
+    'Attempts that a legal hold stopped, or that left a chat voice message or import archive behind. '
+    'busy and other are retried, so one file can count more than once',
     ['reason'],
 )
 COHORT_SOURCE = Gauge('omi_held_content_cohort_source', 'Active held-content cohort source', ['source'])

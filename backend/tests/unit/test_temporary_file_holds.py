@@ -1,14 +1,15 @@
-"""A legal hold keeps chat inputs and import archives; everyone else's are erased as before.
+"""A legal hold keeps chat voice messages and import archives; everyone else's are erased as before.
 
 The bucket below keeps versions and applies the live `daysSinceCustomTime: 0` rule. On 2026-12-24 that pair had erased
 38 chat recordings of held accounts: the app hid each file after 8 minutes, and the rule erased the hidden version.
 """
 
 import argparse
+from contextvars import Context
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
-from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
+from google.api_core.exceptions import Forbidden, NotFound, PermissionDenied, PreconditionFailed, ServiceUnavailable
 import pytest
 
 from database import legal_holds, support_actions
@@ -17,7 +18,8 @@ from utils.observability.held_content import TEMPORARY_FILES
 from utils.other import storage, temporary_files
 from utils.support import holds
 
-CHAT, ARCHIVE = 'syncing/owner/voice.wav', 'imports/owner/job.zip'
+CHAT, ARCHIVE = '/tmp/owner_voice.wav', 'imports/owner/job.zip'
+HELD = Forbidden('held', errors=[{'reason': 'objectUnderActiveHold'}])
 
 
 class Version:
@@ -71,8 +73,13 @@ class Blob:
         self.__dict__.update(vars(version), metadata=dict(version.metadata) or None)
 
     def upload_from_filename(self, _path):
-        version = Version(len(self.bucket.stored(self.name)) + 1, self.custom_time)
-        self.bucket.files.setdefault(self.name, []).append(version)
+        versions = self.bucket.files.setdefault(self.name, [])
+        for live in (v for v in versions if v.time_deleted is None):
+            if live.temporary_hold:
+                raise HELD
+            live.time_deleted = datetime.now(timezone.utc)
+        version = Version(len(versions) + 1, self.custom_time)
+        versions.append(version)
         self.bucket.on_upload()
         self._load(version)
 
@@ -96,7 +103,7 @@ class Blob:
         if (version.generation, version.metageneration) != (if_generation_match, if_metageneration_match):
             raise PreconditionFailed('changed')
         if version.temporary_hold:
-            raise Forbidden('object is under a temporary hold')
+            raise HELD
         self.bucket.files[self.name].remove(version)
 
 
@@ -225,18 +232,100 @@ def test_a_hold_placed_while_the_erase_starts_keeps_the_file(world, name, monkey
     assert version.temporary_hold
 
 
-def test_a_hold_released_while_the_upload_protects_does_not_keep_the_file_for_good(world, name):
-    operator(holds.place)
+def once(world, command):
+    """Run ``command`` as another process, just before the next change to a file reaches storage."""
 
-    def release_once():
+    def run():
         world.on_patch = lambda: None
-        legal_holds.place_legal_hold('owner', issuer='admin', active=False)
+        Context().run(command)
 
-    world.on_patch = release_once
-    receipt = upload(name)
-    assert world.stored(name)[0].temporary_hold
-    erase(name, receipt)
+    world.on_patch = run
+
+
+@pytest.mark.parametrize('by', ['upload', 'erase'])
+def test_a_release_that_ran_before_the_mark_landed_does_not_keep_the_file_for_good(world, name, by):
+    if by == 'erase':
+        receipt = upload(name)
+        legal_holds.place_legal_hold('owner', issuer='admin')
+        once(world, lambda: operator(holds.release))
+        erase(name, receipt)
+        assert world.stored(name) == []
+        return
+    operator(holds.place)
+    once(world, lambda: operator(holds.release))
+    upload(name)  # The process stops here, so no erase follows.
+    world.rule(days=3)
     assert world.stored(name) == []
+
+
+def test_an_operators_own_hold_outlives_ours(world, name):
+    receipt = upload(name)
+    world.stored(name)[0].temporary_hold = True
+    operator(holds.place)
+    legal_holds.place_legal_hold('owner', issuer='admin', active=False)  # The release has not reached the file yet.
+    erase(name, receipt)
+    world.rule(days=30)
+    (version,) = world.stored(name)
+    assert version.temporary_hold and version.metadata == {}
+
+
+def test_a_new_hold_cannot_lose_the_mark_that_the_erase_takes_off(world, name):
+    operator(holds.place)
+    receipt = upload(name)
+    legal_holds.place_legal_hold('owner', issuer='admin', active=False)
+    refused = []
+
+    def place_again():
+        with pytest.raises(legal_holds.DestructiveOperationInProgress):
+            operator(holds.place)
+        refused.append(True)
+
+    once(world, place_again)
+    erase(name, receipt)
+    assert refused and world.stored(name) == []  # The operator is told to rerun, so no hold relies on this file.
+
+
+def test_a_hold_placed_right_before_the_erase_takes_a_mark_off_keeps_it(world, name, monkeypatch):
+    operator(holds.place)
+    receipt = upload(name)
+    legal_holds.place_legal_hold('owner', issuer='admin', active=False)
+    gate = legal_holds.background_erase_gate
+
+    def late(uid):
+        operator(holds.place)
+        return gate(uid)
+
+    monkeypatch.setattr(legal_holds, 'background_erase_gate', late)
+    erase(name, receipt)
+    world.rule(days=30)
+    (version,) = world.stored(name)
+    assert version.temporary_hold and version.time_deleted is None
+
+
+def test_a_change_between_reading_and_erasing_is_retried(world, name, monkeypatch):
+    receipt = upload(name)
+    monkeypatch.setattr(Blob, 'delete', MagicMock(side_effect=PreconditionFailed('metageneration')))
+    before = counted('busy')
+    erase(name, receipt)
+    assert counted('busy') == before + 1 and len(world.stored(name)) == 1
+    world.later.assert_called_once()
+
+
+def test_a_missing_permission_is_not_counted_as_a_hold(world, name, monkeypatch):
+    receipt = upload(name)
+    monkeypatch.setattr(legal_holds, 'read_legal_hold', MagicMock(side_effect=PermissionDenied('no access')))
+    before = counted('hold'), counted('other')
+    erase(name, receipt)
+    assert (counted('hold'), counted('other')) == (before[0], before[1] + 1)
+    world.later.assert_called_once()
+
+
+def test_the_same_client_file_name_can_be_sent_twice_under_a_hold(world):
+    operator(holds.place)
+    receipts = [upload('syncing/owner/audio_1.wav') for _ in range(2)]
+    assert len({receipt.file_path for receipt in receipts}) == 2
+    assert all(world.live(receipt.file_path).temporary_hold for receipt in receipts)
+    assert all(storage._owner_uid_from_sync_path(receipt.file_path) == 'owner' for receipt in receipts)
 
 
 def test_an_unreadable_hold_fails_neither_the_upload_nor_the_file(world, name, monkeypatch):
@@ -257,15 +346,24 @@ def test_an_unreadable_hold_fails_neither_the_upload_nor_the_file(world, name, m
     assert world.stored(name) == []
 
 
-def test_an_unverified_file_still_expires_and_retries_end(world, name, monkeypatch):
-    monkeypatch.setattr(legal_holds, 'read_legal_hold', MagicMock(side_effect=ServiceUnavailable('down')))
-    erase(name, upload(name))
-    for _ in range(10):
-        if world.later.call_count <= storage.SyncingTemporalFileReceipt.retries_left:
+@pytest.mark.parametrize('held', [False, True])
+def test_after_the_last_failed_retry_only_a_file_without_a_hold_goes(world, name, held, monkeypatch):
+    if held:
+        operator(holds.place)
+    retries = storage.SyncingTemporalFileReceipt.retries_left
+    with monkeypatch.context() as outage:
+        outage.setattr(legal_holds, 'read_legal_hold', MagicMock(side_effect=ServiceUnavailable('down')))
+        erase(name, upload(name))
+        for _ in range(retries):
             storage.delete_syncing_temporal_file(world.later.call_args.args[0])
-    assert world.later.call_count == storage.SyncingTemporalFileReceipt.retries_left
-    world.rule(days=10)
-    assert world.stored(name) == []
+    assert world.later.call_count == retries  # The fifth retry schedules nothing more.
+    (version,) = world.stored(name)
+    world.rule(days=6)
+    assert version.time_deleted is None
+    if held:
+        operator(holds.place)  # What the 6-hourly job does for every active hold.
+    world.rule(days=30)
+    assert world.stored(name) == ([version] if held else [])
 
 
 def test_a_busy_gate_is_retried(world, name):
@@ -295,7 +393,7 @@ def test_a_storage_refusal_for_another_hold_stays_quiet(world, name, seen_first,
     if seen_first:
         world.stored(name)[0].temporary_hold = True  # An operator's own hold, with no marker of ours.
     else:
-        monkeypatch.setattr(Blob, 'delete', MagicMock(side_effect=Forbidden('object is under a temporary hold')))
+        monkeypatch.setattr(Blob, 'delete', MagicMock(side_effect=HELD))
     erase(name, receipt)
     assert len(world.stored(name)) == 1 and counted('hold') == before + 1
     world.later.assert_not_called()
@@ -324,7 +422,6 @@ def test_a_receipt_without_an_owner_or_a_generation_keeps_the_file(world):
 
 def test_a_newer_upload_of_the_same_name_is_not_erased(world):
     receipt = upload(CHAT)
-    world.live(CHAT).time_deleted = datetime.now(timezone.utc)
     upload(CHAT)
     erase(CHAT, receipt)
     assert world.live(CHAT).generation == 2
