@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from database import conversation_merge_jobs as store, conversation_merge_policy, raw_live_routes
+from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
@@ -32,6 +33,11 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
 def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:
     if not store.renew(job_id, epoch, phase=phase):
         raise MergeLeaseLost('merge lease is no longer current')
+
+
+def enforces_audio(job: dict) -> bool:
+    """Keep the mode selected at admission through retries and sealed cleanup."""
+    return REVISIONS in job
 
 
 def regional_pack_paths(uid: str, cid: str, *, before_copy: bool) -> set[str]:
@@ -106,7 +112,7 @@ async def run(job_id: str, generation: int | None = None) -> str:
                 merge_job_id=job_id,
                 merge_lease_epoch=epoch,
                 merge_target_id=job['merge_target_id'],
-                enforce_audio=store.enforces_audio(job),
+                enforce_audio=enforces_audio(job),
             )
         _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:
@@ -182,7 +188,7 @@ def resume_source_cleanup(job: dict) -> bool:
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
             # The prior delivery already replaced this Go-bound source with its redirect.
             continue
-        if store.enforces_audio(job):
+        if enforces_audio(job):
             claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
             merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
         else:

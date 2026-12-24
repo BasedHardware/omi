@@ -53,7 +53,7 @@ def attempt(recording, monkeypatch):
         assert not fence_record_audio_removal(uid, cid, firestore_client=db, merge_claim=merge_claim)
         source = db.rows[conversations.document(cid).path]
         job = db.rows[(jobs.COLLECTION, source['merge_job_id'])]
-        assert (merge_claim is not None) == jobs.enforces_audio(job)
+        assert (merge_claim is not None) == coordinator.enforces_audio(job)
         if merge_claim is None:
             # The baseline Go redirect projection is outside StrictFirestore's field masks.
             # These synthetic sources have no Go binding and their transfer already committed.
@@ -78,7 +78,7 @@ def attempt(recording, monkeypatch):
                 merge_job_id=job['job_id'],
                 merge_lease_epoch=claimed['lease_epoch'],
                 merge_target_id=target,
-                enforce_audio=jobs.enforces_audio(claimed),
+                enforce_audio=coordinator.enforces_audio(claimed),
             )
         except UploadPending:
             assert not recording.listed

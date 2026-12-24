@@ -44,11 +44,6 @@ def _source(client: Any, uid: str, cid: str) -> Any:
     return client.collection('users').document(uid).collection('conversations').document(cid)
 
 
-def enforces_audio(job: dict) -> bool:
-    """Keep the mode selected at admission through retries and sealed cleanup."""
-    return writers.REVISIONS in job
-
-
 def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
     """Whether a merge, and not its owner, has deleted this source and its audio.
 
