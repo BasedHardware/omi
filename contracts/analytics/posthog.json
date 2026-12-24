@@ -2387,7 +2387,8 @@
     "contracts/analytics/consumers/device-link-build-health.hogql",
     "contracts/analytics/consumers/capture-stall-prevalence.hogql",
     "contracts/analytics/consumers/home-discovery-wear.hogql",
-    "contracts/analytics/consumers/home-quiet-owner-wear.hogql"
+    "contracts/analytics/consumers/home-quiet-owner-wear.hogql",
+    "contracts/analytics/consumers/device-link-readiness.hogql"
    ],
    "waiver": {
     "by": "David Zhang",
