@@ -3439,8 +3439,6 @@ def _process_conversation_steps(
     if quiet and not (historical or content_excluded):
         with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
             save_structured_vector(uid, conversation)
-        if memory_deferred_observer is not None:
-            memory_deferred_observer()  # The memory stage saves them. Nothing is sent when a memory is saved.
     if quiet or historical or content_excluded:
         # Summary-only: no extraction, reminder, app, goal, webhook, lazy effect or notification can escape this seam.
         if derived_effects_disposition_observer is not None:

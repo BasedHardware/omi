@@ -210,16 +210,9 @@ def test_quiet_repair_saves_memories_without_sending_anything(
         ]
 
     monkeypatch.setattr(intake, 'plan_observation_intake', decide)  # The model's answer. Everything after it is real.
-    owed = Mock()
     process_module.process_conversation(
-        '123',
-        'en',
-        Conversation(**row),
-        trigger=process_module.ProcessingTrigger.CAPTURE_END,
-        defer_memory_extraction=True,
-        memory_deferred_observer=owed,
+        '123', 'en', Conversation(**row), trigger=process_module.ProcessingTrigger.CAPTURE_END
     )
-    owed.assert_called_once()
     stored = read_conversation('123', 'quiet-card')
     assert stored['structured']['overview'] and policy.memory_eligible(stored)
     assert client.get('/v3/memories', headers=auth_headers).json() == []

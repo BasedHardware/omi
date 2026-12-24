@@ -1664,10 +1664,8 @@ async def test_the_memory_route_answers_busy_and_provider_faults_with_the_409_re
 
 
 @pytest.mark.asyncio
-async def test_a_quiet_repair_leaves_its_memories_to_the_memory_stage(monkeypatch, summary_pass, stage):
-    off(monkeypatch)
-    assert service._process('u', owed_row(v3_quiet_repair=True), 'token') is True
-    assert summary_pass.kwargs['defer_memory_extraction'] is True and summary_pass.settled['memory_hash']
+async def test_the_memory_stage_takes_a_quiet_repair_once(stage):
     stage.rows[C] = derived(**writers.memory_patch('h1'), v3_quiet_repair=True)
+    assert await memory.run_task(UID, 'c') == 'done'
     assert await memory.run_task(UID, 'c') == 'done'
     assert stage.extracted == [('c', 1)] and stage.rows[C]['v3_memory_pending'] is False

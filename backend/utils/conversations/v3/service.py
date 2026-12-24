@@ -2795,9 +2795,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     tail_words = None
     # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
     # then leaves it out and the settle below records that the conversation owes it.
-    # A quiet repair always leaves it to that stage, the one step with no delivery around it.
-    quiet = bool(row.get('v3_quiet_repair'))
-    defer_memory = quiet or handoff.step(uid, lane, handoff.MEMORY) == handoff.ENQUEUE
+    defer_memory = handoff.step(uid, lane, handoff.MEMORY) == handoff.ENQUEUE
     memory_owed = []
     if passive or (not manual and below_minimum):
         lifecycle.complete(uid, row['id'])
@@ -2923,6 +2921,11 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         **memory_args,
         **end_request,
     )
+    if notes and row.get('v3_quiet_repair'):  # The settle above armed its memories. A lost wake is redriven.
+        try:
+            triggers.enqueue_memory(uid)
+        except Exception as error:
+            logger.warning('event=v3_quiet_memory outcome=wake_error exception_type=%s', type(error).__name__)
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.
     summary_wake.publish(uid, row['id'])
