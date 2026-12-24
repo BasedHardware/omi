@@ -102,7 +102,7 @@ func TestAudioSaverConfig(t *testing.T) {
 	}{
 		{"", "", true, true, false}, {"off", "", true, false, false}, {"pull", "", false, false, false},
 		{"pull", preflightEdgeKey, false, false, false}, {"pull", "short", false, false, false},
-		{"pull", strings.Repeat("x", 32), true, true, true}, {"on", strings.Repeat("x", 32), true, true, false},
+		{"pull", strings.Repeat("x", 32), true, false, true}, {"on", strings.Repeat("x", 32), true, true, false},
 	} {
 		env := preflightFullEnv()
 		env["GO_BATCH_AUDIO_SAVER_KEY"] = tc.key
@@ -181,44 +181,30 @@ func TestAudioClaimSkipsLockedOldest(t *testing.T) {
 	}
 }
 
-// Live recordings hold audio the saver may not list, so only Python is asked for them.
-func TestAudioPullLeavesLiveRecordingsToPython(t *testing.T) {
+// The saver may not list the raw audio of a live or merged recording, so it hands the finished pieces back.
+func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
 	f := newSessionAudioFixture(t)
-	f.seed("owner", "bss_a", "bss_a", 2)
-	f.seed("owner", "bss_live", "conv-live", 1)
-	f.exec("UPDATE sessions SET live=true WHERE session_id='bss_live'")
+	f.seed("owner", "bss_a", "conv-a", 2)
 	var sent []sessionstore.AudioTarget
 	f.s.AudioPull = true
 	f.s.Audio = audioOffer(func(_ queue.Admitting, target sessionstore.AudioTarget) { sent = append(sent, target) })
 	f.publish("bss_a", 4)
-	f.publish("bss_live", 4)
-	if len(sent) != 1 || sent[0].ID != "bss_live" {
-		t.Fatalf("asked Python for %+v, want only the live recording", sent)
-	}
-	later := f.now.Add(time.Hour)
-	claims, err := f.s.ClaimAudio(t.Context(), later, 64)
-	if err != nil || len(claims) != 1 || claims[0].ID != "bss_a" {
-		t.Fatalf("the saver claimed %+v, %v", claims, err)
-	}
-	overdue, err := f.s.OverdueAudio(t.Context(), later.Add(time.Hour))
-	if err != nil || len(overdue) != 1 || overdue[0].ID != "bss_live" {
-		t.Fatalf("overdue = %+v, %v", overdue, err)
-	}
-	// A partial save leaves the rest to the next claim, not to Python.
+	// A partial save leaves the rest to the next claim.
 	f.settle("saved", true, f.unsaved()[0])
-	if len(sent) != 1 || f.slot() == nil || f.slot().After(f.now) {
+	if len(sent) != 0 || f.slot() == nil || f.slot().After(f.now) {
 		t.Fatalf("sent = %+v, slot = %v", sent, f.slot())
 	}
+	f.settle("saved", false, f.unsaved()...)
 	body := `{"session":"bss_a","pieces":{},"finished":false,"hand_back":true}`
 	if code, reply := f.call("owner", sessionAudioSavedPath, body); code != http.StatusOK || !reply.Saved {
 		t.Fatalf("hand back = %d %+v", code, reply)
 	}
-	if len(sent) != 2 || sent[1].ID != "bss_a" || sent[1].Revision != 4 || sent[1].Retry.IsZero() || !f.slot().After(f.now) {
+	if len(sent) != 1 || sent[0].ID != "bss_a" || sent[0].Revision != 4 || sent[0].Retry.IsZero() || !f.slot().After(f.now) {
 		t.Fatalf("handed back = %+v, slot = %v", sent, f.slot())
 	}
-	// Finished meanwhile: nothing is asked for again.
-	f.exec("UPDATE sessions SET audio_retry_at=NULL")
-	if code, reply := f.call("owner", sessionAudioSavedPath, body); code != http.StatusOK || reply.Saved || len(sent) != 2 {
-		t.Fatalf("finished session: %d %+v, sent = %d", code, reply, len(sent))
+	// Python finishes it, although no piece is left. A late second hand-back asks for nothing.
+	f.settle("saved", true)
+	if code, reply := f.call("owner", sessionAudioSavedPath, body); code != http.StatusOK || reply.Saved || f.slot() != nil || len(sent) != 1 {
+		t.Fatalf("finished session: %d %+v, slot = %v, sent = %d", code, reply, f.slot(), len(sent))
 	}
 }

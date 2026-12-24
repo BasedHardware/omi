@@ -70,7 +70,7 @@ FINAL = ('stored', 'present', 'no_words', 'staged_missing')
 SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'staged_missing')
 # The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
 # ``target_changed``: the target was merged away or deleted while the audio was written.
-# ``handed_back``: Cloud Run is asked for the save, because the saver may list only what Go Batch stored.
+# ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played.
@@ -470,6 +470,8 @@ class _Save:
             _mark_synced(self.client, self.uid, self.session, self.target)
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
         if saver_chunks_only():
+            if not _go_only(self.target, self.row):
+                return 'handed_back'
             outcome = persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=True)
             # A merge while this save ran brings audio it cannot list. The repair queue alone may take weeks.
             return 'handed_back' if outcome in ('deferred', 'error') else None
@@ -515,8 +517,6 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
         outcome, level = _policy(client, uid, row)
         if outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
-        if outcome is None and saver_chunks_only() and not _go_only(target, row):
-            outcome = 'handed_back'
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,), live=True)

@@ -58,8 +58,15 @@ def test_saver_only_lists_go_chunks(world, monkeypatch, merged):
     monkeypatch.setattr(go_session_audio.go_session, 'hand_back_audio', lambda *owner: handed_back.append(owner))
     if merged:
         # Its conversation may hold raw audio. The repair queue is not drained, so nothing may be left to it.
-        assert save() == {'handed_back': 1}
-        assert (requests, world.finished, world.relisted, handed_back) == ([], 0, [], [(UID, SESSION)])
+        assert save() == {'stored': 2, 'handed_back': 1}
+        assert (world.finished, world.relisted, handed_back) == (0, [], [(UID, SESSION)])
+        assert all(name.startswith(f'chunks/{UID}/') for name in requests)
+        assert f'chunks/{UID}/{CID}/' not in requests and not world.row.get('audio_files')
+        # Cloud Run finds every piece saved, lists the conversation and frees the session.
+        monkeypatch.delenv('GO_BATCH_AUDIO_SAVER_CHUNKS_ONLY')
+        monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *a, **kw: world.projected.append(a[1]))
+        assert save() == {'saved': 1}
+        assert (world.finished, world.projected) == (1, [CID])
         return
     assert save()['saved'] == 1
     assert (world.finished, world.relisted, handed_back) == (1, [], [])

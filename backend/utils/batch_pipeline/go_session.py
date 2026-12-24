@@ -535,7 +535,7 @@ def settle_audio(uid, session, states, *, finished):
 
 
 def hand_back_audio(uid, session):
-    """Have workerd ask Cloud Run for this save. The saver may not list everything its conversation holds."""
+    """Have workerd ask Cloud Run to finish this save. The saver may not list everything its conversation holds."""
     _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'hand_back': True})
 
 

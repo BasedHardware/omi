@@ -183,8 +183,9 @@ func openAudioTasks(on, pull bool, registry *prometheus.Registry, outbox batchfo
 		return outbox.SendAudio(ctx, g, t.UID, t.ID, t.Revision, t.Retry)
 	})
 	// Without a dispatcher the audio stays in staging and the sessions stay owed.
-	if tasks.on = on && outbox.Tasks != nil; tasks.on {
-		store.Audio, store.AudioPull = tasks, pull
+	tasks.on = on && outbox.Tasks != nil
+	if store.AudioPull = pull; tasks.on || pull && outbox.Tasks != nil {
+		store.Audio = tasks
 	}
 	return tasks
 }

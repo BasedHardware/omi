@@ -61,7 +61,7 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 	if row.Kind != session.ExternalUpload {
 		return false, nil
 	}
-	next, offer := now, s.offersAudio(row.Live)
+	next, offer := now, s.offersAudio()
 	if offer {
 		next = now.Add(AudioRetry)
 	}
@@ -71,36 +71,26 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 	return offer && tag.RowsAffected() == 1, err
 }
 
-// offersAudio reports whether Python is asked for a session's save. With
-// AudioPull the saver claims the rest itself. It may not list a live
-// recording's own audio, so those are always asked for.
-func (s *Store) offersAudio(live bool) bool {
-	return s.Audio != nil && (live || !s.AudioPull)
-}
+// offersAudio reports whether to ask Python for a save as soon as it is owed.
+func (s *Store) offersAudio() bool { return s.Audio != nil && !s.AudioPull }
 
-// OverdueAudio claims the sessions whose save was never answered, without the
-// saver's own. It and OwedAudio read the whole sessions table, so call them
-// about once a minute.
+// OverdueAudio claims the sessions whose save was never answered. It and
+// OwedAudio read the whole sessions table, so call them about once a minute.
 func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget, error) {
-	return s.claimAudio(ctx, now, audioRetryPage, s.AudioPull, true)
+	return s.ClaimAudio(ctx, now, audioRetryPage)
 }
 
-// ClaimAudio leases a batch of the saver's sessions in retry order. Callers must amortize the scan across saves.
+// ClaimAudio leases a batch in retry order. Callers must amortize the scan across saves.
 func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]AudioTarget, error) {
-	return s.claimAudio(ctx, now, limit, true, false)
-}
-
-// claimAudio leases due sessions: every one, or with split only those whose live is as given.
-func (s *Store) claimAudio(ctx context.Context, now time.Time, limit int, split, live bool) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
-			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND deleted_at IS NULL AND (NOT $4 OR live=$5)
+			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND deleted_at IS NULL
 			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
 			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
-		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, split, live)
+		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry)
 	if err != nil {
 		return nil, err
 	}
@@ -201,9 +191,9 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 	return err
 }
 
-// HandBackAudio asks Python for one session the saver claimed but may not save:
-// its conversation also holds audio the saver cannot list. Unanswered, the
-// lease ends and the saver hands it back again.
+// HandBackAudio asks Python to finish one save: the saver stored the pieces, but
+// their conversation also holds audio it may not list. Unanswered, the lease
+// ends and the saver claims the session again.
 func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string, now time.Time) error {
 	if err := a.Err(); err != nil {
 		return err
@@ -227,16 +217,16 @@ func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string,
 // freeAudio ends a session's save, or keeps it owed when there are pieces that
 // no save has settled. It reports whether to ask for their save now.
 func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time) (offer bool, err error) {
-	var more, live bool
-	err = tx.QueryRow(ctx, `SELECT live,EXISTS (SELECT FROM session_chunks c WHERE `+unsavedAudio+` AND c.audio_state IS NULL)
-		FROM sessions s WHERE s.uid=$1 AND s.session_id=$2`, target.UID, target.ID).Scan(&live, &more)
+	var more bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
+		WHERE s.uid=$1 AND s.session_id=$2 AND c.audio_state IS NULL)`, target.UID, target.ID).Scan(&more)
 	if err != nil {
 		return false, err
 	}
 	var next *time.Time
 	if more {
 		next = &now
-		if offer = s.offersAudio(live); offer {
+		if offer = s.offersAudio(); offer {
 			next = nonzero(now.Add(AudioRetry))
 		}
 	}
