@@ -8,6 +8,7 @@ from pydub import AudioSegment
 
 from utils import encryption
 from utils.other import storage
+from utils.sync.merge_audio import pcm16_16k_slice
 
 TOLERANCE = 0.001
 
@@ -41,8 +42,6 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     pcm = sound.raw_data
     if parts is None:
         return [(start, pcm)] if pcm else []
-    from utils.sync.merge_audio import pcm16_16k_slice
-
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 

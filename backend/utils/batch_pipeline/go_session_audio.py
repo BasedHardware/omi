@@ -70,7 +70,7 @@ MERGE_HOPS = 16
 BATCH = 50
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
 SAVE_SECONDS = 45
-for _outcome in (*SETTLED, 'failed'):
+for _outcome in (*SETTLED, 'row_sync_off', 'failed'):
     PIECES.labels(_outcome)
 for _outcome in ('saved', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
@@ -374,6 +374,8 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
         return {**counts, outcome: 1}
     if outcome in REFUSED:
         states = {**{piece['key']: outcome for piece in pieces}, **states}
+    if outcome == 'row_sync_off':  # Speech without a player: the unsaved-share alert counts it.
+        PIECES.labels(outcome).inc(sum(1 for piece in pieces if piece['segments']))
     for name, count in counts.items():
         PIECES.labels(name).inc(count)
     if outcome not in OWED:

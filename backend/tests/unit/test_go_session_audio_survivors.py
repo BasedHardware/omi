@@ -106,7 +106,10 @@ def test_an_unmerged_row_with_sync_off_stores_nothing_and_can_be_looked_at_again
         monkeypatch.setattr(test_go_session_audio, 'CID', SESSION)
     listed.client.rows[('users', UID, 'conversations', test_go_session_audio.CID)].update(OFF)
     before = _count(f'row_sync_off_{kind}')
+    pieces = go_session_audio.PIECES.labels('row_sync_off')._value
+    counted = pieces.get()
     assert save() == {'row_sync_off': 1} and _count(f'row_sync_off_{kind}') == before + 1
+    assert pieces.get() == counted + 2  # The unsaved-share alert counts pieces, not saves.
     assert listed.bucket.names == set() and listed.states == dict.fromkeys(KEYS, 'row_sync_off')
     listed.client.rows[('users', UID, 'conversations', test_go_session_audio.CID)].update(ON)
     assert save() == {'stored': 2, 'saved': 1}
