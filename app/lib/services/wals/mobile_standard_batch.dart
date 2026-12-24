@@ -74,34 +74,31 @@ class MobileStandardBatch {
   /// arriving now are refused (today's WAL path) only until it is ready.
   bool get warmingUp => !_closed && _serverAllowed && !_ready && _initializing;
 
-  /// Account change: frames the local-preview router kept off the socket and
-  /// the safety WAL had not yet made durable are written to this journal for
-  /// the current (old) owner, regardless of authorization, before the account
-  /// cleanup clears the WAL's memory. Synchronous; the sealed file is
-  /// recovered and uploaded through sync when that owner is back. Returns
-  /// whether every frame was written.
-  bool preserveForOwner(
+  /// The bounded preview tail can write directly to the existing Documents
+  /// directory even before the first usage scan or VAD start. Return only
+  /// the sealed prefix so a refusal can hand the rest to the safety WAL.
+  int preserveForOwner(
     List<(List<int>, DateTime)> frames, {
+    required String owner,
     required BleAudioCodec codec,
     String? recordingSessionId,
-    bool microphone = false,
   }) {
-    // Only the journal files are needed, not the VAD: works during warm-up.
-    if (_closed || !_bufferReady || buffer.failed || frames.isEmpty) return false;
+    if (_closed || buffer.failed || frames.isEmpty) return 0;
     buffer.seal();
-    var all = true;
+    var appended = 0, sealed = 0;
     for (final (payload, capturedAt) in frames) {
-      all = buffer.append(payload,
-              uid: ownerUid(),
-              codec: codec,
-              now: capturedAt,
-              recordingSessionId: recordingSessionId,
-              microphone: microphone,
-              preserveAccountChangeFrames: true) &&
-          all;
+      final accepted = buffer.append(payload,
+          uid: owner,
+          codec: codec,
+          now: capturedAt,
+          recordingSessionId: recordingSessionId,
+          preserveAccountChangeFrames: true);
+      if (!accepted || buffer.failed) break;
+      appended++;
+      if (!buffer.hasFrames) sealed = appended;
     }
     buffer.seal();
-    return all;
+    return buffer.failed ? sealed : appended;
   }
 
   /// Wait for all accepted journal frames to reach the on-disk index for manual Finish.

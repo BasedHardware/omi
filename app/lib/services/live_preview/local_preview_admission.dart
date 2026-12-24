@@ -4,7 +4,6 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
-import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Extra listeners on a capture audio tap. The capture's single nullable slot
@@ -222,17 +221,6 @@ class LocalPreviewAdmission {
     revokeJournal();
   }
 
-  /// Account cleanup must preserve suppressed, not-yet-durable frames for the old owner.
-  bool preserveForAccountChange(List<HeldPendantFrame> frames, MobileStandardBatch? lane, String? recordingSessionId,
-          {bool microphone = false}) =>
-      lane?.preserveForOwner(
-        [for (final frame in frames) (frame.payload, frame.capturedAt ?? now())],
-        codec: microphone ? BleAudioCodec.opus : pendantCodec,
-        microphone: microphone,
-        recordingSessionId: recordingSessionId,
-      ) ??
-      false;
-
   /// This socket is settled as refused (hold timed out or overflowed and its
   /// frames already streamed, or a client gate flipped mid-session): a later
   /// grant on the same socket never admits it.
@@ -370,39 +358,24 @@ class LocalPreviewAdmission {
     _set(false);
   }
 
-  /// Capture ended (stop, account change, dispose). Held frames of a socket
-  /// that is still open and was not granted are [send] to it first, as on a
-  /// refusal: an account change discards the safety WAL's in-memory tail
-  /// (LocalWalSyncImpl.clearUserData), so the WAL cannot be relied on for them.
-  /// Without an open socket they are dropped like any frame captured while the
-  /// socket is down.
-  ///
-  /// Copies of granted frames the WAL has not yet made durable go first: to
-  /// the open socket (granted or not), or, on an account change with no socket
-  /// ([preserveForAccountChange]), into a durable store for the old owner,
-  /// because the account cleanup discards the WAL's in-memory tail.
-  void end({
-    void Function(HeldPendantFrame frame)? send,
-    bool Function(List<HeldPendantFrame> frames)? preserveForAccountChange,
-  }) {
+  /// Replay to the retiring socket if open. Otherwise transfer the unsent
+  /// copies to the caller. A normal stop finalizes the safety WAL, but account
+  /// cleanup must journal these copies or park them for owner-private retry
+  /// before discarding that WAL's in-memory tail.
+  List<HeldPendantFrame> end({void Function(HeldPendantFrame frame)? send}) {
     _cancelDeadline();
     _socketSend = null;
     _report(LocalPreviewVerdictOutcome.socketClosed);
     _pruneDurable(force: true);
     final pending = [..._notYetDurable, if (!admitted) ..._held];
     _notYetDurable.clear();
-    if (send != null) {
-      pending.forEach(send);
-    } else if (preserveForAccountChange != null && pending.isNotEmpty) {
-      if (!preserveForAccountChange(pending)) {
-        Logger.warning('[LivePreview] ${pending.length} suppressed frames could not be preserved at account change');
-      }
-    }
+    if (send != null) pending.forEach(send);
     admitted = false;
     _engineUnavailableForCapture = false;
     _verdictPendingSince = null;
     _held.clear();
     preview?.endCapture();
+    return send == null ? pending : const [];
   }
 
   /// Copies of WAL-accepted frames this router kept off the socket after a

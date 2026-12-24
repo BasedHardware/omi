@@ -395,7 +395,6 @@ void main() {
     });
 
     test('account change with no socket preserves the copies and any held frames for the old owner', () {
-      final preserved = <List<int>>[];
       admission.socketPublished(declared: true, send: send);
       route(1);
       admission.verdict(granted: true, socketDeclared: true, send: send);
@@ -403,10 +402,7 @@ void main() {
       admission.socketPublished(declared: true, send: send);
       route(2); // held on the replacement socket, which then closes
       admission.revoke();
-      admission.end(preserveForAccountChange: (frames) {
-        preserved.addAll(frames.map((frame) => frame.payload));
-        return true;
-      });
+      final preserved = admission.end().map((frame) => frame.payload);
       expect(preserved, [
         [1],
         [2]
@@ -501,11 +497,7 @@ void main() {
       admission.verdict(granted: true, socketDeclared: true, send: send);
       admission.revoke();
       clock = clock.add(const Duration(seconds: 6));
-      final preserved = <List<int>>[];
-      admission.end(preserveForAccountChange: (frames) {
-        preserved.addAll(frames.map((f) => f.payload));
-        return true;
-      });
+      final preserved = admission.end().map((frame) => frame.payload);
       expect(preserved, [
         [1]
       ]);
@@ -520,11 +512,7 @@ void main() {
       route(2);
       admission.verdict(granted: true, socketDeclared: true, send: send);
       admission.revoke();
-      final preserved = <List<int>>[];
-      admission.end(preserveForAccountChange: (frames) {
-        preserved.addAll(frames.map((f) => f.payload));
-        return true;
-      });
+      final preserved = admission.end().map((frame) => frame.payload);
       expect(preserved, [
         [2]
       ]);
