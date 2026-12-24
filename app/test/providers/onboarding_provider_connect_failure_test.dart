@@ -54,6 +54,29 @@ void main() {
       expect(provider.error, 'DEVICE_CONNECT_FAILED');
     });
 
+    test('refusing the Android window is an answer: no dialog asks to pair again', () async {
+      const requests = 'dev.flutter.pigeon.omi_pigeon.BleHostApi';
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final asked = <Object?>[];
+      messenger.setMockMessageHandler('$requests.stopScan', (_) async {
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]);
+      });
+      messenger.setMockMessageHandler('$requests.requestCompanionDeviceAssociation', (message) async {
+        asked.addAll(BleHostApi.pigeonChannelCodec.decodeMessage(message)! as List<Object?>);
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['']);
+      });
+      addTearDown(() {
+        messenger.setMockMessageHandler('$requests.stopScan', null);
+        messenger.setMockMessageHandler('$requests.requestCompanionDeviceAssociation', null);
+      });
+      expect(SharedPreferencesUtil().companionAssociationPrompted, isFalse);
+
+      await OnboardingProvider().askCompanionAssociation('AA:BB:CC:DD:EE:01');
+
+      expect(asked, ['AA:BB:CC:DD:EE:01']);
+      expect(SharedPreferencesUtil().companionAssociationPrompted, isTrue);
+    });
+
     test('a connect the pairing screen stopped ends quietly and can be tapped again', () async {
       final provider = OnboardingProvider();
       provider.deviceProvider = DeviceProvider();

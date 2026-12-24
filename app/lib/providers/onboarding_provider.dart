@@ -410,6 +410,20 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     deviceProvider = provider;
   }
 
+  @visibleForTesting
+  Future<void> askCompanionAssociation(String deviceId) async {
+    // Android asks in its own window. The "Improve Connection" dialog only sends people back here to be asked
+    // again, so once they were, whatever they answered, it has nothing to say over the next screen.
+    SharedPreferencesUtil().companionAssociationPrompted = true;
+    try {
+      BleHostApi().stopScan();
+      final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(deviceId);
+      Logger.debug('CompanionDeviceManager association result: $associatedAddress');
+    } catch (e) {
+      Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
+    }
+  }
+
   // Method to handle taps on devices
   Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
     VoidCallback? finishFirstChargePreparation;
@@ -429,15 +443,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       // On Android, associate via CompanionDeviceManager BEFORE GATT connection.
       // Device must still be advertising for the system chooser to find it.
       // Stop our scan first so CompanionDeviceManager's scan doesn't conflict.
-      if (Platform.isAndroid) {
-        try {
-          BleHostApi().stopScan();
-          final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(device.id);
-          Logger.debug('CompanionDeviceManager association result: $associatedAddress');
-        } catch (e) {
-          Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
-        }
-      }
+      if (Platform.isAndroid) await askCompanionAssociation(device.id);
 
       final resolvedDeviceType = DeviceConnectionFactory.resolveDeviceType(device);
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
