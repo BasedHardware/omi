@@ -31088,6 +31088,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sent to {name} · Queued'**
   String leadAgentSentQueued(String name);
+
+  /// Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Let Your Persona Use Private Data?'**
+  String get personaSourcesTitle;
+
+  /// Title of the same sheet when the owner is about to make their AI persona public. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Make Your Persona Public?'**
+  String get personaSourcesPublishTitle;
+
+  /// First sentences of the sheet for a persona that is already public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'“{name}” is public. People who chat with it can learn from anything it uses.'**
+  String personaSourcesPublicBody(String name);
+
+  /// Follows personaSourcesPublicBody. 'That' is anything the persona uses.
+  ///
+  /// In en, this message translates to:
+  /// **'Right now that can include your private memories and recent conversations.'**
+  String get personaSourcesNow;
+
+  /// Body of the sheet shown before a persona is made public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Once “{name}” is public, people who chat with it can learn from anything it uses. Choose what that is.'**
+  String personaSourcesPublishBody(String name);
+
+  /// Button: the persona may use only public data. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Use Public Data Only'**
+  String get personaSourcesPublicOnly;
+
+  /// Explains the Use Public Data Only choice. X is the social network.
+  ///
+  /// In en, this message translates to:
+  /// **'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.'**
+  String get personaSourcesPublicOnlyDetail;
+
+  /// Button: the persona may also use private memories and conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Private Data'**
+  String get personaSourcesAllow;
+
+  /// Explains the Allow Private Data choice.
+  ///
+  /// In en, this message translates to:
+  /// **'Also your private memories and recent conversations. Other people may find out what\'s in them.'**
+  String get personaSourcesAllowDetail;
+
+  /// Small text under the choices for a persona that is already public. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.'**
+  String get personaSourcesLater;
+
+  /// Small text under the choices when publishing a persona or changing the setting. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'You can change this later in Settings, under Data & Privacy.'**
+  String get personaSourcesChangeLater;
+
+  /// Short message after choosing public data only.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Omi is rewriting your persona.'**
+  String get personaSourcesSavedPublicOnly;
+
+  /// Short message after allowing private data.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Your persona can use private data.'**
+  String get personaSourcesSavedAllowed;
+
+  /// Section title in Settings, Data & Privacy, above the owner's public AI personas. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Public Persona'**
+  String get personaSourcesSetting;
+
+  /// Line under the Public Persona section title. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'What people can learn from your persona'**
+  String get personaSourcesSettingDetail;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses public memories and X posts only'**
+  String get personaSourcesStatePublicOnly;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Can use private memories and conversations'**
+  String get personaSourcesStateAllowed;
+
+  /// State of one persona in the settings list when its owner has not answered.
+  ///
+  /// In en, this message translates to:
+  /// **'Not chosen yet. Can use recent conversations'**
+  String get personaSourcesStateUnanswered;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
