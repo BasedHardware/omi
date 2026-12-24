@@ -22,6 +22,11 @@ _MAX_ITEMS = 200_000
 _MAX_SEALED = 128 * 1024**2
 _CHUNK = 8 * 1024**2
 
+PROFILE_EXCLUDED = "Your voice profile is not included in this archive."
+PROFILE_INCLUDED = "Your voice profile is included in this archive."
+PROFILE_NOT_FOUND = "Your voice profile was not found."
+PEOPLE_EXCLUDED = "Voice samples from other people's profiles are not included."
+
 
 class PartError(RuntimeError):
     pass
@@ -193,6 +198,7 @@ class ZipParts:
         self.audio: list[dict[str, Any]] = []
         self.generated_at: datetime
         self.timezone: str | None = None
+        self.profile_notice = PROFILE_EXCLUDED
         self._names: set[str] = set()
         self._paths: dict[str, str] = {}
         self.cards: dict[str, dict[str, tuple[str, Any]]] = {}
@@ -247,7 +253,9 @@ class ZipParts:
         )
 
     def readme(self, notes: str = "") -> bytes:
-        return f"Omi export, part {len(self.parts) + 1}\n{_CHECKS}\n{notes}".encode("utf-8")
+        return (
+            f"Omi export, part {len(self.parts) + 1}\n{self.profile_notice}\n{PEOPLE_EXCLUDED}\n\n{_CHECKS}\n{notes}"
+        ).encode("utf-8")
 
     def _index_row(self, entry: dict[str, Any], staging_ids: list[str] | None = None) -> str:
         original = entry["original_archive_path"]
@@ -279,6 +287,7 @@ class ZipParts:
             'table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{text-align:left;'
             'padding:.6rem;vertical-align:top;border-bottom:1px solid #ccc;overflow-wrap:anywhere}</style>'
             f'<h1>Audio in part {len(self.parts)+1}</h1><p>{count} files. All times are UTC.</p>'
+            f'<p>{self.profile_notice}<br>{PEOPLE_EXCLUDED}</p>'
             '<table><thead><tr><th>File</th><th>Audio date</th><th>Conversation and start time</th>'
             '<th>Original archive path</th></tr></thead><tbody>\n'
         )

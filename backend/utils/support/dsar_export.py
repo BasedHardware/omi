@@ -547,7 +547,6 @@ def _readme(
     audio_raw: int,
     audio_undecryptable: list[str],
     include_staging_audio: bool = False,
-    include_speech_profile: bool = False,
     held_deferred_deletes_count: int = 0,
     account_time_zone: str | None = None,
     readme_note: str | None = None,
@@ -597,11 +596,6 @@ def _readme(
             lines += [
                 "  audio/staging/: decrypted original audio retained in batch processing staging",
                 "  that is not already represented in audio/chunks/ (deduplicated against chunks).",
-            ]
-        if include_speech_profile:
-            lines += [
-                "  audio/speech_profile.wav (or audio/speech_profile/): stored voiceprint speech",
-                "  profile audio for this account, if present.",
             ]
         lines.append(f"  Decrypted objects: {audio_decrypted}; objects stored unencrypted: {audio_raw}.")
         if omitted:
@@ -762,6 +756,7 @@ def _build_zip(
     staging_objects = staging_deduped = staging_manifests_skipped = 0
     custody_blobs: list[Any] = []
     session_staging_objects = speech_profile_objects = 0
+    profile_notice = dsar_parts.PROFILE_EXCLUDED
     undecryptable: list[str] = []
 
     account_meta = _account_metadata(firestore_client, uid)
@@ -782,8 +777,12 @@ def _build_zip(
             assert client is not None
             _require_audio_clearance(firestore_client, uid, counter.counts)
             base_blobs, custody_blobs = _eligible_blobs(client, uid, counter.audio)
+            profiles = _eligible_profiles(client, uid, counter.audio) if include_speech_profile else []
+            if include_speech_profile and counter.audio.owner_allowed and not profiles:
+                profile_notice = dsar_parts.PROFILE_NOT_FOUND
             if parts:
                 parts.cards = counter.audio.index_cards()
+                parts.profile_notice = profile_notice
 
             def write_audio(
                 name: str,
@@ -961,7 +960,7 @@ def _build_zip(
                     audio_bytes += writer.size
 
             if include_speech_profile:
-                for blob in _eligible_profiles(client, uid, counter.audio):
+                for blob in profiles:
                     encrypted = blob.name.endswith(".enc")
                     if encrypted:
                         stored = dsar_parts.read_sealed(blob) if parts else blob.download_as_bytes()
@@ -981,6 +980,10 @@ def _build_zip(
                         name = dsar_export_audio.speech_profile_member_name(blob.name, uid, decrypted=False)
                         audio_raw += 1
                     writer = write_audio(name, payload, blob, "speech_profile", decrypted)
+                    # Writing the profile can close the preceding ZIP. Only its own part includes it.
+                    profile_notice = dsar_parts.PROFILE_INCLUDED
+                    if parts:
+                        parts.profile_notice = profile_notice
                     del payload
                     speech_profile_objects += 1
                     audio_objects += 1
@@ -1007,7 +1010,6 @@ def _build_zip(
             audio_raw=audio_raw,
             audio_undecryptable=undecryptable,
             include_staging_audio=include_staging_audio,
-            include_speech_profile=include_speech_profile,
             held_deferred_deletes_count=held_deferred_deletes_count,
             account_time_zone=account_time_zone,
             readme_note=readme_note,
@@ -1015,7 +1017,11 @@ def _build_zip(
             omitted=counter.audio.omitted,
             reasons=counter.audio.reasons,
         )
-        readme_bytes = parts.readme(readme) if parts else readme.encode("utf-8")
+        readme_bytes = (
+            parts.readme(readme)
+            if parts
+            else f"{profile_notice}\n{dsar_parts.PEOPLE_EXCLUDED}\n\n{readme}".encode("utf-8")
+        )
         archive.writestr("README.txt", readme_bytes)
         manifest.append((hashlib.sha256(readme_bytes).hexdigest(), "README.txt"))
         if parts:
@@ -1381,6 +1387,8 @@ def prepare_parts(approval: dsar_parts.Approval) -> dict[str, int]:
         approval.check(_now().timestamp())
         receipt = dict(
             parts=parts.parts,
+            speech_profile=parts.profile_notice,
+            people_profiles=dsar_parts.PEOPLE_EXCLUDED,
             checklist=parts.write_checklist(),
             scope=token,
             action=record.action_id,

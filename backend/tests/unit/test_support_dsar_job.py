@@ -422,6 +422,64 @@ def test_staging_wrapper_is_all_or_nothing(setup, monkeypatch, case):
             assert staged == ([b"recorded", b"xyz"] if case == "valid" else [])
 
 
+@pytest.mark.parametrize("audio,requested", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("present", [False, True])
+@pytest.mark.parametrize("other", [False, True])
+def test_profile_notices_match_each_zip_and_complete_receipt(setup, monkeypatch, audio, requested, present, other):
+    approval, client, _, _ = setup
+    approval = approval.model_copy(update={"audio": audio, "include_speech_profile": requested})
+    monkeypatch.setattr(parts, "_TARGET", 200)
+    profiles = []
+    if present:
+        profiles.append(Blob(f"{approval.uid}/speech_profile.wav", client, b"owner"))
+    if other:
+        profiles.append(Blob(f"{approval.uid}/people_profiles/other/sample.wav", client, b"other"))
+
+    def discover(*args):
+        assert requested
+        return profiles
+
+    monkeypatch.setattr(ds, "_speech_profile_blobs", discover)
+    ds.prepare_parts(approval)
+    (receipt,) = client.completed()
+    included = "Your voice profile is included in this archive."
+    excluded = "Your voice profile is not included in this archive."
+    missing = "Your voice profile was not found."
+    people = "Voice samples from other people's profiles are not included."
+    expected = (included if present else missing) if requested else excluded
+    assert receipt["speech_profile"] == expected and receipt["people_profiles"] == people
+    assert not audio or len(receipt["parts"]) > 1
+    found = 0
+    for part in receipt["parts"]:
+        with zipfile.ZipFile(io.BytesIO(client.store[part["name"]])) as archive:
+            paths = [n for n in archive.namelist() if n.startswith("audio/speech_profile/")]
+            assert all(archive.read(n) == b"owner" for n in paths)
+            found += len(paths)
+            notice = included if paths else (missing if expected == missing else excluded)
+            for name in ("README.txt", "INDEX.html"):
+                text = archive.read(name).decode()
+                assert notice in text and people in text
+                assert sum(text.count(s) for s in (included, excluded, missing)) == 1
+                assert "people_profiles/" not in text
+    assert found == int(requested and present)
+
+
+@pytest.mark.parametrize("failure", ["list", "read"])
+def test_profile_access_denied_never_completes(setup, monkeypatch, failure):
+    approval, client, _, _ = setup
+    approval = approval.model_copy(update={"include_speech_profile": True})
+
+    def denied(*args, **kwargs):
+        raise PermissionError
+
+    blob = Blob(f"{approval.uid}/speech_profile.wav", client, b"owner")
+    monkeypatch.setattr(blob, "download_to_file", denied)
+    monkeypatch.setattr(ds, "_speech_profile_blobs", denied if failure == "list" else lambda *_: [blob])
+    with pytest.raises(PermissionError):
+        ds.prepare_parts(approval)
+    assert not client.completed()
+
+
 def test_html_index_uses_visible_titles_and_local_paths_only(setup, monkeypatch):
     approval, client, _, rows = setup
     title = "予定 <script>alert(1)</script> & звонок"

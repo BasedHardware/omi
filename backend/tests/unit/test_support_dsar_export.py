@@ -310,6 +310,8 @@ def test_manifest_matches_every_file_and_audio_is_decrypted(seams):
     assert archive.read("audio/chunks/conv1/1700000000.000.opus") == b"PLAIN:opus-bytes"
     assert archive.read("audio/chunks/conv1/1700000001.000.bin") == b"raw-pcm-bytes"
     readme = archive.read("README.txt").decode()
+    assert "Your voice profile is not included in this archive." in readme
+    assert "Voice samples from other people's profiles are not included." in readme
     assert "Generated at (UTC): 2026-11-20T12:30:00Z" in readme
     assert "audio/audio_manifest.json" in readme
     assert "Decrypted objects: 2" in readme
@@ -1395,7 +1397,26 @@ def test_speech_profile_excludes_other_people_and_unverified_paths(seams):
     assert result["audio_review_required"] and result["signed_url"] is None
     with zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)) as archive:
         assert archive.read("audio/speech_profile.wav") == b"control"
+        assert b"Your voice profile is included in this archive." in archive.read("README.txt")
         assert not any("other" in path for path in archive.namelist())
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_profile_absence_requires_an_eligible_owner(seams, allowed):
+    seams.objects.clear()
+    seams.bucket_objects["speech-profiles"] = {} if allowed else {f"{UID}/speech_profile.wav": b"private"}
+
+    def chunks(uid, *, audio, recheck=False):
+        audio.account({"uid": uid, "private_cloud_sync_enabled": allowed})
+        return iter(_export_text())
+
+    dsar_export._export_chunks.side_effect = chunks
+    dsar_export.export(_args(include_speech_profile=True), _ctx(apply=True), ActionRecord(action_id="profile"))
+    with zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)) as archive:
+        readme = archive.read("README.txt").decode()
+        assert ("Your voice profile was not found." in readme) == allowed
+        assert ("Your voice profile is not included in this archive." in readme) != allowed
+        assert "audio/speech_profile.wav" not in archive.namelist()
 
 
 @pytest.mark.parametrize('apply', [False, True])
