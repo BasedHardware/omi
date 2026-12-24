@@ -290,9 +290,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node -e "const fs=require('fs'),j=require('./package.json');j.version=process.env.VERSION;fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
 
-      - name: Provision Beta .env (dev memory serving plane)
+      - name: Provision production services for Windows Beta
         shell: pwsh
-        run: Copy-Item .env.beta.example .env
+        run: Copy-Item .env.example .env
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -360,6 +360,9 @@ jobs:
         # checks out the release tag). Without --publish never it dies on a missing
         # GH_TOKEN; the real upload happens in the explicit `gh release` step below.
         run: pnpm build:win
+
+      - name: Verify packaged Windows API origins
+        run: node scripts/verify-release-origins.mjs dist/win-unpacked/resources/app.asar
 
       - name: Verify Windows installer and update manifest
         shell: pwsh

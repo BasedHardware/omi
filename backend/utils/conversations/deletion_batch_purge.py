@@ -28,7 +28,6 @@ from typing import Any, Iterator, TypedDict
 
 from google.api_core.exceptions import NotFound
 
-from config.firestore_read_levers import lever_enabled
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones
 from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
@@ -96,9 +95,7 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     """Dispatch due obligations: new deletes, lost tasks, exhausted retries, released holds."""
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
-    due = purge_jobs.due_jobs(limit=limit)
-    if lever_enabled('bpp_late_erasure_execute'):
-        due += purge_jobs.due_jobs(limit=min(limit, 4), post_window=True)
+    due = purge_jobs.due_jobs(limit=limit) + purge_jobs.due_jobs(limit=limit, post_window=True)
     erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
     if not due and not erasures and not audio:
@@ -121,7 +118,15 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
             log=logger,
         )
     counts = {'due': len(due), 'dispatched': 0, 'queued': 0, 'skipped': 0, 'enqueue_failed': 0}
+    delayed_owners: set[str] = set()
     for snapshot in due:
+        row = snapshot.to_dict() or {}
+        if row.get('post_window') is True:
+            # One delayed run covers all of an owner's due jobs (conversation_batch_purge_jobs.owner_batch).
+            if str(row.get('uid')) in delayed_owners:
+                counts['skipped'] += 1
+                continue
+            delayed_owners.add(str(row.get('uid')))
         _dispatch(snapshot, purge_jobs.COLLECTION, counts)
     if erasures:
         counts.update({'erasures_due': len(erasures), 'erasures_dispatched': 0, 'erasures_spread': 0})
@@ -189,10 +194,6 @@ def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
     job = snapshot.id
     kind = TASK_KIND.get(collection, {})
     row = snapshot.to_dict() or {}
-    if row.get('post_window') is True and not lever_enabled('bpp_late_erasure_execute'):
-        purge_jobs.claim_dispatch(job, collection=collection)  # migrate legacy due_at without dispatching
-        counts['skipped'] += 1
-        return False
     if purge_jobs.lease_held(row):
         counts['skipped'] += 1  # a run owns it; claim_dispatch would refuse too
         return False
