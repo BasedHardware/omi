@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Memories now loads every page in order and keeps your previous list if a refresh is interrupted."
+  ]
+}
