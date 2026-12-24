@@ -54,6 +54,7 @@ intake:
   keepStagedAudio: ""
   # GO_BATCH_SAVE_SESSION_AUDIO: ask Python to save a published session's playable audio. "" or "on" is on; "off" asks for nothing, and the sessions stay owed.
   saveSessionAudio: ""
+  chunkRecovery: "off"
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true
