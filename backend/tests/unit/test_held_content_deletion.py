@@ -1,5 +1,6 @@
 """Hermetic held-custody deletion: real cleanup code, injected storage/DB boundaries."""
 
+from collections import deque
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -8,6 +9,7 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from database import batch_pipeline_purge, legal_holds, user_data_deletion
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.observability import held_content
 from utils.other import storage
 from utils.sync import cap_hold_recovery as recovery
 from utils.sync.cap_hold_erasure import terminal_receipts
@@ -338,3 +340,18 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
     legal_holds.place_legal_hold('synthetic', issuer='admin', active=False)
     assert await recovery.finish_handoff('synthetic', snapshot, row)
     assert not objects
+
+
+def test_deferred_cleanup_counter_and_rolling_threshold(artifacts, authority, monkeypatch, caplog):
+    row, _, _, _, snapshot = artifacts
+    legal_holds.place_legal_hold('synthetic', issuer='admin')
+    monkeypatch.setattr(held_content, '_deferred_times', deque(maxlen=10))
+    monkeypatch.setattr(held_content, 'time', SimpleNamespace(monotonic=Mock(side_effect=[0] + [901] * 10)))
+    count = held_content.ERASURE.labels(outcome='deferred')
+    before = count._value.get()
+    for _ in range(10):
+        assert not recovery._erase_after_processing('synthetic', snapshot, row)
+    assert 'deferred_threshold' not in caplog.text
+    assert not recovery._erase_after_processing('synthetic', snapshot, row)
+    assert caplog.text.count('deferred_threshold') == 1
+    assert count._value.get() == before + 11

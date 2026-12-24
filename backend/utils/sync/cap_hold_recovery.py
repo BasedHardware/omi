@@ -26,7 +26,7 @@ from utils import funded_processing
 from utils.batch_pipeline import cap_hold_admission, go_backfill
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import erase as _erase
-from utils.observability.held_content import record_recovery, record_pacing
+from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
 from utils.observability.reasons import HeldRecoverySkipOutcome
 from utils.observability.stt_cap_dispatch import record_reconciliation
 from utils.sync.cap_recovery_audio import prepare as prepare_audio
@@ -435,6 +435,7 @@ def _erase_after_processing(uid: str, snapshot: Any, row: dict) -> bool:
     try:
         _erase(uid, snapshot, row)
     except Exception as error:
+        record_deferred_erasure()
         logger.warning('event=cap_hold_erasure outcome=deferred exception_type=%s', type(error).__name__)
         return False
     return True
