@@ -8,7 +8,7 @@
   ],
   "timezone": "utc",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5m",
   "time": {
     "from": "now-2d",
@@ -1734,13 +1734,117 @@
       }
     },
     {
+      "id": 240,
+      "type": "timeseries",
+      "title": "People with stuck recordings (30 days)",
+      "description": "Distinct people with a recording stuck for over a day, measured hourly. Refused = the phone keeps being refused and the upload was never accepted. Held = the server has the upload but it has no final status; plan holds are excluded. Either = distinct people in one or both, so it is less than the sum. Each person counts once per line, under the cause of their oldest stuck recording. Refused starts 24 hours after the recorder ships. Not counted: transcripts committed but not yet shown, Go batch sessions, and phones that made no attempt in the last day.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "interval": "1h",
+      "timeFrom": "30d",
+      "hideTimeOverride": true,
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "refId": "A",
+          "expr": "sum by (symptom) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h])))))",
+          "format": "time_series",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{symptom}}",
+          "interval": "1h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "refId": "B",
+          "expr": "sum by (cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h])))))",
+          "format": "time_series",
+          "instant": false,
+          "range": true,
+          "legendFormat": "refused: {{cause}}",
+          "interval": "1h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "refId": "C",
+          "expr": "sum by (cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h])))))",
+          "format": "time_series",
+          "instant": false,
+          "range": true,
+          "legendFormat": "held: {{cause}}",
+          "interval": "1h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "refId": "D",
+          "expr": "sum by (age) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"either\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"either\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"either\"}[2h])))))",
+          "format": "time_series",
+          "instant": false,
+          "range": true,
+          "legendFormat": "either, oldest {{age}}",
+          "interval": "1h"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": 7200000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "diff"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
       "id": 230,
       "type": "row",
       "title": "Waiting work, item by item",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 29,
         "w": 24,
         "h": 1
       },
@@ -1757,7 +1861,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 30,
         "w": 15,
         "h": 14
       },
@@ -2010,7 +2114,7 @@
       },
       "gridPos": {
         "x": 15,
-        "y": 21,
+        "y": 30,
         "w": 9,
         "h": 14
       },
@@ -2257,7 +2361,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 44,
         "w": 24,
         "h": 1
       },
@@ -2273,7 +2377,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 1,
+            "y": 10,
             "w": 6,
             "h": 5
           },
@@ -2341,7 +2445,7 @@
           },
           "gridPos": {
             "x": 6,
-            "y": 1,
+            "y": 10,
             "w": 6,
             "h": 5
           },
@@ -2396,7 +2500,7 @@
           "title": "Known gaps (not measured yet)",
           "gridPos": {
             "x": 12,
-            "y": 1,
+            "y": 10,
             "w": 12,
             "h": 5
           },
@@ -2418,7 +2522,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 6,
+            "y": 15,
             "w": 24,
             "h": 6
           },
@@ -2492,7 +2596,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 45,
         "w": 24,
         "h": 1
       },
@@ -2508,7 +2612,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 13,
+            "y": 22,
             "w": 24,
             "h": 20
           },
@@ -2883,7 +2987,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 33,
+            "y": 42,
             "w": 24,
             "h": 7
           },
@@ -2940,7 +3044,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 46,
         "w": 24,
         "h": 1
       },
@@ -2956,7 +3060,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 41,
+            "y": 50,
             "w": 24,
             "h": 20
           },
@@ -3331,7 +3435,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 61,
+            "y": 70,
             "w": 24,
             "h": 7
           },
@@ -3388,7 +3492,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 47,
         "w": 24,
         "h": 1
       },
@@ -3404,7 +3508,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 69,
+            "y": 78,
             "w": 24,
             "h": 8
           },
@@ -3779,7 +3883,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 77,
+            "y": 86,
             "w": 24,
             "h": 7
           },
@@ -3838,7 +3942,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 84,
+            "y": 93,
             "w": 8,
             "h": 5
           },
@@ -3917,7 +4021,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 8,
-            "y": 84,
+            "y": 93,
             "w": 16,
             "h": 5
           },
@@ -3971,7 +4075,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 48,
         "w": 24,
         "h": 1
       },
@@ -3987,7 +4091,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 90,
+            "y": 99,
             "w": 24,
             "h": 4
           },
@@ -4094,7 +4198,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 94,
+            "y": 103,
             "w": 24,
             "h": 20
           },
@@ -4469,7 +4573,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 114,
+            "y": 123,
             "w": 24,
             "h": 7
           },
@@ -4529,7 +4633,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 0,
-            "y": 121,
+            "y": 130,
             "w": 24,
             "h": 7
           },
@@ -4627,7 +4731,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 0,
-            "y": 128,
+            "y": 137,
             "w": 24,
             "h": 7
           },
@@ -4735,7 +4839,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 49,
         "w": 24,
         "h": 1
       },
@@ -4751,7 +4855,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 136,
+            "y": 145,
             "w": 24,
             "h": 6
           },
@@ -5126,7 +5230,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 142,
+            "y": 151,
             "w": 24,
             "h": 7
           },
@@ -5183,7 +5287,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 50,
         "w": 24,
         "h": 1
       },
@@ -5199,7 +5303,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 150,
+            "y": 159,
             "w": 24,
             "h": 6
           },
@@ -5559,7 +5663,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 51,
         "w": 24,
         "h": 1
       },
@@ -5576,7 +5680,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 0,
-            "y": 157,
+            "y": 166,
             "w": 12,
             "h": 8
           },
@@ -5648,7 +5752,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 12,
-            "y": 157,
+            "y": 166,
             "w": 12,
             "h": 8
           },
