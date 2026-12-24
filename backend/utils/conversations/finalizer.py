@@ -192,6 +192,11 @@ def _record_registration_required(row: dict[str, Any]) -> bool:
         and not row.get('discarded')
         and not server_batch_proven_empty(row)
         and not _go_holds_only_audio(row)
+        and not (
+            isinstance(row.get('live_archive_repair'), dict)
+            and row['live_archive_repair'].get('state') == 'completed'
+            and row.get('has_content') is True
+        )
     )
 
 
