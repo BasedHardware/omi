@@ -88,7 +88,8 @@ func TestKeywordOnlyConversationSearch(t *testing.T) {
 
 func TestConversations(t *testing.T) {
 	f := openFixture(t)
-	f.seed(t, "conversations/c", doc{"created_at": f.s.Clock.Now(), "structured": doc{"overview": "ok"}, "transcript_segments": "secret", "folder_id": "f"})
+	start := f.s.Clock.Now().UTC()
+	f.seed(t, "conversations/c", doc{"created_at": start, "started_at": start, "structured": doc{"overview": "ok"}, "transcript_segments": "secret", "folder_id": "f"})
 	f.seed(t, "folders/f", doc{"name": "Work"})
 	f.seed(t, "conversations/l", doc{"is_locked": true, "created_at": f.s.Clock.Now()})
 	f.results = Results{Vectors: true, Keyword: true, Hits: []Hit{{"c", 1}, {"l", 1}}}
@@ -105,6 +106,9 @@ func TestConversations(t *testing.T) {
 	f.request(t, remove, path, "", 200)
 	if len(f.cleaned) != 3 || !f.b.Exists(t, "users/"+owner+"/deleted_conversations/c") || f.b.Exists(t, "users/"+owner+"/conversations/c") {
 		t.Fatal("cleanup")
+	}
+	if f.get(t, "users/"+owner+"/deleted_conversations/c")["started_at"] != start {
+		t.Fatal("lost recording start")
 	}
 	f.request(t, remove, path, "", 404)
 }

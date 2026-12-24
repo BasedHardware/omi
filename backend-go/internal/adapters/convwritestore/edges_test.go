@@ -168,11 +168,16 @@ func TestDelete(t *testing.T) {
 	for _, outcome := range []string{"tombstoned", "accepted_deferred", "held_deferred"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := open(t, nil)
-			f.seed(t, "id", nil)
+			start := time.Unix(90, 0).UTC()
+			f.seed(t, "id", row{"started_at": start, "sync_merged_from": []string{"donor"}})
 			f.ports.outcome = outcome
 			out := f.send(t, "DELETE", "id?cascade=true", "", 204)
 			if out["outcome"] != outcome || !f.bench.Exists(t, "users/owner/deleted_conversations/id") || !f.bench.Exists(t, "users/owner/test_obligations/id") {
 				t.Fatal(out)
+			}
+			marker, err := f.bench.Raw.Doc("users/owner/deleted_conversations/id").Get(t.Context())
+			if err != nil || marker.Data()["started_at"] != start || marker.Data()["has_merged_sources"] != true || marker.Data()["sync_merged_from"] != nil {
+				t.Fatalf("missing or excessive merge evidence: %v", err)
 			}
 			if outcome == "tombstoned" {
 				if !slices.Equal(f.ports.effects, []string{"frames", "conversation-vectors", "gcs-audio", "task-vectors"}) {
