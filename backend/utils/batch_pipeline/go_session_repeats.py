@@ -15,7 +15,7 @@ from google.api_core.exceptions import NotFound
 from prometheus_client import Counter
 
 from config.refactor_modes import repeat_audio_trim_enabled
-from utils.batch_pipeline import go_session, wal_overlap
+from utils.batch_pipeline import go_session, pcm_overlap
 from utils.batch_pipeline.audio import RATE
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.session_objects import fetch_session_audio, is_session_item
@@ -40,7 +40,7 @@ def eligible(intake_context, *, device, platform, conversation, record, decode, 
         content_id
         and go_session_receipts_replay()
         and repeat_audio_trim_enabled()
-        and wal_overlap.eligible(
+        and pcm_overlap.eligible(
             intake_context,
             device=device,
             platform=platform,
@@ -99,7 +99,7 @@ class Repeats:
 
     def trim(self, unit):
         self.received_bytes += len(unit.wav)
-        if not wal_overlap.trimmable(unit, time.time()):
+        if not pcm_overlap.trimmable(unit, time.time()):
             return [unit]
         try:
             return self._trim(unit)
@@ -110,27 +110,27 @@ class Repeats:
 
     def _trim(self, unit):
         start, end = unit.capture_at, unit.capture_at + unit.duration_seconds
-        slop = wal_overlap.CLOCK_SLOP / RATE
+        slop = pcm_overlap.CLOCK_SLOP / RATE
         held = go_session.repeats(self.uid, {**self.scope, 'capture_start': start - slop, 'capture_end': end + slop})
         if not held:
             return [unit]
-        data = wal_overlap.pcm(unit.wav)
+        data = pcm_overlap.pcm(unit.wav)
         matches, keys = [], set()
         for chunk in held:
             prior = self._audio(chunk)
             if prior is None:
                 continue
-            shared = wal_overlap.shared_samples(data, prior, round((chunk['capture_start'] - start) * RATE))
+            shared = pcm_overlap.shared_samples(data, prior, round((chunk['capture_start'] - start) * RATE))
             if shared and self._still_live(chunk):
                 matches.extend(shared)
                 keys.add(chunk['key'])
         if not matches:
             return [unit]
         count = len(data) // 2
-        ranges = wal_overlap.uncovered_samples(count, matches)
+        ranges = pcm_overlap.uncovered_samples(count, matches)
         if len(ranges) > MAX_PIECES:
             return [unit]
-        pieces = list(wal_overlap.slice_units(unit, ranges))
+        pieces = list(pcm_overlap.slice_units(unit, ranges))
         seconds = (count - sum(stop - begin for begin, stop in ranges)) / RATE
         self.covered |= keys
         self.trimmed_seconds += seconds
@@ -155,7 +155,7 @@ class Repeats:
             if not is_session_item(artifacts, item):
                 return None  # Never fall back to another store's object.
             try:
-                data = wal_overlap.pcm(fetch_session_audio(artifacts, item))
+                data = pcm_overlap.pcm(fetch_session_audio(artifacts, item))
             except NotFound:
                 data = None  # Retention or erasure removed the proof.
             if len(self._prior) == PRIOR_CACHE:

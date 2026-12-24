@@ -523,7 +523,7 @@ async def admit_session_upload(
     byok=False,
     client_platform=None,
     allowance_claim=None,
-    trim_repeats=True,
+    trim_repeats: object = True,  # object: intake.py unpacks an optional backfill into these keywords
 ):
     arguments = dict(locals())
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.

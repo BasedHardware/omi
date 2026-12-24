@@ -16,11 +16,11 @@ from database.batch_engine_pin import EnginePin
 from utils.batch_pipeline import go_session, go_session_intake, go_session_repeats
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.contracts import Priority, WorkItem
-from utils.batch_pipeline.wal_overlap import pcm
+from utils.batch_pipeline.pcm_overlap import pcm
 
 OWNER = 'synthetic-owner'
 CONTENT = 'c' * 64
-NOW = 1_790_000_000.0
+NOW = 1_790_000_000.0  # A past capture time: trusted by the clock checks.
 
 
 def samples(seconds, seed):
@@ -75,7 +75,6 @@ def held(monkeypatch):
     monkeypatch.setattr(go_session, 'repeats', state.listed)
     monkeypatch.setattr(go_session_repeats, 'fetch_session_audio', state.fetch)
     monkeypatch.setattr(go_session_repeats, 'is_session_item', lambda artifacts, item: True)
-    monkeypatch.setattr(go_session_repeats.time, 'time', lambda: NOW)
     return state
 
 
@@ -243,11 +242,9 @@ def edge(monkeypatch, held):
     monkeypatch.delenv('BATCH_REPEAT_AUDIO_TRIM_ENABLED', raising=False)
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _, **__: True)
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
     monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
     monkeypatch.setattr(go_session_intake, 'artifacts_for', lambda store: object())
-    monkeypatch.setattr(go_session_intake, 'upload_decoder', lambda *args: None)
-    monkeypatch.setattr(go_session_repeats, 'conversation_row', lambda uid, cid: held.rows.get(cid))
     from utils.capture import batch_coverage
     from utils.conversations.v3 import triggers
 
