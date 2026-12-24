@@ -1,11 +1,14 @@
 """Hermetic held-custody deletion: real cleanup code, injected storage/DB boundaries."""
 
 from collections import deque
+from contextvars import Context
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.cloud.firestore_v1 import transactional
 
 from database import batch_pipeline_purge, legal_holds, user_data_deletion
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -27,6 +30,29 @@ def authority(monkeypatch):
     client = StrictFirestore(require_begun=True)
     monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **kwargs: client)
     return client
+
+
+ERASE_GATE = ('go_session_erase_gates', 'synthetic')
+ACCOUNT_GATE = ('legal_hold_deletion_gates', 'synthetic')
+ACTIVE_HOLD = {'schema_version': 'legal_hold.v1', 'active': True, 'issuer': 'admin'}
+ERASE_LIMITS = {'timeout': legal_holds.ERASE_RPC_SECONDS, 'retry': None}
+
+
+def _expire(authority):
+    authority.rows[ERASE_GATE]['expires_at'] -= timedelta(seconds=60)
+
+
+def _live_write(authority):
+    """The owner's own audio, stored by a different worker."""
+    with legal_holds.external_write_fence('synthetic', firestore_client=authority):
+        pass
+
+    @transactional
+    def publish(tx):
+        with legal_holds.external_write_fence('synthetic', firestore_client=authority, transaction=tx):
+            pass
+
+    publish(authority.transaction())
 
 
 @pytest.fixture
@@ -75,17 +101,18 @@ def test_erasure_removes_source_fragments_frozen_pieces_and_sidecars_before_mani
                 'terminal_receipts': terminal_receipts(row),
                 'stage_fragment_ids': ['fragment'],
                 'next_attempt_at': recovery.cap_hold.RETAINED_NEXT_ATTEMPT_AT,
-            }
+            },
+            **ERASE_LIMITS,
         )
     else:
-        snapshot.reference.delete.assert_called_once_with()
+        snapshot.reference.delete.assert_called_once_with(**ERASE_LIMITS)
         snapshot.reference.set.assert_not_called()
     # Repeating after a lost cleanup reply tolerates already removed objects.
     recovery._erase('synthetic', snapshot, row)
     assert not objects
 
 
-def test_erasure_failure_retains_manifest_and_retry_removes_remaining_objects(artifacts):
+def test_erasure_failure_retains_manifest_and_retry_removes_remaining_objects(artifacts, authority):
     row, paths, objects, fault, snapshot = artifacts
     fault.path = row['metadata_path']
     with pytest.raises(RuntimeError, match='storage unavailable'):
@@ -94,9 +121,17 @@ def test_erasure_failure_retains_manifest_and_retry_removes_remaining_objects(ar
     snapshot.reference.set.assert_not_called()
     assert fault.path in objects
     fault.path = None
+    # The failed delete may still land, so the gate keeps a hold and a retry out until it expires.
+    for blocked in (
+        lambda: legal_holds.place_legal_hold('synthetic', issuer='admin'),
+        lambda: recovery._erase('synthetic', snapshot, row),
+    ):
+        with pytest.raises(legal_holds.DestructiveOperationInProgress):
+            blocked()
+    _expire(authority)
     recovery._erase('synthetic', snapshot, row)
     assert not objects
-    snapshot.reference.delete.assert_called_once_with()
+    snapshot.reference.delete.assert_called_once_with(**ERASE_LIMITS)
 
 
 def test_erasure_never_deletes_another_owners_object(artifacts):
@@ -284,7 +319,10 @@ def test_v4_purge_reads_new_ingest_proofs_and_repeated_tombstone_keeps_barrier(a
     assert snapshot.reference.set.call_args.args[0] == tombstone
 
 
-@pytest.mark.parametrize('condition', ['active', 'unavailable', 'late', 'late_error', 'temporary'])
+@pytest.mark.parametrize(
+    'condition',
+    ['active', 'unavailable', 'busy', 'account_gate', 'late', 'late_error', 'temporary', 'expired', 'taken', 'slow'],
+)
 def test_recovery_keeps_source_and_manifest_when_deletion_is_blocked(artifacts, authority, monkeypatch, condition):
     row, _, _, _, snapshot = artifacts
     path = row['audio_path']
@@ -296,15 +334,20 @@ def test_recovery_keeps_source_and_manifest_when_deletion_is_blocked(artifacts, 
         versions = listing(**kwargs)
         if condition == 'late':
             # Simulate a hold becoming visible after admission but before the generation is deleted.
-            authority.rows[('legal_holds', 'synthetic')] = {
-                'schema_version': 'legal_hold.v1',
-                'active': True,
-                'issuer': 'admin',
-            }
+            authority.rows[('legal_holds', 'synthetic')] = dict(ACTIVE_HOLD)
         if condition == 'late_error':
             monkeypatch.setattr(
-                legal_holds, 'mark_remote_erasure', Mock(side_effect=NotFound('authority missing', response=Mock()))
+                legal_holds,
+                '_background_erase_transaction',
+                Mock(side_effect=NotFound('authority missing', response=Mock())),
             )
+        if condition == 'expired':
+            _expire(authority)
+        if condition == 'taken':
+            authority.rows[ERASE_GATE]['token'] = 'go'
+        if condition == 'slow':
+            clock = Mock(monotonic=Mock(side_effect=[0, 11]))
+            monkeypatch.setattr(legal_holds, 'time', clock)
         if condition == 'temporary':
             versions[0].temporary_hold = True
         return versions
@@ -316,12 +359,68 @@ def test_recovery_keeps_source_and_manifest_when_deletion_is_blocked(artifacts, 
         legal_holds.place_legal_hold('synthetic', issuer='admin')
     if condition == 'unavailable':
         monkeypatch.setattr(authority, 'transaction', Mock(side_effect=RuntimeError('unavailable')))
+    if condition == 'busy':
+        legal_holds._hold_background_erase_gate('synthetic', 'go', authority, renew=False)
+    if condition == 'account_gate':
+        legal_holds.acquire_destructive_operation('synthetic', kind='account_deletion', token='wipe')
     recovery._settle_and_erase('synthetic', snapshot, row)
     assert not bucket.deletes
     assert (path, 1) in bucket.live
     snapshot.reference.delete.assert_not_called()
     snapshot.reference.set.assert_not_called()
     snapshot.reference.update.assert_not_called()
+
+
+def test_background_cleanup_refuses_a_new_hold_but_not_the_owners_live_audio(artifacts, authority, monkeypatch):
+    row, _, _, _, snapshot = artifacts
+    path = row['audio_path']
+    bucket = _VersionedBucket([(path, 1, False), (path, 2, True)])
+    original, expiries = bucket._delete, []
+
+    def delete(name, generation, **kwargs):
+        Context().run(_live_write, authority)
+        with pytest.raises(legal_holds.DestructiveOperationInProgress):
+            legal_holds.place_legal_hold('synthetic', issuer='admin')
+        assert kwargs['timeout'] == legal_holds.ERASE_RPC_SECONDS and kwargs['retry'] is None
+        expiries.append(authority.rows[ERASE_GATE]['expires_at'])
+        original(name, generation, **kwargs)
+
+    monkeypatch.setattr(bucket, '_delete', delete)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
+    recovery._erase('synthetic', snapshot, {'audio_path': path})
+    assert not bucket.live and expiries[1] > expiries[0]  # Every delete renews the gate.
+    snapshot.reference.delete.assert_called_once_with(**ERASE_LIMITS)
+    assert ACCOUNT_GATE not in authority.rows and ERASE_GATE not in authority.rows
+    legal_holds.place_legal_hold('synthetic', issuer='admin')
+
+
+def test_hold_after_the_last_object_keeps_the_manifest(artifacts, authority, monkeypatch):
+    row, _, _, _, snapshot = artifacts
+
+    def list_blobs(**kwargs):
+        authority.rows[('legal_holds', 'synthetic')] = dict(ACTIVE_HOLD)
+        return []
+
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(
+        recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: SimpleNamespace(list_blobs=list_blobs)
+    )
+    with pytest.raises(legal_holds.LegalHoldActive):
+        recovery._erase('synthetic', snapshot, {'audio_path': row['audio_path']})
+    snapshot.reference.delete.assert_not_called()
+
+
+def test_owner_cancellation_still_erases_under_the_account_gate(artifacts, authority, monkeypatch):
+    row, _, objects, _, snapshot = artifacts
+    with legal_holds.destructive_operation_gate('synthetic', kind=legal_holds.AUDIO_GATE_KIND):
+        with pytest.raises(legal_holds.DestructiveOperationInProgress):
+            Context().run(_live_write, authority)
+        recovery._erase('synthetic', snapshot, row)
+        assert ERASE_GATE not in authority.rows
+    assert not objects
+    snapshot.reference.delete.assert_called_once_with()
+    assert authority.rows[ACCOUNT_GATE]['state'] == 'completed'
 
 
 async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_recognition(
