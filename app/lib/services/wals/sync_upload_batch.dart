@@ -640,6 +640,10 @@ class SyncUploadDrain {
   final _unknown = Set<Wal>.identity();
   final _excludedByConversation = <String, Set<Wal>>{};
   final _excluded = Set<Wal>.identity();
+  // Excluded rows whose answer can change without a deadline: a field changed, or a hold with no end time.
+  final _askAgain = Set<Wal>.identity();
+  // Earliest time any excluded row's wait can end by itself.
+  int _nextWaitEndMs = untilChanged;
   final _admitted = Set<Wal>.identity();
   var _ordered = _DrainQueue();
   WalTrackedList? _source;
@@ -648,6 +652,12 @@ class SyncUploadDrain {
   int? _lastRefreshNow;
   int? _nextClockChange;
   Map<Wal, String>? _deviceGroups;
+
+  /// Answers of the `hold` callback: send now, ask at every chance, or wait for a change. Any other value is
+  /// the epoch millisecond the wait ends.
+  static const ready = 0;
+  static const unbounded = 1;
+  static const untilChanged = 0x7fffffffffffffff;
 
   // Candidate inspections, including queue skips and sibling lookups. Sorting
   // compares cached priorities, not admission predicates or ledger rows.
@@ -724,11 +734,15 @@ class SyncUploadDrain {
 
   /// Reindexing preserves the scan's wait decisions. Only a full scan, a
   /// newly eligible row or a lapsed conversation sibling consults waits again.
-  void refresh(WalTrackedList active, int now, bool Function(Wal) admits, {required bool fullScan}) {
+  void refresh(WalTrackedList active, int now, int Function(Wal) hold, {required bool fullScan}) {
     final rebuild = fullScan || _needsReindex(active, now);
     if (fullScan) {
       _excluded.clear();
       _admitted.clear();
+      _askAgain.clear();
+      _nextWaitEndMs = untilChanged;
+    } else {
+      _askAgain.addAll(_changed.where(_excluded.contains));
     }
     if (rebuild) {
       _ordered = _DrainQueue();
@@ -765,9 +779,16 @@ class SyncUploadDrain {
         _excluded.remove(wal);
         continue;
       }
-      if (_excluded.contains(wal) || (!_admitted.contains(wal) && !admits(wal))) {
+      if (_excluded.contains(wal)) {
         _exclude(wal);
         continue;
+      }
+      if (!_admitted.contains(wal)) {
+        final until = hold(wal);
+        if (until != ready) {
+          _exclude(wal, until);
+          continue;
+        }
       }
       _admitted.add(wal);
       _enqueue(row, !rebuild);
@@ -792,18 +813,51 @@ class SyncUploadDrain {
 
   void retire(Wal wal) => _rows[wal]!.retired = true;
 
-  void _exclude(Wal wal) {
+  void _exclude(Wal wal, [int? until]) {
     retire(wal);
+    if (until == unbounded) {
+      _askAgain.add(wal);
+    } else if (until != null && until < _nextWaitEndMs) {
+      _nextWaitEndMs = until;
+    }
     _admitted.remove(wal);
     _excluded.add(wal);
     final id = wal.conversationId;
     if (id != null) (_excludedByConversation[id] ??= Set<Wal>.identity()).add(wal);
   }
 
-  void exclude(List<Wal> stale) {
-    for (final wal in stale) {
-      _exclude(wal);
+  /// Drops every held row of [batch] and of the recording it belongs to. One refusal holds a whole
+  /// recording, so the rest of it must not come back one stale batch at a time.
+  bool excludeHeld(List<Wal> batch, int Function(Wal) hold) {
+    var held = false;
+    for (final wal in batch) {
+      final until = hold(wal);
+      if (until == ready) continue;
+      held = true;
+      _exclude(wal, until);
     }
+    if (!held) return false;
+    for (final wal in _byBatchKey[_batchKey(batch.first)]!.pending(_admitted.contains).toList()) {
+      candidateVisits++;
+      final until = hold(wal);
+      if (until != ready) _exclude(wal, until);
+    }
+    return true;
+  }
+
+  /// Whether a row left out so far could be sent now. Asked when nothing else is pending: a scan of the
+  /// whole ledger can only find work once a wait has ended or a left-out row has changed.
+  bool mayAdmit(int nowMs, int Function(Wal) hold) {
+    if (nowMs >= _nextWaitEndMs) return true;
+    for (final wal in _askAgain.toList()) {
+      candidateVisits++;
+      final until = _excluded.contains(wal) ? hold(wal) : untilChanged;
+      if (until == ready) return true;
+      if (until == unbounded) continue;
+      _askAgain.remove(wal);
+      if (until < _nextWaitEndMs) _nextWaitEndMs = until;
+    }
+    return false;
   }
 
   Iterable<Wal> conversation(String id) sync* {
@@ -813,13 +867,13 @@ class SyncUploadDrain {
     }
   }
 
-  bool rejoinSiblings(String id, int now, bool Function(Wal) admits) {
+  bool rejoinSiblings(String id, int now, int Function(Wal) hold) {
     final siblings = _excludedByConversation[id];
     if (siblings == null || siblings.isEmpty) return false;
     final before = siblings.length;
     siblings.removeWhere((wal) {
       candidateVisits++;
-      if (!admits(wal)) return false;
+      if (hold(wal) != ready) return false;
       _excluded.remove(wal);
       _admitted.add(wal);
       // The old position may still be in either queue behind a ready WAL.

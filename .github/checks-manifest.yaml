@@ -920,6 +920,11 @@ checks:
     triggers: ["desktop/macos/Desktop/Sources/AuthService.swift", "desktop/macos/Desktop/Sources/Auth/AuthService+ErrorLogging.swift", "desktop/macos/Desktop/Sources/AppState/AppState+ListenEvents.swift", "desktop/macos/Desktop/Sources/Chat/AgentRuntimeProcess.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationsPage.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/MemoriesPage.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/TasksPage.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalsAIService.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/MemoryExtraction/MemoryAssistant.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationService.swift", "desktop/macos/agent/src/adapters/acp.ts", "desktop/macos/scripts/tests/test_log_privacy.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR #29636 fixed diagnostic output containing response data. Check the arguments at the logging sites as well as the formatters."
+  - id: ios-exported-system-imports
+    command: ["python3", "app/scripts/verify_ios_system_imports_test.py"]
+    triggers: ["app/scripts/verify_ios_system_imports.py", "app/scripts/verify_ios_system_imports_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "iOS 1898 required AccessorySetupKit on iOS 15.1. Verify both TestFlight publishers check every exported binary for strong imports."
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]

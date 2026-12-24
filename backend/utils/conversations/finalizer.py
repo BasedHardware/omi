@@ -31,6 +31,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.sync.processing_hold import ProcessingDeferred
 from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
+from database import conversation_tombstones
 from database import finalization_tasks
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
@@ -39,6 +40,7 @@ from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
+from utils.conversations.deleted_upload import remove_deleted_upload
 from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.duplicate_capture import link_duplicate_captures
@@ -214,6 +216,28 @@ async def _await_live_archive_commit(uid: str, conversation_id: str, conversatio
             break
         conversation_data = latest
     return conversation_data
+
+
+async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data: dict) -> bool:
+    """A delete of an uploaded recording wins, by row id or by client session id.
+
+    A tombstoned row id is left for the delete that owns it. Only the session id has no owner
+    for the row, so this removes it. An unreadable legal hold raises: the job retries and nothing
+    is erased.
+    """
+    session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
+    if not session_id:
+        return False
+
+    def delete_wins() -> bool:
+        if conversation_tombstones.is_deleted(uid, conversation_id):
+            return True
+        if not conversation_tombstones.is_deleted(uid, session_id):
+            return False
+        remove_deleted_upload(uid, conversation_id)
+        return True
+
+    return await run_blocking(db_executor, delete_wins)
 
 
 async def _wait_for_audio(
@@ -559,6 +583,10 @@ async def _finalize_admitted_conversation(
                 uid,
                 conversation_id,
             )
+            return ConversationFinalizationDisposition.fenced
+
+        # A delete that committed while the notes were written still wins: no derived effects.
+        if await _upload_was_deleted(uid, conversation_id, conversation_data):
             return ConversationFinalizationDisposition.fenced
 
         # Completed replays skip the coordinator but still owe registration.
@@ -925,6 +953,8 @@ async def _load_admitted_conversation(
         read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
         include_transcript_decode_status=verify_transcript,
     )
+    if conversation_data and await _upload_was_deleted(uid, conversation_id, conversation_data):
+        return ConversationFinalizationDisposition.fenced, None, None
     if not conversation_data:
         # A prior delivery can have durably completed fanout just before the
         # worker crashes.  Preserve that acknowledgement even if the row is
@@ -942,11 +972,7 @@ async def _load_admitted_conversation(
             raise ConversationFinalizationError('missing_conversation_fanout_claim_conflict')
         # A deleted conversation is a successful no-fanout outcome. Retrying
         # its lease would only risk resurrecting a stale processor result.
-        logger.info(
-            'persisted conversation finalization fenced because row is missing uid=%s conversation=%s',
-            uid,
-            conversation_id,
-        )
+        logger.info('persisted conversation finalization fenced because row is missing')
         return ConversationFinalizationDisposition.fenced, None, None
 
     if not python_owns_finalization(conversation_data):

@@ -295,6 +295,8 @@ def test_public_raw_dictionary_projections_remove_all_internal_fields(level):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 async def test_actual_app_and_developer_webhook_payloads_are_public(monkeypatch, level):
+    monkeypatch.setattr(apps, 'deleted_ids', lambda uid, ids: set())
+    monkeypatch.setattr(webhooks, 'deleted_ids', lambda uid, ids: set())
     c = internal_conversation(level)
     stored = db.encode_conversation_for_write('owner', c.model_dump(), level)
     stored['data_protection_level'] = level

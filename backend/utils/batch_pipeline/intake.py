@@ -15,6 +15,7 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from config import mobile_late_upload
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
 from config.batch_pipeline import python_intake_refused
@@ -887,6 +888,19 @@ def _desktop_record_origin(provider, target, source, policy, user, language) -> 
     )
 
 
+async def _mobile_upload_files(store, uid, content_id, paths, decode):
+    if decode is not None or not mobile_late_upload.guard_active():
+        return ()
+    from database.mobile_late_identity import require_unclaimed, standard_files
+
+    files = await run_blocking(sync_executor, standard_files, uid, content_id, paths)
+    if files:
+        # Check after resolving the pin. An already-Go owner cannot take a new late claim.
+        # A first handoff or a Python admission repeats this read in its writing transaction.
+        await run_blocking(db_executor, store.run, lambda tx: require_unclaimed(tx, uid, content_id, files))
+    return files
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -992,13 +1006,11 @@ async def accept_upload(
         )
         if existing_response is not None:
             return existing_response
-        previous = _row_to_admit_over(previous)
-        pin = routing_pin
-        if pin is None:
-            try:
-                pin = await go_session_intake.admission_pin(uid, store)
-            except go_session_intake.GoAdmissionUnavailable as error:
-                return go_session_intake.pin_unavailable_response(error)
+        previous = _row_to_admit_over(previous, routing_pin if replay_eligible else None, repair_job_id)
+        pin = await _pin_or_reply(store, routing_pin, previous, uid, conversation_id, repair_job_id)
+        if not isinstance(pin, EnginePin):
+            return pin
+        mobile_wal_ids = await _mobile_upload_files(store, uid, content_id, paths, decode)
         byok_on_python = byok_held_on_python(uid, byok_enabled)  # SCA-4373 BYOK percent
         if backfill and pin.admits_go and admission_store is None:
             backfill = replace(backfill, pinned_hold=True)
@@ -1102,6 +1114,7 @@ async def accept_upload(
                     previous,
                     mode,
                     policy,
+                    mobile_wal_ids=mobile_wal_ids,
                     exclusions=(
                         byok_on_python,
                         repair_job_id,
@@ -1318,7 +1331,8 @@ async def accept_upload(
             ),
             upload_arguments,
             evidence,
-            check_overlap=check_overlap,
+            # Coalescing acknowledges its own receipt before the per-file transaction.
+            check_overlap=any((check_overlap, mobile_wal_ids)),
         )
         if held_response is not None:
             return held_response
@@ -1697,6 +1711,7 @@ async def accept_upload(
                     else None
                 ),
                 wal_overlap_commit=overlap.commit if overlap is not None else None,
+                mobile_wal_ids=mobile_wal_ids,
             )
 
         outcome = await admit_prepared()
@@ -1720,12 +1735,9 @@ async def accept_upload(
                 batch_rollout.python_intake('error', python_reason).inc()
                 raise
             # Handback can have restored this very upload since the receipt read.
-            restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
-            if restored.get('engine') == 'go':
-                future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-                if restored.get('status') == 'owner_cancelled':
-                    return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
-                return await go_session_intake.prior_go_response(uid, restored, conversation_id, store=store)
+            response, adopt = await _restored_reply(store, uid, content_id, conversation_id, adopt, len(paths), lane)
+            if response is not None:
+                return response
             wakes.clear()
             phase = 'admission_retry'
             outcome = await admit_prepared()
@@ -1762,9 +1774,50 @@ async def accept_upload(
             await run_blocking(sync_executor, shutil.rmtree, sample_directory, True)
 
 
-def _row_to_admit_over(previous: dict) -> dict:
-    """A file Go will transcribe again is admitted like a new one."""
-    return {} if previous.get('engine') == 'go' else previous
+async def _pin_or_reply(
+    store, pin: EnginePin | None, previous, uid, conversation_id, repair_job_id
+) -> EnginePin | JSONResponse | None:
+    """The engine that owns this upload, or the reply when that cannot be read or Go already answered."""
+    if pin is None:
+        try:
+            pin = await go_session_intake.admission_pin(uid, store)
+        except go_session_intake.GoAdmissionUnavailable as error:
+            return go_session_intake.pin_unavailable_response(error)
+    if _expired_go_receipt(previous, repair_job_id) and pin.admits_go:
+        # An owner Go holds again keeps its receipt; only a handed-back owner re-admits.
+        return await go_session_intake.prior_go_response(uid, previous, conversation_id, store=store)
+    return pin
+
+
+async def _restored_reply(store, uid, content_id, conversation_id, adopt, total_files, lane):
+    """The reply when handback restored this upload's Go receipt, and the adoption to admit it with otherwise."""
+    restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
+    if restored.get('engine') != 'go':
+        return None, adopt
+    if restored.get('status') == 'owner_cancelled':
+        response = owner_cancelled_response(restored.get('job_id'), total_files=total_files, lane=lane)
+    else:
+        response = await go_session_intake.prior_go_response(
+            uid, restored, conversation_id, store=store, readmit_expired=True
+        )
+    if response is None:
+        # An expired receipt is a new attempt.
+        return None, stranded_adopter(restored)
+    future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+    return response, adopt
+
+
+def _row_to_admit_over(previous: dict, pin: EnginePin | None, repair_job_id) -> dict:
+    """A file Go will transcribe again is admitted like a new one.
+
+    A receipt that reached here without a Go ``pin`` lapsed unfunded: it keeps its row, so a
+    Python owner's stranded adoption replaces it by CAS and a Go owner gets the receipt back.
+    """
+    if previous.get('engine') != 'go':
+        return previous
+    if _expired_go_receipt(previous, repair_job_id) and not (pin is not None and pin.admits_go):
+        return previous
+    return {}
 
 
 async def _existing_upload_response(
@@ -1782,8 +1835,14 @@ async def _existing_upload_response(
     replay_eligible,
 ) -> JSONResponse | None:
     if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
+        # An upload Go expired unfunded is a new attempt (None), never the old failed handle.
         answer = await go_session_intake.prior_go_response(
-            uid, previous, binding.get('conversation_id'), store=store, pin=pin if replay_eligible else None
+            uid,
+            previous,
+            binding.get('conversation_id'),
+            store=store,
+            pin=pin if replay_eligible else None,
+            readmit_expired=True,
         )
         if answer is not None:
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
@@ -2141,6 +2200,11 @@ async def _repair_prior_upload(
         repair_artifacts = await run_blocking(storage_executor, artifacts_for, store)
         await restore_upload(store, uid, content_id, paths, artifacts=repair_artifacts, decode=decode, **binding)
     return None
+
+
+def _expired_go_receipt(previous, repair_job_id) -> bool:
+    # Reaching here with a Go receipt means _existing_upload_response chose to re-admit it.
+    return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
 def _refuses_python_intake(previous, decode, admission_store) -> bool:

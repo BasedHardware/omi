@@ -131,6 +131,19 @@ class TestWebhookCircuitBreaker:
         assert cb.allow_request() is True  # first probe
         assert cb.allow_request() is False  # second blocked
 
+    def test_skipped_probe_frees_slot_without_clearing_failures(self):
+        cb = WebhookCircuitBreaker("test-host")
+        for _ in range(_CIRCUIT_BREAKER_FAILURE_THRESHOLD):
+            cb.record_failure()
+        cb._last_failure_time = time.monotonic() - _CIRCUIT_BREAKER_RECOVERY_TIMEOUT - 1
+        assert cb.allow_request()
+        cb.release_unused_probe()
+        assert cb.state == 'half_open'
+        assert cb.allow_request()
+        assert not cb.allow_request()
+        cb.record_failure()
+        assert cb.state == 'open'
+
     def test_half_open_success_closes(self):
         cb = WebhookCircuitBreaker("test-host")
         for _ in range(_CIRCUIT_BREAKER_FAILURE_THRESHOLD):

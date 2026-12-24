@@ -14,8 +14,8 @@ Postgres migration checksums. The separate metrics listener serves `GET /metrics
 private scraper. Its stranded gauges count due jobs this replica cannot claim and give the
 age of the oldest. Compare across replicas before concluding that a job has no capable worker.
 A gauge whose database read fails or times out is left out of that scrape while every other
-metric is still served, and the session custody owner counts come from a once-a-minute pass,
-never from the scrape itself.
+metric is still served, and the session custody owner counts and customer-wait gauges come
+from a once-a-minute pass, never from the scrape itself.
 
 SIGTERM or SIGINT stops the listeners and calls `Workers.Stop` within the process shutdown
 budget. The queue returns claims that have not reached a handler and cancels handlers already
@@ -269,6 +269,7 @@ about the wiring. These probes never run from
 | Queue and PostgreSQL failures use closed log fields without remote error text | `TestReportQueueErrorUsesClosedClassification` |
 | Queue observer metrics constrain all labels to declared values and `unknown` | `TestQueueObserverUsesOnlyDeclaredLabels` |
 | The metrics listener counts real Postgres jobs that lack a local handler | `TestMetricsScrapeCountsJobsWithNoHandler` |
+| Customer-wait gauges omit themselves before the first pass and serve the last background read, never a query during the scrape | `TestCustomerWaitCollectorServesLastBackgroundPass`, `TestCustomerWaitCollectorRefreshReadsCurrentCounts` |
 
 ## Keyed finalization notes gateway
 
@@ -332,8 +333,13 @@ same row lock, so a joining chunk keeps the session open, and text that lands on
 a closed one reopens it. A minute pass reopens external uploads that older workers
 closed too early, 32 at a time, and the publish loop does the rest. A closed
 session that was bound to a recording by device no longer knows which one. It
-publishes only while the owner has deleted no conversation since its audio
-arrived, and only within 25 days, because tombstones are kept for 30. It keeps its
+publishes only if every deletion since the audio arrived can be ruled out.
+A deleted recording must start strictly after the upload ends. For old markers
+without a start field, creation must be more than an hour later and no retained
+donor may point to that marker. The same transaction checks redirects in groups
+of up to 30 IDs until each donor has its own deletion record. Missing times,
+possible merged sources and more than 64 retained markers keep the text hidden.
+The check stops after 25 days because tombstones are kept for 30. The session keeps its
 old attempt when it reopens, so after a rollback an older worker leaves it waiting
 and a newer one can still publish it.
 
@@ -367,15 +373,23 @@ not prove a transcript reached a conversation.
 ## Paid-plan release
 
 `POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
-proof. Python calls it after it stores a newly paid plan. The handler runs
-`sessionstore.ReleasePaid`, which reads the plan from Firestore and releases nothing for an
-unpaid owner. It answers `{"version":1,"state","chunks","seconds"}`, 410 for an erased owner
-or one being deleted (final: Python stops retrying) and 503 for a store error. `omi_go_batch_paid_release_total{state}` counts the answers.
+proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
+`X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
+allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
+An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
+copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
+The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
+`POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
+failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit"}`, 410 for an erased owner
+or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 
 | Rule | Test |
 | --- | --- |
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
+| Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
+| Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
 
 ## Session cleanup and publication failures
 

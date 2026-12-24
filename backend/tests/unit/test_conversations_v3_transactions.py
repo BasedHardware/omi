@@ -21,6 +21,8 @@ from google.cloud import firestore
 
 
 from config.record_wal_duplicate import (
+    DEVICE_ORIGINAL_FIELD,
+    DEVICE_ORIGINAL_IDS_FIELD,
     MERGE_PLAN_FIELD,
     MERGE_TARGET_FIELD,
     RETAINED_DONORS_FIELD,
@@ -282,9 +284,10 @@ def test_pending_recording_audio_is_retained(strict):
 
 def test_purge_closes_recording_owner_before_storage_delete(strict):
     strict.rows[R] = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
+    strict.rows[R]['started_at'] = AT
     assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
     assert strict.rows[R]['deleted'] is True
-    assert ('users', 'synthetic', 'deleted_conversations', 'r') in strict.rows
+    assert strict.rows[_tombstone('r')]['started_at'] == AT
 
 
 def test_delete_subtracts_surviving_claim_from_merged_window(strict):
@@ -431,6 +434,7 @@ def test_delete_during_capture_rearms_purge_at_settlement(strict, monkeypatch):
 
 
 CUSTODY = {
+    DEVICE_ORIGINAL_FIELD: 1,
     SETTLED_FIELD: True,
     RETAINED_DONORS_FIELD: ['donor'],
     MERGE_TARGET_FIELD: 'successor',
@@ -580,7 +584,8 @@ def _go_notices(strict):
     return sorted(row['conversation_id'] for row in strict.rows.values() if row.get('go_owner') == 'synthetic')
 
 
-def test_purge_waits_for_unfinished_go_speech_then_erases_everything(strict, purge_world, go_batch):
+@pytest.mark.parametrize('saved_phone_audio', [False, True])
+def test_purge_waits_for_unfinished_go_speech_then_erases_everything(strict, purge_world, go_batch, saved_phone_audio):
     strict.rows[R] = {
         'recording': True,
         'status': 'completed',
@@ -588,6 +593,8 @@ def test_purge_waits_for_unfinished_go_speech_then_erases_everything(strict, pur
         'v3_audio_purge_pending': True,
         'sync_batch_session_id': 'r',
     }
+    if saved_phone_audio:
+        strict.rows[R].update({DEVICE_ORIGINAL_FIELD: 1, DEVICE_ORIGINAL_IDS_FIELD: ['saved']})
     go_batch.unfinished = {'r'}
     before, waited = deepcopy(strict.rows[R]), _purge_count('go_waiting')
     with pytest.raises(service.AudioPurgeGoWaiting):
@@ -598,7 +605,9 @@ def test_purge_waits_for_unfinished_go_speech_then_erases_everything(strict, pur
 
     go_batch.unfinished = set()
     service.purge_audio('synthetic', 'r')
-    assert purge_world == [('erase', 'r', {})] and _go_notices(strict) == ['r']
+    expected = [('intakes', 'r')] if saved_phone_audio else []
+    assert purge_world == [*expected, ('erase', 'r', {})] and _go_notices(strict) == ['r']
+    assert not {DEVICE_ORIGINAL_FIELD, DEVICE_ORIGINAL_IDS_FIELD}.intersection(_live(strict.rows[R]))
     assert strict.rows[R]['v3_audio_erased'] is True and strict.rows[R]['v3_audio_purge_pending'] is False
 
 
@@ -2406,6 +2415,27 @@ def test_projection_cannot_absorb_a_card_with_an_original(strict, monkeypatch):
         store.commit_projection('synthetic', token, recordings, existing, [survivor], [], firestore_client=strict)
     assert not strict.rows[_row('later')].get('deleted')
     assert strict.rows[_row('r1')]['claims'][0]['conversation_id'] == 'later'
+
+
+def test_a_conversation_with_saved_phone_audio_is_never_merged_away(strict):
+    from database.record_audio import fence_record_audio_removal
+    from database.record_wal_merge import RetainedMergeDeferred, plan_retention
+
+    strict.rows[R] = {'status': 'completed', DEVICE_ORIGINAL_FIELD: 1}
+    strict.rows[_row('target')] = {'status': 'completed'}
+    before = deepcopy(strict.rows)
+    with pytest.raises(RetainedMergeDeferred):
+        plan_retention({'r': strict.rows[R]})
+    with pytest.raises(RetainedMergeDeferred):
+        fence_record_audio_removal('synthetic', 'r', firestore_client=strict)
+    with pytest.raises(store.Conflict, match='merge_original_unavailable'):
+        store.transfer_claims('synthetic', [{'id': 'r'}], {'id': 'target'}, firestore_client=strict)
+    assert strict.rows == before
+    # Finishing, retry and repair paths ask this instead, and must not stop.
+    assert not has_retained_custody(strict.rows[R])
+    # With the mark cleared, the same conversation may merge.
+    del strict.rows[R][DEVICE_ORIGINAL_FIELD]
+    assert plan_retention({'r': strict.rows[R]}) == {}
 
 
 @pytest.mark.parametrize('change', ['same', 'lost_piece', 'reassigned', 'new_claim'])

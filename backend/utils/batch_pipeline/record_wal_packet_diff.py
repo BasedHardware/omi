@@ -49,6 +49,7 @@ from utils.batch_pipeline.record_wal_sample import (
 )
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest
 from utils.executors import run_blocking, start_background_task, storage_executor, sync_executor
+from utils.other.audio_frame_table import CaptureFrameOverlap
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +453,7 @@ def verdict(
     retained=None,
     allow_chunk_windows=True,
     original_only=False,
+    recover_frame_overlap=False,
     proof=None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
@@ -547,12 +549,15 @@ def verdict(
     except ArtifactReadLimit:
         return PacketDiff('timed_out' if time.monotonic() >= budget.deadline else 'over_limit')
     except Exception as error:
+        # Only strict uploads have PCM and bounded exact-file recovery after a failed proof.
+        state = 'frame_overlap' if recover_frame_overlap and isinstance(error, CaptureFrameOverlap) else 'check_failed'
         logger.info(
-            'event=record_wal_packet_diff outcome=check_failed exception_type=%s reason=%s',
+            'event=record_wal_packet_diff outcome=%s exception_type=%s reason=%s',
+            state,
             type(error).__name__,
             _check_failed_reason(error),
         )
-        return PacketDiff('check_failed')
+        return PacketDiff(state)
 
 
 def _read_local_files(paths) -> list[tuple[str, int, list[Packet]]]:
@@ -729,6 +734,7 @@ async def evaluate(
             jobs=jobs,
             artifacts=artifacts_factory,
             coalesced=coalesced,
+            recover_frame_overlap=mode == 'enforce',
         )
         return result, None
 

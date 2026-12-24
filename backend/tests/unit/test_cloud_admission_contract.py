@@ -14,6 +14,7 @@ CALLERS = {
     'routers/sync.py',
     'routers/stt.py',
     'routers/budget_choice.py',
+    'utils/batch_pipeline/go_paid_release.py',
     'utils/funded_processing.py',
     'utils/stt_cap_dispatch.py',
     'utils/locked_content_recovery.py',

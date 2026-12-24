@@ -288,7 +288,7 @@ from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive
+from utils.sync import batch_census, cap_hold_redrive, stuck_people
 
 logger = logging.getLogger(__name__)
 
@@ -437,6 +437,7 @@ async def create_sync_capture_manifest(
     response_class=Response,
     responses={503: {'description': 'Only a typed record_capture_pending response defers the multipart upload'}},
 )
+@stuck_people.observe_upload
 async def check_sync_retry(
     payload: SyncCaptureManifestRequest,
     recording_session_id: Optional[str] = Query(None, include_in_schema=False),
@@ -821,6 +822,7 @@ def _backfill_day_cap_defers(uid: str, lane: SyncLane, repair_identity: Optional
     responses=SYNC_LOCAL_FILES_V2_RESPONSES,
 )
 @max_part_size(SYNC_AUDIO_MAX_PART_SIZE)
+@stuck_people.observe_upload
 @designed_refusal.records_designed_refusals
 @custody_lease.custody_upload
 @future_capture_request.observe_upload
@@ -1145,6 +1147,7 @@ async def sync_local_files_v2(
     if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
         should_lock = False
         allowance = gate
+        has_credits = allowance.managed
         record_phone_first_upload(allowance, phone_first)
         if not allowance.managed:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1453,7 +1456,7 @@ async def sync_local_files_v2(
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
-        async def archive_originals():
+        async def archive_originals(*, verified_cid: str | None = None):
             nonlocal archive_paths
             if archive_paths is not None:
                 return
@@ -1467,7 +1470,7 @@ async def sync_local_files_v2(
                     'app_version': client_device_context.app_version,
                     'firmware': x_omi_firmware_version if isinstance(x_omi_firmware_version, str) else None,
                     'device_model': x_omi_device_model if isinstance(x_omi_device_model, str) else None,
-                    'conversation_id': conversation_id if isinstance(conversation_id, str) else None,
+                    'conversation_id': verified_cid or (conversation_id if isinstance(conversation_id, str) else None),
                     'sync_job_id': job_id,
                 },
             )
@@ -1561,6 +1564,7 @@ async def sync_local_files_v2(
                 None if future_capture or estimated_capture or retained_capture else recording_session_id
             ),
             before_coverage=archive_originals,
+            measurement_clock=(request.headers.get('x-request-start-time'), upload_arrived_at) if request else None,
             audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
@@ -1631,7 +1635,10 @@ async def sync_local_files_v2(
         elif ledger and ledger.get('engine') == 'go':
             # An ordinary rollback may have restored this exact upload. Never append it again.
             try:
-                record_response = await go_session_intake.prior_go_response(uid, ledger, conversation_id)
+                # None: an upload Go expired unfunded is a new attempt; fall through to intake below.
+                record_response = await go_session_intake.prior_go_response(
+                    uid, ledger, conversation_id, readmit_expired=True
+                )
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response('go_status_missing')
         else:
@@ -1684,6 +1691,8 @@ async def sync_local_files_v2(
                     loaded_conversation=record_snapshot if owner else None,
                     rollover_target=supplied_conversation_id if rollover_skip is None else None,
                     rollover_skip=rollover_skip,
+                    late_funded=has_credits is True
+                    and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id),
                     rollover_s1=rollover_s1,
                     rollover_unsigned=unsigned if rollover_s1 else None,
                     evidence=intake_evidence,
@@ -1702,7 +1711,7 @@ async def sync_local_files_v2(
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
-            # staged bytes and identified the exact conversation memo writer.
+            # staged bytes and identified the exact conversation that must wait.
             # An early memo hit has not verified the bytes. A coverage wait can
             # still require archive, lease, settlement and partial-wake work.
             if (
@@ -2864,5 +2873,8 @@ async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks
 async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc), age_distribution: bool = False):
     """Serve the ten-minute stock census and its separately scheduled hourly age distribution."""
     if age_distribution:
-        return JSONResponse(status_code=200, content=await batch_census.hourly_waiting_ages())
+        ages = await batch_census.hourly_waiting_ages()
+        if ages['outcome'] != 'already_run':  # One people count per hour, on the same fleet-wide claim.
+            ages['people'] = await stuck_people.measure()
+        return JSONResponse(status_code=200, content=ages)
     return JSONResponse(status_code=200, content=await batch_census.snapshot())

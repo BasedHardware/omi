@@ -291,6 +291,11 @@ class WebhookCircuitBreaker:
             return False
         return False  # open
 
+    def release_unused_probe(self) -> None:
+        """A local policy check canceled delivery before the endpoint was contacted."""
+        if self._state == 'half_open' and self._half_open_in_flight:
+            self._half_open_in_flight -= 1
+
     def record_success(self):
         self._failures = 0
         self._state = 'closed'
