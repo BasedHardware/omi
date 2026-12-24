@@ -11,7 +11,7 @@ from utils.firebase_admin_runtime import (
     install_google_adc_guard,
 )
 from config.backend_sync_callers import validate_pushd_callers
-from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
+from config.backend_sync_workers import staging_telemetry_enabled
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 from config.request_timeouts import sync_jobs_path_timeouts
@@ -31,7 +31,6 @@ configure_logging(os.getenv('K_SERVICE') or 'backend', default_format='text', ac
 logger = logging.getLogger(__name__)
 
 import firebase_admin
-from anyio.to_thread import current_default_thread_limiter
 from fastapi import FastAPI, Request
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -67,7 +66,6 @@ from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_ser
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import (
-    MonitoredThreadPoolExecutor,
     drain_background_tasks,
     log_executor_health,
     run_blocking,
@@ -273,18 +271,6 @@ async def startup_event():
     from database.pinecone_mutation_lifecycle import install_shutdown_drain
 
     validate_pushd_callers()
-    directory = worker_directory()
-    if directory:
-        if os.environ.get('BATCH_PIPELINE_SERVING_ENABLED', '').strip().lower() == 'true':
-            raise RuntimeError('The backend-sync two-worker profile requires the batch serving loops off')
-        # Starlette's sync work and asyncio.to_thread use independent pools.
-        limiter = current_default_thread_limiter()
-        limiter.total_tokens = worker_budget(int(limiter.total_tokens))
-        asyncio.get_running_loop().set_default_executor(
-            MonitoredThreadPoolExecutor(
-                name='event_loop_default', max_workers=min(32, (os.cpu_count() or 1) + 4), thread_name_prefix='asyncio'
-            )
-        )
     start_mutations()
     app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
     app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
@@ -295,13 +281,7 @@ async def startup_event():
 
         fast_finish.register_metrics()
     install_month_shadow()
-    if directory:
-        # Keep the optional worker runtime out of the default app's import closure.
-        from utils.sync.worker_metrics import start_worker_metrics
-
-        app.state.sync_worker_metrics = await start_worker_metrics(directory)
-    else:
-        start_metrics_sidecar_server()
+    start_metrics_sidecar_server()
     if listen_rollout.ENABLED:
         start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
@@ -311,29 +291,18 @@ async def startup_event():
     start_background_task(refresh_held_content_cohort_forever(), name='held_content_cohort_refresh')
     batch_pressure.start_from_env()
     app.state.batch_pipeline_serving = start_serving_from_env()
-    if not directory:
-        start_soniox_usage_if_configured(start_background_task)
+    start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
     validate_pushd_app_integrations_config()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
-    if directory:
-        from utils.sync.worker_maintenance import run_instance_maintenance
-
-        def start_leader_duties() -> None:
-            start_soniox_usage_if_configured(start_background_task)
-            _start_maintenance()
-
-        start_background_task(run_instance_maintenance(directory, start_leader_duties), name='instance_maintenance')
-    else:
-        _start_maintenance()
+    _start_maintenance()
     start_background_task(proactive_message_dispatcher(), name='proactive_message_dispatcher')
 
 
 def _start_maintenance() -> None:
     if staging_telemetry_enabled():
-        # Trial telemetry (SCA-6161): one bounded staging-tree walk per instance, in the leader
-        # process only, so a two-worker instance and a replaced worker never double count.
+        # Trial telemetry (SCA-6161): one bounded staging-tree walk per instance.
         from utils.sync.staging_bytes import start_staging_sampler
 
         start_staging_sampler()
@@ -729,10 +698,6 @@ async def shutdown_event():
     await shutdown_managed_spend_ledger()
     await shutdown_sync_metrics()
     await close_all_clients()
-
-    if worker_metrics := getattr(app.state, 'sync_worker_metrics', None):
-        worker_metrics.close()
-        await worker_metrics.wait_closed()
     stop_metrics_sidecar_server()
 
 

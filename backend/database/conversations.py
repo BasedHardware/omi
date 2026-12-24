@@ -127,7 +127,7 @@ from database.sync_live_overlap import find_sync_live_overlap_candidates
 from utils.sync.live_overlap import live_overlap_enabled
 from .conversation_status_transitions import recovery_discard_payload
 from .notes_identity import plan_notes_identity, stage_notes_identity, stage_notes_people
-from .audio_timeline import group_chunks_by_coverage
+from .audio_timeline import group_playback_parts
 from .capture_groups import CAPTURE_GROUP_FIELD, leave_capture_group, preserve_duplicate_hint, transcript_fingerprint
 from .firestore_index_registry import (
     CONVERSATIONS_BY_STATUS_FINISHED_AFTER_QUERY,
@@ -4102,7 +4102,7 @@ def create_audio_files_from_chunks(
     # Group chunks based on gap rule (90s threshold accommodates both 5s and 60s
     # chunk durations). v2 listings split at actual uncovered ends or overlaps.
     audio_files = []
-    for chunk_group in group_chunks_by_coverage(chunks, gap_threshold=90):
+    for chunk_group in group_playback_parts(chunks, gap_threshold=90):
         audio_file = _finalize_audio_file_group(uid, conversation_id, chunk_group, audio_files)
         if audio_file:
             audio_files.append(audio_file)
