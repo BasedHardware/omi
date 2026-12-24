@@ -2,8 +2,8 @@
 
 Runs detached, after the route has decided its 409, on short-lived hard links to the staged files. It never changes
 the answer, stores or sends audio, or starts transcription: units are compared by time only, and speech is found
-by the local CPU detector. A late upload cannot reveal its phone's clock error, so uncovered time close to covered
-time is counted apart, as edge_*. One file runs at a time per process; busy, unclear or failed files are skipped.
+by the local CPU detector. Estimate phone skew at request arrival and count remaining edge uncertainty separately.
+One file runs at a time per process. Busy, unclear or failed files are skipped.
 """
 
 from datetime import datetime, timezone
@@ -16,11 +16,15 @@ import time
 
 from prometheus_client import Counter
 
-from config.batch_pipeline_refused_speech import refused_speech_dir, refused_speech_selected
+from config.batch_pipeline_refused_speech import MAX_DOCUMENT_READS, refused_speech_dir, refused_speech_selected
 from config.record_audio import record_identity
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from database import users as users_db
+from database.batch_pipeline_privacy import read_batch_owner_snapshot
+from database.record_wal_duplicate import AuthorityReads, PointReads
 from database.sync_record_wait_cache import claim_refused_speech_marker
 from database.sync_recording_lineage import get_recording_generations
+from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.record_gap_fill import RATE, source_units, wav_pcm
 from utils.batch_pipeline.record_wal_sample import staged_provenance
 from utils.executor_marks import no_provider_call
@@ -34,7 +38,6 @@ logger = logging.getLogger(__name__)
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_GENERATIONS = 8
-MAX_UNITS = 64
 MAX_AUDIO_SECONDS = 1200  # decoded audio held in memory
 DEADLINE_SECONDS = 60.0
 # A shorter hole is a unit boundary, not evidence of missing audio.
@@ -101,9 +104,6 @@ def _plan_class(uid, now) -> str:
 
 def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tuple[float, float]]:
     """Time held by finished units of every conversation of this recording. Reads metadata only."""
-    target = (
-        store.client.collection('users').document(uid).collection('conversations').document(cid).get().to_dict() or {}
-    )
     rows = get_recording_generations(
         uid,
         sid,
@@ -112,28 +112,40 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tup
         limit=MAX_GENERATIONS,
         firestore_client=store.client,
     )
-    if (
-        len(rows) > MAX_GENERATIONS
-        or (target.get('external_data') or {}).get('recording_origin_id') != sid
-        or target.get('private_cloud_sync_enabled') is not True
-        or any(
-            row.get('source') != source
-            or row.get('client_device_id') != device
-            or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked', 'sync_merged_into'))
-            for row in (target, *rows)
-        )
-    ):
+    if len(rows) > MAX_GENERATIONS:
         raise _Unclear
     overlapping = {row['id'] for row in rows}
+    keys = {cid, *overlapping}
 
     def read(tx):
-        tx.check_privacy(uid, tuple({cid, *overlapping}))
-        spans, reads = [], 0
-        for key in {cid, *overlapping}:
+        # Charge at least one read for the lineage query and reserve two for _plan_class.
+        # Privacy (including redirects), intakes and jobs share the remaining point reads.
+        remaining = MAX_DOCUMENT_READS - max(1, len(rows)) - 2
+        tx.read_budget = PointReads(tx.read_budget, limit=remaining)
+        snapshots = {}
+        read_batch_owner_snapshot(
+            tx.client,
+            tx.transaction,
+            uid,
+            conversation_ids=keys,
+            expected_generation=None,
+            snapshots=snapshots,
+            read_budget=AuthorityReads(tx.read_budget, limit=remaining),
+        )
+        spans = []
+        for key in keys:
+            row = snapshots['conversations'][key]
+            if (
+                (row.get('external_data') or {}).get('recording_origin_id') != sid
+                or row.get('private_cloud_sync_enabled') is not True
+                or row.get('source') != source
+                or row.get('client_device_id') != device
+                or any(row.get(k) for k in ('deleted', 'discarded', 'is_locked', 'sync_merged_into'))
+            ):
+                raise _Unclear
             segments = tx.get('intakes', 'bp_' + record_identity(uid, key)[0]).get('segment_ids', [])
-            reads += len(segments)
             # An overlapping conversation without native units is transcribed elsewhere, not missing.
-            if reads > MAX_UNITS or key in overlapping and not segments:
+            if key in overlapping and not segments:
                 raise _Unclear
             for job in (tx.get('jobs', segment) for segment in segments):
                 left = job.get('capture_at')
@@ -149,7 +161,7 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tup
     return store.run_read_only(read)
 
 
-def measure(store, uid, sid, cid, source, device, content_id, paths) -> str:
+def measure(store, uid, sid, cid, source, device, content_id, offset, paths) -> str:
     if not claim_refused_speech_marker(content_id):
         return 'repeat'
     deadline = time.monotonic() + DEADLINE_SECONDS
@@ -158,7 +170,7 @@ def measure(store, uid, sid, cid, source, device, content_id, paths) -> str:
         planned += _staged_seconds(path)
         if planned > MAX_AUDIO_SECONDS:
             return 'too_large'
-    audio = [(unit.capture_at, wav_pcm(unit.wav)) for unit in source_units(paths)]
+    audio = [(unit.capture_at - offset, wav_pcm(unit.wav)) for unit in source_units(paths)]
     if not audio:
         raise _Unclear
     total = sum(len(pcm) / 2 / RATE for _, pcm in audio)
@@ -198,6 +210,8 @@ def _run(*args) -> None:
         outcome = measure(*args)
     except _Unclear:
         outcome = 'unclear'
+    except ArtifactReadLimit:
+        outcome = 'too_large'
     except Exception as error:
         logger.info('event=refused_speech outcome=failed exception_type=%s', type(error).__name__)
     finally:
@@ -205,7 +219,7 @@ def _run(*args) -> None:
         cpu.inc(time.thread_time() - started)
 
 
-def launch(*, store, uid, sid, cid, source, device, content_id, paths) -> None:
+def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths) -> None:
     """Link one sampled upload and measure it detached. Never raises.
 
     Synchronous on purpose: with no await, a cancelled request cannot stop between taking the slot and handing the
@@ -213,6 +227,15 @@ def launch(*, store, uid, sid, cid, source, device, content_id, paths) -> None:
     ``backend_server`` removes the links of a killed worker. Links that cannot be made skip the file; nothing is copied.
     """
     if not refused_speech_selected(content_id) or not device:
+        return
+    # Late file ends predate receipt even on fast phones. Use the app's send timestamp
+    # against server arrival, never worker time. WAL names have whole-second precision.
+    try:
+        offset = float(clock[0]) - clock[1] if clock else None
+    except (ValueError, TypeError):
+        offset = None
+    if offset is None or not abs(offset) <= CLOCK_SKEW_SECONDS:
+        files.labels('unclear').inc()
         return
     if not _slot.acquire(blocking=False):
         files.labels('busy').inc()
@@ -232,7 +255,9 @@ def launch(*, store, uid, sid, cid, source, device, content_id, paths) -> None:
         links = [str(directory / Path(path).name) for path in paths]
         for path, link in zip(paths, links):
             os.link(path, link)
-        future = submit_with_context(sync_executor, _run, store, uid, sid, cid, source, device, content_id, links)
+        future = submit_with_context(
+            sync_executor, _run, store, uid, sid, cid, source, device, content_id, round(offset), links
+        )
     except Exception as error:
         finish()
         files.labels('failed').inc()

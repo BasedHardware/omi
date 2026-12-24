@@ -6,6 +6,8 @@ from pathlib import Path
 
 # Percent of uploads measured, picked by content hash so it spreads across accounts and is stable across retries.
 SAMPLE_PERCENT = 1
+MAX_DOCUMENT_READS = 20
+MAX_DAILY_SAMPLES = 60_000 // MAX_DOCUMENT_READS
 
 
 def refused_speech_dir(pid: int | None) -> Path:
