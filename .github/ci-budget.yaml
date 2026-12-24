@@ -4172,17 +4172,35 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "pr-metadata.yml/metadata-preflight": {
-      "budget_p50_minutes": 5,
-      "display_name": "PR Metadata Preflight",
+    "pr-metadata.yml/duplicate-pr": {
+      "budget_p50_minutes": 1,
+      "display_name": "Duplicate PR check",
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 1,
-      "if": null,
+      "expected_runs_per_day": 650,
+      "if": "github.event.pull_request.draft == false",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Metadata-only pull_request edits (edited, labeled, unlabeled). Same preflight Repo Checks used to run inline; one short Linux job per metadata event.",
+      "rationale": "2026-12-12 SCA-8741 gives the one-open-PR-per-issue contract its own cheap job so every pushed head SHA carries a verdict and a body edit re-runs it: p50 1 minute (shallow checkout plus an API read) over ~650 runs/day, measured as 406 Repo Checks PR events and 242 PR Metadata metadata events in the last 24 h. It moves out of Repo Checks' Hygiene lane, where a correct failure could only be cleared by a manual job re-run (PR #28188 and #28291).",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "pr-metadata.yml/metadata-preflight": {
+      "budget_p50_minutes": 5,
+      "display_name": "PR Metadata Preflight",
+      "expected_runs_class": "unsampled-pr-sentinel",
+      "expected_runs_per_day": 242,
+      "if": "contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action)",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Metadata-only pull_request edits (edited, labeled, unlabeled), now gated on the job itself so a code action does not pay for the full-history checkout. Same preflight Repo Checks used to run inline. The 242 runs/day are measured (PR Metadata ran 242 times in the 24 h to 2026-12-12T18:00Z), replacing the one-run sentinel this row carried while the workflow grew; p50 5 is the measured median job wall time.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -8092,13 +8110,17 @@
     "pr-metadata.yml": {
       "name": "PR Metadata",
       "owner": "CI maintainers",
-      "rationale": "Body and label preflight moved out of Repo Checks so metadata edits do not restart the code lane. The job name stays PR Metadata Preflight.",
+      "rationale": "Body and label preflight moved out of Repo Checks so metadata edits do not restart the code lane. The job name stays PR Metadata Preflight. 2026-12-12 SCA-8741 adds a Duplicate PR check job: its verdict reads the PR body, so it runs on every code action for a per-SHA verdict and on metadata edits so appending ISSUE_PR_SPLIT clears it without a manual re-run.",
       "triggers": {
         "pull_request": {
           "branches": [
             "main"
           ],
           "types": [
+            "opened",
+            "synchronize",
+            "reopened",
+            "ready_for_review",
             "edited",
             "labeled",
             "unlabeled"
