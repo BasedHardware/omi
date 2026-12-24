@@ -455,6 +455,7 @@ def complete_retry_partial(
     retained_patch: dict[str, Any],
     *,
     now: datetime,
+    create: bool = False,
 ) -> None:
     """Publish only the partial generation joined to a fenced retry coordinator."""
     terminal = {**current, **retained_patch}
@@ -489,10 +490,10 @@ def complete_retry_partial(
         **retained_patch,
         listen_reconnect.FIELD: {**producer, 'phase': 'ended', 'deadline_at': now, 'lease_expires_at': now},
     }
-    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now)
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, create=create)
 
 
-def _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now):
+def _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, *, create=False):
     terminal = {**terminal, 'status': 'completed'}
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     updates = {
@@ -509,7 +510,10 @@ def _finish_registered_capture(transaction, conversation_ref, current, retained_
             ),
         ),
     }
-    transaction.update(conversation_ref, updates)
+    if create:
+        transaction.create(conversation_ref, {**current, **updates})
+    else:
+        transaction.update(conversation_ref, updates)
 
 
 def complete(uid: str, conversation_id: str) -> bool:

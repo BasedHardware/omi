@@ -69,6 +69,7 @@ from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
+from config import mobile_late_upload
 from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
@@ -747,6 +748,7 @@ async def _registered_record_response(
     replay_pin=None,
     rollover_target=None,
     rollover_skip=None,
+    late_funded=False,
     rollover_s1=False,
     rollover_unsigned=None,
     expired=False,
@@ -823,6 +825,37 @@ async def _registered_record_response(
         if snapshot is None or conversation_id is None:
             return _pending(RecordUploadWait.TARGET_UNRESOLVED) if policy.live_record_enabled else None
         row = snapshot.to_dict() or {}
+    if (
+        expired
+        and recording_session_id
+        and conversation_id
+        and client_device_id
+        and not byok_enabled
+        and replay_pin is None
+        and not coverage_recovery_handle
+        and before_coverage is not None
+        and late_funded is True
+        and (rollover_skip is None or (rollover_skip == 'skip_target' and not rollover_target))
+        and mobile_late_upload.enabled()
+        and (not row or row.get('closed_batch_lease_review_at'))
+    ):
+        from utils.batch_pipeline.retry_partial_upload import attempt
+
+        if await attempt(
+            store,
+            uid,
+            conversation_id,
+            recording_session_id,
+            source,
+            client_device_id,
+            content_id,
+            paths,
+            continuation=False,
+            late_archive=before_coverage,
+        ):
+            # A job is not a custody receipt. Keep the original until the
+            # normal replay proves coverage.
+            return _pending(RecordUploadWait.RECORD_JOBS_MISSING, waiting_for_jobs=True)
     if row.get('record_lane_owner') != OWNER:
         if row.get('record_lane_owner') == 'legacy_final_pass_v1':
             # The upload follows a prior durable owner whether the re-home
