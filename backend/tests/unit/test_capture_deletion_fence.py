@@ -149,15 +149,13 @@ def test_strict_missing_control_keeps_last_good_mode_and_retries(cold_capture_co
     assert fence.mode() == 'off'
 
 
-def test_shared_control_handles_rollback_and_cache_failure(monkeypatch):
+def test_shared_control_handles_rollback_and_cache_failure(monkeypatch, cold_capture_control):
     store = StrictFirestore()
     key = ('rollout_cohorts', '_ramp_capture_deletion_fence')
     stamp = 0
     monkeypatch.setattr(control, 'monotonic', lambda: stamp)
-    monkeypatch.setattr(control, '_until', 0)
-    monkeypatch.setattr(control, '_mode', None)
-    monkeypatch.setattr(fence, 'get_data_plane_firestore_client', lambda: store)
-    monkeypatch.delenv('CAPTURE_DELETION_REQUIRE_CONTROL', raising=False)
+    cold_capture_control.side_effect = None
+    cold_capture_control.return_value = store
     assert fence.mode() == 'off'
     store.rows[key] = {'schema_version': 1, 'mode': 'on'}
     stamp += 29
@@ -171,10 +169,7 @@ def test_shared_control_handles_rollback_and_cache_failure(monkeypatch):
     stamp += 2
     assert fence.mode() == 'shadow'
 
-    def unavailable():
-        raise TimeoutError
-
-    monkeypatch.setattr(fence, 'get_data_plane_firestore_client', unavailable)
+    cold_capture_control.side_effect = TimeoutError
     stamp += 30
     assert fence.mode() == 'shadow'
 
