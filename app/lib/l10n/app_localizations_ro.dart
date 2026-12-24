@@ -34,6 +34,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deleteConversationTitle => 'Ștergi conversația?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Copiile din cloud se șterg din contul tău și de pe toate dispozitivele sincronizate. Ștergerea este definitivă după expirarea perioadei de anulare.';
+
+  @override
   String get deleteConversationMessage => 'Aceasta va șterge și amintirile, sarcinile și fișierele audio asociate.';
 
   @override

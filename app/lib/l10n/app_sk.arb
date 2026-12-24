@@ -8,6 +8,7 @@
     "transcriptTab": "Prepis",
     "actionItemsTab": "Úlohy",
     "deleteConversationTitle": "Odstrániť konverzáciu?",
+    "conversationDeleteCloudWarning": "Cloudové kópie sa odstránia z vášho účtu a všetkých synchronizovaných zariadení. Po uplynutí času na vrátenie akcie je odstránenie trvalé.",
     "deleteConversationMessage": "Tým sa tiež vymažú súvisiace spomienky, úlohy a zvukové súbory.",
     "confirm": "Potvrdiť",
     "cancel": "Zrušiť",

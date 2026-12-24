@@ -34,6 +34,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deleteConversationTitle => 'Xóa cuộc trò chuyện?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Các bản sao trên đám mây sẽ bị xóa khỏi tài khoản và tất cả thiết bị đã đồng bộ của bạn. Sau khi hết thời gian hoàn tác, thao tác xóa sẽ có hiệu lực vĩnh viễn.';
+
+  @override
   String get deleteConversationMessage => 'Thao tác này cũng sẽ xóa các kỷ niệm, nhiệm vụ và tệp âm thanh liên quan.';
 
   @override

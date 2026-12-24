@@ -34,6 +34,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get deleteConversationTitle => 'ಸಂವಾದ ಅಳಿಸಿ?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'ಕ್ಲೌಡ್ ಪ್ರತಿಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆ ಮತ್ತು ಸಿಂಕ್ ಮಾಡಿದ ಎಲ್ಲಾ ಸಾಧನಗಳಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ. ರದ್ದುಮಾಡುವ ಅವಧಿ ಮುಗಿದ ನಂತರ ಅವುಗಳನ್ನು ಮರಳಿ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ.';
+
+  @override
   String get deleteConversationMessage => 'ಇದು ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳು, ಕಾರ್ಯಗಳು ಮತ್ತು ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನೂ ಅಳಿಸುತ್ತದೆ.';
 
   @override

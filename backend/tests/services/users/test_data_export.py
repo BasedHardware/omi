@@ -2,7 +2,7 @@ import base64
 import json
 from datetime import datetime, timezone
 from io import StringIO
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
@@ -20,6 +20,7 @@ def _isolate_firestore_collection_iterators(monkeypatch):
     retry logic and hanging only when the service was imported with production
     dependencies in the full backend suite.
     """
+    monkeypatch.setattr(data_export.conversations_db, "export_deleted_ids", lambda uid, ids: set())
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, "_iter_user_nested_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=[]))
@@ -92,7 +93,7 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     memory_service.iter_portability_export_memories.assert_called_once_with("uid1", include_archive=True)
     data_export.iter_all_action_items.assert_called_once_with("uid1")
     data_export.conversations_db.iter_all_conversations.assert_called_once_with(
-        "uid1", include_discarded=True, include_recordings=True
+        "uid1", include_discarded=True, include_recordings=True, on_read=ANY
     )
     data_export.chat_db.iter_all_messages.assert_called_once_with("uid1")
 

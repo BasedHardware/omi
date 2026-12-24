@@ -34,6 +34,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteConversationTitle => 'Delete Conversation?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.';
+
+  @override
   String get deleteConversationMessage => 'This also deletes its memories, tasks, and audio files.';
 
   @override

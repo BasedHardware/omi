@@ -34,6 +34,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deleteConversationTitle => 'Smazat konverzaci?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Cloudové kopie se smažou z vašeho účtu a všech synchronizovaných zařízení. Jakmile vyprší čas na vrácení akce, smazání je trvalé.';
+
+  @override
   String get deleteConversationMessage => 'Tím se také smažou související vzpomínky, úkoly a zvukové soubory.';
 
   @override

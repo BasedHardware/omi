@@ -8,6 +8,7 @@
     "transcriptTab": "Transkrip",
     "actionItemsTab": "Tugas",
     "deleteConversationTitle": "Hapus Percakapan?",
+    "conversationDeleteCloudWarning": "Salinan di cloud akan dihapus dari akun Anda dan semua perangkat yang disinkronkan. Penghapusan bersifat permanen setelah waktu untuk membatalkan habis.",
     "deleteConversationMessage": "Ini juga akan menghapus kenangan, tugas, dan file audio terkait.",
     "confirm": "Konfirmasi",
     "cancel": "Batal",

@@ -146,8 +146,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(
-                          walSeconds(syncProvider.derivedWals.pendingWork.where((w) => !walIsConversationCopy(w)))),
+                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),

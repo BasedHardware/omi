@@ -27,6 +27,10 @@
     "@deleteConversationTitle": {
         "description": "Title for delete confirmation dialog"
     },
+    "conversationDeleteCloudWarning": "Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.",
+    "@conversationDeleteCloudWarning": {
+        "description": "Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary."
+    },
     "deleteConversationMessage": "This also deletes its memories, tasks, and audio files.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"

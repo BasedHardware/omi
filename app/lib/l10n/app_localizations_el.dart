@@ -34,6 +34,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deleteConversationTitle => 'Διαγραφή Συνομιλίας;';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Τα αντίγραφα στο cloud διαγράφονται από τον λογαριασμό σου και όλες τις συγχρονισμένες συσκευές. Η διαγραφή είναι οριστική όταν λήξει ο χρόνος αναίρεσης.';
+
+  @override
   String get deleteConversationMessage => 'Αυτό θα διαγράψει επίσης τις σχετικές αναμνήσεις, εργασίες και αρχεία ήχου.';
 
   @override

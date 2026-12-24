@@ -8,6 +8,7 @@
     "transcriptTab": "Transcriere",
     "actionItemsTab": "Sarcini",
     "deleteConversationTitle": "Ștergi conversația?",
+    "conversationDeleteCloudWarning": "Copiile din cloud se șterg din contul tău și de pe toate dispozitivele sincronizate. Ștergerea este definitivă după expirarea perioadei de anulare.",
     "deleteConversationMessage": "Aceasta va șterge și amintirile, sarcinile și fișierele audio asociate.",
     "confirm": "Confirmă",
     "cancel": "Anulează",

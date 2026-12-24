@@ -34,6 +34,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get deleteConversationTitle => 'حذف گفتگو؟';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'نسخه‌های ابری از حساب شما و همه دستگاه‌های همگام‌سازی‌شده حذف می‌شوند. پس از پایان مهلت بازگشت، حذف دائمی است.';
+
+  @override
   String get deleteConversationMessage => 'این عمل باعث حذف یادداشت‌های، وظایف و فایل‌های صوتی مرتبط نیز می‌شود.';
 
   @override

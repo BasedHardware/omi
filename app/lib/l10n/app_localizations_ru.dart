@@ -34,6 +34,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deleteConversationTitle => 'Удалить разговор?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Облачные копии удаляются из вашего аккаунта и со всех синхронизированных устройств. Когда истечёт время на отмену, восстановить их будет нельзя.';
+
+  @override
   String get deleteConversationMessage => 'Это также удалит связанные воспоминания, задачи и аудиофайлы.';
 
   @override

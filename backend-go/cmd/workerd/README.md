@@ -54,6 +54,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
 | `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
+| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `on` or `off`. A published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
@@ -385,7 +386,8 @@ report every unfinished cleanup by kind (`account`, `conversation`, `staging`,
 `upload_part`) and by reason (`pending`, `held`, `owner_deleting`, `restore`,
 `storage_error`, `unknown`). Each replica reports the same table, so take the
 maximum. A handback to Python waits for every account and conversation row, for
-any reason. Check the `restore` count before relying on a handback.
+any reason but `restore`. `POST /internal/batch/session-seal` with `"early": true` waits for those rows
+only, not for transcription or publication; without the field its answer is unchanged.
 
 `omi_session_privacy_purge_failures_total` counts failed age reads and failed
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.

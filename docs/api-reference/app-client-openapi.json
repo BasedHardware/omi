@@ -28469,6 +28469,81 @@
         "title": "PersonRef",
         "type": "object"
       },
+      "PersonaSources": {
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "private": {
+            "title": "Private",
+            "type": "boolean"
+          },
+          "private_sources": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allowed",
+                  "public_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Sources"
+          },
+          "prompt_locked": {
+            "default": false,
+            "title": "Prompt Locked",
+            "type": "boolean"
+          },
+          "prompt_locked_if_public": {
+            "default": false,
+            "title": "Prompt Locked If Public",
+            "type": "boolean"
+          },
+          "rebuilding": {
+            "title": "Rebuilding",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "private",
+          "answered",
+          "rebuilding"
+        ],
+        "title": "PersonaSources",
+        "type": "object"
+      },
+      "PersonaSourcesUpdate": {
+        "properties": {
+          "private_sources": {
+            "enum": [
+              "allowed",
+              "public_only"
+            ],
+            "title": "Private Sources",
+            "type": "string"
+          }
+        },
+        "required": [
+          "private_sources"
+        ],
+        "title": "PersonaSourcesUpdate",
+        "type": "object"
+      },
       "PhoneCallQuota": {
         "description": "Phone call feature access + remaining-quota snapshot for the client.",
         "properties": {
@@ -49098,6 +49173,88 @@
         ]
       }
     },
+    "/v1/apps/persona-sources": {
+      "get": {
+        "description": "The owner's personas that Omi builds from their data, and what each may use.",
+        "operationId": "get_persona_sources_v1_apps_persona_sources_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PersonaSources"
+                  },
+                  "title": "Response Get Persona Sources V1 Apps Persona Sources Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Persona Sources",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
     "/v1/apps/popular": {
       "get": {
         "operationId": "get_popular_apps_endpoint_v1_apps_popular_get",
@@ -49948,6 +50105,26 @@
             }
           },
           {
+            "in": "query",
+            "name": "private_sources",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "allowed",
+                    "public_only"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Private Sources"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -50467,6 +50644,103 @@
           }
         ],
         "summary": "Refresh Mcp Tools",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
+    "/v1/apps/{app_id}/persona-sources": {
+      "put": {
+        "description": "Store the owner's answer. It applies at once; any rebuild follows in the background.",
+        "operationId": "set_persona_sources_v1_apps__app_id__persona_sources_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonaSourcesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonaSources"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Set Persona Sources",
         "tags": [
           "v1"
         ]

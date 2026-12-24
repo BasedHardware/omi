@@ -34,6 +34,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deleteConversationTitle => 'संभाषण हटवू?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'क्लाउडमधील प्रती तुमच्या खात्यातून आणि सिंक केलेल्या सर्व डिव्हाइसवरून हटवल्या जातील. पूर्ववत करण्याची वेळ संपल्यावर त्या कायमच्या हटवल्या जातील.';
+
+  @override
   String get deleteConversationMessage => 'यामुळे संबंधित स्मृती, कार्य आणि ऑडिओ फाइल देखील हटवल्या जातील.';
 
   @override

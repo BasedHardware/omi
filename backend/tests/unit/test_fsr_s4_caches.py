@@ -803,9 +803,17 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
 
 
 @pytest.mark.parametrize('dedupe', [False, True])
-@pytest.mark.parametrize('grace,reason', [(False, 'plan_allowance_exhausted'), (True, 'admitted')])
+@pytest.mark.parametrize(
+    'grace,paired_days_ago,reason',
+    [
+        (False, None, 'plan_allowance_exhausted'),
+        (True, None, 'admitted'),
+        (False, 6, 'admitted'),
+        (False, 8, 'plan_allowance_exhausted'),
+    ],
+)
 async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read(
-    env, monkeypatch, dedupe, grace, reason
+    env, monkeypatch, dedupe, grace, paired_days_ago, reason
 ):
     store, _ = env
     monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
@@ -822,6 +830,8 @@ async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read
             'expires_at': start + 172800,
             'consumed_at': None,
         }
+    if paired_days_ago is not None:
+        store.docs['users/u']['first_device_paired_at'] = time.time() - paired_days_ago * 86400
 
     def count():
         return REGISTRY.get_sample_value('omi_cloud_admission_shadow_total', {'reason': reason}) or 0

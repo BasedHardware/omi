@@ -105,6 +105,21 @@ def test_protection_and_cloud_sync_push_after_commit(destination, monkeypatch, c
     send.assert_called_once()
 
 
+def test_close_is_true_only_when_workerd_says_nothing_waits(destination, monkeypatch):
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    assert batch_go_privacy.close_conversation('fixture', 'conv') is True
+    send.assert_called_once_with(
+        ('https://fixture.invalid/internal/batch/privacy/conversation-close', 'fixture-audience'),
+        {'uid': 'fixture', 'conversation_id': 'conv'},
+    )
+    send.side_effect = RuntimeError('409')
+    assert batch_go_privacy.close_conversation('fixture', 'conv') is False
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
+    assert batch_go_privacy.close_conversation('fixture', 'conv') is False
+    assert send.call_count == 2
+
+
 def test_generation_pushes_after_the_transaction_returns(monkeypatch):
     client = MagicMock()
     reference = client.collection.return_value.document.return_value

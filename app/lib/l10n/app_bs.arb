@@ -24,6 +24,7 @@
     "@deleteConversationTitle": {
         "description": "Title for delete confirmation dialog"
     },
+    "conversationDeleteCloudWarning": "Kopije u oblaku brišu se s vašeg računa i svih sinhronizovanih uređaja. Brisanje je trajno nakon isteka vremena za poništavanje.",
     "deleteConversationMessage": "Ovo će takođe izbrisati povezane uspomene, zadatke i audio fajlove.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"

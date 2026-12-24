@@ -11,6 +11,7 @@ backend/docs/test_isolation.md and testing/import_isolation.py.
 
 import logging
 import os
+import time
 from pathlib import Path
 from types import ModuleType
 from types import SimpleNamespace
@@ -361,7 +362,10 @@ def test_unlimited_transcription_plan_skips_monthly_usage_scan(monkeypatch, subs
 
 def test_free_never_reads_monthly_usage(monkeypatch, subscription_module):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
-    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -403,7 +407,7 @@ def test_malformed_transcription_allowance_fails_loudly(monkeypatch, subscriptio
 
 
 def _stub_remaining_deps(monkeypatch, subscription_module, plan, used_seconds):
-    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(subscription_module.credits, 'read_credit', lambda *a, **k: None)
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
@@ -523,34 +527,27 @@ def test_free_plan_features_without_monthly_cloud_minutes_name_phone_transcripti
     ) == subscription_module.get_plan_features(PlanType.unlimited)
 
 
-def _uploads_use_cloud(module, uid, plan, mode='managed', reason='plan_within_allowance'):
-    return module.free_plan_uploads_use_cloud(uid, plan, module.TranscriptionAllowance(mode, 0, reason))
+def _uploads_use_cloud(module, uid, plan, mode='managed', reason='plan_within_allowance', window_ends_at=None):
+    return module.free_plan_uploads_use_cloud(uid, plan, module.TranscriptionAllowance(mode, 0, reason), window_ends_at)
 
 
 def test_a_free_account_something_else_pays_for_still_uploads(subscription_module, monkeypatch):
     """Panel F3: support credit, grace and BYOK are admitted under the gate, so uploads are not "refused"."""
-    monkeypatch.setattr(subscription_module, '_cloud_admission_covers', lambda uid, uploads: True)
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', lambda uid, phone_first: 'percent')
     for reason in ('support_credit', 'trial_charge_declined', 'byok'):
         assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, reason=reason) is True
     assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic) is False
     for reason in ('plan_allowance_exhausted', 'allowance_unavailable'):
         assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, 'on_device', reason) is False
-
-
-def test_only_an_enforced_free_plan_loses_monthly_cloud_minutes(subscription_module, monkeypatch):
-    """The env switch on main today: one answer for every account and for live audio and uploads."""
-    monkeypatch.delattr(subscription_module.kill_switches, 'cloud_admission_upload_scope', raising=False)
-    live = subscription_module.free_plan_has_monthly_minutes
-    uploads = lambda uid, plan: _uploads_use_cloud(subscription_module, uid, plan)
-    for enforced in (False, True):
-        monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda value=enforced: value)
-        assert live('u', PlanType.basic) is uploads('u', PlanType.basic) is not enforced
-        assert live('u', PlanType.unlimited) is uploads('u', PlanType.unlimited) is True
+    # A percentage account keeps its monthly minutes, but its first week pays for uploads until it ends.
+    now = int(time.time())
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now + 60) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now - 60) is False
 
 
 @pytest.mark.parametrize('uid,live,uploads', [('named', False, False), ('percent', True, False), ('other', True, True)])
 def test_the_per_account_gate_is_asked_with_the_uid(subscription_module, monkeypatch, uid, live, uploads):
-    """#29680: the gate requires a uid, and a percentage stage refuses uploads while live minutes stay."""
+    """The gate is per account, and a percentage stage refuses uploads while live minutes stay."""
 
     def enabled(uid: str) -> bool:
         return uid == 'named'
@@ -560,7 +557,7 @@ def test_the_per_account_gate_is_asked_with_the_uid(subscription_module, monkeyp
         return uid if uid in ('named', 'percent') else None
 
     monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', enabled)
-    monkeypatch.setattr(subscription_module.kill_switches, 'cloud_admission_upload_scope', upload_scope, raising=False)
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', upload_scope)
     assert subscription_module.free_plan_has_monthly_minutes(uid, PlanType.basic) is live
     assert _uploads_use_cloud(subscription_module, uid, PlanType.basic) is uploads
     assert _uploads_use_cloud(subscription_module, uid, PlanType.unlimited) is True

@@ -669,7 +669,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\1\n        {"name": "ACTION_ITEM_REFRESH_PRESERVE_ENABLED", "value": "true"},'
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
-        r'\n        {"name": "BATCH_GO_USAGE_PUBLISH_ENABLED", "value": "false"},'
+        r'\n        {"name": "BATCH_GO_USAGE_PUBLISH_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
@@ -694,9 +694,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     payload = re.sub(
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},'
-        r'\n        {"name": "NOTES_PACKET_V2_MODE", "value": "off"},'
-        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},',
+        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},',
         payload,
         flags=re.DOTALL,
     )

@@ -123,7 +123,8 @@ from models.users import (
 from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapshot
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_by_id
-from database.fsr_read_cache import fresh_cache_reads
+from database import cloud_admission_grace
+from database.fsr_read_cache import fresh_cache_reads, observe_funding_snapshot
 from utils.served_cancel_flag import with_served_cancel_flag
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
@@ -141,6 +142,7 @@ from utils.subscription import (
     free_plan_has_monthly_minutes,
     free_plan_uploads_use_cloud,
     get_plan_features,
+    pairing_cloud_window_ends_at,
     get_monthly_usage_for_subscription,
     neo_grandfather_until,
     reconcile_basic_plan_with_stripe,
@@ -161,6 +163,7 @@ from utils.cloud_tasks import (
 from database import (
     batch_pipeline_conversation_purge_scans,
     conversation_batch_purge_jobs,
+    session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
@@ -457,7 +460,7 @@ async def run_conversation_batch_purge(
         kind = payload.get('kind', 'batch_purge') if isinstance(payload, dict) else None
         if not isinstance(job_id, str) or not job_id or not isinstance(generation, int) or generation < 1:
             raise ValueError('job_id and a positive generation are required')
-        if kind not in {'batch_purge', 'erasure'}:
+        if kind not in {'batch_purge', 'erasure', 'session_audio'}:
             raise ValueError('unknown obligation kind')
     except Exception as e:
         logger.error(f'conversation_batch_purge handler: invalid payload, dropping task: {sanitize(str(e))}')
@@ -468,6 +471,10 @@ async def run_conversation_batch_purge(
         from routers.conversations import erase_accepted_conversation
 
         run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+    elif kind == 'session_audio':
+        from utils.batch_pipeline.go_session_audio import erase_saved_audio
+
+        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:
@@ -1399,10 +1406,16 @@ def _attach_subscription_allowance(
             **{key: value for key, value in already_read.items() if key in {'subscription', 'usage', 'byok_active'}},
         )
         funded = allowance
+    window_ends_at = pairing_cloud_window_ends_at(
+        uid, already_read.get('subscription'), already_read.get('first_paired_at')
+    )
     response.transcription_allowance = TranscriptionAllowanceSnapshot(
         **allowance.as_dict(),
         monthly_cloud_minutes=free_plan_has_monthly_minutes(uid, response.subscription.plan),
-        uploads_use_cloud_minutes=free_plan_uploads_use_cloud(uid, response.subscription.plan, allowance),
+        uploads_use_cloud_minutes=free_plan_uploads_use_cloud(
+            uid, response.subscription.plan, allowance, window_ends_at
+        ),
+        pairing_cloud_window_ends_at=window_ends_at,
     )
     # A closed result with no resolved total is not an unlimited allowance.
     # Keep the already-built finite snapshot instead of emitting the wire's
@@ -1541,8 +1554,12 @@ async def _user_subscription_response(
     # these users aren't surprised by a disabled phone-call feature.
     unlimited_phone_quota = PhoneCallQuota(has_access=True, is_paid=True)
 
-    byok_active = await read_billing_db(users_db.is_byok_active, uid)
+    with observe_funding_snapshot(uid) as snapshots:
+        byok_active = await read_billing_db(users_db.is_byok_active, uid)
     already_read['byok_active'] = byok_active
+    if snapshots and not byok_active:
+        # The same user row, so the pairing window costs no extra read.
+        already_read['first_paired_at'] = cloud_admission_grace.first_paired_seconds(snapshots[0].to_dict())
     if byok_active and request_has_llm_byok_key():
         # Preserve synthetic Neo feature access; the outer resolver supplies the STT budget.
         if get_byok_key('deepgram'):

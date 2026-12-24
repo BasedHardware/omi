@@ -8,6 +8,7 @@
     "transcriptTab": "Transcripción",
     "actionItemsTab": "Tareas",
     "deleteConversationTitle": "¿Borrar conversación?",
+    "conversationDeleteCloudWarning": "Las copias en la nube se eliminan de tu cuenta y de todos los dispositivos sincronizados. La eliminación es permanente cuando vence el plazo para deshacerla.",
     "deleteConversationMessage": "Esto también eliminará los recuerdos, tareas y archivos de audio asociados.",
     "confirm": "Confirmar",
     "cancel": "Cancelar",

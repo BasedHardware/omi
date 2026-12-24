@@ -939,6 +939,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'continueWithoutDevice',
     'controlNotificationFrequency',
     'conversationCannotBeMerged',
+    'conversationDeleteCloudWarning',
     'conversationDeleted',
     'conversationDetails',
     'conversationDeveloperTools',
@@ -9026,6 +9027,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get conversationCannotBeMerged =>
       RemoteCopy.active?.text('conversationCannotBeMerged', localeName) ?? super.conversationCannotBeMerged;
+
+  @override
+  String get conversationDeleteCloudWarning =>
+      RemoteCopy.active?.text('conversationDeleteCloudWarning', localeName) ?? super.conversationDeleteCloudWarning;
 
   @override
   String get conversationDeleted =>

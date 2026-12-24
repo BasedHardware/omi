@@ -33,6 +33,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteConversationTitle => '删除对话？';
 
   @override
+  String get conversationDeleteCloudWarning => '云端副本将从你的账号和所有已同步的设备中删除。撤销期限过后将永久删除。';
+
+  @override
   String get deleteConversationMessage => '这也将删除相关的记忆、任务和音频文件。';
 
   @override

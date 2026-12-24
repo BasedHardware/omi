@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal retry handling for on-device transcription. No visible change."
+}

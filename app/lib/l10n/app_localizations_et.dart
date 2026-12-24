@@ -34,6 +34,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deleteConversationTitle => 'Kustuta vestlus?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Pilvekoopiad kustutatakse sinu kontolt ja kõigist sünkroonitud seadmetest. Kui tagasivõtmise aeg lõpeb, on kustutamine lõplik.';
+
+  @override
   String get deleteConversationMessage => 'See kustutab ka seotud mälestused, ülesanded ja helifailid.';
 
   @override

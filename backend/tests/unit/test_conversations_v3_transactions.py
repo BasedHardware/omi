@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import importlib
+from types import SimpleNamespace
 import zlib
 from unittest.mock import AsyncMock, Mock
 
@@ -26,8 +27,8 @@ from config.record_wal_duplicate import (
     SETTLED_FIELD,
     has_retained_custody,
 )
-from database import batch_pipeline_purge, conversation_batch_purge_jobs as purge_jobs, legal_holds
-from database import conversations_v3 as store
+from database import batch_go_privacy, batch_pipeline_purge, conversation_batch_purge_jobs as purge_jobs, legal_holds
+from database import conversations_v3 as store, record_wal_merge, session_audio_purge_jobs
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils import cloud_tasks
 from utils.other import storage
@@ -465,7 +466,7 @@ def _tombstone(cid):
 
 def _assert_audio_gate_held(uid):
     # Every blob deletion runs inside the sweep's one audio-deletion gate.
-    legal_holds.current_destructive_operation_token(uid, kind=service.AUDIO_GATE_KIND)
+    legal_holds.current_destructive_operation_token(uid, kind=legal_holds.AUDIO_GATE_KIND)
 
 
 @pytest.fixture
@@ -489,6 +490,12 @@ def purge_world(strict, monkeypatch):
 
     monkeypatch.setattr(storage, 'delete_privacy_conversation_audio', erase)
     monkeypatch.setattr(storage, 'delete_conversation_audio_files', prefixes)
+
+    def chunks(uid, cid):
+        _assert_audio_gate_held(uid)
+        calls.append(('chunks', cid))
+
+    monkeypatch.setattr(storage, 'delete_conversation_chunks', chunks)
 
     def purge_batch_owner(uid, **kw):
         # The batch purge's own precondition: the owner's deletion intent exists.
@@ -520,8 +527,8 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
         assert purge_world == [
             ('intakes', 'r'),
             ('intakes', 'donor'),
-            ('erase', 'r', {'source_ids': ['donor']}),
             ('prefixes', 'donor'),
+            ('erase', 'r', {'source_ids': ['donor']}),
         ]
         assert row[store.AUDIO_PURGE_DONORS_FIELD] == []
     else:
@@ -549,6 +556,403 @@ def test_purge_without_custody_is_unchanged(strict, purge_world):
     assert purge_world == [('erase', 'r', {})]
     assert OBLIGATION not in strict.rows
     assert _purge_count('custody_invalidated') == before
+
+
+@pytest.fixture
+def go_batch(monkeypatch):
+    """Go Batch's side of an erase: the conversations whose speech is unfinished, and the ones asked about."""
+    world = SimpleNamespace(unfinished=set(), asked=[])
+
+    def close(uid, cid):
+        world.asked.append(cid)
+        return cid not in world.unfinished
+
+    monkeypatch.setattr(batch_go_privacy, 'close_conversation', close)
+    return world
+
+
+def _later_erasures(strict):
+    """The ids each owed later erasure covers, in order."""
+    return [row['conversation_ids'] for path, row in strict.rows.items() if path[0] == 'session_audio_purge_jobs']
+
+
+def _go_notices(strict):
+    return sorted(row['conversation_id'] for row in strict.rows.values() if row.get('go_owner') == 'synthetic')
+
+
+def test_purge_waits_for_unfinished_go_speech_then_erases_everything(strict, purge_world, go_batch):
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_batch_session_id': 'r',
+    }
+    go_batch.unfinished = {'r'}
+    before, waited = deepcopy(strict.rows[R]), _purge_count('go_waiting')
+    with pytest.raises(service.AudioPurgeGoWaiting):
+        service.purge_audio('synthetic', 'r')
+    # Still a live, unerased source that owes its purge, so the waiting speech can become a card.
+    assert strict.rows[R] == before and purge_world == [] and _go_notices(strict) == []
+    assert _purge_count('go_waiting') == waited + 1
+
+    go_batch.unfinished = set()
+    service.purge_audio('synthetic', 'r')
+    assert purge_world == [('erase', 'r', {})] and _go_notices(strict) == ['r']
+    assert strict.rows[R]['v3_audio_erased'] is True and strict.rows[R]['v3_audio_purge_pending'] is False
+
+
+def test_speech_that_became_a_card_keeps_the_recording(strict, purge_world, go_batch):
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [{'conversation_id': 'later', 'start': AT, 'end': AT}],
+        'v3_audio_purge_pending': True,
+        'sync_batch_session_id': 'r',
+    }
+    service.purge_audio('synthetic', 'r')
+    # Not due, so the session stays open and nothing is erased.
+    assert go_batch.asked == [] and purge_world == [] and _go_notices(strict) == []
+
+
+def test_purge_tells_go_about_every_recording_merged_into_it(strict, purge_world, go_batch):
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['go-a', 'go-b', 'python', 'gone', 'alive'],
+    }
+    redirect = {'deleted': True, 'discarded': True, 'sync_merged_into': 'r'}
+    strict.rows[_row('go-a')] = {**redirect, 'sync_batch_session_id': 'go-a'}
+    strict.rows[_row('go-b')] = {**redirect, 'sync_batch_session_id': 'go-b'}
+    strict.rows[_row('python')] = redirect
+    # A listed row that no longer redirects is a conversation of its own.
+    strict.rows[_row('alive')] = {'sync_batch_session_id': 'alive'}
+    go_batch.unfinished = {'go-b'}
+    with pytest.raises(service.AudioPurgeGoWaiting):
+        service.purge_audio('synthetic', 'r')
+    assert purge_world == [] and _go_notices(strict) == []
+    go_batch.unfinished = set()
+    service.purge_audio('synthetic', 'r')
+    # Each source also holds its own saved copy of the audio, and nothing else erases it. The recording goes
+    # last: a copy from a source may still be on its way into it.
+    assert purge_world == [('chunks', 'go-a'), ('chunks', 'go-b'), ('erase', 'r', {})]
+    assert _go_notices(strict) == ['go-a', 'go-b'] and set(go_batch.asked) == {'go-a', 'go-b'}
+    marked = {path[3] for path, row in strict.rows.items() if row.get('v3_audio_erased')}
+    assert marked == {'r', 'go-a', 'go-b'}
+    assert (
+        strict.rows[R]['v3_audio_purge_pending'] is False and strict.rows[R][store.AUDIO_PURGE_GO_SOURCES_FIELD] == []
+    )
+
+
+def _go_redirect(into, **row):
+    return {'deleted': True, 'discarded': True, 'sync_merged_into': into, 'sync_batch_session_id': 'go', **row}
+
+
+@pytest.fixture
+def merged(strict, purge_world, go_batch):
+    """``r`` owes its purge and lists ``go``, which redirects to it."""
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['go'],
+    }
+    strict.rows[_row('go')] = _go_redirect('r')
+    return SimpleNamespace(rows=strict.rows, calls=purge_world, go=go_batch)
+
+
+def test_a_source_merged_through_another_recording_is_erased(merged):
+    merged.rows[_row('go')]['sync_merged_into'] = 'middle'
+    merged.rows[_row('middle')] = {'deleted': True, 'sync_merged_into': 'r'}
+    service.purge_audio('synthetic', 'r')
+    assert merged.calls == [('chunks', 'go'), ('erase', 'r', {})]
+
+
+NOT_PROVEN = {
+    # What the source's row became, and whether Go Batch still closes a Go session there.
+    'live': False,
+    'live elsewhere': False,
+    'live two hops away': False,
+    'broken chain': True,
+    'cycle': True,
+    'claimed': True,
+    'backfilled': True,
+    'retained': True,
+    'gone': False,
+}
+
+
+def _displace(rows, source, case):
+    row, live = rows[_row(source)], {'status': 'completed'}
+    if case == 'live':
+        row['deleted'] = False
+    elif case == 'live elsewhere':
+        row['sync_merged_into'], rows[_row('other')] = 'other', live
+    elif case == 'live two hops away':
+        row['sync_merged_into'] = 'middle'
+        rows[_row('middle')] = {'deleted': True, 'sync_merged_into': 'other'}
+        rows[_row('other')] = live
+    elif case == 'broken chain':
+        row['sync_merged_into'] = 'removed'
+    elif case == 'cycle':
+        row['sync_merged_into'] = 'middle'
+        rows[_row('middle')] = {'deleted': True, 'sync_merged_into': source}
+    elif case == 'claimed':
+        row['claims'] = [{'conversation_id': 'card', 'start': AT, 'end': AT}]
+    elif case == 'backfilled':
+        row['v3_backfill_run'] = 'run'
+    elif case == 'retained':
+        row[MERGE_TARGET_FIELD] = 'other'
+    else:
+        del rows[_row(source)]
+
+
+@pytest.mark.parametrize('case', NOT_PROVEN)
+def test_a_listed_source_that_is_not_proven_to_end_here_keeps_its_audio(merged, case):
+    _displace(merged.rows, 'go', case)
+    service.purge_audio('synthetic', 'r')
+    assert merged.calls == [('erase', 'r', {})] and merged.go.asked == (['go'] if NOT_PROVEN[case] else [])
+    assert 'v3_audio_erased' not in merged.rows.get(_row('go'), {})
+    assert merged.rows[R]['v3_audio_purge_pending'] is False
+
+
+@pytest.fixture
+def held(merged):
+    """``go`` merged into ``held``, which Go never published to, and ``held`` then merged into ``r``."""
+    merged.rows[R]['sync_merged_from'] = ['go', 'held']
+    merged.rows[_row('go')]['sync_merged_into'] = 'held'
+    merged.rows[_row('held')] = {'deleted': True, 'sync_merged_into': 'r', 'sync_merged_from': ['go']}
+    return merged
+
+
+@pytest.mark.parametrize('repointed', [False, True])
+def test_a_recording_that_took_in_a_go_recording_is_erased_but_never_closed(held, strict, repointed):
+    if repointed:
+        held.rows[_row('go')]['sync_merged_into'] = 'r'
+    held.rows[_row('plain')] = {'deleted': True, 'sync_merged_into': 'r', 'sync_merged_from': ['older']}
+    held.rows[_row('older')] = {'deleted': True, 'sync_merged_into': 'plain'}
+    held.rows[R]['sync_merged_from'] += ['plain', 'older']
+    before = set(held.rows)
+    service.purge_audio('synthetic', 'r')
+    # No Go recording ever led to ``plain``, so no Go audio was saved there.
+    assert held.calls == [('chunks', 'go'), ('chunks', 'held'), ('erase', 'r', {})]
+    assert held.go.asked == ['go'] and _go_notices(strict) == ['go']
+    marked = {path[3] for path, row in held.rows.items() if row.get('v3_audio_erased')}
+    assert marked == {'r', 'go', 'held'}
+    # Every row stays, and only the recording gets a tombstone.
+    assert before <= set(held.rows)
+    assert [path for path in held.rows if path[2:3] == ('deleted_conversations',)] == [_tombstone('r')]
+    assert held.rows[R][store.AUDIO_PURGE_GO_SOURCES_FIELD] == []
+
+
+@pytest.mark.parametrize('case', NOT_PROVEN)
+def test_a_recording_that_took_in_a_go_recording_keeps_its_audio_unless_it_ends_here(held, case):
+    held.rows[_row('go')]['sync_merged_into'] = 'r'
+    _displace(held.rows, 'held', case)
+    service.purge_audio('synthetic', 'r')
+    assert held.calls == [('chunks', 'go'), ('erase', 'r', {})] and held.go.asked == ['go']
+    assert 'v3_audio_erased' not in held.rows.get(_row('held'), {})
+
+
+@pytest.mark.parametrize('case', ['unchanged', 'go removed', 'removed', 'live again', 'live elsewhere'])
+def test_a_retry_proves_where_a_listed_recording_leads_and_not_again_what_it_holds(held, monkeypatch, case):
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, 'delete_conversation_chunks', Mock(side_effect=RuntimeError('synthetic outage')))
+        with pytest.raises(RuntimeError):
+            service.purge_audio('synthetic', 'r')
+    assert held.rows[R][store.AUDIO_PURGE_GO_SOURCES_FIELD] == ['go', 'held']
+    held.calls.clear()
+    if case == 'go removed':
+        del held.rows[_row('go')]
+    elif case == 'removed':
+        del held.rows[_row('held')]
+    elif case == 'live again':
+        held.rows[_row('held')] = {'status': 'completed'}
+    elif case == 'live elsewhere':
+        _displace(held.rows, 'held', case)
+    service.purge_audio('synthetic', 'r')
+    assert (('chunks', 'held') in held.calls) == (case in ('unchanged', 'go removed', 'removed'))
+    assert held.rows[R]['v3_audio_purge_pending'] is False
+
+
+@pytest.mark.parametrize('dispatched', [False, True])
+def test_a_purge_owes_its_later_erasures_only_where_something_runs_them(held, strict, monkeypatch, dispatched):
+    monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: dispatched)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, 'delete_conversation_chunks', Mock(side_effect=RuntimeError('synthetic outage')))
+        with pytest.raises(RuntimeError):
+            service.purge_audio('synthetic', 'r')
+    # Owed before the first erase, and a retry leaves the row as it is.
+    assert _later_erasures(strict) == ([['go', 'held', 'r']] if dispatched else [])
+    service.purge_audio('synthetic', 'r')
+    assert _later_erasures(strict) == ([['go', 'held', 'r']] if dispatched else [])
+
+
+def _delete_card(strict, card, sources=()):
+    """What deleting a card commits: its own later erasures, then its interval on the recording."""
+    transaction = strict.transaction()
+    covered = session_audio_purge_jobs.covered_by_delete(transaction, strict, 'synthetic', card)
+    session_audio_purge_jobs.schedule(transaction, strict, 'synthetic', sources, card, covered)
+    strict.rows[R].setdefault('deleted_spans', []).append({'conversation_id': card, 'start': AT, 'end': AT})
+
+
+@pytest.fixture
+def dispatched(held, monkeypatch):
+    monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    return held
+
+
+def test_a_deleted_recording_takes_over_the_later_erasures_of_its_cards(dispatched, strict):
+    _delete_card(strict, 'card')
+    _delete_card(strict, 'card')  # A second interval of the same card.
+    _delete_card(strict, 'merged card', sources=['x'])
+    strict.rows[R]['deleted_spans'].append({'conversation_id': 'long gone', 'start': AT, 'end': AT})
+    assert _later_erasures(strict) == [['card'], ['x', 'merged card']]
+    service.purge_audio('synthetic', 'r')
+    # The proof for ``x`` names the card it merged into, so that row stays.
+    assert _later_erasures(strict) == [['x', 'merged card'], ['go', 'held', 'card', 'r']]
+
+
+def test_a_purge_that_fails_again_keeps_its_cards_and_does_not_put_the_later_erasures_off(
+    dispatched, strict, monkeypatch
+):
+    _delete_card(strict, 'card')
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, 'delete_conversation_chunks', Mock(side_effect=RuntimeError('synthetic outage')))
+        for _try in range(2):
+            with pytest.raises(RuntimeError):
+                service.purge_audio('synthetic', 'r')
+            (path,) = [path for path in strict.rows if path[0] == 'session_audio_purge_jobs']
+            assert strict.rows[path]['conversation_ids'] == ['go', 'held', 'card', 'r']
+            armed_at = strict.rows[path].setdefault('first_armed_at', strict.rows[path]['armed_at'])
+            assert strict.rows[path]['armed_at'] == armed_at
+    service.purge_audio('synthetic', 'r')
+    assert strict.rows[path]['armed_at'] == armed_at and strict.rows[R]['v3_audio_purge_pending'] is False
+
+
+def test_a_card_deleted_from_a_recording_that_lives_on_keeps_its_own_later_erasures(dispatched, strict):
+    _delete_card(strict, 'card')
+    strict.rows[R]['claims'] = [{'conversation_id': 'neighbour', 'start': AT, 'end': AT}]
+    service.purge_audio('synthetic', 'r')
+    assert _later_erasures(strict) == [['card']]
+
+
+@pytest.mark.parametrize('after_the_claim', [False, True])
+def test_a_legal_hold_keeps_the_audio_of_every_merged_source(held, monkeypatch, after_the_claim):
+    claim = store.claim_audio_purge
+    if after_the_claim:
+        monkeypatch.setattr(store, 'claim_audio_purge', lambda *a, **kw: (claim(*a, **kw), _hold())[0])
+    else:
+        _hold()
+    with pytest.raises(legal_holds.LegalHoldActive):
+        service.purge_audio('synthetic', 'r')
+    assert held.calls == [] and held.rows[R]['v3_audio_purge_pending'] is True
+
+
+def _writes(tx):
+    """Firestore's count: a server timestamp is one more write."""
+    stamps = sum(value is firestore.SERVER_TIMESTAMP for _path, row in tx.sets for value in row.values())
+    return len(tx.creates) + len(tx.sets) + len(tx.updates) + len(tx.deletes) + stamps
+
+
+@pytest.mark.parametrize('sources', [99, 100, 101, 450])
+def test_a_claim_with_many_sources_marks_them_all_in_bounded_commits(merged, strict, monkeypatch, sources):
+    names = [f'go-{n:03}' for n in range(sources)]
+    donors = [f'donor-{n:02}' for n in range(record_wal_merge.MAX_RETAINED_DONORS)]
+    del merged.rows[_row('go')]
+    for name in names:
+        merged.rows[_row(name)] = _go_redirect('r')
+    for donor in donors:
+        merged.rows[_row(donor)] = _go_redirect('r', **{MERGE_TARGET_FIELD: 'r', SETTLED_FIELD: True})
+    merged.rows[R].update({'sync_merged_from': names + donors, RETAINED_DONORS_FIELD: donors})
+    cards = [f'card-{n:02}' for n in range(session_audio_purge_jobs.MAX_CARDS + 1)]
+    for card in cards:
+        _delete_card(strict, card)
+    begin, opened = strict.transaction, []
+    monkeypatch.setattr(strict, 'transaction', lambda *a, **kw: opened.append(begin(*a, **kw)) or opened[-1])
+    claim = store.claim_audio_purge(
+        'synthetic', 'r', defer_intake_purge=True, go_closed=frozenset(names + donors), firestore_client=strict
+    )
+    assert claim and claim.go_source_ids == tuple(names) and claim.custody_invalidated and claim.intakes == 'pending'
+    assert max(map(_writes, opened)) <= 500
+    assert merged.rows[R][store.AUDIO_PURGE_GO_SOURCES_FIELD] == names
+    assert all(merged.rows[_row(name)]['v3_audio_erased'] is True for name in names + donors)
+    assert _go_notices(strict) == sorted(names + donors)
+    # One row, the recording last. It takes over a bounded number of cards.
+    assert _later_erasures(strict) == [cards[:1], [*names, *donors, *cards[1:], 'r']]
+
+
+def test_a_claim_that_stops_between_commits_erases_nothing_and_starts_again(merged, strict, monkeypatch):
+    names = [f'go-{n:03}' for n in range(150)]
+    for name in names:
+        merged.rows[_row(name)] = _go_redirect('r')
+    merged.rows[R]['sync_merged_from'] = names
+    begin, opened = strict.transaction, []
+
+    def one_commit(*args, **kwargs):
+        if opened:
+            raise RuntimeError('synthetic crash')
+        opened.append(begin(*args, **kwargs))
+        return opened[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(strict, 'transaction', one_commit)
+        with pytest.raises(RuntimeError):
+            store.claim_audio_purge(
+                'synthetic', 'r', defer_intake_purge=True, go_closed=frozenset(names), firestore_client=strict
+            )
+    assert merged.calls == [] and merged.rows[R]['v3_audio_purge_pending'] is True
+    assert _later_erasures(strict) == []  # Nor does a later pass erase before every source is marked.
+    assert merged.rows[R][store.AUDIO_PURGE_GO_SOURCES_FIELD] == names
+    service.purge_audio('synthetic', 'r')
+    assert merged.calls == [*(('chunks', name) for name in names), ('erase', 'r', {})]
+    assert merged.rows[R]['v3_audio_purge_pending'] is False
+
+
+@pytest.mark.parametrize('case', ['unchanged', 'removed', 'live again', 'live elsewhere'])
+def test_a_failed_erase_keeps_the_list_and_proves_it_again(merged, monkeypatch, case):
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, 'delete_conversation_chunks', Mock(side_effect=RuntimeError('synthetic outage')))
+        with pytest.raises(RuntimeError):
+            service.purge_audio('synthetic', 'r')
+    assert merged.rows[R]['v3_audio_purge_pending'] is True
+    assert merged.rows[R][store.AUDIO_PURGE_GO_SOURCES_FIELD] == ['go']
+    merged.calls.clear()
+    if case == 'removed':
+        del merged.rows[_row('go')]
+    elif case == 'live again':
+        merged.rows[_row('go')] = {'sync_batch_session_id': 'go'}
+    elif case == 'live elsewhere':
+        merged.rows[_row('go')]['sync_merged_into'] = 'other'
+        merged.rows[_row('other')] = {'status': 'completed'}
+    service.purge_audio('synthetic', 'r')
+    assert (('chunks', 'go') in merged.calls) == (case in ('unchanged', 'removed'))
+    assert merged.rows[R]['v3_audio_purge_pending'] is False
+
+
+def test_a_source_that_moved_between_the_close_and_the_claim_is_not_erased(merged, strict):
+    merged.rows[_row('go')]['sync_merged_into'] = 'other'
+    merged.rows[_row('other')] = {'status': 'completed'}
+    claim = store.claim_audio_purge('synthetic', 'r', go_closed=frozenset({'go'}), firestore_client=strict)
+    assert claim and claim.go_source_ids == ()
+
+
+def test_a_merge_after_the_close_makes_the_claim_wait(strict, go_batch):
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['late'],
+    }
+    strict.rows[_row('late')] = {'deleted': True, 'sync_merged_into': 'r', 'sync_batch_session_id': 'late'}
+    before = deepcopy(strict.rows)
+    with pytest.raises(store.Conflict):
+        store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
+    assert strict.rows == before
 
 
 def test_intake_purge_failure_keeps_audio_and_retries_the_purge(strict, purge_world, monkeypatch):
@@ -626,7 +1030,7 @@ def test_dispatched_intake_purge_waits_for_its_obligation(strict, purge_world, m
     service.purge_audio('synthetic', 'r')
     # Custody is gone, but the donors it retained are still owed with this recording's erase.
     assert RETAINED_DONORS_FIELD not in _live(strict.rows[R])
-    assert purge_world == [('erase', 'r', {'source_ids': ['donor']}), ('prefixes', 'donor')]
+    assert purge_world == [('prefixes', 'donor'), ('erase', 'r', {'source_ids': ['donor']})]
     assert strict.rows[R]['v3_audio_purge_pending'] is False
 
 
@@ -697,9 +1101,9 @@ def test_merge_target_erases_every_donor_before_completing(strict, purge_world):
         ('intakes', 'r'),
         ('intakes', 'd1'),
         ('intakes', 'd2'),
-        ('erase', 'r', {'source_ids': ['d1', 'd2']}),
         ('prefixes', 'd1'),
         ('prefixes', 'd2'),
+        ('erase', 'r', {'source_ids': ['d1', 'd2']}),
     ]
     for donor in ('d1', 'd2'):
         assert _tombstone(donor) in strict.rows
@@ -738,9 +1142,9 @@ def test_partial_donor_erasure_retries_without_completing(strict, purge_world, m
         ('intakes', 'r'),
         ('intakes', 'd1'),
         ('intakes', 'd2'),
-        ('erase', 'r', {'source_ids': ['d1', 'd2']}),
         ('prefixes', 'd1'),
         ('prefixes', 'd2'),
+        ('erase', 'r', {'source_ids': ['d1', 'd2']}),
     ]
     row = _live(strict.rows[R])
     assert row['v3_audio_purge_pending'] is False and row[store.AUDIO_PURGE_DONORS_FIELD] == []
@@ -784,7 +1188,7 @@ def test_no_hold_lands_between_canonical_and_prefix_deletes(strict, purge_world,
     """The race the point preflight left open: a hold placed after the canonical packs go.
 
     The real canonical helper runs; its nested audio gate reuses the sweep's. A hold attempted
-    between the canonical delete and the raw and donor prefix deletes is refused by the gate
+    between the canonical delete and the recording's prefix deletes is refused by the gate
     (place_legal_hold raises while a destructive gate runs), so it cannot be active for them.
     """
     _merge_target_world(strict)
@@ -813,19 +1217,19 @@ def test_no_hold_lands_between_canonical_and_prefix_deletes(strict, purge_world,
     service.purge_audio('synthetic', 'r')
     assert refused
     # The canonical step did not take a gate of its own: one intake gate, one audio gate.
-    assert acquired == [purge_jobs.GATE_KIND, service.AUDIO_GATE_KIND]
+    assert acquired == [purge_jobs.GATE_KIND, legal_holds.AUDIO_GATE_KIND]
     assert sorted(call for call in purge_world if call[0] == 'packs') == [
         ('packs', 'd1'),
         ('packs', 'd2'),
         ('packs', 'r'),
     ]
     assert [call for call in purge_world if call[0] == 'prefixes'] == [
-        ('prefixes', 'r'),
         ('prefixes', 'd1'),
         ('prefixes', 'd2'),
+        ('prefixes', 'r'),
     ]
     assert legal_holds.read_legal_hold('synthetic', firestore_client=legal_holds_client()) is None
-    assert _gate_row()['state'] == 'completed' and _gate_row()['kind'] == service.AUDIO_GATE_KIND
+    assert _gate_row()['state'] == 'completed' and _gate_row()['kind'] == legal_holds.AUDIO_GATE_KIND
     assert strict.rows[R]['v3_audio_purge_pending'] is False
 
 
@@ -867,8 +1271,8 @@ def test_moved_donor_is_not_erased_with_its_former_target(strict, purge_world):
     assert purge_world == [
         ('intakes', 'r'),
         ('intakes', 'd1'),
-        ('erase', 'r', {'source_ids': ['d1']}),
         ('prefixes', 'd1'),
+        ('erase', 'r', {'source_ids': ['d1']}),
     ]
     # No tombstone, no custody clear, no intake purge and no prefix delete for the moved donor.
     assert _tombstone('moved') not in strict.rows and strict.rows[_row('moved')] == moved

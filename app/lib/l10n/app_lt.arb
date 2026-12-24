@@ -629,6 +629,7 @@
     "deleteAllMemories": "Ištrinti visus atminimus",
     "deleteConversation": "Ištrinti pokalbį",
     "deleteConversationConfirmation": "Ištrinti šį pokalbį? Šio veiksmo negalima atšaukti.",
+    "conversationDeleteCloudWarning": "Debesijos kopijos ištrinamos iš jūsų paskyros ir visų sinchronizuotų įrenginių. Pasibaigus atšaukimo laikui, jų atkurti nebegalėsite.",
     "deleteConversationMessage": "Tai taip pat ištrins susijusius prisiminimus, užduotis ir garso failus.",
     "deleteConversationTitle": "Ištrinti pokalbį?",
     "deleteFolder": "Ištrinti aplanką",
