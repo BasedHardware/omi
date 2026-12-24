@@ -118,7 +118,7 @@ class _FakeDb:
         assert name == 'users'
         return _UsersCollection(self)
 
-    def get_all(self, refs, field_paths):
+    def get_all(self, refs, field_paths, **kwargs):
         assert field_paths == ['id']
         marked = {d['id'] for d in self.collections.get('deleted_conversations', [])}
         return [SimpleNamespace(id=cid, exists=cid in marked) for cid in refs]
@@ -469,3 +469,64 @@ def test_orphan_attachments_honor_delete_intent_before_bytes(fake_db, monkeypatc
     payload = json.loads(body)
     assert 'conversation_photo_manifest' not in payload
     assert 'frame_requests' not in payload
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'support'])
+def test_export_checks_linked_records_even_if_source_is_missing(fake_db, monkeypatch, path):
+    from utils.support import dsar_export
+
+    fake_db.collections['deleted_conversations'] = [{'id': 'removed'}]
+    rows = [
+        {'id': 'gone', 'conversation_id': 'removed'},
+        {'id': 'mixed', 'evidence': [{'source_type': 'conversation', 'source_id': 'removed'}]},
+        {'id': 'keep', 'conversation_id': 'alive'},
+        {'id': 'other', 'evidence': [{'source_type': 'document', 'source_id': 'removed'}]},
+    ]
+    fake_db.collections['memory_items'] = rows
+    fake_db.collections['memory_source_replacements'] = [{'id': 'receipt', 'conversation_id': 'removed'}]
+    fake_db.collections['memory_review_queue'] = [
+        {'id': 'candidate', 'candidate': {'conversation_id': 'removed'}},
+        {'id': 'evidence', 'candidate': {'evidence': [{'source_type': 'other', 'conversation_id': 'removed'}]}},
+        {'id': 'shared', 'evidence_set': [{'source_type': 'conversation', 'source_id': 'removed'}]},
+        {'id': 'intact', 'candidate': {'conversation_id': 'alive'}},
+    ]
+    monkeypatch.setattr(
+        chat_db,
+        'iter_all_messages',
+        lambda _: iter(
+            [
+                {'id': 'linked', 'memories_id': ['removed', 'alive']},
+                {
+                    'id': 'envelope',
+                    'memories_id': [],
+                    'evidence': {
+                        'schema_version': 1,
+                        'references': [
+                            {
+                                'id': 'r',
+                                'kind': 'conversation_summary',
+                                'state': 'available',
+                                'conversation_id': 'removed',
+                                'summary': 'private',
+                            }
+                        ],
+                    },
+                },
+                {'id': 'ordinary', 'memories_id': ['alive']},
+            ]
+        ),
+    )
+    fake_db.collections['frame_vision_receipts'] = rows[:1]
+    monkeypatch.setattr(data_export, 'iter_all_action_items', lambda _: iter(rows))
+    service = data_export.MemoryService()
+    service.iter_portability_export_memories = MagicMock(
+        return_value=iter([SimpleNamespace(model_dump=MagicMock(return_value=row)) for row in rows])
+    )
+    body = ''.join(dsar_export._export_chunks(UID)) if path == 'support' else _export_body(path == 'stream')
+    payload = json.loads(body)
+    assert 'frame_vision_receipts' not in payload
+    for section in (payload['memories'], payload['memory_ledger_data']['memory_items'], payload['action_items']):
+        assert [row['id'] for row in section] == ['keep', 'other']
+    assert [m['id'] for m in payload['chat_messages']] == ['ordinary']
+    assert [r['id'] for r in payload['memory_review_data']['memory_review_queue']] == ['intact']
+    assert [r['id'] for r in payload['memory_ledger_data']['memory_source_replacements']] == ['receipt']

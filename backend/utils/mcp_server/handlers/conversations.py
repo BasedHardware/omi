@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 from typing import Any, Callable, Dict, List, Optional, cast
 
@@ -253,6 +253,12 @@ class CardTranscripts:
             batch = [i for i in self._ids[index : index + self._chunk] if i not in self._rows]
             if self._budget is not None:
                 self._budget.check()
+                # Hydration reads each conversation and rechecks its deletion
+                # marker. Leave the rest for the cursor after the last full row.
+                batch = batch[: self._budget.remaining_documents // 2]
+                if not batch:
+                    self._budget.mark_exhausted('documents')
+                    raise ListReadBudgetExhausted('documents')
             budget_options: Dict[str, Any] = {'budget': self._budget} if self._budget is not None else {}
             with transcript_multipart.use_document_budget(self._budget):
                 rows = conversations_db.get_mcp_conversations_by_id(

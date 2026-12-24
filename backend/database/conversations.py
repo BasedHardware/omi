@@ -994,12 +994,7 @@ def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
     if not ids:
         return set()
     check_portability_read()
-    collection = db.collection('users').document(uid).collection('deleted_conversations')
-    refs = [collection.document(cid) for cid in dict.fromkeys(ids)]
-    markers = {snap.id: snap.exists for snap in db.get_all(refs, field_paths=['id'])}
-    if markers.keys() != set(ids):
-        raise RuntimeError('Incomplete export deletion check')
-    return {cid for cid, deleted in markers.items() if deleted}
+    return conversation_markers.deleted_ids(uid, ids, client=db)
 
 
 def iter_all_conversation_photos(uid: str):
@@ -3675,12 +3670,13 @@ def get_mcp_conversations_by_id(
         if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
             # The handler still checks current visibility and access before it returns restart.
             data.pop('transcript_segments', None)
-        data.setdefault('id', doc.id)
-        conversations_by_id[str(data['id'])] = data
+        data['id'] = doc.id
+        conversations_by_id[doc.id] = data
+    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=client, budget=budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id
+        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
     ]
 
 
@@ -4445,8 +4441,8 @@ def _get_conversations_by_id(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            data.setdefault('id', doc.id)
-            conversations_by_id[str(data['id'])] = data
+            data['id'] = doc.id
+            conversations_by_id[doc.id] = data
         else:
             misses += 1
 
@@ -4455,10 +4451,11 @@ def _get_conversations_by_id(
     if misses:
         record_document_read(read_site, FirestoreReadOutcome.MISS, count=misses)
 
+    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=db, budget=read_budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id
+        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
     ]
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from itertools import islice
 from typing import Any, Dict, Iterator, Optional, Sequence
 
 from google.api_core import exceptions as api_exceptions
@@ -24,6 +25,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import get_firestore_client
+from .conversation_markers import deleted_ids
 from .conversations import (
     document_data_with_revision,
     is_visible_conversation,
@@ -186,6 +188,8 @@ def iter_conversations(
                         raw = document_data_with_revision(snapshot)
                         if raw is None or not is_visible_conversation(raw, include_discarded=include_discarded):
                             continue
+                        if field_paths is None:
+                            raw['id'] = snapshot.id
                         budget.check()
                         with transcript_multipart.use_read_deadline(deadline):
                             prepared = prepare_conversation_for_read(raw, uid, read_budget=budget)
@@ -238,7 +242,7 @@ def speaker_browse_scan(
     firestore_client: Any = None,
 ) -> Iterator[Dict[str, Any]]:
     """The speaker-browse recipe over the shared reader at its fixed cap/page shape."""
-    return iter_conversations(
+    rows = iter_conversations(
         uid,
         limit=SPEAKER_BROWSE_SCAN_CAP,
         batch=SPEAKER_BROWSE_BATCH,
@@ -248,3 +252,21 @@ def speaker_browse_scan(
         budget=budget,
         firestore_client=firestore_client,
     )
+    return _visible_speaker_rows(uid, rows, budget, firestore_client)
+
+
+def _visible_speaker_rows(uid, rows, budget, firestore_client):
+    while True:
+        # Reserve one lookup per candidate even when the owner has older markers.
+        count = min(SPEAKER_BROWSE_BATCH, budget.remaining_documents // 2)
+        if count <= 0:
+            budget.mark_exhausted('documents')
+            return
+        page = list(islice(rows, count))
+        if not page:
+            return
+        if budget.exhaustion_reason or budget.remaining_documents < len(page):
+            budget.mark_exhausted('documents')
+            return
+        removed = deleted_ids(uid, [row['id'] for row in page], client=firestore_client, budget=budget)
+        yield from (row for row in page if row['id'] not in removed)

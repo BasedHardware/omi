@@ -875,6 +875,12 @@ class TestWebhookLockEnforcement:
 class TestActionItemsLockEnforcement:
     """M4: Per-conversation action items endpoint must return 402 for locked."""
 
+    @pytest.fixture(autouse=True)
+    def _unmarked_conversation(self, monkeypatch):
+        from routers import action_items
+
+        monkeypatch.setattr(action_items, 'removed_action_item_sources', lambda uid, ids: set())
+
     def test_conversation_action_items_rejects_locked(self):
         """get_conversation_action_items must raise 402 for locked conversations."""
         import database.conversations as conversations_db

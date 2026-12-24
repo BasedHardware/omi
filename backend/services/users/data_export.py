@@ -4,10 +4,11 @@ import json
 import base64
 import tempfile
 from datetime import datetime
-from itertools import chain
+from itertools import chain, islice
 from typing import IO, Any, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
+from database.conversation_sources import visible_records
 from database.conversation_disclosure import Disclosure, disclose
 from utils.conversations.media_disclosure import project_card
 from database import conversations as conversations_db
@@ -224,6 +225,25 @@ def _yield_json_array(items: Iterable[Mapping[str, Any]]) -> Iterator[str]:
             close()
 
 
+def _checked_sources(uid: str, rows: Iterable[Mapping[str, Any]]) -> Generator[Mapping[str, Any], None, None]:
+    """Explicit links can outlive their parent. Bound both the buffer and marker reads."""
+    iterator = iter_portability_guarded(rows)
+    try:
+        while page := list(islice(iterator, 50)):
+            check_portability_read()
+            yield from visible_records(uid, page, client=conversations_db.db)
+    finally:
+        iterator.close()
+
+
+def _export_memories(uid: str) -> Iterator[Mapping[str, Any]]:
+    items = iter_portability_guarded(MemoryService().iter_portability_export_memories(uid, include_archive=True))
+    try:
+        yield from _checked_sources(uid, (memory.model_dump(mode="python") for memory in items))
+    finally:
+        items.close()
+
+
 def _spool_export_memories_json(uid: str) -> IO[str]:
     """Materialize the memories JSON array before any bytes reach the client.
 
@@ -236,11 +256,11 @@ def _spool_export_memories_json(uid: str) -> IO[str]:
     try:
         spool.write("[\n")
         first = True
-        for memory in MemoryService().iter_portability_export_memories(uid, include_archive=True):
+        for memory in _export_memories(uid):
             if not first:
                 spool.write(",\n")
             first = False
-            spool.write("    " + _dumps_record(memory.model_dump(mode="python"), indent=4))
+            spool.write("    " + _dumps_record(memory, indent=4))
         spool.write("\n  ]")
         spool.seek(0)
         return spool
@@ -324,8 +344,8 @@ def _is_hidden_export_record(row: Mapping[str, Any] | None) -> bool:
     return False
 
 
-def _filter_export_records(rows: Iterable[Mapping[str, Any]]) -> Generator[Mapping[str, Any], None, None]:
-    for row in rows:
+def _filter_export_records(uid: str, rows: Iterable[Mapping[str, Any]]) -> Generator[Mapping[str, Any], None, None]:
+    for row in _checked_sources(uid, rows):
         if not _is_hidden_export_record(row):
             yield row
 
@@ -475,7 +495,7 @@ def _iter_user_data_export_from_spool(
         ("frame_vision_receipts", "frame_vision_receipts"),
         ("conversation_keyframe_jobs", "conversation_keyframe_jobs"),
     ):
-        rows = _iter_user_subcollection(uid, collection_name)
+        rows = _checked_sources(uid, _iter_user_subcollection(uid, collection_name))
         first_row = next(rows, None)
         if first_row is not None:
             yield f'  "{export_name}": '
@@ -484,13 +504,7 @@ def _iter_user_data_export_from_spool(
 
     yield '  "memories": '
     if memories_spool is None:
-        memory_items = iter_portability_guarded(
-            MemoryService().iter_portability_export_memories(uid, include_archive=True)
-        )
-        try:
-            yield from _yield_json_array(memory.model_dump(mode="python") for memory in memory_items)
-        finally:
-            memory_items.close()
+        yield from _yield_json_array(_export_memories(uid))
     else:
         while chunk := memories_spool.read(64 * 1024):
             yield chunk
@@ -499,14 +513,18 @@ def _iter_user_data_export_from_spool(
     yield '  "memory_review_data": {\n'
     for index, collection_name in enumerate(MEMORY_REVIEW_EXPORT_COLLECTIONS):
         yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
+        yield from _yield_json_array(_filter_export_records(uid, _iter_user_subcollection(uid, collection_name)))
         yield ",\n" if index < len(MEMORY_REVIEW_EXPORT_COLLECTIONS) - 1 else "\n"
     yield '  },\n'
 
     yield '  "memory_ledger_data": {\n'
     for index, collection_name in enumerate(MEMORY_LEDGER_EXPORT_COLLECTIONS):
         yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
+        rows = _iter_user_subcollection(uid, collection_name)
+        # Receipts preserve identifiers and audit state independently of source visibility.
+        if collection_name not in ('memory_source_replacements', 'memory_deletion_receipts'):
+            rows = _checked_sources(uid, rows)
+        yield from _yield_json_array(row for row in rows if not _is_hidden_export_record(row))
         yield ",\n" if index < len(MEMORY_LEDGER_EXPORT_COLLECTIONS) - 1 else "\n"
     yield '  },\n'
 
@@ -529,23 +547,25 @@ def _iter_user_data_export_from_spool(
     yield '  "plugin_integrations": ' + _dumps(plugin_state, indent=2) + ",\n"
 
     yield '  "action_items": '
-    yield from _yield_json_array(iter_all_action_items(uid))
+    yield from _yield_json_array(_checked_sources(uid, iter_all_action_items(uid)))
     yield ",\n"
 
     yield '  "task_data": {\n'
     task_export_sections = [
-        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
+        (collection_name, _filter_export_records(uid, _iter_user_subcollection(uid, collection_name)))
         for collection_name in TASK_EXPORT_COLLECTIONS
     ]
     task_export_sections.extend(
         (
             export_name,
-            _filter_export_records(_iter_user_nested_subcollection(uid, parent_collection_name, child_collection_name)),
+            _filter_export_records(
+                uid, _iter_user_nested_subcollection(uid, parent_collection_name, child_collection_name)
+            ),
         )
         for export_name, parent_collection_name, child_collection_name in TASK_NESTED_EXPORT_COLLECTIONS
     )
     task_export_sections.extend(
-        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
+        (collection_name, _filter_export_records(uid, _iter_user_subcollection(uid, collection_name)))
         for collection_name in MEMORY_SWEEP_EXPORT_COLLECTIONS
     )
     for index, (collection_name, records) in enumerate(task_export_sections):
@@ -556,7 +576,7 @@ def _iter_user_data_export_from_spool(
 
     yield '  "chat_messages": [\n'
     first = True
-    messages = iter_portability_guarded(chat_db.iter_all_messages(uid))
+    messages = _checked_sources(uid, chat_db.iter_all_messages(uid))
     try:
         for msg in cast(Iterable[Mapping[str, Any]], messages):
             if not first:

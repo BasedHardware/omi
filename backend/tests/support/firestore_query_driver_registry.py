@@ -1702,6 +1702,16 @@ _add(
 
 _add(
     DriverEntry(
+        'database.conversation_markers.has_markers',
+        base={'uid': UID},
+        neutrals={
+            'budget': (None, 'timeout and accounting only'),
+            'client': (None, 'defaults to the shared Firestore client'),
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.conversation_markers.deleted_ids',
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
         neutrals={
@@ -2645,6 +2655,17 @@ _add(
             'database.mcp_api_key.get_user_id_by_api_key',
         ),
         reason='generic stream helper observed inside all three querying consumers',
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.mcp_conversation_pages._checked_cards',
+        covered_by=(
+            'database.mcp_conversation_pages.get_mcp_conversation_cards',
+            'database.mcp_conversation_pages.get_mcp_conversation_cards_page',
+            'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
+        ),
+        reason='Consumes each projected MCP card stream while checking owner-scoped visibility in batches.',
     )
 )
 _add(

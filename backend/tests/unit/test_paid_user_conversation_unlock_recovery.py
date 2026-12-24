@@ -37,6 +37,7 @@ def _setup_mock_db(
     byok_active: bool = False,
 ):
     monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     mock_conversations = {
         CONV_LOCKED_1: {
             "id": CONV_LOCKED_1,

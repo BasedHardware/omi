@@ -105,7 +105,7 @@ class _FakeExportDb:
 
         return _Users()
 
-    def get_all(self, refs, field_paths=None):
+    def get_all(self, refs, field_paths=None, **kwargs):
         return [ref.get() for ref in refs]
 
 
@@ -145,7 +145,7 @@ def export_env(monkeypatch):
     return _configure
 
 
-def test_surface_6_and_7_retrieval_and_dsar_export_exclude_quarantined_and_source_recordings(export_env):
+def test_surface_6_and_7_retrieval_and_dsar_export_exclude_quarantined_and_source_recordings(export_env, monkeypatch):
     now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
     anchor = now - timedelta(minutes=30)
     q_doc = _doc('conv-q-1', started_at=anchor - timedelta(hours=5), quarantined=True)
@@ -169,6 +169,7 @@ def test_surface_6_and_7_retrieval_and_dsar_export_exclude_quarantined_and_sourc
     # Surface 6: raw internal get_conversation sees q_doc for V3 idempotence while user/retrieval readers drop it
     internal_doc = conversations_db.get_conversation('owner-synth', 'conv-q-1', firestore_client=db)
     assert internal_doc is not None and internal_doc['id'] == 'conv-q-1'
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
     visible_batch = conversations_db.get_conversations_by_id(
         'owner-synth', ['conv-ok-1', 'conv-q-1'], include_discarded=True
     )

@@ -819,6 +819,11 @@ class _DescKeysetQuery:
 
 
 class TestConversationKeysetPage:
+    @pytest.fixture(autouse=True)
+    def _no_markers(self, monkeypatch):
+        pages = _import_real_module("database.mcp_conversation_pages")
+        monkeypatch.setattr(pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
+
     def _stub_client(self, query):
         pages_db = _import_real_module("database.mcp_conversation_pages")
 

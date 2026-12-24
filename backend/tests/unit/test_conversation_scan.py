@@ -1031,3 +1031,33 @@ def test_speaker_browse_route_sets_truncated_header_on_budget_exhaustion(monkeyp
     assert resp.status_code == 200
     assert resp.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
     assert budget.exhaustion_reason == 'documents'
+
+
+def test_speaker_browse_skips_marked_cards_before_paging(monkeypatch):
+    client = _StrictClient(UID, [_stored('hidden'), _stored('kept', 1)])
+    monkeypatch.setattr(conversation_scan, 'deleted_ids', lambda uid, ids, **kwargs: {'hidden'})
+    rows = conversation_scan.speaker_browse_scan(UID, budget=_budget(), firestore_client=client)
+    results = browse_conversations_by_speaker(rows, 'p1', page=1, per_page=1)
+    assert [item['id'] for item in results['items']] == ['kept']
+
+
+def test_speaker_browse_reserves_marker_reads_for_last_page(monkeypatch):
+    budget = _budget(max_documents=2000)
+
+    def rows():
+        for i in range(1000):
+            budget.charge()
+            yield {'id': str(i)}
+
+    def markers(uid, ids, **kwargs):
+        if len(ids) >= 10 and budget.remaining_documents > len(ids):
+            budget.charge()
+        budget.charge(len(ids))
+        return {'4'}
+
+    monkeypatch.setattr(conversation_scan, 'deleted_ids', markers)
+    seen = list(conversation_scan._visible_speaker_rows(UID, rows(), budget, None))
+    assert len(seen) == 989
+    assert all(item['id'] != '4' for item in seen)
+    assert budget.exhaustion_reason == 'documents'
+    assert budget.docs_scanned <= 2000

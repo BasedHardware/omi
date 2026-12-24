@@ -9,6 +9,26 @@ class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
 
 
+def has_markers(uid: str, *, client=None, budget=None) -> bool:
+    """Probe before reusing responses that no longer carry source references."""
+    from database._client import db
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    if not uid:
+        raise ConversationMarkersUnavailable('Invalid owner')
+    client = db if client is None else client
+    try:
+        markers = client.collection('users').document(uid).collection('deleted_conversations')
+        if budget is not None:
+            budget.charge()
+        timeout = 2.0 if budget is None else min(2.0, budget.remaining_seconds / 2)
+        if timeout <= 0:
+            raise ConversationMarkersUnavailable()
+        return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
+    except Exception as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+
+
 def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -43,10 +63,7 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
                 if timeout <= 0:
                     raise ConversationMarkersUnavailable()
                 if probe:
-                    if budget is not None:
-                        budget.charge()
-                    exists = list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
-                    if not exists:
+                    if not has_markers(uid, client=client, budget=budget):
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()

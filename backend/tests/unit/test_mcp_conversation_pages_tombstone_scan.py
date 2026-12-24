@@ -40,7 +40,8 @@ def _self_returning_query():
     return query
 
 
-def test_tombstone_without_created_at_stops_scan_instead_of_raising():
+def test_tombstone_without_created_at_stops_scan_instead_of_raising(monkeypatch):
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     client = MagicMock()
     query = _self_returning_query()
     client.collection.return_value.document.return_value.collection.return_value = query
@@ -67,7 +68,8 @@ def test_tombstone_without_created_at_stops_scan_instead_of_raising():
     assert resume is None
 
 
-def test_keyset_returns_partial_stream_and_resumes_after_last_scanned():
+def test_keyset_returns_partial_stream_and_resumes_after_last_scanned(monkeypatch):
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     client = MagicMock()
     query = _self_returning_query()
     client.collection.return_value.document.return_value.collection.return_value = query
