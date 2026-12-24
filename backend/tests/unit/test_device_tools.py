@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from utils import device_tools
+from utils.llm import user_voice
 from utils.device_tools import (
     DEVICE_TOOL_NAMES,
     DEVICE_TOOL_MIN_TIMEOUT_SECONDS,
@@ -75,7 +76,10 @@ async def _run_blocking_inline(_executor, fn, *args):
 
 @pytest.fixture(autouse=True)
 def inline_executor():
-    with patch.object(device_tools, 'run_blocking', _run_blocking_inline):
+    with (
+        patch.object(device_tools, 'run_blocking', _run_blocking_inline),
+        patch.object(user_voice, '_load_user_voice_settings', return_value={}),
+    ):
         yield
 
 
@@ -395,3 +399,55 @@ async def test_an_open_gate_dispatches_as_before(fake_redis):
 
     assert json.loads(raw) == {'ok': True, 'contacts': []}
     assert [r['tool'] for r in callback.requests] == ['search_contacts']
+
+
+@pytest.mark.asyncio
+async def test_propose_message_dispatches_original_text_when_user_voice_fails(fake_redis, caplog):
+    callback = FakeCallback()
+
+    async def answer(_uid, _call_id, _timeout):
+        return {'ok': True, 'status': 'opened'}
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError('firestore down')
+
+    with (
+        patch.object(device_tools, 'apply_user_voice_to_proposed_message', side_effect=boom),
+        patch.object(device_tools, '_await_device_tool_result', answer),
+        caplog.at_level('WARNING'),
+    ):
+        tool = build_device_tools('uid-1', {'propose_message'}, callback, timeout_seconds=TEST_TIMEOUT)[0]
+        raw = await tool.ainvoke({'to': ['+15550100'], 'text': 'Original unpolished text!'})
+
+    assert json.loads(raw) == {'ok': True, 'status': 'opened'}
+    assert len(callback.requests) == 1
+    assert callback.requests[0]['arguments']['text'] == 'Original unpolished text!'
+    assert any('error_type=RuntimeError' in rec.message for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_propose_message_elapsed_ms_includes_user_voice_polish(fake_redis, caplog):
+    callback = FakeCallback()
+    clock = [10.0]
+
+    def slow_polish(_uid, *, to=None, text=''):
+        clock[0] += 0.250
+        return text.lower()
+
+    async def answer(_uid, _call_id, _timeout):
+        clock[0] += 0.050
+        return {'ok': True, 'status': 'opened'}
+
+    with (
+        patch.object(device_tools.time, 'monotonic', side_effect=lambda: clock[0]),
+        patch.object(device_tools, 'apply_user_voice_to_proposed_message', side_effect=slow_polish),
+        patch.object(device_tools, '_await_device_tool_result', answer),
+        caplog.at_level('INFO'),
+    ):
+        tool = build_device_tools('uid-1', {'propose_message'}, callback, timeout_seconds=TEST_TIMEOUT)[0]
+        await tool.ainvoke({'to': ['+15550100'], 'text': 'Hello'})
+
+    assert callback.requests[0]['arguments']['text'] == 'hello'
+    settled_logs = [rec.message for rec in caplog.records if 'Device tool settled' in rec.message]
+    assert len(settled_logs) == 1
+    assert 'elapsed_ms=300' in settled_logs[0]
