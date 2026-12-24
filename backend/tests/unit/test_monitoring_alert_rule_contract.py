@@ -1366,6 +1366,7 @@ EXTERNAL_ALERT_METRICS = {
     "omi:batch_gpu_auto_floor_peak": "kube-prometheus-stack/prod_omi_monitoring_values.yaml",
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
+    "omi_go_batch_session_audio_tasks_total": "backend-go/cmd/workerd/session_audio.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted": "batch-projection/log-metrics.json",

@@ -34,6 +34,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get deleteConversationTitle => 'Padam Perbualan?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Salinan dalam awan dipadamkan daripada akaun anda dan semua peranti yang disegerakkan. Pemadaman menjadi kekal apabila masa untuk membuat asal tamat.';
+
+  @override
   String get deleteConversationMessage => 'Ini juga akan memadam kenangan, tugasan dan fail audio yang berkaitan.';
 
   @override

@@ -496,7 +496,9 @@ def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_iden
         'CONFIG_MAP_NAME_OVERRIDE="$PUSHER_CANARY_CONFIG" backend/scripts/deploy-backend-config.sh'
         in MANUAL[proposed:canary]
     )
-    assert 'if [[ "$CANARY_ONLY" == \'true\' ]]' in MANUAL[proposed:canary]
+    assert 'if [[ "$CANARY_ONLY" == \'true\' || "${PUSHER_ROLLBACK:-false}" == \'true\' ]]' in MANUAL[proposed:canary]
+    # Ordinary full deploy has both producer flags false; only canary-only and rollback copy live ConfigMap.
+    assert 'PUSHER_ROLLBACK: ${{ github.event.inputs.pusher_rollback_packet != \'\' }}' in MANUAL
     assert '--config-map-name "$PUSHER_CANARY_CONFIG"' in MANUAL[canary:shared]
     assert "--phase final" in MANUAL[final_verify:upload]
     assert "--final-deployment-receipt pusher-prod-deployment-receipt.json" in MANUAL[final_verify:upload]
@@ -688,3 +690,101 @@ def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys,
     assert all(
         value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value', 'private-pool')
     )
+
+
+def test_protected_pusher_rollback_is_pinned_to_recorded_preroll_and_forward_transition():
+    assert "pusher_rollback_packet:" in MANUAL
+    assert "verify_pusher_promotion_evidence.py --admit-rollback" in MANUAL
+    assert "--verify-rollback-evidence" in MANUAL
+    assert "--rollback-packet \"$ROLLBACK_PACKET\"" in MANUAL
+    assert "--expected-digest \"$ROLLBACK_DIGEST\"" in MANUAL
+    assert "--expected-qualification-run-id \"$ROLLBACK_QUALIFICATION\"" in MANUAL
+    assert "service.trafficDistribution=" in MANUAL
+    # Current rollback admission remains unavailable to break-glass and image-only modes.
+    rollback_validation = MANUAL[
+        MANUAL.index("PUSHER_ROLLBACK_PACKET_INPUT") : MANUAL.index("- name: Bind shared record token lease")
+    ]
+    assert "PUSHER_ROLLBACK_IMAGE_ONLY" in rollback_validation
+    assert "PUSHER_ROLLBACK_SKIP_CAPACITY" in rollback_validation
+    assert "PUSHER_ROLLBACK_SKIP_LOCK" in rollback_validation
+    assert "pusher_rollback_packet requires a prod Pusher dispatch pinned" in rollback_validation
+    # Preserve the isolated canary/inverse receipt path for rollback.
+    for step in (
+        "Stage the canary inverse helper from workflow controls",
+        "Prove the canary inverse admission at one replica",
+        "Exercise isolated production Pusher finalization semantics",
+    ):
+        assert step in MANUAL
+    assert "PUSHER_ROLLBACK == 'true'" in MANUAL
+
+
+def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_configmap():
+    assert "--verify-rollback-evidence" in MANUAL
+    assert "--verify-rollback-restored" in MANUAL
+    assert "RollbackConfig" not in MANUAL
+    assert "--rollback-config-plan" not in MANUAL
+    assert "Apply selective pre-roll ConfigMap for rollback" not in MANUAL
+    assert "rollback-config-patch" not in MANUAL
+    assert "rollback-expected-config-sha" not in MANUAL
+    assert "PUSHER_CONFIG_APPLIED" not in MANUAL
+    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
+    helm = MANUAL.index('helm -n ${{ vars.ENV }}-omi-backend upgrade --install')
+    helm_check = MANUAL.index("Recheck rollback drift immediately before Helm")
+    restored = MANUAL.index("Verify restored Pusher template, explicit env policy and unchanged shared ConfigMap")
+    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[apply_config - 300 : apply_config + 300]
+    assert MANUAL.index("Remove isolated production Pusher canary") < helm_check < helm < restored
+    artifact_check = MANUAL.index("--verify-forward-artifact")
+    worktree = MANUAL.index('git worktree add --detach "$RUNNER_TEMP/forward-src"')
+    record_live = MANUAL.index('forward-src/backend/scripts/pusher_release_receipt.py')
+    assert artifact_check < worktree < record_live
+    assert "Apply immutable workflow controls to rollback runtime checkout" in MANUAL
+    assert 'git worktree add --detach "$RUNNER_TEMP/control-src" "$WORKFLOW_CONTROL_SHA"' in MANUAL
+    assert 'cp -a "$RUNNER_TEMP/control-src/.github/actions/." .github/actions/' in MANUAL
+    assert 'cp -a "$RUNNER_TEMP/control-src/.github/actions/." "$RUNNER_TEMP/forward-src/.github/actions/"' in MANUAL
+    assert 'git worktree add --detach "$RUNNER_TEMP/contract-src" "$DEPLOY_SHA"' in MANUAL
+    assert "--contract-root" in MANUAL
+    assert 'if [[ "$CANARY_ONLY" == \'true\' || "${PUSHER_ROLLBACK:-false}" == \'true\' ]]' in MANUAL
+    for token in (
+        "forward-config-sha",
+        "forward-template-sha",
+        "forward-generation",
+        "forward-jobs.json",
+        "forward-src/backend/scripts/pusher_release_receipt.py",
+        "pusher-prod-canary-evidence",
+        "--forward-canary-receipt",
+        "--forward-generation",
+        "--verify-forward-artifact",
+        "Forward deployment receipt upload succeeded but artifact download failed",
+        "Forward receipt upload was skipped and pusher-prod-canary-evidence is missing",
+        "service.trafficDistribution=",
+    ):
+        assert token in MANUAL
+
+
+def test_protected_forward_captures_preroll_receipt_before_mutation_and_rollback_requires_it():
+    capture = MANUAL.index("Attest pre-roll Pusher Deployment and shared ConfigMap digests")
+    upload = MANUAL.index("Upload pre-roll digest-only receipt")
+    canary = MANUAL.index("Create isolated production Pusher and listener canary")
+    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
+    helm = MANUAL.index("helm -n ${{ vars.ENV }}-omi-backend upgrade --install")
+    assert capture < upload < canary < apply_config < helm
+    capture_block = MANUAL[capture:upload]
+    assert "--write-preroll-receipt" in capture_block
+    assert "preroll-deployment.json" in capture_block
+    assert "preroll-configmap.json" in capture_block
+    assert "preroll-service.json" in capture_block
+    upload_block = MANUAL[upload:canary]
+    assert "name: pusher-preroll-receipt" in upload_block
+    assert "if-no-files-found: error" in upload_block
+    assert "continue-on-error" not in upload_block
+    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[capture - 300 : capture + 300]
+    assert "env.CANARY_ONLY != 'true'" in MANUAL[capture - 300 : capture + 300]
+    # Rollback requires the digest-only receipt before using the forward source or record-live.
+    rollback_start = MANUAL.index("Verify forward deployment evidence and live state for rollback")
+    artifact_call = MANUAL.index("--verify-forward-artifact", rollback_start)
+    worktree = MANUAL.index('git worktree add --detach "$RUNNER_TEMP/forward-src"', rollback_start)
+    record_live = MANUAL.index("forward-src/backend/scripts/pusher_release_receipt.py", rollback_start)
+    preroll_download = MANUAL.index("pusher-preroll-receipt", rollback_start)
+    assert preroll_download < artifact_call < worktree < record_live
+    assert "--forward-preroll-receipt" in MANUAL[rollback_start:worktree]
+    assert "Forward pre-roll digest-only receipt artifact is missing" in MANUAL[rollback_start:worktree]

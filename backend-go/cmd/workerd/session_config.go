@@ -21,6 +21,7 @@ type sessionConfig struct {
 	routeMetrics                      bool
 	secondTranscriber                 bool
 	keepStagedAudio                   bool
+	saveAudio                         bool
 	// vendorConcurrency is every vendor call a pod may hold. sonioxConcurrency of them
 	// are Soniox's own and the rest Modulate's; zero lets both routes share them all.
 	vendorConcurrency, sonioxConcurrency int
@@ -93,6 +94,10 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.keepStagedAudio, err = sessionSwitch(lookup, "GO_BATCH_KEEP_STAGED_AUDIO")
+	if err != nil {
+		return err
+	}
+	s.saveAudio, err = sessionSwitch(lookup, "GO_BATCH_SAVE_SESSION_AUDIO")
 	if err != nil {
 		return err
 	}

@@ -266,9 +266,8 @@ actor GoalsAIService {
 
     log("GoalsAI: Model: default (Flash)")
     log(
-      "GoalsAI: Context sizes — memories: \(ctx.memories.count) chars, conversations: \(ctx.conversations.count) chars, tasks: \(ctx.actionItems.count) chars, persona: \(ctx.persona.count) chars, existing goals: \(ctx.existingGoals), completed: \(ctx.completedGoals.count) chars, abandoned: \(ctx.abandonedGoals.count) chars"
+      "GoalsAI: Context sizes — memories: \(ctx.memories.count) chars, conversations: \(ctx.conversations.count) chars, tasks: \(ctx.actionItems.count) chars, persona: \(ctx.persona.count) chars, existing goals: \(ctx.existingGoals.count) chars, completed: \(ctx.completedGoals.count) chars, abandoned: \(ctx.abandonedGoals.count) chars"
     )
-    log("GoalsAI: Full prompt:\n\(prompt)")
 
     // Call Gemini
     let responseText = try await client.sendRequest(
@@ -284,7 +283,7 @@ actor GoalsAIService {
 
     let suggestion = try JSONDecoder().decode(GoalSuggestion.self, from: data)
     log(
-      "GoalsAI: Generated goal suggestion: '\(suggestion.suggestedTitle)' (\(suggestion.suggestedType)), description: \(suggestion.suggestedDescription ?? "none"), linked tasks: \(suggestion.linkedTaskIds ?? [])"
+      "GoalsAI: Generated goal suggestion, linked tasks: \(suggestion.linkedTaskIds?.count ?? 0)"
     )
 
     // Auto-create the goal via API
@@ -302,7 +301,7 @@ actor GoalsAIService {
     // Sync to local storage
     _ = try? await GoalStorage.shared.syncServerGoal(goal)
 
-    log("GoalsAI: Auto-created goal '\(goal.title)' (id: \(goal.id))")
+    log("GoalsAI: Auto-created goal (id: \(goal.id))")
 
     // Link suggested tasks to the goal
     if let taskIds = suggestion.linkedTaskIds, !taskIds.isEmpty {
@@ -390,19 +389,19 @@ actor GoalsAIService {
       let goals = try await APIClient.shared.getGoals()
       guard !goals.isEmpty else { return }
 
-      log("GoalsAI: Checking \(goals.count) goals for progress in text (\(text.prefix(50))...)")
+      log("GoalsAI: Checking \(goals.count) goals for progress")
 
       for goal in goals {
         do {
           if let result = try await extractProgress(text: text, goal: goal, updateIfFound: true),
-            result.found, let value = result.value
+            result.found, result.value != nil
           {
-            log("GoalsAI: Found progress for '\(goal.title)': \(value)")
+            log("GoalsAI: Found progress")
           }
         } catch {
           // Swallow per-goal errors to continue checking other goals
           log(
-            "GoalsAI: Error extracting progress for '\(goal.title)': \(error.localizedDescription)")
+            "GoalsAI: Error extracting progress: \(type(of: error))")
         }
       }
     } catch {
@@ -459,7 +458,7 @@ actor GoalsAIService {
 
     // Update via API if found and requested
     if updateIfFound, result.found, let value = result.value, value != goal.currentValue {
-      log("GoalsAI: Updating progress for '\(goal.title)': \(goal.currentValue) -> \(value)")
+      log("GoalsAI: Updating progress")
       _ = try await APIClient.shared.updateGoalProgress(goalId: goal.id, currentValue: value)
     }
 
