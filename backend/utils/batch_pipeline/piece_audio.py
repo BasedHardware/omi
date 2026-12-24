@@ -68,7 +68,7 @@ def compare(
     if pcm is None:
         return 'present' if delta <= TOLERANCE and abs(held - samples) <= 1600 else 'conflict'
     if held < samples:
-        # A name is rounded to a millisecond, so another clock, or a cut too short to get its own name, can share it.
+        # A name is rounded to a millisecond, so audio on another clock can share it.
         same = delta < 0.5 / 16000 and stored.get('pcm_sha256') == hashlib.sha256(pcm[: 2 * held]).hexdigest()
         return held if same else 'conflict'
     digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
@@ -92,12 +92,13 @@ def store(
     bucket = storage.get_private_cloud_sync_bucket()
     offset = 0
     while True:
-        result = _store_at(
-            bucket, uid, conversation_id, timestamp + offset / 16000, pcm[2 * offset :], level, on_created
-        )
+        at = timestamp + offset / 16000
+        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], level, on_created)
         if not isinstance(result, int):
             return result
         offset += result
+        if f'{timestamp + offset / 16000:.3f}' == f'{at:.3f}':
+            return 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
 
 
 def _store_at(

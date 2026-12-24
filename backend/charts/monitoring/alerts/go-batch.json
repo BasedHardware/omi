@@ -356,9 +356,9 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A Go Batch piece was not saved because other audio has its start time",
+      "summary": "A Go Batch piece was not saved: the audio stored at its start time is not proven to be the same",
       "threshold": "Any conflict in 30 minutes, for 5 minutes. One piece can lose audio even at low traffic.",
-      "user_impact": "Part of a recording is missing from playback, and its staged copy expires.",
+      "user_impact": "Part of a recording may be missing from playback: its saved audio could not be confirmed, and its staged copy expires.",
       "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from the Python service that runs the saves. It reports recent conflicts and clears 30 minutes after the last one, whether or not the piece was saved since.",
       "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest and does not count.",
       "safe_next_action": "Compare the length and hash in the stored object's metadata with the staged piece before staging expires. Leave the existing object intact. Nothing retries the piece until its session is saved again.",

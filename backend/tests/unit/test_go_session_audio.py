@@ -689,10 +689,18 @@ def test_other_audio_at_the_same_start_is_never_counted_as_saved(store, first, s
     assert len(store.created) == 1
 
 
-def test_a_cut_too_short_for_its_own_name_is_a_conflict(store):
-    silence = bytes(32000)
+@pytest.mark.parametrize('samples', [8, 9, 16000])
+def test_a_cut_too_short_for_its_own_name_is_a_conflict(store, samples):
+    silence = bytes(2 * samples)
     assert store(silence[:8]) == 'stored'
-    assert store(silence) == 'conflict'
+    assert store(silence) == 'conflict'  # Eight samples are the first four twice, under one name.
+    assert len(store.created) == 1
+
+
+def test_a_stored_object_on_another_clock_proves_no_first_part(store):
+    sound = _sound('a', 10)
+    assert store(sound[:160000]) == 'stored'
+    assert piece_audio.store(UID, CID, START + 0.0002, sound, 'standard', store.created.append) == 'conflict'
     assert len(store.created) == 1
 
 
