@@ -16,13 +16,14 @@ from google.cloud import firestore
 
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
+from database.go_queue_erase import ARMED_AT
 
 logger = logging.getLogger(__name__)
 
 # A grace deletion waits up to 14 days for its due time, so the short limit runs from the due time.
 STUCK_DELETION_AFTER = timedelta(hours=72)
 OVERDUE_DELETION_AFTER = timedelta(days=20)
-# Parked until somebody acts (only a billing error that resolved itself is retried), so stuck at once.
+# A blocked wipe waits for an operator, a billing failure for its last few queue retries and then for a person.
 _PARKED_STATUSES = {ACCOUNT_DELETION_HOLD_BLOCKED_STATUS: 'blocked', 'billing_failed': 'billing_failed'}
 UNFINISHED_DELETION_STATUSES = (
     ACCOUNT_DELETION_GRACE_STATUS,
@@ -66,6 +67,21 @@ def _collection(firestore_client: Any = None) -> Any:
     return client.collection('account_deletions')
 
 
+def _last_start(data: dict[str, Any], requested_at: datetime) -> datetime:
+    """When the wipe last became free to run: the request, its due time, a hold release or a T+7 re-wipe."""
+    completed_at = data.get('grace_actions_completed_at')
+    # An immediate request after a restore keeps the due time of the cancelled one, up to 14 days ahead.
+    owns_due_time = (
+        data.get('wipe_status') == ACCOUNT_DELETION_GRACE_STATUS
+        or data.get('wipe_requested_erase_now') is True
+        or data.get(ARMED_AT) is not None
+        or (is_aware_datetime(completed_at) and completed_at > requested_at)
+    )
+    due_at = data.get('wipe_due_at') if owns_due_time else None
+    times = (due_at, data.get('wipe_blocked_at'), data.get('wipe_completed_at'))
+    return max([requested_at, *(value for value in times if is_aware_datetime(value))])
+
+
 def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None = None) -> OverdueDeletions:
     """Count parked deletions, those ``STUCK_DELETION_AFTER`` past due, and any older than ``OVERDUE_DELETION_AFTER``."""
     ts = now or datetime.now(timezone.utc)
@@ -83,11 +99,9 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
                 continue
             requested_at = min(fallbacks)
         age = ts - requested_at
-        due_at = data.get('wipe_due_at')
-        # A due time left from an earlier, restored request can precede this one.
-        started_at = max(requested_at, due_at) if is_aware_datetime(due_at) else requested_at
-        kind = _PARKED_STATUSES.get(data.get('wipe_status'), 'active')
-        if kind == 'active' and age <= OVERDUE_DELETION_AFTER and ts - started_at <= STUCK_DELETION_AFTER:
+        kind = _PARKED_STATUSES.get(str(data.get('wipe_status')), 'active')
+        waited = ts - _last_start(data, requested_at)
+        if kind == 'active' and age <= OVERDUE_DELETION_AFTER and waited <= STUCK_DELETION_AFTER:
             continue
         setattr(found, kind, getattr(found, kind) + 1)
         found.oldest_age_days[kind] = max(found.oldest_age_days.get(kind, 0), age.days)

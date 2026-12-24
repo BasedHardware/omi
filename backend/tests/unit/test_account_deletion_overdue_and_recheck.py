@@ -92,6 +92,7 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
                 'just-due': {
                     'wipe_status': 'retrying',
                     'wipe_intent_at': NOW - timedelta(days=17),
+                    'grace_actions_completed_at': NOW - timedelta(days=16),
                     'wipe_due_at': NOW - timedelta(days=3),
                 },
                 'past-due': {
@@ -99,16 +100,37 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
                     'wipe_intent_at': NOW - timedelta(days=18),
                     'wipe_due_at': NOW - timedelta(days=4),
                 },
-                # A due time keeps nothing quiet after 20 days, and one from an earlier request does not count.
+                # A due time keeps nothing quiet after 20 days.
                 'late-due': {
                     'wipe_status': 'pending_deletion',
                     'wipe_intent_at': NOW - timedelta(days=21),
                     'wipe_due_at': NOW + timedelta(days=1),
                 },
-                'stale-due': {
-                    'wipe_status': 'pending',
-                    'wipe_intent_at': NOW - timedelta(days=1),
-                    'wipe_due_at': NOW - timedelta(days=60),
+                # Requested with grace, restored, then requested at once: the old due time is not this request's.
+                'inherited-due': {
+                    'wipe_status': 'failed',
+                    'wipe_intent_at': NOW - timedelta(days=4),
+                    'grace_actions_completed_at': NOW - timedelta(days=6),
+                    'wipe_restored_at': NOW - timedelta(days=5),
+                    'wipe_requested_erase_now': False,
+                    'wipe_due_at': NOW + timedelta(days=8),
+                },
+                'erase-now': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=10),
+                    'wipe_requested_erase_now': True,
+                    'wipe_due_at': NOW - timedelta(days=1),
+                },
+                # Moving again: a hold was released, or the T+7 check handed the wipe back.
+                'released-hold': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=9),
+                    'wipe_blocked_at': NOW - timedelta(days=2),
+                },
+                're-wiped': {
+                    'wipe_status': 'failed',
+                    'wipe_intent_at': NOW - timedelta(days=7),
+                    'wipe_completed_at': NOW - timedelta(days=2),
                 },
                 'naive-date': {'wipe_status': 'pending', 'wipe_intent_at': datetime(2025, 1, 1)},
                 'finished': {'wipe_status': 'completed', 'wipe_intent_at': NOW - timedelta(days=90)},
@@ -116,7 +138,7 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
         ),
     )
 
-    assert (found.active, found.blocked, found.billing_failed, found.undated) == (4, 2, 2, 1)
+    assert (found.active, found.blocked, found.billing_failed, found.undated) == (5, 2, 2, 1)
     assert found.oldest_age_days == {'active': 31, 'blocked': 25, 'billing_failed': 28}
 
 
