@@ -11,6 +11,7 @@ import stripe
 from database import checkout_intents
 from models.users import PlanType, Subscription
 from routers import payment
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
 from tests.unit.test_checkout_first_subscription import PRICE, UID, checkout  # noqa: F401
 from utils import checkout_guard
 
@@ -502,5 +503,40 @@ def test_simultaneous_request_waiting_before_first_read_does_not_expire_the_winn
         sibling = slow.result(timeout=5)
         assert sibling.status_code == 200
         assert winner.json()['session_id'] == sibling.json()['session_id']
+    buyer.expire.assert_not_called()
+    buyer.create.assert_called_once()
+
+
+def test_request_starts_after_receipt_preparation_but_before_commit(buyer, monkeypatch):
+    intent, write = checkout_intents.intent, StrictFirestoreTransaction.update
+    prepared, commit, started, read = Event(), Event(), Event(), Event()
+
+    def pause_before_write(transaction, ref, patch):
+        if patch[checkout_intents.CHECKOUT_INTENT_FIELD].get('session'):
+            prepared.set()
+            assert commit.wait(timeout=5)
+        return write(transaction, ref, patch)
+
+    def delayed_initial_read(*args, **kwargs):
+        if not kwargs and prepared.is_set():
+            started.set()
+            assert read.wait(timeout=5)
+        return intent(*args, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', pause_before_write)
+    monkeypatch.setattr(checkout_intents, 'intent', delayed_initial_read)
+    with ThreadPoolExecutor(2) as pool:
+        winner = pool.submit(buy, buyer)
+        try:
+            assert prepared.wait(timeout=5)
+            sibling = pool.submit(buy, buyer)
+            assert started.wait(timeout=5)
+            commit.set()
+            assert winner.result(timeout=5).status_code == 200
+            session(buyer)
+        finally:
+            commit.set()
+            read.set()
+        assert sibling.result(timeout=5).status_code == 200
     buyer.expire.assert_not_called()
     buyer.create.assert_called_once()

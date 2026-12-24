@@ -2,7 +2,7 @@
 
 from contextvars import ContextVar
 from functools import wraps
-from time import monotonic, time_ns
+from time import monotonic, time
 from typing import Any, Callable
 
 from fastapi import HTTPException
@@ -22,9 +22,9 @@ PAYMENTS = Counter(
 _state: ContextVar[dict[str, str] | None] = ContextVar('checkout_observation', default=None)
 
 
-def request_start_ns() -> int:
+def request_start() -> float:
     state = _state.get()
-    return int(state['start_ns']) if state is not None else time_ns()
+    return float(state['started']) if state is not None else time()
 
 
 def mark(lane: str, outcome: str) -> None:
@@ -36,7 +36,7 @@ def mark(lane: str, outcome: str) -> None:
 def measure(handler: Callable[..., Any]) -> Callable[..., Any]:
     @wraps(handler)
     def measured(*args: Any, **kwargs: Any) -> Any:
-        state = {'lane': 'admission', 'outcome': 'error', 'start_ns': str(time_ns())}
+        state = {'lane': 'admission', 'outcome': 'error', 'started': str(time())}
         token = _state.set(state)
         started = monotonic()
         try:

@@ -1,6 +1,5 @@
 """Provisional Stripe identity. The webhook alone links the billing customer for trial eligibility."""
 
-from time import time_ns
 from typing import Any
 from uuid import uuid4
 
@@ -101,7 +100,7 @@ def intent(
                 return state
             state.update(customer=customer, session=session, expires_at=expires_at)
             if session:
-                state.update(attempt=attempt, published_ns=time_ns())
+                state.update(attempt=attempt, published_at=firestore.SERVER_TIMESTAMP)
         transaction.update(ref, {CHECKOUT_INTENT_FIELD: state})
         return state
 

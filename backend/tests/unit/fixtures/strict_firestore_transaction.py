@@ -32,10 +32,11 @@ unrelated in-memory stores; it is not a claim about Firestore client identity.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
-from google.cloud.firestore_v1.transforms import Increment
+from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
 
@@ -659,6 +660,10 @@ class StrictFirestoreTransaction:
         if ref.path not in self._database.rows:
             raise RuntimeError('missing row')
         payload = deepcopy(patch)
+        # Model the nested checkout publication timestamp at write time,
+        # never when the request prepared the receipt.
+        if (patch.get('stripe_checkout_intent') or {}).get('published_at') is SERVER_TIMESTAMP:
+            payload['stripe_checkout_intent']['published_at'] = datetime.now(timezone.utc)
         self.updates.append((ref.path, payload))
         # Emulator proof: test_conversation_terminal_family_firestore.py covers
         # nested updates, quoted keys, and replacement of non-map ancestors.
