@@ -50,7 +50,7 @@ from database.audio_timeline import get_extension_for_path
 from database.support_actions import ActionContext, ActionRecord
 from services.users.export_audio import AUDIO_REASONS, ExportAudio
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
-from utils.support import dsar_export_audio, dsar_parts
+from utils.support import dsar_coverage, dsar_export_audio, dsar_parts
 
 EXPORT_BUCKET = "based-hardware-privacy-exports"
 # Keep in sync with the production backend and plugins target in prod.overlay.yaml.
@@ -588,9 +588,9 @@ def _readme(
         ]
         if custody_included:
             lines += [
-                "  audio/raw-live/ and audio/audio-outbox/: live-capture audio as captured, including",
-                "  captures not linked to a conversation. It can overlap audio/chunks/ for the same",
-                "  conversation. *.bin is raw 16-bit little-endian mono PCM.",
+                "  audio/raw-live/ and audio/audio-outbox/: audio linked to eligible conversations.",
+                "  It can overlap audio/chunks/ for the same conversation. *.bin is raw 16-bit",
+                "  little-endian mono PCM.",
             ]
         if include_staging_audio:
             lines += [
@@ -609,22 +609,12 @@ def _readme(
             lines += [f"    {name}" for name in audio_undecryptable]
     else:
         lines.append("- Audio was not requested for this copy and is not included.")
-    lines += [
-        "- MANIFEST.sha256: SHA-256 of every other file in this archive (sha256sum format).",
-        "",
-        "Not included:",
-        "- Operational records that are not part of the in-app export (logs, billing",
-        "  records held by our payment processor, support conversations).",
-        "- Data held by third-party integrations you connected; request it from them.",
-        "- Redundant or derived pipeline audio copies not duplicated here: redundant device",
-        "  upload copies (syncing-local), regional playback copies and derived audio (for",
-        "  example cleaned or enhanced versions) where the underlying original audio is",
-        "  already provided in audio/. Ask support if you need these; they are provided on request.",
-    ]
+    lines.append("- MANIFEST.sha256: SHA-256 of every other file in this archive (sha256sum format).")
     if held_deferred_deletes_count > 0:
         lines += [
-            "- Conversations you deleted that we are keeping under a legal preservation",
-            "  obligation remain hidden. This export excludes those conversations and their audio.",
+            "",
+            "Conversations you deleted that we are keeping under a legal preservation",
+            "obligation remain hidden. This export excludes those conversations and their audio.",
         ]
     if readme_note:
         lines += ["", "Notes:", readme_note]
@@ -772,6 +762,9 @@ def _build_zip(
         with archive.open("export.json", "w", force_zip64=True) as member:
             counter, export_sha, _ = _spool_export(uid, member, streaming=True) if parts else _spool_export(uid, member)
         manifest.append((export_sha, "export.json"))
+        exclusions = dsar_coverage.exclusions(counter.counts, audio=include_audio, staging=include_staging_audio)
+        if parts:
+            parts.exclusions = exclusions
 
         if include_audio:
             assert client is not None
@@ -1020,7 +1013,7 @@ def _build_zip(
         readme_bytes = (
             parts.readme(readme)
             if parts
-            else f"{profile_notice}\n{dsar_parts.PEOPLE_EXCLUDED}\n\n{readme}".encode("utf-8")
+            else f"{profile_notice}\n{dsar_parts.PEOPLE_EXCLUDED}\n\n{readme}\n{exclusions}\n".encode("utf-8")
         )
         archive.writestr("README.txt", readme_bytes)
         manifest.append((hashlib.sha256(readme_bytes).hexdigest(), "README.txt"))

@@ -199,6 +199,7 @@ class ZipParts:
         self.generated_at: datetime
         self.timezone: str | None = None
         self.profile_notice = PROFILE_EXCLUDED
+        self.exclusions = ""
         self._names: set[str] = set()
         self._paths: dict[str, str] = {}
         self.cards: dict[str, dict[str, tuple[str, Any]]] = {}
@@ -254,7 +255,8 @@ class ZipParts:
 
     def readme(self, notes: str = "") -> bytes:
         return (
-            f"Omi export, part {len(self.parts) + 1}\n{self.profile_notice}\n{PEOPLE_EXCLUDED}\n\n{_CHECKS}\n{notes}"
+            f"Omi export, part {len(self.parts) + 1}\n{self.profile_notice}\n{PEOPLE_EXCLUDED}\n\n"
+            f"{_CHECKS}\n{notes}\n{self.exclusions}\n"
         ).encode("utf-8")
 
     def _index_row(self, entry: dict[str, Any], staging_ids: list[str] | None = None) -> str:

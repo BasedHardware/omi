@@ -346,6 +346,7 @@ def test_unlinked_audio_is_counted_but_not_exported(seams):
         assert result["audio_objects"] == 0
     archive = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data))
     assert "Excluded 1 audio" in archive.read("README.txt").decode()
+    assert b"could not verify its owner and conversation" in archive.read("README.txt")
     assert not json.loads(archive.read("audio/audio_manifest.json"))["entries"]
     assert not any("unlinked" in path for path in archive.namelist())
 
@@ -358,6 +359,7 @@ def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
 
     archive = _zip(seams, "a-raw-2")
 
+    assert b"audio linked to eligible conversations" in archive.read("README.txt")
     assert archive.read("audio/raw-live/conv7/1/0/sess/0/digest2.bin") == b"PLAIN:live"
     assert archive.read("audio/audio-outbox/conv7/receipt.bin") == b"PLAIN:outbox"
     by_path = {e["archive_path"]: e for e in json.loads(archive.read("audio/audio_manifest.json"))["entries"]}

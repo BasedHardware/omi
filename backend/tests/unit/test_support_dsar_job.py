@@ -10,6 +10,7 @@ import zipfile
 import pytest
 
 from scripts.support import dsar_job as job
+from services.users import data_export
 from tests.unit.test_pre_pairing_quarantine_export import _doc, export_env
 from tests.unit.test_support_dsar_export import FakeClient, _data_plane_clients, _seal_omibp1
 from utils.support import dsar_export as ds, dsar_parts as parts
@@ -154,6 +155,53 @@ def test_independent_zip64_parts_and_replay(setup, monkeypatch):
     with pytest.raises(FileExistsError):
         ds.prepare_parts(approval)
     assert len(client.completed()) == 1
+
+
+def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
+    approval, client, _, _ = setup
+    monkeypatch.setattr(parts, "_TARGET", 200)
+    labels = {
+        "knowledge_nodes": "topics learned from your activity",
+        "knowledge_edges": "connections between topics",
+        "memory_graph_assertions": "relationships inferred from memories",
+        "entity_pages": "summary pages about people and topics",
+        "wrapped": "yearly recaps",
+        "folders": "conversation folders",
+    }
+
+    def rows(uid, name):
+        if name in labels:
+            yield {"id": f"synthetic-{name}"}
+
+    monkeypatch.setattr(data_export, "_iter_user_subcollection", rows)
+    ds.prepare_parts(approval)
+    (receipt,) = client.completed()
+    assert len(receipt["parts"]) > 1
+    with zipfile.ZipFile(io.BytesIO(client.store[receipt["parts"][0]["name"]])) as first:
+        payload = json.loads(first.read("export.json"))
+    other = payload.get("other_data", {})
+    if hasattr(data_export, "registry"):
+        assert set(labels).issubset(other)
+    for part in receipt["parts"]:
+        with zipfile.ZipFile(io.BytesIO(client.store[part["name"]])) as z:
+            notes = z.read("README.txt").decode().split("Not included:")[1].lower()
+            assert "desktop screen history" in notes and "original chat attachment files" in notes
+            assert "original audio kept separately" in notes
+            assert ("intermediate transcription results" in notes) == ("nested_records" not in payload)
+            for key, label in labels.items():
+                assert (label in notes) == (key not in other), key
+                if key in other:
+                    assert [row["id"] for row in other[key]] == [f"synthetic-{key}"]
+
+
+def test_readme_handles_partial_collection_rollout_and_empty_arrays():
+    counter = ds.SectionCounter()
+    for char in '{"profile":{"wrapped":[]},"other_data":{"knowledge_nodes":[],"entity_pages":[{"id":"a"}]}}':
+        counter.feed(char)
+    notes = ds.dsar_coverage.exclusions(counter.counts, audio=True, staging=True).lower()
+    assert "topics learned from your activity" not in notes and "summary pages about people" not in notes
+    assert "connections between topics" in notes and "yearly recaps" in notes
+    assert "original audio kept separately" not in notes
 
 
 def test_portable_names_and_complete_private_checklist(setup, monkeypatch):
