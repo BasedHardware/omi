@@ -47,6 +47,26 @@ func TestRetryProof(t *testing.T) {
 	}
 }
 
+func TestMissingRecordRetryProof(t *testing.T) {
+	p := Ports{Clock: clock.Fixed{T: time.Unix(instant, 0)}, Secret: []byte("example")}
+	b := Batch{Conversation: "conv", Device: "ios_01234567", Received: p.Clock.Now(), Headers: map[string][]string{"X-Omi-Wal-Retry": {"1"}}}
+	file := File{Name: "wal_1800000000.bin", SHA256: digest([]byte("hello")), Timestamp: instant}
+	files := []clip{{File: file, original: file.Name}}
+	a := RecordAnswer{Wait: "record_jobs_missing", Path: "conversation", Memo: "off"}
+	q := Probe{Conversation: b.Conversation, Device: b.Device, Files: []Claim{{Name: file.Name, SHA256: file.SHA256}}}
+	q.Handle = p.recordHeaders("owner", b, a, files, true)["X-Omi-Wal-Retry"]
+	if !p.validHandle("owner", q) || p.validHandle("other", q) {
+		t.Fatal("missing or unbound retry proof")
+	}
+	if p.recordHeaders("owner", b, a, files, false)["X-Omi-Wal-Retry"] != "" {
+		t.Fatal("unverified manifest issued a handle")
+	}
+	a.Wait = "reservation_pending"
+	if p.recordHeaders("owner", b, a, files, true)["X-Omi-Wal-Retry"] != "" {
+		t.Fatal("unrelated uncached wait issued a handle")
+	}
+}
+
 func TestLimitsAndPolicies(t *testing.T) {
 	for _, tc := range []struct {
 		facts Admission

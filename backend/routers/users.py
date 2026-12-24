@@ -17,6 +17,7 @@ import os
 import asyncio
 
 import pytz
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from google.api_core.exceptions import NotFound
@@ -30,12 +31,16 @@ from database import (
     daily_summaries as daily_summaries_db,
     llm_usage as llm_usage_db,
     people as people_db,
+    recurring_voice_privacy,
+    rpc_deadline,
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from omi_logging import trace_context
 from database._client import get_customer_firestore_client
+from database.firestore_read_origin import read_origin
 from database.go_queue_erase import ERASE_LEASE_SECONDS
 from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
@@ -83,7 +88,7 @@ from utils.workers.retry import retry_response
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 from config import shopify_prepaid_grant as shopify_grant_config
-from utils import shopify_prepaid_grants
+from utils import shopify_prepaid_grants, subscription_mutation
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
 from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
@@ -154,15 +159,18 @@ from utils.cloud_tasks import (
     account_deletion_queue_path,
     get_account_deletion_tasks_max_attempts,
     verify_account_deletion_cloud_tasks_oidc,
+    verify_cloud_tasks_oidc,
     verify_conversation_batch_purge_cloud_tasks_oidc,
 )
 from database import (
     batch_pipeline_conversation_purge_scans,
     conversation_batch_purge_jobs,
+    session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
@@ -455,7 +463,7 @@ async def run_conversation_batch_purge(
         kind = payload.get('kind', 'batch_purge') if isinstance(payload, dict) else None
         if not isinstance(job_id, str) or not job_id or not isinstance(generation, int) or generation < 1:
             raise ValueError('job_id and a positive generation are required')
-        if kind not in {'batch_purge', 'erasure'}:
+        if kind not in {'batch_purge', 'erasure', 'session_audio'}:
             raise ValueError('unknown obligation kind')
     except Exception as e:
         logger.error(f'conversation_batch_purge handler: invalid payload, dropping task: {sanitize(str(e))}')
@@ -466,6 +474,10 @@ async def run_conversation_batch_purge(
         from routers.conversations import erase_accepted_conversation
 
         run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+    elif kind == 'session_audio':
+        from utils.batch_pipeline.go_session_audio import erase_saved_audio
+
+        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:
@@ -693,9 +705,34 @@ def update_onboarding_state(data: OnboardingStateUpdate, uid: str = Depends(auth
 
 
 @router.post('/v1/users/private-cloud-sync', tags=['v1'], response_model=UserStatusResponse)
-def set_private_cloud_sync(value: bool, uid: str = Depends(auth.get_current_user_uid)):
-    set_user_private_cloud_sync_enabled(uid, value)
+def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(auth.get_current_user_uid)):
+    started = getattr(request.state, 'omi_request_started_monotonic', rpc_deadline.now())
+    outer_deadline = getattr(request.state, 'omi_request_deadline_monotonic', float('inf'))
+    # Leave room for rollback and response serialization below the HTTP cutoff.
+    deadline = min(started + 20, outer_deadline - 2)
+    trace = trace_context(dict(request.scope.get('headers', ())))
+    try:
+        set_user_private_cloud_sync_enabled(uid, value, request_deadline=deadline, trace_id=trace[0] if trace else '-')
+    except Exception as error:
+        retryable = (rpc_deadline.RpcDeadlineExceeded, DeadlineExceeded, ServiceUnavailable)
+        # The SDK's rollback can mask a begin or commit deadline with its own error.
+        if not isinstance(error, retryable) and not isinstance(error.__context__, retryable):
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail={'code': 'privacy_write_unavailable', 'retryable': True},
+            headers={'Retry-After': '1'},
+        ) from None
     return {'status': 'ok'}
+
+
+@router.post('/v1/users/recurring-voice-privacy/sweep', include_in_schema=False)
+@read_origin('job:recurring_voice_privacy_scrub')
+def resume_recurring_voice_privacy(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
+    try:
+        return recurring_voice_privacy.resume_pending_scrubs()
+    except (rpc_deadline.RpcDeadlineExceeded, DeadlineExceeded, ServiceUnavailable):
+        raise HTTPException(status_code=503, detail='Privacy sweep temporarily unavailable') from None
 
 
 @router.get('/v1/users/private-cloud-sync', tags=['v1'], response_model=PrivateCloudSyncResponse)
@@ -1305,6 +1342,8 @@ async def get_user_subscription_endpoint(
     response, already_read = await run_billing_read(
         budget, lambda: _get_user_subscription(request, uid, x_app_platform, x_app_version, x_app_build)
     )
+    if not response.show_subscription_ui:
+        start_hidden_signup_check(uid, x_app_platform, x_app_version)
     response.cloud_screen_vectors = await run_billing_read(
         budget,
         lambda: _subscription_screen_vectors(uid, already_read),
@@ -1352,18 +1391,20 @@ async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse
     """Claim a Shopify prepaid month bought with this user's verified email. Off: no read at all.
 
     Fails open: any error logs a warning and the normal subscription response is returned."""
-    if shopify_grant_config.mode() == 'off' or response.subscription.plan != PlanType.basic:
+    mode = shopify_grant_config.mode()
+    if mode == 'off':
         return False
     try:
-        claimed = await run_blocking(db_executor, shopify_prepaid_grants.auto_claim_for_user, uid)
+        if response.subscription.plan != PlanType.basic and not (
+            shopify_grant_config.is_live(mode)
+            and getattr(response.subscription, 'stripe_subscription_id', None)
+            and await read_billing_db(subscription_mutation.trial_overlap_enabled, uid)
+        ):
+            return False
+        return await shopify_prepaid_grants.auto_claim_for_user(uid)
     except Exception as error:  # noqa: BLE001 - never break the subscription route
         logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
         return False
-    if claimed:
-        # Once per grant: refresh credits and unlock free-tier-locked content before answering. after_claim
-        # logs and swallows its own errors.
-        await run_blocking(db_executor, shopify_prepaid_grants.after_claim, uid)
-    return claimed
 
 
 def _attach_subscription_allowance(
@@ -2133,8 +2174,10 @@ class DesktopDailyUsageRequest(BaseModel):
     def validate_date_window(self):
         target_date = datetime.strptime(self.date, '%Y-%m-%d').date()
         local_today = datetime.now(pytz.timezone(self.timezone)).date()
-        if abs((target_date - local_today).days) > 2:
-            raise ValueError('date must be within 2 days of today in the supplied timezone')
+        # macOS retries each unsent day until it is accepted, so a late upload is normal. The year
+        # floor still rejects non-Gregorian date keys.
+        if not -365 <= (target_date - local_today).days <= 2:
+            raise ValueError('date must be within the past year or 2 days ahead in the supplied timezone')
         return self
 
 

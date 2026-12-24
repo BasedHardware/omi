@@ -64,7 +64,12 @@ from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversations_v3_row_codec import ESTIMATE_MARK
-from database import batch_pipeline_purge, conversation_batch_purge_jobs as batch_purge_jobs, legal_holds
+from database import (
+    batch_go_privacy,
+    batch_pipeline_purge,
+    conversation_batch_purge_jobs as batch_purge_jobs,
+    legal_holds,
+)
 from database.firestore_write_probe import suspend_committed_write_count
 from utils import cloud_tasks
 from utils.other import storage
@@ -2946,10 +2951,30 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-async def sweep():
-    client = await run_blocking(db_executor, store.get_firestore_client)
-    now = datetime.now(timezone.utc)
-    users = set()
+# A phase that only creates Cloud Tasks stops after this many owners in a row fail, so that an outage
+# cannot spend the sweep's deadline before the phases that do not need the queue.
+SWEEP_WAKE_FAILURE_LIMIT = 3
+
+
+class SweepIncomplete(RuntimeError):
+    """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
+
+
+def _sweep_failure(phase, error):
+    """Count one failed owner, row or phase; returns 1 for the caller's total."""
+    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'failed').inc())
+    logger.warning('event=v3_sweep phase=%s outcome=failed exception_type=%s', phase, type(error).__name__)
+    return 1
+
+
+def _sweep_stopped(phase):
+    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'stopped').inc())
+    logger.error('event=v3_sweep phase=%s outcome=stopped', phase)
+
+
+async def _sweep_stale_owners(client, now, users):
+    """Wake every owner with stale pending recordings; returns the number of failed wakes."""
+    failures = consecutive = 0
     stale: dict[str, set[str]] = {}
     cursor = None
     while True:
@@ -2996,8 +3021,24 @@ async def sweep():
                 metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc(skipped))
             if ids <= held:
                 continue
+        try:
+            await run_blocking(db_executor, enqueue, uid, source='sweep')
+        except Exception as error:
+            failures += _sweep_failure('stale_owners', error)
+            consecutive += 1
+            if consecutive >= SWEEP_WAKE_FAILURE_LIMIT:
+                _sweep_stopped('stale_owners')
+                break
+            continue
+        consecutive = 0
         users.add(uid)
-        await run_blocking(db_executor, enqueue, uid, source='sweep')
+    return failures
+
+
+async def _sweep_processing(client, now, users):
+    """Hand off or wake for every owed summary; returns the number of failures."""
+    failures = consecutive = 0
+    refused = set()  # Owners whose wake already failed in this phase.
     cursor = None
     while True:
         query = (
@@ -3016,25 +3057,45 @@ async def sweep():
             parts = doc.reference.path.split('/')
             if len(parts) != 4 or parts[0] != 'users':
                 continue
-            if (
-                row.get(policy.END_RECORD)
-                and await run_blocking(db_executor, conversations_db.end_record_repair, parts[1], row) is None
-            ):
+            uid = parts[1]
+            if uid in refused:
                 continue
-            if await run_blocking(db_executor, _sweep_summary_task, parts[1], parts[3], row):
-                # The owner's stages are split: the owed summary has its own task (this re-creates a
-                # lost one; a waiting one refuses the duplicate), so no builder pass is spent on it.
-                users.add(parts[1])
+            try:
+                if (
+                    row.get(policy.END_RECORD)
+                    and await run_blocking(db_executor, conversations_db.end_record_repair, uid, row) is None
+                ):
+                    continue
+                handed_off = await run_blocking(db_executor, _sweep_summary_task, uid, parts[3], row)
+            except Exception as error:
+                # One unreadable row must not hide the rows after it.
+                failures += _sweep_failure('processing', error)
                 continue
-            if parts[1] not in users:
-                users.add(parts[1])
+            # With split stages the owed summary has its own task (this re-creates a lost one; a waiting
+            # one refuses the duplicate), so no builder pass is spent on it.
+            if not handed_off:
+                if uid in users:
+                    continue
                 try:
-                    await run_blocking(db_executor, enqueue, parts[1], source='sweep')
-                except Exception as exc:
-                    logger.warning('event=v3_process_dispatch outcome=retry exception_type=%s', type(exc).__name__)
+                    await run_blocking(db_executor, enqueue, uid, source='sweep')
+                except Exception as error:
+                    failures += _sweep_failure('processing', error)
+                    refused.add(uid)
+                    consecutive += 1
+                    if consecutive >= SWEEP_WAKE_FAILURE_LIMIT:
+                        _sweep_stopped('processing')
+                        return failures
+                    continue
+            consecutive = 0
+            users.add(uid)
         if len(processing) < 1000:
             break
         cursor = processing[-1]
+    return failures
+
+
+async def _sweep_audio_purges(client, now):
+    """Run due audio purges. A failed one keeps its own durable retry, so it is not a sweep failure."""
     cursor = None
     while True:
         query = (
@@ -3078,14 +3139,43 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    return 0
+
+
+async def _sweep_transcript_parts(now):
     if multipart_transcript_reclamation_enabled():
         try:
             await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
         except Exception as error:
             logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
+
+
+async def sweep():
+    """Recover owed work, one phase after another. A failure never keeps a later owner or phase from running.
+
+    Returns the number of owners that had work started; raises ``SweepIncomplete`` at the end if anything failed.
+    """
     from utils.conversations.v3 import memory
 
-    await memory.redrive_pending(client, now)
+    client = await run_blocking(db_executor, store.get_firestore_client)
+    now = datetime.now(timezone.utc)
+    users = set()
+    failures = 0
+    for phase, run in (
+        ('stale_owners', partial(_sweep_stale_owners, client, now, users)),
+        ('processing', partial(_sweep_processing, client, now, users)),
+        ('audio_purges', partial(_sweep_audio_purges, client, now)),
+        ('transcript_parts', partial(_sweep_transcript_parts, now)),
+        ('memory', partial(memory.redrive_pending, client, now)),
+    ):
+        try:
+            failures += await run() or 0
+        except Exception as error:
+            failures += _sweep_failure(phase, error)
+            continue
+        metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'finished').inc())
+    if failures:
+        raise SweepIncomplete(f'v3 sweep finished with {failures} failures')
     return len(users)
 
 
@@ -3189,8 +3279,8 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
     return counts
 
 
-# The account gate kind storage's audio-deletion helpers take; held here, theirs nests in it.
-AUDIO_GATE_KIND = 'audio_conversation_deletion'
+class AudioPurgeGoWaiting(RuntimeError):
+    """Go Batch still holds speech for this recording that no card shows yet, or could not be asked."""
 
 
 class AudioPurgeIntakesPending(RuntimeError):
@@ -3216,8 +3306,15 @@ def purge_audio(uid, rid):
     idempotent and the pending bit clears last.
     """
     _assert_erasure_permitted(uid)
+    go_sources = store.go_purge_sources(uid, rid)
+    if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
+        metrics.AUDIO_PURGES.labels('go_waiting').inc()
+        raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
     claim = store.claim_audio_purge(
-        uid, rid, defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured()
+        uid,
+        rid,
+        defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
+        go_closed=go_sources,
     )
     if not claim:
         return
@@ -3239,20 +3336,23 @@ def purge_audio(uid, rid):
         except Exception:
             metrics.AUDIO_PURGES.labels('intakes_failed').inc()
             raise
-    # One account gate spans every irreversible blob deletion: canonical packs, the recording's raw
-    # prefixes and each donor's. Its acquisition re-checks the hold transactionally, and while it runs
-    # place_legal_hold refuses, so no hold can land between the canonical and the prefix deletes.
+    # One account gate spans every irreversible blob deletion: the chunks saved for Go Batch under each merged
+    # source, each donor's prefixes, canonical packs and the recording's raw prefixes. Its acquisition
+    # re-checks the hold transactionally, and while it runs place_legal_hold refuses, so no hold can land
+    # between the canonical and the prefix deletes.
+    # The recording comes last: a merge copy that is still running needs its source, so once the sources are
+    # gone nothing new can reach the recording. The claim owes later erasures for a copy already under way.
     # The storage helpers' own audio gate nests in this one (same uid and kind) rather than releasing it.
     try:
         with storage.audio_purge_gate(uid):
-            if claim.donor_ids:
-                # A merge target's retained donors served only this recording, as a user delete erases them:
-                # their canonical packs with the recording's, then each donor's own prefixes.
-                storage.delete_privacy_conversation_audio(uid, rid, source_ids=list(claim.donor_ids))
-                for donor in claim.donor_ids:
-                    storage.delete_conversation_audio_files(uid, donor)
-            else:
-                storage.delete_privacy_conversation_audio(uid, rid)
+            for source in claim.go_source_ids:
+                storage.delete_conversation_chunks(uid, source)
+            # A merge target's retained donors served only this recording, as a user delete erases them:
+            # each donor's own prefixes, then their canonical packs with the recording's.
+            for donor in claim.donor_ids:
+                storage.delete_conversation_audio_files(uid, donor)
+            packs = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
+            storage.delete_privacy_conversation_audio(uid, rid, **packs)
     except legal_holds.LegalHoldActive:
         metrics.AUDIO_PURGES.labels('held').inc()
         raise
@@ -3260,6 +3360,8 @@ def purge_audio(uid, rid):
     if claim.donor_ids:
         # The donor list is the last identifier the erase needed; it goes with the pending bit.
         done[store.AUDIO_PURGE_DONORS_FIELD] = []
+    if claim.go_source_ids:
+        done[store.AUDIO_PURGE_GO_SOURCES_FIELD] = []
     conversations_db.update_conversation(uid, rid, done)
     metrics.AUDIO_PURGES.labels('erased').inc()
 

@@ -86,11 +86,27 @@ func discard(ctx context.Context, conn *pgxpool.Conn) error {
 // Subject serializes admissions for one subject of one kind inside a Tenant callback. Call
 // it at most once per scope; the lock is released when the scope ends.
 func (sc *Scope) Subject(ctx context.Context, kind, subject string, fn func() error) error {
-	key := fmt.Sprintf("%d:%s%d:%s%s", len(sc.tenant), sc.tenant, len(kind), kind, subject)
-	if _, err := sc.conn.Exec(ctx, "SELECT pg_advisory_lock("+subjectLock+")", key); err != nil {
+	if _, err := sc.conn.Exec(ctx, "SELECT pg_advisory_lock("+subjectLock+")", sc.subjectKey(kind, subject)); err != nil {
 		return fmt.Errorf("subject lock: %w", err)
 	}
 	return fn()
+}
+
+// TrySubject takes Subject's lock for the rest of the scope, or returns ErrDeferred at once
+// while another scope holds it.
+func (sc *Scope) TrySubject(ctx context.Context, kind, subject string) error {
+	var locked bool
+	if err := sc.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock("+subjectLock+")", sc.subjectKey(kind, subject)).Scan(&locked); err != nil {
+		return fmt.Errorf("subject lock: %w", err)
+	}
+	if !locked {
+		return ErrDeferred
+	}
+	return nil
+}
+
+func (sc *Scope) subjectKey(kind, subject string) string {
+	return fmt.Sprintf("%d:%s%d:%s%s", len(sc.tenant), sc.tenant, len(kind), kind, subject)
 }
 
 // Get returns this tenant's job with the given key.

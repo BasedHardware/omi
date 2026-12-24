@@ -285,3 +285,27 @@ func TestALoadForARequestThatEndedTouchesNothing(t *testing.T) {
 	}
 	b.wantAbsent("github_releases_omi")
 }
+
+func TestAReleaseReadByTagIsCachedWhetherOrNotGitHubHasIt(t *testing.T) {
+	const tag, missing = "v0.12.600+12600-macos", "v0.12.601+12601-macos"
+	b := newBench(t)
+	b.github.byTag = map[string]json.RawMessage{tag: release(tag)}
+	for range 3 {
+		if got, ok := b.lists.ByTag(t.Context(), nil, tag); !ok || got.Tag != tag || len(got.Assets) != 1 {
+			t.Errorf("ByTag = %+v, %t", got, ok)
+		}
+		if got, ok := b.lists.ByTag(t.Context(), nil, missing); ok {
+			t.Errorf("a missing release was found: %+v", got)
+		}
+	}
+	if b.github.asks() != 2 {
+		t.Errorf("GitHub was asked %d times, want once per tag", b.github.asks())
+	}
+	b.wantTTL("github_release_by_tag:"+tag, time.Hour)
+	b.wantTTL("github_release_by_tag:"+missing, time.Minute)
+
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	b.lists.ByTag(ended, nil, "v0.12.602+12602-macos")
+	b.wantAbsent("github_release_by_tag:v0.12.602+12602-macos")
+}

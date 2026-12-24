@@ -1446,6 +1446,9 @@ async def test_byok_gpu_unit_is_funded_once_at_admission_end_to_end(dark_intake,
 @pytest.mark.parametrize('byok,flag', [(False, 'on'), (True, 'on'), (False, 'off')])
 async def test_admitted_upload_never_probes_or_parks_at_intake(dark_intake, monkeypatch, byok, flag):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     from database.batch_pipeline_allowance_hold import OWNERS
     from utils import stt_cap_dispatch
     from utils.batch_pipeline.scheduler import owner_key

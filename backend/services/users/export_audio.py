@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.batch_account_authority_schema import data_protection_denies, recording_policy_denies
@@ -27,6 +27,8 @@ class ExportAudio:
         self._reason: dict[str, str] = {}
         self.reasons = dict.fromkeys(AUDIO_REASONS, 0)
         self.complete = True
+        # Only the private multipart job needs labels from the existing JSON pass.
+        self.labels: dict[str, tuple[str, Any]] | None = None
 
     @property
     def omitted(self) -> int:
@@ -133,6 +135,20 @@ class ExportAudio:
             self._blocked.add(cid)
         else:
             self._visible.add(cid)
+            if self.labels is not None and not row.get('recording'):
+                structured = row.get('structured')
+                title = cast(Mapping[str, Any], structured).get('title') if isinstance(structured, Mapping) else None
+                self.labels[cid] = (title if isinstance(title, str) else '', row.get('started_at'))
+
+    def index_cards(self) -> dict[str, dict[str, tuple[str, Any]]]:
+        if self.labels is None:
+            return {}
+        allowed = self.allowed()
+        result: dict[str, dict[str, tuple[str, Any]]] = {}
+        for cid in allowed:
+            cards = {cid} if cid in self.labels else self._links.get(cid, set())
+            result[cid] = {k: self.labels[k] for k in sorted(cards) if k in allowed and k in self.labels}
+        return result
 
     def resolve_merges(self, card: str, redirects: dict[str, str]) -> None:
         for donor, target in redirects.items():

@@ -2,6 +2,8 @@ package appscatalog_test
 
 import (
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -156,6 +158,60 @@ func TestReduceRemovesCredentialsAtAnyDepthAndDetailFields(t *testing.T) {
 	redacted := appscatalog.Redact(fields)
 	if redacted["chat_prompt"] != "prompt" || redacted["client_secret"] != nil {
 		t.Fatalf("Redact keeps detail fields and drops credentials: %v", redacted)
+	}
+}
+
+// The heading is read from the Python model, so the two cannot drift apart.
+func TestRedactLeavesOutAnUnusedPersonaPrompt(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile("../../../../backend/models/app.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := regexp.MustCompile(`(?m)^GENERATED_PROMPT_MARK = '([^']+)'$`).FindSubmatch(src)
+	if mark == nil {
+		t.Fatal("backend/models/app.py no longer defines GENERATED_PROMPT_MARK as one quoted string")
+	}
+	generated := "You are Ada.\n" + string(mark[1]) + "\nfacts"
+	for name, tc := range map[string]struct {
+		capabilities any
+		category     string
+		prompt       any
+		kept         bool
+	}{
+		"persona":                          {[]any{"chat", "persona"}, "personality-emulation", generated, true},
+		"persona in another category":      {[]any{"persona"}, "other", generated, true},
+		"persona category without the use": {[]any{"chat"}, "personality-emulation", generated, false},
+		"other app":                        {[]any{"chat"}, "other", generated, false},
+		"null capabilities":                {nil, "personality-emulation", generated, false},
+		"missing capabilities":             {nil, "personality-emulation", generated, false},
+		"empty capabilities":               {[]any{}, "personality-emulation", generated, false},
+		"text":                             {"persona", "other", generated, false},
+		"longer text":                      {"nonpersona", "other", generated, false},
+		"map":                              {map[string]any{"persona": true}, "other", generated, false},
+		"number":                           {int64(1), "other", generated, false},
+		"boolean":                          {true, "other", generated, false},
+		"nested list":                      {[]any{[]any{"persona"}}, "other", generated, false},
+		"mixed list":                       {[]any{int64(1), []any{}, "persona"}, "other", generated, true},
+		"typed prompt":                     {[]any{"chat"}, "other", "Typed by its owner.", true},
+		"null prompt":                      {[]any{"chat"}, "other", nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fields := stored("a", func(f map[string]any) {
+				f["capabilities"], f["category"], f["persona_prompt"] = tc.capabilities, tc.category, tc.prompt
+				if name == "missing capabilities" {
+					delete(f, "capabilities")
+				}
+			})
+			prompt, kept := appscatalog.Redact(fields)["persona_prompt"]
+			if kept != tc.kept || (kept && prompt != tc.prompt) {
+				t.Fatalf("persona_prompt = %v, kept %v, want kept %v", prompt, kept, tc.kept)
+			}
+			if fields["persona_prompt"] != tc.prompt {
+				t.Fatal("Redact changed its input")
+			}
+		})
 	}
 }
 

@@ -157,6 +157,8 @@ run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)"
 run_proof "PL-158 quiet discovery and admission speech clock" \
   env GOOGLE_CLOUD_PROJECT=demo-pl158-quiet-clock GCLOUD_PROJECT=demo-pl158-quiet-clock FIREBASE_PROJECT_ID=demo-pl158-quiet-clock \
   "$PYTHON" -m scripts.quiet_speech_clock_emulator_test
+run_proof "conversation merge twice (own audio copied forward, then erased)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_merge_own_audio_firestore.py
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
@@ -210,6 +212,7 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_session_audio_purge_emulator.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
@@ -262,6 +265,9 @@ run_proof "batch projection follow-up (silent ready, rollback and mixed completi
 run_proof "batch intake: a declared unsupported language keeps its vendor route (experiment off against on)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_declared_unsupported_language_route_firestore.py
+
+run_proof "Go handback hold repair (one transcription with or without a Go receipt, cancellation kept)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_go_handback_release_hold_firestore.py
 
 run_proof "held-partial cursor concurrency (advance and wrap fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_held_partial_cursor_emulator.py

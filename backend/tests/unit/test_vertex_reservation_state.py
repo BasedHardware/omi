@@ -9,6 +9,7 @@ import logging
 import httpx
 import fakeredis.aioredis
 import pytest
+import redis.asyncio
 
 from config import vertex_reservations as vr
 from utils.llm import vertex_pt_routing as ptr
@@ -587,3 +588,71 @@ async def test_pin_during_probe_prevents_stale_publication(monkeypatch):
     assert json.loads(await client.get(store.key()))['evidence'][OLD]['success_at'] == 0
     await store.aclose()
     await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stall', ['checkout', 'WATCH', 'GET'])
+async def test_reservation_pool_recovers_after_stall(monkeypatch, stall, caplog):
+    client = fakeredis.aioredis.FakeRedis(
+        decode_responses=True, connection_pool_class=redis.asyncio.BlockingConnectionPool, max_connections=4
+    )
+    pool = client.connection_pool
+    store = ReservationState(client)
+    send = pool.connection_class.send_command
+    stalled = 0
+
+    async def stall_command(conn, command, *args, **kwargs):
+        nonlocal stalled
+        if command == stall:
+            stalled += 1
+            await asyncio.Event().wait()
+        if command == 'UNWATCH':
+            # The outage persists through redis-py's cleanup after cancellation.
+            raise redis.exceptions.TimeoutError()
+        return await send(conn, command, *args, **kwargs)
+
+    async def stall_checkout(conn):
+        nonlocal stalled
+        stalled += 1
+        await asyncio.Event().wait()
+
+    try:
+        with monkeypatch.context() as patch:
+            if stall == 'checkout':
+                patch.setattr(pool, 'ensure_connection', stall_checkout)
+            else:
+                patch.setattr(pool.connection_class, 'send_command', stall_command)
+            assert await asyncio.gather(*(store.transact() for _ in range(4))) == [({}, None)] * 4
+            assert stalled == 4
+
+        for _ in range(2):
+            states, _ = await store.transact(OLD, 'dedicated_success')
+            assert states[OLD] == vr.State.ACTIVE
+        connections = [await pool.get_connection('WATCH') for _ in range(4)]
+        # All slots are held. Expire on the first blocked wait, without timing healthy checkouts.
+        pool.timeout = 0
+        assert await store.transact() == ({}, None)
+        assert 'detail=pool_timeout' in caplog.text
+        for conn in connections:
+            await pool.release(conn)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'error, detail',
+    [
+        (redis.exceptions.ConnectionError, 'transport'),
+        (redis.exceptions.TimeoutError, 'transport_timeout'),
+        (RuntimeError, 'other'),
+    ],
+)
+async def test_store_failure_detail_is_bounded(error, detail, caplog):
+    class Broken:
+        def pipeline(self, **kwargs):
+            raise error('private sentinel')
+
+    assert await ReservationState(Broken()).transact() == ({}, None)
+    assert f'reason=connection_lost detail={detail}' in caplog.text
+    assert 'private sentinel' not in caplog.text

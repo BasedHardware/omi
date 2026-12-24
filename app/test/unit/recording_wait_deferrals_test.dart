@@ -25,6 +25,22 @@ void main() {
     expect(waits.isWaiting('stuck-conversation'), isFalse);
   });
 
+  test('a failed hold is remembered across an accepted resend and a restart, until it settles', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SharedPreferencesUtil().uid = 'owner';
+    var now = DateTime.utc(2026, 12, 23, 12);
+    RecordingWaitDeferrals open() => RecordingWaitDeferrals(() => now, persist: true);
+    await open().deferFailedHold('wal:a.bin');
+    now = now.add(const Duration(hours: 23));
+    expect(open().isWaiting('wal:a.bin'), isTrue);
+    await open().clear({'wal:a.bin'});
+    expect(open().isWaiting('wal:a.bin'), isFalse);
+    expect(open().failedHold('wal:a.bin'), isTrue);
+    await open().settleFailedHold('wal:a.bin');
+    expect(open().failedHold('wal:a.bin'), isFalse);
+  });
+
   test('the larger server hint wins up to one day', () async {
     var now = DateTime.utc(2026, 11, 7, 12);
     final waits = RecordingWaitDeferrals(() => now);

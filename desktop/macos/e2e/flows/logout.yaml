@@ -8,6 +8,7 @@ covers:
   - desktop/macos/Desktop/Sources/Providers/ChatProvider+AuthSession.swift
   - desktop/macos/Desktop/Sources/Auth/FirebaseAuthAvailability.swift
   - desktop/macos/Desktop/Sources/AuthService.swift
+  - desktop/macos/Desktop/Sources/Auth/AuthService+ErrorLogging.swift
   - desktop/macos/Desktop/Sources/Chat/RuntimeOwnerIdentity.swift
   - desktop/macos/Desktop/Sources/DesktopAutomationBridge.swift
   - desktop/macos/Desktop/Sources/OmiApp.swift
