@@ -15,11 +15,12 @@ import time
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
 from uuid import uuid4
 
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, Cancelled, ClientError
 from google.cloud.firestore_v1 import transactional
 
 from database import rpc_deadline
@@ -224,7 +225,15 @@ def _assert_hold_inactive(snapshot: Any) -> None:
         raise LegalHoldActive("destructive deletion is blocked by an active legal hold")
 
 
-_BACKGROUND_ERASE: ContextVar[tuple[str, str, Any] | None] = ContextVar("background_erase_gate", default=None)
+@dataclass
+class _BackgroundErase:
+    uid: str
+    token: str
+    client: Any
+    unanswered: bool = False
+
+
+_BACKGROUND_ERASE: ContextVar[_BackgroundErase | None] = ContextVar("background_erase_gate", default=None)
 
 
 @transactional
@@ -276,32 +285,49 @@ def background_erase_gate(uid: str, *, firestore_client: Any | None = None) -> I
 
     ``destructive_operation_gate`` also refuses live audio, so only an erase the
     owner asked for may take it. Call ``assert_background_erase_permitted``
-    before each erase. After an error the gate is left to expire, because a
-    delete that lost its reply may still land.
+    before each erase and send it inside ``background_erase_request``.
     """
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    token = uuid4().hex
-    _hold_background_erase_gate(uid, token, client, renew=False)
-    reset = _BACKGROUND_ERASE.set((uid, token, client))
+    erase = _BackgroundErase(uid, uuid4().hex, client)
+    _hold_background_erase_gate(uid, erase.token, client, renew=False)
+    reset = _BACKGROUND_ERASE.set(erase)
     try:
         yield
     finally:
         _BACKGROUND_ERASE.reset(reset)
-    with suppress(Exception):
-        _release_background_erase_transaction(client.transaction(), client, uid, token)
+        # A refusal must not keep the owner's other cleanup waiting for the gate to expire.
+        if not erase.unanswered:
+            with suppress(Exception):
+                _release_background_erase_transaction(client.transaction(), client, uid, erase.token)
+
+
+@contextmanager
+def background_erase_request(uid: str) -> Iterator[None]:
+    """Send one erase. Without an answer it may still land, so its gate is left to expire."""
+    erase = _BACKGROUND_ERASE.get()
+    if erase is None or erase.uid != uid:
+        yield
+        return
+    erase.unanswered = True
+    try:
+        yield
+    except ClientError as error:
+        erase.unanswered = isinstance(error, Cancelled)
+        raise
+    erase.unanswered = False
 
 
 def background_erase_active(uid: str) -> bool:
-    active = _BACKGROUND_ERASE.get()
-    return active is not None and active[0] == uid
+    erase = _BACKGROUND_ERASE.get()
+    return erase is not None and erase.uid == uid
 
 
 def assert_background_erase_permitted(uid: str) -> None:
     """Recheck the hold and this gate, and renew the gate, right before one erase."""
-    active = _BACKGROUND_ERASE.get()
-    if active is None or active[0] != uid:
+    erase = _BACKGROUND_ERASE.get()
+    if erase is None or erase.uid != uid:
         raise LegalHoldAuthorityUnavailable("background erase gate is not active in this context")
-    _hold_background_erase_gate(uid, active[1], active[2], renew=True)
+    _hold_background_erase_gate(uid, erase.token, erase.client, renew=True)
 
 
 def assert_account_deletion_permitted(uid: str, *, firestore_client: Any | None = None) -> None:

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import Cancelled, Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
 from google.cloud.firestore_v1 import transactional
 
 from database import batch_pipeline_purge, legal_holds, user_data_deletion
@@ -393,6 +393,59 @@ def test_background_cleanup_refuses_a_new_hold_but_not_the_owners_live_audio(art
     snapshot.reference.delete.assert_called_once_with(**ERASE_LIMITS)
     assert ACCOUNT_GATE not in authority.rows and ERASE_GATE not in authority.rows
     legal_holds.place_legal_hold('synthetic', issuer='admin')
+
+
+@pytest.mark.parametrize(
+    'error, answered',
+    [
+        (None, True),
+        (Forbidden('retained'), True),
+        (Cancelled('lost'), False),
+        (ServiceUnavailable('lost'), False),
+        (TimeoutError('lost'), False),
+    ],
+)
+def test_refused_object_does_not_block_the_owners_next_cleanup(authority, monkeypatch, error, answered):
+    first, second = ('chunks/synthetic/cap-held/' + name for name in ('a.enc', 'b.enc'))
+    bucket = _VersionedBucket([(first, 1, True), (second, 2, True)])
+    listing, original = bucket.list_blobs, bucket._delete
+
+    def list_blobs(**kwargs):
+        versions = listing(**kwargs)
+        for blob in versions:
+            blob.temporary_hold = error is None and blob.name == first
+        return versions
+
+    def delete(name, generation, **kwargs):
+        if name == first:
+            raise error
+        original(name, generation, **kwargs)
+
+    monkeypatch.setattr(bucket, 'list_blobs', list_blobs)
+    monkeypatch.setattr(bucket, '_delete', delete)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
+    assert not recovery._erase_after_processing('synthetic', SimpleNamespace(reference=Mock()), {'audio_path': first})
+    # A request that got no answer may still land, so only that one keeps the gate until it expires.
+    assert (ERASE_GATE not in authority.rows) is answered
+    cleaned = recovery._erase_after_processing('synthetic', SimpleNamespace(reference=Mock()), {'audio_path': second})
+    assert bool(cleaned) is answered and (first, 1) in bucket.live
+
+
+def test_retry_over_many_erased_paths_keeps_its_gate(authority, monkeypatch):
+    def list_blobs(**kwargs):
+        # Each listing takes 15 of the gate's 20 seconds.
+        authority.rows[ERASE_GATE]['expires_at'] -= timedelta(seconds=15)
+        return []
+
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(
+        recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: SimpleNamespace(list_blobs=list_blobs)
+    )
+    snapshot = SimpleNamespace(reference=Mock())
+    row = {'piece_plan': {str(n): {'audio_path': f'chunks/synthetic/cap-held/{n}.enc'} for n in range(4)}}
+    recovery._erase('synthetic', snapshot, row)
+    snapshot.reference.delete.assert_called_once_with(**ERASE_LIMITS)
 
 
 def test_hold_after_the_last_object_keeps_the_manifest(artifacts, authority, monkeypatch):

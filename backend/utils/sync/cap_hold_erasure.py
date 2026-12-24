@@ -122,22 +122,23 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     limits = (
         {'timeout': legal_holds.ERASE_RPC_SECONDS, 'retry': None} if legal_holds.background_erase_active(uid) else {}
     )
-    if row.get('live_custody_version') == 4:
-        # Keep the publication idempotency barrier after source deletion. A lost
-        # writer reply must not recreate/retranscribe a capture already recovered.
-        snapshot.reference.set(
-            {
-                'state': 'purged',
-                'live_custody_version': 4,
-                'terminal_receipts': terminal_receipts(row),
-                'stage_fragment_ids': row.get('stage_fragment_ids')
-                or [part['id'] for part in row.get('stage_parts') or []],
-                'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT,
-            },
-            **limits,
-        )
-    else:
-        snapshot.reference.delete(**limits)
+    with legal_holds.background_erase_request(uid):
+        if row.get('live_custody_version') == 4:
+            # Keep the publication idempotency barrier after source deletion. A lost
+            # writer reply must not recreate/retranscribe a capture already recovered.
+            snapshot.reference.set(
+                {
+                    'state': 'purged',
+                    'live_custody_version': 4,
+                    'terminal_receipts': terminal_receipts(row),
+                    'stage_fragment_ids': row.get('stage_fragment_ids')
+                    or [part['id'] for part in row.get('stage_parts') or []],
+                    'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT,
+                },
+                **limits,
+            )
+        else:
+            snapshot.reference.delete(**limits)
 
 
 def _check_authority(uid: str) -> None:
@@ -153,14 +154,16 @@ def _delete_every_generation(uid: str, bucket: Any, path: str) -> None:
     if not storage.uses_real_gcs_bucket(bucket):
         _check_authority(uid)
         try:
-            bucket.blob(path).delete()
+            with legal_holds.background_erase_request(uid):
+                bucket.blob(path).delete()
         except NotFound:
             pass
         return
     # A prefix listing also returns longer names; erase only this exact object.
-    for blob in list(bucket.list_blobs(prefix=path, versions=True)):
-        if blob.name != path:
-            continue
+    versions = [blob for blob in bucket.list_blobs(prefix=path, versions=True) if blob.name == path]
+    if not versions and legal_holds.background_erase_active(uid):
+        _check_authority(uid)  # A retry may list many erased paths. Each listing must keep the gate alive.
+    for blob in versions:
         assert_no_protected_object_hold(blob)
         if blob.temporary_hold:
             raise OperationalStorageHoldBlocked('held audio is protected')
@@ -169,12 +172,13 @@ def _delete_every_generation(uid: str, bucket: Any, path: str) -> None:
             _check_authority(uid)
         try:
             if legal_holds.background_erase_active(uid):
-                blob.delete(
-                    if_generation_match=blob.generation,
-                    if_metageneration_match=blob.metageneration,
-                    timeout=legal_holds.ERASE_RPC_SECONDS,
-                    retry=None,
-                )
+                with legal_holds.background_erase_request(uid):
+                    blob.delete(
+                        if_generation_match=blob.generation,
+                        if_metageneration_match=blob.metageneration,
+                        timeout=legal_holds.ERASE_RPC_SECONDS,
+                        retry=None,
+                    )
             else:
                 audio_purge.delete_generation(blob)
         except NotFound:
