@@ -137,6 +137,11 @@ def _read_all(uid: str, start: datetime, end: datetime) -> List[Dict[str, Any]]:
     return rows
 
 
+def may_read(row: Dict[str, Any]) -> bool:
+    """What a calendar-day recap someone asks for may use."""
+    return not (row.get('is_locked') or row.get('v3_quiet_repair') or is_pre_pairing_quarantined(row))
+
+
 def read_window_conversations(
     uid: str, start: datetime, end: datetime, carry_ids: List[str]
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
@@ -149,7 +154,10 @@ def read_window_conversations(
         for row in conversations_db.get_conversations_by_id(uid, missing) or []:
             if not is_pre_pairing_quarantined(row):
                 by_id.setdefault(str(row.get('id')), row)
-    rows = sorted(by_id.values(), key=lambda r: parse_utc(r.get('started_at')) or end)
+    rows = sorted(
+        (row for row in by_id.values() if not row.get('v3_quiet_repair')),
+        key=lambda r: parse_utc(r.get('started_at')) or end,
+    )
     unfinished = [str(r.get('id')) for r in rows if r.get('status') in _UNFINISHED][:MAX_CARRY]
     return rows, unfinished
 

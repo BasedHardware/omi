@@ -309,6 +309,15 @@ closes its window or disconnect flushes it. During outages, WAL retention lasts
 through successful retry; there is no timed early release. A mid-window pod
 loss has issued no audio or coverage custody ACK for that uncommitted window.
 
+## Live session ended with unreceipted audio
+
+For the [live receipt alert](../listen_pusher_pipeline/changes/2026-12-22-live-audio-receipt-alert.md),
+check scrape health for Listen, Pusher and live pushd pods, then run
+`sum by (job, reason, bucket_mode) (increase(omi_live_audio_unreceipted_sessions_total[5m]))`.
+An empty result means telemetry is missing. Check each job separately because
+one healthy job can keep the aggregate present. Compare affected bucket modes
+with the current rollout. Preserve deletion gates and client replay while investigating.
+
 ## Recovery and acceptance
 
 After a record socket closes, inline finish waits up to 20 seconds for its

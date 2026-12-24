@@ -14,7 +14,6 @@ Empty-row cleanup never deletes a row that carries `sync_batch_session_id`. Go s
 before an upload's first words land and clears it when the upload held none, so the
 [row waits](changes/2026-12-23-go-bound-empty-row.md) for one or the other.
 
-
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
@@ -136,23 +135,11 @@ all three of these, each overridable:
 
 ### Default-off deterministic shared speech
 
-`CAPTURE_SHARED_SPEECH_MODE=off|shadow|on`, the UID allowlist and stable percentage
-cohort gate a bounded overlap-only sentence matcher at the existing duplicate
-capture seam. Off preserves incumbent behavior. Shadow emits identifier-only
-verdicts; on requires ordered, time-aligned shared sentences and sufficient
-matched duration, including same-source duplicates. Group writes remain
-metadata-only and preserve Separate exclusions and transactional fences.
-The current authorized rollout deploys Cloud Run dark then shadow only; Pusher
-and listen keep mode off and receive code through their regular train. No on
-activation is qualified. Design, calibration, bounds and rollback details are in
-[the shared speech runbook](../operational/capture-shared-speech.md).
-
-EXP-003's Jev capture shadow concluded no-go on 2026-10-17: 3 of 14 “same” calls
-were wrong (79% precision, below the preregistered 90% bar), and its re-summary
-half was dropped. The log-only shadow has been removed. Its deterministic
-replacement is the overlap shared-speech matcher described in the
-[shared-speech runbook](../operational/capture-shared-speech.md); the experiment
-record remains in `docs/experiments/EXP-003-jev-capture-shadow.md`.
+`CAPTURE_SHARED_SPEECH_MODE` is retired and off on every reader. The overlap-only sentence matcher requires ordered, time-aligned shared
+sentences and sufficient matched duration, including same-source duplicates; group writes are metadata-only and preserve Separate exclusions
+and transactional fences. No `on` activation is qualified. Design, calibration, bounds and rollback: [the shared speech
+runbook](../operational/capture-shared-speech.md). It replaced the removed Jev capture shadow, which concluded no-go
+(`docs/experiments/EXP-003-jev-capture-shadow.md`).
 
 In production, unrelated pairs of the same user from different surfaces
 peaked at a containment of 0.13 (p99), while pairs that heard the same speech
@@ -225,14 +212,9 @@ only while their visibility is `shared` or `public` and the row is not deleted.
   Membership, transcripts, discard state and audio are untouched, and the step
   never fails finalization.
 
-The candidate read is bounded to 100 rows ordered by finish time; dense histories
-or delayed finalization may exceed it. Saturation and lookup/write/config failures
-emit shared degraded fallback telemetry. Successful new links log only numeric
-overlap measurements, never UID, document IDs, or transcript. There is no backfill,
-no index migration, and no automatic clearing of historical discard flags or links.
-UI grouping, transcript merging, multi-capture chain consolidation, and link
-reconciliation after later user edits/discards remain follow-ups.
-
+The candidate read is bounded to 100 rows ordered by finish time; dense histories or delayed finalization may exceed it. Saturation and
+lookup/write/config failures emit shared degraded fallback telemetry. Successful new links log only numeric overlap measurements, never UID,
+document IDs, or transcript. There is no backfill and no automatic clearing of historical discard flags or links.
 
 ## Occasion conversations (retired)
 
@@ -258,7 +240,6 @@ committed donors always resume cleanup even after either switch is disabled.
 variable is unset or blank), `shadow` (decide and record, never merge) or `off`
 (the kill switch: one env read, no I/O; an unrecognized value also means `off`);
 
-
 The candidate is the newest visible conversation of the same source created
 before this one, then the first row of the same device partition; a busy
 immediate predecessor blocks the pair instead of being skipped. Deterministic
@@ -271,23 +252,14 @@ any error keeps both. Every answered pair stores a server-only
 For a merge verdict, the decision is persisted before the absorb transaction
 so a retry reuses the same score.
 
-Before the absorption transaction stages survivor, donor or ancestor writes,
-sync assignment and smart merge bound the fully encoded projected documents at
-`CONVERSATION_ABSORPTION_BYTE_CAP` (800 KiB), including retained fields,
-compression/encryption and redirect patches. Over-cap donors remain separate;
-assignment rechecks every replan against excluded and already-existing anchors
-so a late/retried chunk cannot replace its donor's earlier speech. When removing
-a bridge strands that anchor, assignment keeps the old survivor separate and
-appends or deduplicates at the existing donor. The cap limits donor absorption;
-incoming speech that still fits under the append budget can remain on the
-canonical. The 900 KiB sync append preflight
-and size-limit backstop remain. Incoming speech that cannot fit uses the usual
-new/neighbouring-row rollover without truncation. Smart-merge absorption also
-uses the size-limit backstop: a rejected absorb leaves the durable donor intact
-and its normal finalization continues independently, producing a separate
-summary. Users can see adjacent conversations with separate summaries.
-`size_cap_stop` and content-free `projected_size_bucket` tokens expose this
-boundary; the sync architecture documents the size bands and counter label.
+Before the absorption transaction stages survivor, donor or ancestor writes, sync assignment and smart merge bound the fully encoded
+projected documents at `CONVERSATION_ABSORPTION_BYTE_CAP` (800 KiB), including retained fields, compression/encryption and redirect patches.
+Over-cap donors remain separate; assignment rechecks every replan against excluded and already-existing anchors so a late/retried chunk
+cannot replace its donor's earlier speech. When removing a bridge strands that anchor, assignment keeps the old survivor separate and
+appends or deduplicates at the existing donor. Incoming speech that fits the append budget can remain on the canonical; the 900 KiB sync
+append preflight and size-limit backstop still apply, and speech that cannot fit rolls over to a new/neighbouring row without truncation. A
+rejected smart-merge absorb leaves the durable donor intact and its normal finalization continues, producing a separate summary.
+`size_cap_stop` and content-free `projected_size_bucket` tokens expose this boundary.
 
 The absorb transaction also refuses either parent when
 `has_transcript_corrections` is set. User and agent corrections live in an
@@ -298,38 +270,18 @@ previously computed merge verdict. Both captures and their original speech stay
 intact. Dream's duplicate-capture correction uses a reversible hide-with-link
 instead of this ingest absorb path.
 
-One more deterministic gate never reaches Jev: a discarded capture of the same
-source and `client_device_id` whose `started_at`/`finished_at` interval
-intersects the open gap — survivor `finished_at` to the donor's
-`max(started_at, created_at)`, so the wall-clock rescue gap is covered too —
-refuses the fold with `event=smart_merge decision=skip
-reason=intervening_discarded`. Endpoint touches and rows wholly outside the
-gap do not block, so a tombstone ending exactly at the survivor's finish still
-lets future chains merge. One verified exemption: a deleted donor tombstone
-that already redirected into this survivor, carries the donor ledger entry for
-it, and is listed in the survivor's own fragment ledger or `sync_merged_from`
-set is a constituent of the predecessor — its absorbed content is not an
-independent discarded capture, and a drifted finish on it cannot fence the
-survivor off forever. Every other discarded row, deleted or not, counts. The
-scan reuses the same registered preceding query (and its
-`conversations_discarded_source_status_created` index) with `discarded=True`,
-no page limit, and a `created_at` upper bound of `datetime.max`, so barriers
-older than the predecessor page still count and a capture whose ingestion
-landed after the donor's `created_at` cannot hide — the gate never assumes
-`created_at` ordering matches speech times.
-The absorb transaction re-runs the identical interval check on its freshly
-read rows before planning or any write, so a discard committed between the
-decision and the absorb still rejects with the same reason. No flags or
-thresholds changed.
+One more deterministic gate never reaches Jev: a discarded capture of the same source and `client_device_id` whose
+`started_at`/`finished_at` interval intersects the open gap (survivor `finished_at` to the donor's `max(started_at, created_at)`) refuses
+the fold with `event=smart_merge decision=skip reason=intervening_discarded`. Endpoint touches and rows wholly outside the gap do not block.
+One exemption: a deleted donor tombstone that already redirected into this survivor, carries the donor ledger entry for it, and is listed in
+the survivor's own fragment ledger or `sync_merged_from` set is a constituent of the predecessor. Every other discarded row, deleted or not,
+counts. The scan reuses the registered preceding query (index `conversations_discarded_source_status_created`) with `discarded=True`, no
+page limit, and a `created_at` upper bound of `datetime.max`, so older barriers and later-ingested captures still count. The absorb
+transaction re-runs the identical check on its freshly read rows before planning or any write.
 
-For a pair proven to share a client recording, the wall-clock rescue now runs
-unconditionally when the legacy gate skips it. The legacy gate runs first and
-keeps its exact verdict when it accepts; otherwise the rescue uses the new row's
-`created_at` and newest fragment's own `finished_at`. The absorb transaction
-rechecks that same legacy-first decision on fresh rows. Existing smart-merge
-logs retain `gap_path=legacy|wallclock`; the shadow-only log and metric were
-removed. This admits about 800 additional merges per day fleet-wide. The
-`CONVERSATION_SMART_MERGE_MODE=off` kill switch still stops merging.
+For a pair proven to share a client recording, the legacy gap gate runs first and keeps its verdict when it accepts; otherwise the
+wall-clock rescue uses the new row's `created_at` and the newest fragment's own `finished_at`. The absorb transaction rechecks the same
+decision on fresh rows. Logs retain `gap_path=legacy|wallclock`.
 
 A merge keeps the earlier conversation's id. One transaction appends the new
 transcript on the survivor's absolute timeline and turns the new row into the
@@ -339,17 +291,12 @@ reads redirect to the survivor, and the survivor's deletion purges it. The new
 conversation's own derived effects never run; the donor's search/vector rows
 are retracted through the sync bridge seam, retained audio is copied when the
 survivor keeps cloud audio, and the survivor is reprocessed once per merge
-(`ProcessingTrigger.SMART_MERGE`) under a revision lease. A committed merge whose
-cleanup or refresh fails fails the finalization attempt; every retry resumes the
-donor, whatever the mode, before the fanout claim (which fences the discarded
-donor and so closes the job), after checking its job epoch/generation/binding.
-Stale or terminal jobs never resume. A failed refresh releases its unique invocation
-lease; even same-job refreshes are exclusive. A processing receipt tied to both
-merge and sync revisions lets a failed vector write retry without rerunning the
-completed processing bundle. Deferred retraction keeps cleanup retryable. Late
+(`ProcessingTrigger.SMART_MERGE`) under a revision lease. A committed merge whose cleanup or refresh fails fails the finalization attempt;
+every retry resumes the donor, whatever the mode, before the fanout claim, after checking its job epoch/generation/binding. Stale or
+terminal jobs never resume. A failed refresh releases its unique invocation lease; even same-job refreshes are exclusive. A processing
+receipt tied to both merge and sync revisions lets a failed vector write retry without rerunning the completed processing bundle. Late
 repair WALs that target a donor append to its survivor (`utils/sync/assignment.py`). The absorb advances the survivor's
-`sync_content_revision` to fence an older processor, and the refresh write
-requires the current lease owner and revision.
+`sync_content_revision` to fence an older processor, and the refresh write requires the current lease owner and revision.
 
 `CONVERSATION_SMART_MERGE_FLATTEN_ENABLED` (unset or blank = on; only
 true/on/1/yes enable it, everything else = off) lets a donor that already
@@ -374,26 +321,16 @@ Apply the kill switch to the six hosts that run the finalizer or sync
 assignment: Cloud Run backend, backend-sync, backend-sync-backfill,
 backend-integration, and GKE backend-listen and pusher.
 
-The same absorb transaction writes a content-free audit sibling,
-`users/{uid}/smart_merge_audit/{donor_id}` (ids, decision numbers, model and
-question version, ledger position; `expire_at` 60 days out with no TTL policy
-active), outside every conversation cascade so the record of a merge survives
-the survivor's deletion. Identifiers are bounded slash-free tokens; source, model,
-question version and mode match server-known values. It costs two extra reads
-(durable account-deletion marker and destructive-operation gate, only on the
-absorbing path) and one extra write. Blocking/malformed authority or an invalid
-projection commits the merge without the sibling. An authority RPC or audit
-staging error rolls back and restarts the absorb without audit I/O; it never
-continues on a transaction with a failed read. Merge policy stays unchanged.
-`CONVERSATION_SMART_MERGE_AUDIT_ENABLED` (unset or blank = on; only
-true/on/1/yes enable it, everything else = off) removes the extra I/O.
-Apply the kill switch to GKE pusher and Cloud Run backend-sync, which host the
-finalizer. Outcomes are logged as `event=smart_merge_audit outcome=...` and counted in
-`omi_conversation_smart_merge_audit_total`; purged survivors are counted by age
-since their last merge in `omi_conversation_smart_merge_survivor_deleted_total`.
-This counts purges, including manual-merge source deletion, not user-confirmed
-false merges. Account wipes/raw database deletes bypass this counter. The
-`last_merged_at` stamp and deletion counter remain active when audit I/O is off.
+The same absorb transaction writes a content-free audit sibling, `users/{uid}/smart_merge_audit/{donor_id}` (ids, decision numbers, model
+and question version, ledger position; `expire_at` 60 days out with no TTL policy active), outside every conversation cascade. Identifiers
+are bounded slash-free tokens; source, model, question version and mode match server-known values. It costs two extra reads (durable
+account-deletion marker and destructive-operation gate) and one extra write. Blocking/malformed authority or an invalid projection commits
+the merge without the sibling. An authority RPC or audit staging error rolls back and restarts the absorb without audit I/O; it never
+continues on a transaction with a failed read. `CONVERSATION_SMART_MERGE_AUDIT_ENABLED` (unset or blank = on; only true/on/1/yes enable it,
+everything else = off) removes the extra I/O; apply it to GKE pusher and Cloud Run backend-sync. Outcomes are logged as
+`event=smart_merge_audit outcome=...` and counted in `omi_conversation_smart_merge_audit_total`; purged survivors are counted by age since
+their last merge in `omi_conversation_smart_merge_survivor_deleted_total`, which includes manual-merge source deletion, excludes account
+wipes/raw database deletes, and stays active with `last_merged_at` when audit I/O is off.
 
 ## Conversation start location
 
@@ -575,57 +512,35 @@ It asks for only the owner's commitments/direct requests;
 another attendee asking/emailing the owner is that attendee's task, while the owner's
 agreement to deliver becomes a verb-led Send task. Observations are excluded.
 
-Automatic `SMART_MERGE` and `SYNC_UPDATE` refreshes with prior tasks use
-`utils/conversations/action_item_refresh.py`: existing documents (including Apple
-links, completion, edited descriptions/dates, folders, manual assignments and
-provenance) are untouched, even when extraction omits them. Exact duplicates and
-conservative near-duplicates are skipped, including matches against completed or
-deleted rows and earlier additions in the same refresh. Token-set Jaccard similarity
-must be at least 0.8 after filler removal and a small verb synonym map; substitutions
-are refused and extra content is limited to final/latest/updated/revised modifiers.
-Numbers, codes, negation and directional/time qualifiers stay distinct. No model or
-embedding call is added. Matching remains scoped to one conversation;
-segment-anchor shadow pairs never act. Accepted rewordings become receipt aliases.
-A bounded conversation receipt (`action_item_refresh`, generation + hashed keys
-and task ids) retains aliases after edits and suppresses recreation after hard
-deletion. Soft-deleted rows also suppress recreation. **Hard deletions and original
-titles edited before the first receipt are unknowable**; a delete-time identity
-tombstone would close that historical gap, but is outside this change.
+Automatic `SMART_MERGE` and `SYNC_UPDATE` refreshes with prior tasks use `utils/conversations/action_item_refresh.py`: existing documents
+(including Apple links, completion, edited descriptions/dates, folders, manual assignments and provenance) are untouched, even when
+extraction omits them. Exact duplicates and conservative near-duplicates are skipped, including matches against completed or deleted rows
+and earlier additions in the same refresh. Token-set Jaccard similarity must be at least 0.8 after filler removal and a small verb synonym
+map; substitutions are refused and extra content is limited to final/latest/updated/revised modifiers. Numbers, codes, negation and
+directional/time qualifiers stay distinct. No model or embedding call is added, and matching is scoped to one conversation. A bounded
+conversation receipt (`action_item_refresh`, generation + hashed keys and task ids) retains aliases after edits and suppresses recreation
+after hard deletion; soft-deleted rows also suppress it. **Hard deletions and original titles edited before the first receipt are
+unknowable.**
 
-Before smart-merge or sync-bridge donor cleanup, an atomic transaction transfers donor task ids
-to the survivor without delivery. Exact matches are annotated with
-`refresh_duplicate_of`; ordinary unedited generated duplicates are soft-hidden,
-keeping the survivor ID. Completion transfers atomically to an active survivor
-only when their current descriptions match exactly. Manual, edited, curated or
-externally linked donor rows stay visible; timestamps or receipt aliases indicating
-possible edits are protected, as are historical rows without usable timestamps.
-Donor provenance and user/external fields stay on their own rows.
-Pending donor delivery markers are retired atomically on transfer, so survivor refresh
-cannot export or reschedule them. Donor deletion receipts transfer too. Existing
-duplicate external objects are not deleted or reconciled.
-Transactions read current rows before writes and retry conflicts, check the
-conversation sync revision and account generation, and never fall back to replace
-on error. Bounds are 200 task documents, 200 identity hashes and 400 alias slots;
-overflow fails closed for that conversation: further automatic additions or donor
-cleanup can remain blocked until explicitly resolved. Manual task creation and other
-conversations are unaffected; rollback restores the destructive legacy behavior and
-must not be treated as a lossless capacity recovery. No receipt pruning is introduced.
-Pure planning and database/orchestration live in separate small modules.
+Before smart-merge or sync-bridge donor cleanup, an atomic transaction transfers donor task ids to the survivor without delivery. Exact
+matches are annotated with `refresh_duplicate_of`; ordinary unedited generated duplicates are soft-hidden, keeping the survivor ID.
+Completion transfers to an active survivor only when current descriptions match exactly. Manual, edited, curated or externally linked donor
+rows stay visible, as do rows with possible edits or without usable timestamps. Donor provenance and user/external fields stay on their own
+rows. Pending donor delivery markers retire on transfer, so survivor refresh cannot export or reschedule them; donor deletion receipts
+transfer too. Existing duplicate external objects are not deleted or reconciled. Transactions read current rows before writes, check the
+conversation sync revision and account generation, and never fall back to replace on error. Bounds are 200 task documents, 200 identity
+hashes and 400 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected;
+rollback restores the destructive legacy behavior and must not be treated as a lossless capacity recovery.
 
-New tasks persist atomically with the receipt, then receive vectors, then a durable
-one-time delivery claim. Exported, completed, deleted, Apple-linked or pending
-Apple tasks are not delivered. The worker rereads current rows before delivery.
-Retries before a claim recover pending tasks; **a crash after a claim or ambiguous
-provider failure can leave an unexported task**. This is at-most-once submission,
-not provider exactly-once delivery; no new outbox sweeper is introduced. Other task
-export paths and a user mutation after the final read remain outside this fence.
+New tasks persist atomically with the receipt, then receive vectors, then a durable one-time delivery claim. Exported, completed, deleted,
+Apple-linked or pending Apple tasks are not delivered; the worker rereads current rows first. Retries before a claim recover pending tasks;
+**a crash after a claim or ambiguous provider failure can leave an unexported task**. This is at-most-once submission, not provider
+exactly-once delivery.
 
-`ACTION_ITEM_REFRESH_PRESERVE_ENABLED` is default on (blank/unset/on/true/yes/1/enabled);
-false or any unknown value restores legacy replacement and donor cleanup for future
-work. It does not undo prior transfers. Declare it on backend, backend-sync,
-backend-sync-backfill, backend-integration, pusher and backend-listen. The content-free
-`event=action_item_identity mode=preserve` log and `omi_action_item_refresh_total`
-count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
+`ACTION_ITEM_REFRESH_PRESERVE_ENABLED` is default on (blank/unset/on/true/yes/1/enabled); false or any unknown value restores legacy
+replacement and donor cleanup for future work, without undoing prior transfers. Declare it on backend, backend-sync, backend-sync-backfill,
+backend-integration, pusher and backend-listen. The content-free `event=action_item_identity mode=preserve` log and
+`omi_action_item_refresh_total` count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
 
 Automatic export on first processing and on refresh skips conversations that ended more
 than 3 days ago, judged by the conversation's own clock (`recorded_end`, else
@@ -635,16 +550,10 @@ before. `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` (default on) turns the guard
 Skips log `event=task_auto_export outcome=skipped_old` and count
 `omi_task_auto_export_skipped_total{path}`.
 
-For N existing rows and A additions, reconciliation reads two control/conversation
-documents, N projected query results and N full rows, plus A collision reads; it writes
-A new tasks and one receipt. An empty query is billed at least one read. Pending P
-rows add P vector-payload reads, P+2 transactional claim reads, up to P claim writes,
-and up to P worker reads (plus unchanged external integration reads/writes). Donor
-transfer adds one donor conversation read and a second query/full-read pair, and
-writes one patch per donor plus the survivor receipt. Retries multiply these counts;
-cache invalidation is unchanged infrastructure. Unscoped triggers and flag-off add
-no Firestore reads. First-time scoped processing probes for existing rows, then uses
-the unchanged legacy writer/delivery order.
+Reconciling N existing rows and A additions reads two control/conversation documents, N projected results, N full rows and A collision
+reads, and writes A tasks and one receipt. Pending P rows add P vector-payload reads, P+2 claim reads and up to P claim writes and P worker
+reads. Donor transfer adds one conversation read, a second query/full-read pair, one patch per donor and the survivor receipt. Retries
+multiply these counts. Unscoped triggers and flag-off add no Firestore reads.
 
 Legacy processing (`USER_REPROCESS`, `SERVER_RECOVERY`, first processing without
 prior rows/receipt, or preservation disabled) replaces the conversation's tasks. A new item whose description has the
@@ -659,17 +568,10 @@ new items are delivered as before. Apple Reminders keeps the previous behavior:
 an Apple-linked or pending row (`apple_reminder_id` set, `export_platform` =
 `apple_reminders`, or `sync_requested` set) never lends its id, so a reprocess
 pushes a second reminder. Pending pushes use fresh ids too, so a delayed client
-callback cannot attach an old Apple copy to the replacement row. The old Omi
-local notification is cancelled; the old Apple Reminders copy is left alone,
-as on main.
-The Reminders sync is last-writer-wins on Omi `updated_at` vs the reminder's
-`lastModifiedDate`, and the replaced row has no edit timestamp, so a kept link
-would let the extraction overwrite a title or due date the user edited in
-Reminders; the duplicate keeps that edited copy. With prior rows, delivery is
-queued only after the task vectors are written. Always on (graduated); planner errors fall back to fresh ids.
-`event=action_item_identity` logs the per-replace counts and the processing `trigger`. The measurement-only anchor shadow
-and its extra prior-task provenance read were removed per DEC-PRD-005 on
-2026-10-20; exact task identity, reminders and deliveries are unchanged.
+callback cannot attach an old Apple copy to the replacement row. The old Omi local notification is cancelled; the old Apple Reminders copy
+is left alone, because Reminders sync is last-writer-wins on Omi `updated_at` vs `lastModifiedDate` and a kept link would let the extraction
+overwrite a title or due date the user edited there. With prior rows, delivery is queued only after the task vectors are written. Planner
+errors fall back to fresh ids. `event=action_item_identity` logs the per-replace counts and the processing `trigger`.
 
 Notes, memory, and app prompts share
 a normalized meeting roster in the CONVERSATION METADATA prefix: participant
@@ -683,23 +585,8 @@ best-effort and appended only to the notes volatile suffix as BACKGROUND
 CONTEXT; it never enters the shared prefix, the memory extractor, or app
 prompts, and no single source failure can block the note.
 
-The default-off `MEETING_NOTES_EPISODE_EVIDENCE_ENABLED` switch also requires
-sticky percentage admission (default0). Kept captures gather the existing rich
-inputs only after relevance; discard behavior and consent gates stay unchanged.
-Typed speech, screen/OCR, messages and background evidence share source IDs,
-times and actors. Connected non-speech evidence can explain the episode but
-must never be presented as speech; unrelated screen content stays excluded.
-Claims are optional and default off; sharing is the owner's whole-note decision.
-David locked deterministic selection with C7/no effort override and C6/xhigh at
-1500 speech words and two admitted source kinds. One bounded repair addresses
-vacuity/provenance/presentation; residual violations retain the best usable note.
-Detail reads filter stale claim spans; list/search omit the metadata. Memory and
-app prompts retain their existing gates. The episode evidence writer and its rollout docs were deleted
-with Episodes (SCA-5535).
-Extended writer budgets apply only in existing leased finalizers; synchronous
-requests keep their prior bound. C6 is clamped115s by the shared gateway, with
-one C7 fallback. No outer lifecycle, lease or request deadline changes; see
-[`EPISODE_DEADLINES.md`](../../utils/conversations/EPISODE_DEADLINES.md).
+Extended writer budgets apply only in existing leased finalizers; synchronous requests keep their prior bound, and no outer lifecycle, lease
+or request deadline changes. See [`EPISODE_DEADLINES.md`](../../utils/conversations/EPISODE_DEADLINES.md).
 
 Meeting-context merges retain `participant_sources` alongside the legacy combined
 participant list. Shaped notes consume its separate `expected_calendar` and
@@ -743,23 +630,11 @@ by `(uid, conversation_id, finalization_revision)`. A task is a named,
 at-least-once wake-up only; duplicate delivery, reconnect replay, and manual
 reconciliation must first acquire the Firestore lease.
 
-If reconciliation supersedes a queued or expired lease, it increments
-`dispatch_generation` and enqueues the newer generation. Once both sides
-negotiate result protocol `2`, any already-delivered live callback or Cloud Task
-carrying the old generation is acknowledged and dropped: the live session
-removes its pending request, and the durable task for the newer generation owns
-recovery. Returning an old-generation rejection as a retryable error would
-replay the same fenced payload indefinitely without consuming an attempt. The
-pusher callback includes the rejected generation only when the listener
-advertises result protocol `2` in opcode 104.
-Either deployment order is data-safe: a v2 pusher talking to a legacy listener
-retains the pre-fix non-terminal response shape, while a v2 listener talking to
-a legacy pusher leaves the no-generation response on its bounded timeout path.
-Mixed versions therefore retain the pre-fix retry behavior; rollout is complete
-only after both backend-listen and pusher use protocol v2. Once both sides use
-v2, the listener compares the rejected generation with its current pending
-entry before dropping it, preventing a delayed generation-1 response from
-deleting a newer generation-2 request.
+If reconciliation supersedes a queued or expired lease, it increments `dispatch_generation` and enqueues the newer generation. Once both
+sides negotiate result protocol `2` (advertised in opcode 104), a live callback or Cloud Task carrying the old generation is acknowledged
+and dropped: the listener compares the rejected generation with its current pending entry before removing it, and the durable task for the
+newer generation owns recovery. Returning the rejection as a retryable error would replay the same fenced payload indefinitely. Mixed
+versions are data-safe in either deployment order and keep the older retry or timeout behavior.
 
 ```mermaid
 stateDiagram-v2
@@ -817,67 +692,37 @@ validated checkpoint as saved, language included, and buys no new model call.
 
 #### Replay without changing listen admission
 
-`LISTEN_FINALIZATION_REPLAY_ENABLED` defaults on. The existing startup/periodic
-FSR singleton pass can replay ordinary platform-key jobs from an inline listener
-when its Cloud Tasks worker binding is syntactically valid: `SYNC_TASKS_PROJECT`,
-`SYNC_TASKS_LOCATION`, `LISTEN_FINALIZATION_TASKS_QUEUE`,
-`LISTEN_FINALIZATION_TASKS_HANDLER_URL`, and
-`LISTEN_FINALIZATION_TASKS_INVOKER_SA` (or the existing sync invoker fallback).
-The enqueueing runtime needs Cloud Tasks enqueue permission and permission to
-act as that invoker. `LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS` mirrors the queue's
-attempt policy. Production listen uses the existing conversation-finalization
-queue and backend-sync handler; its live dispatch mode stays inline.
-Every host, including a Cloud Tasks admission host, requires valid bindings
-before replay selection. Syntax validation does not prove queue existence,
-IAM permission, handler health, or the queue's retry policy; verify these when
-rolling out a binding.
-This replay-only check leaves live admission's existing mode-and-presence
-configuration contract unchanged, including its handling of malformed bindings.
+`LISTEN_FINALIZATION_REPLAY_ENABLED` defaults on. The startup/periodic FSR singleton pass can replay ordinary platform-key jobs from an
+inline listener when its Cloud Tasks worker binding is syntactically valid: `SYNC_TASKS_PROJECT`, `SYNC_TASKS_LOCATION`,
+`LISTEN_FINALIZATION_TASKS_QUEUE`, `LISTEN_FINALIZATION_TASKS_HANDLER_URL`, and `LISTEN_FINALIZATION_TASKS_INVOKER_SA` (or the existing sync
+invoker fallback). The enqueueing runtime needs Cloud Tasks enqueue permission and permission to act as that invoker.
+`LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS` mirrors the queue's attempt policy. Production listen uses the conversation-finalization queue and
+backend-sync handler; its live dispatch mode stays inline. Every host requires valid bindings before replay selection. Syntax validation
+does not prove queue existence, IAM permission, handler health, or the queue's retry policy; verify these when rolling out a binding.
 
-This binding does not enable stale `in_progress` admission, which still requires
-`LISTEN_FINALIZATION_DISPATCH_MODE=cloud_tasks`. Inline replay skips quiet-check
-and conversation-merge candidates without claiming, dispatching, or advancing
-their backoff; their separate admission and recovery ownership remain unchanged.
-Cloud Tasks hosts retain their existing replay paths. The due-page bound is 100,
-or 500 when the oldest due entry is at least 300 seconds overdue; an explicit
-`LISTEN_FINALIZATION_RECONCILE_LIMIT` clamps to 1–2000. Future quiet windows and
-missing due markers are excluded by selection, and live leases/fresh dispatches
-are fenced again transactionally before any new generation.
+This binding does not enable stale `in_progress` admission, which still requires `LISTEN_FINALIZATION_DISPATCH_MODE=cloud_tasks`. Inline
+replay skips quiet-check and conversation-merge candidates without claiming, dispatching, or advancing their backoff. The due-page bound is
+100, or 500 when the oldest due entry is at least 300 seconds overdue; an explicit `LISTEN_FINALIZATION_RECONCILE_LIMIT` clamps to 1–2000.
+Live leases/fresh dispatches are fenced again transactionally before any new generation.
 
-With the existing durable-attempt cap enabled, exhausted replay uses the shared
-dead-letter transition and retains transcript, audio references, photos and
-committed effects. Completed fanout finishes through the worker's completion
-fence rather than executing those effects again.
+With the durable-attempt cap enabled, exhausted replay uses the shared dead-letter transition and retains transcript, audio references,
+photos and committed effects. Completed fanout finishes through the worker's completion fence rather than executing those effects again.
 
-Transport failure has a separate bound: five replay generations without an
-intervening accepted lease. This counts minted generations even if enqueue
-fails or the task fails before claim. The next due pass removes only the due
-marker and stamps `replay_dispatch_suspended_at`, counting `dispatch_exhausted`
-once. It keeps the job nonterminal, its current generation and any accepted
-task valid, and leaves the conversation and worker-claim budget untouched.
-This is an operational hold requiring investigation if no task can reach a
-worker, not a dead-letter or successful completion. A later accepted task
-restores its lease marker; its advanced lease epoch resets the transport budget
-on subsequent replay. No new query or selection widening is involved.
+Transport failure has a separate bound: five replay generations without an intervening accepted lease, counted even if enqueue fails or the
+task fails before claim. The next due pass removes only the due marker and stamps `replay_dispatch_suspended_at`, counting
+`dispatch_exhausted` once. The job stays nonterminal, with its generation, conversation and worker-claim budget untouched: an operational
+hold requiring investigation, not a dead-letter. A later accepted task restores the lease marker, and its advanced lease epoch resets the
+transport budget.
 
-Set `LISTEN_FINALIZATION_REPLAY_ENABLED=false` in the listener's Helm values and
-matching runtime-env source, regenerate the manifest/flag catalog, and roll
-listen to stop replay only. Live admission, BYOK reclaim and backlog publishing
-remain unchanged; already dispatched tasks still belong to their workers.
-This change requires the listener rollout with its worker binding, while the
-existing backend-sync worker remains the target. It changes no Firestore read
-lever. After rollout, verify the serving release and singleton admissions;
-`requeued`/`retired` replay outcomes prove ordinary-job work; `dispatch_exhausted`
-reports a transport hold requiring follow-up, while `skipped`
-alone may count only excluded quiet/merge candidates.
+To stop replay only, set `LISTEN_FINALIZATION_REPLAY_ENABLED=false` in the listener's Helm values and matching runtime-env source,
+regenerate the manifest/flag catalog, and roll listen. Live admission, BYOK reclaim and backlog publishing are unchanged; dispatched tasks
+still belong to their workers. `requeued`/`retired` outcomes prove ordinary-job work; `dispatch_exhausted` reports a transport hold
+requiring follow-up; `skipped` alone may count only excluded candidates.
 
-The default-off `finjob_candidate_queries` read lever narrows reconciliation
-candidate reads without changing loop leases or transactional admission. BYOK
-abandonment excludes terminal jobs in Firestore; BYOK reclaim queries only BYOK
-jobs; the content sweep queries `finished_at <=` its existing two-hour cutoff.
-The orphan-processing sweep retains its status-only scan so legacy rows lacking
-`processing_admitted_at` are still discovered and stamped. BYOK activity age
-continues to use its existing precedence, including legacy timestamp fallbacks.
+The default-off `finjob_candidate_queries` read lever narrows reconciliation candidate reads without changing loop leases or transactional
+admission. BYOK abandonment excludes terminal jobs in Firestore; BYOK reclaim queries only BYOK jobs; the content sweep queries
+`finished_at <=` its two-hour cutoff. The orphan-processing sweep retains its status-only scan so legacy rows lacking
+`processing_admitted_at` are still discovered and stamped.
 
 ### One-time capped stale-orphan pilot
 
@@ -889,25 +734,17 @@ recovery and Home contract and the unchanged $100 cap.
 
 ### Home processing ownership (default on)
 
-The live-owner cache and `HOME_LIVE_OWNER_CACHE_ENABLED` were retired with Episodes (SCA-5535).
+`HOME_PROCESSING_OWNERSHIP_ENABLED` defaults true; set it to false as a kill switch. `HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts
+the switch to named accounts; empty admits all eligible accounts. With the switch on, `/v1/pending-work` drops sync jobs whose conversations
+are already listed and adds `recording_count` (default one) for distinct recordings across the listed jobs, including chunk jobs sharing a
+recording ID. Partially overlapping jobs count only newly represented recordings; identity-free jobs remain separate. Nothing is hidden from
+Home. Released apps still send `X-Omi-Home-Ownership` and `X-Omi-Home-Episode-Ids`; the server ignores both and sends no
+`X-Omi-Home-Suppressed-Ids` (Episodes, `HOME_LIVE_OWNER_CACHE_ENABLED` and `HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED` were retired in
+SCA-5535).
 
-`HOME_PROCESSING_OWNERSHIP_ENABLED` defaults true; set it to false as a kill switch.
-`HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED` was retired with Episodes (SCA-5535).
-`HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts the switch to named accounts; empty admits all eligible accounts.
-With the switch on, `/v1/pending-work` drops sync jobs whose conversations are already listed
-and adds `recording_count` (default one) for distinct recordings across the listed jobs,
-including chunk jobs sharing a recording ID. Partially overlapping jobs count only newly
-represented recordings; identity-free jobs remain separate. Nothing is hidden from Home.
-Released apps still send `X-Omi-Home-Ownership` and `X-Omi-Home-Episode-Ids`; with
-Episodes retired (SCA-5535) the server ignores both and sends no `X-Omi-Home-Suppressed-Ids`.
-
-Redis `create_sync_job` stores supplied `recording_ids` and nullable
-`target_conversation_id` before results, with its existing TTL. A session-only
-upload may still have no target at admission; no target is inferred.
-
-Live-member notes, which waited on the live episode owner, were deleted with Episodes (SCA-5535).
-
-The early finalizer notes gate bypasses empty transcripts, including photo-only rows.
+Redis `create_sync_job` stores supplied `recording_ids` and nullable `target_conversation_id` before results, with its existing TTL. A
+session-only upload may still have no target at admission; no target is inferred. The early finalizer notes gate bypasses empty transcripts,
+including photo-only rows.
 
 ### Home transcription presentation
 
@@ -959,26 +796,15 @@ This includes captures with a user title, which keep their title. The app can
 suppress the summary retry before a tap. A retry still returns HTTP 409
 `transcription_pending` for those captures.
 
-`HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED` defaults on. With the queue hold on,
-the effective anchor is the later of that original pending clock and
-`record_admitted_at`, the immutable first seal/admission Unix timestamp. Native
-seal, full-proof seal repair (including the continuous worker), and no-job seal
-registration bank it only when absent. Reconnects, reseals, retries and requeues
-never renew it. `record_sealed_at` is deliberately ignored because it changes
-on reseal. A capture sealed 30 hours after its initial pending stamp shows
-Transcribing for the next 24 hours, and a transcript arriving two hours after
-seal replaces the placeholder normally. Existing first-admission stamps work
-on the next read with no backfill or job lookup.
+`HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED` defaults on. With the queue hold on, the effective anchor is the later of that original pending clock
+and `record_admitted_at`, the immutable first seal/admission Unix timestamp. Native seal, full-proof seal repair and no-job seal
+registration bank it only when absent; reconnects, reseals, retries and requeues never renew it. `record_sealed_at` is deliberately ignored
+because it changes on reseal.
 
-For legacy ready/retry audio lacking any first-seal clock,
-`scripts/repair_legacy_transcription_wait.py` is a bounded owner-only dry-run by
-default. An explicit operator apply CAS writes
-`home_transcription_queue_observed_at` once, after rechecking retained audio jobs
-and the source row. This is an observation, never a fabricated seal timestamp;
-it does not change the original pending generation, custody, lifecycle, jobs,
-or admission metrics. The same 24-hour bound applies. Each row can advance the
-display wait at most once for first seal and once for this legacy observation;
-repeat observations and reads cannot move either clock. Setting the seal-wait
+For legacy ready/retry audio lacking any first-seal clock, `scripts/repair_legacy_transcription_wait.py` is a bounded owner-only dry-run by
+default. An explicit operator apply CAS writes `home_transcription_queue_observed_at` once, after rechecking retained audio jobs and the
+source row. This is an observation, never a fabricated seal timestamp; it does not change the pending generation, custody, lifecycle, jobs,
+or admission metrics. The same 24-hour bound applies, and repeat observations and reads cannot move either clock. Turning the seal-wait
 switch false ignores both clocks and restores the original pending bound.
 
 `CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED` defaults on.
@@ -1044,24 +870,16 @@ independent of the capture date.
 
 ### Failure terminal summary recovery
 
-Processing-attention class 11 `recovery_structure_unavailable` items expire on
-read after seven days only while permanently non-retryable. The default-on
-`PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED` runtime/chart switch disables
-new expiry writes when `false`; retained inactive records never reactivate.
-Expiry transactionally checks the observed item version and retry claim before
-setting `expired_at` and `expiry_reason=non_retryable_ttl`. Timestamp handling,
-post-filter limits and endpoint contracts live in [pending work](../pending-work.md).
+Processing-attention class 11 `recovery_structure_unavailable` items expire on read after seven days only while permanently non-retryable.
+The default-on `PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED` switch disables new expiry writes when `false`; retained inactive records
+never reactivate. Expiry transactionally checks the observed item version and retry claim before setting `expired_at` and
+`expiry_reason=non_retryable_ttl`. Endpoint contracts live in [pending work](../pending-work.md).
 
-Only transient dead-letter failures with usable input and no prior
-summary get `summary_retryable=true`; enrichment and free-tier persistence clear
-it explicitly after funded work completes. Budget deferral retains the retry
-marker and any display projection until chosen funded work completes. Title/retry
-metadata is optional under the size guard; the
-relevance decision is mandatory. If that cannot fit at the actual 1 MiB ceiling,
-the shrinking write sets `status=failed`, outside the default list, retaining all
-content without a discard/deletion flag. The undecided status-only completion
-is removed. Terminal visibility changes invalidate people-stats generations and
-refresh search after commit; aborted transactions publish no observer effects.
+Only transient dead-letter failures with usable input and no prior summary get `summary_retryable=true`; enrichment and free-tier
+persistence clear it after funded work completes. Budget deferral retains the marker and any display projection until then. Title/retry
+metadata is optional under the size guard; the relevance decision is mandatory. If that cannot fit at the actual 1 MiB ceiling, the
+shrinking write sets `status=failed`, outside the default list, retaining all content without a discard/deletion flag. Terminal visibility
+changes invalidate people-stats generations and refresh search after commit; aborted transactions publish no observer effects.
 
 Live listen sessions also hold a five-minute lease on their user-scoped
 `recording_sessions` document. Accepted decoded audio renews it at most once a
@@ -1095,39 +913,24 @@ migrated or deleted and expire under their existing TTL. See [EXP-004 closure](.
 
 ### Empty-title presentation and diagnosis
 
-Flutter's presentation-only fallback uses the shared transcript parity fixtures and,
-without text, the localized Recording label plus `OmiDateFormat` in local time.
-It never changes `structured.title` or the title editor's value. The existing
-`Conversation Untitled Rendered` event measures use of this clock fallback;
-compare within a build. It fires at most once per conversation and surface per
-app session (subject to the session budget), **not once per newly created
-empty-title conversation**. Old recording dates and repeated sessions prevent
-using it as a daily creation count.
+Flutter's presentation-only fallback uses the shared transcript parity fixtures and, without text, the localized Recording label plus
+`OmiDateFormat` in local time. It never changes `structured.title` or the title editor's value. `Conversation Untitled Rendered` fires at
+most once per conversation and surface per app session, **not once per newly created empty-title conversation**; never use it as a creation
+count.
 
-`recovery_structure_unavailable` means no rich structure survived, not a provider
-timeout. Provider exceptions leave `_get_structured` through the existing typed
-processing-failure retry path. The `selfheal_guard` refusal log now includes a
-bounded `structure_reason`: `transcript_decode_failed` or `no_enriched_structure`.
-Neither field contains transcript content. Do not retry unreadable blobs as
-provider outages. The existing `omi-journey-capture-fail` alert
-uses the durable terminal projection; inspect the current alert manifest for
-its 30-minute denominator and dwell rather than adding a raw-count page.
+`recovery_structure_unavailable` means no rich structure survived, not a provider timeout; provider exceptions leave `_get_structured`
+through the typed processing-failure retry path. The `selfheal_guard` refusal log includes a bounded `structure_reason`:
+`transcript_decode_failed` or `no_enriched_structure`, never transcript content. Do not retry unreadable blobs as provider outages. The
+`omi-journey-capture-fail` alert uses the durable terminal projection; inspect the current alert manifest for its 30-minute denominator and
+dwell.
 
 ### Shared Gateway caller routes
 
-NLLB, VAD and every speaker-embedding host (including Parakeet fallback) use
-the environment-specific shared Gateway paths in prod (`172.16.160.20`). The
-dev Gateway VIP `172.16.48.49` was deleted on 2026-11-02, so dev callers use
-the legacy Ingress endpoints: embeddings `http://diarizer.omiapi.com:80`,
-VAD `http://vad.omiapi.com:80/v1/vad`, NLLB `http://nllb.omiapi.com`. The
-parakeet chart is frozen against main by the audio-fleet contract, so its dev
-fallback still binds the dead VIP until the audio-fleet owner lands the
-separately qualified switch. Parakeet STT retains
-its legacy hostname. Qualify Gateway programming and caller reachability
-before deploying.
-
-Caller deploy order, route requirements and independent rollback are documented
-in [the Gateway caller runbook](../internal-gateway-callers.md).
+NLLB, VAD and every speaker-embedding host (including Parakeet fallback) use the environment-specific shared Gateway paths in prod
+(`172.16.160.20`). The dev Gateway VIP `172.16.48.49` is deleted, so dev callers use the legacy Ingress endpoints: embeddings
+`http://diarizer.omiapi.com:80`, VAD `http://vad.omiapi.com:80/v1/vad`, NLLB `http://nllb.omiapi.com`. The parakeet chart is frozen against
+main by the audio-fleet contract, so its dev fallback still binds the dead VIP. Parakeet STT retains its legacy hostname. Caller deploy
+order, route requirements, reachability checks and rollback: [Gateway caller runbook](../internal-gateway-callers.md).
 
 ### Memory call reuse
 
@@ -1179,19 +982,12 @@ the obligation with `empty_output_exhausted`, outside the indexed due scan,
 without clearing any structured content. Intake discards never enter that index.
 Appends and retries preserve the original time; later enriched revisions retain coalescing.
 
-`FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED=false` is an independent dark drain
-control on integration and both sync task handlers. With universal deadlines, an existing finite `summary_deadline_at` keeps its dispatch ceiling,
-demand bypass, short lease/heartbeat, repair cadence and output requirement after
-percent/allowlist rollback. A scoped owner context carries that policy through the
-synchronous processing/persistence callback and resets on every exit. New outbox
-marks ignore that context, so nested marks cannot widen cohort admission. A callback
-returning no output retains the admitted obligation without consuming the existing
-three-empty-model-result budget. A confirmed persisted rule discard settles normally. Completed/effects-only rows and new out-of-cohort conversations
-retain their existing coalescing behavior. No read, new queue or paid-intent reset
-is added. It cannot reconstruct already-deleted outboxes; existing debt repair
-requires its own explicit enablement and eligible owner cohort. Turning the
-preserve control off stops preservation-specific handling. Deadline admission
-itself remains universal after the 2026-11-09 graduation.
+`FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED=false` is an independent dark drain control on integration and both sync task handlers. When on, an
+existing finite `summary_deadline_at` keeps its dispatch ceiling, demand bypass, short lease/heartbeat, repair cadence and output
+requirement after percent/allowlist rollback. A scoped owner context carries that policy through the synchronous processing/persistence
+callback and resets on every exit; new outbox marks ignore it. A callback returning no output retains the admitted obligation without
+consuming the three-empty-model-result budget. A confirmed persisted rule discard settles normally. Completed/effects-only rows and new
+out-of-cohort conversations keep coalescing. It cannot reconstruct already-deleted outboxes. Deadline admission itself remains universal.
 
 `SUMMARY_DEBT_REPAIR_ENABLED` (default false) adds completed server-minimum debt
 to the existing repair owner: one globally leased two-minute page, at most 100
@@ -1207,113 +1003,60 @@ unmarked historical rows or change record-projection completion semantics.
 
 ### Manual merge completion observation
 
-Manual merge admission now returns the preallocated, optional
-`merged_conversation_id` and uses the existing durable lifecycle merge job for
-every manual admission, including when the wider lifecycle mode is off/shadow. A mobile client can observe
-source 404s and the completed target without requiring a completion push;
-legacy clients ignore the additive field. Source cleanup, notification dispatch,
-audio custody and cleanup retries remain owned by the existing merge worker/job.
-Capture/transcription canary behavior is unchanged; manual merge correctness no
-longer depends on its serve cohort. Previously consumed source receipts are
-refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for restart, cache and
+Manual merge admission returns the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
+including when the wider lifecycle mode is off/shadow. A mobile client can observe source 404s and the completed target without a completion
+push; legacy clients ignore the additive field. The merge worker/job owns source cleanup, notification dispatch, audio custody and cleanup
+retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
+restart, cache and
 release verification.
-
 
 ### P4: grounded task descriptions and valid conversation sources
 
-The existing notes extraction call asks for self-contained actions and outcomes,
-using cited context and P2's shared speaker-role projection. No second model pass
-or independent identity map is added; a name is not required for "Buy milk".
-Extraction and wake-word capture consume P2's existing shared role-label
-context. The narrow reference check that ran after extraction
-(`ACTION_ITEM_VALIDITY_MODE`) was retired on 2026-12-01 without ever serving;
-no heuristic rejects an extracted task for an unresolved reference.
+The notes extraction call asks for self-contained actions and outcomes, using cited context and P2's shared speaker-role projection. No
+second model pass or independent identity map is added; a name is not required for "Buy milk". No heuristic rejects an extracted task for an
+unresolved reference (`ACTION_ITEM_VALIDITY_MODE` was retired without serving).
 
-Lead owns qualification by **Oct 29 12Z**: protected synthetic/authorized fixtures,
-old/new kept-task comparison, and a full 24-hour shadow window where available.
-Include context-resolved pronouns, valid counterpart offers, accepted requests,
-multilingual visitors, code switching, music under real speech and unenrolled
-owners. No reviewed good-task suppression, green consumer parity and understood
-reason/error rates are required. Target **5% Oct 30 12Z**, **25% after six clean
-hours**, and **100% Oct 31 12Z**. Insufficient evidence blocks expansion and requires
-a renewed dated promise. A validated lost good task stops expansion and rolls the
-semantic mode back to `off`.
+Source-link correctness is on unless `ACTION_ITEM_SOURCE_LINKS_ENABLED=false`. The shared create service used by both tool implementations
+and app single/batch routes checks supplied conversation IDs and conversation provenance inside the authenticated account, with
+request-local read reuse. A missing, deleted or foreign link produces the same unavailable error; routes/tools own its HTTP/text
+representation. All batch links pass before the first write. No foreign-account row is read and no invalid link becomes null. Standalone
+source-less tasks remain valid; idempotency/export metadata pass through.
 
-Source-link correctness is independently on unless
-`ACTION_ITEM_SOURCE_LINKS_ENABLED=false`. The shared create service used by both
-tool implementations and app single/batch routes checks supplied conversation IDs
-and conversation provenance inside the authenticated account, with request-local
-read reuse. A missing, deleted or foreign link produces the same unavailable
-error; routes/tools own its HTTP/text representation. All batch links pass before
-the first write. No foreign-account row is read and no invalid link becomes null.
-Standalone source-less tasks remain valid; idempotency/export metadata pass through.
-
-Automatic extraction with no conversation ID raises before replacement or capture,
-regardless of V2 mode, preserving prior tasks and retryability. Conversion keeps
-existing valid cited IDs; staged provenance is not invented. No source-less history
-or old descriptions are rewritten. The reported null-row writer and staged source
-lineage remain evidence work under ANX step `fbreview-p4-task-integrity-1028`.
+Automatic extraction with no conversation ID raises before replacement or capture, regardless of V2 mode, preserving prior tasks and
+retryability. Conversion keeps existing valid cited IDs; staged provenance is not invented. No source-less history or old descriptions are
+rewritten.
 
 ### Occasion step 2 merge-path audit
 
-- Smart/Jev same-source pendant absorption now runs at the shared relevance-to-notes
-  boundary above. Raw/minimum self-heal uses the same boundary; rich recovery
-  results retain their identity. Jev sees bounded transcript excerpts and may see
-  an empty donor summary; there is no preliminary full summary call.
-- Sync intake/bridge assignment already chooses and appends to its canonical row
-  before enrichment (step 1). A late bridge now prefers an already-processed
-  canonical and excludes every other processed row from donor selection, then
-  replans without those rows extending the interval. This closes the hole after
-  the maximum hold: completed identities survive even when late audio connects
-  them. That canonical is a processed retry anchor, else the earliest processed row
-  the incoming audio's own interval touches, else the earliest connected one. Explicit live targets remain canonical and the incoming content is still
-  appended; protected processed captures retain their own notes.
-  Redirected `sync_merged_into` donors transfer outbox
-  custody through the existing cycle/depth-bounded resolver, including deep chains.
-- Desktop/pendant shared-speech capture groups and cross-device overlap hints are
-  metadata associations, not destructive transcript merges. Both transcripts and
-  independent relevance remain: overlap/partial shared speech cannot prove the
-  secondary has no unique content. Their identity-evidence refresh remains
-  fingerprint-deduplicated and capped at three attempts per group; no extra full
-  processing is introduced here. Home row absorption is step 3b.
-- Batch record owners already merge/project through their record authority; the
-  legacy smart merger must not compete for `batch_live_v1`/`batch_sync_v1` rows.
-- Manual `/v1/conversations/merge` is explicit user intent over completed sources,
-  with a durable merge job; it is not an automatic donor-processing decision.
+- Smart/Jev same-source pendant absorption runs at the shared relevance-to-notes boundary above, as does raw/minimum self-heal; rich
+  recovery results retain their identity. Jev sees bounded transcript excerpts and may see an empty donor summary.
+- Sync intake/bridge assignment appends to its canonical row before enrichment. A late bridge prefers an already-processed canonical and
+  excludes every other processed row from donor selection, then replans without those rows extending the interval, so completed identities
+  survive. That canonical is a processed retry anchor, else the earliest processed row the incoming audio's own interval touches, else the
+  earliest connected one. Explicit live targets remain canonical; protected processed captures retain their own notes. Redirected
+  `sync_merged_into` donors transfer outbox custody through the cycle/depth-bounded resolver.
+- Desktop/pendant shared-speech capture groups and cross-device overlap hints are metadata associations, not destructive transcript merges.
+  Both transcripts and independent relevance remain.
+- Batch record owners merge/project through their record authority; the legacy smart merger must not compete for
+  `batch_live_v1`/`batch_sync_v1` rows.
+- Manual `/v1/conversations/merge` is explicit user intent over completed sources, with a durable merge job.
 
-`omi_conversation_merge_processing_stage_total{stage,donor_notes}` now separates
-`before_notes`/`after_notes` absorbs and actual donor note presence. Existing
-`omi_conversation_smart_merge_decision_total` counts decisions/attempts, not unique
-conversations or confirmed full-note runs. Sum increases across serving jobs;
-Cloud Run coverage can differ from GKE scrapes. `omi_sync_intake_total{outcome="merged"}`
-counts appends/absorbs, not already-processed donors. Missing series are unknown,
-never zero. No account ids or transcript data are exported by these counters.
-
-Episode group completion recovers the canonical capture once and links the other
-capture surfaces as hidden duplicate members without repeating episode notes.
-An explicit episode close derives its recorded end from retained member spans,
-bounded by the next episode, rather than using delayed finalize arrival. A late
-discard removes its derived moments/items and invalidates the mixed summary.
-
+`omi_conversation_merge_processing_stage_total{stage,donor_notes}` separates `before_notes`/`after_notes` absorbs and donor note presence.
+`omi_conversation_smart_merge_decision_total` counts decisions/attempts, not unique conversations. `omi_sync_intake_total{outcome="merged"}`
+counts appends/absorbs. Missing series are unknown, never zero.
 
 ### Lifecycle phase shadow
 
 `PHASE_SHADOW_ENABLED` defaults to `true`; `false`, `0`, `off` or `no` disables
-all read-side phase derivation and observation. This telemetry switch never selects
-reader behavior or performs storage IO. Existing verdicts remain authoritative,
-including when shadow computation fails. [Projection rules and measurement limits](changes/2026-11-03-phase-shadow.md).
+all read-side phase derivation and observation. It never selects reader behavior; existing verdicts remain authoritative. [Projection rules
+and measurement limits](changes/2026-11-03-phase-shadow.md).
 
 ### Explicit calendar request preservation
 
-`EXPLICIT_CALENDAR_REQUEST_KEEP` defaults on. A bounded, complete segment-level
-`put … on my/the calendar` or `add … to my/the calendar` instruction bypasses
-the short-clip compute minimum and shares the explicit-instruction keep contract
-with deterministic relevance, content classification and minimum salience.
-This only preserves input for normal adjudication; it does not create an event
-or action, join speakers, or override privacy/manual-selection contracts.
-Explicit `false` (also off/0/no) restores the previous reminder-only exemption.
-Affected fleet users and extra model dollars/day are unknown; this reverses
-compute savings for protected cases. Existing general floor behavior remains.
+`EXPLICIT_CALENDAR_REQUEST_KEEP` defaults on. A bounded, complete segment-level `put … on my/the calendar` or `add … to my/the calendar`
+instruction bypasses the short-clip compute minimum and shares the explicit-instruction keep contract with deterministic relevance, content
+classification and minimum salience. This only preserves input for normal adjudication; it does not create an event or action, join
+speakers, or override privacy/manual-selection contracts. Explicit `false` (also off/0/no) restores the previous reminder-only exemption.
 
 ### Conversation deletion owner-scan switch
 
@@ -1331,8 +1074,8 @@ emergency handback, roll out the switch off to all purge consumers. See the
 A running `audio_conversation_deletion` gate refuses the account's audio writes and legal holds. Purges of
 replayable GCS prefixes set `audio_recover_at` on the gate, 90 seconds after acquisition, handoff or the last
 delete mark or clear. The conversation erasure reconciler checks four due accounts per tick (60 seconds by
-default), so an abandoned purge clears within about 150 seconds plus settlement when there is no backlog. The
-due time only schedules recovery. It never permits a write past a live gate.
+default), so an abandoned purge clears within about 150 seconds plus settlement when there is no backlog. The due time never permits a write
+past a live gate.
 
 Non-cascade and developer deletes hand the running gate to a recoverable token for the prefix sweep, then take
 it back before deleting frames. Neither handoff admits writes or holds.

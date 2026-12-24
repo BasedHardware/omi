@@ -58,6 +58,15 @@ void main() {
     expect(LeadAgentState.instance.isActive, isFalse);
   });
 
+  test('a key made elsewhere can lead, and its agent is found by key', () async {
+    FakeAgentBackend server(AppChannel channel) => FakeAgentBackend(
+        channel: channel, keys: {'Bot': used, 'Other': used}, manualKeys: {'Bot', 'Other'}, leadKeyId: 'key-Bot');
+    final connections = await server(AppChannel.beta).service().load();
+    expect(connections.leadAgent!.manualKeyId, 'key-Bot');
+    expect([for (final agent in connections.customAgents) agent.name], ['Bot'], reason: 'the other takes no voice');
+    expect((await server(AppChannel.store).service().load()).customAgents, isEmpty);
+  });
+
   test('the App Store build never asks for a Lead Agent or sets one', () async {
     final server = backend(channel: AppChannel.store, lead: 'key-OpenClaw');
     final service = server.service();
@@ -65,8 +74,28 @@ void main() {
     await service.setLeadAgent('key-Hermes');
     expect(server.leadAgentReads, 0);
     expect(server.leadAgentWrites, isEmpty);
-    expect(service.previewPrompt(), isNot(contains('voice-inbox')));
-    expect(backend().service().previewPrompt(), contains('voice-inbox'));
+    expect(service.previewPrompt(openClaw), isNot(contains('voice-inbox')));
+    expect(backend().service().previewPrompt(openClaw), contains('voice-inbox'));
+  });
+
+  test('only Instinct is left out of voice, in the preview and in the copied prompt', () async {
+    final service = backend().service();
+    final instinct = KeyAgent.named('instinct');
+    expect(instinct.supportsLeadAgent, isFalse);
+    expect(service.previewPrompt(instinct), isNot(contains('voice-inbox')));
+    expect((await service.preparePrompt(instinct)).prompt, isNot(contains('voice-inbox')));
+    for (final name in ['Grok Bot', 'Hermes', 'OpenClaw', 'Claude Code', 'Codex', 'My Bot']) {
+      final agent = KeyAgent.named(name);
+      expect(agent.supportsLeadAgent, isTrue, reason: name);
+      expect(service.previewPrompt(agent), contains('voice-inbox'), reason: name);
+      expect((await service.preparePrompt(agent)).prompt, contains('voice-inbox'), reason: name);
+    }
+  });
+
+  test('voice setup asks for a reply that proves the test arrived, not only an ok', () {
+    final prompt = backend().service().voiceSetupPrompt(openClaw);
+    expect(prompt, contains('`{"ok": true}` only means Omi sent the test'));
+    expect(prompt, contains('reply to me right in our own chat, quoting the test text or test ID'));
   });
 
   group('when the Lead Agent moves to a new key', () {
