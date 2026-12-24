@@ -19,7 +19,6 @@ from urllib.parse import urlsplit
 import httpx
 
 from config.mcp_agents import APP_KEY_SUFFIX
-from database import voice_chat_wake
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
 from utils.executors import db_executor, run_blocking, start_background_task
@@ -158,6 +157,8 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
 
 async def hand_off_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text: str, created_at: datetime) -> None:
     """Wake the agent about a prompt that is already persisted. Never waits for the webhook."""
+    from database import voice_chat_wake
+
     await voice_chat_wake.publish_voice_inbox_message(uid, agent.key_id, message_id)
     if agent.webhook_url:
         start_background_task(
