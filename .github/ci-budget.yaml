@@ -5835,7 +5835,7 @@
     "firmware_release.yml": {
       "name": "Firmware Build & Release (Omi CV1)",
       "owner": "CI maintainers",
-      "rationale": "Manual-only CV1 QA and tested-artifact promotion inputs; no automatic trigger, runner or job expansion.",
+      "rationale": "Manual-only CV1 QA and tested-artifact promotion inputs; qa_run_id accepts an earlier main commit with unchanged firmware. No automatic trigger, runner or job expansion.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5897,7 +5897,7 @@
             },
             "qa_run_id": {
               "default": "",
-              "description": "Required for publish: successful build-only run of this workflow at the same SHA",
+              "description": "Required for publish: successful build-only run of this workflow; firmware must be unchanged on main since its SHA",
               "type": "string"
             },
             "rollout_percent": {
