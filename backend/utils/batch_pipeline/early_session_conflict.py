@@ -64,6 +64,7 @@ for _reason in _REASONS:
     OUTCOMES.labels('fallthrough', _reason)
 
 # A subset of the names staging accepts; anything unusual keeps the route's own validation.
+SWITCH_ENV = 'SYNC_EARLY_SESSION_CONFLICT_ENABLED'
 _NAME = re.compile(r'[A-Za-z0-9.-]+_[A-Za-z0-9_.-]{1,200}\.bin')
 
 
@@ -213,7 +214,7 @@ async def refusal(*, qualifies: bool, names: Sequence[str], **request: Any) -> J
     """The full route's own ``session_mismatch`` answer when it is certain, else None. Never raises."""
     reason: str | None
     bound = False
-    if not default_on('SYNC_EARLY_SESSION_CONFLICT_ENABLED'):
+    if not default_on(SWITCH_ENV):
         reason = 'disabled'
     elif not qualifies:
         reason = 'request'
