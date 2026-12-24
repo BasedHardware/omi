@@ -69,6 +69,15 @@ extension WalProcessingPolicy on Wal {
     }
   }
 
+  /// A linked recording the monthly allowance kept on this phone. Transcribing it here could make a
+  /// duplicate, so only an upload can settle it. Not one the server has proved it holds, and not
+  /// one recorded for on-device transcription only.
+  bool get isLinkedAudioKept =>
+      keptForAllowance &&
+      capturedOnDeviceOnly == false &&
+      audioEvidence != WalAudioEvidence.serverAudio &&
+      processing == WalProcessing.phoneBackup;
+
   WalProcessing get processing {
     if (onDeviceConversation != null) return WalProcessing.phoneResult;
     switch (status) {
