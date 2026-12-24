@@ -24,8 +24,7 @@ puts every owner in its percent, so all cases run the way production does. Leave
 `PHONE_EXPLORE` keeps cases whose name contains the text. `PHONE_FUZZ_SEED` moves the 200 random sequences.
 No CI job runs the stack, and a plain `flutter test` skips the test.
 
-**Two of the three permanent cases fail until their fixes merge.** `refusals 72 hours apart` needs #29815, and
-`refused recordings do not keep an unsent one waiting` needs #29784.
+All three permanent cases passed on 2026-12-24 with #29815 and #29784 merged.
 
 ## How it works
 
