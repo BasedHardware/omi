@@ -264,6 +264,43 @@ def test_slow_home_phase_totals_on_multiple_batches(monkeypatch, caplog, timed_l
     )
 
 
+def test_slow_home_counts_lean_stream_wait_before_hydration(monkeypatch):
+    tick = 0
+    original = db.budgeted_stream_iter
+    meter = budget()
+
+    def stream(*args, **kwargs):
+        nonlocal tick
+        for doc in original(*args, **kwargs):
+            tick += 1_000_000
+            yield doc
+
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: tick)
+    monkeypatch.setattr(db, 'budgeted_stream_iter', stream)
+    data, visible = owner()
+    result, _, counts = page(monkeypatch, data, budget=meter)
+    assert result == visible[:PAGE]
+    assert counts['lean'] == 150
+    assert meter.list_scan_ns == 200_000_000
+    assert meter.list_markers_ns == 0
+
+
+def test_slow_home_counts_wait_before_scan_budget_exhaustion(monkeypatch):
+    meter = budget()
+    tick = 0
+
+    def expired():
+        nonlocal tick
+        tick += 11_000_000_000
+        raise db.ListReadBudgetExhausted('documents')
+
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: tick)
+    with pytest.raises(db.ListReadBudgetExhausted):
+        list(db._checked_list_rows(iter(expired, None), 'u', bool, False, meter, 50))
+    assert meter.list_scan_ns == 11_000_000_000
+    assert meter.list_markers_ns == 0
+
+
 def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
     monkeypatch.setattr(db, 'perf_counter_ns', lambda: 1)
     now = datetime(2026, 12, 23, 23, 59, 59, tzinfo=timezone.utc)

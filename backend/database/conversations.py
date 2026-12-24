@@ -1314,32 +1314,34 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         candidates = 0
         # Leave room for marker verification and preparation even on a slow stream.
         reserve = budget.remaining_seconds / 2 if budget is not None else None
-        for _ in range(100 if uid is not None else 1):
-            try:
-                doc = next(stream, None)
-            except ListReadBudgetExhausted as exc:
-                if ids:
-                    raise conversation_markers.ConversationMarkersUnavailable() from exc
-                raise
-            if doc is None:
-                break
-            row = _list_document_data(doc, include_snapshot_id)
-            candidate = row is not None and visible(row)
-            rows.append((doc, row, candidate))
-            if candidate:
-                candidates += 1
-                ids.append(doc.id)
-                if row.get('id') and row['id'] != doc.id:
-                    ids.append(row['id'])
-            if candidates >= needed or len(rows) - candidates == hidden_left:
-                break
-            if budget is not None and (
-                budget.remaining_documents < len(ids) + 2 or budget.remaining_seconds <= reserve
-            ):
-                break
-        marker_started = perf_counter_ns() if measured else 0
-        if measured:
-            budget.list_scan_ns += marker_started - scan_started
+        try:
+            for _ in range(100 if uid is not None else 1):
+                try:
+                    doc = next(stream, None)
+                except ListReadBudgetExhausted as exc:
+                    if ids:
+                        raise conversation_markers.ConversationMarkersUnavailable() from exc
+                    raise
+                if doc is None:
+                    break
+                row = _list_document_data(doc, include_snapshot_id)
+                candidate = row is not None and visible(row)
+                rows.append((doc, row, candidate))
+                if candidate:
+                    candidates += 1
+                    ids.append(doc.id)
+                    if row.get('id') and row['id'] != doc.id:
+                        ids.append(row['id'])
+                if candidates >= needed or len(rows) - candidates == hidden_left:
+                    break
+                if budget is not None and (
+                    budget.remaining_documents < len(ids) + 2 or budget.remaining_seconds <= reserve
+                ):
+                    break
+        finally:
+            marker_started = perf_counter_ns() if measured else 0
+            if measured:
+                budget.list_scan_ns += marker_started - scan_started
         if not rows:
             return
         blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
@@ -1504,6 +1506,7 @@ class _PageFill:
             pending: List[Any] = []
             rewind = None
             stop = False
+            scan_started = perf_counter_ns()
             try:
                 for doc in budgeted_stream_iter(scout_ref.start_after(self.last_doc).limit(batch_limit), self.budget):
                     fetched += 1
@@ -1528,6 +1531,9 @@ class _PageFill:
                 if rewind is not None:
                     self.consumed, self.last_doc = rewind
                 raise
+            finally:
+                if isinstance(self.budget, ListReadBudget):
+                    self.budget.list_scan_ns += perf_counter_ns() - scan_started
             self._hydrate(pending)
             if len(self.rows) >= self.limit or self.skipped >= self.cap:
                 # A full page, or the hidden-row cap: more may follow.
