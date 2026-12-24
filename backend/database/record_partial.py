@@ -116,6 +116,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             if register is None or row.get('record_lane_owner') != 'batch_live_v1':
                 return 'not_pending'
             job = register(tx, uid, cid, row)
+            # The registration plan uses zero for deterministic comparison. Only a new reservation starts here.
+            job['enqueued_at'] = now
         if (job.get('policy') or {}).get('provider_reason') == 'byok':
             return 'byok_refused'
         tx.check_privacy(uid, (cid,), expected_generation=job['privacy_generation'])
