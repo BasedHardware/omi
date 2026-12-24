@@ -4,7 +4,7 @@
 import type { LocalConversation } from '../../../shared/types'
 import { signOutUser } from './firebase'
 import { recordingRecoveryEnabled, trackRecordingRecovery } from './recordingRecovery'
-import { cancelUploads, isAwaitingSync, syncLocalConversation } from './sync/conversationSync'
+import { isAwaitingSync, syncLocalConversation } from './sync/conversationSync'
 
 /** How long sign-out waits for pending uploads before asking. */
 export const SIGN_OUT_UPLOAD_LIMIT_MS = 10_000
@@ -36,9 +36,10 @@ async function uploadPending(deadline: number): Promise<number> {
 }
 
 /** Recordings the wipe would delete for good, or null when they cannot be read. */
-async function countOnlyOnThisComputer(): Promise<number | null> {
+async function onlyOnThisComputer(): Promise<string[] | null> {
   try {
-    return (await window.omi.listLocalConversations()).filter(isOnlyOnThisComputer).length
+    const rows = await window.omi.listLocalConversations()
+    return rows.filter(isOnlyOnThisComputer).map((c) => c.id)
   } catch {
     return null
   }
@@ -46,37 +47,42 @@ async function countOnlyOnThisComputer(): Promise<number | null> {
 
 /**
  * Sign out, saving pending recordings first. `confirmDelete` is asked only when
- * recordings would be lost (null = the count is unknown); false keeps the user signed
- * in with everything in place.
+ * recordings would be lost (null = the count is unknown), and again if another one was
+ * saved while it was open; false keeps the user signed in with everything in place.
  */
 export async function requestSignOut(
   confirmDelete: (count: number | null) => Promise<boolean>
 ): Promise<void> {
-  if (recordingRecoveryEnabled()) {
-    const uploaded = await Promise.race([
-      uploadPending(Date.now() + SIGN_OUT_UPLOAD_LIMIT_MS).catch(() => 0),
-      sleep(SIGN_OUT_UPLOAD_LIMIT_MS)
-    ])
-    const left = await countOnlyOnThisComputer()
-    if (left !== 0 || uploaded) {
-      trackRecordingRecovery(
-        {
-          component: 'sync_dispatch',
-          from: 'sign_out_wipe',
-          to: left === 0 ? 'cloud_upload' : 'ask_user',
-          reason: 'sign_out',
-          outcome: left === 0 ? 'recovered' : 'degraded'
-        },
-        left === null ? {} : { left }
-      )
+  if (!recordingRecoveryEnabled()) return signOutUser()
+  const uploaded = await Promise.race([
+    uploadPending(Date.now() + SIGN_OUT_UPLOAD_LIMIT_MS).catch(() => 0),
+    sleep(SIGN_OUT_UPLOAD_LIMIT_MS)
+  ])
+  try {
+    let agreed: string[] | 'all' | undefined
+    for (;;) {
+      // What the user agrees to delete must not reach the cloud afterwards, so every
+      // upload has ended before the count, and none starts until sign-out is over.
+      await window.omi.pauseUploads()
+      const left = await onlyOnThisComputer()
+      if (!agreed && (left?.length !== 0 || uploaded)) {
+        trackRecordingRecovery(
+          {
+            component: 'sync_dispatch',
+            from: 'sign_out_wipe',
+            to: left?.length === 0 ? 'cloud_upload' : 'ask_user',
+            reason: 'sign_out',
+            outcome: left?.length === 0 ? 'recovered' : 'degraded'
+          },
+          left === null ? {} : { left: left.length }
+        )
+      }
+      if (agreed === 'all' || left?.every((id) => agreed?.includes(id))) break
+      if (!(await confirmDelete(left?.length ?? null))) return
+      agreed = left ?? 'all'
     }
-    if (left !== 0) {
-      // What the user agrees to delete must not reach the cloud afterwards. If they stay
-      // signed in, the outbox tries again.
-      cancelUploads()
-      if (!(await confirmDelete(left))) return
-      cancelUploads() // the background sweep may have started one meanwhile
-    }
+    await signOutUser()
+  } finally {
+    await window.omi.resumeUploads()
   }
-  await signOutUser()
 }
