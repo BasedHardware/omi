@@ -92,10 +92,11 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         *(row.get('stage_parts') or []),
         *(row.get('piece_plan') or {}).values(),
     ]
-    for path in {item[key] for item in objects for key in ('audio_path', 'metadata_path') if item.get(key)}:
-        if not path.startswith(f'chunks/{uid}/cap-held/'):
-            raise ValueError('hold audio owner mismatch')
-        _delete_every_generation(cap_hold.get_private_cloud_sync_bucket(), path)
+    paths = {item[key] for item in objects for key in ('audio_path', 'metadata_path') if item.get(key)}
+    if any(not path.startswith(f'chunks/{uid}/cap-held/') for path in paths):
+        raise ValueError('hold audio owner mismatch')
+    if paths:
+        _erase_and_verify(cap_hold.get_private_cloud_sync_bucket(), paths)
     if row.get('live_custody_version') == 4:
         # Keep the publication idempotency barrier after source deletion. A lost
         # writer reply must not recreate/retranscribe a capture already recovered.
@@ -113,14 +114,33 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         snapshot.reference.delete()
 
 
-def _delete_every_generation(bucket: Any, path: str) -> None:
-    """The sync bucket keeps object versions, so a delete without a generation only hides the audio."""
+def _erase_and_verify(bucket: Any, paths: set[str]) -> None:
     if not storage.uses_real_gcs_bucket(bucket):
-        try:
-            bucket.blob(path).delete()
-        except NotFound:
-            pass
+        for path in paths:
+            try:
+                bucket.blob(path).delete()
+            except NotFound:
+                pass
         return
+
+    try:
+        for path in paths:
+            _delete_every_generation(bucket, path)
+        # A generation can appear under an earlier name while we delete the last one.
+        # Only the normal retry may act on a newly observed generation.
+        remaining = any(
+            blob.name == path
+            for path in paths
+            for blob in bucket.list_blobs(prefix=path, versions=True, fields='nextPageToken,items(name)')
+        )
+    except Exception:
+        # Provider errors can include object names. Preserve the manifest for retry.
+        raise RuntimeError('held object erasure unverified') from None
+    if remaining:
+        raise RuntimeError('held object erasure unverified')
+
+
+def _delete_every_generation(bucket: Any, path: str) -> None:
     # A prefix listing also returns longer names; erase only this exact object.
     for blob in list(bucket.list_blobs(prefix=path, versions=True)):
         if blob.name != path:

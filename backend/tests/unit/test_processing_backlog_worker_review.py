@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+from google.api_core.exceptions import NotFound
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1 import _helpers
@@ -23,6 +24,7 @@ import pytest
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 from utils import processing_backlog_worker as worker
+from utils.other import storage
 
 
 @pytest.fixture(autouse=True)
@@ -169,6 +171,7 @@ def test_equal_timestamp_pages_reach_every_sibling_through_sdk_protocol(monkeypa
 def job_harness(monkeypatch):
     real_page = worker._page
     real_process = worker._process
+    real_selected = worker._selected
     job = {
         'state': 'processing',
         'period': '2026-10',
@@ -253,6 +256,7 @@ def job_harness(monkeypatch):
         checkpoint=checkpoint,
         real_page=real_page,
         real_process=real_process,
+        real_selected=real_selected,
         claim=claim,
     )
 
@@ -463,6 +467,87 @@ async def test_processing_exception_retries_same_reserved_identity_without_secon
     assert attempts == [reserved, reserved]
     assert harness.job['remaining'] == 7 and harness.job['reserved'] == {}
     assert harness.job['state'] == 'waiting_choice'
+
+
+@pytest.mark.parametrize('state', ['completed', 'batch_admitted'])
+async def test_retry_after_sidecar_erasure_advances_reserved_choice_once(monkeypatch, job_harness, state):
+    recovery = worker.cap_hold_recovery
+    job = job_harness.job
+    reserved = {'kind': 'audio', 'id': 'held', 'units': 3, 'at': 100}
+    job.update(reserved=reserved, remaining=7)
+    row = {'state': state, 'metadata_path': 'chunks/synthetic/cap-held/context.enc'}
+    if state == 'batch_admitted':
+        row['batch_job_id'] = 'bp_job'
+    ref = Mock()
+    ref.get.return_value = SimpleNamespace(id='held', exists=True, reference=ref, to_dict=lambda: dict(row))
+    ref.update.side_effect = row.update
+    holds = Mock()
+    holds.document.return_value = ref
+    monkeypatch.setattr(worker.cap_hold, 'holds', lambda uid: holds)
+    monkeypatch.setattr(worker, '_selected', job_harness.real_selected)
+    monkeypatch.setattr(worker, '_process', job_harness.real_process)
+    monkeypatch.setattr(recovery, 'run_blocking', worker.run_blocking)
+    monkeypatch.setattr(worker.cap_hold, 'decrypt', lambda data, uid: data)
+    settle, projected = Mock(return_value=True), Mock(return_value=True)
+    monkeypatch.setattr(recovery.sync_cap_holds, 'settle_hold', settle)
+    monkeypatch.setattr(recovery.cap_hold_admission, 'handoff_projected', projected)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'release_projected', Mock())
+    bucket = Mock()
+    sidecar = bucket.blob.return_value
+    sidecar.download_as_text.return_value = '{"origin":"sync","content_id":"content"}'
+    blob = SimpleNamespace(name=row['metadata_path'], generation=1, delete=Mock())
+    bucket.list_blobs.side_effect = [[blob], RuntimeError('listing failed'), [], []]
+    monkeypatch.setattr(worker.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)
+    following = ('text', snapshot('next', started_at=20, queued_at=10, units=2))
+    monkeypatch.setattr(worker, '_page', lambda uid, kind, cursor: [following] if kind == 'text' and not cursor else [])
+    process_text = Mock(return_value=worker.AttemptOutcome.COMPLETE)
+    monkeypatch.setattr(worker, '_process_text', process_text)
+
+    await worker.run('synthetic')
+    blob.delete.assert_called_once_with(if_generation_match=1)
+    ref.delete.assert_not_called()
+    assert job['reserved'] == reserved and job['remaining'] == 7
+    process_text.assert_not_called()
+
+    sidecar.download_as_text.side_effect = NotFound('previous attempt deleted the sidecar')
+    await worker.run('synthetic', continuation=True)
+    ref.delete.assert_called_once_with()
+    assert settle.call_count == (1 if state == 'completed' else 0)
+    assert projected.call_count == (2 if state == 'batch_admitted' else 0)
+    process_text.assert_called_once_with('synthetic', 'next')
+    assert job['reserved'] == {} and job['remaining'] == 5
+
+
+@pytest.mark.parametrize(
+    'checkpoint', [{'state': 'completed', 'settled': True}, {'state': 'batch_admitted', 'batch_job_id': 'bp_job'}]
+)
+async def test_terminal_sidecar_present_or_unreadable_still_fences_cleanup(monkeypatch, job_harness, checkpoint):
+    recovery = worker.cap_hold_recovery
+    row = {**checkpoint, 'metadata_path': 'chunks/synthetic/cap-held/context.enc'}
+    snap = snapshot('held', **row)
+    metadata = Mock(return_value={'origin': 'live'})
+    monkeypatch.setattr(worker.cap_hold, 'metadata', metadata)
+    monkeypatch.setattr(recovery, 'enabled', lambda uid, lane: lane == 'sync')
+    monkeypatch.setattr(recovery, '_erase', lambda *args: pytest.fail('unexpected erasure'))
+    monkeypatch.setattr(
+        recovery.cap_hold_admission, 'handoff_projected', lambda *args: pytest.fail('unexpected handoff')
+    )
+    assert await recovery.recovery_skip('synthetic', row) == recovery.HeldRecoverySkipOutcome.OUT_OF_SCOPE
+    assert not await recovery.recover_selected('synthetic', snap)
+    metadata.side_effect = TimeoutError('sidecar unavailable')
+    with pytest.raises(TimeoutError):
+        await recovery.recovery_skip('synthetic', row)
+    with pytest.raises(TimeoutError):
+        await recovery.recover_selected('synthetic', snap)
+
+
+@pytest.mark.parametrize('checkpoint', [{'state': 'held'}, {'state': 'completed'}, {'state': 'batch_admitted'}])
+async def test_missing_sidecar_is_not_permission_to_begin_cleanup(monkeypatch, job_harness, checkpoint):
+    row = {**checkpoint, 'metadata_path': 'chunks/synthetic/cap-held/context.enc'}
+    monkeypatch.setattr(worker.cap_hold, 'metadata', Mock(side_effect=NotFound('sidecar missing')))
+    with pytest.raises(NotFound):
+        await worker.cap_hold_recovery.recovery_skip('synthetic', row)
 
 
 async def test_committed_reservation_with_lost_checkpoint_response_is_not_replaced(monkeypatch, job_harness):
