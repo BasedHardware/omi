@@ -22,6 +22,7 @@ from utils.speakers.policy import (
     MAX_CLIPS,
     OWNER_NEAR_MISS_DISTANCE,
 )
+from utils.stt.owner_contention_shadow import observe_owner_contention
 
 # Named policy entries preserve the live verification operating point.
 SPEAKER_MATCH_THRESHOLD = LIVE.distance
@@ -226,7 +227,7 @@ def arbitrate_owner_matches(
         if not owner_reserved
         and all(other - best >= margin for peer, other in scores.items() if peer != group and competes(group, peer))
     }
-    return {
+    arbitrated = {
         key: (
             replace(decision, person_id=None, owner_contended=True)
             if decision.person_id == 'user'
@@ -235,6 +236,10 @@ def arbitrate_owner_matches(
         )
         for key, decision in decisions.items()
     }
+    if not owner_reserved:
+        # Telemetry only. Live callers pass scopes and re-arbitrate on every new clip.
+        observe_owner_contention(distances, arbitrated, margin=margin, live=voice_scopes is not None)
+    return arbitrated
 
 
 def mean_embedding(embeddings: Sequence[np.ndarray[Any, Any]]) -> np.ndarray[Any, Any]:
