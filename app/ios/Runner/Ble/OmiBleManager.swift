@@ -27,12 +27,39 @@ final class OmiBleManager: NSObject {
         for (key, value) in standard.dictionaryRepresentation()
         where historyKeyPrefixes.contains(where: { key.hasPrefix($0) }) {
             // omi-perf-allow: swift-userdefaults-write-on-main -- once per install, before the first history read
-            histories.set(value, forKey: key)
+            guard let typed = plistValue(value),
+                  (try? SafeDefaults.store(typed, forKey: key, in: histories)) != nil else { continue }
             standard.removeObject(forKey: key)
         }
         // omi-perf-allow: swift-userdefaults-write-on-main -- once per install
         try? SafeDefaults.store(.bool(true), forKey: migrated, in: standard)
         return histories
+    }
+
+    private static func plistValue(_ object: Any) -> PlistValue? {
+        if let string = object as? String { return .string(string) }
+        if let date = object as? Date { return .date(date) }
+        if let data = object as? Data { return .data(data) }
+        if let number = object as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return .bool(number.boolValue) }
+            let type = String(cString: number.objCType)
+            if type == "f" || type == "d" { return .double(number.doubleValue) }
+            if ["q", "Q"].contains(type) { return .int64(number.int64Value) }
+            return .int(number.intValue)
+        }
+        if let array = object as? [Any] {
+            let values = array.compactMap(plistValue)
+            return values.count == array.count ? .array(values) : nil
+        }
+        if let dictionary = object as? [String: Any] {
+            var values: [String: PlistValue] = [:]
+            for (key, element) in dictionary {
+                guard let converted = plistValue(element) else { return nil }
+                values[key] = converted
+            }
+            return .dictionary(values)
+        }
+        return nil
     }
 
     /// Histories belong to the retired identity.
@@ -1513,35 +1540,10 @@ final class OmiBleManager: NSObject {
     @discardableResult
     private func persistPropertyListRecords(_ records: [[String: Any]], forKey key: String) -> Bool {
         guard healthStore.enabled else { return false }
-        func value(_ object: Any) -> PlistValue? {
-            if let string = object as? String { return .string(string) }
-            if let date = object as? Date { return .date(date) }
-            if let data = object as? Data { return .data(data) }
-            if let number = object as? NSNumber {
-                if CFGetTypeID(number) == CFBooleanGetTypeID() { return .bool(number.boolValue) }
-                let type = String(cString: number.objCType)
-                if type == "f" || type == "d" { return .double(number.doubleValue) }
-                if ["q", "Q"].contains(type) { return .int64(number.int64Value) }
-                return .int(number.intValue)
-            }
-            if let array = object as? [Any] {
-                let values = array.compactMap(value)
-                return values.count == array.count ? .array(values) : nil
-            }
-            if let dictionary = object as? [String: Any] {
-                var values: [String: PlistValue] = [:]
-                for (key, element) in dictionary {
-                    guard let converted = value(element) else { return nil }
-                    values[key] = converted
-                }
-                return .dictionary(values)
-            }
-            return nil
-        }
         let typed = records.compactMap { record -> [String: PlistValue]? in
             var result: [String: PlistValue] = [:]
             for (key, element) in record {
-                guard let converted = value(element) else { return nil }
+                guard let converted = Self.plistValue(element) else { return nil }
                 result[key] = converted
             }
             return result
