@@ -1314,6 +1314,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceOnboardingVoiceReplySubtitle',
     'deviceOnboardingVoiceReplyTitle',
     'deviceReadyToUse',
+    'deviceRecordingAutomatic',
+    'deviceRecordingAutomaticHint',
+    'deviceRecordingChoiceFailed',
+    'deviceRecordingChoiceTitle',
+    'deviceRecordingOnDemand',
+    'deviceRecordingOnDemandHint',
     'deviceRequirements',
     'deviceRightNow',
     'deviceSafeOnPhone',
@@ -10581,6 +10587,30 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get deviceReadyToUse => RemoteCopy.active?.text('deviceReadyToUse', localeName) ?? super.deviceReadyToUse;
+
+  @override
+  String get deviceRecordingAutomatic =>
+      RemoteCopy.active?.text('deviceRecordingAutomatic', localeName) ?? super.deviceRecordingAutomatic;
+
+  @override
+  String get deviceRecordingAutomaticHint =>
+      RemoteCopy.active?.text('deviceRecordingAutomaticHint', localeName) ?? super.deviceRecordingAutomaticHint;
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      RemoteCopy.active?.text('deviceRecordingChoiceFailed', localeName) ?? super.deviceRecordingChoiceFailed;
+
+  @override
+  String get deviceRecordingChoiceTitle =>
+      RemoteCopy.active?.text('deviceRecordingChoiceTitle', localeName) ?? super.deviceRecordingChoiceTitle;
+
+  @override
+  String get deviceRecordingOnDemand =>
+      RemoteCopy.active?.text('deviceRecordingOnDemand', localeName) ?? super.deviceRecordingOnDemand;
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      RemoteCopy.active?.text('deviceRecordingOnDemandHint', localeName) ?? super.deviceRecordingOnDemandHint;
 
   @override
   String get deviceRequirements =>

@@ -9353,6 +9353,25 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Đang tắt…';
 
   @override
+  String get deviceRecordingAutomatic => 'Luôn bật';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi tự động ghi âm.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Không thể xác nhận trạng thái ghi âm. Hãy kiểm tra kết nối rồi thử lại.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Khi nào Omi nên ghi âm?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Khi cần';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Khi điện thoại đã kết nối, nhấn nút trên Omi hai lần để bắt đầu hoặc tạm dừng ghi âm.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Tùy chỉnh nhấn đúp';
 
   @override

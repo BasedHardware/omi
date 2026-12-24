@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/capture/pendant_recording_choice.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
@@ -43,6 +44,55 @@ void main() {
   tearDown(() async {
     await world.dispose();
     directory.deleteSync(recursive: true);
+  });
+
+  Future<bool> chooseManual({bool connected = true}) => applyPendantRecordingChoice(
+        prefs: SharedPreferencesUtil(),
+        capture: world.controller,
+        deviceId: pendant.id,
+        wasPaused: false,
+        manual: true,
+        isCurrent: () => connected,
+        readMuted: () async => reportedMute,
+      );
+
+  test('manual setup closes the socket and double taps resume and pause twice', () async {
+    reportedMute = false;
+    final socket = world.socket!;
+    expect(await chooseManual(), isTrue);
+    expect(socket.closeCalls, 1);
+    expect(SharedPreferencesUtil().doubleTapAction, 1);
+    for (var i = 0; i < 2; i++) {
+      world.controller.handleButtonEventForTesting(pendant.id, 2);
+      await world.settle();
+      expect(world.controller.isPaused, isFalse);
+      expect(world.deviceConnection!.openAudioSubscriptions, 1);
+      world.controller.handleButtonEventForTesting(pendant.id, 2);
+      await world.settle();
+      expect(world.controller.isPaused, isTrue);
+      expect(world.deviceConnection!.openAudioSubscriptions, 0);
+    }
+    expect(muteWrites, [true, false, true, false, true]);
+  });
+
+  test('lost link, disabled buttons or a refused pause keep the old shortcut', () async {
+    final prefs = SharedPreferencesUtil()..doubleTapAction = 2;
+    expect(await chooseManual(connected: false), isFalse);
+    prefs.omiButtonActionsEnabled = false;
+    expect(await chooseManual(), isFalse);
+    prefs.omiButtonActionsEnabled = true;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    expect(muteWrites, isEmpty);
+    expect(prefs.doubleTapAction, 2);
+    expect(world.controller.isPaused, isFalse);
+  });
+
+  test('missing hardware readback never reports success or unmutes', () async {
+    expect(await chooseManual(), isFalse);
+    expect(SharedPreferencesUtil().doubleTapAction, 0);
+    expect(world.controller.isPaused, isTrue);
+    expect(muteWrites, [true]);
   });
 
   for (final deviceControl in [false, true]) {

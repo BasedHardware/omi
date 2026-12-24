@@ -9372,6 +9372,26 @@ class AppLocalizationsUk extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Вимикається…';
 
   @override
+  String get deviceRecordingAutomatic => 'Завжди';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi записує автоматично.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Не вдалося підтвердити стан запису. Перевірте з’єднання та спробуйте ще раз.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Коли Omi має записувати?';
+
+  @override
+  String get deviceRecordingOnDemand => 'За натисканням';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Коли телефон під’єднано, двічі натисніть кнопку Omi, щоб почати запис або призупинити його.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Налаштувати подвійне натискання';
 
   @override

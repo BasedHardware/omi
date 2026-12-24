@@ -9359,6 +9359,26 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Stänger av…';
 
   @override
+  String get deviceRecordingAutomatic => 'Alltid på';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi spelar in automatiskt.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Det gick inte att bekräfta inspelningsstatusen. Kontrollera anslutningen och försök igen.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'När ska Omi spela in?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Vid behov';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'När telefonen är ansluten trycker du två gånger på Omi-knappen för att starta eller pausa inspelningen.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Anpassa dubbeltryck';
 
   @override

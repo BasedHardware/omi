@@ -56,8 +56,10 @@ class AllSetStep extends StatelessWidget {
                 _SummaryRow(
                   key: const Key('all_set_double_tap'),
                   badge: context.l10n.deviceOnboardingAllSetDoublePressBadge,
-                  title: context.l10n.doubleTap,
-                  subtitle: _doubleTapLabel(context, doubleTapAction),
+                  title: provider.onDemand ? context.l10n.phoneOnlyRecordingPaused : context.l10n.doubleTap,
+                  subtitle: provider.onDemand
+                      ? context.l10n.deviceRecordingOnDemandHint
+                      : _doubleTapLabel(context, doubleTapAction),
                   onTap: () => provider.goToStep(DeviceOnboardingProvider.doublePressStep),
                 ),
                 Divider(height: 1, color: OmiColors.border),

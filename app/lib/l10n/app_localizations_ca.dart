@@ -9404,6 +9404,26 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'S\'està apagant…';
 
   @override
+  String get deviceRecordingAutomatic => 'Sempre';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'L’Omi grava automàticament.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'No s’ha pogut confirmar l’estat de la gravació. Comprova la connexió i torna-ho a provar.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Quan vols que gravi l’Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'A demanda';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Amb el mòbil connectat, prem dos cops el botó de l’Omi per iniciar o pausar la gravació.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Personalitza el doble toc';
 
   @override

@@ -9356,6 +9356,26 @@ class AppLocalizationsBn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'বন্ধ করা হচ্ছে…';
 
   @override
+  String get deviceRecordingAutomatic => 'সব সময়';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi স্বয়ংক্রিয়ভাবে রেকর্ড করে।';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'রেকর্ডিংয়ের অবস্থা নিশ্চিত করা যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi কখন রেকর্ড করবে?';
+
+  @override
+  String get deviceRecordingOnDemand => 'প্রয়োজনমতো';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'ফোন সংযুক্ত থাকলে রেকর্ডিং শুরু করতে বা বিরতি দিতে Omi-এর বোতাম দুবার চাপুন।';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'ডাবল ট্যাপ কাস্টমাইজ করুন';
 
   @override

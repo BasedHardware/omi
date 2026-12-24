@@ -9364,6 +9364,25 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Kapatılıyor…';
 
   @override
+  String get deviceRecordingAutomatic => 'Her zaman açık';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi otomatik olarak kayıt yapar.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Kayıt durumu doğrulanamadı. Bağlantıyı kontrol edip tekrar dene.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi ne zaman kayıt yapsın?';
+
+  @override
+  String get deviceRecordingOnDemand => 'İstediğinde';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Telefon bağlıyken kaydı başlatmak veya duraklatmak için Omi düğmesine iki kez bas.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Çift Dokunmayı Özelleştir';
 
   @override

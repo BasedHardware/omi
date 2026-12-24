@@ -9426,6 +9426,26 @@ class AppLocalizationsTa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'அணைக்கப்படுகிறது…';
 
   @override
+  String get deviceRecordingAutomatic => 'எப்போதும் இயங்கும்';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi தானாகப் பதிவு செய்யும்.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'பதிவின் நிலையை உறுதிப்படுத்த முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi எப்போது பதிவு செய்ய வேண்டும்?';
+
+  @override
+  String get deviceRecordingOnDemand => 'தேவைப்படும்போது';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'ஃபோன் இணைந்திருக்கும்போது, பதிவைத் தொடங்க அல்லது இடைநிறுத்த Omi பொத்தானை இருமுறை அழுத்தவும்.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'இரட்டை தட்டலைத் தனிப்பயனாக்குங்கள்';
 
   @override

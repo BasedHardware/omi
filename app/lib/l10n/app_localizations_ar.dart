@@ -9295,6 +9295,24 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'جارٍ الإيقاف…';
 
   @override
+  String get deviceRecordingAutomatic => 'دائمًا';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'يسجّل Omi تلقائيًا.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'تعذّر تأكيد حالة التسجيل. تحقّق من الاتصال وحاول مجددًا.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'متى تريد أن يسجّل Omi؟';
+
+  @override
+  String get deviceRecordingOnDemand => 'عند الطلب';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'عند الاتصال بالهاتف، اضغط على زر Omi مرتين لبدء التسجيل أو إيقافه مؤقتًا.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'تخصيص النقر المزدوج';
 
   @override

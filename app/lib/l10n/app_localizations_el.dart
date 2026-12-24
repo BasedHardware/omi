@@ -9420,6 +9420,26 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Απενεργοποίηση…';
 
   @override
+  String get deviceRecordingAutomatic => 'Πάντα ενεργό';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Το Omi ηχογραφεί αυτόματα.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Δεν ήταν δυνατή η επιβεβαίωση της κατάστασης ηχογράφησης. Έλεγξε τη σύνδεση και δοκίμασε ξανά.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Πότε να ηχογραφεί το Omi;';
+
+  @override
+  String get deviceRecordingOnDemand => 'Όποτε θέλεις';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Με το κινητό συνδεδεμένο, πάτησε δύο φορές το κουμπί του Omi για έναρξη ή παύση της ηχογράφησης.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Προσαρμογή Διπλού Πατήματος';
 
   @override

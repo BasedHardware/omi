@@ -9400,6 +9400,26 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'ఆఫ్ అవుతోంది…';
 
   @override
+  String get deviceRecordingAutomatic => 'ఎల్లప్పుడూ ఆన్‌లో';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ఆటోమేటిక్‌గా రికార్డ్ చేస్తుంది.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'రికార్డింగ్ స్థితిని నిర్ధారించలేకపోయాం. కనెక్షన్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi ఎప్పుడు రికార్డ్ చేయాలి?';
+
+  @override
+  String get deviceRecordingOnDemand => 'అవసరమైనప్పుడు';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'ఫోన్ కనెక్ట్ అయి ఉన్నప్పుడు, రికార్డింగ్ ప్రారంభించడానికి లేదా పాజ్ చేయడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'డబుల్ ట్యాప్‌ను అనుకూలీకరించండి';
 
   @override

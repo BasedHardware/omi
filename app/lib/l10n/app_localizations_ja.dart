@@ -9215,6 +9215,24 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '電源を切っています…';
 
   @override
+  String get deviceRecordingAutomatic => '常時オン';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi が自動で録音します。';
+
+  @override
+  String get deviceRecordingChoiceFailed => '録音状態を確認できませんでした。接続を確認してもう一度お試しください。';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi が録音するタイミングは？';
+
+  @override
+  String get deviceRecordingOnDemand => '必要なときだけ';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'スマホに接続した状態で Omi のボタンを2回押すと、録音を開始または一時停止できます。';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'ダブルタップをカスタマイズ';
 
   @override

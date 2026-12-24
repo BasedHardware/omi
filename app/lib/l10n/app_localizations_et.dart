@@ -9348,6 +9348,26 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Lülitan välja…';
 
   @override
+  String get deviceRecordingAutomatic => 'Alati sees';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi salvestab automaatselt.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Salvestuse olekut ei saanud kinnitada. Kontrolli ühendust ja proovi uuesti.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Millal peaks Omi salvestama?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Vajaduse korral';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kui telefon on ühendatud, vajuta salvestamise alustamiseks või peatamiseks kaks korda Omi nuppu.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Kohanda topeltkoputust';
 
   @override

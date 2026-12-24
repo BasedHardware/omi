@@ -1,0 +1,38 @@
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/capture_controller.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
+
+/// Only a confirmed choice can change the shortcut. Never resume a pendant
+/// if the user saw Continue instead of the explicit Resume action.
+Future<bool> applyPendantRecordingChoice({
+  required CaptureController capture,
+  required SharedPreferencesUtil prefs,
+  required String deviceId,
+  required bool manual,
+  required bool wasPaused,
+  required bool Function() isCurrent,
+  required Future<bool?> Function() readMuted,
+}) async {
+  bool ready() =>
+      isCurrent() &&
+      prefs.omiButtonActionsEnabled &&
+      capture.liveCaptureSource == 'omi' &&
+      capture.recordingDevice?.id == deviceId;
+  if (!ready() || capture.isPaused != wasPaused) return false;
+  try {
+    if (manual != wasPaused) {
+      if (manual) {
+        await capture.pauseDeviceRecording(source: CaptureMuteSource.deviceSettings);
+      } else {
+        await capture.resumeDeviceRecording(source: CaptureMuteSource.deviceSettings);
+      }
+    }
+    if (!ready() || capture.isPaused != manual) return false;
+    if (await readMuted().timeout(const Duration(seconds: 2)) != manual) return false;
+    if (!ready() || capture.isPaused != manual) return false;
+    return !manual || await prefs.saveDoubleTapAction(1);
+  } catch (_) {
+    // The choice screen stays open and offers a retry.
+    return false;
+  }
+}

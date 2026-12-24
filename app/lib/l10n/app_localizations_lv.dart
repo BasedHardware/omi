@@ -9377,6 +9377,26 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Izslēdzas…';
 
   @override
+  String get deviceRecordingAutomatic => 'Vienmēr ieslēgts';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ieraksta automātiski.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Neizdevās apstiprināt ieraksta statusu. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kad Omi jāveic ieraksts?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Pēc vajadzības';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kad tālrunis ir pievienots, divreiz nospiediet Omi pogu, lai sāktu vai pauzētu ierakstu.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Pielāgo dubultpieskārienu';
 
   @override

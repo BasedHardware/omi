@@ -11116,6 +11116,30 @@
     "@deviceOnboardingStatusTurningOff": {
         "description": "Tutorial step 3 status chip while the device is powering off"
     },
+    "deviceRecordingAutomatic": "Always on",
+    "@deviceRecordingAutomatic": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingAutomaticHint": "Omi records automatically.",
+    "@deviceRecordingAutomaticHint": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingChoiceFailed": "Couldn’t confirm the recording state. Check your connection and try again.",
+    "@deviceRecordingChoiceFailed": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingChoiceTitle": "When should Omi record?",
+    "@deviceRecordingChoiceTitle": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingOnDemand": "On demand",
+    "@deviceRecordingOnDemand": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingOnDemandHint": "With your phone connected, double tap Omi to start or pause.",
+    "@deviceRecordingOnDemandHint": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
     "deviceOnboardingDoubleTapTitle": "Customize double tap",
     "@deviceOnboardingDoubleTapTitle": {
         "description": "Tutorial step 4 title — configure the device double-tap action"

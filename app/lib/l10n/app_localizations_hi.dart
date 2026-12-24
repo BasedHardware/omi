@@ -9333,6 +9333,26 @@ class AppLocalizationsHi extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'बंद हो रहा है…';
 
   @override
+  String get deviceRecordingAutomatic => 'हमेशा चालू';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi अपने आप रिकॉर्ड करता है।';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'रिकॉर्डिंग की स्थिति की पुष्टि नहीं हुई। कनेक्शन जाँचें और फिर कोशिश करें।';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi कब रिकॉर्ड करे?';
+
+  @override
+  String get deviceRecordingOnDemand => 'ज़रूरत पर';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'फ़ोन कनेक्ट होने पर रिकॉर्डिंग शुरू करने या विराम देने के लिए Omi का बटन दो बार दबाएँ।';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'डबल टैप कस्टमाइज़ करें';
 
   @override

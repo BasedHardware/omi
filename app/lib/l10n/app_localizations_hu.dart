@@ -9393,6 +9393,26 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Kikapcsolás…';
 
   @override
+  String get deviceRecordingAutomatic => 'Mindig bekapcsolva';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Az Omi automatikusan rögzít.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Nem sikerült ellenőrizni a felvétel állapotát. Ellenőrizd a kapcsolatot, és próbáld újra.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Mikor rögzítsen az Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Igény szerint';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Ha a telefon csatlakozik, nyomd meg kétszer az Omi gombját a felvétel indításához vagy szüneteltetéséhez.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Dupla koppintás testreszabása';
 
   @override

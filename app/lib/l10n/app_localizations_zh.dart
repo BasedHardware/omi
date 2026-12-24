@@ -9200,6 +9200,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '正在关机…';
 
   @override
+  String get deviceRecordingAutomatic => '始终开启';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi 会自动录音。';
+
+  @override
+  String get deviceRecordingChoiceFailed => '无法确认录音状态。请检查连接后重试。';
+
+  @override
+  String get deviceRecordingChoiceTitle => '何时让 Omi 录音？';
+
+  @override
+  String get deviceRecordingOnDemand => '按需录音';
+
+  @override
+  String get deviceRecordingOnDemandHint => '连接手机后，连按两次 Omi 按钮即可开始或暂停录音。';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => '自定义双击';
 
   @override

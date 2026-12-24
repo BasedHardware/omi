@@ -9354,6 +9354,26 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Sammutetaan…';
 
   @override
+  String get deviceRecordingAutomatic => 'Aina päällä';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi tallentaa automaattisesti.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Tallennuksen tilaa ei voitu vahvistaa. Tarkista yhteys ja yritä uudelleen.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Milloin Omi tallentaa?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Tarvittaessa';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kun puhelin on yhdistetty, aloita tallennus tai keskeytä se painamalla Omin painiketta kahdesti.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Mukauta kaksoisnapautus';
 
   @override

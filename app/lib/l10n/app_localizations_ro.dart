@@ -9398,6 +9398,26 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Se oprește…';
 
   @override
+  String get deviceRecordingAutomatic => 'Mereu activ';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi înregistrează automat.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Nu s-a putut confirma starea înregistrării. Verifică conexiunea și încearcă din nou.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Când să înregistreze Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'La cerere';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Cu telefonul conectat, apasă de două ori butonul Omi pentru a porni sau întrerupe temporar înregistrarea.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Personalizează dublul tap';
 
   @override
