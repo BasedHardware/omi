@@ -442,6 +442,7 @@ import {
   getLocalConversation,
   listLocalConversations,
   deleteLocalConversation,
+  pruneSyncedRecording,
   updateLocalConversationTitle,
   updateLocalConversationSync,
   claimConversationForPosting,
@@ -798,6 +799,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:insertLocalConversation', async (_e, c) => insertLocalConversation(c))
   ipcMain.handle('db:getLocalConversation', async (_e, id: string) => getLocalConversation(id))
   ipcMain.handle('db:listLocalConversations', async () => listLocalConversations())
+  ipcMain.handle(
+    'db:pruneSyncedRecording',
+    (_e, id: string, cloudId: string, endedAt: number, transcript: string) =>
+      pruneSyncedRecording(id, cloudId, endedAt, transcript)
+  )
   ipcMain.handle('db:deleteLocalConversation', async (_e, id: string) =>
     deleteLocalConversation(id)
   )

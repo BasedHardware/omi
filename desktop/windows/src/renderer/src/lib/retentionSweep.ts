@@ -1,6 +1,6 @@
 import { fetchAllMemories, deleteMemoriesPaced } from './memoriesBulk'
 import { planRetention, memoryJunkBreakdown, type SweepConvo } from './retentionRules'
-import { invalidateConversationsCache } from './pageCache'
+import { invalidateConversationsCache, isCompletedUpload } from './pageCache'
 import { getPreferences } from './preferences'
 
 const SWEEP_INTERVAL_MS = 30 * 60 * 1000
@@ -8,12 +8,32 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 // Cloud list rows can lack transcripts while locked or awaiting processing.
 // Only local recordings are eligible for automatic cleanup.
-async function loadLocalConvos(): Promise<SweepConvo[]> {
-  const out: SweepConvo[] = []
+type Candidate = SweepConvo & { cloudId: string; endedAt: number }
+
+async function loadLocalConvos(): Promise<Candidate[]> {
+  const out: Candidate[] = []
   try {
     const locals = await window.omi.listLocalConversations()
     for (const c of locals) {
-      out.push({ id: c.id, source: 'local', kind: c.kind, text: c.transcript ?? '' })
+      if (
+        c.kind === 'recording' &&
+        c.syncState === 'done' &&
+        !c.title &&
+        c.cloudId?.trim() &&
+        c.startedAt > 0 &&
+        c.endedAt > c.startedAt &&
+        c.endedAt <= Date.now() &&
+        isCompletedUpload(c.id, c.cloudId, c.transcript)
+      ) {
+        out.push({
+          id: c.id,
+          source: 'local',
+          kind: c.kind,
+          text: c.transcript,
+          cloudId: c.cloudId,
+          endedAt: c.endedAt
+        })
+      }
     }
   } catch (e) {
     console.warn('[retention] local conversations read failed:', (e as Error).message)
@@ -21,12 +41,12 @@ async function loadLocalConvos(): Promise<SweepConvo[]> {
   return out
 }
 
-async function deleteLocalConvosPaced(localIds: string[]): Promise<number> {
+async function deleteLocalConvosPaced(candidates: Candidate[]): Promise<number> {
   let n = 0
-  for (const id of localIds) {
+  for (const { id, cloudId, endedAt, text } of candidates) {
+    if (!isCompletedUpload(id, cloudId, text)) continue
     try {
-      await window.omi.deleteLocalConversation(id)
-      n++
+      if (await window.omi.pruneSyncedRecording(id, cloudId, endedAt, text)) n++
     } catch (e) {
       console.warn('[retention] local convo delete failed:', id, (e as Error).message)
     }
@@ -82,7 +102,8 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
     }
 
     // mode === 'live'
-    const convoN = await deleteLocalConvosPaced(plan.localConvoIds)
+    const ids = new Set(plan.localConvoIds)
+    const convoN = await deleteLocalConvosPaced(convos.filter((c) => ids.has(c.id)))
     const memRes = await deleteMemoriesPaced(plan.memoryIds, () => {})
     console.log(
       `[retention] removed ${convoN} convos, ${memRes.deleted} memories (${memRes.failed} failed)`
