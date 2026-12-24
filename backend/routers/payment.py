@@ -2540,6 +2540,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         uid, previous_subscription, previous_customer, subscription_obj, now
                     )
                 ):
+                    from utils.observability.billing_ledger import BINDING_KEPT
+
+                    BINDING_KEPT.inc()
                     logger.info('stripe_binding_guard result=kept_active')
                     return {"status": "success"}
             previous = event['data'].get('previous_attributes') or {}
@@ -2801,6 +2804,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         if saved == 'deleting':
                             return {"status": "success", "message": "Account deletion is in progress."}
                         if saved == 'changed':
+                            from utils.observability.billing_ledger import BINDING_CHANGED
+
+                            BINDING_CHANGED.inc()
                             raise HTTPException(status_code=503, detail='Subscription changed during reconciliation')
                     if 'unlock_conversations' in decision.effects:
                         # An adopted replacement keeps its own customer identity;
