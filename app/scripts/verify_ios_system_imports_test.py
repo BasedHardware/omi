@@ -49,10 +49,21 @@ class VerifyImports(unittest.TestCase):
                 self.check(binary(KIT, cmd))
 
     def test_weak_and_local_loads(self):
-        self.check(binary(KIT, 0x80000018), {"Frameworks/local.dylib": binary("@rpath/Another.dylib")})
+        self.check(
+            binary(KIT, 0x80000018),
+            {
+                "Frameworks/local.dylib": binary("@rpath/Another.dylib"),
+                "Frameworks/Another.dylib": binary(FOUNDATION),
+            },
+        )
 
     def test_unknown_strong_system_loads_need_review(self):
-        for name in (guard.framework("UnknownKit"), "/usr/lib/libUnknown.dylib"):
+        for name in (
+            guard.framework("UnknownKit"),
+            "/usr/lib/libUnknown.dylib",
+            "@rpath/AccessorySetupKit.framework/AccessorySetupKit",
+            "@rpath/libswift_NewKit.dylib",
+        ):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unverified availability"):
                 self.check(binary(name))
 

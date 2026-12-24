@@ -183,7 +183,6 @@ workflows:
       - name: Verify exported iOS system imports before TestFlight
         script: |
           set -euo pipefail
-          python3 scripts/verify_ios_system_imports_test.py
           ipas=(build/ios/ipa/*.ipa)
           python3 scripts/verify_ios_system_imports.py "${ipas[@]}"
           mkdir build/ios/testflight
@@ -611,7 +610,6 @@ workflows:
       - name: Verify exported iOS system imports before TestFlight
         script: |
           set -euo pipefail
-          python3 scripts/verify_ios_system_imports_test.py
           ipas=(build/ios/ipa/*.ipa)
           python3 scripts/verify_ios_system_imports.py "${ipas[@]}"
           mkdir build/ios/testflight

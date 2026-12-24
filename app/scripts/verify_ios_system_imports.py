@@ -143,6 +143,7 @@ def check_ipa(path):
         if len(roots) != 1:
             raise ValueError("expected one iOS application")
         seen = set()
+        runpath_imports = set()
         for entry in entries:
             item = PurePosixPath(entry.filename)
             host = next((p for p in item.parents if p in bundles), None)
@@ -160,7 +161,10 @@ def check_ipa(path):
             seen.add(item)
             for image in slices(data):
                 for name in required_imports(image):
-                    if not name.startswith(("/System/", "/usr/lib/")) or name in BASELINE:
+                    if name.startswith("@rpath/"):
+                        runpath_imports.add((item, host, name))
+                        continue
+                    if name.startswith(("@executable_path/", "@loader_path/")) or name in BASELINE:
                         continue
                     version = INTRODUCED.get(name)
                     if version and floor >= version:
@@ -169,6 +173,12 @@ def check_ipa(path):
                         f"requires iOS {version[0]}.{version[1]}" if version else "unverified availability"
                     )
                     errors.add(f"{item} (iOS {'.'.join(map(str, floor))}): strong import {name}, {reason}")
+        # An @rpath load can resolve to a new system framework or Swift library.
+        # Accept only dependencies actually bundled for the executable or its containing app.
+        for item, host, name in runpath_imports:
+            relative = name.removeprefix("@rpath/")
+            if not any(parent / "Frameworks" / relative in seen for parent in (host, roots[0])):
+                errors.add(f"{item}: strong import {name} is not bundled, unverified availability")
         if expected - seen:
             raise ValueError(f"missing or invalid bundle executables: {sorted(map(str, expected - seen))}")
         print(f"{path}: checked {len(seen)} iOS Mach-O binaries")
