@@ -8,7 +8,7 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals
+from database.conversation_disclosure import disclose, project_intervals, transcript_fits_card
 from utils.conversations import pre_pairing_quarantine as pairing
 
 PAIRING_FIELDS = (
@@ -133,17 +133,16 @@ def _project(
             intervals.append((left, right))
     if not intervals:
         return None
-    result = project_intervals(row, spans(cuts), claims=spans(intervals))
-    if not result.row:
-        return None
     if (
         intervals == [(start, end)]
         and not withheld
         and not cuts
-        and not result.incomplete
-        and len(result.row['transcript_segments']) == len(row['transcript_segments'])
+        and transcript_fits_card(row.get('transcript_segments'), (end - start).total_seconds())
     ):
         return row
+    result = project_intervals(row, spans(cuts), claims=spans(intervals))
+    if not result.row:
+        return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded') if k in row})
     return view
