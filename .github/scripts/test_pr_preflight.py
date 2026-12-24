@@ -665,7 +665,13 @@ class SelectionTests(unittest.TestCase):
                     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text())
                     step = next(s["run"] for s in workflow["jobs"]["metadata-preflight"]["steps"]
                                 if s["name"] == "Resolve live base for the metadata diff")
-                    for lookup, shallow in (("echo " + rev_parse(root, "main"), "true"), ("return 1", "false")):
+                    for scenario in ("current", "lookup_failed", "advanced"):
+                        if scenario == "advanced":
+                            run("checkout", "-q", "main", cwd=root)
+                            commit(root, "pr_file.txt", "main edit", "main advances after merge ref")
+                        tip = rev_parse(root, "main")
+                        lookup = "return 1" if scenario == "lookup_failed" else "echo " + tip
+                        shallow = "true" if scenario == "current" else "false"
                         with tempfile.TemporaryDirectory() as clone:
                             run("clone", "--no-local", "--depth=2", "--branch=merge_ref", str(root), clone, cwd=root)
                             checkout = Path(clone)
@@ -674,6 +680,7 @@ class SelectionTests(unittest.TestCase):
                                 cwd=checkout, check=True, capture_output=True,
                                 env=dict(os.environ, BASE_REF="main", GITHUB_SHA=merge_sha, GITHUB_REPOSITORY="owner/repo"),
                             )
+                            self.assertEqual(rev_parse(checkout, "origin/main"), tip)
                             self.assertEqual(changed_files(checkout, "origin/main", "HEAD"), live_diff)
                             self.assertEqual(rev_parse(checkout, "--is-shallow-repository"), shallow)
 
@@ -1083,7 +1090,7 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("github.event.pull_request.base.sha", metadata_job)
         self.assertIn('--base "origin/${{ github.base_ref }}"', metadata_job)
         self.assertIn("scripts/pr-preflight --metadata-only", metadata_job)
-        self.assertIn(".merge_base_commit.sha", metadata_job)
+        self.assertIn('git/ref/heads/$BASE_REF" --jq .object.sha', metadata_job)
         self.assertIn('git merge-base --is-ancestor "$base" HEAD', metadata_job)
         self.assertIn("--unshallow", metadata_job)
         self.assertNotIn("--metadata-only", hygiene_job)

@@ -104,7 +104,7 @@ jobs:
           set -euo pipefail
           # Keep the three-dot preflight intact. A shallow git merge-base
           # needs a reachable ancestor, so deepen on stale merge refs.
-          if base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_REF...$GITHUB_SHA?per_page=1&page=2" --jq .merge_base_commit.sha) &&
+          if base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE_REF" --jq .object.sha) &&
              [[ "$base" =~ ^[a-f0-9]{40}$ ]] &&
              git merge-base --is-ancestor "$base" HEAD; then
             git update-ref "refs/remotes/origin/$BASE_REF" "$base"
