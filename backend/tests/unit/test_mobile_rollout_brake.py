@@ -13,6 +13,11 @@ sys.path.insert(0, str(SCRIPTS))
 import mobile_rollout_brake as brake
 
 FIX = "Fixed pendant audio loss when the device reconnects."
+# Play's own wording for the two review modes it has switched between since October 2026.
+HELD_REQUIRED = (
+    "Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true."
+)
+HELD_REFUSED = "Changes are sent for review automatically. The query parameter changesNotSentForReview must not be set."
 
 
 class Request:
@@ -35,7 +40,7 @@ class FakePlay:
         }
         self.calls = []
         self.pending = None
-        self.held_pending = None
+        self.held_required = False
         self.mismatch = False
         self.update_mismatch = False
         self.fraction_mismatch = False
@@ -80,12 +85,13 @@ class FakePlay:
         request = Request(lambda: {})
 
         def execute():
+            held = parse_qs(urlsplit(request.uri).query).get("changesNotSentForReview") == ["true"]
+            if held is not self.held_required:
+                error = RuntimeError(HELD_REQUIRED if self.held_required else HELD_REFUSED)
+                error.resp = Mock(status=400)
+                raise error
             if not self.mismatch:
-                query = parse_qs(urlsplit(request.uri).query)
-                if query.get("changesNotSentForReview") == ["true"]:
-                    self.held_pending = copy.deepcopy(self.pending)
-                else:
-                    self.live = copy.deepcopy(self.pending)
+                self.live = copy.deepcopy(self.pending)
             return {}
 
         request.fn = execute
@@ -104,21 +110,19 @@ class FakePlay:
 
 
 class BrakeTests(unittest.TestCase):
-    def run_action(self, play, action="halt", code="1471", confirm="brake", held_mode=False):
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", held_mode):
-            return brake.run_brake(
-                action, code, confirm, edit_factory=lambda: (play, "original"), quiescence_check=lambda: None
-            )
+    def run_action(self, play, action="halt", code="1471", confirm="brake"):
+        return brake.run_brake(
+            action, code, confirm, edit_factory=lambda: (play, "original"), quiescence_check=lambda: None
+        )
 
-    def test_non_held_halt_preserves_everything_except_status_and_reads_fresh_edit(self):
+    def test_halt_preserves_everything_except_status_and_reads_fresh_edit(self):
         play = FakePlay()
         expected = copy.deepcopy(play.live)
         expected["releases"][1]["status"] = "halted"
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", False):
-            self.assertEqual(
-                self.run_action(play),
-                "BRAKE_RESULT action=halt versionCode=1471 status_before=inProgress status_after=halted userFraction=0.1",
-            )
+        self.assertEqual(
+            self.run_action(play),
+            "BRAKE_RESULT action=halt versionCode=1471 status_before=inProgress status_after=halted userFraction=0.1",
+        )
         self.assertEqual(play.live, expected)
         self.assertEqual([name for name, _ in play.calls], ["get", "update", "commit", "insert", "get", "delete"])
         self.assertEqual(play.calls[-2][1]["editId"], "readback")
@@ -131,22 +135,22 @@ class BrakeTests(unittest.TestCase):
             if "track" in args:
                 self.assertEqual(args["track"], "production")
 
-    def test_held_mode_fails_closed_before_opening_halt_or_resume_edit(self):
-        for action, status in [("halt", "inProgress"), ("resume", "halted")]:
+    def test_play_requiring_manual_review_commits_nothing_and_points_to_the_console(self):
+        for action, status in [("halt", "inProgress"), ("resume", "halted"), ("stage", "halted")]:
             with self.subTest(action=action):
-                play = FakePlay(status)
-                edit_factory = Mock(return_value=(play, "original"))
-                with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", True):
-                    with self.assertRaisesRegex(brake.BrakeError, "Test and release.*verify the live track"):
-                        brake.run_brake(
-                            action,
-                            "1471",
-                            "brake",
-                            edit_factory=edit_factory,
-                            quiescence_check=lambda: None,
-                        )
-                edit_factory.assert_not_called()
-                self.assertEqual(play.calls, [])
+                play = self.halted_play() if action == "stage" else FakePlay(status)
+                play.held_required = True
+                live_before = copy.deepcopy(play.live)
+                with self.assertRaisesRegex(brake.BrakeError, "nothing was committed.*verify the live track"):
+                    self.stage(play) if action == "stage" else self.run_action(play, action)
+                self.assertEqual(play.live, live_before)
+                self.assertEqual([name for name, _ in play.calls][-2:], ["commit", "delete"])
+
+    def test_other_commit_errors_are_not_reported_as_manual_review(self):
+        play = FakePlay()
+        play.commit = Mock(return_value=Request(Mock(side_effect=TimeoutError())))
+        with self.assertRaises(TimeoutError):
+            self.run_action(play)
 
     def test_status_never_updates_or_commits(self):
         play = FakePlay()
@@ -233,18 +237,17 @@ class BrakeTests(unittest.TestCase):
         ]
         return play
 
-    def stage(self, play, code="1477", fraction="0.01", supersedes="1471", confirm="brake", held_mode=False):
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", held_mode):
-            return brake.run_brake(
-                "stage",
-                code,
-                confirm,
-                user_fraction=fraction,
-                supersedes=supersedes,
-                notes_line=f"  {FIX}  ",
-                edit_factory=lambda: (play, "original"),
-                quiescence_check=lambda: None,
-            )
+    def stage(self, play, code="1477", fraction="0.01", supersedes="1471", confirm="brake"):
+        return brake.run_brake(
+            "stage",
+            code,
+            confirm,
+            user_fraction=fraction,
+            supersedes=supersedes,
+            notes_line=f"  {FIX}  ",
+            edit_factory=lambda: (play, "original"),
+            quiescence_check=lambda: None,
+        )
 
     def test_stage_replaces_only_halted_release_at_requested_fraction(self):
         play = self.halted_play()
@@ -275,18 +278,6 @@ class BrakeTests(unittest.TestCase):
         )
         self.assertNotIn("changesNotSentForReview", parse_qs(urlsplit(play.commit_request.uri).query))
         self.assertEqual([args["track"] for name, args in play.calls if name == "update"], ["production"])
-
-    def test_held_stage_commit_remains_pending_instead_of_changing_live_track(self):
-        play = self.halted_play()
-        live_before = copy.deepcopy(play.live)
-
-        with self.assertRaisesRegex(brake.BrakeError, "post-commit production readback mismatch"):
-            self.stage(play, held_mode=True)
-
-        self.assertEqual(play.live, live_before)
-        self.assertIsNotNone(play.held_pending)
-        self.assertEqual(play.held_pending["releases"][1]["versionCodes"], ["1477"])
-        self.assertEqual(play.held_pending["releases"][1]["status"], "inProgress")
 
     def test_stage_refuses_unless_superseded_release_is_halted(self):
         for status in ["inProgress", "completed", "draft"]:
@@ -341,17 +332,16 @@ class BrakeTests(unittest.TestCase):
         first = "a" * 320
         last = "b" * 150
         play.live["releases"][1]["releaseNotes"] = [{"language": "en-US", "text": f"{first}; {last}"}]
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", False):
-            brake.run_brake(
-                "stage",
-                "1477",
-                "brake",
-                user_fraction="0.01",
-                supersedes="1471",
-                notes_line="Fixes audio loss when your Omi reconnects",
-                edit_factory=lambda: (play, "original"),
-                quiescence_check=lambda: None,
-            )
+        brake.run_brake(
+            "stage",
+            "1477",
+            "brake",
+            user_fraction="0.01",
+            supersedes="1471",
+            notes_line="Fixes audio loss when your Omi reconnects",
+            edit_factory=lambda: (play, "original"),
+            quiescence_check=lambda: None,
+        )
         self.assertEqual(
             play.live["releases"][1]["releaseNotes"],
             [{"language": "en-US", "text": f"{first}; Fixes audio loss when your Omi reconnects"}],

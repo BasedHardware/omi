@@ -29,7 +29,7 @@ from typing import Any
 
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import private_archive_bucket, raw_live_regional_bucket
 from database import record_wal_sample as authority_reads
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_handoff import HandoffConflict
@@ -91,6 +91,8 @@ _CHECK_FAILED_REASONS = {
     'manifest does not bind capture geometry': 'manifest_binding',
     'unsupported live capture geometry': 'manifest_binding',
     'conflicting live manifests': 'manifest_conflict',
+    'regional raw-live inventory scope mismatch': 'regional_receipt',
+    'regional raw-live object differs from its receipt': 'regional_receipt',
     'missing canonical WAL sample evidence': 'media_evidence',
     'capture pack owner mismatch': 'media_evidence',
     'live object metadata generation missing': 'media_evidence',
@@ -356,7 +358,8 @@ def _derive_slices(
                 return None
             if path.startswith(raw_prefix):
                 saw_raw = True
-                if ref.get('bucket') != archive_bucket:
+                bucket = ref.get('bucket')
+                if not bucket or bucket not in {archive_bucket, raw_live_regional_bucket()}:
                     continue
                 ref_gen = ref.get('generation')
                 first = ref.get('offset_frame')
@@ -380,6 +383,7 @@ def _derive_slices(
                         'generation': ref_gen,
                         'first': first,
                         'count': count,
+                        **({} if bucket == archive_bucket else {'bucket': bucket}),
                     }
                 )
             elif path.startswith(chunk_prefix):

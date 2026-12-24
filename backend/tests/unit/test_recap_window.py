@@ -128,3 +128,14 @@ def test_share_link_drops_the_hourly_screen_timeline(rw):
     public = rw.public_projection(summary, {'headline', 'stats'})
     assert public == {'headline': 'h', 'stats': {'watching_minutes': 547}}
     assert 'watching_by_hour' in summary['stats']
+
+
+def test_regeneration_omits_quiet_carry(rw):
+    rw.conversations_db.get_conversations.return_value = []
+    rw.conversations_db.get_conversations_by_id.return_value = [
+        {'id': 'carried', 'status': 'completed', 'v3_quiet_repair': True}
+    ]
+    _, _, rows = rw.regenerate_inputs(
+        'u', dict(window_start=DAY_START.isoformat(), window_end=NOW.isoformat(), carry_conversation_ids=['carried'])
+    )
+    assert rows == []

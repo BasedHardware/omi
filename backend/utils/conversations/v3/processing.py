@@ -47,6 +47,8 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
     if not token:
         raise ProcessingNotCompleted('summary_busy', elapsed_seconds=monotonic() - started)
     row = conversation.model_dump()
+    if getattr(conversation, 'v3_quiet_repair', False) is True:
+        row['v3_quiet_repair'] = True
     revision, content_hash = row.get('sync_content_revision'), writers.processing_hash(row)
     backfilled = bool(row.get('backfilled'))
     backfill_prior: dict | None = {} if backfilled else None
