@@ -1782,13 +1782,14 @@ def get_conversations(
     OMI_CONVERSATION_LIST_PAGES_TOTAL.labels(paging, str(include_discarded).lower()).inc()
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
     total_ms = int((time.monotonic() - read_started) * 1000)
+    meter_page = 'cursor' if cursor else ('offset' if offset else 'first')
     logger.info(
         'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
         'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d compact_rows=%d',
         default_home,
         read_mode == 'indexed',
         page_result.get('home_branch') or '-',
-        'cursor' if cursor else ('offset' if offset else 'first'),
+        meter_page,
         limit,
         getattr(budget, 'docs_scanned', None),
         page_result.get('storage_rows'),
@@ -1799,7 +1800,7 @@ def get_conversations(
         total_ms,
         sum('home_list_transcript_evidence' in row for row in conversations),
     )
-    list_telemetry.record_slow_home_owner(uid, home=default_home, paging=paging, total_ms=total_ms)
+    list_telemetry.record_slow_home_owner(uid, home=default_home, paging=meter_page, total_ms=total_ms)
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
         # The negotiated wire adds only optional Home fields and can omit speech.

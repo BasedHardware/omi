@@ -225,6 +225,27 @@ def timed_list(monkeypatch, routes, caplog):
     return run
 
 
+def test_slow_home_empty_cursor_matches_first_page(timed_list):
+    assert len(timed_list(cursor='')) == 1
+
+
+def test_slow_home_meter_failure_preserves_page(monkeypatch, routes, caplog, timed_list):
+    def failure(*args):
+        raise RuntimeError('synthetic-internal-detail')
+
+    monkeypatch.setattr(list_telemetry, 'hmac', SimpleNamespace(digest=failure))
+    clock = iter((0, 11, 11))
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    data, visible = owner()
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    body, response = call_route(routes)
+    assert [row['id'] for row in body] == visible[:PAGE]
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '200'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert 'synthetic-internal-detail' not in caplog.text
+    assert 'event=slow_home_first_page' not in caplog.text
+
+
 def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
     now = datetime(2026, 12, 23, 23, 59, 59, tzinfo=timezone.utc)
     monkeypatch.setattr(list_telemetry, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
