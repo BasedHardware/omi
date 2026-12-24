@@ -35,9 +35,9 @@ A session owes a save of its playable audio while `sessions.audio_retry_at` is s
 audio sets it and asks Python for a save, unless one is already out: later revisions wait for its answer, and a save
 that never answers is asked for again after 15 minutes. Which pieces a save gets depends only on
 `session_chunks.audio_state`, never on capture time, so a piece that finishes late or moves to another session is
-included. NULL is a piece no save has settled. The overdue scan also picks up published conflicts left
-with a NULL retry time by older workers. A conflict alone schedules a delayed retry, never an immediate offer.
-See `TestAudioConflictReopensOncePerRetryUntilSettled` in workerd.
+included. NULL is a piece no save has settled. A conflict alone schedules a delayed retry, never an immediate offer:
+see `TestAudioConflictIsAskedForOncePerRetryUntilSettled` in workerd. A worker before this change left a conflict
+without a retry time. The backfill script asks for those; the minute scan never reads `session_chunks`.
 
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |

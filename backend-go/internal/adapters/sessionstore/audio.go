@@ -73,14 +73,9 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 
 // OverdueAudio claims the sessions whose save was never answered. It and
 // OwedAudio read the whole sessions table, so call them about once a minute.
-// Older workers cleared the slot on conflict. Claim those sessions too, after
-// scheduled work. The save itself discovers when staging has expired.
 func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
-			SELECT uid,session_id FROM sessions s WHERE deleted_at IS NULL AND (
-				audio_retry_at<=$1 OR (audio_retry_at IS NULL AND kind='external_upload'
-				AND conversation_id IS NOT NULL AND flushed>0 AND EXISTS (
-					SELECT FROM session_chunks c WHERE c.audio_state='conflict' AND `+unsavedAudio+`)))
+			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND deleted_at IS NULL
 			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
 			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval

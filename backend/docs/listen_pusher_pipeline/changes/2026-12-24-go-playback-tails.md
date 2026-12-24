@@ -13,6 +13,6 @@ unrelated queue failure cannot hide overdue erasures.
 
 Roll the [Python services](../../runbooks/batch-runtime-ramp.md#playable-audio-for-go-uploads)
 before workerd, then provision the conflict alert. The existing save switch applies.
-No new state, column or migration. Workerd reopens old conflicts and retries every 15 minutes
-until the piece settles or staging is gone. See the [store contract](../../../../backend-go/internal/adapters/sessionstore/README.md#playable-audio),
+No new state, column or migration. Workerd retries a conflict every 15 minutes until the piece
+settles or staging is gone. The backfill script asks for conflicts settled before this change. See the [store contract](../../../../backend-go/internal/adapters/sessionstore/README.md#playable-audio),
 [save tests](../../../tests/unit/test_go_session_audio.py) and [purge tests](../../../tests/unit/test_go_session_audio_purge.py).
