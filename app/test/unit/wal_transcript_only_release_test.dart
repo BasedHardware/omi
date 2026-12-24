@@ -147,7 +147,7 @@ void main() {
     ('new installs', newInstall, 8),
     ('upgraded installs', upgradedInstall, 31),
   ]) {
-    test('$name: age removes a proven file but not one only its transcript released, until 60 days', () async {
+    test('$name: age removes a proven file but not one only its transcript released, even past 60 days', () async {
       choosePolicy();
       final ledger = await openLedger();
       final unproven = _liveWal(0), proven = _liveWal(1);
@@ -168,9 +168,9 @@ void main() {
 
       passDays(59);
       expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
-      passDays(61); // The server no longer accepts audio this old.
-      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
-      expect(fileOf(unproven).existsSync(), isFalse);
+      passDays(61);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(fileOf(unproven).existsSync(), isTrue);
       expect(uploads, 0);
     });
   }
@@ -306,6 +306,17 @@ void main() {
       expect(fileOf(uploaded).existsSync(), isFalse);
     });
 
+    test('at 61 days the old index still protects audio released by transcript alone', () {
+      passDays(62);
+      final now = nowSeconds();
+      final unproven = _releasedRow(61, now);
+      expect(unproven.audioEvidence, isNull);
+      expect(const LocalAudioRetention().expiresByAge(unproven, now), isFalse);
+      expect(LocalAudioRetention.existingInstallEligible(unproven, now), isFalse);
+      expect(walSafeForFreeUpSpace(unproven, nowSeconds: now), isFalse);
+      expect(const LocalAudioRetention().select([unproven], nowSeconds: now, sizeOf: (_) => 1, freeBytes: 0), isEmpty);
+    });
+
     test('an older app reads the new index: one added string key, and dropping it loses no protection', () {
       passDays(30);
       final wal = _releasedRow(20, nowSeconds(), evidence: 'transcript_only');
@@ -328,7 +339,7 @@ void main() {
   group('storage pressure', () {
     int size(Wal wal) => wal.storageTotalBytes;
 
-    test('the cap and low disk take unproven files last, oldest first', () {
+    test('cap and low disk release other files without taking the last copy', () {
       passDays(30);
       final now = nowSeconds();
       final unprovenOld = _releasedRow(20, now, evidence: 'transcript_only');
@@ -349,17 +360,17 @@ void main() {
         playbackCopy: true,
       );
       final rows = [unprovenNew, speech, unprovenOld, proven, playback];
-      final order = [playback, proven, speech, unprovenOld, unprovenNew];
-      for (var fits = 0; fits <= 5; fits++) {
+      final order = [playback, proven, speech];
+      for (var fits = 0; fits <= order.length; fits++) {
         expect(
           LocalAudioRetention(capBytes: fits * 10 * _mb).select(rows, nowSeconds: now, sizeOf: size),
-          order.take(5 - fits),
+          order.take(order.length - fits),
         );
       }
       expect(const LocalAudioRetention().select(rows, nowSeconds: now, sizeOf: size, freeBytes: 0), order);
     });
 
-    test('upgraded installs: files kept past their age still fit 2 GB', () async {
+    test('upgraded installs: transcript-only copies survive the size cap', () async {
       upgradedInstall();
       passDays(59);
       final rows = [
@@ -368,11 +379,11 @@ void main() {
       ];
       final ledger = await openLedger()
         ..testWals = [...rows];
-      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
-      expect(ledger.testWals, [rows[1], rows[2]]);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(ledger.testWals, rows);
     });
 
-    test('upgraded installs: expired proven files free space before low disk touches unproven copies', () async {
+    test('upgraded installs: expired proven files free space while unproven copies remain', () async {
       upgradedInstall();
       passDays(59);
       final provenExpired = _releasedRow(45, nowSeconds(), evidence: 'server_audio', bytes: 800 * _mb);
@@ -387,7 +398,7 @@ void main() {
       expect(fileOf(unproven).existsSync(), isTrue);
     });
 
-    test('upgraded installs: low disk while recording frees them at once, and "Always" keeps them', () async {
+    test('upgraded installs: low disk while recording keeps transcript-only copies with either preference', () async {
       final wal = _releasedRow(40, nowSeconds(), evidence: 'transcript_only');
       for (final always in [true, false]) {
         upgradedInstall();
@@ -396,13 +407,13 @@ void main() {
         final ledger = await openLedger(freeBytes: LocalAudioRetention.lowDiskFloorBytes - 1)
           ..testWals = [wal];
         await ledger.ensureStorageAdmission(bytes: 1, admittedGeneration: ledger.sessionGeneration);
-        await pumpEventQueue(times: 200);
-        expect(ledger.testWals, always ? [wal] : isEmpty);
-        expect(fileOf(wal).existsSync(), always);
+        await ledger.enforceSyncedCopyRetentionForTesting();
+        expect(ledger.testWals, [wal]);
+        expect(fileOf(wal).existsSync(), isTrue);
       }
     });
 
-    test('early removals are counted once in the existing retention event', () async {
+    test('no early removals are reported for protected files', () async {
       AnalyticsManager.resetForTesting();
       final log = _EventLog();
       AnalyticsManager.configure(log);
@@ -419,11 +430,11 @@ void main() {
       }
       final ledger = await openLedger(freeBytes: 0)
         ..testWals = [...rows];
-      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 2);
-      await ledger.enforceSyncedCopyRetentionForTesting();
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      expect(rows.every((w) => fileOf(w).existsSync()), isTrue);
       final reports = log.events.where((event) => event.$1 == 'WAL Speech Retention Observed').toList();
-      expect(reports, hasLength(1));
-      expect(reports.single.$2['transcript_only_early_removals'], 2);
+      expect(reports, isEmpty);
     });
 
     test('upgraded installs: overlapping legacy sweeps do not double-count early removals', () async {
@@ -447,19 +458,18 @@ void main() {
         ledger.enforceSyncedCopyRetentionForTesting(),
         ledger.enforceSyncedCopyRetentionForTesting(),
       ]);
-      expect(counts, [2, 2]);
-      expect(ledger.testWals, isEmpty);
+      expect(counts, [0, 0]);
+      expect(ledger.testWals, rows);
       // Day 61 is past the 1-day telemetry throttle from day 59: an overlapping sweep must not leave phantom removals pending.
       passDays(61);
       expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
       final reports = log.events.where((event) => event.$1 == 'WAL Speech Retention Observed').toList();
-      expect(reports, hasLength(1));
-      expect(reports.single.$2['transcript_only_early_removals'], 2);
+      expect(reports, isEmpty);
     });
   });
 
   group('Free up space vs Delete everything', () {
-    test('Free up space keeps unconfirmed transcript_only and unproven live copies (<60d)', () async {
+    test('Free up space keeps transcript-only copies at any age and recent unproven live copies', () async {
       final ledger = await openLedger();
       final now = nowSeconds();
       final transcriptOnlyRecent = _releasedRow(1, now, evidence: 'transcript_only');
@@ -537,6 +547,7 @@ void main() {
 
       final kept = [
         transcriptOnlyRecent,
+        transcriptOnlyPast60d,
         legacyUnprovenRecent,
         transportOnlyLive,
         onDeviceResultPast60d,
@@ -545,7 +556,7 @@ void main() {
         unknownClockTranscriptOnly,
         negativeClockWal,
       ];
-      final freed = [serverConfirmed, legacyUploaded, playback, transcriptOnlyPast60d];
+      final freed = [serverConfirmed, legacyUploaded, playback];
       for (final wal in [...kept, ...freed]) {
         fileOf(wal).parent.createSync(recursive: true);
         fileOf(wal).writeAsBytesSync([1]);

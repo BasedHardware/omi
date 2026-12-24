@@ -301,7 +301,7 @@ void main() {
     expect(await ledger.getAllWals(), isEmpty);
   });
 
-  test('covering durable Watch WAL past 60d cutoff drops Watch copy; uncovered 61d copy stays', () async {
+  test('past 60 days a transcript alone cannot authorize removing the Watch copy', () async {
     clock = DateTime.fromMillisecondsSinceEpoch((start + 61 * 86400) * 1000);
     coverage = WatchLiveCoverage(() async => dir, now: () => clock);
 
@@ -338,7 +338,7 @@ void main() {
     await coveredLedger.addExternalWal(oldLive, admittedGeneration: coveredLedger.sessionGeneration);
 
     await openIntake(coveredLedger).scan();
-    expect(await File('${dir.path}/$name').exists(), isFalse);
+    expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
   });
 
