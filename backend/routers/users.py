@@ -2141,8 +2141,10 @@ class DesktopDailyUsageRequest(BaseModel):
     def validate_date_window(self):
         target_date = datetime.strptime(self.date, '%Y-%m-%d').date()
         local_today = datetime.now(pytz.timezone(self.timezone)).date()
-        if abs((target_date - local_today).days) > 2:
-            raise ValueError('date must be within 2 days of today in the supplied timezone')
+        # macOS retries each unsent day until it is accepted, so a late upload is normal. The year
+        # floor still rejects non-Gregorian date keys.
+        if not -365 <= (target_date - local_today).days <= 2:
+            raise ValueError('date must be within the past year or 2 days ahead in the supplied timezone')
         return self
 
 

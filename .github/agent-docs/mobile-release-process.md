@@ -459,7 +459,11 @@ time window. A watch that starts within 30 seconds of its next window waits
 until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` on the active route to restore held mode.
-Play Console halt remains the emergency brake for live rollouts.
+A failed Play lifecycle read raises an alert and blocks observation stamps
+and increases. The train still checks health and can submit a confirmed halt
+at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
+stays parked. If Play rejects the halt, check the exact release in Play
+Console under Production → Releases → Manage release → Halt rollout.
 
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
