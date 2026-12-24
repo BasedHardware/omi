@@ -4,6 +4,7 @@ import asyncio
 import json
 import zlib
 from copy import deepcopy
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -11,50 +12,42 @@ import pytest
 
 from database import conversations as db
 from models.conversation import Conversation
-from models.transcript_segment import GROUPING_INTERNAL_FIELDS, transcript_segment_for_client
-from tests.unit.test_speaker_grouping_shadow import conversation, segment
+from models.structured import Structured
+from models.transcript_segment import GROUPING_INTERNAL_FIELDS, TranscriptSegment, transcript_segment_for_client
 from utils import encryption, app_integrations as apps, webhooks
-from utils.conversations import speaker_grouping_shadow as shadow, speaker_grouping_storage as storage
+from utils.conversations import speaker_grouping_storage as storage
 from utils.conversations.render import (
     conversation_to_dict,
     redact_conversation_for_integration,
     redact_conversation_for_list,
 )
 from utils.conversations.speaker_resolution import apply_speaker_resolution
+from utils.speakers.provider_partition import provider_key
 from utils.stt.conversation_speakers import resolve_conversation_speakers
 
 
-@pytest.mark.parametrize('shadow_mode', ['off', 'owner'])
-def test_owner_link_config_never_reaches_authoritative_projection(monkeypatch, shadow_mode):
-    monkeypatch.setenv('SPEAKER_GROUPING_MODE', 'owner_link')
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW', shadow_mode)
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST', 'owner')
-    c = conversation([segment(0), segment(1, 'live:b')])
-    vectors = {'0': [0.7, 0.714142842854285], '1': [0.7, -0.714142842854285]}
-    prints = {'user': [1, 0]}
-    incumbent = resolve_conversation_speakers(c.transcript_segments, vectors, voiceprints=prints)
-    result = shadow.compare_and_select(
-        'owner',
-        c,
-        incumbent,
-        vectors,
-        manual_speakers={},
-        voiceprints=prints,
-        embedding_seconds={'0': 8, '1': 8},
-        abstained_segment_ids=set(),
-        receipt={},
+def segment(index, scope='live:a', speaker=None, seconds=8):
+    return TranscriptSegment(
+        id=str(index),
+        text='private words',
+        start=index * 10,
+        end=index * 10 + seconds,
+        speaker_id=index if speaker is None else speaker,
+        speaker_id_scope=scope,
+        stt_provider='soniox',
+        is_user=False,
     )
-    assert result is incumbent
-    apply_speaker_resolution(
-        c,
-        result.speaker_ids,
-        result.voice_identities,
-        result.voice_identity_statuses,
-        owner_voiceprint_available=result.owner_voiceprint_available,
+
+
+def conversation(segments):
+    return Conversation(
+        id='c',
+        created_at=datetime(2026, 10, 9, tzinfo=timezone.utc),
+        started_at=None,
+        finished_at=None,
+        structured=Structured(),
+        transcript_segments=segments,
     )
-    assert all(not s.is_user for s in c.transcript_segments)
-    if shadow_mode == 'owner':
-        assert all(s.speaker_grouping_shadow['owner_link'] == 'user' for s in c.transcript_segments)
 
 
 def internal_conversation(level):
@@ -79,9 +72,9 @@ def test_storage_always_encrypts_internal_evidence_and_preserves_scoped_partitio
     assert envelope['values']['speaker_grouping_shadow']['provider_strict'] == 'person:private-person'
     stored['data_protection_level'] = level
     restored = Conversation(**db.prepare_conversation_for_read(stored, 'owner'))
-    assert shadow.provider_key(restored.transcript_segments[0]) == ('soniox\0live:a', 0)
+    assert provider_key(restored.transcript_segments[0]) == ('soniox\0live:a', 0)
     restored.transcript_segments[0].assign_resolved_speaker(70, 'conversation:c')
-    assert shadow.provider_key(restored.transcript_segments[0]) == ('soniox\0live:a', 0)
+    assert provider_key(restored.transcript_segments[0]) == ('soniox\0live:a', 0)
 
 
 @pytest.mark.parametrize('source,target', [('standard', 'enhanced'), ('enhanced', 'standard')])
@@ -121,17 +114,21 @@ def test_epoch_and_renumbered_partition_survive_reprocessing():
     segments = [segment(0, 'epoch:a', 43), segment(1, 'epoch:a', 44), segment(2, 'epoch:b', 43)]
     c = conversation(segments)
     vectors = {s.id: [1, 0] for s in segments}
-    original = {s.id: shadow.provider_key(s) for s in segments}
+    original = {s.id: provider_key(s) for s in segments}
     for s in segments:
         s.assign_resolved_speaker(0, 'conversation:c')
     for _ in range(2):
         stored = db.encode_conversation_for_write('owner', c.model_dump())
         stored['data_protection_level'] = 'standard'
         c = Conversation(**db.prepare_conversation_for_read(stored, 'owner'))
-        keys = {s.id: shadow.provider_key(s) for s in c.transcript_segments}
+        keys = {s.id: provider_key(s) for s in c.transcript_segments}
         assert keys == original
         result = resolve_conversation_speakers(
-            c.transcript_segments, vectors, grouping='provider_strict', provider_keys=keys
+            c.transcript_segments,
+            vectors,
+            grouping='batch_authoritative',
+            provider_keys=keys,
+            embedding_seconds={s.id: 8 for s in c.transcript_segments},
         )
         assert result.speaker_ids['0'] != result.speaker_ids['1']
         apply_speaker_resolution(
@@ -351,3 +348,66 @@ async def test_actual_app_and_developer_webhook_payloads_are_public(monkeypatch,
         assert 'private-person' not in json.dumps(payload)
         assert rows[0]['text'] == 'private words'
     assert raw_segments[0]['speaker_grouping_shadow']
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_transcript_stored_by_the_deleted_grouping_shadow_still_loads_and_resaves(level):
+    """Rows written while the shadow ran keep its predictions inside the sidecar; nothing rewrites them."""
+    predictions = {'provider_strict': 'person:private-person', 'owner_link': 'user'}
+    partition = {'id': 43, 'scope': 'epoch:a', 'provider': 'soniox'}
+    expiry = storage.time.time() + 3600
+    row = segment(0).model_dump(mode='json')
+    values = {
+        'provider_speaker': partition,
+        'speaker_grouping_shadow': predictions,
+        'speaker_grouping_shadow_expires_at': expiry,
+    }
+    row[storage.FIELD] = encryption.encrypt(json.dumps({'id': row['id'], 'values': values}), 'owner')
+    plain = json.dumps([row])
+    old = {
+        'transcript_segments': (
+            encryption.encrypt(zlib.compress(plain.encode()).hex(), 'owner')
+            if level == 'enhanced'
+            else zlib.compress(plain.encode())
+        ),
+        'transcript_segments_compressed': True,
+        'data_protection_level': level,
+    }
+    original = deepcopy(old)
+
+    loaded = db.prepare_conversation_for_read(old, 'owner')
+    assert old == original
+    for resaved in (
+        loaded,
+        {'transcript_segments': conversation(loaded['transcript_segments']).model_dump()['transcript_segments']},
+    ):
+        stored = db.encode_conversation_for_write('owner', deepcopy(resaved), level)
+        stored['data_protection_level'] = level
+        again = db.prepare_conversation_for_read(stored, 'owner')['transcript_segments'][0]
+        assert again['text'] == 'private words'
+        assert again['provider_speaker'] == partition
+        assert again['speaker_grouping_shadow'] == predictions
+        assert again['speaker_grouping_shadow_expires_at'] == expiry
+    assert 'speaker_grouping_shadow' not in transcript_segment_for_client(loaded['transcript_segments'][0])
+
+
+def test_original_scoped_partition_survives_rewrite_and_text_repair_cannot_certify_it():
+    s = segment(0)
+    key = provider_key(s)
+    s.assign_resolved_speaker(55, 'conversation:c')
+    restored = TranscriptSegment(**s.model_dump())
+    restored.assign_resolved_speaker(70, 'conversation:c')
+    assert provider_key(restored) == key
+    assert 'provider_speaker' not in restored.model_dump(mode='json')
+    assert 'provider_speaker' not in transcript_segment_for_client(restored.model_dump())
+    assert provider_key(segment(1, 'conversation:c')) is None
+    s._clear_audio_evidence()
+    assert provider_key(s) is None
+    a, b = segment(0), segment(1)
+    a.text, b.text = 'This is an incomplete thought', 'little addition'
+    a.start, a.end = 0, 2
+    b.start, b.end = 2, 3
+    combined = TranscriptSegment.combine_segments([], [a, b]).segments
+    assert len(combined) == 1
+    assert provider_key(combined[0]) is None
+    assert combined[0].provider_speaker['id'] == -1

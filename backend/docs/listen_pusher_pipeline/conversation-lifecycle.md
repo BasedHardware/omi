@@ -132,20 +132,6 @@ all three of these, each overridable:
 - at least 15 shared trigrams (`CROSS_DEVICE_GROUP_MIN_SHARED_TRIGRAMS`);
 - containment of at least 0.25 (`CROSS_DEVICE_GROUP_MIN_CONTAINMENT`).
 
-**Complementary containment (`CAPTURE_GROUP_CONTAINMENT_MODE`, `off` on every host since 2026-11-28; decision: kill).** The dormant detector
-(`utils/conversations/capture_containment.py`) covers sparse ASR substitutions and interleaved turns that break exact trigrams. Within the
-intersection of both wall windows it aligns each `is_user` utterance (8+ tokens) of the side with fewer words to one to three contiguous
-user segments on the other side (both ends within 12 seconds), and accepts a pair only when an ordered longest-common-subsequence match
-covers at least 0.8 of the tokens and shares at least two distinct adjacent bigrams. A join additionally requires 40+ matched words, 20+
-distinct matched tokens, 3+ distinct utterances, 45+ seconds of matched-interval union and matched coverage of at least 0.8 of the smaller
-side. The thresholds are uncalibrated heuristics.
-
-Every input and work bound fails closed with its own `bounds_*` or `layout_*` label and no partial evidence. Missing or non-`is_user`
-attribution, malformed timing, `unplaced` text and speech outside the shared window are never evidence. `shadow` may extrapolate from a
-strided sample and only logs the content-free line
-`event=capture_group_containment mode=… phase=rule would_join=… reason=… basis=… dropped_segments=…`. `on` never samples: a join requires
-`basis=full` and uses the same `join_capture_group` writer, expected windows and transcript fingerprints. A detector fault cannot inhibit
-the symmetric shared-speech path.
 
 ### Default-off deterministic shared speech
 

@@ -522,16 +522,15 @@ def test_stale_row_does_not_prevent_independent_manifest_row(clients):
     assert legacy.reference.get().to_dict()['dead_letter_error'] == 'migration_epoch'
 
 
-@pytest.mark.parametrize('blocked', ['tier', 'runtime_epoch', 'execution_gate'])
+@pytest.mark.parametrize('blocked', ['tier', 'runtime_epoch'])
 def test_cli_apply_checks_authority_before_creating_clients(monkeypatch, capsys, blocked):
     monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod' if blocked == 'tier' else 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: None if blocked == 'runtime_epoch' else repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: blocked != 'execution_gate')
     monkeypatch.setattr(repair.firestore, 'Client', lambda **_: pytest.fail('client created before gate check'))
     with pytest.raises(SystemExit) as error:
         repair.main(['--migration-epoch', '2026-12-05T23:37:00Z', '--apply', '--manifest', 'unused.json'])
     assert error.value.code == 2
-    assert 'exact runtime epoch and execution gate' in capsys.readouterr().err
+    assert 'operator tier and exact runtime epoch' in capsys.readouterr().err
 
 
 def _unproven_receipt_row(target, source, *, row_id='unproven-row', uri=URI, segment=SEGMENT):
@@ -692,7 +691,6 @@ def test_write_custody_plan_is_private_read_only_zero_writes_and_defaults_to_hol
 
 
 def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rerun(clients, monkeypatch, tmp_path):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row_c, _, _, _ = _unproven_receipt_row(target, source, row_id='row-c')
     row_a = _explicit_history_row(target, source, row_id='row-a')
@@ -770,7 +768,6 @@ def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rer
 def test_crash_retry_after_ledger_create_idempotent_match_or_conflict_fail_closed(
     clients, monkeypatch, tmp_path, tamper_field
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row, _, _, _ = _unproven_receipt_row(target, source, row_id='row-crash')
     _, plan = repair.run_custody_plan(reconciler)
@@ -852,7 +849,6 @@ def test_crash_retry_after_ledger_create_idempotent_match_or_conflict_fail_close
 def test_concurrent_authority_or_receipt_change_inside_transaction_aborts_cleanly(
     clients, monkeypatch, tmp_path, blocker
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row, receipt, receipt_path, _ = _unproven_receipt_row(target, source, row_id='row-race')
     _, plan = repair.run_custody_plan(reconciler)
@@ -914,7 +910,6 @@ def test_concurrent_authority_or_receipt_change_inside_transaction_aborts_cleanl
 
 
 def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeypatch, tmp_path):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row1, _, _, _ = _unproven_receipt_row(target, source, row_id='row-1', segment='seg-1')
     row2 = _explicit_history_row(target, source, row_id='row-2')
@@ -1013,30 +1008,6 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
         == 'scope_history_ambiguous'
     )
 
-    # 9. Execution switch flipped off mid-run stops remaining rows cleanly before writing.
-    gate_calls = {'n': 0}
-
-    def flipping_lever(name):
-        if name != 'bpp_late_erasure_execute':
-            return False
-        gate_calls['n'] += 1
-        return gate_calls['n'] <= 1  # Allow preflight check, then close before row 2 write boundary.
-
-    monkeypatch.setattr(repair, 'lever_enabled', flipping_lever)
-    reconciler_gate = _test_reconciler(target, source, NOW)
-    monkeypatch.setattr(
-        reconciler_gate,
-        'at_epoch',
-        lambda path, kind, fields: (reconciler_gate.report.read(kind), source.document(path).get())[1],
-    )
-    summary_gate = repair.run_custody(reconciler_gate, manifest, manifest_sha, approval, approval_sha, apply=True)
-    assert summary_gate['outcomes'] == {'already_applied': 1, 'execution_gate_closed': 1}
-    assert summary_gate['committed_document_updates'] == 0
-    assert (
-        target.collection(repair.COLLECTION).document(row2.id).get().to_dict()['dead_letter_error']
-        == 'scope_history_ambiguous'
-    )
-
 
 def _cli_manifest(tmp_path):
     target, source = DB(), DB()
@@ -1085,7 +1056,6 @@ def test_cli_frozen_source_custody_transfer(clients, monkeypatch, capsys, tmp_pa
     comment = _approval_comment(payload)
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     monkeypatch.setattr(repair, 'verify_running_revision', lambda: payload['reviewed_revision'])
     monkeypatch.setattr(repair, 'authenticated_operator_principal', lambda: payload['operator'])
     monkeypatch.setattr(repair, 'resolve_approver_member_id', lambda: repair.APPROVER_USER_ID)
@@ -1141,7 +1111,6 @@ def test_cli_frozen_source_custody_transfer(clients, monkeypatch, capsys, tmp_pa
 def test_cli_custody_apply_requires_multica_approval_reference_and_rejects_forged_file(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
     monkeypatch.setattr(repair.firestore, 'Client', lambda **_: pytest.fail('client created before approval check'))
     manifest_file = tmp_path / 'custody.json'
     manifest_file.write_text('{}')
@@ -1191,7 +1160,6 @@ def test_cli_custody_apply_rejects_untrusted_or_mismatched_multica_approval(monk
     )
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
     monkeypatch.setattr(repair, 'verify_running_revision', lambda: 'a' * 40)
     monkeypatch.setattr(
         repair,
@@ -1243,7 +1211,6 @@ def test_cli_latches_closed_when_approval_changes_at_write_boundary(monkeypatch,
 
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
     monkeypatch.setattr(repair, 'verify_running_revision', lambda: 'a' * 40)
     monkeypatch.setattr(
         repair,
@@ -1283,7 +1250,6 @@ def test_cli_latches_closed_when_approval_changes_at_write_boundary(monkeypatch,
 def test_option_b_authorized_reenter_valid_binding_preserves_provenance_and_limits_obligations(
     clients, monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
 
     class UnitAuthority:
         def remote(self, operation, *, target):
@@ -1368,7 +1334,6 @@ def test_option_b_authorized_reenter_valid_binding_preserves_provenance_and_limi
 def test_option_b_authorized_reenter_holds_on_unproven_binding_or_expired_approval(
     clients, monkeypatch, tmp_path, failure
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     uri = 'gs://fixture-bucket/opaque-object' if failure == 'unversioned_uri' else URI
     row, receipt, receipt_path, artifact = _unproven_receipt_row(target, source, row_id='row-opt-b-hold', uri=uri)
@@ -1440,7 +1405,6 @@ def test_option_b_authorized_reenter_holds_on_unproven_binding_or_expired_approv
 
 
 def test_thread_safe_budget_accounting_caps_and_discovery_sentinel(clients, monkeypatch, tmp_path):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     # 1. Thread-safe Report accounting under concurrent workers.
     report = repair.Report()
     with ThreadPoolExecutor(max_workers=16) as pool:
