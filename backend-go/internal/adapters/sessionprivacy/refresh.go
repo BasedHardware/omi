@@ -19,9 +19,11 @@ const privacyCollection = "batch_pipeline_privacy"
 // Each pass reads one slice, so a lost notice is found within four hours.
 const refreshSlices = 24
 
-// The bucket's age rule removes staged audio after at most 14 days, whatever
-// object_uri still says. A scheduled purge needs no further notice. LATERAL
-// keeps the owner's own key range as the only way into session_chunks.
+// The bucket's age rule removes staged audio after at most 21 days, whatever
+// object_uri still says. A retried upload stages a fresh object but keeps
+// received_at, so the object's own generation time counts too. A scheduled
+// purge needs no further notice. LATERAL keeps the owner's own key range as the only way into
+// session_chunks.
 const refreshOwnersSQL = `
 		SELECT uid FROM session_chunks WHERE state IN ('pending','reserved')
 		UNION
@@ -32,7 +34,8 @@ const refreshOwnersSQL = `
 		UNION
 		SELECT q.uid COLLATE "C" FROM queue_tenants q CROSS JOIN LATERAL (
 			SELECT FROM session_chunks c WHERE c.uid=q.uid COLLATE "C" AND c.object_uri IS NOT NULL
-			  AND c.staging_purge_at IS NULL AND c.received_at>clock_timestamp()-interval '15 days' LIMIT 1) retained
+			  AND c.staging_purge_at IS NULL AND (c.received_at>clock_timestamp()-interval '22 days'
+			    OR c.object_generation>(extract(epoch FROM clock_timestamp()-interval '22 days')*1000000)::bigint) LIMIT 1) retained
 		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
 // Refresh reads one projection per owner with active work or deferred staging cleanup,
