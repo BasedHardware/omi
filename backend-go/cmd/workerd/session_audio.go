@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 const (
 	sessionAudioPath      = "/internal/batch/session-audio"
 	sessionAudioSavedPath = "/internal/batch/session-audio-saved"
+	sessionAudioOwnedPath = "/internal/batch/session-audio-owned"
 	// Python reads at most 64 KiB of a page.
 	sessionAudioPage = 64
 	// A published revision this old without saved audio needs a person.
@@ -37,8 +39,8 @@ type sessionAudioChunk struct {
 	Segments int                    `json:"segments"`
 }
 
-// decodeSessionRequest accepts one JSON object. Python settles at most 5,000
-// pieces of about 70 bytes in one call.
+// decodeSessionRequest accepts one JSON object. Python settles or asks about at
+// most 5,000 pieces of about 70 bytes in one call.
 func decodeSessionRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10))
 	decoder.DisallowUnknownFields()
@@ -93,6 +95,33 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	writeBatchCompute(w, http.StatusOK, map[string]any{
 		"version": 1, "conversation_id": row.ConversationID, "chunks": items, "more": more,
 	})
+}
+
+// audioOwned says whether every given key is a transcribed piece of the proved
+// owner's session. The answer is one word however many pieces the session has.
+func (s sessionHTTP) audioOwned(w http.ResponseWriter, r *http.Request, uid string) {
+	var request struct {
+		Session string   `json:"session"`
+		Keys    []string `json:"keys"`
+	}
+	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) || len(request.Keys) == 0 ||
+		slices.ContainsFunc(request.Keys, func(key string) bool { return !sessionstore.ValidKey(session.IdempotencyKey(key)) }) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	var owned bool
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		var err error
+		owned, err = s.store.OwnsPieces(ctx, sc.Admitting(), request.Session, request.Keys)
+		return err
+	})
+	if err != nil && !errors.Is(err, queue.ErrErased) {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "owned": err == nil && owned})
 }
 
 func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid string) {

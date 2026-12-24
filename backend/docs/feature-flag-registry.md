@@ -711,6 +711,7 @@ and an explicit empty literal renders as `''`.
 | `FSR_MAINTENANCE_COORDINATION_ENABLED` | Default on in prod independently of read-lever rollback; explicit false restores per-replica maintenance | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `FSR_SMART_MERGE_PARTITION` | Default on; partition the unbounded smart-merge discarded-barrier scan by explicit device; off restores the original scan | backend | env | open | — | — | — | — | keep | keep | — | merge-desk |
 | `GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED` | Await the shared rollout control refresh before checking external native Record eligibility. Off restores immediate checks. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
+| `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` | Default on. A save of a Go Batch recording's playable audio first corrects a stored cloud sync off that only an old summary's default can have written. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `HISTORICAL_SUMMARY_ON_OPEN_ENABLED` | Default on; POST /v1/conversations/{id}/summary/open generates a historical row's summary and list/detail reads advertise summary_on_open | backend | env | open | — | — | — | — | keep | keep | — | sync lane (T1+) |
 | `HISTORICAL_SUMMARY_VECTOR_ENABLED` | Default on; index the summary vector after an open-time or reprocess summary lands on a historical row | backend | env | open | — | — | — | — | keep | keep | — | sync lane (T1+) |
 | `HOME_EMPTY_OUTPUT_NOISE` | Default on; terminal empty-output summaries classify as Home noise regardless of title provenance when there is no overview or section body | backend | env | open | — | — | — | — | keep | keep | — | refactor-lead |
@@ -1840,6 +1841,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST` — Empty by default; explicit internal/test owners whose native recordings may route to Go (with GO_BATCH_NATIVE_RECORD_ROUTE=on) and whose Go-owned recordings are polled to completion or handback (fail: closed)
 - `GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED` — Await the shared rollout control refresh before checking external native Record eligibility. Off restores immediate checks. (fail: open)
 - `GO_BATCH_SESSION_UID_ALLOWLIST` — Empty by default; only named owners can incur an admission pin read (fail: closed)
+- `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` — Default on. A save of a Go Batch recording's playable audio first corrects a stored cloud sync off that only an old summary's default can have written. (fail: open)
 - `HELD_CONTENT_COHORT` — Fallback tokens uid:<uid>,pct:<0-100> or explicit all, used only after rollout_cohorts/held-content is confirmed absent; empty, unset, or malformed admits nobody (fail: closed)
 - `HELD_CONTENT_ENABLED` — Default-off at-cap choice API; additionally requires X-Omi-Held-Content: 1. Capture custody and recovery must ship before enablement. (fail: closed)
 - `HISTORICAL_SUMMARY_GLOBAL_DAILY_LIMIT` — Fleet-wide summary-on-open generations per rolling day; default 10000, 0 disables the cap, invalid uses the default (fail: open)

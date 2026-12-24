@@ -69,9 +69,16 @@ GROUP BY 1;
 ```
 
 `conflict` (other audio has the piece's name), `no_retained_text` (its text
-is not in the conversation) and `row_sync_off` (the conversation's row has cloud
-sync off) also have no saved copy. Keep the staged files of
+is not in the conversation), `row_sync_off` (the conversation's row has cloud
+sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
+also have no saved copy. Keep the staged files of
 those pieces: exclude them from any earlier deletion by `audio_state`.
+
+Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
+starts 25 sessions a minute and stops once 100 of them ended owed or in error.
+Start it only after every Python service that can hold the conversation purge
+lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
+task kind and both `omi-go-session-audio-*` alerts are live.
 
 If the backfill cannot finish in time, extend the 14-day exception in code and
 in the bucket first. Startup refuses a 14-day rule after the exception ends.
