@@ -76,6 +76,19 @@ type audioReply struct {
 
 func (f sessionAudioFixture) call(uid, path, body string) (int, audioReply) {
 	f.t.Helper()
+	code, raw := f.raw(uid, path, body)
+	var reply audioReply
+	if code == http.StatusOK {
+		if err := json.Unmarshal(raw, &reply); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	return code, reply
+}
+
+// raw posts one signed request as the owner.
+func (f sessionAudioFixture) raw(uid, path, body string) (int, []byte) {
+	f.t.Helper()
 	encoded := base64.RawURLEncoding.EncodeToString([]byte(uid)) + ":" + strconv.FormatInt(f.now.Unix()+30, 10)
 	mac := hmac.New(sha256.New, []byte(strings.Repeat("s", 32)))
 	mac.Write([]byte(http.MethodPost + "\n" + path + "\n" + encoded))
@@ -83,13 +96,7 @@ func (f sessionAudioFixture) call(uid, path, body string) (int, audioReply) {
 	request.Header.Set("X-Omi-Session-Owner", encoded+"."+base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
 	response := httptest.NewRecorder()
 	f.mux.ServeHTTP(response, request)
-	var reply audioReply
-	if response.Code == http.StatusOK {
-		if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil {
-			f.t.Fatal(err)
-		}
-	}
-	return response.Code, reply
+	return response.Code, response.Body.Bytes()
 }
 
 // seed stores one published session per owner holding n transcribed chunks.
