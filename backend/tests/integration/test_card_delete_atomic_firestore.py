@@ -363,6 +363,17 @@ def test_a_resumed_merge_finishes_when_a_listed_recording_is_gone(monkeypatch, c
     assert _recording(cards, 'old').exists is bool(old)
 
 
+def test_a_merge_that_is_not_resumed_refuses_a_recording_that_is_gone(cards):
+    """Its list can be out of date, so the claim may be on another recording by now. A resume reads it again."""
+    _rows(cards).document('old').set({'recording': True, 'deleted': True, 'claims': []})
+    _rows(cards).document('merged').set(_card('merged', 0, 60))
+    with pytest.raises(v3.Conflict, match='merge_recording_unavailable'):
+        v3.transfer_claims(
+            cards.uid, [_card('gone', 0, 60, 'old', 'rec')], {'id': 'merged'}, firestore_client=cards.client
+        )
+    assert _claim('gone', 0, 60) in _recording(cards).to_dict()['claims']
+
+
 def test_a_resumed_merge_moves_every_claim_before_it_removes_a_source(monkeypatch, cards):
     def lost(*_):
         raise RuntimeError('worker lost')
