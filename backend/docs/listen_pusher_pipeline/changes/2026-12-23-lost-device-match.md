@@ -10,8 +10,9 @@ Go Batch checks deletion records inside the transaction that would publish a
 reopened upload. New conversation tombstones include `started_at` and mark
 `has_merged_sources` when the survivor may hide an earlier donor. A null start
 keeps the text hidden. Only a legacy record without that field can use
-`created_at` more than one hour after capture end. An exact start must be
-strictly later than capture end. Both paths require a valid creation time.
+`created_at` more than one hour after capture end. With an exact start, both
+it and `created_at` must be strictly later than capture end, because the first
+server audio can move a live start later. Both paths require a valid creation time.
 For older records the same transaction also checks for a conversation with
 `sync_merged_into` pointing to the deleted ID. Such a redirect blocks recovery
 until cleanup writes the donor's own deletion record and removes the redirect.

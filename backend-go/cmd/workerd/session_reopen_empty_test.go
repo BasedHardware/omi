@@ -199,6 +199,12 @@ func TestLostMatchDeletionWindow(t *testing.T) {
 		{"at legacy margin", []map[string]any{{"created_at": time.Hour}}, false},
 		{"exact start just later", []map[string]any{{"created_at": time.Minute, "started_at": time.Microsecond}}, true},
 		{"exact start at end", []map[string]any{{"created_at": 2 * time.Hour, "started_at": time.Duration(0)}}, false},
+		{"start moved past the upload by first server audio", []map[string]any{{"created_at": -4 * time.Minute, "started_at": 5 * time.Minute}}, false},
+		{"created at end with a later start", []map[string]any{{"created_at": time.Duration(0), "started_at": time.Minute}}, false},
+		{"later card beside its own earlier recording", []map[string]any{
+			{"created_at": time.Minute, "started_at": time.Minute},
+			{"created_at": -4 * time.Minute, "started_at": -4 * time.Minute},
+		}, false},
 		{"earlier deletion among later ones", []map[string]any{
 			{"created_at": 2 * time.Hour},
 			{"created_at": -time.Minute},

@@ -226,8 +226,10 @@ func startsAfterUpload(marker map[string]any, end time.Time) bool {
 		return false
 	}
 	if _, present := marker["started_at"]; present {
-		// A null or malformed start is unknown, not a legacy marker.
-		return value[time.Time](marker, "started_at").After(end)
+		// A null or malformed start is unknown, not a legacy marker. The first
+		// server audio can move a live start past an upload that belonged to
+		// the recording. Creation keeps the earlier bound.
+		return created.After(end) && value[time.Time](marker, "started_at").After(end)
 	}
 	return created.After(end.Add(legacyCreationMargin))
 }
