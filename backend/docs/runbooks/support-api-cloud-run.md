@@ -36,6 +36,7 @@ with `action_id` and `apply` added.
 | `GET /trace/{uid}?from=&to=` | trace projection | Window at most 7 days, at most 50 rows |
 | `GET /conversation/{uid}/{conversation_id}?customer_consent=true` | `database.conversations.get_conversation` | Refused with 403 without `customer_consent=true`. Reads and decrypts one conversation; returns metadata, the structured summary and up to 2000 transcript segments. The audit records `conversation show` with the conversation id and `customer_consent: true` |
 | `GET /holds[?all=true]`, `GET /holds/{uid}` | `hold list`, `hold status` | |
+| `POST /session-staging/sweep` | `hold sweep` | Requires `{"apply":true}`. Returns only counts. See [daily sweep](#daily-session-staging-sweep). |
 | `POST /holds/{uid}/place` | `hold place` | Body `{"review_by": "YYYY-MM-DD", "apply": false}`; adds protection, so no approval is required. Also sets a GCS temporary hold on the account's batch staging objects (see below) |
 | `POST /holds/{uid}/release` | `hold release` | Body `{"apply": true, "approval_id": "..."}`; clears only the staging holds this hold set |
 | `GET /retention/{uid}?conversation=&month=` | `retention check` | One of the two filters is required |
@@ -73,15 +74,98 @@ account-wipe path already treats those markers as a protected legal hold.
 `hold release` clears only objects carrying this marker for this uid and restores
 an operational temporary hold that was there before.
 
-- **Backfill existing holds after the first deploy:** run `POST /holds/{uid}/place`
-  with `apply: true` for each uid that `GET /holds` lists as active. It is
-  idempotent: objects already held are skipped and the Firestore hold only gets
-  its audit fields refreshed.
-- **New objects:** objects staged after a placement are not covered until `place`
-  runs again. Re-run it for each active hold before day 60 of any new staging.
+- **Backfill and new objects.** Use the daily sweep for session staging. For other
+  prefixes or before deployment, an authorized operator can rerun `place`
+  with the **existing** `review_by` date. Omitting it resets review to 180 days.
+  Escalate missing or overdue dates for review. Never roll them forward automatically.
 - A partial failure or a capped scan answers 409 after the account hold is
   written; re-run the same call. `release` can be re-run after the account hold
   is already released, to finish clearing staging markers.
+
+## Daily session staging sweep
+
+The [session staging change note](../listen_pusher_pipeline/changes/2026-12-22-session-staging-holds.md)
+describes the gap after placement and links the coverage and recovery tests.
+
+The private support API pages through all hold documents and both live
+session-staging namespaces. It skips existing temporary holds and reports
+conflicting ownership on an unprotected object as a failure. It never calls
+`place`, changes review dates, writes events or scans temporal sync. Normal
+approved `release` also clears the sweep's marks.
+
+The response and audit summary contain `held` (active accounts scanned),
+`newly_marked` (acknowledged additions before any rollback) and `failed`
+(patch or scan errors, invalid authority, or unresolved recovery). A partial
+run returns 503 with counts under `detail`. A 200 requires a completed audit
+and zero failures. Only explicit apply is accepted, so a dry run cannot
+produce a success receipt.
+
+An internal `support_staging_pending` row records the owner and audit reference
+before marking. Each addition carries a unique `legal_hold_sweep` attempt and
+generation alongside the usual ownership metadata. On release during a scan,
+the service re-lists and clears just those additions, including an update
+whose reply was lost. Updates require the listed generation and metageneration.
+Sweep rollback and operator release hold the account deletion gate for each
+batch of storage updates. If placement encounters a busy gate, retry placement
+after cleanup finishes. If placement wins, cleanup leaves the marks intact.
+Do not retry an old release against a new hold.
+An unavailable authority or failed cleanup retains the recovery row for retry,
+including for inactive owners. A still-started audit blocks recovery of its
+own attempt for two hours to allow the one-hour service request to finish.
+
+### Activation by Release and Support
+
+1. Check for an existing schedule first. List Cloud Scheduler jobs in every
+   project region (`gcloud scheduler jobs list --project based-hardware --location REGION`),
+   inspect HTTP targets and existing support VM crontabs, systemd timers and
+   bot schedules for session staging or hold backfills. Check the monitoring
+   host too. Reconcile or replace duplicates before enabling one writer.
+2. Verify the serving revision, database and staging bucket above. The Dec 10
+   receipt lists datastore access, staging viewer and `legalHoldObjectUpdate`
+   for the service. The VM uses the existing support-operator identity.
+   Confirm the independent operations host has read-only Cloud Run request log
+   access and can file private Omi tickets. Refer **any** missing permission to
+   David before granting it. Neither script grants permissions.
+3. Install the reviewed scripts on their respective hosts. On the support VM
+   set `OMI_SUPPORT_API_URL` to the verified service URL without a trailing
+   slash and `SUPPORT_SWEEP_ACTOR` to the approving operator. The writer defaults
+   to the attached GCE identity. If the VM uses a different token broker,
+   set `SUPPORT_ID_TOKEN_HELPER` to the approved executable that accepts
+   the audience as its sole argument and prints the ID token. On a **separate**
+   monitored cron host set `MULTICA_CLI_PATH`, `SUPPORT_PROJECT_ID` and
+   `SUPPORT_OWNER_ID` to the authenticated CLI executable, Omi project UUID
+   and designated incident owner UUID. Use Python 3.11+, gcloud and the CLI
+   with client-key support. Ensure cron receives the settings and PATH.
+4. Test in an isolated environment first. Confirm the monitor can file a test
+   ticket, then exercise a successful sweep. After approval install these
+   entries in **UTC** on their respective hosts (adjust installation paths).
+   The jobs are inert until installed. Route cron errors including CLI
+   failures to the on-call mailbox and monitor the watchdog host separately.
+
+```cron
+# Support VM
+0 3 * * * /opt/omi/backend/scripts/support/run_staging_sweep.sh
+# Independent operations host
+*/15 * * * * python3 /opt/omi/backend/scripts/support/monitor_staging_sweep.py
+```
+
+### Readback and recovery
+
+Run the monitor command to see `last_success` and `current`. It reads seven
+days of Cloud Run request timestamps and status codes for this POST. The
+timestamp is the start of the latest successful request. A missing receipt
+returns null. At 04:00 UTC a success since 03:00 is due. A success at least
+24 hours old or followed by a failure is never shown as current. The monitor
+opens a high-priority Multica ticket for non-200s, missing runs (including
+no history), or unavailable logs. Client keys deduplicate each reason per
+UTC day. The monitor is live ticket automation, including manual executions.
+
+On failure check the private audit and scheduler, correct the fault and
+rerun the VM command. Confirm 200, `failed=0` and a fresh receipt. Never
+remove recovery rows, clear marks by hand or release an account to retry.
+Keep owner identifiers out of tickets. To roll back, disable the writer,
+finish outstanding recovery before reverting the revision and coordinate
+manual coverage with Support. Leave monitoring on until coverage transfers.
 
 ## Runtime identity and environment
 

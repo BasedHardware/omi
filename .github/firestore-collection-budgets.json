@@ -35,6 +35,17 @@
   },
   "budgets": [
     {
+      "collection": "support_staging_pending",
+      "owner": "Support / SCA-10490",
+      "unit": "daily sweep or retry",
+      "reads_per_unit_budget": 100,
+      "reads_per_day_budget": 400,
+      "basis": "planning-bound",
+      "source": "One paged recovery scan per sweep. Usually empty, allow two incomplete runs of 50 owners and four attempts per day. Each recovery also reads its support action and hold authority separately.",
+      "retention": "Delete after the post-mark authority check and any required rollback complete. Keep unresolved attempts for the next sweep.",
+      "reviewed": "2026-12-22"
+    },
+    {
       "collection": "affiliate_payout_claims",
       "owner": "Omi Admin / Finance",
       "unit": "one payout queue refresh or one transfer submission",
