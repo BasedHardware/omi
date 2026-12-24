@@ -639,7 +639,8 @@ def test_a_later_delete_blocks_undo(setup):
         setup.item().finish(True, True)
 
 
-def test_upload_size_is_checked_before_the_claim(setup, monkeypatch):
+@pytest.mark.parametrize('limit, fits', [(100_000, True), (100, False)])
+def test_upload_size_is_checked_before_the_claim(setup, monkeypatch, limit, fits):
     from utils import encryption
     from utils.batch_pipeline import recovery_recognizers as rec
 
@@ -647,9 +648,10 @@ def test_upload_size_is_checked_before_the_claim(setup, monkeypatch):
     audio = b'\1\0' * 320000
     mod = Obj(encryption=encryption, timeline=audio_timeline, source=Obj(read_reference=lambda *a, **kw: audio))
     monkeypatch.setattr(rec, 'inspect_audio', lambda obj, wav: (None, obj.duration_seconds, []))
+    monkeypatch.setattr(rec, 'MODULATE_SAFE_UPLOAD_BYTES', limit)
     parts = tool.layout(COMMON, [], [blob(0, 20)], mod, {})
-    monkeypatch.setattr(rec, 'MODULATE_SAFE_UPLOAD_BYTES', 100_000)
-    assert tool.prepare(mod, None, 'secret', 'rec', parts)[0].startswith(b'fLaC')
-    monkeypatch.setattr(rec, 'MODULATE_SAFE_UPLOAD_BYTES', 100)
+    if fits:
+        assert tool.prepare(mod, None, 'secret', 'rec', parts)[0].startswith(b'fLaC')
+        return
     with pytest.raises(tool.Refused, match='upload_size'):
         tool.prepare(mod, None, 'secret', 'rec', parts)
