@@ -4351,14 +4351,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       for (final wal in wals)
         if ((wal.filePath?.isNotEmpty ?? false) &&
             (wal.conversationId?.trim().isNotEmpty ?? false) &&
-            (wal.recordingSessionId?.trim().isNotEmpty ?? false) &&
-            wal.timerStart > nowSeconds - serverSyncLookbackSeconds &&
-            isAutoUploadEligible(wal, nowSeconds: nowSeconds) &&
-            !_isDiscardedRecording(wal))
+            (wal.recordingSessionId?.trim().isNotEmpty ?? false))
           wal,
     ]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
-    return rows.map((wal) =>
-        (path: wal.filePath!, conversationId: wal.conversationId!, recordingSessionId: wal.recordingSessionId!));
+    return rows.map((wal) => (
+          path: wal.filePath!,
+          conversationId: wal.conversationId!,
+          recordingSessionId: wal.recordingSessionId!,
+          askable: wal.timerStart > nowSeconds - serverSyncLookbackSeconds &&
+              isAutoUploadEligible(wal, nowSeconds: nowSeconds) &&
+              !_isDiscardedRecording(wal),
+        ));
   }
 
   Future<SyncLocalFilesResponse?> _drainUploads(

@@ -462,7 +462,7 @@ signed-in session, saved before the first request. Allowed files join the daily
 retry. Refused files stay parked and are not asked about again. No answer ends the
 batch and waits at least an hour. These requests say the park has no stored reason, so the
 server reads a cloud sync setting the account never chose as on. A park with a known privacy reason
-never sends that. Files without a conversation and session, or past
+never sends that, and neither does a recording with any such file. Files without a conversation and session, or past
 the server's 60-day limit, are not asked about. `mobile-parked-recording-recheck-off=true`
 stops the checks. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery

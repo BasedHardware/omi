@@ -13,12 +13,20 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/experiments/parked_recording_recheck.dart';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../helpers/home_fixture_env.dart';
+
+class _FullStorage extends InMemorySharedPreferencesStore {
+  _FullStorage() : super.empty();
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async => false;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,8 +94,8 @@ void main() {
     );
   }
 
-  ParkedRecordingFile file(String name, [String? recording]) =>
-      (path: path(name), conversationId: recording ?? name, recordingSessionId: 's');
+  ParkedRecordingFile file(String name, [String? recording, bool askable = true]) =>
+      (path: path(name), conversationId: recording ?? name, recordingSessionId: 's', askable: askable);
   Future<void> recheck(List<ParkedRecordingFile> files) =>
       gate.recheckParkedRecordings(() => files, current: () => current);
   Future<UploadFilesResult> upload(String name) =>
@@ -277,6 +285,78 @@ void main() {
     await recheck(files);
     expect(asked.length, RecordingWaitDeferrals.parkChecksPerDay + 10);
     expect(asked.toSet().length, asked.length);
+  });
+
+  test('checks late in one day still count early in the next, and a clock moved back frees nothing', () async {
+    final names = [for (var i = 0; i < 400; i++) 'f$i'];
+    await parkedByOldBuild(names);
+    final files = [for (final name in names) file(name)];
+    final sent = <DateTime>[];
+    answer = (_) async {
+      sent.add(now);
+      return SyncPrivacyAnswer.refused;
+    };
+    restart();
+    await recheck(files);
+    now = now.add(const Duration(hours: 22));
+    for (var i = 0; i < 30; i++) {
+      await recheck(files);
+      now = now.add(RecordingWaitDeferrals.parkCheckGap);
+      restart();
+    }
+    for (final time in sent) {
+      final window = sent.where((t) => !t.isBefore(time) && t.difference(time) < const Duration(hours: 24));
+      expect(window.length, lessThanOrEqualTo(RecordingWaitDeferrals.parkChecksPerDay));
+    }
+
+    // The daily allowance is spent. A clock set back must not hand out another, nor block for longer than a day.
+    final spent = asked.length;
+    now = now.subtract(const Duration(days: 400));
+    for (var i = 0; i < 95; i++) {
+      restart();
+      await recheck(files);
+      now = now.add(RecordingWaitDeferrals.parkCheckGap);
+    }
+    expect(asked.length, spent);
+    now = now.add(const Duration(hours: 1));
+    restart();
+    await recheck(files);
+    expect(asked.length, spent + 10);
+  });
+
+  test('a 503 park made while the 503 retry is switched off is never asked about', () async {
+    WalTemporary503Retry.readFlag = (flag) => flag == WalTemporary503Retry.killSwitchFlag;
+    addTearDown(() => WalTemporary503Retry.readFlag = null);
+    await parkedByOldBuild([]);
+    restart();
+    await waits.defer({'wal:a'}, 30);
+    now = now.add(const Duration(days: 4));
+    await waits.defer({'wal:a'}, 30);
+    restart();
+    await recheck([file('a')]);
+    expect([parked('a'), waits.isUnexplainedPark('wal:a'), asked.length], [true, false, 0]);
+  });
+
+  test('one file with a known privacy refusal keeps its whole recording from being asked about', () async {
+    for (final askable in [true, false]) {
+      await parkedByOldBuild(['a1', 'b']);
+      restart();
+      asked.clear();
+      await waits.parkRefusal(owner, {'wal:a2'});
+      await recheck([file('a1', 'a'), file('a2', 'a', askable), file('b')]);
+      expect(asked, ['b/s']);
+      expect([parked('a1'), parked('a2'), parked('b')], [true, true, false]);
+    }
+  });
+
+  test('nothing is asked when the allowance cannot be stored', () async {
+    await parkedByOldBuild(['a']);
+    restart();
+    final store = SharedPreferencesStorePlatform.instance;
+    SharedPreferencesStorePlatform.instance = _FullStorage();
+    addTearDown(() => SharedPreferencesStorePlatform.instance = store);
+    await recheck([file('a')]);
+    expect([asked.length, parked('a')], [0, true]);
   });
 
   test('with nothing left to ask about, the backlog is not scanned again for a day', () async {

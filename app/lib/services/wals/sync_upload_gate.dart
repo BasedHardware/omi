@@ -55,7 +55,7 @@ typedef UploadAttemptIdFactory = String Function();
 typedef UploadClock = DateTime Function();
 
 /// A stored file and the recording a permission check would name.
-typedef ParkedRecordingFile = ({String path, String conversationId, String recordingSessionId});
+typedef ParkedRecordingFile = ({String path, String conversationId, String recordingSessionId, bool askable});
 
 /// Raised before dispatch when this recording has an active custody wait.
 class SyncRecordingWaitException extends SyncUploadHttpException {
@@ -202,21 +202,25 @@ class SyncUploadGate {
         AccountCutoverRuntime.instance.allowsOfflineQueueUpload &&
         _dispatchHeld?.call() != true;
     if (!valid()) return;
-    final files = candidates().toList(growable: false);
+    final byRecording = <(String, String), List<ParkedRecordingFile>>{};
+    for (final file in candidates()) {
+      (byRecording[(file.conversationId, file.recordingSessionId)] ??= []).add(file);
+    }
     final recordings = <(String, String), Set<String>>{};
-    for (final file in files) {
+    for (final MapEntry(key: recording, value: files) in byRecording.entries) {
       if (recordings.length >= allowance) break;
-      final recording = (file.conversationId, file.recordingSessionId);
-      if (recordings.containsKey(recording)) continue;
-      if (_recordingWaits.isUnexplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))
-        recordings[recording] = {};
+      // The question says no reason is stored, so one file with a known refusal rules out the whole recording.
+      if (files.any((file) => _recordingWaits.isExplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))) {
+        continue;
+      }
+      final keys = {
+        for (final file in files)
+          if (file.askable)
+            if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
+      };
+      if (keys.any(_recordingWaits.isUnexplainedPark)) recordings[recording] = keys;
     }
-    for (final file in files) {
-      final key = RecordingWaitDeferrals.key(filePath: file.path);
-      if (key != null) recordings[(file.conversationId, file.recordingSessionId)]?.add(key);
-    }
-    await _recordingWaits.reserveParkChecks(recordings.length);
-    if (recordings.isEmpty) return;
+    if (!await _recordingWaits.reserveParkChecks(recordings.length) || recordings.isEmpty) return;
     var failed = false;
     try {
       for (final MapEntry(key: (conversation, recording), value: keys) in recordings.entries) {
