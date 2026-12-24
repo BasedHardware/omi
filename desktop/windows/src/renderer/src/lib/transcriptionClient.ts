@@ -126,6 +126,7 @@ async function startWithOmi(
     let outcome: 'pending' | 'omi' | 'failed' = 'pending'
     let handle: OmiListenHandle | null = null
     let readySignaled = false
+    let localOnly = false
     let timeout: ReturnType<typeof setTimeout> | null = null
 
     const stopHandle = (): void => {
@@ -151,7 +152,7 @@ async function startWithOmi(
       if (outcome !== 'pending' || !readySignaled || !handle) return
       outcome = 'omi'
       cleanupStartup()
-      cb.onBackend('omi')
+      if (!localOnly) cb.onBackend('omi')
       resolve({ handle, error: null })
     }
     const onAbort = (): void => fail(startupAbortError())
@@ -170,7 +171,13 @@ async function startWithOmi(
     startOmiListen(
       source,
       {
+        onLocalCaptureReady: () => {
+          localOnly = true
+          readySignaled = true
+          maybeSucceed() // Return a stoppable handle even while no socket can open.
+        },
         onConnected: () => {
+          localOnly = false
           // A reconnect of the live session reports the backend again.
           if (outcome === 'omi') {
             cb.onBackend('omi')

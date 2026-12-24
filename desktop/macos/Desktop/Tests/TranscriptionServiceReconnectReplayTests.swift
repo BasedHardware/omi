@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 
@@ -66,6 +67,103 @@ import XCTest
 
     private func chunks(_ range: Range<Int>) -> Data {
       range.reduce(into: Data()) { $0.append(chunk($1)) }
+    }
+
+    private func newCopy(_ root: URL, budget: Int = 1 << 30) throws -> ListenRecovery {
+      let key = SymmetricKey(size: .bits256)
+      let copy = try ListenRecovery(root: root, owner: "synthetic", budget: budget) { _ in key }
+      try copy.setEnabled(true)
+      try copy.prepare()
+      return copy
+    }
+
+    @MainActor
+    func testStoragePauseKeepsSentTailAndFencesReconnectUntilCapacityReturns() throws {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let copy = try newCopy(root)
+      let service = try TranscriptionService()
+      services.append(service)
+      service.installRecoveryForTesting(copy)
+      service.shouldReconnect = true
+      service.isConnected = true
+      let log = FrameLog()
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.sendAudio(chunk(0))
+      service.sendCompletionQueueForTesting.sync {}
+      service.parseBackendResponse(#"{"type":"listen_storage_full","version":1}"#)
+      service.cleanupAndReconnect()
+      service.handleDisconnection()
+      service.handleWebSocketOpen()
+      XCTAssertFalse(service.isConnected)
+      XCTAssertNil(service.reconnectTaskForTesting)
+      service.sendAudio(chunk(1))
+      XCTAssertEqual(log.bytes, chunk(0))
+      XCTAssertTrue(try ListenRecovery(root: root, owner: "synthetic").paused)
+      XCTAssertFalse(try ListenRecovery(root: root, owner: "other").paused)
+      XCTAssertFalse(try copy.confirm(status: 500, data: Data(#"{"available":true}"#.utf8)))
+      XCTAssertFalse(try copy.confirm(status: 200, data: Data(#"{"available":false}"#.utf8)))
+      XCTAssertTrue(copy.paused)
+      XCTAssertTrue(try copy.confirm(status: 200, data: Data(#"{"available":true}"#.utf8)))
+      service.handleWebSocketOpen()
+      service.sendAudio(chunk(2))
+      XCTAssertEqual(log.bytes, chunks(0..<3))
+      copy.close()
+      XCTAssertEqual(try copy.recover(XCTUnwrap(copy.clips().first).id).dropFirst(44), chunks(0..<3))
+    }
+
+    func testRecoveryStopsAtBoundWithoutEvictingSentAudio() throws {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let copy = try newCopy(root, budget: 3232)
+      try copy.append(chunk(0))
+      XCTAssertThrowsError(try copy.append(chunk(1)))
+      copy.close()
+      XCTAssertEqual(try copy.recover(XCTUnwrap(copy.clips().first).id).dropFirst(44), chunk(0))
+    }
+
+    func testFullLocalStorageStopsBeforeSendingAndKeepsOnlyCompleteAudio() throws {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let copy = try newCopy(root, budget: 3232)
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.installRecoveryForTesting(copy)
+      service.shouldReconnect = true
+      service.isConnected = true
+      service.sendAudio(chunk(0))
+      service.sendAudio(chunk(1))
+      service.sendAudio(chunk(2))
+      XCTAssertFalse(service.shouldReconnect)
+      XCTAssertFalse(service.isConnected)
+      XCTAssertNil(service.reconnectTaskForTesting)
+      XCTAssertEqual(log.bytes, chunk(0))
+      XCTAssertEqual(try copy.recover(XCTUnwrap(copy.clips().first).id).dropFirst(44), chunk(0))
+    }
+
+    func testLostNoticeAndCloseKeepAmbiguousSendLocal() throws {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let copy = try newCopy(root)
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.installRecoveryForTesting(copy)
+      service.shouldReconnect = true
+      service.isConnected = true
+      service.audioFrameSinkForTesting = { data in
+        log.frames.append(data)
+        return false
+      }
+      service.sendAudio(chunk(0))
+      service.sendCompletionQueueForTesting.sync {}
+      XCTAssertFalse(copy.paused)
+      XCTAssertNotNil(service.reconnectTaskForTesting)
+      service.sendAudio(chunk(1))
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(0..<2))
+      service.stop()
+      XCTAssertEqual(try copy.recover(XCTUnwrap(copy.clips().first).id).dropFirst(44), chunks(0..<2))
     }
 
     func testAudioDuringDisconnectIsReplayedInOrderBeforeLiveAudio() throws {

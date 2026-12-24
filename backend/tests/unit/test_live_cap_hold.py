@@ -451,3 +451,89 @@ async def test_straddle_never_accepts_more_than_sixty_seconds(host, persistence,
     assert max(observed) <= 60
     assert [len(data) for data, _, _ in persistence] == [60 * 32000, 16000]
     assert b''.join(data for data, _, _ in persistence) == b'\1\0' * (59 * 16000 + 8000) + b'\2\0' * 16000
+
+
+@pytest.mark.parametrize(
+    'platform,source,header,switch,notify',
+    [
+        ('macos', 'desktop', '1', '1', True),
+        ('windows', 'desktop', '1', '1', True),
+        ('windows', 'desktop', '', '1', False),
+        ('macos', 'desktop', '1', '0', False),
+        ('ios', 'desktop', '1', '1', False),
+        ('windows', 'phone', '1', '1', False),
+    ],
+)
+async def test_desktop_pause_does_not_acknowledge_or_skip_final_flush(
+    host, persistence, monkeypatch, platform, source, header, switch, notify
+):
+    monkeypatch.setenv('LISTEN_DESKTOP_STORAGE_PAUSE_ENABLED', switch)
+    host.client_device_context.platform = platform
+    host.request.source = source
+    ws = host.request.websocket
+    ws.headers = {'x-omi-storage-pause': header}
+    capacity = live.live_cap_capacity
+    client = StrictFirestore()
+    monkeypatch.setattr(capacity, 'get_firestore_client', lambda: client)
+    original = capacity.acquire
+    monkeypatch.setattr(capacity, 'acquire', Mock(side_effect=live.StorageQuotaExceeded()))
+    hold = live.LiveHeldAudio(host)
+    pcm = bytes(range(256)) * 100
+    hold.append(pcm, 16000, 10, 'a')
+    assert not await hold.close()
+    assert not await hold.close()
+    assert hold.pending[0][0] == pcm and not persistence
+    assert getattr(host.state, 'desktop_storage_full', False) is notify
+    if notify:
+        ws.send_json.assert_awaited_once_with({'type': 'listen_storage_full', 'version': 1})
+    else:
+        ws.send_json.assert_not_called()
+    monkeypatch.setattr(capacity, 'acquire', original)
+    assert await hold.close()
+    assert [row[0] for row in persistence] == [pcm]
+
+
+def test_storage_probe_observes_both_limits_without_reserving(monkeypatch):
+    capacity = live.live_cap_capacity
+    client = StrictFirestore()
+    monkeypatch.setattr(capacity, 'get_firestore_client', lambda: client)
+    month = capacity.datetime.now(capacity.timezone.utc).strftime('%Y-%m')
+    assert capacity.available('synthetic')
+    assert not client.rows
+    row = client.rows[('users', 'synthetic', 'stt_cap_live_storage', month)] = {
+        'bytes': capacity.MAX_MONTHLY_BYTES - capacity.BLOCK_BYTES,
+        'chunks': capacity.MAX_MONTHLY_GROUPS - capacity.BLOCK_GROUPS,
+    }
+    assert capacity.available('synthetic')
+    for key in ('bytes', 'chunks'):
+        row[key] += 1
+        assert not capacity.available('synthetic')
+        row[key] -= 1
+    assert len(client.rows) == 1
+
+
+async def test_notice_failure_cannot_hide_storage_refusal(host, persistence, monkeypatch):
+    monkeypatch.setenv('LISTEN_DESKTOP_STORAGE_PAUSE_ENABLED', '1')
+    host.client_device_context.platform = 'macos'
+    host.request.source = 'desktop'
+    host.request.websocket.headers = {'x-omi-storage-pause': '1'}
+    host.request.websocket.send_json.side_effect = ConnectionError()
+    monkeypatch.setattr(live.live_cap_capacity, 'acquire', Mock(side_effect=live.StorageQuotaExceeded()))
+    hold = live.LiveHeldAudio(host)
+    hold.append(bytes(32000), 16000, 10, 'a')
+    assert not await hold.close()
+    assert host.state.desktop_storage_full
+    assert hold.pending_bytes == 32000 and not persistence
+
+
+@pytest.mark.parametrize('key', ['audio_custody', 'capture_receipts'])
+async def test_receipt_sessions_keep_existing_protocol(host, key, monkeypatch):
+    monkeypatch.setenv('LISTEN_DESKTOP_STORAGE_PAUSE_ENABLED', 'true')
+    host.request.source = 'desktop'
+    host.client_device_context.platform = 'macos'
+    host.request.websocket.headers = {'x-omi-storage-pause': '1'}
+    host.request.websocket.query_params = {key: '1'}
+    hold = live.LiveHeldAudio(host)
+    await hold._notify_storage_full()
+    host.request.websocket.send_json.assert_not_called()
+    assert not getattr(host.state, 'desktop_storage_full', False)

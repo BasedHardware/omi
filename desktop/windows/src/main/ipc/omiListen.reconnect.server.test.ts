@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AddressInfo } from 'net'
 import type { WebSocket as ServerSocket } from 'ws'
 
@@ -20,7 +23,19 @@ vi.mock('ws', async (importOriginal) => {
   }
   return { default: LocalWebSocket }
 })
+vi.mock('../auth/firebaseIdToken', () => ({
+  verifyFirebaseIdToken: vi.fn(async (token: string) =>
+    token === 'first' ? 'synthetic' : token === 'second' ? 'other' : null
+  )
+}))
+import { setBackendSession } from '../assistants/core/session'
 vi.mock('electron', () => ({
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'test',
+    encryptString: (s: string) => Buffer.from(s),
+    decryptString: (b: Buffer) => b.toString()
+  },
   app: { getPath: () => '/tmp' },
   ipcMain: {
     handle: (ch: string, fn: (...args: unknown[]) => void) => h.ipc.set(ch, fn),
@@ -34,6 +49,7 @@ vi.mock('electron', () => ({
   }
 }))
 
+import { ListenRecovery } from './listenRecovery'
 import { registerOmiListenHandlers } from './omiListen'
 
 const { WebSocketServer } = await vi.importActual<typeof import('ws')>('ws')
@@ -93,4 +109,65 @@ it('the server hears one ordered copy across a drop and a stop mid-replay', asyn
 
   await vi.waitFor(() => expect(received).toHaveLength(next), { timeout: 5000 })
   expect(received).toEqual(Array.from({ length: next }, (_, i) => i))
+})
+
+it('retains a successful write when storage refuses and sends only the unsent suffix after confirmation', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'listen-loopback-'))
+  vi.stubEnv('OMI_LISTEN_RECOVERY_DIR', root)
+  const sender = { id: 2, once: vi.fn() }
+  const call = (channel: string, ...args: unknown[]): unknown =>
+    h.ipc.get('omi-listen:' + channel)!({ sender }, ...args)
+  const start = (): unknown =>
+    call('start', {
+      sessionId: 'recovery',
+      token: 'x.' + Buffer.from('{"sub":"synthetic"}').toString('base64url') + '.x',
+      deviceIdHash: '12345678',
+      language: 'en',
+      source: 'mic',
+      mode: 'conversation'
+    })
+  setBackendSession({ apiBase: '', desktopApiBase: '', token: 'first' })
+  const store = new ListenRecovery(root, 'synthetic')
+  store.setEnabled(true)
+  const first = accepted.length
+  const baseline = received.length
+  const pcm = Array.from({ length: 30 }, (_, i) => {
+    const bytes = new ArrayBuffer(3200)
+    new DataView(bytes).setUint32(0, i)
+    return bytes
+  })
+  try {
+    await start()
+    await vi.waitFor(() => expect(accepted.length).toBe(first + 1))
+    for (const bytes of pcm.slice(0, 10)) call('feed', 'recovery', bytes)
+    await vi.waitFor(() => expect(received.length).toBe(baseline + 10))
+    accepted[first].send(JSON.stringify({ type: 'listen_storage_full', version: 1 }))
+    await vi.waitFor(() => expect(h.kinds).toContain('storage-paused'))
+    for (const bytes of pcm.slice(10)) call('feed', 'recovery', bytes)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ available: false }))
+    )
+    await start()
+    await vi.waitFor(() => expect(h.kinds.filter((k) => k === 'storage-paused')).toHaveLength(2))
+    expect(accepted.length).toBe(first + 1)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ available: true }))
+    )
+    await start()
+    await vi.waitFor(() => expect(received.length).toBe(baseline + pcm.length))
+    expect(received.slice(baseline)).toEqual(pcm.map((_, i) => i))
+    call('stop', 'recovery')
+    const wav = store.recover(store.clips()[0])
+    expect(wav.subarray(44).equals(Buffer.concat(pcm.map((bytes) => Buffer.from(bytes))))).toBe(
+      true
+    )
+  } finally {
+    call('stop', 'recovery')
+    setBackendSession(null)
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-local-recovery.png",
+      "platform": "desktop-macos",
+      "description": "Local recovery in a SwiftUI host with synthetic auth, key and audio. Isolated settings card.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-windows-local-recovery.png",
+      "platform": "desktop-windows",
+      "description": "Transcription settings with synthetic saved clips and a paused upload. Chromium component fixture with simulated IPC.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}

@@ -110,6 +110,7 @@ class TranscriptionService: @unchecked Sendable {
   private var onListenEvent: ListenEventHandler?
   private var onError: ErrorHandler?
   private var onConnected: ConnectionHandler?
+  private var onLocalCaptureReady: ConnectionHandler?
   private var onDisconnected: ConnectionHandler?
 
   // Configuration
@@ -172,6 +173,14 @@ class TranscriptionService: @unchecked Sendable {
   // Reconnection (internal for @testable import)
   var reconnectAttempts = 0
   let maxReconnectAttempts = 10
+  #if DEBUG
+    func installRecoveryForTesting(_ copy: ListenRecovery) { recovery = copy }
+  #endif
+  private var recovery: ListenRecovery?
+  private var recoveryOwner: String?
+  private var recoveryObservers = Set<AnyCancellable>()
+  private var capacityTask: Task<Void, Never>?
+  private var copyFailed = false
   private var reconnectTask: Task<Void, Never>?
 
   // Watchdog: detect stale connections where WebSocket dies silently
@@ -313,12 +322,14 @@ class TranscriptionService: @unchecked Sendable {
     onEvent: @escaping ListenEventHandler,
     onError: ErrorHandler? = nil,
     onConnected: ConnectionHandler? = nil,
+    onLocalCaptureReady: ConnectionHandler? = nil,
     onDisconnected: ConnectionHandler? = nil
   ) {
     self.onBackendSegments = onSegments
     self.onListenEvent = onEvent
     self.onError = onError
     self.onConnected = onConnected
+    self.onLocalCaptureReady = onLocalCaptureReady
     self.onDisconnected = onDisconnected
     self.shouldReconnect = true
     self.reconnectAttempts = 0
@@ -334,14 +345,17 @@ class TranscriptionService: @unchecked Sendable {
   func stop(discardBufferedAudio: Bool = false) -> Data {
     // Flush or take before `shouldReconnect` drops and before `disconnect()` clears
     // `isConnected`: a connected stop must still send on this socket.
-    let unsent = discardBufferedAudio ? Data() : flushOrTakePendingAudio()
+    let keepLocal = discardBufferedAudio || recovery?.paused == true || copyFailed
+    let unsent = keepLocal ? Data() : flushOrTakePendingAudio()
     shouldReconnect = false
+    capacityTask?.cancel()
+    capacityTask = nil
     reconnectTask?.cancel()
     reconnectTask = nil
     watchdogTask?.cancel()
     watchdogTask = nil
 
-    if discardBufferedAudio {
+    if keepLocal {
       // Owner replacement revokes the authority to send buffered audio.
       audioBufferLock.lock()
       audioBuffer = Data()
@@ -352,6 +366,8 @@ class TranscriptionService: @unchecked Sendable {
       audioBufferLock.unlock()
     }
 
+    recoveryObservers.removeAll()
+    recovery?.close()
     disconnect()
     return unsent
   }
@@ -472,6 +488,18 @@ class TranscriptionService: @unchecked Sendable {
   /// Send audio data to the backend (buffered for efficiency)
   func sendAudio(_ data: Data) {
     audioBufferLock.lock()
+    if copyFailed || (!shouldReconnect && !isConnected) {
+      audioBufferLock.unlock()
+      return
+    }
+    do {
+      try recovery?.append(data)
+    } catch {
+      copyFailed = true
+      audioBufferLock.unlock()
+      stopAfterCopyFailure()
+      return
+    }
     guard isConnected, !awaitingStaleReplayLocked else {
       // Socket down, reconnecting, or waiting for an older socket's replay to settle:
       // keep the audio for replay instead of dropping or reordering it.
@@ -596,7 +624,9 @@ class TranscriptionService: @unchecked Sendable {
       audioBufferLock.unlock()
       return
     }
-    if !succeeded { restoreReplayFrameLocked(frame, batch: batch) }
+    // A failed completion after dispatch has unknown server custody. When
+    // protected locally it is playable there, never sent a second time.
+    if !succeeded && recovery == nil { restoreReplayFrameLocked(frame, batch: batch) }
     batch.outstanding -= 1
     guard batch.outstanding == 0 else {
       audioBufferLock.unlock()
@@ -683,7 +713,120 @@ class TranscriptionService: @unchecked Sendable {
 
   // MARK: - Private Methods (Connection)
 
+  private func stopAfterCopyFailure() {
+    recovery?.close()
+    shouldReconnect = false
+    capacityTask?.cancel()
+    reconnectTask?.cancel()
+    disconnect()
+    onError?(ListenRecoveryFailure())
+  }
+
+  @MainActor
+  private func prepareRecovery(_ header: String) async throws {
+    guard streamingMode == .conversation, let root = ListenRecovery.root else { return }
+    guard shouldReconnect else { return }
+    guard let token = header.split(separator: " ").last,
+      let user = AuthService.localUserId(fromIDToken: String(token)), !user.isEmpty,
+      AuthState.shared.isSignedIn, AuthState.shared.userId == user
+    else { throw CocoaError(.fileWriteNoPermission) }
+    if let recoveryOwner {
+      guard recoveryOwner == user else { throw CocoaError(.fileWriteNoPermission) }
+      return
+    }
+    recoveryOwner = user
+    for event in [Notification.Name.userDidSignOut, .sessionDidInvalidate, .sessionDidAuthenticate] {
+      NotificationCenter.default.publisher(for: event).sink { [weak self] notification in
+        let authenticated = notification.name == .sessionDidAuthenticate
+        Task { @MainActor [weak self] in
+          guard let self, self.shouldReconnect else { return }
+          if !authenticated || AuthState.shared.userId != user {
+            self.stop(discardBufferedAudio: true)
+          }
+        }
+      }.store(in: &recoveryObservers)
+    }
+    let copy = try ListenRecovery(root: root, owner: user)
+    guard copy.enabled else {
+      if copy.paused {
+        // With consent revoked, probe on explicit start without recording.
+        // Clearing consent alone must never clear a persisted refusal.
+        let (data, status) = try await Self.capacity(header)
+        guard shouldReconnect, AuthState.shared.isSignedIn, AuthState.shared.userId == user,
+          try copy.confirm(status: status, data: data)
+        else { throw CocoaError(.fileWriteNoPermission) }
+      }
+      return
+    }
+    try copy.prepare()
+    try audioBufferLock.withLock {
+      for frame in pendingAudio { try copy.append(frame) }
+      try copy.append(audioBuffer)
+      recovery = copy
+    }
+  }
+
+  private func pauseStorage() {
+    guard let recovery, shouldReconnect else { return }
+    reconnectTask?.cancel()
+    watchdogTask?.cancel()
+    audioBufferLock.withLock {
+      isConnected = false
+      do { try recovery.pause() } catch { log("Listen storage pause could not be persisted") }
+      // The uncertain tail is already encrypted locally. A late callback cannot
+      // add it to the reconnect queue after the quota fence.
+      unsettledReplayBatch = nil
+    }
+    webSocketTask?.cancel(with: .normalClosure, reason: nil)
+    webSocketTask = nil
+    urlSession?.invalidateAndCancel()
+    urlSession = nil
+    webSocketDelegate = nil
+    Task { @MainActor [weak self] in self?.detachClientState() }
+    scheduleCapacityCheck(recovery)
+  }
+
+  private static func capacity(_ header: String) async throws -> (Data, Int) {
+    guard let url = URL(string: pythonBackendBaseURL + "v4/listen/storage-capacity") else {
+      throw TranscriptionError.missingBackendURL
+    }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+    request.setValue(header, forHTTPHeaderField: "Authorization")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+  }
+
+  private func scheduleCapacityCheck(_ copy: ListenRecovery) {
+    guard capacityTask == nil, shouldReconnect else { return }
+    capacityTask = Task { [weak self] in
+      while !Task.isCancelled {
+        do {
+          try await Task.sleep(for: .seconds(300))
+          guard let self, self.shouldReconnect, self.recovery === copy else { return }
+          let auth = await MainActor.run { AuthService.shared }
+          let header = try await auth.getAuthHeader(forceRefresh: false)
+          guard let token = header.split(separator: " ").last,
+            let user = AuthService.localUserId(fromIDToken: String(token)), copy.matches(user)
+          else { return }
+          let (data, status) = try await Self.capacity(header)
+          guard !Task.isCancelled, self.shouldReconnect, self.recovery === copy else { return }
+          if try copy.confirm(status: status, data: data) {
+            self.capacityTask = nil
+            self.connect()
+            return
+          }
+        } catch {
+          // Unknown capacity remains paused. Only the next scheduled read can resume.
+        }
+      }
+    }
+  }
+
   private func connect() {
+    if let recovery, recovery.paused {
+      scheduleCapacityCheck(recovery)
+      return
+    }
     #if DEBUG
       if let hook = connectHookForTesting {
         hook()
@@ -703,6 +846,21 @@ class TranscriptionService: @unchecked Sendable {
       do {
         let authService = await MainActor.run { AuthService.shared }
         let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+        guard self.shouldReconnect else { return }
+        do {
+          if ListenRecovery.root != nil { try await self.prepareRecovery(authHeader) }
+        } catch {
+          guard self.shouldReconnect else { return }
+          self.copyFailed = true
+          self.stopAfterCopyFailure()
+          return
+        }
+        guard self.shouldReconnect else { return }
+        if let copy = self.recovery, copy.paused {
+          self.scheduleCapacityCheck(copy)
+          self.onLocalCaptureReady?()
+          return
+        }
         self.connectToBackend(authHeader: authHeader)
       } catch {
         logError("TranscriptionService: Failed to get auth token", error: error)
@@ -799,6 +957,7 @@ class TranscriptionService: @unchecked Sendable {
     // Keep capture provenance on the WebSocket upgrade as well as regular
     // API requests. The backend stamps this onto the conversation, which
     // flows through evidence into canonical memory device filtering.
+    if recovery != nil { request.setValue("1", forHTTPHeaderField: "X-Omi-Storage-Pause") }
     request.setValue("macos", forHTTPHeaderField: "X-App-Platform")
     request.setValue(ClientDeviceService.shared.deviceIdHash, forHTTPHeaderField: "X-Device-Id-Hash")
     request.setValue(
@@ -841,6 +1000,10 @@ class TranscriptionService: @unchecked Sendable {
       guard let self,
         WebSocketConnectionAttempt.matches(task, current: self.webSocketTask)
       else { return }
+      if closeCode.rawValue == 1011, task?.closeReason == Data("listen_storage_full_v1".utf8), self.recovery != nil {
+        self.pauseStorage()
+        return
+      }
       log("TranscriptionService: WebSocket closed with code \(closeCode.rawValue)")
       if self.isConnected {
         self.handleDisconnection()
@@ -909,7 +1072,7 @@ class TranscriptionService: @unchecked Sendable {
   #endif
 
   func handleWebSocketOpen() {
-    guard !isConnected else { return }
+    guard !isConnected, recovery?.paused != true, !copyFailed else { return }
     openAndFlushPendingAudio()
     reconnectAttempts = 0
     lastDataReceivedAt = Date()
@@ -956,7 +1119,7 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   func handleDisconnection() {
-    guard isConnected else { return }
+    guard isConnected, recovery?.paused != true else { return }
 
     isConnected = false
     Task { @MainActor [weak self] in self?.detachClientState() }
@@ -990,6 +1153,7 @@ class TranscriptionService: @unchecked Sendable {
   /// Cleanup a failed/pending connection and schedule reconnect.
   /// Unlike handleDisconnection(), this works even when isConnected is false (pre-handshake failures).
   func cleanupAndReconnect() {
+    guard recovery?.paused != true else { return }
     isConnected = false
     webSocketTask?.cancel(with: .abnormalClosure, reason: nil)
     webSocketTask = nil
@@ -1019,8 +1183,9 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   private func receiveMessage() {
-    webSocketTask?.receive { [weak self] result in
-      guard let self = self else { return }
+    let socket = webSocketTask
+    socket?.receive { [weak self, weak socket] result in
+      guard let self, WebSocketConnectionAttempt.matches(socket, current: self.webSocketTask) else { return }
 
       switch result {
       case .success(let message):
@@ -1033,7 +1198,13 @@ class TranscriptionService: @unchecked Sendable {
         // The server's close frame, when there was one, is the only thing that
         // says *why* the socket went away; `handleDisconnection` drops the task
         // and its delegate, so it has to be read here or not at all.
-        let task = self.webSocketTask
+        let task = socket
+        if task?.closeCode.rawValue == 1011, task?.closeReason == Data("listen_storage_full_v1".utf8),
+          self.recovery != nil
+        {
+          self.pauseStorage()
+          return
+        }
         let reason = task?.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         logError(
           "TranscriptionService: Receive error (closeCode=\(task?.closeCode.rawValue ?? -1)"
@@ -1085,6 +1256,10 @@ class TranscriptionService: @unchecked Sendable {
           onBackendSegments?(segments)
         }
       } else if let dict = json as? [String: Any], let type = dict["type"] as? String {
+        if type == "listen_storage_full", dict["version"] as? Int == 1, recovery != nil {
+          pauseStorage()
+          return
+        }
         // JSON object with "type" = message event
         let event = ListenEvent(type: type, raw: dict)
         onListenEvent?(event)

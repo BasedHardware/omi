@@ -235,6 +235,12 @@ extension AppState {
                 source: self?.currentConversationSource.rawValue,
                 stage: "streaming"
               )
+              if error is ListenRecoveryFailure {
+                self?.captureAttempt?.noteErrorTerminal()
+                self?.stopTranscription(finalizationReason: .recordingDisabled)
+                self?.transcriptionServiceError = error.localizedDescription
+                return
+              }
               // Cloud WS gave up (reconnects exhausted) → try to keep recording on-device
               // instead of dropping it. Falls through to stopTranscription if not possible.
               self?.handleCloudSTTReconnectFailure()
@@ -244,6 +250,11 @@ extension AppState {
             Task { @MainActor in
               log("Transcription: Connected to Python backend")
               // Start audio capture once connected
+              await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
+            }
+          },
+          onLocalCaptureReady: { [weak self] in
+            Task { @MainActor in
               await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
             }
           },

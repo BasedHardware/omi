@@ -18,7 +18,8 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from firebase_admin.auth import InvalidIdTokenError
 
 from models.geolocation import Geolocation, geolocation_from_private_header
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
+from utils.sync import live_cap_capacity
 from routers.listen.edge import admits_audio, trusted_peer
 from routers.listen.contracts import CustomSttMode, ListenRequest
 from routers.listen.live_words import run_live_words
@@ -193,6 +194,18 @@ async def _listen(
         local_preview=local_preview,
         listen_edge=listen_edge,
     )
+
+
+@router.get('/v4/listen/storage-capacity')
+async def listen_storage_capacity(
+    uid: str = Depends(
+        auth.with_rate_limit(auth.get_current_user_uid_no_byok_validation, 'listen:storage_capacity', fail_closed=True)
+    ),
+):
+    # Keep this read available when new pause signals are disabled, so
+    # already-paused clients can drain without reopening a failing socket.
+    available = await run_blocking(db_executor, live_cap_capacity.available, uid)
+    return JSONResponse({'available': available}, headers={'Cache-Control': 'private, no-store'})
 
 
 @router.websocket('/v4/listen')

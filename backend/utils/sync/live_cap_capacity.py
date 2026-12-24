@@ -1,6 +1,7 @@
 """Conservative blocks of minute slots; no quota RPC on the steady write path."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -33,6 +34,27 @@ class Capacity:
         self.used += 1  # Consume only after a reconciled durable publication receipt.
 
 
+def _fits(row: dict) -> bool:
+    return (
+        row.get('bytes', 0) + BLOCK_BYTES <= MAX_MONTHLY_BYTES
+        and row.get('chunks', 0) + BLOCK_GROUPS <= MAX_MONTHLY_GROUPS
+    )
+
+
+def available(uid: str) -> bool:
+    """Advisory current-month probe. Only acquire can grant a lease."""
+    month = datetime.now(timezone.utc).strftime('%Y-%m')
+    snapshot = (
+        get_firestore_client()
+        .collection('users')
+        .document(uid)
+        .collection('stt_cap_live_storage')
+        .document(month)
+        .get()
+    )
+    return _fits(snapshot.to_dict() or {})
+
+
 def acquire(uid: str, month: str, identity: str | None = None) -> Capacity:
     client = get_firestore_client()
     identity = identity or uuid4().hex
@@ -53,7 +75,7 @@ def acquire(uid: str, month: str, identity: str | None = None) -> Capacity:
         snapshot = quota.get(transaction=tx)
         row = (snapshot.to_dict() or {}) if snapshot.exists else {}
         size, groups = row.get('bytes', 0) + BLOCK_BYTES, row.get('chunks', 0) + BLOCK_GROUPS
-        if size > MAX_MONTHLY_BYTES or groups > MAX_MONTHLY_GROUPS:
+        if not _fits(row):
             raise StorageQuotaExceeded('live held audio storage capacity reached')
         tx.set(quota, {'bytes': size, 'chunks': groups}, merge=True)
         tx.create(lease, {'groups': BLOCK_GROUPS, 'bytes': BLOCK_BYTES, 'closed': False})

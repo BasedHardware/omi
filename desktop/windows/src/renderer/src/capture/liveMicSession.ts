@@ -394,6 +394,13 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
         },
         onEvent: (ev) => {
           if (dead()) return
+          if (ev.type === 'listen_storage_full') {
+            clearSilence()
+            connectedAt = null
+            setControllerHealth(controllerId, 'connecting')
+            captureLiveStore.setStatus('connecting')
+            return
+          }
           if (isConversationBoundary(ev)) {
             // Backend finalized on its own (beat our silence timer). Skip trivial
             // blips; otherwise keep the transcript shown as saved, and reset the

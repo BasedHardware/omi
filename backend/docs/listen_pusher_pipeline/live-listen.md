@@ -2,6 +2,18 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Desktop storage pause
+
+Unless `LISTEN_DESKTOP_STORAGE_PAUSE_ENABLED=false`, macOS and Windows `source=desktop` clients advertising
+`X-Omi-Storage-Pause: 1` get `{"type":"listen_storage_full","version":1}` on first reservation refusal.
+Receipt-enrolled sockets are excluded. Server 1011 then carries `listen_storage_full_v1`. Plain 1011 stays transient. Neither acknowledges audio.
+`OMI_LISTEN_RECOVERY_DIR` exposes Local audio recovery in Transcription settings.
+It defaults off. Only accounts that opt in keep an encrypted local copy and advertise
+pause support. Turning it off preserves earlier clips and any existing pause. While paused, no socket
+opens until authenticated `GET /v4/listen/storage-capacity` (every five minutes) returns 200 with
+`{"available":true}`. This uncached current UTC month block check grants no lease.
+See [test scope and rollback](changes/2026-12-24-desktop-storage-pause.md).
+
 ## Go batch session admission
 
 `LISTEND_DIRECT_PERCENT` is a per-owner percentage in [0, 100] with default

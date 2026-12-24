@@ -131,3 +131,17 @@ describe('startTranscription close classification', () => {
     expect(cb.onBackend).toHaveBeenCalledTimes(2)
   })
 })
+
+it('returns a stoppable local-only handle on a persisted pause without claiming a live backend', async () => {
+  h.auth.currentUser = { uid: 'synthetic' }
+  const stop = vi.fn()
+  h.startOmiListen.mockImplementation(async (_source, listener) => {
+    listener.onLocalCaptureReady()
+    return { stop }
+  })
+  const cb = callbacks()
+  const handle = await startTranscription('mic', cb)
+  expect(cb.onBackend).not.toHaveBeenCalled()
+  handle.stop()
+  expect(stop).toHaveBeenCalledOnce()
+})

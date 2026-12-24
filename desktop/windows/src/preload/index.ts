@@ -129,6 +129,7 @@ const omi: OmiBridgeApi = {
     ipcRenderer.on(GPU_CONTEXT_LOST_CHANNEL, listener)
     return () => ipcRenderer.removeListener(GPU_CONTEXT_LOST_CHANNEL, listener)
   },
+  listenRecovery: (uid, action) => ipcRenderer.invoke('omi-listen:recovery', uid, action),
   listenStart: (args: ListenStartArgs) => ipcRenderer.invoke('omi-listen:start', args),
   listenStop: (sessionId: string) => ipcRenderer.invoke('omi-listen:stop', sessionId),
   listenFeed: (sessionId: string, pcm: ArrayBuffer) => {

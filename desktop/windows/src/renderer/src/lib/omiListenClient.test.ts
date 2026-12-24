@@ -320,3 +320,34 @@ describe('startOmiListen reconnect (WIN-AUDIO-002)', () => {
     handle.stop()
   })
 })
+
+it('coalesces quota notices and cancels the capacity check on stop', async () => {
+  vi.useFakeTimers()
+  try {
+    const cb = callbacks()
+    const handle = await startOmiListen('mic', cb)
+    const sessionId = startedSessionId()
+    emitMsg({ sessionId, kind: 'storage-paused' })
+    emitMsg({ sessionId, kind: 'storage-paused' })
+    await handle.reconnect()
+    await vi.advanceTimersByTimeAsync(299999)
+    expect(bridge.listenStart).toHaveBeenCalledTimes(1)
+    expect(cb.onClosed).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(bridge.listenStart).toHaveBeenCalledTimes(2)
+    emitMsg({ sessionId, kind: 'storage-paused' })
+    handle.stop()
+    await vi.advanceTimersByTimeAsync(300000)
+    expect(bridge.listenStart).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('surfaces recovery initialization failure before starting a capture source', async () => {
+  bridge.listenStart.mockRejectedValueOnce(new Error('IPC: ListenRecoveryError'))
+  await expect(startOmiListen('mic', callbacks())).rejects.toMatchObject({
+    name: 'ListenRecoveryError'
+  })
+  expect(bridge.commands).toEqual([])
+})

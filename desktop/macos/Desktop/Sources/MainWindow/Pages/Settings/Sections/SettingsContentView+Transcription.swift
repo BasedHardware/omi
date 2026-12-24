@@ -12,6 +12,12 @@ extension SettingsContentView {
         MicrophonePickerCard(onChanged: { restartTranscriptionIfNeeded() })
       }
 
+      if let root = ListenRecovery.root {
+        settingsCard(settingId: "transcription.recovery") {
+          ListenRecoveryCard(root: root)
+        }
+      }
+
       // Language Mode
       settingsCard(settingId: "transcription.languagemode") {
         VStack(alignment: .leading, spacing: OmiSpacing.lg) {

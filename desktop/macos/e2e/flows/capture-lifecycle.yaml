@@ -28,6 +28,8 @@ covers:
   - desktop/macos/Desktop/Sources/AppState/STTLanguageCapability.swift
   - desktop/macos/Desktop/Sources/LocalTranscriptionService.swift
   - desktop/macos/Desktop/Sources/TranscriptionService.swift
+  # Quota replay bytes are asserted by TranscriptionServiceReconnectReplayTests.
+  - desktop/macos/Desktop/Sources/Audio/ListenRecovery.swift
   - desktop/macos/Desktop/Sources/APIClient.swift
   - desktop/macos/Desktop/Sources/Services/OmiHTTPTransport.swift
   - desktop/macos/Desktop/Sources/ConversationFinalizationService.swift

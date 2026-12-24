@@ -302,6 +302,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVa
       return
     }
 
+    if let root = ListenRecovery.root {
+      Task.detached(priority: .utility) {
+        while !Task.isCancelled {
+          do { try ListenRecovery.sweep(root) } catch { log("Local audio cleanup failed") }
+          try? await Task.sleep(for: .seconds(60))
+        }
+      }
+    }
+
     // Ignore SIGPIPE so broken-pipe writes return errors instead of crashing the app.
     // Without this, writing to a dead FFmpeg stdin or agent-bridge pipe kills the process.
     signal(SIGPIPE, SIG_IGN)

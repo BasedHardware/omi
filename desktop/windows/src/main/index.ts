@@ -861,11 +861,14 @@ app.whenReady().then(async () => {
   // Sign-out teardown: clear every user-scoped table so a second account on this
   // machine can't see the prior user's local data (renderer authTeardown.ts).
   ipcMain.handle('db:wipeUserData', async () => wipeUserData())
-  registerOmiListenHandlers((ownerId) => {
-    const captureWc = getCaptureWc()
-    const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
-    return ownerId === mainWc?.id || ownerId === captureWc?.id
-  })
+  registerOmiListenHandlers(
+    (ownerId) => {
+      const captureWc = getCaptureWc()
+      const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
+      return ownerId === mainWc?.id || ownerId === captureWc?.id
+    },
+    (id) => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.id === id
+  )
   // Capture bridge: routes commands from UI windows to the hidden capture window
   // and events back. Registered before the capture window is created so no early
   // command/event is missed. Reads the capture wc live so a respawn is picked up.
