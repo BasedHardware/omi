@@ -189,7 +189,13 @@ class _World:
             self.finished += request['finished']
             return {'version': 1, 'saved': True}
         assert path == go_session.AUDIO_PATH
-        looked_at_again = (None, 'no_retained_text', 'conflict', 'row_sync_off')  # sessionstore's ``unsavedAudio``.
+        looked_at_again = (
+            None,
+            'no_retained_text',
+            'conflict',
+            'row_sync_off',
+            'unlisted_card',
+        )  # sessionstore's ``unsavedAudio``.
         unsaved = [chunk for chunk in self.chunks if self.states.get(chunk['key']) in looked_at_again]
         rows = [chunk for chunk in unsaved if chunk['key'] > request['after']]
         reply = {'version': 1, 'conversation_id': CID}

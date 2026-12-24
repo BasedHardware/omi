@@ -23,19 +23,19 @@ const (
 	// conversation stopped taking speech, so neither its words nor its audio belong there.
 	transcribed = `c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
 	// unsavedAudio is a published piece of s whose audio is not settled. A piece whose text was not in the
-	// conversation, whose name holds other audio, or whose conversation has cloud sync off, is looked at
-	// again whenever its session is saved.
+	// conversation, whose name holds other audio, or whose conversation has cloud sync off or lists no
+	// saved audio, is looked at again whenever its session is saved.
 	unsavedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND COALESCE(c.result_revision,0)<=s.flushed
-		AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off'))`
+		AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
 )
 
 // AudioStates are the settled outcomes of one piece, and stay queryable on its
-// row. Four mean speech without saved audio: staged_missing, no_retained_text,
-// conflict and row_sync_off. In the last three the owner's data or settings refuse a copy.
+// row. Five mean speech without saved audio: staged_missing, no_retained_text,
+// conflict, row_sync_off and unlisted_card. In the middle three the owner's data or settings refuse a copy.
 func AudioStates() []string {
 	return []string{
 		"saved", "no_words", "staged_missing", "no_retained_text", "conflict",
-		"row_sync_off", "gone", "sync_off", "unsupported_protection",
+		"row_sync_off", "unlisted_card", "gone", "sync_off", "unsupported_protection",
 	}
 }
 

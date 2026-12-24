@@ -334,7 +334,8 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 	want := map[string]bool{}
 	for i, state := range sessionstore.AudioStates() {
 		f.settle(state, false, keys[i])
-		if state == "no_retained_text" || state == "conflict" || state == "row_sync_off" {
+		switch state {
+		case "no_retained_text", "conflict", "row_sync_off", "unlisted_card":
 			want[keys[i]] = true
 		}
 	}
@@ -346,7 +347,7 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 		t.Fatalf("overdue = %+v, %v", overdue, err)
 	}
 	got := f.unsaved()
-	if len(got) != 3 || !want[got[0]] || !want[got[1]] || !want[got[2]] {
+	if len(got) != 4 || !want[got[0]] || !want[got[1]] || !want[got[2]] || !want[got[3]] {
 		t.Fatalf("looked at again = %v, want %v", got, want)
 	}
 	// A late answer of an older save does not undo a saved piece, and a piece can become saved.

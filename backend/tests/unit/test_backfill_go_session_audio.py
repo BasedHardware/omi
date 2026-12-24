@@ -67,7 +67,7 @@ def test_backfill_counts_sessions_and_chunks_without_touching_anything():
         'chunks_per_session_max': 10,
         'chunks_per_session_mean': 6.0,
         'chunks_per_session_p90': 2,
-        'estimated_firestore_reads': 2 * 15 + 12 * 5,
+        'estimated_firestore_reads': 2 * 20 + 12 * 5,
     }
 
 

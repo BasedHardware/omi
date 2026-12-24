@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
 """Count or save the playable audio of Go Batch conversations published before it was saved automatically.
 
-OPEN BEFORE THIS RUNS: old rows whose own ``private_cloud_sync_enabled`` is False. Many are a default that a summary
-write added, but some are real, and the flag also permits voice learning. A save stores nothing there and records
-``row_sync_off``. Correcting a False is its own change, and only when all of these hold; otherwise leave it and count it:
-
-- Go created the row, proven by more than its ``sync_batch_session_id``.
-- It has no merged sources and no speech from a Python writer.
-- The owner's setting is read again in the same transaction.
-- A v3 card is corrected only if every recording it draws on passes, not just the first.
-
-The input query below must then also take ``c.audio_state = 'row_sync_off'``. It reads only NULL today.
+A row whose own cloud sync is off is corrected first when only an old summary's default can have written it
+(``go_session_audio``). ``corrected_rows`` and ``corrected_cards`` count what a dry run would correct, or ``--apply``
+did. Every other off stays, stores nothing and is counted by reason as ``row_sync_off_<reason>``; ``left_cards`` are
+v3 cards whose own off stays while their recording is corrected.
 
 Dry run is the default and writes nothing: it checks every unsaved piece against the bucket, never
 ``audio_files``, and that the staged source still exists. ``--apply`` saves what is missing, as the serving task
@@ -20,7 +14,8 @@ Input is a JSON-lines file of {"uid": ..., "session": ...}, kept private. Worker
 
     SELECT s.uid, s.session_id AS session FROM sessions s JOIN session_chunks c USING (uid, session_id)
     WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.flushed > 0
-      AND s.audio_retry_at IS NULL AND c.state='complete' AND c.object_uri IS NOT NULL AND c.audio_state IS NULL
+      AND s.audio_retry_at IS NULL AND c.state='complete' AND c.object_uri IS NOT NULL
+      AND (c.audio_state IS NULL OR c.audio_state = 'row_sync_off')
     GROUP BY 1, 2 ORDER BY min(c.received_at)
 
 Oldest audio first: a staged piece expires 14 days after it arrived.
@@ -57,7 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 # Firestore reads per session, and per chunk that is written, in ``go_session_audio.save`` (an upper estimate).
-READS_PER_SESSION = 15
+READS_PER_SESSION = 20
 READS_PER_CHUNK = 5
 APPLY_PER_MINUTE = 25
 STOP_AFTER_UNSAVED = 100
