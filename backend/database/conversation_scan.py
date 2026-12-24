@@ -244,7 +244,6 @@ def speaker_browse_scan(
     matches: Optional[Callable[[Dict[str, Any]], bool]] = None,
 ) -> Iterator[Dict[str, Any]]:
     """The speaker-browse recipe over the shared reader at its fixed cap/page shape."""
-    client = firestore_client if firestore_client is not None else get_firestore_client()
     rows = iter_conversations(
         uid,
         limit=SPEAKER_BROWSE_SCAN_CAP,
@@ -253,9 +252,9 @@ def speaker_browse_scan(
         start_date=start_date,
         end_date=end_date,
         budget=budget,
-        firestore_client=client,
+        firestore_client=firestore_client,
     )
-    return _visible_speaker_rows(uid, rows, budget, client, matches)
+    return _visible_speaker_rows(uid, rows, budget, firestore_client, matches)
 
 
 def _visible_speaker_rows(uid, rows, budget, firestore_client, matches=None):

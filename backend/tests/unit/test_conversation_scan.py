@@ -40,6 +40,7 @@ from google.api_core import retry as api_retry
 from google.api_core.exceptions import DeadlineExceeded
 from google.cloud import firestore
 
+import database._client as database_client
 import database.conversation_scan as conversation_scan
 import database.conversations as conversations_db
 import routers.users as users_router
@@ -1085,6 +1086,7 @@ def _timed_speaker_search(monkeypatch, docs, per_page, *, row_seconds, lookup_se
 
     monkeypatch.setattr(_UserDoc, 'collection', marker_collection)
     monkeypatch.setattr(client, 'get_all', get_all, raising=False)
+    monkeypatch.setattr(database_client, 'db', client)
     monkeypatch.setattr(conversation_scan, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(conversations_router, 'list_read_budget_for_request', lambda request, **kw: budget)
     monkeypatch.setattr(conversations_router.users_db, 'get_person', lambda *a, **kw: {'id': 'p1'})
