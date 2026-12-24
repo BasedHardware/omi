@@ -3458,6 +3458,11 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          LIVE_AUDIO_HOLD_ENABLED:
+            config_map:
+              name: prod-omi-backend-config
+              key: LIVE_AUDIO_HOLD_ENABLED
+            category: ops_kill
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
           FIRESTORE_DATABASE_ID:
@@ -4064,6 +4069,9 @@ environments:
             source: environment
           X_OAUTH_REDIRECT_URI:
             source: environment
+          LIVE_AUDIO_HOLD_ENABLED:
+            source: literal
+            value: 'false'
           BATCH_FINAL_PASS_ENABLED:
             source: literal
             value: 'false'
