@@ -466,9 +466,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     conversationsLoadFailed = false;
     _listViewState = const ApiViewState(phase: ApiViewPhase.data);
     _typedDetailStates.clear();
-    _initialFetchRetryTimer?.cancel();
-    _initialFetchRetryTimer = null;
-    _initialFetchRetryCount = 0;
+    _cancelInitialFetchRetry();
     memoriesToDelete = {};
     _cancelPendingDeleteTimers();
     _refreshDebounceTimer?.cancel();
@@ -498,6 +496,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       _setLoadingConversationSearch(false);
       setIsFetchingConversations(false);
       previousQuery = "";
+      if (conversationsLoadFailed && !isAwaitingInitialFetchRetry) _scheduleInitialFetchRetry();
       currentSearchPage = 0;
       totalSearchPages = 0;
       searchedConversations = [];
@@ -828,7 +827,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   // Force refresh bypassing debounce (for manual refresh, connection restored, etc.)
   Future<void> forceRefreshConversations({bool reconcileHeldRecordings = false}) async {
     _refreshDebounceTimer?.cancel();
-    _cancelInitialFetchRetry();
+    // Only a successful full refresh can retire an earlier failed load.
     _lastRefreshTime = DateTime.now();
     await _fetchNewConversations(reconcileHeldRecordings: reconcileHeldRecordings);
   }
@@ -850,7 +849,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// woken the radio.
   Future _fetchNewConversations(
       {bool restoreMergeWatches = true, bool reconcileHeldRecordings = false, DateTime? since}) {
-    final key = '$restoreMergeWatches|$reconcileHeldRecordings|${since?.millisecondsSinceEpoch}';
+    final key = '$_sessionGeneration|$restoreMergeWatches|$reconcileHeldRecordings|${since?.millisecondsSinceEpoch}';
     final inflight = _listRefreshFlight;
     if (inflight != null && _listRefreshKey == key) return inflight;
     final flight = _fetchNewConversationsBody(
@@ -878,6 +877,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       await olderPage;
       if (!_isSignedIn()) return;
     }
+    // A recent-only read cannot replace a first page in progress.
+    if (since != null && _isLoadingConversationList) return;
+    final interruptedFirstPage = _isLoadingConversationList && _conversationPagingKey == null;
     if (restoreMergeWatches) _restoreMergeWatches();
     loadMoreFailed = false;
     final generation = _sessionGeneration;
@@ -913,14 +915,18 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
       // A background/debounced refresh failed (transient network error, token
       // expiry, etc.). Don't treat the empty result as "no new conversations" —
-      // keep the existing list untouched; the next refresh trigger will retry.
+      // keep the list and resume any initial retry interrupted by this refresh.
       if (!result.ok) {
+        if (interruptedFirstPage) conversationsLoadFailed = true;
+        if (conversationsLoadFailed && !isAwaitingInitialFetchRetry) _scheduleInitialFetchRetry();
         setLoadingConversations(false);
         if (result.typed != null) notifyListeners();
         return;
       }
-      _cancelInitialFetchRetry();
-      conversationsLoadFailed = false;
+      if (since == null) {
+        _cancelInitialFetchRetry();
+        conversationsLoadFailed = false;
+      }
 
       final rawNewConversations = result.items;
       final newConversations = _filterPendingDeletes(rawNewConversations);
@@ -1038,7 +1044,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
 
-      if (reconcileHeldRecordings && hasActiveSearch) {
+      if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
       } else {
         _groupConversationsByDateWithoutNotify();
@@ -1101,8 +1107,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final result = await _getConversationsFromServer();
       if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
+        // A newer fetch or session owns the retry timer.
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
-        _cancelInitialFetchRetry();
         return false;
       }
       if (result.typed != null) _projectTypedList(result.typed!);
@@ -1133,15 +1139,14 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         } else {
           _groupConversationsByDateWithoutNotify();
         }
+        _scheduleInitialFetchRetry();
         setLoadingConversations(false);
         notifyListeners();
-        _scheduleInitialFetchRetry();
         return false;
       }
 
       conversationsLoadFailed = false;
-      _initialFetchRetryTimer?.cancel();
-      _initialFetchRetryCount = 0;
+      _cancelInitialFetchRetry();
       final fetchedConversations = _filterPendingDeletes(result.items);
       final pageConversationIds = fetchedConversations.map((conversation) => conversation.id).toSet();
       final lifecycleResults = await _loadProcessingLifecycleResults(fetchedConversations, processingIdsAtStart);
@@ -1296,35 +1301,27 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _ensurePollLifecycle();
-    // Pausing must not burn a backoff step: the shimmer is not on screen.
-    if (!_foregroundPollsAllowed) {
-      _initialFetchRetryTimer?.cancel();
-      _initialFetchRetryTimer = null;
-      _resumeInitialFetchRetry = true;
-      return;
-    }
     _initialFetchRetryTimer?.cancel();
-    final int delaySeconds;
-    if (_initialFetchRetryCount < _maxInitialFetchRetries) {
-      _initialFetchRetryCount++;
-      // Fast linear backoff for the first few attempts: 2s, 4s, 6s, 8s.
-      delaySeconds = 2 * _initialFetchRetryCount;
-    } else {
-      // Budget spent — keep self-healing on a slow interval so the UI stays
-      // on the shimmer (isAwaitingInitialFetchRetry stays true) instead of
-      // falling through to the misleading get-started/empty state.
-      delaySeconds = _slowFetchRetryIntervalSeconds;
-    }
+    _initialFetchRetryTimer = null;
+    _resumeInitialFetchRetry = !_foregroundPollsAllowed;
+    if (_resumeInitialFetchRetry) return;
+    // Only a retry that runs consumes a fast step (2s, 4s, 6s, 8s).
+    final fast = _initialFetchRetryCount < _maxInitialFetchRetries;
+    final delaySeconds = fast ? 2 * (_initialFetchRetryCount + 1) : _slowFetchRetryIntervalSeconds;
     _initialFetchRetryTimer = Timer(Duration(seconds: delaySeconds), () {
-      if (!_foregroundPollsAllowed) {
-        _resumeInitialFetchRetry = true;
+      // A full fetch clears search. Closing search will resume the pending retry.
+      if (!conversationsLoadFailed || !_isSignedIn() || hasActiveSearch) return;
+      if (!_foregroundPollsAllowed || _isLoadingConversationList) {
+        _scheduleInitialFetchRetry();
         return;
       }
-      if (conversationsLoadFailed && _isSignedIn()) fetchConversations();
+      if (fast) _initialFetchRetryCount++;
+      unawaited(fetchConversations());
     });
   }
 
   void _cancelInitialFetchRetry() {
+    _resumeInitialFetchRetry = false;
     _initialFetchRetryTimer?.cancel();
     _initialFetchRetryTimer = null;
     _initialFetchRetryCount = 0;

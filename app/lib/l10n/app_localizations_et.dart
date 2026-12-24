@@ -9348,6 +9348,29 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Lülitan välja…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Pärast seadistamist vajuta salvestamiseks kaks korda Omi nuppu.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Alati sees';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi salvestab automaatselt.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Salvestuse olekut ei saanud kinnitada. Kontrolli ühendust ja proovi uuesti.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Millal peaks Omi salvestama?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Vajaduse korral';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kui telefon on ühendatud, vajuta salvestamise alustamiseks või peatamiseks kaks korda Omi nuppu.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Kohanda topeltkoputust';
 
   @override
@@ -17749,4 +17772,47 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Taastamine ei lõppenud';
+
+  @override
+  String get leadAgentTitle => 'Peamine agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Puudutage oma ripatsit ja rääkige. $name kuuleb, mida te ütlete, ja vastab oma vestluses.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ei ole veel häält seadistanud. Kopeerige see käsk ja kleepige see agendile $name. Kõik, mida enne seda ütlete, jääb ootama.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopeeri häälseadistuse käsk';
+
+  @override
+  String get leadAgentStatusListening => 'Peamine · Kuulab';
+
+  @override
+  String get leadAgentStatusWebhook => 'Peamine · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Peamine · Järjekorras võrguühenduseta';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Hääl valmis';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Saadetud: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Saadetud: $name · Kohale toimetatud';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Saadetud: $name · Järjekorras';
+  }
 }

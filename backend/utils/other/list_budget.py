@@ -185,6 +185,7 @@ class ListReadBudget:
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
         self.visibility_pending = False
+        self.large_conversation_page = False
         self.strict_documents = strict_documents
         # Opt in only for routes whose nested SDK queries all have known bounds.
         self.require_bounded_queries = False

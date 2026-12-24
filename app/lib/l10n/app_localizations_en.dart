@@ -9346,6 +9346,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Turning off…';
 
   @override
+  String get deviceRecordingAfterSetup => 'After setup, double tap Omi to start recording.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Always on';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi records automatically.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Couldn’t confirm the recording state. Check your connection and try again.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'When should Omi record?';
+
+  @override
+  String get deviceRecordingOnDemand => 'On demand';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'With your phone connected, double tap Omi to start or pause.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Customize double tap';
 
   @override
@@ -17723,4 +17745,47 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Restore didn’t finish';
+
+  @override
+  String get leadAgentTitle => 'Lead Agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
+
+  @override
+  String get leadAgentStatusListening => 'Lead · Listening';
+
+  @override
+  String get leadAgentStatusWebhook => 'Lead · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voice ready';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Sent to $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Sent to $name · Delivered';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Sent to $name · Queued';
+  }
 }

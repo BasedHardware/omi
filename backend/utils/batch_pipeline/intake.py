@@ -15,6 +15,7 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from config import mobile_late_upload
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
 from config.batch_pipeline import python_intake_refused
@@ -50,6 +51,7 @@ from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.privacy_check_metrics import STATUS_SKIP
+from utils.batch_pipeline.artifact_reads import status_read_budget
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -318,7 +320,11 @@ def _only_deleted_total(tx, uid: str, content_id: str) -> int | None:
 def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict | None:
     if job_id.startswith(wal_receipts.JOB_PREFIX):
         authority_store = getattr(store, 'store', store)
-        return wal_receipts.read_status(authority_store.client, authority_store.namespace, uid, job_id, poll=poll)
+        budget = status_read_budget.get()
+        read_only = partial(authority_store.run_read_only, deadline=budget.deadline) if budget is not None else None
+        return wal_receipts.read_status(
+            authority_store.client, authority_store.namespace, uid, job_id, poll=poll, read_only=read_only
+        )
     from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE
     from utils.batch_pipeline.upload_coalescing import member_status
 
@@ -587,8 +593,7 @@ async def _probe_upload_allowance(
 ) -> allowance_hold.IntakeRefusal | None:
     """Recognize the funded gate's monthly refusal using a verified usage total."""
     if not (
-        not cloud_admission_enabled()
-        and policy.stt_route == 'parakeet'
+        policy.stt_route == 'parakeet'
         and policy.provider_reason != 'byok'
         and lane in {'fresh', 'backfill'}
         and any(item.requires_compute_admission and item.segment_id not in source_aliases for item in items)
@@ -600,7 +605,7 @@ async def _probe_upload_allowance(
     deadline = time.monotonic() + INTAKE_PROBE_SECONDS
 
     def probe():
-        if time.monotonic() >= deadline or not allowance_hold.intake_enabled():
+        if time.monotonic() >= deadline or not allowance_hold.intake_enabled() or cloud_admission_enabled(uid):
             return None
         from utils import funded_processing
         from utils.stt_cap_dispatch import funded_allowance
@@ -883,6 +888,19 @@ def _desktop_record_origin(provider, target, source, policy, user, language) -> 
     )
 
 
+async def _mobile_upload_files(store, uid, content_id, paths, decode):
+    if decode is not None or not mobile_late_upload.guard_active():
+        return ()
+    from database.mobile_late_identity import require_unclaimed, standard_files
+
+    files = await run_blocking(sync_executor, standard_files, uid, content_id, paths)
+    if files:
+        # Check after resolving the pin. An already-Go owner cannot take a new late claim.
+        # A first handoff or a Python admission repeats this read in its writing transaction.
+        await run_blocking(db_executor, store.run, lambda tx: require_unclaimed(tx, uid, content_id, files))
+    return files
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -995,6 +1013,7 @@ async def accept_upload(
                 pin = await go_session_intake.admission_pin(uid, store)
             except go_session_intake.GoAdmissionUnavailable as error:
                 return go_session_intake.pin_unavailable_response(error)
+        mobile_wal_ids = await _mobile_upload_files(store, uid, content_id, paths, decode)
         byok_on_python = byok_held_on_python(uid, byok_enabled)  # SCA-4373 BYOK percent
         if backfill and pin.admits_go and admission_store is None:
             backfill = replace(backfill, pinned_hold=True)
@@ -1098,6 +1117,7 @@ async def accept_upload(
                     previous,
                     mode,
                     policy,
+                    mobile_wal_ids=mobile_wal_ids,
                     exclusions=(
                         byok_on_python,
                         repair_job_id,
@@ -1314,7 +1334,8 @@ async def accept_upload(
             ),
             upload_arguments,
             evidence,
-            check_overlap=check_overlap,
+            # Coalescing acknowledges its own receipt before the per-file transaction.
+            check_overlap=any((check_overlap, mobile_wal_ids)),
         )
         if held_response is not None:
             return held_response
@@ -1693,6 +1714,7 @@ async def accept_upload(
                     else None
                 ),
                 wal_overlap_commit=overlap.commit if overlap is not None else None,
+                mobile_wal_ids=mobile_wal_ids,
             )
 
         outcome = await admit_prepared()

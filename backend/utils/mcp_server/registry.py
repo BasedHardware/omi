@@ -785,15 +785,15 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         name="search_memories",
         title="Search memories",
         description=(
-            "Semantic search across durable facts known about the user. This is not for recent conversations; "
-            "use search_conversations with start_date and end_date for a topic inside a time window."
+            "Search durable facts known about the user (people, preferences, work, health, home) by keyword and common "
+            "synonyms. Not for events: use search_conversations with start_date and end_date for a topic in a window."
         ),
         annotations=_read_annotations("Search memories"),
         input_schema={
             "type": "object",
             "properties": {
                 "timezone": _TIMEZONE_INPUT,
-                "query": {"type": "string", "description": "Natural language search query"},
+                "query": {"type": "string", "description": search_views.KEYWORD_QUERY},
                 "limit": {
                     "type": "integer",
                     "description": "Maximum number of results to return",
@@ -823,12 +823,12 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         name="search_conversations",
         title="Search conversations",
         description=(
-            "Search for a topic inside the user's conversations, preferably with start_date and end_date. "
-            "Searches summaries by meaning and titles/overviews by keyword; match_basis says which matched, and "
-            "only match_snippets quote the transcript. Returns small cards whose title and overview are Omi-written "
-            "summaries, not transcript; deep-read a few ids with "
-            "get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, use "
-            "search_transcripts. Empty results do not establish absence: use date-window listing for unindexed content."
+            "Search for a topic inside the user's conversations; put dates in start_date and end_date, not in query. "
+            "Ranks titles and overviews by query words and common synonyms, not by meaning; match_basis says what "
+            "matched, unmatched_query_words what no result contains, and only match_snippets quote the transcript. If empty "
+            "or off-topic, retry with synonyms, a name, or the spoken language. Cards are Omi-written summaries; read "
+            "a few ids with get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, "
+            "use search_transcripts. Empty results do not establish absence: list a date window for unindexed content."
         ),
         annotations=_read_annotations("Search conversations"),
         input_schema={
@@ -836,7 +836,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "properties": {
                 "fields": _FIELDS_INPUT,
                 "timezone": _TIMEZONE_INPUT,
-                "query": {"type": "string", "description": "Natural language search query"},
+                "query": {"type": "string", "description": search_views.KEYWORD_QUERY},
                 **search_views.CREATED_WINDOW_INPUT,
                 "limit": {
                     "type": "integer",
@@ -879,7 +879,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 search_coverage={"type": "string"},
                 unavailable_indexes=search_views.UNAVAILABLE_INDEXES_OUTPUT,
                 message={"type": "string"},
-                **search_views.SEARCH_BUDGET_OUTPUT,
+                **search_views.SEARCH_CONVERSATIONS_OUTPUT,
             )
         ),
         scope="conversations.read",

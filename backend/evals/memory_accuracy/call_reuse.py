@@ -23,7 +23,7 @@ from models.transcript_segment import TranscriptSegment, Translation
 from utils.conversations import llm_input_dedupe as dedupe
 from utils.conversations.transcript_for_llm import memory_transcript_from_segments
 from utils.llm import ai_user_profile as profiles
-from utils.llm import conversation_processing as notes, notes_packet
+from utils.llm import conversation_processing as notes
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix
 from utils.llm.working_observations import extract_l1_memory_archive_items_from_text
 from utils.memory import canonical_consolidation as intake
@@ -76,8 +76,6 @@ class Replay:
             patch.object(notes, 'isolated_notes_model', nullcontext),
             patch.object(notes, 'get_llm', return_value=model) as structure,
             patch.object(notes.v3_models, 'notes_client', return_value=model) as summary,
-            patch.object(notes_packet, 'notes_prompt_time', return_value=started),
-            patch.object(notes_packet, 'get_evidence', return_value=None),
             notes.v3_models.notes_mode(uid) if v3 else nullcontext(),
         ):
             result = notes.get_conversation_notes(

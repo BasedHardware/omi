@@ -9355,6 +9355,29 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Vypínám…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po nastavení spustíte nahrávání dvojím stisknutím tlačítka Omi.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vždy';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi nahrává automaticky.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Stav nahrávání se nepodařilo potvrdit. Zkontrolujte připojení a zkuste to znovu.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kdy má Omi nahrávat?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Na vyžádání';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Když je telefon připojený, dvojím stisknutím tlačítka na Omi spustíte nebo pozastavíte nahrávání.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Nastavení dvojitého klepnutí';
 
   @override
@@ -17746,4 +17769,47 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
+
+  @override
+  String get leadAgentTitle => 'Hlavní agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Klepněte na přívěsek a mluvte. $name dostává to, co říkáte, a odpovídá ve vlastním chatu.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ještě nemá nastavený hlas. Zkopírujte tuto výzvu a vložte ji do chatu s $name. Vše, co řeknete předtím, bude čekat.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopírovat výzvu pro nastavení hlasu';
+
+  @override
+  String get leadAgentStatusListening => 'Hlavní · Poslouchá';
+
+  @override
+  String get leadAgentStatusWebhook => 'Hlavní · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Hlavní · Čeká offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Hlas je připraven';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Odesláno agentovi $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Odesláno agentovi $name · Doručeno';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Odesláno agentovi $name · Ve frontě';
+  }
 }

@@ -9381,6 +9381,29 @@ class AppLocalizationsPl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Wyłączanie…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po konfiguracji naciśnij dwa razy przycisk Omi, aby zacząć nagrywać.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Zawsze włączone';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi nagrywa automatycznie.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Nie udało się potwierdzić stanu nagrywania. Sprawdź połączenie i spróbuj ponownie.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kiedy Omi ma nagrywać?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Na żądanie';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Gdy telefon jest połączony, naciśnij dwukrotnie przycisk Omi, aby rozpocząć lub wstrzymać nagrywanie.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Dostosuj podwójne dotknięcie';
 
   @override
@@ -17806,4 +17829,47 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Przywracanie nie zostało ukończone';
+
+  @override
+  String get leadAgentTitle => 'Agent główny';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Dotknij Pendant i mów. $name odbiera to, co mówisz, i odpowiada we własnym czacie.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name nie ma jeszcze skonfigurowanego głosu. Skopiuj ten prompt i wklej go do $name. Wszystko, co powiesz do tego czasu, poczeka.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopiuj prompt konfiguracji głosu';
+
+  @override
+  String get leadAgentStatusListening => 'Agent główny · Nasłuchuje';
+
+  @override
+  String get leadAgentStatusWebhook => 'Agent główny · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Agent główny · Kolejkowanie offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Gotowy do odbierania głosu';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Wysłano do $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Wysłano do $name · Dostarczono';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Wysłano do $name · W kolejce';
+  }
 }

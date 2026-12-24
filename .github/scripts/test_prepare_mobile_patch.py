@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise candidate construction against disposable Git histories."""
 
+from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from prepare_mobile_patch import git, prepare
+import prepare_mobile_patch
+from prepare_mobile_patch import dispatch, git, prepare
 
 
 class CandidateTest(unittest.TestCase):
@@ -202,6 +205,164 @@ class CandidateTest(unittest.TestCase):
             prepare(self.base, [self.fix], create_branch=True)
         self.assertEqual(git("rev-parse", branch).decode().strip(), result["commit"])
         self.assertEqual(git("branch", "--show-current"), b"main\n")
+
+
+@unittest.skipIf(os.name == "nt", "the dispatch lock needs fcntl")
+class DispatchTest(unittest.TestCase):
+    A = "release/ota-" + "a" * 12 + "-" + "1" * 12
+    B = "release/ota-" + "b" * 12 + "-" + "2" * 12
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.runs = []
+        self.pending = []
+        self.posts = []
+        self.clock = 0.0
+        self.last_id = 0
+        for name, value in (
+            ("DISPATCH_LOCK", Path(tmp.name) / "cache/lock"),
+            ("gh_api", self.gh_api),
+            ("time", self),
+        ):
+            patcher = patch.object(prepare_mobile_patch, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    # The clock the script reads: sleeping lets GitHub catch up.
+    def monotonic(self):
+        return self.clock
+
+    def time(self):
+        return 1_000_000 + self.clock
+
+    def sleep(self, seconds):
+        self.clock += seconds
+        self.runs += self.pending
+        self.pending = []
+
+    def run_row(self, branch, status="in_progress"):
+        self.last_id += 1
+        number = self.last_id
+        return {"id": number, "head_branch": branch, "head_sha": "c" * 40, "status": status, "html_url": f"run/{number}"}
+
+    def gh_api(self, *args):
+        self.assertNotIn("cancel", " ".join(args))
+        if "POST" not in args:
+            return json.dumps({"workflow_runs": self.runs}).encode()
+        self.posts.append(args[-1].removeprefix("ref="))
+        self.pending.append(self.run_row(self.posts[-1], "queued"))  # accepted, not listed yet
+        return b""
+
+    def test_refuses_while_another_rehearsal_is_queued_or_running(self):
+        for status in ("queued", "in_progress", "waiting", "pending", "requested"):
+            with self.subTest(status=status):
+                self.runs = [self.run_row(self.A, status)]
+                with self.assertRaisesRegex(ValueError, r"slot is taken by run/\d"):
+                    dispatch(self.B)
+        self.assertEqual(self.posts, [])
+
+    def test_finished_rehearsals_and_main_runs_leave_the_slot_free(self):
+        self.runs = [self.run_row(self.A, "completed"), self.run_row("main"), self.run_row(None)]
+        self.assertEqual(dispatch(self.B), {"branch": self.B, "commit": "c" * 40, "run": "run/4"})
+        self.assertEqual(self.posts, [self.B])
+
+    def test_a_dispatch_seconds_later_sees_the_first_one(self):
+        # GitHub accepts a dispatch before it lists the run.
+        dispatch(self.A)
+        with self.assertRaisesRegex(ValueError, "slot is taken"):
+            dispatch(self.B)
+        self.assertEqual(self.posts, [self.A])
+
+    def test_simultaneous_dispatches_on_one_host_start_one_run(self):
+        def attempt(branch):
+            try:
+                return dispatch(branch)["branch"]
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(4) as pool:
+            started = [name for name in pool.map(attempt, [self.A, self.B] * 4) if name]
+        self.assertEqual(len(started), 1)
+        self.assertEqual(self.posts, started)
+
+    def test_waits_for_the_slot_then_dispatches(self):
+        self.runs = [self.run_row(self.A)]
+        tick = self.sleep
+
+        def finish_later(seconds):
+            tick(seconds)
+            if self.clock >= 180:
+                self.runs[0]["status"] = "completed"
+
+        with patch.object(self, "sleep", finish_later):
+            self.assertEqual(dispatch(self.B, wait_minutes=10)["branch"], self.B)
+        self.assertGreaterEqual(self.clock, 180)
+
+    def test_gives_up_at_the_deadline_without_dispatching(self):
+        self.runs = [self.run_row(self.A)]
+        with self.assertRaisesRegex(ValueError, "Nothing was dispatched"):
+            dispatch(self.B, wait_minutes=5)
+        self.assertEqual((self.posts, self.clock), ([], 300))
+
+    def test_an_unlisted_run_is_reported_and_not_dispatched_twice(self):
+        with patch.object(self, "sleep", lambda seconds: None):
+            with self.assertRaisesRegex(ValueError, "Look for it before dispatching again"):
+                dispatch(self.A)
+            # The next caller has the lock but still finds the slot taken.
+            for branch in (self.A, self.B):
+                with self.assertRaisesRegex(ValueError, "GitHub has not listed"):
+                    dispatch(branch)
+        self.assertEqual(self.posts, [self.A])
+        # If no run ever appeared, the slot frees itself.
+        self.pending = []
+        self.clock += 600
+        self.assertEqual(dispatch(self.B)["branch"], self.B)
+
+    def failing_post(self, message, *, accepted):
+        def gh_api(*args):
+            if "POST" not in args:
+                return self.gh_api(*args)
+            if accepted:
+                self.gh_api(*args)
+            raise subprocess.CalledProcessError(1, "gh", stderr=message)
+
+        return patch.object(prepare_mobile_patch, "gh_api", gh_api)
+
+    def test_a_lost_reply_to_an_accepted_dispatch_still_finds_the_run(self):
+        with self.failing_post(b"gh: Server Error (HTTP 502)", accepted=True):
+            self.assertEqual(dispatch(self.A)["run"], "run/1")
+        self.assertEqual(self.posts, [self.A])
+
+    def test_a_lost_reply_without_a_run_keeps_the_slot_taken(self):
+        with self.failing_post(b"connection reset by peer", accepted=False):
+            with self.assertRaisesRegex(ValueError, "Look for it before dispatching again"):
+                dispatch(self.A)
+        with self.assertRaisesRegex(ValueError, "GitHub has not listed"):
+            dispatch(self.A)
+
+    def test_a_refused_dispatch_leaves_the_slot_free(self):
+        with self.failing_post(b"gh: No ref found (HTTP 422)", accepted=False):
+            with self.assertRaises(subprocess.CalledProcessError):
+                dispatch(self.A)
+        self.assertEqual(dispatch(self.B)["branch"], self.B)
+
+    def test_a_failed_read_after_dispatch_does_not_hide_the_run(self):
+        answer = self.gh_api
+        failures = iter([False, False, True])
+
+        def flaky(*args):
+            if next(failures, False):
+                raise subprocess.CalledProcessError(1, "gh")
+            return answer(*args)
+
+        with patch.object(prepare_mobile_patch, "gh_api", flaky):
+            self.assertEqual(dispatch(self.A)["run"], "run/1")
+
+    def test_rejects_other_branches(self):
+        for branch in ("main", "release/ota-", "release/ota-hotfix", self.A + "/x"):
+            with self.subTest(branch=branch), self.assertRaisesRegex(ValueError, "release/ota"):
+                dispatch(branch)
 
 
 if __name__ == "__main__":

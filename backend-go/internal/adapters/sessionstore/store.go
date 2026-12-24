@@ -25,16 +25,25 @@ var migrations embed.FS
 // MigrationFiles returns the same immutable SQL used by Ready and Migrate.
 func MigrationFiles() embed.FS { return migrations }
 
+// CopyLookup reports, for each chunk, whether its staged audio still exists at
+// exactly the generation its row names.
+type CopyLookup interface {
+	Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
+}
+
 // Store persists session and chunk state in Postgres.
 type Store struct {
 	NativeDocs *docstore.Store
 	pool       *pgxpool.Pool
 	queue      *queue.Store
 	Plans      *PlanReader
+	// Copies answers ReleasePaid whether expired chunks still have their audio.
+	Copies CopyLookup
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
-	// lets a new upload reopen such a chunk.
+	// lets a new upload reopen such a chunk, or one whose allowance hold ran
+	// out. apid leaves it off: its login may not write what reopening changes.
 	SecondTranscriber bool
 	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
 	// deletes it at settlement.
@@ -45,6 +54,11 @@ type Store struct {
 	observeHandover  func(string)
 	// observeInterrupted counts granted chunks that ended without a transcript.
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
+	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
+	observeAudioEvent func(AudioEvent)
+	custody           custodyBounds
+	// observeReleaseFailed counts a releaseSettled transaction that failed.
+	observeReleaseFailed func()
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

@@ -48,10 +48,15 @@ func parts(in apix.Input, shared bool) ([]clip, output) {
 	if size < 0 {
 		size = maxPart
 	}
-	return readParts(multipart.NewReader(src, params["boundary"]), shared, make([]byte, min(size, maxPart)+1))
+	var names []string
+	files, o := readParts(multipart.NewReader(src, params["boundary"]), shared, make([]byte, min(size, maxPart)+1), &names)
+	if o.Status == 0 && in.Uploaded != nil {
+		in.Uploaded(names)
+	}
+	return files, o
 }
 
-func readParts(reader *multipart.Reader, shared bool, scratch []byte) ([]clip, output) {
+func readParts(reader *multipart.Reader, shared bool, scratch []byte, names *[]string) ([]clip, output) {
 	var files []clip
 	counts := map[string]int{}
 	for {
@@ -68,7 +73,7 @@ func readParts(reader *multipart.Reader, shared bool, scratch []byte) ([]clip, o
 			return nil, multipartError(shared, "malformed_multipart", `The Content-Disposition header field "name" must be provided.`)
 		}
 		filename, isFile := params["filename"]
-		if o := countPart(counts, isFile, shared); o.Status != 0 {
+		if o := countPart(counts, names, filename, isFile, shared); o.Status != 0 {
 			return nil, o
 		}
 		// Read straight into a single bounded arena. No body copy or growing
@@ -96,10 +101,12 @@ func readParts(reader *multipart.Reader, shared bool, scratch []byte) ([]clip, o
 	return files, output{}
 }
 
-func countPart(counts map[string]int, isFile, shared bool) output {
+// countPart also keeps every file name, whatever its field, as Python's form does.
+func countPart(counts map[string]int, names *[]string, filename string, isFile, shared bool) output {
 	kind := "fields"
 	if isFile {
 		kind = "files"
+		*names = append(*names, filename)
 	}
 	counts[kind]++
 	if counts[kind] > 1000 {

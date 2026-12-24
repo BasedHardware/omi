@@ -29,7 +29,7 @@ def chunk_span(chunk: Mapping) -> Optional[Dict]:
         rate = int(span['sample_rate'])
     except (KeyError, TypeError, ValueError):
         return None
-    if samples <= 0 or rate <= 0:
+    if samples <= 0 or rate <= 0 or not math.isfinite(start):
         return None
     return {'start': start, 'samples': samples, 'sample_rate': rate}
 
@@ -63,7 +63,7 @@ def parse_span_blob_metadata(metadata: Optional[Dict]) -> Optional[Dict]:
         rate = int(metadata['v2_sample_rate'])
     except (KeyError, TypeError, ValueError):
         return None
-    if samples <= 0 or rate <= 0:
+    if samples <= 0 or rate <= 0 or not math.isfinite(start):
         return None
     span = {'start': start, 'samples': samples, 'sample_rate': rate}
     try:

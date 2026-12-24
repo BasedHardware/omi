@@ -9393,6 +9393,29 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Kikapcsolás…';
 
   @override
+  String get deviceRecordingAfterSetup => 'A beállítás után az Omi gomb kétszeri megnyomásával indul a felvétel.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Mindig bekapcsolva';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Az Omi automatikusan rögzít.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Nem sikerült ellenőrizni a felvétel állapotát. Ellenőrizd a kapcsolatot, és próbáld újra.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Mikor rögzítsen az Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Igény szerint';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Ha a telefon csatlakozik, nyomd meg kétszer az Omi gombját a felvétel indításához vagy szüneteltetéséhez.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Dupla koppintás testreszabása';
 
   @override
@@ -17818,4 +17841,47 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
+
+  @override
+  String get leadAgentTitle => 'Elsődleges ügynök';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Érintsd meg a medált és beszélj. $name megkapja, amit mondasz, és a saját chatjében válaszol.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name még nem állította be a hangot. Másold ezt a promptot, és illeszd be $name chatjébe. Amit addig mondasz, az mind rá vár.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Hangbeállítási prompt másolása';
+
+  @override
+  String get leadAgentStatusListening => 'Elsődleges · Figyel';
+
+  @override
+  String get leadAgentStatusWebhook => 'Elsődleges · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Elsődleges · Offline sorban áll';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'A hang kész';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Elküldve: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Elküldve: $name · Kézbesítve';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Elküldve: $name · Sorban áll';
+  }
 }

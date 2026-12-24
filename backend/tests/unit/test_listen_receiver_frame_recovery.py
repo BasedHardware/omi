@@ -368,3 +368,46 @@ def test_receive_failure_never_uses_dynamic_exception_or_request_labels():
     record_listen_receive_failure('PRIVATE_OPERATION', PrivateException('PRIVATE_MESSAGE'), host)
     assert metric._value.get() == before + 1
     assert 'PRIVATE_' not in str(OMI_LISTEN_RECEIVE_FAILURES_TOTAL.collect())
+
+
+@pytest.mark.anyio
+async def test_restart_flushes_partial_pcm_before_archive_teardown(monkeypatch):
+    tail = b'\x01\x00' * 32
+    frames = _FramesWebSocket([{'bytes': tail}, {'type': 'websocket.disconnect', 'code': 1012}])
+    host = SimpleNamespace(
+        request=SimpleNamespace(websocket=frames, uid='synthetic', codec='pcm16', sample_rate=16000),
+        state=SimpleNamespace(
+            active=True,
+            close_code=1001,
+            current_conversation_id=None,
+            last_audio_received_time=None,
+            first_audio_byte_timestamp=None,
+            last_usage_record_timestamp=None,
+            audio_ring_buffer=None,
+        ),
+        limits=SimpleNamespace(ws_receive_timeout=1.0),
+        is_multi_channel=False,
+        use_custom_stt=False,
+        audio_bytes_send=None,
+        start_live_transcription=lambda: None,
+    )
+    receiver = ListenReceiver(host, [], {})
+    events = []
+
+    async def flush(buffer, *, force=False):
+        if force:
+            events.append(bytes(buffer))
+            buffer.clear()
+
+    async def archive_teardown():
+        events.append('archive teardown')
+
+    monkeypatch.setattr(receiver, '_flush_stt_buffer', flush)
+    # SCA-10543 hands off pending writes via leave(); the older PR base still calls close().
+    teardown = 'leave' if hasattr(receiver.raw_archive, 'leave') else 'close'
+    monkeypatch.setattr(receiver.raw_archive, teardown, archive_teardown)
+    monkeypatch.setattr(receiver, '_drain_stt_sockets', AsyncMock())
+    set_product_telemetry_client_for_tests(_TelemetryClient())
+    await receiver.receive_data()
+    assert host.state.close_code == 1012
+    assert events == [tail, 'archive teardown']

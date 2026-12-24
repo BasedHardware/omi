@@ -4,6 +4,8 @@ from collections.abc import Iterable
 
 from google.cloud.firestore_v1 import FieldFilter
 
+BATCH_READ_SECONDS = 2.0
+
 
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
@@ -32,6 +34,10 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
     # For a full Home page with historical deletions, point misses would
     # double billed reads. Query document IDs in groups of at most 30.
     grouped = budget is not None and len(keys) >= 10
+    if budget is not None and budget.large_conversation_page and budget.remaining_seconds <= BATCH_READ_SECONDS:
+        # Near the deadline use one BatchGet for up to 100 keys. Charge every
+        # point read and require an explicit result even for missing keys.
+        probe = grouped = False
     size = 30 if grouped else 100
     deleted = set()
     for start in range(0, len(keys), size):
