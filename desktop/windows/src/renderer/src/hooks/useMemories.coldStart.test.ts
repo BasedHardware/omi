@@ -5,7 +5,10 @@ import { renderHook, cleanup, waitFor, act } from '@testing-library/react'
 // The hook fetches via memoriesBulk.fetchAllMemoriesPaged; stub that seam so the
 // revalidating fetch resolves deterministically without a network call.
 const fetchAllMemoriesPaged = vi.fn()
-vi.mock('../lib/memoriesBulk', () => ({
+const session = vi.hoisted(() => ({ currentUser: { uid: 'userA' } }))
+vi.mock('../lib/firebase', () => ({ auth: session }))
+vi.mock('../lib/memoriesBulk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/memoriesBulk')>()),
   fetchAllMemoriesPaged: (...a: unknown[]) => fetchAllMemoriesPaged(...a)
 }))
 vi.mock('../lib/apiClient', () => ({
@@ -26,6 +29,7 @@ const mem = (id: string): unknown => ({
 })
 
 beforeEach(() => {
+  session.currentUser = { uid: 'userA' }
   localStorage.clear()
   // Fresh module cache per test (the singleton survives across tests in a file).
   resetMemoriesCache()
@@ -74,6 +78,7 @@ describe('useMemories — cold-start cache-first', () => {
     localStorage.setItem(KEY_A, JSON.stringify([mem('a-secret')]))
     // A different account signs in (teardown resets the in-memory cache).
     resetMemoriesCache()
+    session.currentUser = { uid: 'userB' }
     localStorage.setItem(LAST_UID_KEY, 'userB')
 
     const { result } = renderHook(() => useMemories())
@@ -94,6 +99,22 @@ describe('useMemories — cold-start cache-first', () => {
     await act(async () => {
       resetMemoriesCache()
     })
+    expect(result.current.memories).toEqual([])
+  })
+
+  it('drops a completed snapshot if teardown resets the cache before publication', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+    memoriesCacheState.loaded = true
+    const { result } = renderHook(() => useMemories())
+    fetchAllMemoriesPaged.mockResolvedValueOnce([mem('old')])
+    await act(async () => {
+      const refresh = result.current.refresh()
+      resetMemoriesCache()
+      await refresh
+    })
+    expect(memoriesCacheState.loaded).toBe(false)
+    expect(memoriesCacheState.list).toBeNull()
+    expect(localStorage.getItem(KEY_A)).toBeNull()
     expect(result.current.memories).toEqual([])
   })
 

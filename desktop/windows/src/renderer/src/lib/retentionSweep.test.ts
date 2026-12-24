@@ -18,7 +18,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./firebase', () => ({ auth: { currentUser: { uid: 'owner' } } }))
 vi.mock('./apiClient', () => ({ omiApi: { get: h.get, delete: h.del } }))
-vi.mock('./memoriesBulk', () => ({
+vi.mock('./memoriesBulk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./memoriesBulk')>()),
   incompleteConversationPage: () => false,
   listTruncatedFromResponse: () => false,
   fetchAllMemories: h.fetchAllMemories,

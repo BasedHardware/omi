@@ -253,6 +253,30 @@ it.each([
   expect(localDelete).not.toHaveBeenCalled()
 })
 
+it.each(['cycle', 'truncated', 'failed'])(
+  'cancels all cleanup after a %s cursor walk',
+  async (reason) => {
+    list.mockResolvedValue(response([spoken]))
+    listLocals.mockResolvedValue([synced])
+    detail.mockResolvedValue(response(spoken))
+    memories
+      .mockResolvedValueOnce(response([junk], { 'X-Omi-Memory-Next-Cursor': 'a' }))
+      .mockResolvedValueOnce(response([], { 'X-Omi-Memory-Next-Cursor': 'b' }))
+    if (reason === 'failed') memories.mockRejectedValueOnce(new Error('offline'))
+    else if (reason === 'cycle')
+      memories.mockResolvedValueOnce(response([], { 'X-Omi-Memory-Next-Cursor': 'a' }))
+    else memories.mockResolvedValueOnce(response([], { 'X-Omi-List-Truncated': 'true' }))
+    await run()
+    expect(memories.mock.calls.map(([config]) => config.params)).toEqual([
+      { limit: 500, offset: 0 },
+      { limit: 500, cursor: 'a' },
+      { limit: 500, cursor: 'b' }
+    ])
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(localDelete).not.toHaveBeenCalled()
+  }
+)
+
 it('still removes junk after a complete memory walk', async () => {
   list.mockResolvedValue(response([spoken]))
   memories.mockResolvedValueOnce(response([junk]))

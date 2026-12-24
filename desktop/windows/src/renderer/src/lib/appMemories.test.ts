@@ -99,7 +99,7 @@ describe('purgeAppMemories', () => {
           return { status: 200, data: [] }
         })
       await purgeAppMemoriesOnce()
-      expect(omiApiGet).toHaveBeenCalledTimes(2)
+      expect(omiApiGet).toHaveBeenCalledTimes(reason === 'foreign row' ? 1 : 2)
       expect(omiApiDelete).not.toHaveBeenCalled()
       expect(localStorage.getItem(flag)).toBeNull()
     }
@@ -173,6 +173,7 @@ describe('purgeAppMemories', () => {
 
     await expect(purgeAppMemories()).rejects.toThrow()
     expect(omiApiGet).toHaveBeenLastCalledWith('/v3/memories', {
+      __canSend: expect.any(Function),
       params: { limit: 500, cursor: 'next' }
     })
     expect(omiApiDelete).not.toHaveBeenCalled()

@@ -1,4 +1,7 @@
 import { omiApi } from './apiClient'
+import { auth } from './firebase'
+import { cache } from './memoriesCache'
+import { getCacheUid } from './persistentCache'
 import type { Memory } from '../hooks/useMemories'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -21,7 +24,7 @@ async function waitInterruptible(ms: number, shouldStop?: () => boolean): Promis
 export type MemoriesResponse = { data: unknown; headers?: Record<string, unknown> }
 
 export type FetchMemoriesOptions = {
-  /** Automatic cleanup must never plan deletions from a partial snapshot. */
+  /** Also require the full row shape needed to plan automatic cleanup. */
   requireComplete?: boolean
   /** Route used by the explicit history reader when the caller needs ledger rows. */
   path?: '/v3/memories' | '/v3/memories/ledger-history'
@@ -48,8 +51,20 @@ export function canonicalLifecycleFromResponse(response: MemoriesResponse): bool
   return value === undefined ? null : value === 'true'
 }
 
+function continuationHeader(response: MemoriesResponse, name: string): string | undefined {
+  const values = Object.entries(response.headers ?? {}).filter(
+    ([key]) => key.toLowerCase() === name
+  )
+  if (!values.length) return undefined
+  const value = values[0][1]
+  // Axios can coalesce repeated response headers into one comma-separated value.
+  if (values.length !== 1 || typeof value !== 'string' || !/^[^,\s]+$/.test(value.trim()))
+    throw new Error(MEMORY_TRUNCATED_MESSAGE)
+  return value.trim()
+}
+
 export function nextMemoryCursor(response: MemoriesResponse): string | undefined {
-  return headerValue(response.headers, MEMORY_NEXT_CURSOR_HEADER)
+  return continuationHeader(response, MEMORY_NEXT_CURSOR_HEADER)
 }
 
 // A malformed completeness flag cannot prove a page is complete.
@@ -74,59 +89,72 @@ export function incompleteConversationPage(response: MemoriesResponse, limit: nu
   )
 }
 
-// Page through every memory. GET /v3/memories clamps `limit` to at most 500
-// (no first-page 5000 expansion — that caused prod GET 504s). Request the
-// server max page on every call and advance `offset` by items actually received.
-// Dedupes by id; stops on empty page or zero new ids; throws when the final
-// response was cut short by the server's read budget (X-Omi-List-Truncated).
+// Only servers without a cursor use the legacy offset walk. The two orderings
+// can disagree for equal timestamps, so never switch modes partway through.
 const MEMORIES_PAGE_LIMIT = 500
 const MAX_MEMORY_PAGES = 10_000
-//
-// `onResponse` fires for every raw page response so a caller (the Memories page)
-// can read capability headers off the first page without a second request.
-// It is the single source of truth for "fetch every
-// memory": the display hook (useMemories) and the bulk export/purge paths all go
-// through it, so the pagination contract can never drift between them again.
+
+// Sign-out resets the cache before Firebase signs out and keeps the last UID.
+// A late response must not rehydrate that cache, even on a same-UID sign-in.
+export function captureMemorySession(): () => boolean {
+  const { generation } = cache
+  const owner = auth.currentUser
+  const uid = getCacheUid()
+  return () =>
+    cache.generation === generation &&
+    auth.currentUser === owner &&
+    getCacheUid() === uid &&
+    (!uid || owner?.uid === uid)
+}
+
 export async function fetchAllMemoriesPaged(
   onResponse?: (res: MemoriesResponse) => void,
   options: FetchMemoriesOptions = {}
 ): Promise<Memory[]> {
+  const uid = auth.currentUser?.uid
+  const isCurrent = captureMemorySession()
+  if (!uid?.trim() || !isCurrent()) throw new Error('Memory list requires a signed-in owner')
   const byId = new Map<string, Memory>()
   const path = options.path ?? '/v3/memories'
   let offset = 0
   let cursor: string | undefined
-  let pageCount = 0
-  while (pageCount < MAX_MEMORY_PAGES) {
+  const seenCursors = new Set<string>()
+  for (let pageCount = 0; pageCount < MAX_MEMORY_PAGES; pageCount++) {
     const params: Record<string, string | number> = { limit: MEMORIES_PAGE_LIMIT }
     if (cursor) params.cursor = cursor
     else params.offset = offset
-    const r = await omiApi.get(path, { params })
-    onResponse?.(r)
+    const config = { params, __canSend: isCurrent }
+    const r = await omiApi.get(path, config)
+    if (!isCurrent()) throw new Error('Memory session changed')
     const nextCursor = nextMemoryCursor(r)
-    const lastTruncated = listTruncatedFromResponse(r)
-    const page = (Array.isArray(r.data) ? r.data : (r.data?.memories ?? [])) as Memory[]
-    if (options.requireComplete) {
-      if (
-        r.status !== 200 ||
-        !Array.isArray(r.data) ||
-        lastTruncated ||
-        (!nextCursor && flagged(r, 'x-omi-has-more')) ||
-        (nextCursor && nextCursor === cursor)
-      )
-        throw new Error(MEMORY_TRUNCATED_MESSAGE)
-    }
-    pageCount++
-    let added = 0
+    const hasMore = continuationHeader(r, 'x-omi-has-more')?.toLowerCase()
+    // Older readers also accepted a plain { memories: [...] } envelope. Never
+    // discard unknown pagination metadata or accept an envelope for cleanup.
+    const page = (
+      !options.requireComplete &&
+      Array.isArray(r.data?.memories) &&
+      Object.keys(r.data).length === 1
+        ? r.data.memories
+        : r.data
+    ) as Memory[]
+    if (
+      r.status !== 200 ||
+      !Array.isArray(page) ||
+      listTruncatedFromResponse(r) ||
+      (hasMore !== undefined && hasMore !== String(!!nextCursor)) ||
+      continuationHeader(r, 'x-omi-next-cursor') ||
+      (nextCursor && (offset > 0 || seenCursors.has(nextCursor)))
+    )
+      throw new Error(MEMORY_TRUNCATED_MESSAGE)
+
+    onResponse?.(r)
     for (const m of page) {
+      if (typeof m?.id !== 'string' || !m.id.trim() || byId.has(m.id))
+        throw new Error(MEMORY_TRUNCATED_MESSAGE)
+      if (m.uid !== uid) throw new Error('Memory owner mismatch')
       if (
         options.requireComplete &&
-        (!m ||
-          typeof m.id !== 'string' ||
-          !m.id.trim() ||
-          byId.has(m.id) ||
-          m.is_locked !== false ||
-          typeof m.uid !== 'string' ||
-          !m.uid.trim() ||
+        (m.is_locked !== false ||
           typeof m.created_at !== 'string' ||
           !Number.isFinite(Date.parse(m.created_at)) ||
           typeof m.updated_at !== 'string' ||
@@ -137,40 +165,20 @@ export async function fetchAllMemoriesPaged(
             (!Array.isArray(m.tags) || m.tags.some((tag) => typeof tag !== 'string'))))
       )
         throw new Error('Incomplete memory row during cleanup')
-      if (m.id && !byId.has(m.id)) {
-        byId.set(m.id, m)
-        added++
-      }
+      byId.set(m.id, m)
     }
-    // A server-side filter may yield an empty physical page while the cursor
-    // advances, so keep following an explicit continuation cursor.
+    // Filtered windows can be empty. Only the absence of a continuation
+    // ends a cursor walk, even when the terminal page is full.
     if (nextCursor) {
-      if (nextCursor === cursor) {
-        // An unchanged cursor means the server cannot continue (budget spent);
-        // with the truncated flag set that must not masquerade as a complete list.
-        if (lastTruncated) throw new Error(MEMORY_TRUNCATED_MESSAGE)
-        break
-      }
+      seenCursors.add(nextCursor)
       cursor = nextCursor
-      continue
+    } else if (cursor || page.length === 0) {
+      return [...byId.values()]
+    } else {
+      offset += page.length
     }
-    // A cursor walk ends with the first complete response without a next cursor.
-    if (options.requireComplete && cursor) break
-    if (page.length === 0 || added === 0) {
-      // Only the LAST response's flag matters: in offset mode a truncated page
-      // still advances by rows received, so a later complete page recovers and
-      // the final empty page ends the walk cleanly.
-      if (lastTruncated) throw new Error(MEMORY_TRUNCATED_MESSAGE)
-      break
-    }
-    offset += page.length
   }
-  if (pageCount >= MAX_MEMORY_PAGES) {
-    throw new Error(
-      'Memory pagination exceeded the client safety bound; resume with a server cursor'
-    )
-  }
-  return [...byId.values()]
+  throw new Error('Memory pagination exceeded the client safety bound; resume with a server cursor')
 }
 
 // Convenience wrapper for callers that only need the full list (export/purge).

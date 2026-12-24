@@ -1,9 +1,9 @@
 import type { LocalConversation } from '../../../shared/types'
 import { auth } from './firebase'
-import { cache } from './memoriesCache'
 import { getCacheUid } from './persistentCache'
 import { omiApi } from './apiClient'
 import {
+  captureMemorySession,
   fetchAllMemories,
   deleteMemoriesPaced,
   incompleteConversationPage,
@@ -177,9 +177,7 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
   if (trigger === 'scheduled' && mode !== 'live') return
   const owner = auth.currentUser
   if (!owner?.uid || owner.uid !== getCacheUid()) return
-  const { generation } = cache
-  const sameOwner = (): boolean =>
-    cache.generation === generation && auth.currentUser === owner && getCacheUid() === owner.uid
+  const sameOwner = captureMemorySession()
   running = true
   try {
     const [locals, memories] = await Promise.all([
