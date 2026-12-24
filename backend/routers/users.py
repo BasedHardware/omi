@@ -2058,9 +2058,7 @@ def test_daily_summary(
         uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [
-            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
-        ]
+        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2455,9 +2453,7 @@ def regenerate_daily_summary(
             uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
         )
     if conversations_data:
-        conversations_data = [
-            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
-        ]
+        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 

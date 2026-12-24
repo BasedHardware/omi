@@ -33,10 +33,12 @@ type CopyLookup interface {
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	NativeDocs *docstore.Store
-	pool       *pgxpool.Pool
-	queue      *queue.Store
-	Plans      *PlanReader
+	ObserveDeletion func(stage, outcome string)
+	ReadDeletion    func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
+	NativeDocs      *docstore.Store
+	pool            *pgxpool.Pool
+	queue           *queue.Store
+	Plans           *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
