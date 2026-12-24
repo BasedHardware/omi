@@ -5,13 +5,26 @@ import time
 import firebase_admin.auth
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
+from starlette.routing import Match
+from starlette.types import Scope
 
 from config import pro_referral as program
 from utils import referrals
 from utils.other import endpoints as auth
 
-router = APIRouter(tags=['referrals'])
+
+class ReferralRoute(APIRoute):
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        # Match main's missing route before FastAPI parses the body or resolves auth.
+        match, child = super().matches(scope)
+        if match != Match.NONE and self.endpoint is not capture_referral and not program.qa_pair():
+            return Match.NONE, {}
+        return match, child
+
+
+router = APIRouter(tags=['referrals'], route_class=ReferralRoute)
 
 
 class ReferralLinkResponse(BaseModel):
@@ -44,6 +57,8 @@ def get_referral_link(uid: str = Depends(auth.get_current_user_uid)) -> Referral
 
 @router.get('/r/{code}', response_class=RedirectResponse, status_code=302, include_in_schema=False)
 def capture_referral(code: str) -> RedirectResponse:
+    if not program.qa_pair():
+        return RedirectResponse('https://app.omi.me/login', status_code=302)
     uid = referrals.resolve(code)
     if uid:
         referrals.track(uid, 'Referral Link Opened')
@@ -62,9 +77,7 @@ def claim_referral(body: ReferralClaimRequest, uid: str = Depends(auth.get_curre
     created = account.user_metadata.creation_timestamp
     eligible = (
         uid != inviter
-        and not account.disabled
-        and account.provider_data
-        and (account.email_verified or account.phone_number)
+        and referrals.verified(account)
         and created is not None
         and 0 <= time.time() - created / 1000 <= 86400
     )

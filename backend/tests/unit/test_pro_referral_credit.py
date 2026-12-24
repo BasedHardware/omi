@@ -28,7 +28,10 @@ def test_paid_or_trial_defers_without_mutation(subscription):
     assert set(patch) == {program.CREDIT} and not grants
     user.update(patch)
     user['subscription'] = {'plan': 'unlimited_v2', 'current_period_end': NOW + 10000000}
-    assert program.credit_patch(user, NOW + 1000) == ({}, [])
+    updated, grants = program.credit_patch(user, NOW + 1000)
+    user.update(updated)
+    assert not grants and user[program.CREDIT] == {'seconds': program.MONTH, 'pending': ['friend']}
+    assert program.credit_patch(user, NOW + 1001) == ({}, [])
     user['subscription'] = {'plan': 'basic'}
     patch, grants = program.credit_patch(user, NOW + 10000001)
     assert grants == ['friend']

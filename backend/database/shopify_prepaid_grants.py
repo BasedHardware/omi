@@ -14,7 +14,7 @@ from typing import Any, Optional
 from google.api_core.exceptions import AlreadyExists, Conflict
 from google.cloud.firestore_v1 import FieldFilter, transactional
 
-from config import shopify_prepaid_grant as grant_config
+from config import pro_referral, shopify_prepaid_grant as grant_config
 from config.subscription_promo import PROMO_FIELD
 from database import go_paid_release, redis_db
 from database._client import get_firestore_client, run_transactional
@@ -174,7 +174,9 @@ def claim_grant(
     @transactional
     def _claim(transaction) -> tuple[str, Optional[int]]:
         grant_snapshot = grant_ref.get(transaction=transaction)
-        user_snapshot = user_ref.get(transaction=transaction, field_paths=USER_FIELDS)
+        protect_credit = pro_referral.enabled(uid)
+        fields = [*USER_FIELDS, pro_referral.CREDIT] if protect_credit else USER_FIELDS
+        user_snapshot = user_ref.get(transaction=transaction, field_paths=fields)
         grant = grant_snapshot.to_dict() if grant_snapshot.exists else None
         if not grant or grant.get('shadow'):
             return MISSING, None
@@ -204,7 +206,15 @@ def claim_grant(
                 and stored.get('current_period_end') == trial['trial_end']
             ):
                 stored = {}
-        if grant_config.has_live_paid_plan(stored, user.get(PROMO_FIELD), clock):
+        # A purchased month takes precedence over referral access, including
+        # when Stripe or Play restored the referral as the subscription floor.
+        bank = pro_referral.bank_promo(user, int(clock.timestamp())) if protect_credit else {}
+        if bank and trial:
+            # A referral must never admit a previously blocked trial-overlap mutation.
+            return HAS_PLAN, None
+        if bank and pro_referral.restored_promo(stored, user[PROMO_FIELD]):
+            stored = {}
+        if grant_config.has_live_paid_plan(stored, None if bank else user.get(PROMO_FIELD), clock):
             return HAS_PLAN, None
         days = int(grant.get('days') or 0)
         plan = grant.get('plan') or grant_config.PLAN
@@ -232,7 +242,7 @@ def claim_grant(
             'shopify_order_id': grant.get('order_id'),
         }
         if user_snapshot.exists:
-            transaction.update(user_ref, {PROMO_FIELD: promo})
+            transaction.update(user_ref, {**bank, PROMO_FIELD: promo})
         else:
             transaction.set(user_ref, {PROMO_FIELD: promo}, merge=True)
         go_paid_release.owe(transaction, client, uid)

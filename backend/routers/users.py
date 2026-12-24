@@ -1397,12 +1397,18 @@ async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse
     if mode == 'off':
         return False
     try:
-        if response.subscription.plan != PlanType.basic and not (
-            shopify_grant_config.is_live(mode)
-            and getattr(response.subscription, 'stripe_subscription_id', None)
-            and await read_billing_db(subscription_mutation.trial_overlap_enabled, uid)
-        ):
-            return False
+        if response.subscription.plan != PlanType.basic:
+            if not shopify_grant_config.is_live(mode):
+                return False
+            if getattr(response.subscription, 'stripe_subscription_id', None):
+                if not await read_billing_db(subscription_mutation.trial_overlap_enabled, uid):
+                    return False
+            elif not pro_referral.enabled(uid) or getattr(response.subscription, 'provider', None):
+                return False
+            else:
+                promo = await read_billing_db(get_user_subscription_promo, uid) or {}
+                if promo.get('source') != pro_referral.PROGRAM or promo.get('status') != 'active':
+                    return False
         return await shopify_prepaid_grants.auto_claim_for_user(uid)
     except Exception as error:  # noqa: BLE001 - never break the subscription route
         logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
@@ -1631,11 +1637,13 @@ async def _user_subscription_response(
     # First, reconcile any "basic but actually unlimited" inconsistencies against Stripe once.
     is_mobile = x_app_platform in ('ios', 'android')
     raw_subscription = await read_billing_db(get_user_subscription, uid)
-    stripe_snapshot = {} if is_mobile else None
+    stripe_snapshot = {} if is_mobile or pro_referral.enabled(uid) else None
     await reconcile_basic_plan_with_stripe(uid, raw_subscription, stripe_snapshot=stripe_snapshot)
 
     if pro_referral.enabled(uid):
-        await read_billing_db(referrals.reconcile, uid)
+        snapshot = stripe_snapshot or {}
+        settled = snapshot.get('id') if snapshot.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES else None
+        await read_billing_db(referrals.reconcile, uid, settled)
 
     # Then re-evaluate using our normal "valid subscription" semantics.
     subscription = await read_billing_db(get_user_valid_subscription, uid)

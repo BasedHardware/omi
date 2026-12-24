@@ -166,12 +166,15 @@ class StrictFirestoreDocument:
             # Additive v3 classification metadata uses the same field-mask
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
+            # Allow the QA credit projection only in combination with a supported writer mask.
+            if supported_field_paths[:3] == ['subscription', 'subscription_promo', 'referral_credit']:
+                supported_field_paths = ['subscription', *supported_field_paths[3:]]
             if supported_field_paths not in (
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
                 ['stripe_checkout_intent', 'stripe_customer_id'],
                 ['subscription', 'stripe_checkout_state'],
-                ['subscription', 'subscription_promo', 'referral_credit'],
+                ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo', 'referral_credit'],
                 [
                     'referral',
                     'referral_speech_at',
@@ -213,6 +216,14 @@ class StrictFirestoreDocument:
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
                 ['subscription', 'stripe_renewal_state', 'stripe_customer_id'],
+                [
+                    'subscription',
+                    'stripe_renewal_state',
+                    'stripe_customer_id',
+                    'paid_since',
+                    'first_week_trialing',
+                    'first_week_pending_paid_start',
+                ],
                 ['subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],

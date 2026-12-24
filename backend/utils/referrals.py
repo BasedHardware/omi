@@ -8,6 +8,8 @@ import os
 import re
 from typing import TYPE_CHECKING
 
+import firebase_admin.auth
+
 from config import pro_referral as program
 from database import referrals
 from database.conversation_effect_fence import ConversationEffectSource
@@ -49,8 +51,41 @@ def track(uid: str, event: str, **properties: str | int) -> None:
     emit_product_event(uid=uid, event=event, properties={'program': program.PROGRAM, **properties})
 
 
-def apply(uid: str, *, inviter: str | None = None, completed_speech: ConversationEffectSource | None = None) -> bool:
-    events = referrals.apply_referral(uid, inviter=inviter, completed_speech=completed_speech)
+def verified(account: firebase_admin.auth.UserRecord) -> bool:
+    return bool(not account.disabled and account.provider_data and (account.email_verified or account.phone_number))
+
+
+def _verified_inviter(uid: str) -> bool:
+    try:
+        return verified(firebase_admin.auth.get_user(uid))
+    except firebase_admin.auth.UserNotFoundError:
+        return False
+
+
+def apply(
+    uid: str,
+    *,
+    inviter: str | None = None,
+    completed_speech: ConversationEffectSource | None = None,
+    settled_stripe_id: str | None = None,
+) -> bool:
+    if not program.enabled(uid):
+        return False
+    # With exactly two members the other account can be checked before the
+    # transaction. Bind the claim to that pair so a rotated QA pair cannot earn it.
+    other = next(iter(program.qa_pair() - {uid}))
+    if inviter and inviter != other:
+        return False
+    eligible = (inviter is not None or completed_speech is not None) and _verified_inviter(other)
+    if inviter and not eligible:
+        return False
+    events = referrals.apply_referral(
+        uid,
+        inviter=inviter,
+        completed_speech=completed_speech,
+        verified_partner=other if eligible else None,
+        settled_stripe_id=settled_stripe_id,
+    )
     for member, role in events:
         if role == 'claimed':
             track(member, 'Referral Claimed')
@@ -68,7 +103,7 @@ def qualifying_speech(conversation: 'Conversation') -> bool:
         and not conversation.summary_retryable
         and conversation.kind in (None, 'conversation')
         and conversation.content_kind in (None, 'conversation')
-        and not conversation.external_data
+        and not (conversation.external_data and 'text' in conversation.external_data)
         and any(seg.end > seg.start and bool(seg.text.strip()) for seg in conversation.transcript_segments)
     )
 
@@ -78,14 +113,15 @@ def on_completion(uid: str, conversation: 'Conversation') -> None:
         source = ConversationEffectSource(
             conversation.id, conversation.sync_content_revision, conversation.finalization_owner_epoch
         )
-        reconcile(uid, completed_speech=source)
+        # The durable fanout must retry a failed receipt before acknowledging delivery.
+        apply(uid, completed_speech=source)
 
 
-def reconcile(uid: str, *, completed_speech: ConversationEffectSource | None = None) -> None:
+def reconcile(uid: str, settled_stripe_id: str | None = None) -> None:
     try:
-        apply(uid, completed_speech=completed_speech)
+        apply(uid, settled_stripe_id=settled_stripe_id)
     except Exception:
-        # A referral outage must not block subscription reads or delivery of a conversation.
+        # A referral outage must not block subscription reads.
         record_fallback(
             component='other',
             from_mode='referral_reconciliation',
