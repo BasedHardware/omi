@@ -179,7 +179,8 @@ print(f"{str(ci_full).lower()}\t{str(full_ci).lower()}\t{group_pr_numbers}")
     else
       echo "::warning::Could not read PR labels; ci:full is not applied to backend unit selection."
     fi
-    emit pr "" "" "pull request changed files"
+    # UNIT_MODE reaches both the planner and the shard selector.
+    emit pr "" "" "pull request changed files (graph hops: ${BACKEND_PR_SELECTION_HOPS:-2})"
     ;;
   push)
     if [ "${REF:-}" != refs/heads/main ]; then

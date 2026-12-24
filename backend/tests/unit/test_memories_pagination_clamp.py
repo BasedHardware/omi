@@ -13,6 +13,8 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -253,6 +255,33 @@ def test_first_page_falls_back_to_offset_read_when_historical_scan_unavailable()
     assert result == ['memory-from-offset-read']
     service.read_page.assert_called_once()
     service.read.assert_called_once()
+
+
+@pytest.mark.parametrize("size", [0, 300, 500])
+@pytest.mark.parametrize("offset", [0, 500])
+def test_only_degraded_first_page_is_marked_incomplete(size, offset):
+    service = MagicMock()
+    service.read_page.side_effect = MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical")
+    service.read.return_value = list(range(size))
+    budget = MagicMock(truncated=False)
+    scope = types.SimpleNamespace(device_scope='all', client_device_id=None)
+    with (
+        patch.object(mem_mod, 'MemoryService', return_value=service),
+        patch.object(mem_mod, '_resolve_get_memories_device_scope', return_value=scope),
+        patch.object(mem_mod, '_validate_device_scope_request'),
+        patch.object(mem_mod, 'list_read_budget_for_request', return_value=budget),
+        patch.object(mem_mod, 'memory_list_response') as serialize,
+    ):
+        mem_mod.get_memories(response=MagicMock(), limit=500, offset=offset, include_archive=True, uid='uid1')
+
+    assert serialize.call_args.args[0] == service.read.return_value
+    headers = serialize.call_args.kwargs['headers']
+    if offset == 0:
+        assert headers[mem_mod.OMI_LIST_TRUNCATED_HEADER] == mem_mod.OMI_LIST_TRUNCATED_VALUE
+    else:
+        assert mem_mod.OMI_LIST_TRUNCATED_HEADER not in headers
+    assert 'X-Omi-Memory-Next-Cursor' not in headers
+    budget.observe.assert_called_once_with('truncated' if offset == 0 else 'complete')
 
 
 def test_first_page_scan_row_budget_does_not_fall_back_to_offset_read():

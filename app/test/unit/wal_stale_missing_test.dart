@@ -32,10 +32,15 @@ void main() {
     final nowSecs = start.millisecondsSinceEpoch ~/ 1000;
     final stuck = wal(nowSecs - 901)..retryCount = walMaxAutoRetries;
     final onDeviceStuck = wal(nowSecs - 1200)..onDeviceOnly = true;
+    final keptLinked = wal(nowSecs - 1300)
+      ..onDeviceOnly = true
+      ..keptForAllowance = true
+      ..conversationId = 'conversation';
     final sync = LocalWalSyncImpl(Listener(), now: () => start, staleWalTelemetry: events.add)
       ..testWals = [
         stuck,
         onDeviceStuck,
+        keptLinked,
         wal(nowSecs - 60),
         wal(nowSecs - 2000, status: WalStatus.synced),
         wal(nowSecs - 2000, status: WalStatus.uploaded),
@@ -44,13 +49,14 @@ void main() {
       ];
     sync.reportStaleMissingWals(trigger: 'startup');
     expect(events, hasLength(1));
-    expect(events.single, containsPair('pending_wal_count', 2));
+    expect(events.single, containsPair('pending_wal_count', 3));
     expect(events.single, containsPair('exhausted_retry_count', 1));
-    expect(events.single, containsPair('on_device_only_count', 1));
-    expect(events.single['processing'], {'cloud': 1, 'phoneCapture': 1});
+    expect(events.single, containsPair('on_device_only_count', 2));
+    expect(events.single, containsPair('kept_linked_count', 1));
+    expect(events.single['processing'], {'cloud': 1, 'phoneCapture': 1, 'phoneBackup': 1});
     expect(stuck.status, WalStatus.miss);
     expect(stuck.retryCount, walMaxAutoRetries);
-    expect(sync.testWals, hasLength(7));
+    expect(sync.testWals, hasLength(8));
   });
   test('foreground reports after readiness, throttles noise, and repeats while stuck', () async {
     var now = start;

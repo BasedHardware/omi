@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
+  isCompletedUpload: vi.fn(),
   del: vi.fn(),
   fetchAllMemories: vi.fn(),
   deleteMemoriesPaced: vi.fn(),
@@ -22,11 +23,15 @@ vi.mock('./memoriesBulk', () => ({
   deleteMemoriesPaced: h.deleteMemoriesPaced
 }))
 vi.mock('./preferences', () => ({ getPreferences: h.getPreferences }))
-vi.mock('./pageCache', () => ({ invalidateConversationsCache: h.invalidateConversationsCache }))
+vi.mock('./pageCache', () => ({
+  invalidateConversationsCache: h.invalidateConversationsCache,
+  isCompletedUpload: h.isCompletedUpload
+}))
 
 import { maybeStartRetentionSweep, runRetentionSweep } from './retentionSweep'
 
 const listLocalConversations = vi.fn()
+const pruneSyncedRecording = vi.fn(async () => true)
 const deleteLocalConversation = vi.fn(async () => {})
 
 /** Every backend call the sweep can make, from either of its two fetch paths. */
@@ -39,8 +44,10 @@ beforeEach(() => {
   listLocalConversations.mockResolvedValue([])
   ;(globalThis as unknown as { window: Record<string, unknown> }).window.omi = {
     listLocalConversations,
+    pruneSyncedRecording,
     deleteLocalConversation
   }
+  h.isCompletedUpload.mockReturnValue(true)
   h.get.mockResolvedValue({ data: [] })
   h.fetchAllMemories.mockResolvedValue([])
   h.deleteMemoriesPaced.mockResolvedValue({ deleted: 0, failed: 0 })
@@ -80,12 +87,21 @@ describe('scheduled passes', () => {
 })
 
 describe('automatic cleanup boundaries', () => {
+  const done = {
+    id: 'short',
+    kind: 'recording',
+    transcript: 'hello',
+    syncState: 'done',
+    cloudId: 'cloud',
+    startedAt: 1,
+    endedAt: 2
+  }
   beforeEach(() => {
     vi.useFakeTimers()
     listLocalConversations.mockResolvedValue([
-      { id: 'short', kind: 'recording', transcript: 'hello' },
-      { id: 'long', kind: 'recording', transcript: 'This recording has five words' },
-      { id: 'chat', kind: 'chat', transcript: '' }
+      done,
+      { ...done, id: 'long', kind: 'recording', transcript: 'This recording has five words' },
+      { ...done, id: 'chat', kind: 'chat', transcript: '' }
     ])
     h.fetchAllMemories.mockResolvedValue([{ id: 'junk', content: 'Uses Warp' }])
     h.get.mockResolvedValue({
@@ -109,8 +125,50 @@ describe('automatic cleanup boundaries', () => {
       await pending
       expect(h.get).not.toHaveBeenCalled()
       expect(h.del).not.toHaveBeenCalled()
-      expect(deleteLocalConversation).toHaveBeenCalledExactlyOnceWith('short')
+      expect(deleteLocalConversation).not.toHaveBeenCalled()
+      expect(pruneSyncedRecording).toHaveBeenCalledExactlyOnceWith('short', 'cloud', 2, 'hello')
       expect(h.deleteMemoriesPaced).toHaveBeenCalledExactlyOnceWith(['junk'], expect.any(Function))
+    }
+  )
+
+  it.each(['live', 'dry-run'])(
+    'keeps unsynced and unfinished recordings in %s',
+    async (retentionMode) => {
+      h.getPreferences.mockReturnValue({ retentionMode })
+      listLocalConversations.mockResolvedValue([
+        ...[undefined, 'local_only', 'pending', 'posting', 'unconfirmed', 'failed'].map(
+          (syncState) => ({ ...done, syncState })
+        ),
+        ...[undefined, null, '', ' '].map((cloudId) => ({ ...done, cloudId })),
+        { ...done, startedAt: 0 },
+        { ...done, endedAt: 1 },
+        { ...done, endedAt: Date.now() + 10000 },
+        { ...done, title: 'renamed' },
+        { ...done, kind: undefined }
+      ])
+      const pending = runRetentionSweep()
+      await vi.runAllTimersAsync()
+      await pending
+      expect(h.isCompletedUpload).not.toHaveBeenCalled()
+      expect(pruneSyncedRecording).not.toHaveBeenCalled()
+      expect(deleteLocalConversation).not.toHaveBeenCalled()
+      if (retentionMode === 'live') {
+        expect(h.deleteMemoriesPaced).toHaveBeenCalledOnce()
+      } else {
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining('0 local recordings'))
+      }
+    }
+  )
+
+  it.each([false, true])(
+    'requires matching server completion, including after a wait (%s)',
+    async (initial) => {
+      h.getPreferences.mockReturnValue({ retentionMode: 'live' })
+      h.isCompletedUpload.mockReturnValueOnce(initial).mockReturnValue(false)
+      await runRetentionSweep('scheduled')
+      expect(h.isCompletedUpload).toHaveBeenCalledWith('short', 'cloud', 'hello')
+      expect(pruneSyncedRecording).not.toHaveBeenCalled()
+      expect(deleteLocalConversation).not.toHaveBeenCalled()
     }
   )
 
@@ -123,6 +181,7 @@ describe('automatic cleanup boundaries', () => {
     expect(h.get).not.toHaveBeenCalled()
     expect(h.del).not.toHaveBeenCalled()
     expect(deleteLocalConversation).not.toHaveBeenCalled()
+    expect(pruneSyncedRecording).not.toHaveBeenCalled()
     expect(h.deleteMemoriesPaced).not.toHaveBeenCalled()
   })
 })

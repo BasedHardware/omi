@@ -7,9 +7,23 @@ it is **manual only** (`workflow_dispatch`, no `push` trigger): Windows has no e
 CI (no Codemagic), so the same workflow also builds the installer on a `windows-latest`
 runner with electron-builder (NSIS).
 
+## Stage a Beta installer for review
+
+Run the workflow on main with `release_mode=draft_beta`. It builds the dispatch
+commit, stamps the version only on the runner and uploads the four verified
+assets to a draft prerelease. It does not push a tag, synchronize the version
+to main or publish an update. The normal release modes still publish directly.
+
+Record the source SHA, release ID, asset IDs and SHA-256 digests. Scan the
+installer with active, up-to-date Defender on an isolated Windows machine,
+then test installation and upgrade. Before approving publication, recheck
+the IDs, digests, manifest, version availability and both update feeds. If any
+asset changed, repeat qualification. Publish the approved draft itself,
+keeping the prerelease flag. Rerunning a build produces different bytes.
+
 ## What it does
 
-On a manual `workflow_dispatch`:
+For `release_now` and `force_release`:
 
 1. **plan-and-tag** (Ubuntu)
    - Finds the latest `v*-windows` tag (the version source of truth).
