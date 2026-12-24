@@ -53,7 +53,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
 | pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
-| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
+| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. One linked to a conversation (`isLinkedAudioKept`) is never transcribed here, because that could make a duplicate; only an upgrade sends it (`releaseLinkedAudioForUpgrade`: all of it on a plan without a monthly limit; newest first, those whose recorded length fits, on the first read after a free account that was out moved to a limited plan, and the rest stays). A new month releases nothing, and a copy with `serverAudio` proof is never sent. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -454,6 +454,10 @@ daily delay. A request consisting entirely of daily probes does not extend
 the recording-wide wait for unsent files. Within a pass, files on a daily
 probe go after all other pending audio and never share its requests, so a pass
 that is cut short sends unseen audio before asking about refused files again.
+
+A job that fails after the server held its file for the monthly allowance (`failedHold`) puts the file on
+the same daily delay, because the answer does not say whether the hold only expired.
+
 Only a file with a known capture time, in the last 3 days before
 `serverSyncLookbackSeconds`, keeps its oldest-first place. Earlier parks have no stored
 reason: a privacy refusal that followed a 503 wait left the same row as a park

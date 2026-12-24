@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/googleapi"
 	gcs "google.golang.org/api/storage/v1"
 
@@ -101,6 +102,40 @@ func validSessionKey(key session.IdempotencyKey) bool {
 // Open reads the staged audio for a chunk.
 func (s SessionObjects) Open(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef) ([]byte, error) {
 	return s.readSessionObject(ctx, a, key, ref, false)
+}
+
+// storedLookups bounds the parallel metadata reads of one Stored call.
+const storedLookups = 64
+
+// Stored reports, for each chunk, whether its staged audio still exists at exactly
+// the generation it names. Any failure but the bucket's own "not found" is an
+// error for the whole call, not an absence.
+func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]bool, error) {
+	stored := make([]bool, len(chunks))
+	group, lookup := errgroup.WithContext(ctx)
+	group.SetLimit(storedLookups)
+	for i, c := range chunks {
+		loc, err := s.reference(a, c.Key, c.Object, false)
+		if err != nil {
+			return nil, errors.Join(err, group.Wait())
+		}
+		group.Go(func() (err error) {
+			stored[i], err = s.exists(lookup, loc, c.Object.Generation)
+			return err
+		})
+	}
+	return stored, group.Wait()
+}
+
+func (s SessionObjects) exists(ctx context.Context, loc address, generation int64) (bool, error) {
+	_, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation").Context(ctx).Do()
+	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, ErrStorageCall
+	}
+	return true, nil
 }
 
 // OpenResult reads the result object for a chunk.

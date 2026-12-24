@@ -1,7 +1,7 @@
 """Offline authority contracts: entitlement snapshots, consent races, retraction and deletion."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -16,6 +16,7 @@ from utils.owner_voice_evidence import authorized_owner_segments, pool_owner_vec
 from utils.manual_speaker_assignments import apply_manual_assignments
 from utils.speaker_learning_policy import authorized_teaching_segments
 from utils.speaker_tag_prompts import service
+from utils.speakers.auto_enroll import MODEL
 from utils.sync import speaker_identity
 from utils import speaker_permissions, executors
 
@@ -184,6 +185,33 @@ def test_owner_correction_rebuilds_profile_in_assignment_transaction(monkeypatch
     assert {path for path, _ in store.transactions[-1].updates} >= {USER, CONV}
 
 
+@pytest.mark.parametrize(
+    'enrolled, kept_version, expected',
+    [(MODEL, None, None), (None, MODEL, None), (MODEL, MODEL, MODEL)],
+    ids=['legacy_confirmation', 'legacy_base', 'all_known'],
+)
+def test_owner_correction_names_the_model_of_the_remaining_pool(monkeypatch, enrolled, kept_version, expected):
+    kept = {'embedding': [0.0, 1.0], 'conversation_id': 'other', 'segment_ids': ['other']}
+    if kept_version:
+        kept['model_version'] = kept_version
+    removed = {'embedding': [0.0, 1.0], 'conversation_id': 'c', 'segment_ids': ['s'], 'model_version': MODEL}
+    # Enrolled after the last pooling, so the stored print is the base and carries its own model name.
+    owner = {
+        'speaker_embedding': [1.0, 0.0],
+        'speaker_embedding_model_version': enrolled,
+        'speaker_embedding_updated_at': NOW,
+        'owner_voice_pooled_at': NOW - timedelta(days=1),
+        'owner_voice_confirmations': [kept, removed],
+    }
+    store = StrictFirestore({USER: owner, CONV: source(), PERSON: {'id': 'p'}})
+    monkeypatch.setattr(conversations, 'record_speaker_review', lambda *a: None)
+    conversations.assign_conversation_speaker('u', 'c', segment_ids=['s'], person_id='p', firestore_client=store)
+    saved = store.rows[USER]
+    assert saved['owner_voice_confirmations'] == [kept]
+    assert saved['speaker_embedding'] == pytest.approx(pool_owner_vectors([[1.0, 0.0], [0.0, 1.0]]))
+    assert saved['speaker_embedding_model_version'] == expected
+
+
 def test_duplicate_owner_delivery_has_one_contribution_and_correction_clears_cold_start(monkeypatch):
     store = StrictFirestore({USER: {}, CONV: source()})
     for _ in range(2):
@@ -199,9 +227,11 @@ def test_duplicate_owner_delivery_has_one_contribution_and_correction_clears_col
             )
             == 1
         )
+    assert store.rows[USER]['speaker_embedding_model_version'] == MODEL
     monkeypatch.setattr(conversations, 'record_speaker_review', lambda *a: None)
     conversations.assign_conversation_speaker('u', 'c', segment_ids=['s'], firestore_client=store)
     assert store.rows[USER]['speaker_embedding'] is None
+    assert store.rows[USER]['speaker_embedding_model_version'] is None
     assert store.rows[USER]['owner_voice_confirmations'] == []
 
 

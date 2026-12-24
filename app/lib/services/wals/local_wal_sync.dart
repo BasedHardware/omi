@@ -1308,6 +1308,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       'exhausted_retry_count': stale.where((w) => w.retryCount >= walMaxAutoRetries).length,
       'coverage_wait_count': stale.where((w) => syncWalHasUnresolvedCoverage(w.filePath)).length,
       'on_device_only_count': stale.where((w) => w.onDeviceOnly).length,
+      'kept_linked_count': stale.where((w) => w.onDeviceOnly && w.keptForAllowance && w.conversationId != null).length,
       'processing': walProcessingCounts(stale),
     };
     try {

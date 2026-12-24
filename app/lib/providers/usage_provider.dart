@@ -138,6 +138,37 @@ class UsageProvider with ChangeNotifier {
     return remaining == null ? allowance.isManaged : remaining > 0;
   }
 
+  /// Sends recordings the free allowance kept on the phone once a paid plan can take them. The
+  /// argument is what the plan has left in seconds, null when it has no monthly limit. A read that
+  /// came before the callback is delivered when it is set.
+  Future<void> Function(int? maxSeconds)? _onUpgradeMinutes;
+  ({int? maxSeconds})? _upgradeMinutes;
+  set onUpgradeMinutes(Future<void> Function(int? maxSeconds)? callback) {
+    _onUpgradeMinutes = callback;
+    _deliverUpgradeMinutes();
+  }
+
+  /// An unlimited plan always can. A limited paid plan (Plus) only on the first read after the
+  /// account was free and out: a new month never spends its minutes on old audio by itself.
+  void _noteUpgradeMinutes(UserSubscriptionResponse subscription) {
+    final plan = subscription.subscription.plan;
+    final allowance = subscription.transcriptionAllowance;
+    if (allowance == null || !allowance.isManaged) return;
+    final remaining = allowance.remainingSeconds;
+    final unlimited = plan.hasUnlimitedTranscription && remaining == null;
+    final upgraded = plan.isPaid && remaining != null && remaining > 0 && PhoneFirst.lastReadWasOut;
+    if (!unlimited && !upgraded) return;
+    _upgradeMinutes = (maxSeconds: remaining);
+  }
+
+  /// Only after the read released the free plan's phone choice, which would hold these uploads back.
+  void _deliverUpgradeMinutes() {
+    final callback = _onUpgradeMinutes, minutes = _upgradeMinutes;
+    if (callback == null || minutes == null) return;
+    _upgradeMinutes = null;
+    unawaited(callback(minutes.maxSeconds));
+  }
+
   /// Process held cloud audio with this month's minutes, newest first (contract §4). Only after
   /// an explicit tap. Refreshes the subscription on every definitive answer.
   Future<CloudHeldProcessOutcome> processCloudHeldAudio({String? conversationId}) async {
@@ -631,6 +662,7 @@ class UsageProvider with ChangeNotifier {
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
     _subscription = null;
+    _upgradeMinutes = null;
     _restoreElsewhere = false;
     _lastPlayRestoreRefusal = null;
     _todayUsage = null;
@@ -806,6 +838,7 @@ class UsageProvider with ChangeNotifier {
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
+      _noteUpgradeMinutes(subscription);
       if (allowanceOwner != null) {
         unawaited(PhoneFirst.recordAllowance(
           owner: allowanceOwner,
@@ -829,6 +862,7 @@ class UsageProvider with ChangeNotifier {
           Logger.debug('Failed to release paywall STT pin: $e');
         }
         if (generation == _sessionGeneration) {
+          _deliverUpgradeMinutes();
           _isSubscriptionLoading = false;
           _scheduleBacklogRefresh();
           notifyListeners();

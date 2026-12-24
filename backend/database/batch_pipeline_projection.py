@@ -68,7 +68,7 @@ from database.sync_ledger import (
 )
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.metrics import OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL
-from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.contracts import ProjectionBinding, text_written_at
 from utils.batch_pipeline.projection_hold_observability import log_projection_hold
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.processing_hold import MAX_HOLD_SECONDS
@@ -79,10 +79,11 @@ from database.batch_pipeline_projection_usage import (
     charge_chain,
     commit_usage,
     extend_chain,
+    paid_on_time,
     usage_stamp,
     billing_parts,
 )
-from database.batch_pipeline_legacy_period import stamped_period, legacy_period
+from database.batch_pipeline_legacy_period import bill_late, late_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -532,6 +533,7 @@ class ProjectionStore:
                         coalesce='min',
                         snapshot_summary=True,
                         eager_if_unheld=True,
+                        content_at=receipt.get('persisted_at'),
                     )
                     transaction.update(
                         session.ledger_ref,
@@ -561,6 +563,7 @@ class ProjectionStore:
                 now=now,
                 new_dispatch=self._backfill_dispatch if backfill else None,
                 snapshot_summary=True,
+                content_at=receipt.get('persisted_at'),
             )
             completed = [*completed, output_id]
             finished = len(completed) == len(output_ids)
@@ -772,6 +775,9 @@ class ProjectionStore:
         sibling_jobs = []
         nonidle_seconds: dict[str, float] = {}
         idle_execution_seconds = 0.0
+        late_seconds: dict[str, float] = {}
+        units: list[tuple[str, dict, float]] = []
+        written: dict[str, float | None] = {}
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -797,9 +803,27 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
+            units.append((sid, job, value))
+            written[sid] = text_written_at(entry)
+            if len(binding.segment_ids) > 1:
+                sibling_jobs.append(job)
+            if job.get('admitted_priority', job.get('priority')) == 0:
+                source = 'sync_fresh'
+        ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
+        paid = paid_on_time(
+            ledger,
+            [
+                (sid, written[sid], value)
+                for sid, job, value in units
+                if not (job.get('idle_backlog') or stamped_period(job) or legacy_period(job))
+            ],
+        )
+        on_time: list[str] = []
+        for sid, job, value in units:
             marker = job.get('idle_backlog')
             period = stamped_period(job)
-            if marker:
+            late = None if sid in paid else late_period(job, now)
+            if marker or late:  # Not speech spoken now: stays out of the live fair-use windows.
                 idle_execution_seconds += value
             if marker and period is None:
                 period = marker['period']
@@ -808,13 +832,12 @@ class ProjectionStore:
                 idle_seconds[period] = idle_seconds.get(period, 0.0) + value
             else:
                 # Older unmarked admissions may predate legacy stamps. The empty key uses intake attribution.
-                period = period or legacy_period(job) or 'intake'
-                nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
-            if len(binding.segment_ids) > 1:
-                sibling_jobs.append(job)
-            if job.get('admitted_priority', job.get('priority')) == 0:
-                source = 'sync_fresh'
-        ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
+                period = period or legacy_period(job)
+                if not period and not late:
+                    on_time.append(sid)
+                months = nonidle_seconds if period else late_seconds
+                period = period or late or 'intake'
+                months[period] = months.get(period, 0.0) + value
         if held and not batch_projection_ledger_owner_matches(
             ledger, binding.job_id, binding.run_token, binding.run_epoch
         ):
@@ -857,6 +880,10 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
+        if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
+            late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
+        for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
+            nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
         deltas = billing_parts(
             stamp,
             intake.get('usage_period'),
@@ -901,7 +928,7 @@ class ProjectionStore:
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
-            **({'nonidle_periods': nonidle_seconds} if held else {}),
+            **({'nonidle_periods': nonidle_seconds, 'on_time_segments': on_time} if held else {}),
             'fair_use_seconds': seconds - idle_execution_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
@@ -1406,6 +1433,7 @@ class ProjectionStore:
                         eager_if_unheld=eager,
                         processing_hold_deadline=hold_owns_delay,
                         pending_writes=notes_writes,
+                        content_at=max((receipt.get('persisted_at') or 0 for receipt in receipts), default=0),
                     )
                     if wake.wake_token:
                         notes_wakes.append((outbox, wake.row_id, wake.wake_token))

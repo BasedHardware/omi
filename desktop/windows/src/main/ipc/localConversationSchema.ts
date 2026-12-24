@@ -15,3 +15,12 @@ export const LOCAL_CONVERSATION_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_local_conversation_created_at
     ON local_conversation(created_at);
 `
+
+// The outbox may have changed while cleanup was waiting. Only prune the
+// exact completed recording the renderer inspected, never a queued retry.
+export const PRUNE_SYNCED_RECORDING = `
+  DELETE FROM local_conversation
+  WHERE id = ? AND kind = 'recording' AND coalesce(title,'') = '' AND sync_state = 'done'
+    AND cloud_id = ? AND trim(cloud_id) <> ''
+    AND ended_at = ? AND started_at > 0 AND ended_at > started_at AND transcript = ?
+`

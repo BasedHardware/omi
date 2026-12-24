@@ -43,12 +43,12 @@ void main() {
     final random = Random(20261222);
     final inventory = WalIndexInventory();
     final slices = WalActiveSlices(inventory);
-    var next = 40;
+    var next = 40, linkedSeen = 0;
     var active = inventory.track([for (var i = 0; i < 40; i++) _wal(i, random)]);
     final retired = inventory.track([]);
     for (var step = 0; step < 2000; step++) {
       final wal = active.isEmpty ? null : active[random.nextInt(active.length)];
-      switch (random.nextInt(14)) {
+      switch (random.nextInt(19)) {
         case 0:
           active.add(_wal(next++, random));
         case 1:
@@ -80,11 +80,61 @@ void main() {
           final previous = active;
           active = inventory.track(active.toList()..shuffle(random));
           previous.clear();
+        case 14 when wal != null:
+          wal.keptForAllowance = !wal.keptForAllowance;
+        case 15 when wal != null:
+          wal.capturedOnDeviceOnly = random.nextInt(4) == 0;
+        case 16 when wal != null:
+          wal.conversationId = random.nextInt(4) == 0 ? null : 'conversation';
+        case 17 when wal != null:
+          wal.audioEvidence = random.nextInt(3) == 0 ? WalAudioEvidence.serverAudio : null;
+        case 18 when wal != null:
+          wal.keptForTranscriptRecovery = !wal.keptForTranscriptRecovery;
         default:
       }
+      if (wal != null && wal.isLinkedAudioKept) linkedSeen++;
       if (random.nextInt(3) == 0) _expectParity(slices, active, 'after step $step');
     }
     _expectParity(slices, active, 'at the end');
+    expect(linkedSeen, greaterThan(10));
+  });
+
+  test('a linked copy the allowance keeps here reaches only the commit judge, until the server proves it', () {
+    final inventory = WalIndexInventory();
+    final slices = WalActiveSlices(inventory);
+    final wal = _wal(1, Random(1))
+      ..status = WalStatus.miss
+      ..storage = WalStorage.disk
+      ..conversationId = 'conversation'
+      ..capturedOnDeviceOnly = false
+      ..onDeviceOnly = true;
+    final active = inventory.track([wal]);
+    List<Set<Wal>> uploads() => [slices.autoUpload, slices.clockRetry, slices.transcriptReleased];
+    slices.sync(active);
+    expect(slices.commitDisk, isEmpty, reason: 'phone-only by choice');
+    final builds = walSliceBuildsForTesting;
+    wal.keptForAllowance = true;
+    slices.sync(active);
+    expect(slices.commitDisk, [wal]);
+    expect(uploads(), everyElement(isEmpty));
+    wal.holdForUser = true;
+    slices.sync(active);
+    expect(slices.commitDisk, isEmpty);
+    wal.holdForUser = false;
+    slices.sync(active);
+    expect(slices.commitDisk, [wal]);
+    wal.audioEvidence = WalAudioEvidence.serverAudio;
+    slices.sync(active);
+    expect(slices.commitDisk, isEmpty);
+    // An upgrade sends the ones without proof back to the upload path.
+    wal
+      ..audioEvidence = null
+      ..keptForAllowance = false
+      ..onDeviceOnly = false
+      ..retryCount = 0;
+    slices.sync(active);
+    expect([slices.commitDisk, slices.autoUpload, slices.clockRetry], everyElement([wal]));
+    expect(walSliceBuildsForTesting, builds, reason: 'each change is one row, never a rebuild');
   });
 
   test('a row listed twice leaves the slices only with its last entry', () {

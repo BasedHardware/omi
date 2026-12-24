@@ -22,6 +22,14 @@ runs against local emulators only. The [shared producer fence and Home receipts]
 cover explicitly marked replay rows. The [loopback session harness](changes/2026-12-21-listend-live-orchestration.md)
 exercises the mobile handler through disconnect and drain. No serving route enrolls these rows.
 
+### Offline recording boundaries
+
+Without a trusted conversation ID, Go Batch joins chunks up to two minutes apart
+only when `source`, `client_device_id`, `is_locked` and `untrusted_capture` match.
+For [guessed capture times](changes/2026-12-24-go-session-binding.md), backend-sync
+sends the decoded file's `recovery_id` in chunk metadata. Only pieces with the
+same nonempty ID can join. A missing ID leaves a guessed chunk on its own.
+
 ## Windowed live transcription deadlines
 
 Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`

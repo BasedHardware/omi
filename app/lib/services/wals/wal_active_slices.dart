@@ -87,7 +87,9 @@ class WalActiveSlices {
     final disk = wal.storage == WalStorage.disk;
     final uploadable = disk && !wal.holdForUser && !wal.onDeviceOnly;
     final unacknowledged = disk && (status == WalStatus.miss || status == WalStatus.uploadRejected);
-    final commit = uploadable &&
+    // A linked copy the monthly allowance keeps on this phone is in no upload slice. The commit judge still
+    // gets it: proof that the server holds the audio stops an upgrade from sending it.
+    final commit = (uploadable || disk && !wal.holdForUser && wal.isLinkedAudioKept) &&
         !wal.playbackCopy &&
         (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0));
     _place(mem, wal, wal.storage == WalStorage.mem);

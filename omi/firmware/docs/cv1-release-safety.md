@@ -193,6 +193,12 @@ reason for overriding it. After a 3.0.9x revert, future releases also need a
 higher signed version (for example 3.1.0). These ten numbers are finite; never
 claim they provide automatic recovery or recover a device that cannot do OTA.
 
+**Sync the pendant before going back to firmware without `date_records_for_read`
+(#29322, `sd_card.c`).** Older firmware sends unsynced recordings from before a
+phone set the clock with the uptime flag. On an account that has never paired
+that pendant, new or not, the app can delete those unread. A fleet revert cannot
+rely on a sync first, so keep that function in the revert candidate.
+
 ## Packaging evidence and local verification
 
 NCS 2.9.0 [`cmake/sysbuild/zip.cmake`](https://github.com/nrfconnect/sdk-nrf/blob/v2.9.0/cmake/sysbuild/zip.cmake)
