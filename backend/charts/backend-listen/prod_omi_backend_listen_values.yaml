@@ -454,6 +454,11 @@ env:
       configMapKeyRef:
         name: prod-omi-backend-config
         key: BATCH_FINAL_PASS_ENABLED
+  - name: LIVE_AUDIO_HOLD_ENABLED
+    valueFrom:
+      configMapKeyRef:
+        name: prod-omi-backend-config
+        key: LIVE_AUDIO_HOLD_ENABLED
   - name: CONVERSATION_SMART_MERGE_FLATTEN_ENABLED
     value: "true"
   - name: SYNC_FINALIZE_TARGET_RECOVERY_ENABLED
