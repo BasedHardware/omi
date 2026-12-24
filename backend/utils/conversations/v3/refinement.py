@@ -41,6 +41,7 @@ def _eligible(row):
                 'v3_unlocked',
                 'v3_process_pending',
                 'v3_process_failed',
+                'v3_quiet_repair',
                 'v3_created_pending',
                 'sync_merged_into',
                 'v3_claims_transferred_to',
