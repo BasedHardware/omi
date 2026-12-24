@@ -29,6 +29,7 @@ from config.policy import kill_switch, sweep_age
 from database.outbox import Claim, EnqueueResult, OutboxKind, Outcome, SweepCounts
 from utils import provider_stt_tasks
 from utils.batch_pipeline.input_retention import age_deleted, invalid_staged_clock, staged_enqueue
+from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.sweep_age import skip_ancient
 
@@ -434,6 +435,13 @@ class FirestoreProviderSttOutbox:
             self._wake(row)
         except Exception as error:
             # The rearm is durable. Sweep recovers a missed wake.
+            record_fallback(
+                component='stt_prerecorded',
+                from_mode='dispatch',
+                to_mode='sweeper',
+                reason='enqueue_failed',
+                outcome='degraded',
+            )
             logger.warning(
                 'event=provider_stt_outbox action=wake outcome=error exception_type=%s', type(error).__name__
             )
