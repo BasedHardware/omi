@@ -389,9 +389,10 @@ class _Save:
                     except NotFound:
                         pass  # Another erasure was first.
             relist = self._relist()
-            PIECES.labels('erased').inc(len(self.unchecked))
-            logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(self.unchecked), relist)
-            for key in {key for key, _ in self.unchecked}:
+            erased = {key for key, _ in self.unchecked}  # A piece can have written several objects.
+            PIECES.labels('erased').inc(len(erased))
+            logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(erased), relist)
+            for key in erased:
                 if self.states.pop(key, None) == 'saved':
                     self.counts['stored'] -= 1
         self.unchecked = []
@@ -472,15 +473,16 @@ class _Save:
         return 'failed' if self.counts['failed'] else published
 
     def _publish(self) -> str:
-        """``saved``, or ``unlisted`` when the last try could not write the playback list: the audio is stored, and the
-        recording plays once its next save lists it."""
+        """``saved``, or ``unlisted`` when the playback list stays unwritten: the audio is stored, and the recording
+        plays once its next save lists it."""
         if self.row.get(GO_SESSION_BINDING) == self.session and self.row.get('private_cloud_sync_enabled') is None:
             # Before the wake below rebuilds a v3 card from the row.
             _mark_synced(self.client, self.uid, self.session, self.target)
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
-        if persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc) != 'error':
+        outcome = persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
+        if outcome not in ('error', 'deferred', 'held', 'too_large'):
             return 'saved'
-        if self.last_try:
+        if self.last_try or outcome == 'too_large':  # Asking again would find the same pieces and the same limit.
             return 'unlisted'
         raise GoAdmissionUnavailable('playback list not written')  # The session stays owed, and the next save lists.
 

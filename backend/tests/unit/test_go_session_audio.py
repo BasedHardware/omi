@@ -609,9 +609,15 @@ def test_a_v3_card_plays_the_audio_saved_on_its_hidden_recording(world, monkeypa
     assert parts[0]['intervals'] == [(1.0, 12.0)] and parts[0]['source']['chunk_timestamps'] == [START, START + 10]
 
 
-def test_a_failed_listing_leaves_the_session_owed(world, monkeypatch):
+def test_a_list_over_its_limit_is_given_up_at_once(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing: 'too_large')
+    assert save() == {'stored': 2, 'unlisted': 1} and world.finished
+
+
+@pytest.mark.parametrize('outcome', ['error', 'deferred', 'held'])
+def test_an_unwritten_list_leaves_the_session_owed(world, monkeypatch, outcome):
     """Nothing drains the list repair queue in production, so only another save can make the recording play."""
-    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing: 'error')
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing: outcome)
     with pytest.raises(GoAdmissionUnavailable) as raised:
         save()
     assert go_session_audio.transient(raised.value) and len(world.stored) == 2 and not world.finished
