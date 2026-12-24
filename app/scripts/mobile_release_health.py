@@ -891,14 +891,12 @@ def check_android_crashlytics(
                      OR (device.model='sdk_gphone16k_arm64' AND operating_system.display_version='16'), FALSE)"""
     sql = f"""
         WITH sessions AS (
-          SELECT application.build_version AS build, COUNT(DISTINCT IF({test_device}, NULL, instance_id)) AS installs,
-                 MAX(event_timestamp) AS latest
+          SELECT application.build_version AS build, COUNT(DISTINCT IF({test_device}, NULL, instance_id)) AS installs
           FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
           WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
           GROUP BY build
         ), errors AS (
           SELECT application.build_version AS build,
-                 MAX(event_timestamp) AS last_event,
                  COUNTIF((is_fatal OR error_type='FATAL') AND (
                    REGEXP_CONTAINS(CONCAT(IFNULL(issue_title,''), ' ', IFNULL(blame_frame.library,'')),
                                    r'(?i)SherpaOnnx|libsherpa-onnx|SIGABRT')
@@ -912,7 +910,13 @@ def check_android_crashlytics(
         )
         SELECT build, COALESCE(installs,0) AS installs, COALESCE(native_fatals,0) AS native_fatals,
                COALESCE(fatal_installs,0) AS fatal_installs, COALESCE(anr_installs,0) AS anr_installs,
-               TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), LEAST(MAX(latest) OVER (), MAX(last_event) OVER ()), MINUTE) AS age_minutes
+               -- Late uploads prove delivery even when the incident predates the rate window.
+               TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), LEAST(
+                 (SELECT MAX(received_timestamp) FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
+                  WHERE received_timestamp BETWEEN TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR) AND CURRENT_TIMESTAMP()),
+                 (SELECT MAX(received_timestamp) FROM `{project}.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
+                  WHERE received_timestamp BETWEEN TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR) AND CURRENT_TIMESTAMP())
+               ), MINUTE) AS age_minutes
         FROM sessions FULL JOIN errors USING (build)
     """
     try:
@@ -930,7 +934,7 @@ def check_android_crashlytics(
                 return CheckResult("crashlytics_bq", "halt", f"Android {build}: Crashlytics NDK fatal")
             # Retain the raw fatal install in the ordinary rate gate below.
             incident = "known Sherpa recurrence on one install, "
-        if not rows or int(rows[0]["age_minutes"]) > 120:
+        if not rows or rows[0].get("age_minutes") is None or not 0 <= int(rows[0]["age_minutes"]) <= 120:
             return CheckResult("crashlytics_bq", "hold", "Android Firebase exports unavailable or stale")
         n = int(candidate["installs"]) if candidate else 0
         if not n:

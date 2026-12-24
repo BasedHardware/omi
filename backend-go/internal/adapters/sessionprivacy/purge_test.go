@@ -301,3 +301,62 @@ func TestLargePurgeReadsTheHoldForEverySlice(t *testing.T) {
 		t.Fatalf("reads=%d slices=%d released=%d reason=%s", reads, slices, released, reason)
 	}
 }
+
+func TestCloseWaitsForUnfinishedSpeechThenPurgesOnlyItsRange(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO queue_tenants(uid) VALUES ('owner'),('other');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+			VALUES ('owner','s','conv',1000,1300,1,1),('owner','next','keep',5000,5100,1,1),('other','s','conv',1000,1300,1,1);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state)
+			VALUES ('owner','done','s',1000,1200,'complete'),('owner','late','s',1200,1300,'pending')`)
+	check := func(step string, want bool) {
+		t.Helper()
+		closed, err := s.CloseConversation(ctx, "owner", "conv")
+		var marked int
+		if countErr := s.pool.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE closed_at IS NOT NULL").Scan(&marked); countErr != nil {
+			t.Fatal(countErr)
+		}
+		if err != nil || closed != want || (marked == 1) != want {
+			t.Fatalf("%s: closed=%t marked=%d %v, want %t", step, closed, marked, err, want)
+		}
+	}
+	check("waiting for compute", false)
+	exec("UPDATE session_chunks SET state='reserved',lease_until=clock_timestamp()+interval '1 minute' WHERE chunk_key='late'")
+	check("being transcribed", false)
+	exec("UPDATE session_chunks SET state='complete',lease_until=NULL WHERE chunk_key='late'; UPDATE sessions SET revision=2,dirty_since=clock_timestamp() WHERE uid='owner' AND session_id='s'")
+	check("words not published", false)
+	exec("UPDATE sessions SET dirty_since=clock_timestamp()-interval '8 days' WHERE uid='owner' AND session_id='s'")
+	check("nothing could publish the words for a week", true)
+	exec("UPDATE sessions SET flushed=2,dirty_since=NULL WHERE uid='owner' AND session_id='s'")
+	check("asked again", true)
+
+	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(context.Context, string, string) error { return nil }
+	for range 2 {
+		if worked, err := s.Purge(ctx, noHold(remove)); !worked || err != nil {
+			t.Fatalf("purge: %t %v", worked, err)
+		}
+	}
+	var left int
+	if err := s.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM sessions WHERE uid='owner' AND session_id='s')+(SELECT count(*) FROM session_chunks)").Scan(&left); err != nil || left != 0 {
+		t.Fatalf("a finished deletion kept %d rows: %v", left, err)
+	}
+	for _, tc := range []struct {
+		start, end float64
+		refused    bool
+	}{{1300, 1400, false}, {900, 1000, false}, {1000, 1200, true}, {1250, 1350, true}} {
+		err := s.Admit(ctx, "owner", []Capture{{Start: tc.start, End: tc.end}}, 120, func() error { return nil })
+		if errors.Is(err, queue.ErrErased) != tc.refused || (err != nil && !tc.refused) {
+			t.Errorf("audio %v-%v: %v, want refused %t", tc.start, tc.end, err, tc.refused)
+		}
+	}
+}

@@ -535,16 +535,16 @@ def _managed_allowance():
 
 
 @pytest.fixture(autouse=True)
-def _stub_transcription_allowance():
+def _stub_transcription_allowance(monkeypatch):
     """The subscription endpoint decorates every snapshot with the one allowance answer (S16).
 
     The resolver reads Firestore through its own bindings, which the per-test patches
     on `users_router.*` do not reach; these tests are about the snapshot itself, so the
     resolver is stubbed at the router seam. The one test that is about the decoration
-    patches its own resolver inside the stub.
+    patches its own resolver over the stub. Both go through monkeypatch: a separate patch is undone
+    first, and the test's undo then leaves the stub in the router for later files.
     """
-    with patch.object(users_router, 'resolve_transcription_allowance', MagicMock(return_value=_managed_allowance())):
-        yield
+    monkeypatch.setattr(users_router, 'resolve_transcription_allowance', MagicMock(return_value=_managed_allowance()))
 
 
 @pytest.fixture(autouse=True)

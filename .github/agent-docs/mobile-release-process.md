@@ -519,7 +519,10 @@ before a session arrives. Compare distinct affected installs against the higher
 of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
 the reference for 1776 and 1783. Below 20 installs a rate breach holds.
 Initial admission may have zero non-test sessions. A hop requires non-test
-sessions. Stale or unreadable exports hold both stages. These checks cannot
+sessions. Both tables must have a Firebase receipt (`received_timestamp`)
+within 120 minutes. A delayed report counts for feed freshness. Its original
+`event_timestamp` determines whether it contributes to the 24-hour rates.
+Missing, stale or unreadable receipts hold both stages. These checks cannot
 expire or be bypassed with a train override.
 
 ### Ladder liveness and automatic brakes (SCA-6956)

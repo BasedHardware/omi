@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildFromSegmentsRequest,
   canTransition,
+  compactSegments,
   findCloudMatch,
   queueForSync,
   syncConversation,
@@ -250,5 +251,34 @@ describe('syncConversation', () => {
     const out = await syncConversation(conv({ segments: [] }), deps)
     expect(out.status).toBe('failed')
     expect(deps.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('compactSegments', () => {
+  const many = (n: number): SyncSegment[] =>
+    Array.from({ length: n }, (_, i) => ({ ...SEGMENTS[i % 2], text: `t${i}`, start: i, end: i + 2 }))
+  const joined = (s: SyncSegment[]): string => s.map((x) => x.text).join(' ')
+
+  it('fits 502 segments into 500 with identical joined text and time span', () => {
+    const input = many(502)
+    const out = compactSegments(input)
+    expect(out).toHaveLength(500)
+    expect(joined(out)).toBe(joined(input))
+    expect(out[0].start).toBe(0)
+    expect(out[499].end).toBe(503)
+    const mixed = out.filter((s) => s.speaker === 'MIXED')
+    expect(mixed).toHaveLength(2)
+    expect(mixed[0]).toMatchObject({ speaker_id: null, is_user: false, person_id: null })
+  })
+
+  it('keeps the speaker of a single-speaker group and the latest end of overlapping lanes', () => {
+    const [a] = SEGMENTS
+    const out = compactSegments([{ ...a, end: 9 }, { ...a, start: 1, end: 2 }], 1)
+    expect(out).toEqual([{ ...a, text: 'hello hello', start: 0, end: 9 }])
+  })
+
+  it('returns a recording that already fits unchanged', () => {
+    const input = many(500)
+    expect(compactSegments(input)).toBe(input)
   })
 })

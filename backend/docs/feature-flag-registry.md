@@ -960,6 +960,7 @@ and an explicit empty literal renders as `''`.
 | `wal_sqlite_store_off` | True keeps the iOS and Android recording index in wals.json and the pendant custody checkpoints in their JSON files; false or absent keeps them in wal_index.sqlite; unreadable uses the last resolved value | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
 | `wal_worker_mutations_off` | True restores legacy recording retention and account purge. False or absent runs file reference counts and bounded unlinks on the SQLite worker. | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Mobile |
 | `web-recorder-reconnect-disabled` | True restores the web recorder's three quick retries then stop. False, absent or unreadable holds up to 120 seconds of audio and retries a dropped connection for five minutes. | web-app | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Churn |
+| `windows_recording_recovery_kill` | Omi flag store (/v1/flags, omi_flags.py): stop Windows recording recovery: segment compaction for long uploads, saving pending recordings before sign-out, and always-on resume after an outage | windows | posthog | inverted | — | — | — | absent (kill) | keep | keep | — | Desktop |
 
 ### config_switch
 
