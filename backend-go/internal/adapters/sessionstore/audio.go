@@ -23,19 +23,19 @@ const (
 	// conversation stopped taking speech, so neither its words nor its audio belong there.
 	transcribed = `c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
 	// unsavedAudio is a published piece of s whose audio is not settled. A piece whose text was not in the
-	// conversation, whose name holds other audio, or whose conversation has cloud sync off, is looked at
-	// again whenever its session is saved.
+	// conversation, whose name holds other audio, or whose conversation has cloud sync off or lists no
+	// saved audio, is looked at again whenever its session is saved.
 	unsavedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND COALESCE(c.result_revision,0)<=s.flushed
-		AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off'))`
+		AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
 )
 
 // AudioStates are the settled outcomes of one piece, and stay queryable on its
-// row. Four mean speech without saved audio: staged_missing, no_retained_text,
-// conflict and row_sync_off. In the last three the owner's data or settings refuse a copy.
+// row. Five mean speech without saved audio: staged_missing, no_retained_text,
+// conflict, row_sync_off and unlisted_card. In the middle three the owner's data or settings refuse a copy.
 func AudioStates() []string {
 	return []string{
 		"saved", "no_words", "staged_missing", "no_retained_text", "conflict",
-		"row_sync_off", "gone", "sync_off", "unsupported_protection",
+		"row_sync_off", "unlisted_card", "gone", "sync_off", "unsupported_protection",
 	}
 }
 
@@ -121,6 +121,22 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 		return c, r.Scan(chunkFields(&c)...)
 	})
 	return row, chunks, err
+}
+
+// OwnsPieces reports whether every key names a transcribed piece of this one
+// session. A piece settled while its owner had cloud sync off does not count, so
+// nothing said then can turn sync on. An absent or deleted session owns none.
+func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, keys []string) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	var owned bool
+	err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM unnest($3::text[]) AS asked(key) WHERE NOT EXISTS (
+		SELECT FROM sessions s JOIN session_chunks c USING (uid,session_id)
+		WHERE s.uid=$1 AND s.session_id=$2 AND s.deleted_at IS NULL AND c.chunk_key=asked.key
+		AND c.audio_state IS DISTINCT FROM 'sync_off' AND `+transcribed+`))`,
+		a.Tenant(), id, keys).Scan(&owned)
+	return owned, err
 }
 
 // SettleAudio records what one save did with each piece. A finished save frees

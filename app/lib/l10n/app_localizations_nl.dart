@@ -9375,6 +9375,29 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Aan het uitzetten…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Druk na het instellen twee keer op Omi om de opname te starten.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Altijd aan';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi neemt automatisch op.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Kan de opnamestatus niet bevestigen. Controleer de verbinding en probeer het opnieuw.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Wanneer moet Omi opnemen?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Op verzoek';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Druk met je telefoon verbonden twee keer op de knop van Omi om de opname te starten of te pauzeren.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Dubbeltik aanpassen';
 
   @override

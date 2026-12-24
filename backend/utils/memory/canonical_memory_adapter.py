@@ -1214,6 +1214,7 @@ def search_canonical_memories(
         keyword_search_memory_ids,
         merge_memory_search_ids,
         require_typesense_projection_ready,
+        score_candidates_by_words,
     )
 
     if budget is not None:
@@ -1317,6 +1318,8 @@ def search_canonical_memories(
     reranked = rrf_rerank(normalized_query, deduplicated, len(deduplicated))
     reranked.sort(key=_canonical_search_result_sort_key)
     if similarity_ranked:  # Keyword ids lead hybrid order, so a shared name outranks the closest memory.
+        if not vector_scores:
+            score_candidates_by_words(normalized_query, reranked)
         reranked.sort(key=lambda candidate: -float(candidate.get("vector_score", 0.0)))
     reranked = reranked[:capped_limit]
     results: List[Dict[str, Any]] = []

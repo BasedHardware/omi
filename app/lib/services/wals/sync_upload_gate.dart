@@ -170,6 +170,14 @@ class SyncUploadGate {
   final Mutex _uploadMutex = Mutex();
   Future<bool>? _reconciliation;
 
+  /// The server failed a job for a file it had held for the monthly allowance. The hold may only
+  /// have expired, and the answer does not say, so the file is tried again once a day.
+  bool failedHold(String? filePath) => _recordingWaits.failedHold(RecordingWaitDeferrals.key(filePath: filePath));
+  Future<void> deferFailedHold(String? filePath) =>
+      _recordingWaits.deferFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
+  Future<void> settleFailedHold(String? filePath) =>
+      _recordingWaits.settleFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
   bool blocksFileRecovery(String? filePath) =>
@@ -492,6 +500,11 @@ class SyncUploadGate {
         }
         SyncJobPoller.instance.validateOwner(result);
         if (sameSession() && !(resuming && result.keptOnDevice)) await _recordingWaits.clear(attemptWaitKeys);
+        if (sameSession() && result.completed != null) {
+          for (final key in fileKeys) {
+            await _recordingWaits.settleFailedHold(key);
+          }
+        }
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {
           // A status GET can establish a new account cooldown during this POST.
           if (!_limiter.isLimited) _limiter.clear();

@@ -18,12 +18,14 @@ class ConversationMarkersUnavailable(RuntimeError):
         return isinstance(self.__cause__, (ListReadBudgetExhausted, DeadlineExceeded, TimeoutError))
 
 
-def _marker_timeout(budget: ListReadBudget | None) -> float:
+def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = False) -> float:
     if budget is None:
         return 2.0
     # Recompute before each RPC, including after a nonempty probe. Allow
     # slow reads past 2 s while leaving time for a retry and row preparation.
-    timeout = min(4.0, budget.remaining_seconds / 2)
+    # Standard deadline queries skip the probe and can use the remaining time.
+    remaining = budget.remaining_seconds
+    timeout = min(BATCH_READ_SECONDS, remaining) if standard_tail else min(4.0, remaining / 2)
     if timeout < LIST_READ_MIN_RPC_SECONDS:
         raise ListReadBudgetExhausted('deadline')
     return timeout
@@ -56,6 +58,15 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
         # Near the deadline use one BatchGet for up to 100 keys. Charge every
         # point read and require an explicit result even for missing keys.
         probe = grouped = False
+    standard_tail = (
+        budget is not None and budget.standard_conversation_page and budget.remaining_seconds <= BATCH_READ_SECONDS
+    )
+    if budget is not None and standard_tail:
+        budget.used_deadline_queries = True
+        # A standard page needs at most two queries for its usual 50 IDs.
+        # Skip the extra probe, without switching to a slower point-read stream.
+        probe = False
+        grouped = True
     size = 30 if grouped else 100
     deleted = set()
     for start in range(0, len(keys), size):
@@ -73,7 +84,7 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
                             budget.visibility_pending = False
                         return set()
                     probe = False
-                timeout = _marker_timeout(budget)
+                timeout = _marker_timeout(budget, standard_tail=standard_tail)
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))

@@ -21,6 +21,8 @@ KILL_SWITCHES = {
     'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED': True,
     # SCA-7612: a free owner's Go-held sync audio is bounded by the edge's monthly allowance, not parked.
     'BATCH_FREE_MONTHLY_GRANT_ENABLED': True,
+    # SCA-7612: off makes the held-audio review a dry run; a paid save then releases as workerd's own plan read allows.
+    'BATCH_GO_COVER_RELEASE_ENABLED': True,
     # SCA-7612: debit Go's ordinary sync speech to the usage ledger so every reader sees it.
     'BATCH_GO_USAGE_PUBLISH_ENABLED': True,
     'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED': True,

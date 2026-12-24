@@ -25,6 +25,10 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
    Only distribution evidence advances the baseline. A failed build can
    retry on the next batch. Manual runs remain independent.
+   Both iOS publishers run `python3 scripts/verify_ios_system_imports.py build/ios/ipa/*.ipa`
+   from `app/` before collecting verified exports in `build/ios/testflight/`.
+   If a strong system import is unknown, check its iOS availability before updating
+   the inventory. Use weak linking and runtime availability checks for newer APIs.
    During an upload key change, set the repository variable
    `ANDROID_INTERNAL_BUILD_PAUSED=true` to omit Android from scheduled, push
    and manual dispatches through this workflow. iOS and production continue.
@@ -52,6 +56,14 @@ before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
 (previously 12). `ANDROID_THIN_LIMIT_HOURS` bounds only the wait for unreadable capture
 metrics on both platforms and defaults to 12 hours per published stage.
 Use positive whole hours. Removing overrides restores the defaults.
+
+To hold one approved iOS build before rollout, set repository variable
+`IOS_PENDING_RELEASE_HOLD` to its exact `X.Y.Z/build` (for example `1.0.621/1926`)
+before the run queues. Confirm `ios=hold (operator hold on approved X.Y.Z/build)`
+in the train summary once admission passes. Only a matching approved build
+stops before phase attachment and release. Android, TestFlight, App Review
+and active rollouts keep their usual checks. Delete the variable to restore
+normal admission on the next run. It is unset by default.
 
 ### Urgent iOS fix and optional must-have notice
 
@@ -217,8 +229,14 @@ The candidate also carries current `main`'s copy of the patch workflow and
 admission tooling (`RELEASE_TOOLING` in that script), because Codemagic runs the
 candidate's own `codemagic.yaml`. None of those files reaches the app binary.
 To ship that candidate as a production patch, push the `release/ota-*` branch
-to `BasedHardware/omi` and run **Mobile App Checks** on it with
-`workflow_dispatch` (once; reruns do not count). The patch workflows read the
+to `BasedHardware/omi` and start **Mobile App Checks** on it once (reruns do
+not count), one candidate at a time:
+`python3 .github/scripts/prepare_mobile_patch.py --dispatch BRANCH --wait-minutes 240`.
+The command waits until no other `release/ota-*` run is queued or running and
+never cancels one. Without `--wait-minutes` it refuses at once. A rehearsal
+starts eight jobs at once and takes about 55 minutes, and four together delayed
+the merge queue (SCA-9202). `gh workflow run` and the Actions page skip this check,
+so do not use them for candidates. The patch workflows read the
 store source from the tag's `Omi OTA base` line and pass it to admission as
 `--patch-base`. A source on `main` keeps the main proofs. A source off `main`
 needs the base to be an ancestor of both current `main` and the source, plus
@@ -480,11 +498,13 @@ existing releases:
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
-  gate. Each later hop requires at least 20 distinct Play Vitals users for
-  the staged build in either the daily or hourly window, regardless of stage age.
-  Play rounds hourly users to tens, so a 10% cohort can stay below 20 for good:
-  when Play is readable and only thin, 20 Firebase installs of the build in 24
-  hours with no fatal or ANR install meet the minimum instead.
+  gate. Each later hop normally requires 20 distinct Play Vitals users in
+  either window. Play rounds hourly users to tens, so small cohorts may
+  stay below 20. If both windows are thin, one step can use 20 non-test
+  Firebase installs of that build in 24h with zero fatal crashes or ANRs.
+  Both Firebase feeds and the latest non-test session must be at most 2h old.
+  Play reads must succeed with no issues or nonzero rates, and capture must
+  pass. Recheck all evidence at every step after its own observation window.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -548,7 +568,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Crashlytics or Play Vitals read error or fewer than 20 observed users (Play Vitals, or clean Firebase installs) on an Android hop (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or insufficient samples in both sources (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.
