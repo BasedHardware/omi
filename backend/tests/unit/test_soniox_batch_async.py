@@ -314,10 +314,10 @@ async def test_timeout_inside_dispatch_is_not_a_submission(monkeypatch):
     from utils.batch_pipeline import vendor_admission
 
     async def slow_check(self, request):
-        await asyncio.sleep(0.5)
+        await asyncio.Event().wait()  # Never answers: only the timeout path is exercised.
         yield request
 
-    monkeypatch.setattr(module, 'DEADLINE_SECONDS', 0.08)
+    monkeypatch.setattr(module, 'DEADLINE_SECONDS', 0.5)
     monkeypatch.setattr(vendor_admission.AudioDispatch, 'async_auth_flow', slow_check)
     handler = AsyncMock()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
