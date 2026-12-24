@@ -935,3 +935,37 @@ def test_telemetry_is_bounded_and_carries_no_ids_or_text(monkeypatch, caplog):
     text = caplog.text
     assert 'event=action_item_identity' in text
     assert not any(secret in text for secret in ('secret-id', 'Call mom', 'Pay rent', 'Buy milk'))
+
+
+@pytest.mark.parametrize('app', ['todoist', 'apple_reminders'])
+def test_quiet_tasks_stay_local_on_retry_and_scheduled_refresh(world, app):
+    from datetime import timedelta
+    from utils.conversations import quiet_repair
+
+    world.default_app = app
+    cid = 'conv-1'
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    old = future - timedelta(days=5)
+    card = _conversation(cid, [_item(BUDGET, future), _item(VENUE, old)])
+    card.v3_quiet_repair = True
+    source = f'users/{UID}/conversations/{cid}'
+    world.store.docs[source] = {'v3_quiet_repair': True}
+    tasks = quiet_repair.prepare_tasks(UID, card)
+    assert card.structured.action_items[0].due_at is None
+    action_items_db.FirestoreActionItems(UID, firestore_client=world.store).create_documents(tasks, quiet_card=cid)
+    assert world.store.docs[source]['tasks_due_date_held'] == 1
+    key = world.ids()[BUDGET]
+    row = world.store.tasks()[key]
+    assert 'due_at' not in row and row['held_due_at'] == future
+    assert world.store.tasks()[world.ids()[VENUE]]['due_at'] == old
+    assert 'held_due_at' not in action_items_db.get_action_item(UID, key)
+    row['description'] = NOTES
+    action_items_db.FirestoreActionItems(UID, firestore_client=world.store).create_documents(tasks, quiet_card=cid)
+    world.monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', lambda *args: False)
+    process_conversation._save_action_items(UID, card, [], ProcessingTrigger.SYNC_UPDATE)
+    world.drain()
+    assert not world.external
+    assert not world.apple_pushes
+    assert action_items_db.get_pending_apple_reminders_sync(UID) == {'pending_export': [], 'synced_items': []}
+    assert not world.reminders
+    assert len(world.store.tasks()) == 2 and world.ids()[NOTES] == key

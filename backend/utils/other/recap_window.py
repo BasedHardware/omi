@@ -149,7 +149,10 @@ def read_window_conversations(
         for row in conversations_db.get_conversations_by_id(uid, missing) or []:
             if not is_pre_pairing_quarantined(row):
                 by_id.setdefault(str(row.get('id')), row)
-    rows = sorted(by_id.values(), key=lambda r: parse_utc(r.get('started_at')) or end)
+    rows = sorted(
+        (row for row in by_id.values() if not row.get('v3_quiet_repair')),
+        key=lambda r: parse_utc(r.get('started_at')) or end,
+    )
     unfinished = [str(r.get('id')) for r in rows if r.get('status') in _UNFINISHED][:MAX_CARRY]
     return rows, unfinished
 
