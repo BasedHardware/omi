@@ -126,23 +126,26 @@ failures retain their existing retry path. Post-commit Redis invalidation errors
 and increment the `invalidation_error` outcome while the acknowledged write
 still returns its result.
 
-`bpp_late_erasure_execute` defaults to `0`. On deploy, writers still register
-artifact receipts with server-owned provenance, create delayed intents, and
-invalidate configured Redis after acknowledged authority Commits. The
-reconciler captures Commit-time scope and keeps it on the intent. Existing
-deletion obligations keep their regular schedule. The new artifact sweep and
-second conversation pass hold durable execution dates in separate queues.
-Eligible rows persist without a TTL while execution is closed. Admission
-and the staging reaper preserve the original reservation deadline when they
-retire an upload marker. Coalescing completion, missing-input reupload restore
-and alias attachment use the same transition. Coalescing retains the original
-object's generation pin when it attaches the receipt to a new segment.
-Alias attachment preserves the deadline on both its result and audio receipts,
-including audio that already retired its marker during admission. A sweep
-can still match these artifacts after a pause past orphan grace.
-If normal retention already deleted an object and left its terminal receipt,
-the sweep clears the receipt and reconciles its mirror without touching storage.
-An absent or invalid address without that cleanup evidence still enters retry.
+Writers register artifact receipts with server-owned provenance, create delayed
+intents, and invalidate configured Redis after acknowledged authority Commits.
+The reconciler captures Commit-time scope and keeps it on the intent. The delayed
+passes always run; there is no execution lever. Admission and the staging reaper
+preserve the original reservation deadline when they retire an upload marker.
+Coalescing completion, missing-input reupload restore and alias attachment use
+the same transition, so a sweep still matches these artifacts after a pause past
+orphan grace. If normal retention already deleted an object and left its terminal
+receipt, the sweep clears the receipt and reconciles its mirror without touching
+storage. An absent or invalid address without that cleanup evidence still enters
+retry.
+
+The delayed conversation pass is one traversal per owner. A purge reads every
+batch row its owner has, so a delete's second pass waits for that owner's daily
+slot. It falls due 10 minutes to 24 hours after the delete (a delete in the 10
+minutes before the slot falls due 10 minutes after the slot instead), and the run
+starts after that, at the next dispatch. Holds and failed runs push it later. One
+run covers up to 200 of the owner's due conversations. The reconciler dispatches one delayed job per
+owner per tick; the covered jobs hold for 6 hours and run on their own if the
+leading run dies.
 
 `omi_batch_pipeline_privacy_post_window_pending` is an exact count of proof,
 artifact execution, and conversation execution work. Artifact execution runs
@@ -167,8 +170,7 @@ Commit). `omi_batch_pipeline_privacy_post_window_outcomes_total{stage,outcome}`
 counts every step. The SCA-6348 done check reads `_proof_due` under 100 and
 `_proof_oldest_due_age_seconds` under 600 for 24 hours.
 `omi-batch-privacy-late-sweep-stalled` pages when, for six hours, a stage has
-due work and settles none of it in any 15-minute window. A paused
-`bpp_late_erasure_execute` with due execution rows fires it.
+due work and settles none of it in any 15-minute window.
 `omi-bpp-account-deletion-overdue` is Sev1 (critical, page) when a pending
 `account_deleted` intent is over 24 hours old. `omi-bpp-late-sweep-census-stale`
 (agent tier) fires when no census is younger than 15 minutes. Exact counts
@@ -183,51 +185,22 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
 
 ## Activation order
 
-1. Start with all four levers at `0`. Deploy the staged-audio fix after full
-   privacy review and record its pause/resume clearance. In an isolated
-   non-production slice, qualify `bpp_late_erasure_execute=100` with the cache
-   off. Verify durable proof, backlog drain, unchanged immediate-delete
-   latency, zero unexpected dead letters, and preservation of desktop and
-   legacy non-recording results. Exercise the alert rule against a synthetic
-   proof failure.
-2. During production qualification, raise only `bpp_tokenless_write_shadow`.
+1. Late erasure has no activation step: it runs wherever the reconciler runs.
+   `BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS=account_deleted` still limits the
+   artifact sweep to deleted accounts; `data_protection` and `recording_policy`
+   intents stay due and are not executed. A restricted pass pages past them, up
+   to four pages of 500 rows (2,000 reads) per tick. Completed erasures cannot be
+   undone. To stop the passes, roll the reconciler hosts back.
+2. During tokenless-write qualification, raise only `bpp_tokenless_write_shadow`.
    Require a timestamped readback of six consecutive hours with evaluated
    comparisons at both `probe` and `lease` and zero `mismatch_outside_window`
-   on `omi_batch_pipeline_privacy_tokenless_write_shadow_total`. Keep erasure
-   execution, cache and audit at `0` throughout shadow qualification.
-3. SCA-8216 stopped the SCA-6348 ramp. Keep `bpp_late_erasure_execute`
-   absent (default `0`) and `BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS=account_deleted`
-   on every reconciler and purge-consumer host. Resuming requires a newly
-   approved bound, the posted staged-audio clearance, clean shadow readback,
-   and isolated qualification. Verify the production Firestore history window
-   and SDK path, measure queued intents and their age, budget the second
-   owner-wide discovery scan, and confirm the dead-letter alerts see their
-   sources. Require the [paired zero-stock gate](#paired-zero-stock-gate).
-   Completed erasures cannot be undone.
-4. When execution is verified, set `bpp_tokenless_write_shadow=0` on the
-   scoped integration canary and enable the approved
-   `bpp_tokenless_write_cache` cohort with `bpp_tokenless_write_audit=100`.
-   Any positive write-shadow percentage on the same service prevents write
-   cache enforcement. Apply the SCA-3891 guard and require completed audits
-   at both sites before expanding.
-
-A value between `0` and `100` opens artifact execution for that share of
-owners, selected by a stable hash of the intent's `uid`; the same owners stay
-selected as the share grows (SCA-6348). Rows outside the share or the reason
-restriction stay due without a new date and use no execution slot; a filtered
-pass pages past them, up to four pages of 500 rows (2,000 reads) per tick. Only `100`
-opens the delayed conversation purge and the migration-epoch repair script,
-which check the lever without an owner. At `100` it drains up to four delayed
-conversation dispatches per tick in addition to the artifact execution and
-proof budgets. Set
-`0` on the dispatcher and task consumer to pause work. New proofs keep
-queueing and an already-started destructive unit may finish. Resume from
-the saved schedules and cursors after Release confirms the rollout conditions.
-Verify the switch on every reconciler-capable service and task consumer before
-the ramp. A Phase 2 build predating the switch is unsafe as a pause mechanism.
-An unresolved remote attempt keeps its account gate while paused. Release
-uses the existing generation-pinned recovery procedure for that attempt when
-execution is authorized again.
+   on `omi_batch_pipeline_privacy_tokenless_write_shadow_total`. Keep cache and
+   audit at `0` throughout shadow qualification.
+3. Then set `bpp_tokenless_write_shadow=0` on the scoped integration canary and
+   enable the approved `bpp_tokenless_write_cache` cohort with
+   `bpp_tokenless_write_audit=100`. Any positive write-shadow percentage on the
+   same service prevents write cache enforcement. Apply the SCA-3891 guard and
+   require completed audits at both sites before expanding.
 
 During the canary, `bpp_tokenless_write_audit` samples enforced hits after
 the transaction succeeds. The lever defaults to zero and accepts 0–100 basis
