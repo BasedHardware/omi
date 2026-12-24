@@ -184,7 +184,12 @@ def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
         assert set(labels).issubset(other)
     for part in receipt["parts"]:
         with zipfile.ZipFile(io.BytesIO(client.store[part["name"]])) as z:
-            notes = z.read("README.txt").decode().split("Not included:")[1].lower()
+            readme = z.read("README.txt").decode()
+            assert (
+                readme.count("If you need any of these categories, reply to your request and we will review it.") == 1
+            )
+            notes = readme.split("Not included:")[1].lower()
+            assert "audio waiting for transcription" in notes and "verify every source" in notes
             assert "desktop screen history" in notes and "original chat attachment files" in notes
             assert "original audio kept separately" in notes
             assert ("intermediate transcription results" in notes) == ("nested_records" not in payload)

@@ -67,10 +67,12 @@ def exclusions(counts: Mapping[str, int | dict[str, int]], *, audio: bool, stagi
     if audio and not staging:
         lines.append("- Original audio kept separately during processing.")
     if audio:
+        lines.append("- Audio waiting for transcription after a usage limit may be missing from this copy.")
         lines.append(
             "- Duplicate uploads and regional copies, temporary audio fragments and cleaned versions of recordings."
         )
     lines += [
+        "- We leave out summaries and other derived text if we cannot verify every source or a source is restricted.",
         "- Desktop screen history, including screenshots, window titles, focus sessions and screen-based coaching.",
         "- Original chat attachment files. Messages may still contain file details or links.",
         "- Chat edit history and delivery logs, speaker matching history and internal copies of earlier transcripts.",
@@ -81,5 +83,7 @@ def exclusions(counts: Mapping[str, int | dict[str, int]], *, audio: bool, stagi
         "- Device diagnostics, import and processing logs, deletion logs and internal search indexes.",
         "- Sign-in credentials, access keys, notification tokens and private connection details.",
         "- Files kept only on a device or by another service. Connected apps may keep their own copies.",
+        "",
+        "If you need any of these categories, reply to your request and we will review it.",
     ]
     return "\n".join(lines)

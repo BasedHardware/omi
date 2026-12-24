@@ -559,7 +559,7 @@ def _readme(
         f"Generated at (UTC): {generated_at.strftime('%Y-%m-%dT%H:%M:%SZ')}",
         "",
         "Included:",
-        "- export.json: the same content as the in-app \"Export All Data\" download:",
+        "- export.json: account data from the in-app export:",
         "  profile, conversations (including discarded ones and recordings metadata),",
         "  memories (including archived), people, action items, tasks, chat messages,",
         "  conversation photo manifests, frame requests and related product history.",

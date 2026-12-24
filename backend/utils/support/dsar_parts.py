@@ -161,7 +161,7 @@ _AUDIO_SUFFIXES = (".batch.bin", ".bin", ".opus", ".mp3", ".wav", ".enc")
 
 _CHECKS = """Keep PARTS.sha256 and every part-*.zip together with their original names.
 One ZIP opens independently even when another is missing. Check every ZIP before using the export.
-If PARTS.sha256 is missing, ask Support for the complete set. Open it as text for file sizes and hashes.
+If PARTS.sha256 is missing, ask Support for it. Open it as text for file sizes and hashes.
 Run the check in the folder with your downloads. Expect one OK per listed ZIP.
 
 Windows PowerShell
@@ -181,7 +181,7 @@ macOS Terminal
 shasum -a 256 -c --strict PARTS.sha256
 
 Download any missing or damaged ZIP again. Extract each ZIP into a separate folder.
-Account JSON is in part-0001.zip. The last ZIP contains the full export notes.
+Account JSON is in part-0001.zip. The last ZIP contains the export notes.
 Open INDEX.html after extracting to find audio by conversation, date and original name.
 When present, audio/audio_manifest.json maps archive_path to original_archive_path.
 """
