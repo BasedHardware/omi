@@ -21,6 +21,6 @@ that refreshes a processing snapshot first.
 
 Behaviour that now matches every other finalized conversation: apps that trigger
 on conversation creation receive uploaded recordings, and a failed job is retried
-or dead-lettered instead of deleting the uploaded row. The job erases an upload deleted
-by its session id, except under a legal hold: then it only stops. If the hold cannot be
-read, it erases nothing and retries.
+or dead-lettered instead of deleting the uploaded row. An upload deleted
+by its session id is erased, by the job or by an inline request. Under a legal hold the row
+is hidden and kept instead. If the hold cannot be read, nothing is erased; the job retries.

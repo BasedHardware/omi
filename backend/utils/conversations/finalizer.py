@@ -36,11 +36,11 @@ from database import finalization_tasks
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.go_conversation_purge import GO_SESSION_BINDING, go_bound
-from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
 from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
+from utils.conversations.deleted_upload import remove_deleted_upload
 from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.duplicate_capture import link_duplicate_captures
@@ -222,8 +222,8 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     """A delete of an uploaded recording wins, by row id or by client session id.
 
     A tombstoned row id is left for the delete that owns it. Only the session id has no owner
-    for the row, so this removes it, unless a legal hold retains the account's data. An unreadable
-    hold raises: the job retries and nothing is erased.
+    for the row, so this removes it. An unreadable legal hold raises: the job retries and nothing
+    is erased.
     """
     session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
     if not session_id:
@@ -234,11 +234,7 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
             return True
         if not conversation_tombstones.is_deleted(uid, session_id):
             return False
-        try:
-            assert_account_deletion_permitted(uid)
-        except LegalHoldActive:
-            return True
-        conversations_db.delete_conversation(uid, conversation_id)
+        remove_deleted_upload(uid, conversation_id)
         return True
 
     return await run_blocking(db_executor, delete_wins)

@@ -118,6 +118,7 @@ from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.conversations import transcribing_hold
+from utils.conversations.deleted_upload import remove_deleted_upload
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
@@ -2497,7 +2498,7 @@ def _process_from_segments_inline(
         if suppress_id is not None:
             logger.info('from_segments_tombstoned_suppress')
             try:
-                conversations_db.delete_conversation(uid, conversation.id)
+                remove_deleted_upload(uid, conversation.id)
             except Exception:
                 logger.warning('from_segments_tombstoned_cleanup_failed')
             return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
