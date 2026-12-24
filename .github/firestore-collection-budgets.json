@@ -724,6 +724,19 @@
       "reviewed": "2026-11-15"
     },
     {
+      "site": "backend/database/batch_pipeline_projection_followup_clock.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Batch pipeline projection",
+      "unit": "one serving process choosing its follow-up start point",
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 20000,
+      "basis": "planning-bound",
+      "source": "SCA-6158: random_open_commit runs once per process start and returns at most 1 row; allow one more read unit per query. Production logged 1,282 process starts in 24 h on 2026-12-22, and this read replaces an earlier 1-row read. 10,000 starts a day across prod and dev => 20,000. Not a runtime cap; revisit if process starts exceed this envelope.",
+      "retention": "Read-only here: existing result rows, no new documents. They are removed by the existing batch pipeline retention and account purge paths.",
+      "reviewed": "2026-12-22"
+    },
+    {
       "site": "backend/database/batch_pipeline_projection_followup_backfill.py",
       "expression": "f'{store.namespace}_results'",
       "collection_pattern": "batch_pipeline_*_results",
