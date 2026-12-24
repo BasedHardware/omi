@@ -21,6 +21,7 @@ from utils.batch_pipeline.pcm_overlap import pcm
 
 OWNER = 'synthetic-owner'
 CONTENT = 'c' * 64
+SPEECH_SECONDS = go_session_repeats.speech_seconds
 NOW = 1_790_000_000.0  # A past capture time: trusted by the clock checks.
 
 
@@ -84,6 +85,7 @@ def held(monkeypatch):
     monkeypatch.setattr(go_session, 'repeats', state.listed)
     monkeypatch.setattr(go_session_repeats, 'fetch_session_audio', state.fetch)
     monkeypatch.setattr(go_session_repeats, 'is_session_item', lambda artifacts, item: True)
+    monkeypatch.setattr(go_session_repeats, 'speech_seconds', lambda unit: 60.0)  # The sounds here are noise.
     return state
 
 
@@ -256,7 +258,6 @@ class Workerd:
         chunks = body[end + len(b',"chunks":[') : -2]
         chunks = json.loads(b'[' + chunks + b']')
         wire['captures'] = [chunk['capture_at'] for chunk in chunks]
-        wire['skipped'] = [chunk['meta'].get('vendor_skip') for chunk in chunks]
         self.posts.append(wire)
         if self.refuse and wire.get('covered_keys'):
             raise go_session.GoAdmissionRefused('covered', reason=go_session.AdmissionFailure.INVALID_COVERED_CHANGED)
@@ -286,7 +287,7 @@ def edge(monkeypatch, held, tmp_path):
     monkeypatch.setattr(batch_coverage, 'decode_for_intake', decoded)
     upload = tmp_path / f'audio_phone_pcm16_16000_1_fs160_{int(NOW - 598)}.bin'
 
-    def admit(platform='ios', audio=b''):
+    def admit(platform='ios', audio=b'', device='phone'):
         frames = (audio[at : at + 320] for at in range(0, len(audio), 320))
         upload.write_bytes(b''.join(struct.pack('<I', len(frame)) + frame for frame in frames))
         return asyncio.run(
@@ -300,7 +301,7 @@ def edge(monkeypatch, held, tmp_path):
                 BatchUnitPolicy(batch_enabled=True),
                 'multi',
                 'omi',
-                'phone',
+                device,
                 False,
                 'fresh',
                 None,
@@ -361,7 +362,6 @@ def test_kill_switch_off_and_other_platforms_send_everything(edge, monkeypatch):
     edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
     edge.units.append(audio_unit(NOW - 598, b))
     edge.admit('macos')
-    assert not edge.held.requests
     monkeypatch.setenv('BATCH_REPEAT_AUDIO_TRIM_ENABLED', 'false')
     edge.admit()
     assert all('covered_keys' not in wire and wire['captures'] == [NOW - 598] for wire in edge.workerd.posts)
@@ -391,7 +391,7 @@ def key_of(unit):
     return go_session.chunk_key(OWNER.encode(), unit.wav, unit.capture_at)
 
 
-@pytest.mark.parametrize('switch', ['on', 'trim off', 'receipt lookup off'])
+@pytest.mark.parametrize('switch', ['on', 'trim off', 'receipt lookup off', 'no device'])
 def test_retry_is_cut_by_its_receipt_without_the_stored_audio(edge, monkeypatch, switch):
     b, c = samples(3, 2), samples(1, 3)
     whole = edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
@@ -404,7 +404,8 @@ def test_retry_is_cut_by_its_receipt_without_the_stored_audio(edge, monkeypatch,
         monkeypatch.setenv('BATCH_REPEAT_AUDIO_TRIM_ENABLED', 'false')
     if switch == 'receipt lookup off':
         monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'off')
-    assert edge.admit().status_code == 202
+    retry = {'platform': None, 'device': None} if switch == 'no device' else {}
+    assert edge.admit(**retry).status_code == 202
     first, again = edge.workerd.posts
     assert again['chunk_keys'] == first['chunk_keys'] == sorted([whole, tail])
     assert again['covered_keys'] == [whole] and again['captures'] == [NOW - 595]
@@ -504,26 +505,25 @@ def test_retry_with_an_early_clock_keeps_its_first_time(held):
     assert plan.covered == {key('same length')} and not plan.unfinished
 
 
-@pytest.mark.parametrize('trimmed', [True, False])
-def test_short_new_speech_left_by_trimming_is_still_transcribed(edge, monkeypatch, trimmed):
+@pytest.mark.parametrize('speech, whole', [(0.0, False), (0.5, True), (1.99, True), (2.0, False)])
+def test_leftover_with_too_little_speech_keeps_the_unit_whole(edge, monkeypatch, speech, whole):
+    # By itself a vendor route (under 2 s) or a GPU recovery (under 1 s) would drop it as silent.
     from utils.batch_pipeline import recovery_disposition
 
-    b, c = samples(5, 2), samples(1, 3)
-    if trimmed:
-        edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
-        edge.units.append(audio_unit(NOW - 598, b + c))
-    else:  # A short piece the phone sent by itself is skipped, as before.
-        edge.units.append(audio_unit(NOW - 593, c))
-    route = (SimpleNamespace(provider_service='soniox'), True, None)
-    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: route)
+    b, c = samples(5, 2), samples(3, 3)
+    monkeypatch.setattr(go_session_repeats, 'speech_seconds', SPEECH_SECONDS)
     monkeypatch.setattr(
         recovery_disposition,
         'inspect_audio',
-        lambda item, wav: (None, None, [{'start': 0.0, 'end': item.duration_seconds}]),
+        lambda item, wav: (None, None, [{'start': 0.0, 'end': speech}] if speech else []),
     )
+    edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    edge.units.append(audio_unit(NOW - 598, b + c))
+    before = counted('short')
     edge.admit()
     [wire] = edge.workerd.posts
-    assert wire['captures'] == [NOW - 593] and wire['skipped'] == [not trimmed]
+    assert wire['captures'] == ([NOW - 598] if whole else [NOW - 593]) and ('covered_keys' not in wire) == whole
+    assert counted('short') - before == (8 if whole else 0)
 
 
 def test_too_many_covered_chunks_send_the_upload_whole(edge, monkeypatch):

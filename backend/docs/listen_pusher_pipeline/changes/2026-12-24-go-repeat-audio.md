@@ -10,8 +10,8 @@ sample by sample, and leaves out only what it proves identical. The upload names
 - **Only finished audio counts.** Pending, reserved and held pieces are sent again whole.
 - **Any doubt sends the audio whole:** a failed lookup, read or comparison, a deleted or merged recording, or a
   covered chunk that changed before the commit (`covered_changed`).
-- **A short new part is still transcribed.** On a vendor route a piece with under 2 s of speech is skipped; what is
-  left after trimming is exempt, because it would have been transcribed inside the longer piece.
+- **Too little new speech sends the audio whole.** A piece with under 2 s of speech is dropped as silent on a vendor
+  route, and under 1 s on a GPU recovery. If trimming would leave such a piece, nothing is trimmed.
 - **A retry is cut by its own receipt.** Its list of pieces is fixed, and any other cut is refused. `workerd` returns
   the keys and times on the receipt, and the edge sends exactly those pieces. It needs no stored audio, which expires.
 
@@ -20,4 +20,4 @@ default; off sends every new upload whole and still cuts retries by their receip
 `backend-sync` does not: if a trimmed upload's new piece fails, its retries get 503 until this version is back.
 
 **Metric.** `omi_go_batch_repeat_audio_seconds_total{outcome}`: `trimmed` was left out of an accepted upload,
-`unsure` was sent whole after a failure or a `covered_changed` refusal.
+`unsure` was sent whole after a failure or a `covered_changed` refusal, `short` because too little speech was left.

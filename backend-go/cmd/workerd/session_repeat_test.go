@@ -99,6 +99,20 @@ func TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio(t *testing.T) {
 	// From then on the upload is offered its own receipt and nothing else.
 	own := httptest.NewRecorder()
 	edge.repeats(own, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionRepeatsPath, bytes.NewReader(body)), "owner")
+	var anonymous map[string]any
+	if err := json.Unmarshal(body, &anonymous); err != nil {
+		t.Fatal(err)
+	}
+	anonymous["client_device_id"] = "" // A retry that lost its device header still finds its receipt.
+	bare, err := json.Marshal(anonymous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := httptest.NewRecorder()
+	edge.repeats(lost, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionRepeatsPath, bytes.NewReader(bare)), "owner")
+	if lost.Code != http.StatusOK || lost.Body.String() != own.Body.String() {
+		t.Fatalf("receipt without a device = %d %s", lost.Code, lost.Body)
+	}
 	var again struct {
 		Chunks  []any `json:"chunks"`
 		Receipt *sessionstore.RepeatReceipt

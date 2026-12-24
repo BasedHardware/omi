@@ -29,7 +29,7 @@ func (s sessionHTTP) repeats(w http.ResponseWriter, r *http.Request, uid string)
 		ContentID  string  `json:"content_id"`
 	}
 	if !decodeSessionRequest(w, r, &request) || request.Epoch <= 0 || request.Generation < 0 ||
-		request.Device == "" || len(request.Device) > 256 || len(request.Source) > 64 ||
+		len(request.Device) > 256 || len(request.Source) > 64 ||
 		!sessionstore.ValidKey(session.IdempotencyKey(request.ContentID)) ||
 		!(request.End > request.Start && request.End-request.Start <= 7200) ||
 		math.Abs(request.Start) >= 1e11 || math.Abs(request.End) >= 1e11 {
@@ -43,7 +43,7 @@ func (s sessionHTTP) repeats(w http.ResponseWriter, r *http.Request, uid string)
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
 		receipt, err = s.store.RepeatReceipt(ctx, sc.Admitting(), request.ContentID, request.Epoch)
-		if err != nil || receipt != nil {
+		if err != nil || receipt != nil || request.Device == "" { // Without a device nothing is comparable.
 			return err
 		}
 		chunks, err = s.store.RepeatCandidates(ctx, sc.Admitting(), sessionstore.RepeatQuery{

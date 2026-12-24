@@ -558,18 +558,14 @@ async def admit_session_upload(
     spares: list[str] = []
     if (
         trim_repeats
+        and content_id
         and backfill is None
+        and wal_target is None
+        and decoder is None
+        and not seed.conversation_id
         and not step0_session_cohort_contains(uid)
-        and go_session_repeats.eligible(
-            intake_context,
-            device=device,
-            platform=client_platform,
-            conversation=seed.conversation_id,
-            record=wal_target is not None,
-            decode=decoder,
-            content_id=content_id,
-        )
     ):
+        # Any of these may be the retry of a trimmed upload, with or without its first headers.
         repeats = go_session_repeats.Repeats(
             uid,
             device=device,
@@ -580,6 +576,15 @@ async def admit_session_upload(
             content_id=content_id,
             artifacts=partial(artifacts_for, store),
             conversations=go_session_repeats.conversation_row,
+            compare=go_session_repeats.eligible(
+                intake_context,
+                device=device,
+                platform=client_platform,
+                conversation=seed.conversation_id,
+                record=False,
+                decode=decoder,
+                content_id=content_id,
+            ),
         )
 
     async def resend_whole(trimmed):
@@ -602,12 +607,12 @@ async def admit_session_upload(
     maximum = min(provider_config().max_unit_seconds, go_session.MAX_ADMISSION_UNIT_SECONDS)
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
-        if repeats is not None:
+        if repeats is not None and repeats.comparing:
             try:  # Decoding deletes its inputs.
                 spare_directory, spares = await run_blocking(sync_executor, go_session_repeats.spare_inputs, paths)
             except OSError as error:
                 logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
-                repeats.stop_comparing()
+                repeats.comparing = False
         iterator = decoder(maximum)
         if repeats is not None:
             iterator = repeats.prepare(iterator)
@@ -638,9 +643,7 @@ async def admit_session_upload(
                     seconds = sum(span['end'] - span['start'] for span in spans)
                     evidence_fields = {
                         'vendor_spans': spans,
-                        # What trimming left of a longer unit is sent even when short: whole, it would have been.
-                        'vendor_skip': not spans
-                        or (seconds < min_speech_seconds() and not (repeats is not None and repeats.fragment)),
+                        'vendor_skip': not spans or seconds < min_speech_seconds(),
                     }
                 await run_blocking(
                     sync_executor,

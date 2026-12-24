@@ -4,7 +4,8 @@ A phone that regroups its files on retry sends B again inside A+B's group or bes
 with ``wal_overlap``'s exact PCM proof against the held chunks workerd lists for the same owner, device, source,
 lock and generation; workerd lists only chunks it has already transcribed, so audio still being transcribed is
 sent whole. Only proven-identical samples are removed; the rest keeps its own capture time. The upload
-names the matched chunks as covered, so its receipt follows them. Any failure or doubt sends the unit whole.
+names the matched chunks as covered, so its receipt follows them. Any failure or doubt sends the unit whole. So does
+a leftover with too little speech to stand alone, which a vendor route or a GPU recovery would drop as silent.
 
 A retry is different: its receipt fixes the list of pieces, and any other list is refused for good. It is cut by the
 keys and times on that receipt alone, with no stored audio, whether or not new uploads are being trimmed.
@@ -20,6 +21,7 @@ import time
 from google.api_core.exceptions import NotFound
 from prometheus_client import Counter
 
+from config.batch_pipeline_vendor_failover import min_speech_seconds
 from config.refactor_modes import repeat_audio_trim_enabled
 from utils.batch_pipeline import go_session, pcm_overlap
 from utils.batch_pipeline.audio import RATE
@@ -30,21 +32,24 @@ logger = logging.getLogger(__name__)
 
 SECONDS = Counter(
     'omi_go_batch_repeat_audio_seconds_total',
-    'Go upload seconds compared with held audio: trimmed was proven identical and not sent; unsure was sent whole',
+    'Go upload seconds compared with held audio: trimmed was proven identical and not sent; unsure and short were sent '
+    'whole, after a failure or because too little speech would have been left',
     ['outcome'],
 )
-for _outcome in ('trimmed', 'unsure'):
+for _outcome in ('trimmed', 'unsure', 'short'):
     SECONDS.labels(_outcome)
 
 PLATFORMS = ('ios', 'android')
 MAX_PIECES = 8  # A unit cut into more pieces is sent whole rather than risk the chunk limit.
 PRIOR_CACHE = 2
+MIN_LEFT_SPEECH_SECONDS = 2.0  # Above every floor under which a piece by itself is taken for silence.
 
 
 def eligible(intake_context, *, device, platform, conversation, record, decode, content_id) -> bool:
-    """Uploads that may be trimmed, or may have been: their retries need their receipt whatever the switch says."""
+    """New uploads that may be trimmed. A retry is cut by its receipt whatever this says."""
     return bool(
         content_id
+        and repeat_audio_trim_enabled()
         and pcm_overlap.eligible(
             intake_context,
             device=device,
@@ -67,13 +72,15 @@ class _Held(WorkItem):
 class Repeats:
     """Per upload: trims units against held Go chunks and remembers what it removed and why."""
 
-    def __init__(self, uid, *, device, source, locked, epoch, generation, content_id, artifacts, conversations):
+    def __init__(
+        self, uid, *, device, source, locked, epoch, generation, content_id, artifacts, conversations, compare=True
+    ):
         self.uid = uid
         self.scope = {
             'epoch': epoch,
             'privacy_generation': generation,
             'source': source or '',
-            'client_device_id': device,
+            'client_device_id': device or '',
             'is_locked': bool(locked),
             'content_id': content_id,
         }
@@ -81,11 +88,10 @@ class Repeats:
         self._artifacts = artifacts  # callable returning the staging ArtifactStore, built on first use
         self.conversations = conversations  # callable(uid, conversation_id) -> row or None
         self.covered = set()
-        self.fragment = False  # The unit last handed out is what trimming left of a longer one.
         self.unfinished = False  # A piece on the receipt still needs its audio, and this decode has not made it.
         self.trimmed_seconds = 0.0
         self.received_bytes = 0
-        self._compare = repeat_audio_trim_enabled()  # Off stops new trimming only.
+        self.comparing = compare  # Off stops new trimming only.
         self._asked = False
         self._whole = False
         self._receipt: dict[str, dict] = {}  # The upload's own pieces by key, once an attempt has committed.
@@ -95,9 +101,7 @@ class Repeats:
     def prepare(self, iterator):
         try:
             for unit in iterator:
-                for piece in self.trim(unit):
-                    self.fragment = piece.duration_seconds < unit.duration_seconds
-                    yield piece
+                yield from self.trim(unit)
             self.unfinished = any(not self._receipt[key]['complete'] for key in self.covered & self._receipt.keys())
         finally:
             close = getattr(iterator, 'close', None)
@@ -108,7 +112,7 @@ class Repeats:
         self.received_bytes += len(unit.wav)
         if self._whole:
             return [unit]
-        compare = self._compare and pcm_overlap.trimmable(unit, time.time())
+        compare = self.comparing and pcm_overlap.trimmable(unit, time.time())
         try:
             held = self._held(unit) if not self._receipt and (compare or not self._asked) else []
             if self._receipt:
@@ -117,13 +121,10 @@ class Repeats:
         except Exception as error:
             # Until the first answer there may be a receipt, and trimming a later unit could not match it.
             self._whole = not self._asked
-            SECONDS.labels('unsure').inc(unit.duration_seconds)
+            if self.comparing:
+                SECONDS.labels('unsure').inc(unit.duration_seconds)
             logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
             return [unit]
-
-    def stop_comparing(self):
-        """Trim nothing new. A retry is still cut by its receipt."""
-        self._compare = False
 
     @property
     def by_receipt(self):
@@ -200,6 +201,10 @@ class Repeats:
         if len(ranges) > MAX_PIECES:
             return [unit]
         pieces = list(pcm_overlap.slice_units(unit, ranges))
+        floor = max(MIN_LEFT_SPEECH_SECONDS, min_speech_seconds())
+        if any(0 < speech_seconds(piece) < floor for piece in pieces):
+            SECONDS.labels('short').inc(unit.duration_seconds)
+            return [unit]
         seconds = (count - sum(stop - begin for begin, stop in ranges)) / RATE
         self.covered |= keys
         self.trimmed_seconds += seconds
@@ -259,6 +264,13 @@ class Repeats:
         """The trimmed audio goes again whole: workerd no longer held a covered chunk, or it needs two requests."""
         SECONDS.labels('unsure').inc(self.trimmed_seconds)
         logger.info('event=go_repeat_trim outcome=resent')
+
+
+def speech_seconds(unit):
+    from utils.batch_pipeline.recovery_disposition import inspect_audio
+
+    _, _, spans = inspect_audio(unit, unit.wav)
+    return sum(span['end'] - span['start'] for span in spans)
 
 
 def spare_inputs(paths):
