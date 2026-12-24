@@ -30,8 +30,6 @@ type RepeatQuery struct {
 	Source, Device    string
 	Locked            bool
 	Start, End        float64
-	// ContentID names the upload, so that a retry finds its own receipt.
-	ContentID string
 }
 
 // RepeatChunk is a held chunk an upload may repeat.
@@ -46,42 +44,79 @@ type RepeatChunk struct {
 
 const maxRepeatCandidates = 16
 
+// RepeatReceipt is the fixed list of pieces an earlier attempt of the same
+// content recorded.
+type RepeatReceipt struct {
+	Committed bool          `json:"committed"`
+	Chunks    []RepeatPiece `json:"chunks"`
+}
+
+// RepeatPiece is one key of a receipt. A piece whose row is gone has no capture
+// and counts as complete: only a purge removes it, and that cancels the receipt.
+type RepeatPiece struct {
+	Key      session.IdempotencyKey `json:"key"`
+	Start    *float64               `json:"capture_start"`
+	End      *float64               `json:"capture_end"`
+	Complete bool                   `json:"complete"`
+}
+
+// RepeatReceipt returns the upload's own receipt, or nil before its first
+// attempt. The receipt's list cannot change, so the edge must cut a retry by it:
+// any other cut conflicts on every retry and its failed audio is never
+// transcribed. The rows are listed in any state, because the keys alone prove
+// which samples the edge may send or leave out.
+func (s *Store) RepeatReceipt(ctx context.Context, a queue.Admitting, content string, epoch int64) (*RepeatReceipt, error) {
+	if err := a.Err(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT r.committed,k.key,c.capture_start_s,c.capture_end_s,
+		COALESCE(c.state IN ('complete','silent'),true)
+		FROM session_external_receipts r CROSS JOIN unnest(r.keys) k(key)
+		LEFT JOIN session_chunks c ON c.uid=r.uid AND c.chunk_key=k.key
+		WHERE r.uid=$1 AND r.content_id=$2 AND r.epoch=$3 ORDER BY k.key`, a.Tenant(), content, epoch)
+	if err != nil {
+		return nil, err
+	}
+	var receipt RepeatReceipt
+	receipt.Chunks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (RepeatPiece, error) {
+		var piece RepeatPiece
+		return piece, row.Scan(&receipt.Committed, &piece.Key, &piece.Start, &piece.End, &piece.Complete)
+	})
+	if err != nil || len(receipt.Chunks) == 0 {
+		return nil, err
+	}
+	return &receipt, nil
+}
+
 // RepeatCandidates lists held chunks of the same owner, device, source, lock
 // and privacy generation whose capture meets the query's. Only unbound uploads
 // with a trusted clock qualify, on both sides. Overlap in time is never proof
 // here: the edge compares the audio itself.
-//
-// A retry whose receipt exists is offered only that receipt's own chunks. Its
-// manifest is fixed, so any other cut would conflict with it on every retry and
-// its failed audio would never be transcribed. They passed the scope when it was
-// written, and a merge or a privacy change since does not alter what it holds,
-// so neither is asked again and no conversation is named for the edge to check.
 func (s *Store) RepeatCandidates(ctx context.Context, a queue.Admitting, q RepeatQuery) ([]RepeatChunk, error) {
 	if err := a.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `WITH own AS (SELECT keys FROM session_external_receipts
-		WHERE uid=$1 AND content_id=$9 AND epoch=$2::bigint)
-		SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,c.object_uri||'#'||c.object_generation,c.session_id,
-		CASE WHEN EXISTS (SELECT FROM own) THEN '' ELSE COALESCE(s.conversation_id,'') END
+	rows, err := s.pool.Query(ctx, `SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,
+		c.object_uri||'#'||c.object_generation,c.session_id,COALESCE(s.conversation_id,'')
 		FROM sessions s JOIN session_chunks c ON c.uid=s.uid AND c.session_id=s.session_id
 		WHERE s.uid=$1 AND s.capture_start_s<$4 AND s.capture_end_s>$3
 		AND c.capture_start_s<$4 AND c.capture_start_s>$3-7200 AND c.capture_end_s>$3 AND `+repeatHeld+`
-		AND CASE WHEN EXISTS (SELECT FROM own) THEN EXISTS (SELECT FROM own WHERE c.chunk_key=ANY(own.keys)) ELSE
-		c.metadata->>'source'=$5 AND c.metadata->>'client_device_id'=$6
+		AND c.metadata->>'source'=$5 AND c.metadata->>'client_device_id'=$6
 		AND c.metadata->'is_locked'=to_jsonb($7::boolean) AND c.metadata->>'privacy_generation'=$8::bigint::text
-		AND c.metadata->>'conversation_id'='' AND c.metadata->'untrusted_capture'='false'::jsonb END
-		ORDER BY c.capture_start_s,c.chunk_key LIMIT $10`,
-		a.Tenant(), q.Epoch, q.Start, q.End, q.Source, q.Device, q.Locked, q.Generation, q.ContentID, maxRepeatCandidates)
+		AND c.metadata->>'conversation_id'='' AND c.metadata->'untrusted_capture'='false'::jsonb
+		ORDER BY c.capture_start_s,c.chunk_key LIMIT $9`,
+		a.Tenant(), q.Epoch, q.Start, q.End, q.Source, q.Device, q.Locked, q.Generation, maxRepeatCandidates)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[RepeatChunk])
 }
 
-// heldRepeats loads the upload's covered chunks at commit and locks them. One
-// that is no longer held refuses the whole admission, so the edge sends the
-// audio again instead of a receipt that follows nothing.
+// heldRepeats loads the upload's covered chunks at commit. One that is no longer
+// held refuses the whole admission, so the edge sends the audio again instead of
+// a receipt that follows nothing. It takes no row lock: the caller holds the
+// owner's privacy lock, so no purge can run, and nothing else takes a complete
+// chunk back. Locking chunks before their session could deadlock with settlement.
 func heldRepeats(ctx context.Context, tx pgx.Tx, uid string, details session.UploadDetails) ([]session.Chunk, error) {
 	covered := slices.Compact(slices.Sorted(slices.Values(details.Covered)))
 	if len(covered) == 0 {
@@ -90,7 +125,7 @@ func heldRepeats(ctx context.Context, tx pgx.Tx, uid string, details session.Upl
 	rows, err := tx.Query(ctx, "SELECT "+chunkColumns+` FROM session_chunks c
 		JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1 AND c.chunk_key=ANY($3::text[]) AND `+repeatHeld+`
-		ORDER BY c.chunk_key FOR NO KEY UPDATE OF c`, uid, details.EngineEpoch, covered)
+		ORDER BY c.chunk_key`, uid, details.EngineEpoch, covered)
 	if err != nil {
 		return nil, err
 	}

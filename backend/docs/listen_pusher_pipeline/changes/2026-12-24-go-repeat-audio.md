@@ -10,12 +10,12 @@ sample by sample, and leaves out only what it proves identical. The upload names
 - **Only finished audio counts.** Pending, reserved and held pieces are sent again whole.
 - **Any doubt sends the audio whole:** a failed lookup, read or comparison, a deleted or merged recording, or a
   covered chunk that changed before the commit (`covered_changed`).
-- **A retry is cut by its own receipt.** Its list of pieces is fixed, so once a receipt exists only the chunks it
-  names are offered. Without this, a failed upload would be refused on every retry.
+- **A retry is cut by its own receipt.** Its list of pieces is fixed, and any other cut is refused. `workerd` returns
+  the keys and times on the receipt, and the edge sends exactly those pieces. It needs no stored audio, which expires.
 
 **Rollout.** Install `workerd` first, then `backend-sync`. No migration. `BATCH_REPEAT_AUDIO_TRIM_ENABLED` is on by
-default; off sends every upload whole. If it is turned off after an upload was trimmed and that upload's new piece
-then fails, its retries are refused until it is on again.
+default; off sends every new upload whole and still cuts retries by their receipt. Going back to an older
+`backend-sync` does not: if a trimmed upload's new piece fails, its retries get 503 until this version is back.
 
 **Metric.** `omi_go_batch_repeat_audio_seconds_total{outcome}`: `trimmed` was left out of an accepted upload,
 `unsure` was sent whole after a failure or a `covered_changed` refusal.

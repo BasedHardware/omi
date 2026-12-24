@@ -5,6 +5,7 @@ from dataclasses import replace
 import hashlib
 import json
 import random
+import struct
 from types import SimpleNamespace
 
 from google.api_core.exceptions import NotFound
@@ -36,6 +37,7 @@ class Held:
 
     def __init__(self):
         self.chunks, self.audio, self.rows, self.requests = [], {}, {}, []
+        self.receipt = None
         self.fail_read = None
 
     def add(self, name, start, data, *, conversation=''):
@@ -57,11 +59,18 @@ class Held:
 
     def listed(self, uid, request):
         self.requests.append(request)
+        if self.receipt is not None:
+            return [], self.receipt
         return [
             c
             for c in self.chunks
             if c['capture_start'] < request['capture_end'] and c['capture_end'] > request['capture_start']
-        ]
+        ], None
+
+    def admitted(self, *pieces, committed=True):
+        """The receipt workerd lists for a retry; a piece is (key, start, end, complete)."""
+        names = ('key', 'capture_start', 'capture_end', 'complete')
+        self.receipt = {'committed': committed, 'chunks': [dict(zip(names, piece)) for piece in pieces]}
 
     def fetch(self, artifacts, item):
         if self.fail_read is not None:
@@ -201,15 +210,28 @@ def test_untrusted_clock_is_never_compared(held):
     b = samples(3, 2)
     held.add('A+B', NOW - 600, samples(2, 1) + b)
     unit = replace(audio_unit(NOW - 598, b), recovery_id='guessed')
-    assert repeats(held).trim(unit) == [unit] and not held.requests
+    plan = repeats(held)
+    assert plan.trim(unit) == [unit] and not plan.covered
 
 
 def test_repeats_reply_is_validated(monkeypatch):
-    replies = iter([None, {'version': 1, 'chunks': [{'key': 'x'}]}])
-    monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: next(replies))
-    assert go_session.repeats(OWNER, {}) == []  # a workerd without the route
-    with pytest.raises(go_session.GoAdmissionUnavailable):
-        go_session.repeats(OWNER, {})
+    piece = {'key': key('a'), 'capture_start': 1.0, 'capture_end': 2, 'complete': True}
+    purged = {**piece, 'capture_start': None, 'capture_end': None}
+    good = {'committed': True, 'chunks': [piece, purged]}
+    bad = [
+        {'chunks': [{'key': 'x'}]},
+        {'chunks': [purged]},
+        {'chunks': [], 'receipt': {'chunks': []}},
+        {'chunks': [], 'receipt': {'committed': True, 'chunks': [{**piece, 'complete': None}]}},
+        {'chunks': [], 'receipt': {'committed': True, 'chunks': [{**piece, 'capture_end': None}]}},
+    ]
+    replies = iter([None, {'chunks': [], 'receipt': good}, *bad])
+    monkeypatch.setattr(go_session, '_call', lambda *a, **k: (reply := next(replies)) and {'version': 1, **reply})
+    assert go_session.repeats(OWNER, {}) == ([], None)  # a workerd without the route
+    assert go_session.repeats(OWNER, {}) == ([], good)
+    for _ in bad:
+        with pytest.raises(go_session.GoAdmissionUnavailable):
+            go_session.repeats(OWNER, {})
 
 
 # Through the Go admission path: the wire and the receipt.
@@ -217,14 +239,17 @@ def test_repeats_reply_is_validated(monkeypatch):
 
 class Workerd:
     def __init__(self, held):
-        self.held, self.posts, self.refuse = held, [], False
+        self.held, self.posts, self.refuse, self.lookup_down = held, [], False, False
 
     def __call__(self, method, path, uid, body=b'', **kwargs):
         if path == '/internal/batch/session-receipt':
             request = json.loads(body)
             return {'version': 1, **request, 'receipt': None}
         if path == go_session.REPEATS_PATH:
-            return {'version': 1, 'chunks': self.held.listed(uid, json.loads(body))}
+            if self.lookup_down:
+                raise go_session.GoAdmissionUnavailable('down')
+            chunks, receipt = self.held.listed(uid, json.loads(body))
+            return {'version': 1, 'chunks': chunks, 'receipt': receipt}
         assert path == go_session.ADMISSION_PATH
         end = body.index(b',"chunks":[')
         wire = json.loads(body[:end] + b'}')
@@ -237,7 +262,7 @@ class Workerd:
 
 
 @pytest.fixture
-def edge(monkeypatch, held):
+def edge(monkeypatch, held, tmp_path):
     monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'on')
     monkeypatch.delenv('BATCH_REPEAT_AUDIO_TRIM_ENABLED', raising=False)
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
@@ -251,14 +276,21 @@ def edge(monkeypatch, held):
     monkeypatch.setattr(triggers, 'admits_new', lambda *args: False)
     workerd = Workerd(held)
     monkeypatch.setattr(go_session, '_call', workerd)
-    units = []
-    monkeypatch.setattr(batch_coverage, 'decode_for_intake', lambda paths, maximum, **kwargs: iter(list(units)))
+    units, decode = [], batch_coverage.decode_for_intake
 
-    def admit(platform='ios'):
+    def decoded(paths, maximum, **kwargs):  # The real decoder reads the upload unless a test names the units.
+        return iter(list(units)) if units else decode(paths, maximum, **kwargs)
+
+    monkeypatch.setattr(batch_coverage, 'decode_for_intake', decoded)
+    upload = tmp_path / f'audio_phone_pcm16_16000_1_fs160_{int(NOW - 598)}.bin'
+
+    def admit(platform='ios', audio=b''):
+        frames = (audio[at : at + 320] for at in range(0, len(audio), 320))
+        upload.write_bytes(b''.join(struct.pack('<I', len(frame)) + frame for frame in frames))
         return asyncio.run(
             go_session_intake.admit_session_upload(
                 OWNER,
-                ['upload.bin'],
+                [str(upload)],
                 None,
                 EnginePin('go', 1),
                 SimpleNamespace(generation=0),
@@ -281,7 +313,7 @@ def edge(monkeypatch, held):
             )
         )
 
-    return SimpleNamespace(admit=admit, units=units, workerd=workerd, held=held)
+    return SimpleNamespace(admit=admit, units=units, workerd=workerd, held=held, directory=tmp_path)
 
 
 @pytest.mark.parametrize('platform', ['ios', 'android'])
@@ -327,9 +359,9 @@ def test_kill_switch_off_and_other_platforms_send_everything(edge, monkeypatch):
     edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
     edge.units.append(audio_unit(NOW - 598, b))
     edge.admit('macos')
+    assert not edge.held.requests
     monkeypatch.setenv('BATCH_REPEAT_AUDIO_TRIM_ENABLED', 'false')
     edge.admit()
-    assert not edge.held.requests
     assert all('covered_keys' not in wire and wire['captures'] == [NOW - 598] for wire in edge.workerd.posts)
 
 
@@ -351,3 +383,104 @@ def test_exact_retry_of_a_trimmed_upload_returns_its_first_receipt(edge, monkeyp
     assert json.loads(edge.admit().body) == receipt
     assert len(edge.held.requests) == requests and len(edge.workerd.posts) == 1
     assert first['job_id'] == go_session.upload_handle([whole])
+
+
+def key_of(unit):
+    return go_session.chunk_key(OWNER.encode(), unit.wav, unit.capture_at)
+
+
+@pytest.mark.parametrize('switch', ['on', 'trim off', 'receipt lookup off'])
+def test_retry_is_cut_by_its_receipt_without_the_stored_audio(edge, monkeypatch, switch):
+    b, c = samples(3, 2), samples(1, 3)
+    whole = edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    edge.units.append(audio_unit(NOW - 598, b + c))
+    edge.admit()
+    tail = key_of(audio_unit(NOW - 595, c))
+    edge.held.admitted((whole, NOW - 600, NOW - 595, True), (tail, NOW - 595, NOW - 594, False))
+    edge.held.audio.clear()  # The older piece's audio has expired; it is not needed.
+    if switch == 'trim off':
+        monkeypatch.setenv('BATCH_REPEAT_AUDIO_TRIM_ENABLED', 'false')
+    if switch == 'receipt lookup off':
+        monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'off')
+    assert edge.admit().status_code == 202
+    first, again = edge.workerd.posts
+    assert again['chunk_keys'] == first['chunk_keys'] == sorted([whole, tail])
+    assert again['covered_keys'] == [whole] and again['captures'] == [NOW - 595]
+
+
+@pytest.mark.parametrize('committed', [True, False])
+def test_retry_of_an_upload_sent_whole_stays_whole(edge, committed):
+    b = samples(3, 2)
+    edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    unit = audio_unit(NOW - 598, b)
+    edge.units.extend([unit, audio_unit(NOW - 400, samples(1, 5))])
+    edge.held.admitted(*((key_of(u), u.capture_at, u.capture_at + u.duration_seconds, False) for u in edge.units[:1]))
+    edge.held.receipt['committed'] = committed
+    if committed:
+        edge.units.pop()
+    edge.admit()
+    [wire] = edge.workerd.posts
+    assert 'covered_keys' not in wire and wire['captures'] == [u.capture_at for u in edge.units]
+
+
+def test_retry_waits_when_its_receipt_needs_audio_this_decode_did_not_make(edge):
+    unit = audio_unit(NOW - 598, samples(3, 2))
+    edge.units.append(unit)
+    edge.held.admitted((key('other cut'), NOW - 598, NOW - 595, False))
+    response = edge.admit()
+    assert response.status_code == 503 and not edge.workerd.posts
+    # Finished or purged, the piece needs no audio, and the retry gets its receipt.
+    edge.held.admitted((key('other cut'), NOW - 598, NOW - 595, True), (key('purged'), None, None, True))
+    assert edge.admit().status_code == 202
+    [wire] = edge.workerd.posts
+    assert wire['captures'] == [] and wire['covered_keys'] == sorted([key('other cut'), key('purged')])
+
+
+def test_unit_with_a_guessed_clock_still_asks_for_the_receipt(held):
+    unit = replace(audio_unit(NOW - 598, samples(3, 2)), recovery_id='guessed')
+    held.admitted((key_of(unit), NOW - 598, NOW - 595, False))
+    plan = repeats(held)
+    assert list(plan.prepare(iter([unit]))) == [unit]
+    assert len(held.requests) == 1 and not plan.covered and not plan.unfinished
+
+
+def test_nothing_is_trimmed_until_the_receipt_is_known(held, monkeypatch):
+    b = samples(3, 2)
+    held.add('A+B', NOW - 600, samples(2, 1) + b)
+    units = [audio_unit(NOW - 900, samples(1, 7)), audio_unit(NOW - 598, b)]
+    answers = iter([go_session.GoAdmissionUnavailable('down')])
+
+    def flaky(uid, request):
+        for failure in answers:
+            raise failure
+        return held.listed(uid, request)
+
+    monkeypatch.setattr(go_session, 'repeats', flaky)
+    plan = repeats(held)
+    assert list(plan.prepare(iter(units))) == units and not plan.covered
+
+
+def test_resend_decodes_the_upload_again_and_leaves_no_file(edge):
+    b = samples(3, 2)
+    edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    edge.workerd.refuse = True
+    response = edge.admit(audio=b)
+    covered, whole = edge.workerd.posts
+    assert covered['covered_keys'] and covered['captures'] == []
+    assert 'covered_keys' not in whole and whole['captures'] == [NOW - 598]
+    assert whole['chunk_keys'] == [key_of(audio_unit(NOW - 598, b))]
+    assert response.status_code == 202 and list(edge.directory.iterdir()) == []
+
+
+def test_upload_whose_files_cannot_be_kept_is_sent_whole(edge, monkeypatch):
+    b = samples(3, 2)
+    edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+
+    def refused(*args):
+        raise OSError('no links here')
+
+    monkeypatch.setattr(go_session_repeats.os, 'link', refused)
+    assert edge.admit(audio=b).status_code == 202
+    [wire] = edge.workerd.posts
+    assert 'covered_keys' not in wire and wire['captures'] == [NOW - 598]
+    assert list(edge.directory.iterdir()) == []

@@ -554,7 +554,8 @@ async def admit_session_upload(
         priority=int(seed.priority),
         sync_predecessor=False,
     )
-    repeats = None
+    repeats = spare_directory = None
+    spares: list[str] = []
     if (
         trim_repeats
         and backfill is None
@@ -583,7 +584,8 @@ async def admit_session_upload(
 
     async def resend_whole(trimmed):
         trimmed.resent()
-        return await admit_session_upload(**{**arguments, 'trim_repeats': False})
+        arguments.update(paths=spares, trim_repeats=False)
+        return await admit_session_upload(**arguments)
 
     if decoder is None:
         from utils.capture.batch_coverage import decode_for_intake
@@ -600,6 +602,12 @@ async def admit_session_upload(
     maximum = min(provider_config().max_unit_seconds, go_session.MAX_ADMISSION_UNIT_SECONDS)
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
+        if repeats is not None:
+            try:  # Decoding deletes its inputs.
+                spare_directory, spares = await run_blocking(sync_executor, go_session_repeats.spare_inputs, paths)
+            except OSError as error:
+                logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
+                repeats = None
         iterator = decoder(maximum)
         if repeats is not None:
             iterator = repeats.prepare(iterator)
@@ -668,6 +676,8 @@ async def admit_session_upload(
             ):
                 return sync_unavailable_response('go_record_target')
         if repeats is not None and repeats.covered:
+            if repeats.unfinished:
+                return sync_unavailable_response('go_receipt_unfinished')
             if (
                 len(upload.keys()) > go_session.MAX_UPLOAD_CHUNKS
                 or repeats.received_bytes * 4 // 3 + len(upload.keys()) * 4096 > go_session.MAX_ADMISSION_BYTES
@@ -721,6 +731,8 @@ async def admit_session_upload(
             batch_rollout.observe_byok_intake('go', byok, user)
     finally:
         await run_blocking(sync_executor, upload.close)
+        if spare_directory is not None:
+            await run_blocking(sync_executor, go_session_repeats.drop_spares, spare_directory)
     if wal_target is not None:
         receipt_replayed()
     if evidence is not None and receipt['disposition'] == 'accepted':

@@ -65,8 +65,8 @@ func (f repeatFixture) admit(content string, chunks []session.Chunk, covered ...
 	return handle, err
 }
 
-func (f repeatFixture) candidates(start, end float64, content string, change func(*RepeatQuery)) []session.IdempotencyKey {
-	q := RepeatQuery{Epoch: 1, Source: "omi", Device: "phone", Start: start, End: end, ContentID: content}
+func (f repeatFixture) candidates(start, end float64, change func(*RepeatQuery)) []session.IdempotencyKey {
+	q := RepeatQuery{Epoch: 1, Source: "omi", Device: "phone", Start: start, End: end}
 	if change != nil {
 		change(&q)
 	}
@@ -86,6 +86,18 @@ func (f repeatFixture) candidates(start, end float64, content string, change fun
 		keys[i] = c.Key
 	}
 	return keys
+}
+
+func (f repeatFixture) receipt(name string) *RepeatReceipt {
+	var out *RepeatReceipt
+	if err := f.q.Tenant(f.t.Context(), repeatOwner, func(sc *queue.Scope) error {
+		var err error
+		out, err = f.s.RepeatReceipt(f.t.Context(), sc.Admitting(), repeatContent(name), 1)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return out
 }
 
 func (f repeatFixture) count(query string) int {
@@ -135,7 +147,7 @@ func TestRebundledFileIsNotTranscribedTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.settle(whole.Key)
-	if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 1 || got[0] != whole.Key {
+	if got := f.candidates(1060, 1120, nil); len(got) != 1 || got[0] != whole.Key {
 		t.Fatalf("transcribed A+B is not offered for B: %v", got)
 	}
 	alone, err := f.admit(repeatContent("B"), nil, whole.Key)
@@ -167,7 +179,7 @@ func TestRepeatOfAudioStillBeingTranscribedIsSentWhole(t *testing.T) {
 	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 0 {
+	if got := f.candidates(1060, 1120, nil); len(got) != 0 {
 		t.Fatalf("pending audio offered: %v", got)
 	}
 	if _, err := f.admit(repeatContent("B"), []session.Chunk{repeatChunk(t, repeatOwner, 1060, 1120, "B", nil)}); err != nil {
@@ -198,7 +210,7 @@ func TestOnlyTranscribedAudioIsCovered(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 0 {
+			if got := f.candidates(1060, 1120, nil); len(got) != 0 {
 				t.Fatalf("offered: %v", got)
 			}
 			if _, err := f.admit(repeatContent("B"), nil, whole.Key); !errors.Is(err, session.ErrCoveredChanged) {
@@ -231,7 +243,7 @@ func TestHiddenSessionsAreNeverCovered(t *testing.T) {
 			if _, err := f.s.pool.Exec(t.Context(), hide); err != nil {
 				t.Fatal(err)
 			}
-			if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 0 {
+			if got := f.candidates(1060, 1120, nil); len(got) != 0 {
 				t.Fatalf("offered: %v", got)
 			}
 			want := refusal[name]
@@ -260,7 +272,7 @@ func TestRepeatChainCoversEachHeldPiece(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.settle(c.Key)
-	if got := f.candidates(1050, 1120, repeatContent("3"), nil); len(got) != 2 {
+	if got := f.candidates(1050, 1120, nil); len(got) != 2 {
 		t.Fatalf("both held pieces should be offered: %v", got)
 	}
 	last, err := f.admit(repeatContent("3"), []session.Chunk{d}, ab.Key, c.Key)
@@ -302,13 +314,13 @@ func TestRepeatCandidatesKeepTheirScope(t *testing.T) {
 	if _, err := f.s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='complete',settled_at=clock_timestamp()`); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.candidates(1010, 1050, repeatContent("z"), nil); len(got) != 1 || got[0] != base.Key {
+	if got := f.candidates(1010, 1050, nil); len(got) != 1 || got[0] != base.Key {
 		t.Fatalf("only the same scope may be offered: %v", got)
 	}
-	if got := f.candidates(1010, 1050, repeatContent("z"), func(q *RepeatQuery) { q.Epoch = 2 }); len(got) != 0 {
+	if got := f.candidates(1010, 1050, func(q *RepeatQuery) { q.Epoch = 2 }); len(got) != 0 {
 		t.Fatalf("another epoch's chunk was offered: %v", got)
 	}
-	if got := f.candidates(1061, 1100, repeatContent("z"), nil); len(got) != 0 {
+	if got := f.candidates(1061, 1100, nil); len(got) != 0 {
 		t.Fatalf("audio outside the capture was offered: %v", got)
 	}
 }
@@ -334,7 +346,7 @@ func TestRetryOfAFailedUploadIsCutByItsOwnReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Another upload holds C too by the time of the retry, and the owner's settings have changed.
+	// Another upload holds C too by the time of the retry. It is not on this receipt.
 	later := repeatChunk(t, repeatOwner, 1120, 1240, "C+D", nil)
 	if _, err = f.admit(repeatContent("C+D"), []session.Chunk{later}); err != nil {
 		t.Fatal(err)
@@ -343,9 +355,20 @@ func TestRetryOfAFailedUploadIsCutByItsOwnReceipt(t *testing.T) {
 	if _, err = f.s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='failed',settled_at=NULL WHERE chunk_key=$1`, tail.Key); err != nil {
 		t.Fatal(err)
 	}
-	changed := func(q *RepeatQuery) { q.Generation = 7 }
-	if got := f.candidates(1060, 1180, repeatContent("B+C"), changed); len(got) != 1 || got[0] != held.Key {
-		t.Fatalf("the retry was offered %v, not its receipt's own %s", got, held.Key)
+	// The covered piece's stored audio is not needed: its key and times are enough to cut B+C the same way.
+	if receipt := f.receipt("B+C"); receipt == nil || !receipt.Committed || len(receipt.Chunks) != 2 {
+		t.Fatalf("receipt = %+v", receipt)
+	} else {
+		for _, piece := range receipt.Chunks {
+			want := held
+			if piece.Key == tail.Key {
+				want = tail
+			}
+			if piece.Key != want.Key || *piece.Start != want.CaptureStart || *piece.End != want.CaptureEnd ||
+				piece.Complete != (want.Key == held.Key) {
+				t.Fatalf("piece = %+v, want %s", piece, want.Key)
+			}
+		}
 	}
 	if again, err := f.admit(repeatContent("B+C"), []session.Chunk{tail}, held.Key); err != nil || again != first {
 		t.Fatalf("retry = %s %v, first %s", again, err, first)
@@ -355,20 +378,30 @@ func TestRetryOfAFailedUploadIsCutByItsOwnReceipt(t *testing.T) {
 	}
 }
 
-// An upload sent whole stays whole on a retry, whatever Go has transcribed since.
-func TestRetryOfAWholeUploadIsNeverTrimmed(t *testing.T) {
+// Only a committed receipt fixes a cut. A piece that a purge removed has no times and is not waited for.
+func TestReceiptBeforeCommitAndAfterAPurge(t *testing.T) {
 	f := newRepeatFixture(t)
-	whole := repeatChunk(t, repeatOwner, 1060, 1180, "B+C", nil)
-	if _, err := f.admit(repeatContent("B+C"), []session.Chunk{whole}); err != nil {
+	if receipt := f.receipt("A+B"); receipt != nil {
+		t.Fatalf("receipt before any attempt: %+v", receipt)
+	}
+	whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
+	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
 		t.Fatal(err)
 	}
-	held := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
-	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{held}); err != nil {
-		t.Fatal(err)
+	if receipt := f.receipt("A+B"); receipt == nil || !receipt.Committed || receipt.Chunks[0].Complete {
+		t.Fatalf("a pending piece reads as finished: %+v", receipt)
 	}
-	f.settle(held.Key)
-	if got := f.candidates(1060, 1180, repeatContent("B+C"), nil); len(got) != 0 {
-		t.Fatalf("offered %v to an upload whose receipt names the whole piece", got)
+	for _, change := range []string{`UPDATE session_external_receipts SET committed=false`, `DELETE FROM session_chunks`} {
+		if _, err := f.s.pool.Exec(t.Context(), change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receipt := f.receipt("A+B")
+	if receipt == nil || receipt.Committed || len(receipt.Chunks) != 1 {
+		t.Fatalf("uncommitted receipt: %+v", receipt)
+	}
+	if piece := receipt.Chunks[0]; piece.Key != whole.Key || piece.Start != nil || piece.End != nil || !piece.Complete {
+		t.Fatalf("removed piece: %+v", piece)
 	}
 }
 
@@ -384,7 +417,7 @@ func TestRepeatOfDeletedRecordingIsRefused(t *testing.T) {
 	if _, err := f.s.pool.Exec(t.Context(), `UPDATE sessions SET deleted_at=clock_timestamp()`); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 0 {
+	if got := f.candidates(1060, 1120, nil); len(got) != 0 {
 		t.Fatalf("deleted audio offered: %v", got)
 	}
 	if _, err := f.admit(repeatContent("B"), nil, whole.Key); !errors.Is(err, session.ErrCoveredChanged) {

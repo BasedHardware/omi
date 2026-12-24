@@ -222,7 +222,8 @@ def live_audio_hold_enabled() -> bool:
 def repeat_audio_trim_enabled() -> bool:
     """Leave out of a Go upload the samples proven identical to audio Go already holds (SCA-10803).
 
-    Off sends every upload whole again, as before: resent audio is transcribed a second time.
+    Off sends every new upload whole, as before: resent audio is transcribed a second time. A retry of an upload
+    already trimmed is still cut by its receipt.
     """
     return default_on('BATCH_REPEAT_AUDIO_TRIM_ENABLED')
 

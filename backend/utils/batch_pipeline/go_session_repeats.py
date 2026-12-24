@@ -5,10 +5,16 @@ with ``wal_overlap``'s exact PCM proof against the held chunks workerd lists for
 lock and generation; workerd lists only chunks it has already transcribed, so audio still being transcribed is
 sent whole. Only proven-identical samples are removed; the rest keeps its own capture time. The upload
 names the matched chunks as covered, so its receipt follows them. Any failure or doubt sends the unit whole.
+
+A retry is different: its receipt fixes the list of pieces, and any other list is refused for good. It is cut by the
+keys and times on that receipt alone, with no stored audio, whether or not new uploads are being trimmed.
 """
 
 from dataclasses import dataclass
 import logging
+import os
+import shutil
+import tempfile
 import time
 
 from google.api_core.exceptions import NotFound
@@ -36,10 +42,9 @@ PRIOR_CACHE = 2
 
 
 def eligible(intake_context, *, device, platform, conversation, record, decode, content_id) -> bool:
+    """Uploads that may be trimmed, or may have been: their retries need their receipt whatever the switch says."""
     return bool(
         content_id
-        and go_session_receipts_replay()
-        and repeat_audio_trim_enabled()
         and pcm_overlap.eligible(
             intake_context,
             device=device,
@@ -52,13 +57,6 @@ def eligible(intake_context, *, device, platform, conversation, record, decode, 
             platforms=PLATFORMS,
         )
     )
-
-
-def go_session_receipts_replay() -> bool:
-    """An exact retry must get its first receipt back before it is decoded and compared again."""
-    from config.go_batch import session_receipt_lookup_enabled
-
-    return session_receipt_lookup_enabled()
 
 
 @dataclass(frozen=True)
@@ -83,8 +81,13 @@ class Repeats:
         self._artifacts = artifacts  # callable returning the staging ArtifactStore, built on first use
         self.conversations = conversations  # callable(uid, conversation_id) -> row or None
         self.covered = set()
+        self.unfinished = False  # A piece on the receipt still needs its audio, and this decode has not made it.
         self.trimmed_seconds = 0.0
         self.received_bytes = 0
+        self._compare = repeat_audio_trim_enabled()  # Off stops new trimming only.
+        self._asked = False
+        self._whole = False
+        self._receipt: dict[str, dict] = {}  # The upload's own pieces by key, once an attempt has committed.
         self._prior = {}
         self._live = {}
 
@@ -92,6 +95,7 @@ class Repeats:
         try:
             for unit in iterator:
                 yield from self.trim(unit)
+            self.unfinished = any(not self._receipt[key]['complete'] for key in self.covered & self._receipt.keys())
         finally:
             close = getattr(iterator, 'close', None)
             if close is not None:
@@ -99,21 +103,65 @@ class Repeats:
 
     def trim(self, unit):
         self.received_bytes += len(unit.wav)
-        if not pcm_overlap.trimmable(unit, time.time()):
+        if self._whole:
             return [unit]
+        compare = self._compare and pcm_overlap.trimmable(unit, time.time())
         try:
-            return self._trim(unit)
+            held = self._held(unit) if not self._receipt and (compare or not self._asked) else []
+            if self._receipt:
+                return self._recut(unit)
+            return self._trim(unit, held) if compare and held else [unit]
         except Exception as error:
+            # Until the first answer there may be a receipt, and trimming a later unit could not match it.
+            self._whole = not self._asked
             SECONDS.labels('unsure').inc(unit.duration_seconds)
             logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
             return [unit]
 
-    def _trim(self, unit):
-        start, end = unit.capture_at, unit.capture_at + unit.duration_seconds
-        slop = pcm_overlap.CLOCK_SLOP / RATE
-        held = go_session.repeats(self.uid, {**self.scope, 'capture_start': start - slop, 'capture_end': end + slop})
-        if not held:
+    def _held(self, unit):
+        """Chunks this unit may repeat. The first answer also says whether the upload has a receipt already."""
+        start, slop = unit.capture_at, pcm_overlap.CLOCK_SLOP / RATE
+        window = {'capture_start': start - slop, 'capture_end': start + unit.duration_seconds + slop}
+        held, receipt = go_session.repeats(self.uid, {**self.scope, **window})
+        first, self._asked = not self._asked, True
+        if receipt is None:
+            return held
+        if not first or not receipt['committed']:
+            self._whole = True  # Only an upload sent whole is staged in parts before it commits.
+            return []
+        self._receipt = {piece['key']: piece for piece in receipt['chunks']}
+        self.covered = set(self._receipt)
+        return []
+
+    def _recut(self, unit):
+        """Send the pieces of this unit that the receipt names; its other keys stay covered."""
+        capture = unit.capture_at if unit.stored_capture_at is None else unit.stored_capture_at
+        if self._claim(unit.wav, capture):
             return [unit]
+        count = len(pcm_overlap.pcm(unit.wav)) // 2
+        pieces, sent = [], 0
+        for piece in self._receipt.values():
+            if piece['capture_start'] is None:
+                continue
+            begin, stop = (round((piece[edge] - unit.capture_at) * RATE) for edge in ('capture_start', 'capture_end'))
+            if 0 <= begin < stop <= count:
+                [part] = pcm_overlap.slice_units(unit, [(begin, stop)])
+                if self._claim(part.wav, part.capture_at):
+                    pieces.append(part)
+                    sent += stop - begin
+        self.trimmed_seconds += (count - sent) / RATE
+        return sorted(pieces, key=lambda part: part.capture_at)
+
+    def _claim(self, wav, capture):
+        """The key proves both the samples and their time, so a piece that has it is the receipt's own."""
+        key = go_session.chunk_key(self.uid.encode(), wav, capture)
+        if key not in self._receipt:
+            return False
+        self.covered.discard(key)
+        return True
+
+    def _trim(self, unit, held):
+        start = unit.capture_at
         data = pcm_overlap.pcm(unit.wav)
         matches, keys = [], set()
         for chunk in held:
@@ -190,6 +238,27 @@ class Repeats:
         """The trimmed audio goes again whole: workerd no longer held a covered chunk, or it needs two requests."""
         SECONDS.labels('unsure').inc(self.trimmed_seconds)
         logger.info('event=go_repeat_trim outcome=resent')
+
+
+def spare_inputs(paths):
+    """Second names for the uploaded files, which decoding deletes, so a trimmed upload can be sent again whole.
+
+    Hard links keep the basename, which carries the clock and codec, and cost no copy. Returns the directory to
+    remove and the new paths.
+    """
+    directory = tempfile.mkdtemp(prefix='resend-', dir=os.path.dirname(paths[0]) or '.')
+    try:
+        spares = [os.path.join(directory, os.path.basename(path)) for path in paths]
+        for path, spare in zip(paths, spares):
+            os.link(path, spare)
+    except OSError:
+        drop_spares(directory)
+        raise
+    return directory, spares
+
+
+def drop_spares(directory):
+    shutil.rmtree(directory, ignore_errors=True)
 
 
 def conversation_row(uid, conversation_id):

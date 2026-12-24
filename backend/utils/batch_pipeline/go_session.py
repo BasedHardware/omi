@@ -510,26 +510,41 @@ MAX_REPEATS = 16
 
 
 def repeats(uid, request):
-    """Held chunks a unit may repeat: ``key``, capture, ``audio_uri``, ``session`` and ``conversation_id``.
+    """Held chunks a unit may repeat, and the pieces of the upload's own receipt once it has one.
 
-    A workerd without the route answers none. Anything malformed raises, and the caller then trims nothing.
+    A chunk has ``key``, capture, ``audio_uri``, ``session`` and ``conversation_id``. The receipt is None before the
+    first attempt; its pieces have ``key``, capture (null once purged) and ``complete``. A workerd without the route
+    answers neither. Anything malformed raises, and the caller then trims nothing.
     """
     reply = _call('POST', REPEATS_PATH, uid, _json_bytes(request), timeout=5)
     if reply is None:
-        return []
-    chunks = reply.get('chunks')
+        return [], None
+    chunks, receipt = reply.get('chunks'), reply.get('receipt')
     if reply.get('version') != 1 or not isinstance(chunks, list) or len(chunks) > MAX_REPEATS:
         raise GoAdmissionUnavailable('session repeats mismatch')
     for chunk in chunks:
-        if (
-            not isinstance(chunk, dict)
-            or not isinstance(chunk.get('key'), str)
-            or not re.fullmatch(r'[a-f0-9]{64}', chunk['key'])
-            or not all(type(chunk.get(name)) in (int, float) for name in ('capture_start', 'capture_end'))
-            or not all(isinstance(chunk.get(name), str) for name in ('audio_uri', 'session', 'conversation_id'))
+        if not _is_piece(chunk) or not all(
+            isinstance(chunk.get(name), str) for name in ('audio_uri', 'session', 'conversation_id')
         ):
             raise GoAdmissionUnavailable('session repeats malformed')
-    return chunks
+    if receipt is not None and (
+        not isinstance(receipt, dict)
+        or type(receipt.get('committed')) is not bool
+        or not isinstance(receipt.get('chunks'), list)
+        or not all(_is_piece(piece, purged=True) and type(piece.get('complete')) is bool for piece in receipt['chunks'])
+    ):
+        raise GoAdmissionUnavailable('session repeats receipt malformed')
+    return chunks, receipt
+
+
+def _is_piece(value, purged=False):
+    times = [value.get(name) for name in ('capture_start', 'capture_end')] if isinstance(value, dict) else []
+    return bool(
+        times
+        and isinstance(value.get('key'), str)
+        and re.fullmatch(r'[a-f0-9]{64}', value['key'])
+        and (all(type(at) in (int, float) for at in times) or (purged and times == [None, None]))
+    )
 
 
 def backfill_receipt(uid, content_id):

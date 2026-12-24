@@ -14,8 +14,9 @@ import (
 const sessionRepeatsPath = "/internal/batch/session-repeats"
 
 // repeats lists the proved owner's held chunks that a decoded unit may repeat
-// (SCA-10803): one indexed read, no audio and no write. The edge compares the
-// samples itself and admits everything it cannot prove identical.
+// (SCA-10803): two indexed reads, no audio and no write. The edge compares the
+// samples itself and admits everything it cannot prove identical. A retry gets
+// its own receipt's pieces instead, and is cut by those.
 func (s sessionHTTP) repeats(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
 		Epoch      int64   `json:"epoch"`
@@ -37,12 +38,17 @@ func (s sessionHTTP) repeats(w http.ResponseWriter, r *http.Request, uid string)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	var chunks []sessionstore.RepeatChunk
+	var receipt *sessionstore.RepeatReceipt
+	chunks := []sessionstore.RepeatChunk{}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
+		receipt, err = s.store.RepeatReceipt(ctx, sc.Admitting(), request.ContentID, request.Epoch)
+		if err != nil || receipt != nil {
+			return err
+		}
 		chunks, err = s.store.RepeatCandidates(ctx, sc.Admitting(), sessionstore.RepeatQuery{
 			Epoch: request.Epoch, Generation: request.Generation, Source: request.Source, Device: request.Device,
-			Locked: request.Locked, Start: request.Start, End: request.End, ContentID: request.ContentID})
+			Locked: request.Locked, Start: request.Start, End: request.End})
 		return err
 	})
 	if err != nil {
@@ -50,8 +56,5 @@ func (s sessionHTTP) repeats(w http.ResponseWriter, r *http.Request, uid string)
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return
 	}
-	if chunks == nil {
-		chunks = []sessionstore.RepeatChunk{}
-	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "chunks": chunks})
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "chunks": chunks, "receipt": receipt})
 }

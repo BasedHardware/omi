@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -83,6 +84,10 @@ func TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio(t *testing.T) {
 		t.Fatalf("covering audio Go does not hold = %d %v", response.Code, response.Header())
 	}
 
+	if !bytes.Contains(listed.Body.Bytes(), []byte(`"receipt":null`)) {
+		t.Fatalf("a first attempt has no receipt: %s", listed.Body)
+	}
+
 	for range 2 { // the exact retry returns the same receipt
 		repeat := admit(sessionAdmissionWire{ContentID: content("B"), Keys: covered, Covered: covered, Epoch: 1})
 		var receipt map[string]any
@@ -90,6 +95,18 @@ func TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio(t *testing.T) {
 			receipt["upload_id"] != session.UploadHandle(covered) || receipt["disposition"] != "cache_hit" {
 			t.Fatalf("B = %d %s", repeat.Code, repeat.Body)
 		}
+	}
+	// From then on the upload is offered its own receipt and nothing else.
+	own := httptest.NewRecorder()
+	edge.repeats(own, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionRepeatsPath, bytes.NewReader(body)), "owner")
+	var again struct {
+		Chunks  []any `json:"chunks"`
+		Receipt *sessionstore.RepeatReceipt
+	}
+	if own.Code != http.StatusOK || json.Unmarshal(own.Body.Bytes(), &again) != nil || again.Chunks == nil || len(again.Chunks) != 0 ||
+		again.Receipt == nil || !again.Receipt.Committed || len(again.Receipt.Chunks) != 1 ||
+		again.Receipt.Chunks[0].Key != held || !again.Receipt.Chunks[0].Complete || *again.Receipt.Chunks[0].Start != 1000 {
+		t.Fatalf("own receipt = %d %s", own.Code, own.Body)
 	}
 	var chunks, receipts int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks),

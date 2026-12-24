@@ -40,8 +40,9 @@ chunks workerd already holds whose samples the edge proved it repeats, with
 can be covered, and each must still be held at commit, or the admission is
 refused with `covered_changed`.
 `POST /internal/batch/session-repeats` lists the held chunks a unit may repeat.
-A retry whose receipt exists is offered only the chunks that receipt names, so
-its manifest cannot change.
+A retry whose receipt exists gets that receipt's pieces instead (key, capture
+and whether each is finished), so the edge can cut it the same way without any
+stored audio. Its manifest cannot change.
 Native and WAL uploads must send their chunks and sealed evidence together
 in one request. Manifest fields on record uploads return HTTP 422.
 
