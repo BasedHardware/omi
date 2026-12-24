@@ -3519,11 +3519,11 @@ def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListR
         return None
     prepared.pop('transcript_correction_overlay', None)
     if deadline is not None and 'transcript_segments' in prepared:
-        return _fence_mcp_multipart_read(uid, prepared, deadline, fence)
+        return _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget)
     return prepared
 
 
-def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
+def _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget):
     from google.api_core.exceptions import GoogleAPICallError
 
     from database.account_deletion_marker import account_deletion_document
@@ -3531,24 +3531,28 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
     client, cid, fields, include_discarded, legacy_overlay = fence
     card = client.collection('users').document(uid).collection(conversations_collection).document(cid)
     marker = account_deletion_document(uid, firestore_client=client)
+    # A deletion can be recorded without changing the parent during child reads.
+    removed = client.collection('users').document(uid).collection('deleted_conversations').document(cid)
+    refs = [card, marker, removed]
     try:
+        if read_budget is not None:
+            read_budget.charge(len(refs))
         snapshots = {
             snap.reference.path: snap
             for snap in client.get_all(
-                [card, marker],
+                refs,
                 field_paths=fields,
                 timeout=deadline.remaining(),
                 retry=None,
             )
         }
         deadline.remaining()
-    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired):
-        snapshots = {}
-    if card.path not in snapshots or marker.path not in snapshots:
-        prepared.pop('transcript_segments')
-        prepared['_mcp_transcript_unavailable'] = True
-        return prepared
-
+    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired) as exc:
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    if any(ref.path not in snapshots for ref in refs) or type(snapshots[removed.path].exists) is not bool:
+        raise conversation_markers.ConversationMarkersUnavailable('Incomplete conversation visibility check')
+    if snapshots[removed.path].exists:
+        return None
     deletion = snapshots[marker.path]
     if account_deletion_marker_blocks_access(
         marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')

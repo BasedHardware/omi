@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
 from config.llm_spend import pinecone_enabled
-from database import transcript_multipart
+from database import conversation_markers, transcript_multipart
 import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
 import database.vector_db as vector_db
@@ -260,14 +260,22 @@ class CardTranscripts:
                     self._budget.mark_exhausted('documents')
                     raise ListReadBudgetExhausted('documents')
             budget_options: Dict[str, Any] = {'budget': self._budget} if self._budget is not None else {}
-            with transcript_multipart.use_document_budget(self._budget):
-                rows = conversations_db.get_mcp_conversations_by_id(
-                    self._uid,
-                    batch,
-                    include_transcript=True,
-                    include_discarded=False,
-                    **budget_options,
-                )
+            try:
+                with transcript_multipart.use_document_budget(self._budget):
+                    rows = conversations_db.get_mcp_conversations_by_id(
+                        self._uid,
+                        batch,
+                        include_transcript=True,
+                        include_discarded=False,
+                        **budget_options,
+                    )
+            except (
+                transcript_multipart.MultipartReadExpired,
+                conversation_markers.ConversationMarkersUnavailable,
+            ) as exc:
+                raise ToolExecutionError(
+                    'Conversation read temporarily unavailable.', code=-32603, http_status=503
+                ) from exc
             found = {str(row.get("id")): transcribing_hold.project(row) for row in rows}
             if self._on_batch is not None and found:
                 self._on_batch(list(found.values()))
@@ -319,7 +327,7 @@ def fetch_conversation_for_detail(
                 **revision_options,
                 **budget_options,
             )
-    except transcript_multipart.MultipartReadExpired as exc:
+    except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
         raise ToolExecutionError(
             'Transcript revision is temporarily unavailable.', code=-32603, http_status=503
         ) from exc
@@ -597,8 +605,7 @@ def _attach_list_transcripts(
         cid = str(card.get("id"))
         conversation = transcripts.get(index)
         if conversation is None:
-            error = {"code": "not_found", "message": "Conversation is no longer available."}
-            return {**card, "transcript_error": error}, None
+            return None, None
         if conversation.get("is_locked", False):
             error = {"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
             return {**card, "transcript_error": error}, None
@@ -626,6 +633,8 @@ def _attach_list_transcripts(
     stopped_after: Optional[int] = None
     for index in range(len(cards)):
         item, truncated = build(index)
+        if item is None:
+            continue
         if not fits(admitted + [item]):
             if admitted:
                 stopped_after = index - 1

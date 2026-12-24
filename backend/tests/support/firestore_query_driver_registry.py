@@ -1721,6 +1721,7 @@ _add(
         'database.conversation_markers.has_markers',
         base={'uid': UID},
         neutrals={
+            'timeout_limit': (2.0, 'bounds transcript RPCs only'),
             'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
         },

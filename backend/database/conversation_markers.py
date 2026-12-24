@@ -11,7 +11,7 @@ class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
 
 
-def has_markers(uid: str, *, client=None, budget=None) -> bool:
+def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:
     """Probe before reusing responses that no longer carry source references."""
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -23,7 +23,7 @@ def has_markers(uid: str, *, client=None, budget=None) -> bool:
         markers = client.collection('users').document(uid).collection('deleted_conversations')
         if budget is not None:
             budget.charge()
-        timeout = 2.0 if budget is None else min(2.0, budget.remaining_seconds / 2)
+        timeout = timeout_limit if budget is None else min(timeout_limit, budget.remaining_seconds / 2)
         if timeout <= 0:
             raise ConversationMarkersUnavailable()
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
@@ -73,11 +73,17 @@ def deleted_ids(
                 if timeout <= 0:
                     raise ConversationMarkersUnavailable()
                 if probe:
-                    if not has_markers(uid, client=client, budget=budget):
+                    if not has_markers(uid, client=client, budget=budget, timeout_limit=limit):
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()
                     probe = False
+                    if read_deadline is not None:
+                        timeout = min(timeout, read_deadline.remaining())
+                    if budget is not None:
+                        timeout = min(timeout, budget.remaining_seconds / 2)
+                        if timeout <= 0:
+                            raise ConversationMarkersUnavailable()
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
@@ -100,6 +106,8 @@ def deleted_ids(
                 deleted.update(key for key, exists in seen.items() if exists)
                 break
             except Exception as exc:
+                if read_deadline is not None:
+                    read_deadline.remaining()
                 if attempt:
                     raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     if budget is not None:

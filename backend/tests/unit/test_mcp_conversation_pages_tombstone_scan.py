@@ -94,3 +94,31 @@ def test_keyset_returns_partial_stream_and_resumes_after_last_scanned(monkeypatc
     assert query.start_after.call_args.args[0] == {'created_at': T0, '__name__': 'hidden'}
     assert [row['id'] for row in next_rows] == ['last']
     assert after is None
+
+
+def test_marker_batch_stops_after_probe_or_failure_consumes_transcript_deadline(monkeypatch):
+    import pytest
+    from database import conversation_markers, transcript_multipart
+
+    for probe in (True, False):
+        clock = [100.0]
+        monkeypatch.setattr(transcript_multipart, 'monotonic', lambda: clock[0])
+        deadline = transcript_multipart.ReadDeadline.start(0.5)
+        client = MagicMock()
+        markers = client.collection.return_value.document.return_value.collection.return_value
+        stream = markers.select.return_value.limit.return_value.stream
+
+        def expire(*args, **kwargs):
+            assert 0 < kwargs['timeout'] <= 0.5
+            clock[0] += 1.0
+            if not probe:
+                raise DeadlineExceeded('marker timeout')
+            return [object()]
+
+        stream.side_effect = client.get_all.side_effect = expire
+        with pytest.raises(transcript_multipart.MultipartReadExpired):
+            conversation_markers.deleted_ids(
+                'u', [str(i) for i in range(10 if probe else 1)], client=client, read_deadline=deadline
+            )
+        assert stream.call_count == int(probe)
+        assert client.get_all.call_count == int(not probe)

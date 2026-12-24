@@ -1386,7 +1386,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         with monkeypatch.context() as stage:
             clock = [100.0]
             stage.setattr(transcript_multipart, 'monotonic', lambda: clock[0])
-            read(5)
+            read(6)
             deadline = transcript_multipart.ReadDeadline.start()
             clock[0] += 30.0
 
@@ -1408,23 +1408,40 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
 
         with monkeypatch.context() as stage:
             stage.setattr(client, 'get_all', after_child_fetch(lambda: card.update({'is_locked': True})))
-            read(5, error='paid plan is required', concurrent_writes=1)
+            read(6, error='paid plan is required', concurrent_writes=1)
         card.update({'is_locked': False})
 
         with monkeypatch.context() as stage:
             stage.setattr(
                 client, 'get_all', after_child_fetch(lambda: account_marker.set({'wipe_status': 'pending_deletion'}))
             )
-            read(5, error='Conversation not found', concurrent_writes=1)
+            read(6, error='Conversation not found', concurrent_writes=1)
         account_marker.delete()
 
-        page = read(5)
+        with monkeypatch.context() as stage:
+            stage.setattr(client, 'get_all', after_child_fetch(lambda: marker.set({'id': card.id})))
+            try:
+                read(6, error='Conversation not found', concurrent_writes=1)
+            finally:
+                marker.delete()
+
+        def incomplete_fence(references, **kwargs):
+            for snapshot in get_all(references, **kwargs):
+                if len(references) > 1 and snapshot.reference == marker:
+                    continue
+                yield snapshot
+
+        with monkeypatch.context() as stage:
+            stage.setattr(client, 'get_all', incomplete_fence)
+            read(6, error=unavailable)
+
+        page = read(6)
         cursor = page['next_cursor']
         assert cursor
         previous_revision = card.get().update_time
         card.update({'structured.title': 'Updated title', 'structured.overview': 'Updated notes'})
         assert card.get().update_time != previous_revision
-        continued = read(5, cursor)
+        continued = read(6, cursor)
         assert [turn['id'] for turn in continued['conversation']['transcript_segments']] == [tail['id']]
 
         max_segments, max_chars = detail._conversation_fetch_bounds(options)
@@ -1442,13 +1459,13 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         manifest['parts'] = [key]
         card.update({'transcript_segments': manifest})
         read(2, cursor, restart)
-        cursor = read(5)['next_cursor']
+        cursor = read(6)['next_cursor']
         assert cursor
 
         manifest['tail'] = encode_fixture(uid, [{**tail, 'text': 'Corrected tail'}])['transcript_segments']
         card.update({'transcript_segments': manifest})
         read(2, cursor, restart)
-        cursor = read(5)['next_cursor']
+        cursor = read(6)['next_cursor']
         assert cursor
 
         correction = {
@@ -1464,23 +1481,23 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         undone_overlay = review_store.encode_doc(uid, {'source': [{**correction, 'undone': True}]})
         card.update({'has_transcript_corrections': True, 'transcript_correction_overlay': active_overlay})
         read(2, cursor, restart)
-        cursor = read(5)['next_cursor']
-        assert read(5, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        cursor = read(6)['next_cursor']
+        assert read(6, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
         card.update({'transcript_correction_overlay': undone_overlay})
         read(2, cursor, restart)
 
         legacy_overlay.set(active_overlay)
         card.update({'transcript_correction_overlay': firestore.DELETE_FIELD})
-        cursor = read(6)['next_cursor']
-        assert read(6, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        cursor = read(7)['next_cursor']
+        assert read(7, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
         legacy_overlay.set(undone_overlay)
         read(3, cursor, restart)
-        cursor = read(6)['next_cursor']
-        assert read(6, cursor)['conversation']['transcript_segments'][0]['text'] == 'Corrected tail'
+        cursor = read(7)['next_cursor']
+        assert read(7, cursor)['conversation']['transcript_segments'][0]['text'] == 'Corrected tail'
         assert card.get().get('transcript_segments') == manifest
 
         card.update({'has_transcript_corrections': firestore.DELETE_FIELD})
-        cursor = read(5)['next_cursor']
+        cursor = read(6)['next_cursor']
         card.update({'is_locked': True})
         read(2, cursor, 'paid plan is required')
         card.update({'is_locked': False})

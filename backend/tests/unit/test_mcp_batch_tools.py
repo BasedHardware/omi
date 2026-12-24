@@ -1174,16 +1174,16 @@ class TestGetConversationsIncludeTranscript:
         assert "hello there" in card["transcript"]
         assert "transcript_segments" not in card
 
-    def test_locked_and_vanished_cards_carry_an_error_and_no_transcript(self):
+    def test_locked_card_has_an_error_and_vanished_card_is_omitted(self):
         rows = [_conversation("locked"), _conversation("gone"), _conversation("open")]
         docs = {
             "locked": _conversation("locked", locked=True, text="PRIVATE-TRANSCRIPT"),
             "open": _conversation("open"),
         }
         result, _, _ = self._run(rows, docs, {"include_transcript": True})
-        locked, gone, open_card = result["conversations"]
+        locked, open_card = result["conversations"]
         assert locked["transcript_error"]["code"] == "paid_plan_required"
-        assert gone["transcript_error"]["code"] == "not_found"
+        assert [locked["id"], open_card["id"]] == ["locked", "open"]
         assert "PRIVATE-TRANSCRIPT" not in json.dumps(result)
         assert open_card["transcript_segments"]
 
