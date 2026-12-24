@@ -111,7 +111,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
-		nativeRecord:   s.nativeRecord,
+		nativeRecord: s.nativeRecord,
+		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },

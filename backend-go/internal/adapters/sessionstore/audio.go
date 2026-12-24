@@ -74,6 +74,11 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 // OverdueAudio claims the sessions whose save was never answered. It and
 // OwedAudio read the whole sessions table, so call them about once a minute.
 func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget, error) {
+	return s.ClaimAudio(ctx, now, audioRetryPage)
+}
+
+// ClaimAudio leases a batch in retry order. Callers must amortize the scan across saves.
+func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
 			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND deleted_at IS NULL
 			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
@@ -82,7 +87,7 @@ func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget,
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
-		SELECT uid,session_id,flushed,published FROM claimed`, now, audioRetryPage, AudioRetry)
+		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry)
 	if err != nil {
 		return nil, err
 	}

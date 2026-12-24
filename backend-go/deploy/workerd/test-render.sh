@@ -119,6 +119,13 @@ fi
 [[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
   { echo 'audio save kill switch did not render' >&2; exit 1; }
 
+if render "${intake[@]}" --set-string intake.saveSessionAudio=pull >/dev/null 2>&1; then
+  echo 'pull accepted without saver key binding' >&2; exit 1
+fi
+pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver)
+[[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"'* ]] ||
+  { echo 'pull configuration missing' >&2; exit 1; }
+
 # SCA-9476: intake projects the monitored image revision by default. The kill
 # switch removes the projection but must leave the pod's monitoring label intact.
 measured="$(render "${intake[@]}")"

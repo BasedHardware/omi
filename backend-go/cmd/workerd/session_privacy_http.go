@@ -26,7 +26,7 @@ type privacyConversationWire struct {
 	ConversationID string `json:"conversation_id"`
 }
 
-func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store sessionprivacy.Store) {
+func registerSessionPrivacy(mux intakeRoutes, auth batchComputeEndpoint, store sessionprivacy.Store) {
 	mux.HandleFunc("POST "+sessionPrivacyPath, auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyWire) {
 		if body.Generation == nil || body.Deleting == nil || (body.State != "refused" && body.State != "allowed") {
 			batchComputeError(w, http.StatusBadRequest)
