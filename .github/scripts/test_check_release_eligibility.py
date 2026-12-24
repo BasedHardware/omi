@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
+import subprocess
 import shutil
 import sys
 import tempfile
@@ -154,6 +157,43 @@ class WorkflowContractTests(unittest.TestCase):
         shutil.copy2(ROOT / ".github/actions/release-eligibility/action.yml", action)
         self.addCleanup(shutil.rmtree, temp)
         return temp
+
+    @unittest.skipUnless(shutil.which("jq") and shutil.which("timeout"), "Ubuntu workflow tools required")
+    def test_reuse_requires_success_and_verified_tree_even_for_identical_shas(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/release-eligibility.yml").read_text())
+        step = workflow["jobs"]["release-eligibility"]["steps"][0]
+        self.assertEqual(step["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        push, other, tree = "a" * 40, "b" * 40, "c" * 40
+        for head, group_tree, event, conclusion, expected in (
+            (push, tree, "merge_group", "success", True),
+            (other, tree, "merge_group", "success", True),
+            (other, "d" * 40, "merge_group", "success", False),
+            (other, tree, "merge_group", "failure", False),
+            (other, tree, "push", "success", False),
+            (other, "", "merge_group", "success", False),
+            (other, tree, "error", "success", False),
+        ):
+            with self.subTest(head=head, tree=group_tree, event=event, conclusion=conclusion), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                output = root / "output"
+                output.touch()
+                gh = root / "gh"
+                gh.write_text(
+                    "#!/bin/sh\n"
+                    'case "$2" in\n'
+                    f"  */git/commits/{push}) echo '{json.dumps({'sha': push, 'tree': {'sha': tree}})}' ;;\n"
+                    f"  */git/commits/{other}) echo '{json.dumps({'sha': other, 'tree': {'sha': group_tree}})}' ;;\n"
+                    "  */actions/workflows/release-eligibility.yml/runs*) "
+                    + ("exit 1" if event == "error" else "echo '" + json.dumps({"workflow_runs": [{
+                        "head_sha": head, "event": event, "status": "completed", "conclusion": conclusion,
+                    }]}) + "'") + " ;;\n  *) exit 1 ;;\nesac\n"
+                )
+                gh.chmod(0o755)
+                subprocess.run(["bash", "-ec", step["run"]], check=True, env=dict(
+                    os.environ, PATH=f"{root}:{os.environ['PATH']}", GITHUB_SHA=push,
+                    GITHUB_REPOSITORY="test/repo", GITHUB_OUTPUT=str(output),
+                ))
+                self.assertEqual(output.read_text(), "matched=true\n" if expected else "")
 
     def test_current_workflow_and_action_are_valid(self) -> None:
         self.assertEqual(CHECKER.validate(), [])
@@ -340,8 +380,8 @@ class WorkflowContractTests(unittest.TestCase):
                 workflow = root / ".github/workflows/release-eligibility.yml"
                 workflow.write_text(
                     workflow.read_text(encoding="utf-8").replace(
-                        "      - name: Verify release eligibility\n        uses:",
-                        f"      - name: Verify release eligibility\n        {field}\n        uses:",
+                        "      - name: Verify release eligibility\n        if:",
+                        f"      - name: Verify release eligibility\n        {field}\n        if:",
                     ),
                     encoding="utf-8",
                 )
@@ -357,7 +397,7 @@ class WorkflowContractTests(unittest.TestCase):
             workflow.read_text(encoding="utf-8").replace("  contents: read", "  contents: read\n  actions: write"),
             encoding="utf-8",
         )
-        self.assertIn("release eligibility must use only repository contents: read permissions", CHECKER.validate(root))
+        self.assertIn("release eligibility must use only contents: read and actions: read permissions", CHECKER.validate(root))
 
     def test_ambiguous_workflow_sha_is_rejected(self) -> None:
         root = self.fixture_root()

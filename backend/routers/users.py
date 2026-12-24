@@ -2377,7 +2377,7 @@ def delete_daily_summary(summary_id: str, uid: str = Depends(auth.get_current_us
     """
     Delete a daily summary by ID.
     """
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id)
+    summary = daily_summaries_db.get_daily_summary(uid, summary_id, for_delete=True)
     if not summary:
         raise HTTPException(status_code=404, detail='Daily summary not found')
 

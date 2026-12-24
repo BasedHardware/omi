@@ -138,6 +138,7 @@ def conv():
             "routers.conversations",
             os.path.join(str(_BACKEND), "routers", "conversations.py"),
         )
+        module.deleted_ids = lambda uid, ids: set()
         yield module
 
 

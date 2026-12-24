@@ -839,7 +839,7 @@ def _conversations_with_transcripts(
                     )
                 break
             if full is None:
-                card["transcript_error"] = "not_found"
+                continue
             elif full.get("is_locked", False):
                 card["transcript_error"] = "paid_plan_required"
             else:
@@ -982,6 +982,9 @@ async def get_conversation_by_id(
 
     try:
         payload = await _read_within_budget(read_detail, budget)
+    except ToolExecutionError as exc:
+        finish_list_budget(response, budget)
+        raise _http_error_from_tool_error(exc) from exc
     except ListReadBudgetExhausted:
         finish_list_budget(response, budget)
         raise HTTPException(

@@ -79,6 +79,10 @@ def _reveal(raw: Any, uid: str) -> Any:
     raise ValueError(f'undecodable open-loop blob: {type(raw).__name__}')
 
 
+# The data export decodes the same blobs.
+reveal = _reveal
+
+
 def _collection(uid: str, name: str, firestore_client: Any):
     client = firestore_client if firestore_client is not None else get_firestore_client()
     return client.collection('users').document(uid).collection(name)

@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 from typing import Any, Callable, Dict, List, Optional, cast
 
@@ -14,7 +14,7 @@ from google.api_core.exceptions import FailedPrecondition
 
 from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
-from database import transcript_multipart
+from database import conversation_markers, transcript_multipart
 import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
 import database.vector_db as vector_db
@@ -226,6 +226,15 @@ def rest_conversation_retry_cursor(uid: str, offset: int, start_dt: Any, end_dt:
     )
 
 
+def _read_conversations_by_id(uid: str, ids: List[str], **options: Any) -> List[Dict[str, Any]]:
+    try:
+        return conversations_db.get_mcp_conversations_by_id(uid, ids, **options)
+    except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
+        raise ToolExecutionError(
+            'Transcript revision is temporarily unavailable.', code=-32603, http_status=503
+        ) from exc
+
+
 class CardTranscripts:
     """Transcript documents for a page of list cards, read in small batches as cards are admitted.
 
@@ -255,9 +264,15 @@ class CardTranscripts:
             batch = [i for i in self._ids[index : index + self._chunk] if i not in self._rows]
             if self._budget is not None:
                 self._budget.check()
+                # Hydration reads each conversation and rechecks its deletion
+                # marker. Leave the rest for the cursor after the last full row.
+                batch = batch[: self._budget.remaining_documents // 2]
+                if not batch:
+                    self._budget.mark_exhausted('documents')
+                    raise ListReadBudgetExhausted('documents')
             budget_options: Dict[str, Any] = {'budget': self._budget} if self._budget is not None else {}
             with transcript_multipart.use_document_budget(self._budget):
-                rows = conversations_db.get_mcp_conversations_by_id(
+                rows = _read_conversations_by_id(
                     self._uid,
                     batch,
                     include_transcript=True,
@@ -271,7 +286,10 @@ class CardTranscripts:
                 self._budget.check()
             for i in batch:
                 self._rows[i] = found.get(i)
-        return self._rows[cid]
+        row = self._rows[cid]
+        if row is not None and not row.get('is_locked'):
+            require_available_transcript(row)
+        return row
 
 
 def is_safe_conversation_id(raw_id: Any) -> bool:
@@ -305,7 +323,7 @@ def fetch_conversation_for_detail(
     )
     budget_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
     with transcript_multipart.use_document_budget(budget):
-        conversations = conversations_db.get_mcp_conversations_by_id(
+        conversations = _read_conversations_by_id(
             uid,
             [str(conversation_id)],
             include_transcript=True,
@@ -583,13 +601,13 @@ def _attach_list_transcripts(
     fmt = filters.get("format", "segments")
     budget = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE
 
-    def build(index: int, page_segments: Optional[int] = None, page_chars: Optional[int] = None):
-        card = cards[index]
+    def build(
+        card: Dict[str, Any],
+        conversation: Dict[str, Any],
+        page_segments: Optional[int] = None,
+        page_chars: Optional[int] = None,
+    ) -> tuple[Dict[str, Any], Optional[bool]]:
         cid = str(card.get("id"))
-        conversation = transcripts.get(index)
-        if conversation is None:
-            error = {"code": "not_found", "message": "Conversation is no longer available."}
-            return {**card, "transcript_error": error}, None
         if conversation.get("is_locked", False):
             error = {"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
             return {**card, "transcript_error": error}, None
@@ -615,8 +633,11 @@ def _attach_list_transcripts(
     admitted: List[Dict[str, Any]] = []
     counted: List[bool] = []
     stopped_after: Optional[int] = None
-    for index in range(len(cards)):
-        item, truncated = build(index)
+    for index, card in enumerate(cards):
+        conversation = transcripts.get(index)
+        if conversation is None:
+            continue
+        item, truncated = build(card, conversation)
         if not fits(admitted + [item]):
             if admitted:
                 stopped_after = index - 1
@@ -624,7 +645,8 @@ def _attach_list_transcripts(
             page_segments, page_chars = filters["max_segments"], filters["max_chars"]
             while not fits([item]) and truncated is not None and (page_segments > 1 or page_chars > 1):
                 page_segments, page_chars = max(1, page_segments // 2), max(1, page_chars // 2)
-                item, truncated = build(index, page_segments, page_chars)
+                require_available_transcript(conversation)
+                item, truncated = build(card, conversation, page_segments, page_chars)
             if not fits([item]):
                 raise ToolExecutionError(
                     "Conversation card exceeds the 120000-character serialized response budget. "
@@ -901,7 +923,7 @@ def get_conversations_by_ids(
     max_segments, max_chars = _conversation_fetch_bounds(arguments)
 
     # Exactly one batch document read for the whole id list.
-    conversations = conversations_db.get_mcp_conversations_by_id(
+    conversations = _read_conversations_by_id(
         uid,
         conversation_ids,
         include_transcript=True,
@@ -1117,7 +1139,7 @@ def search_conversation_hits(
     def hydrate(ids: List[str]) -> List[Dict[str, Any]]:
         if not ids:
             return []
-        rows = conversations_db.get_mcp_conversations_by_id(
+        rows = _read_conversations_by_id(
             uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths
         )
         return [

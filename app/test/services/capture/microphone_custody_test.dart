@@ -3,14 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/phone_call.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
+import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
@@ -20,6 +24,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../support/capture/capture_replay_world.dart';
+import '../../support/capture/scripted_device_connection.dart';
 import '../../support/recording_analytics.dart';
 import '../../support/live_preview_fakes.dart';
 
@@ -509,5 +514,81 @@ void main() {
     await world.controller.stopPhoneMic();
     final newRows = (await WalFileManager.loadIndexedWals()).where((wal) => wal.recordingSessionId == successor);
     expect(newRows.single.totalFrames, 1);
+  });
+
+  test('first transcript prompts for denied location during phone capture but not pendant capture', () async {
+    final phoneDir = await Directory.systemTemp.createTemp('mic-location-phone-');
+    var phoneRequests = 0;
+    final phoneWorld = await CaptureReplayWorld.boot(
+      tempDir: phoneDir,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: _Input.new,
+      conversationLocationCapture: ConversationLocationCapture(
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.denied,
+        requestPermission: () async {
+          phoneRequests++;
+          return LocationPermission.denied;
+        },
+      ),
+    );
+    addTearDown(() async {
+      await phoneWorld.dispose();
+      await phoneDir.delete(recursive: true);
+    });
+    await phoneWorld.controller.startPhoneMic();
+    await phoneWorld.settle();
+    expect(phoneRequests, 0);
+    phoneWorld.controller.onSegmentReceived([
+      TranscriptSegment(
+          id: 'seg-phone',
+          text: 'hello',
+          speaker: 'SPEAKER_00',
+          isUser: false,
+          personId: null,
+          start: 0,
+          end: 1,
+          translations: const []),
+    ]);
+    await phoneWorld.settle();
+    expect(phoneRequests, 1);
+
+    final pendantDir = await Directory.systemTemp.createTemp('mic-location-pendant-');
+    var pendantRequests = 0;
+    final pendantWorld = await CaptureReplayWorld.boot(
+      tempDir: pendantDir,
+      initialPrefs: {'uid': 'owner'},
+      pendantCodec: BleAudioCodec.opus,
+      conversationLocationCapture: ConversationLocationCapture(
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.denied,
+        requestPermission: () async {
+          pendantRequests++;
+          return LocationPermission.denied;
+        },
+      ),
+    );
+    addTearDown(() async {
+      await pendantWorld.dispose();
+      await pendantDir.delete(recursive: true);
+    });
+    pendantWorld.deviceConnection = ScriptedDeviceConnection();
+    await pendantWorld.controller.streamDeviceRecording(
+      device: BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40),
+    );
+    await pendantWorld.settle();
+    pendantWorld.controller.onSegmentReceived([
+      TranscriptSegment(
+          id: 'seg-pendant',
+          text: 'hello',
+          speaker: 'SPEAKER_00',
+          isUser: false,
+          personId: null,
+          start: 0,
+          end: 1,
+          translations: const []),
+    ]);
+    await pendantWorld.settle();
+    expect(pendantRequests, 0);
   });
 }

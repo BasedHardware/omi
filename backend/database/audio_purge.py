@@ -4,16 +4,24 @@ import json
 import logging
 import os
 import time
+from contextlib import suppress
 from datetime import datetime, timezone
+from typing import Any
 from uuid import uuid4
 
 from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed, RetryError
 from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
+from prometheus_client import Counter
 
 from database import legal_holds as holds
 
 logger = logging.getLogger(__name__)
+GCS_DELETES = Counter(
+    'omi_audio_purge_gcs_delete_attempts_total',
+    'Exact-generation GCS delete attempts under a recoverable audio gate, including retries.',
+    ['reason', 'outcome'],
+)
 _DELETE_TIMEOUT = 10
 # Shared by every delete under one token. Each mark renews the 90-second recovery
 # time, so one delete's retries always end before recovery may claim it.
@@ -65,13 +73,41 @@ def _rejected(error):
     )
 
 
-def _delete(blob, generation, metageneration):
-    blob.delete(
-        if_generation_match=generation,
-        if_metageneration_match=metageneration,
-        timeout=_DELETE_TIMEOUT,
-        retry=None,
-    )
+def _observe_delete(blob: Any, reason: str, outcome: str) -> None:
+    # Never let instrumentation mask a storage error or trigger another delete.
+    with suppress(Exception):
+        GCS_DELETES.labels(reason, outcome).inc()
+    size = 'unknown'
+    with suppress(Exception):
+        listed = blob.size  # Cached LIST metadata only. A replay normally has no size.
+        if type(listed) is int and listed >= 0:
+            size = listed
+    with suppress(Exception):
+        logger.info('event=audio_purge_gcs_delete reason=%s outcome=%s objects=1 bytes=%s', reason, outcome, size)
+
+
+def _delete(blob: Any, generation: int, metageneration: int, *, recovery: bool = False) -> None:
+    outcome = 'unknown'
+    try:
+        blob.delete(
+            if_generation_match=generation,
+            if_metageneration_match=metageneration,
+            timeout=_DELETE_TIMEOUT,
+            retry=None,
+        )
+        outcome = 'deleted'
+    except NotFound:
+        outcome = 'not_found'
+        raise
+    except PreconditionFailed:
+        outcome = 'precondition_failed'
+        raise
+    except GoogleAPICallError as error:
+        if _rejected(error):
+            outcome = 'rejected'
+        raise
+    finally:
+        _observe_delete(blob, 'recovery' if recovery else 'conversation_purge', outcome)
 
 
 def delete_generation(blob):
@@ -140,7 +176,7 @@ def reconcile(storage_client, buckets, *, firestore_client=None):
                 raise ValueError('unknown audio purge bucket')
             blob = storage_client().bucket(bucket).blob(path, generation=generation)
             try:
-                _delete(blob, generation, metageneration)
+                _delete(blob, generation, metageneration, recovery=True)
             except (NotFound, PreconditionFailed):
                 # The exact generation is gone or its metageneration advanced.
                 # Neither the original request nor another replay can still act.

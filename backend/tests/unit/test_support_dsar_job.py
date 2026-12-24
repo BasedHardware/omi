@@ -10,6 +10,7 @@ import zipfile
 import pytest
 
 from scripts.support import dsar_job as job
+from services.users import data_export
 from tests.unit.test_pre_pairing_quarantine_export import _doc, export_env
 from tests.unit.test_support_dsar_export import FakeClient, _data_plane_clients, _seal_omibp1
 from utils.support import dsar_export as ds, dsar_parts as parts
@@ -154,6 +155,58 @@ def test_independent_zip64_parts_and_replay(setup, monkeypatch):
     with pytest.raises(FileExistsError):
         ds.prepare_parts(approval)
     assert len(client.completed()) == 1
+
+
+def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
+    approval, client, _, _ = setup
+    monkeypatch.setattr(parts, "_TARGET", 200)
+    labels = {
+        "knowledge_nodes": "topics learned from your activity",
+        "knowledge_edges": "connections between topics",
+        "memory_graph_assertions": "relationships inferred from memories",
+        "entity_pages": "summary pages about people and topics",
+        "wrapped": "yearly recaps",
+        "folders": "conversation folders",
+    }
+
+    def rows(uid, name):
+        if name in labels:
+            yield {"id": f"synthetic-{name}"}
+
+    monkeypatch.setattr(data_export, "_iter_user_subcollection", rows)
+    ds.prepare_parts(approval)
+    (receipt,) = client.completed()
+    assert len(receipt["parts"]) > 1
+    with zipfile.ZipFile(io.BytesIO(client.store[receipt["parts"][0]["name"]])) as first:
+        payload = json.loads(first.read("export.json"))
+    other = payload.get("other_data", {})
+    if hasattr(data_export, "registry"):
+        assert set(labels).issubset(other)
+    for part in receipt["parts"]:
+        with zipfile.ZipFile(io.BytesIO(client.store[part["name"]])) as z:
+            readme = z.read("README.txt").decode()
+            assert (
+                readme.count("If you need any of these categories, reply to your request and we will review it.") == 1
+            )
+            notes = readme.split("Not included:")[1].lower()
+            assert "audio waiting for transcription" in notes and "verify every source" in notes
+            assert "desktop screen history" in notes and "original chat attachment files" in notes
+            assert "original audio kept separately" in notes
+            assert ("intermediate transcription results" in notes) == ("nested_records" not in payload)
+            for key, label in labels.items():
+                assert (label in notes) == (key not in other), key
+                if key in other:
+                    assert [row["id"] for row in other[key]] == [f"synthetic-{key}"]
+
+
+def test_readme_handles_partial_collection_rollout_and_empty_arrays():
+    counter = ds.SectionCounter()
+    for char in '{"profile":{"wrapped":[]},"other_data":{"knowledge_nodes":[],"entity_pages":[{"id":"a"}]}}':
+        counter.feed(char)
+    notes = ds.dsar_coverage.exclusions(counter.counts, audio=True, staging=True).lower()
+    assert "topics learned from your activity" not in notes and "summary pages about people" not in notes
+    assert "connections between topics" in notes and "yearly recaps" in notes
+    assert "original audio kept separately" not in notes
 
 
 def test_portable_names_and_complete_private_checklist(setup, monkeypatch):
@@ -420,6 +473,64 @@ def test_staging_wrapper_is_all_or_nothing(setup, monkeypatch, case):
             assert all(b"private-marker" not in z.read(n) for n in z.namelist())
             staged = [z.read(n) for n in z.namelist() if n.startswith("audio/staging/")]
             assert staged == ([b"recorded", b"xyz"] if case == "valid" else [])
+
+
+@pytest.mark.parametrize("audio,requested", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("present", [False, True])
+@pytest.mark.parametrize("other", [False, True])
+def test_profile_notices_match_each_zip_and_complete_receipt(setup, monkeypatch, audio, requested, present, other):
+    approval, client, _, _ = setup
+    approval = approval.model_copy(update={"audio": audio, "include_speech_profile": requested})
+    monkeypatch.setattr(parts, "_TARGET", 200)
+    profiles = []
+    if present:
+        profiles.append(Blob(f"{approval.uid}/speech_profile.wav", client, b"owner"))
+    if other:
+        profiles.append(Blob(f"{approval.uid}/people_profiles/other/sample.wav", client, b"other"))
+
+    def discover(*args):
+        assert requested
+        return profiles
+
+    monkeypatch.setattr(ds, "_speech_profile_blobs", discover)
+    ds.prepare_parts(approval)
+    (receipt,) = client.completed()
+    included = "Your voice profile is included in this archive."
+    excluded = "Your voice profile is not included in this archive."
+    missing = "Your voice profile was not found."
+    people = "Voice samples from other people's profiles are not included."
+    expected = (included if present else missing) if requested else excluded
+    assert receipt["speech_profile"] == expected and receipt["people_profiles"] == people
+    assert not audio or len(receipt["parts"]) > 1
+    found = 0
+    for part in receipt["parts"]:
+        with zipfile.ZipFile(io.BytesIO(client.store[part["name"]])) as archive:
+            paths = [n for n in archive.namelist() if n.startswith("audio/speech_profile/")]
+            assert all(archive.read(n) == b"owner" for n in paths)
+            found += len(paths)
+            notice = included if paths else (missing if expected == missing else excluded)
+            for name in ("README.txt", "INDEX.html"):
+                text = archive.read(name).decode()
+                assert notice in text and people in text
+                assert sum(text.count(s) for s in (included, excluded, missing)) == 1
+                assert "people_profiles/" not in text
+    assert found == int(requested and present)
+
+
+@pytest.mark.parametrize("failure", ["list", "read"])
+def test_profile_access_denied_never_completes(setup, monkeypatch, failure):
+    approval, client, _, _ = setup
+    approval = approval.model_copy(update={"include_speech_profile": True})
+
+    def denied(*args, **kwargs):
+        raise PermissionError
+
+    blob = Blob(f"{approval.uid}/speech_profile.wav", client, b"owner")
+    monkeypatch.setattr(blob, "download_to_file", denied)
+    monkeypatch.setattr(ds, "_speech_profile_blobs", denied if failure == "list" else lambda *_: [blob])
+    with pytest.raises(PermissionError):
+        ds.prepare_parts(approval)
+    assert not client.completed()
 
 
 def test_html_index_uses_visible_titles_and_local_paths_only(setup, monkeypatch):

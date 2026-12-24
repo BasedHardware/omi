@@ -7,6 +7,7 @@ from unittest.mock import ANY, MagicMock
 import pytest
 
 from services.users import data_export
+from services.users import data_export_registry as registry
 
 _REAL_ITER_USER_NESTED_SUBCOLLECTION = data_export._iter_user_nested_subcollection
 
@@ -23,6 +24,8 @@ def _isolate_firestore_collection_iterators(monkeypatch):
     monkeypatch.setattr(data_export.conversations_db, "export_deleted_ids", lambda uid, ids: set())
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, "_iter_user_nested_subcollection", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, "_list_user_collections", lambda _uid: [])
+    monkeypatch.setattr(data_export, "_iter_user_child_collections", lambda *_args, **_kwargs: iter(()))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export, "export_plugin_user_state", MagicMock(return_value={}))
 
@@ -72,22 +75,28 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
         "profile": {"created_at": "2026-01-02T03:04:05+00:00"},
         "conversations": [{"id": "conv1", "is_locked": True}, {"id": "conv2"}],
         "memories": [{"id": "mem1"}],
-        "memory_review_data": {name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS},
-        "memory_ledger_data": {name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS},
-        "jit_data": {name: [{"id": f"{name}-1"}] for name in data_export.JIT_EXPORT_COLLECTIONS},
+        "memory_review_data": {name: [{"id": f"{name}-1"}] for name in registry.section("memory_review_data")},
+        "memory_ledger_data": {name: [{"id": f"{name}-1"}] for name in registry.section("memory_ledger_data")},
+        "jit_data": {name: [{"id": f"{name}-1"}] for name in registry.section("jit_data")},
         "people": [{"id": "person1"}],
         "plugin_integrations": {},
         "action_items": [{"id": "task1"}],
         "frame_vision_receipts": [{"id": "frame_vision_receipts-1"}],
         "conversation_keyframe_jobs": [{"id": "conversation_keyframe_jobs-1"}],
         "task_data": {
-            **{name: [{"id": f"{name}-1"}] for name in data_export.TASK_EXPORT_COLLECTIONS},
-            **{name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_SWEEP_EXPORT_COLLECTIONS},
-            **{
-                export_name: [{"id": f"{parent}-{child}-1", "parent_id": f"{parent}-1"}]
-                for export_name, parent, child in data_export.TASK_NESTED_EXPORT_COLLECTIONS
-            },
+            key: (
+                [{"id": f"{path.replace('/', '-')}-1", "parent_id": f"{path.split('/')[0]}-1"}]
+                if "/" in path
+                else [{"id": f"{path}-1"}]
+            )
+            for key, path in registry.section("task_data").items()
         },
+        "other_data": {
+            **{key: [{"id": f"{path}-1"}] for key, path in registry.section("other_data").items()},
+            "transcript_corrections": [],  # its id names no exported conversation
+        },
+        "nested_records": [],
+        "export_manifest": {"left_out": {}, "undeclared": []},
         "chat_messages": [{"id": "msg1", "created_at": "2026-01-02T03:04:05+00:00"}],
     }
     memory_service.iter_portability_export_memories.assert_called_once_with("uid1", include_archive=True)
@@ -112,12 +121,12 @@ def test_iter_user_data_export_includes_all_jit_history_collections(monkeypatch)
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter([{"id": f"{name}-1"}]) if name in data_export.JIT_EXPORT_COLLECTIONS else iter([]),
+        lambda _uid, name: iter([{"id": f"{name}-1"}]) if name in registry.section("jit_data") else iter([]),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["jit_data"]) == set(data_export.JIT_EXPORT_COLLECTIONS)
+    assert set(payload["jit_data"]) == set(registry.section("jit_data"))
     assert payload["jit_data"]["jit_trigger_feedback"] == [{"id": "jit_trigger_feedback-1"}]
 
 
@@ -137,14 +146,14 @@ def test_iter_user_data_export_includes_review_and_correction_history(monkeypatc
         "_iter_user_subcollection",
         lambda _uid, name: (
             iter([{"id": f"{name}-1", "status": "expired", "candidate": {"content": "portable"}}])
-            if name in data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS
+            if name in registry.section("memory_review_data")
             else iter([])
         ),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["memory_review_data"]) == set(data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS)
+    assert set(payload["memory_review_data"]) == set(registry.section("memory_review_data"))
     assert payload["memory_review_data"]["memory_review_queue"][0]["candidate"]["content"] == "portable"
     assert payload["memory_review_data"]["memory_review_queue"][0]["status"] == "expired"
 
@@ -164,13 +173,13 @@ def test_iter_user_data_export_includes_retained_ledger_history(monkeypatch):
         data_export,
         "_iter_user_subcollection",
         lambda _uid, name: (
-            iter([{"id": f"{name}-1"}]) if name in data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS else iter([])
+            iter([{"id": f"{name}-1"}]) if name in registry.section("memory_ledger_data") else iter([])
         ),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["memory_ledger_data"]) == set(data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS)
+    assert set(payload["memory_ledger_data"]) == set(registry.section("memory_ledger_data"))
     assert payload["memory_ledger_data"]["memory_commits"] == [{"id": "memory_commits-1"}]
 
 
