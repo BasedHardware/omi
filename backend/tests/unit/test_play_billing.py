@@ -171,7 +171,7 @@ class FakeUsers:
     def get_stripe_customer_id(self, uid):
         return self.customers.get(uid)
 
-    def get_user_subscription_promo(self, uid):
+    def get_commercial_fallback_promo(self, uid):
         return None
 
 

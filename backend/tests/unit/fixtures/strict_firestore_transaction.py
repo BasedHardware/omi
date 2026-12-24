@@ -171,6 +171,8 @@ class StrictFirestoreDocument:
                 supported_field_paths = ['subscription', *supported_field_paths[3:]]
             if supported_field_paths not in (
                 ['retained_without_transcription_at'],
+                ['subscription_promo'],
+                ['subscription_promo', 'referral.program', 'referral_credit', 'referral_pending', 'referral_rewards'],
                 ['referral_pending'],
                 ['referral'],
                 ['stripe_checkout_state'],

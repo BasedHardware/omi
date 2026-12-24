@@ -25,9 +25,7 @@ def bob(monkeypatch, env):
     monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: env.db)
     monkeypatch.setattr(users, 'invalidate_subscription', lambda uid: None)
     monkeypatch.setattr(users, 'first_week_enabled', lambda: True)
-    monkeypatch.setattr(
-        users, 'get_user_subscription_promo', lambda uid: env.db.rows['users', uid]['subscription_promo']
-    )
+    monkeypatch.setattr(users, 'get_firestore_client', lambda: env.db)
     return env.db.rows['users', 'bob']
 
 
@@ -36,49 +34,65 @@ def releases(env):
 
 
 @pytest.fixture(params=['stripe', 'play'])
-def fallback(request, env, bob, monkeypatch):
-    assert referrals.apply('bob', inviter='alice')
-    promo = bob['subscription_promo']
-    promo['granted_at'] -= 60
-    promo['expires_at'] -= 60
+def fallback(request, bob, monkeypatch):
     if request.param == 'stripe':
-        snapshot = {'id': 'old', 'status': 'canceled'}
-        terminal = subscription_state_machine.project_subscription(snapshot, None, payment.get_basic_plan_limits())
-        target = payment._promo_fallback_subscription('bob', int(time.time())) or terminal
-        payload = payment._subscription_write_data(target, snapshot)
 
         def write():
-            return users.update_user_subscription(
-                'bob', payload, stripe_write=StripeSubscriptionWrite(None, None, None)
-            )
+            snapshot = {'id': 'old', 'status': 'canceled'}
+            terminal = subscription_state_machine.project_subscription(snapshot, None, payment.get_basic_plan_limits())
+            target = payment._promo_fallback_subscription('bob', int(time.time())) or terminal
+            payload = payment._subscription_write_data(target, snapshot)
+            previous = Subscription(**bob['subscription']) if 'subscription' in bob else None
+            guard = StripeSubscriptionWrite(previous, None, None)
+            assert users.update_user_subscription('bob', payload, stripe_write=guard) == 'applied'
 
         return write
     monkeypatch.setattr(play.play_db, 'get_user_pointer', lambda uid: 'token')
     monkeypatch.setattr(users, 'get_user_subscription', lambda uid: Subscription(provider='play'))
     monkeypatch.setattr(play.redis_db, 'set_credits_invalidation_signal', lambda uid: None)
-    writes = []
-    with monkeypatch.context() as prepare:
-        prepare.setattr(users, 'update_user_subscription', lambda uid, data: writes.append(data))
+
+    def revoke():
         assert play._revoke('bob', 'token')
-    return lambda: users.update_user_subscription('bob', writes[0])
+
+    return revoke
 
 
-@pytest.mark.parametrize('stale', [False, True])
-def test_fallback_before_or_after_shopify_then_refund(env, bob, monkeypatch, fallback, stale):
+def claim_referral(bob):
+    assert referrals.apply('bob', inviter='alice')
+    promo = bob['subscription_promo']
+    if promo['source'] == program.PROGRAM:
+        promo['granted_at'] -= 60
+        promo['expires_at'] -= 60
+
+
+def claim_shopify(env, monkeypatch):
     monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
     env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
-    if not stale:
-        fallback()
     assert shop.claim_grant('order', 'bob', method='auto_email', firestore_client=env.db)[0] == shop.CLAIMED
-    if stale:
-        fallback()
+
+
+@pytest.mark.parametrize('shopify_first', [False, True])
+def test_fallback_after_both_claim_orders_then_refund(env, bob, monkeypatch, fallback, shopify_first):
+    if shopify_first:
+        claim_shopify(env, monkeypatch)
+        claim_referral(bob)
+    else:
+        claim_referral(bob)
+        claim_shopify(env, monkeypatch)
+    fallback()
+    assert (
+        effective_promo_subscription_payload(bob['subscription'], bob['subscription_promo'])['plan'] == 'unlimited_v2'
+    )
     assert bob['subscription']['plan'] == 'basic'
     assert bob['subscription_promo']['shopify_grant_id'] == 'order'
     for _ in range(2):
         shop.revoke_grant('order', firestore_client=env.db)
     assert effective_promo_subscription_payload(bob['subscription'], bob['subscription_promo'])['plan'] == 'basic'
     remaining = bob[program.CREDIT]['seconds']
-    assert 0 < remaining <= program.MONTH - 60
+    if shopify_first:
+        assert remaining == program.MONTH
+    else:
+        assert 0 < remaining <= program.MONTH - 60
     referrals.apply('bob', settled_stripe_id='old')
     promo = bob['subscription_promo']
     assert promo['expires_at'] - promo['granted_at'] == remaining
@@ -87,12 +101,27 @@ def test_fallback_before_or_after_shopify_then_refund(env, bob, monkeypatch, fal
 
 
 def test_first_purchase_after_fallback_keeps_first_week(env, bob, monkeypatch, fallback):
+    claim_referral(bob)
     fallback()
     assert bob['subscription']['plan'] == 'basic'
     assert (
         effective_promo_subscription_payload(bob['subscription'], bob['subscription_promo'])['plan'] == 'unlimited_v2'
     )
     assert bob[program.CREDIT]['seconds'] == 0 and 'paid_since' not in bob
+    check_first_purchase(bob, monkeypatch)
+
+
+def test_first_purchase_after_shopify_refund(env, bob, monkeypatch, fallback):
+    claim_referral(bob)
+    claim_shopify(env, monkeypatch)
+    fallback()
+    for _ in range(2):
+        shop.revoke_grant('order', firestore_client=env.db)
+    referrals.apply('bob', settled_stripe_id='old')
+    check_first_purchase(bob, monkeypatch)
+
+
+def check_first_purchase(bob, monkeypatch):
     now = int(time.time())
     paid = Subscription(
         plan='unlimited_v2',
@@ -111,6 +140,43 @@ def test_first_purchase_after_fallback_keeps_first_week(env, bob, monkeypatch, f
         lambda uid, fields: (Subscription(**bob['subscription']), bob),
     )
     assert users.first_week_stamp_for('bob', now)['paid_since'] == now
+
+
+def test_rotated_owner_keeps_promo_until_expiry_without_commercial_copy(bob, monkeypatch, fallback):
+    claim_referral(bob)
+    monkeypatch.delenv('PRO_REFERRAL_QA_UIDS')
+    promo = bob['subscription_promo'].copy()
+    assert not referrals.apply('bob')
+    assert 'subscription' not in bob and 'paid_since' not in bob
+    fallback()
+    assert bob['subscription_promo'] == promo
+    assert bob['subscription']['plan'] == 'basic' and 'paid_since' not in bob
+    for offset, plan in [(-1, 'unlimited_v2'), (0, 'basic')]:
+        at = datetime.fromtimestamp(promo['expires_at'] + offset, timezone.utc)
+        assert effective_promo_subscription_payload(bob['subscription'], promo, now=at)['plan'] == plan
+    # A later partner grant on this same profile is also read-time access only.
+    bob['subscription_promo'] = {'plan': 'plus', 'source': 'partner', 'expires_at': promo['expires_at'] + 60}
+    fallback()
+    assert bob['subscription']['plan'] == 'basic' and 'paid_since' not in bob
+
+
+def test_provider_fallback_distinguishes_participation_from_qa_membership(bob, monkeypatch, fallback):
+    promo = {'plan': 'plus', 'source': 'partner', 'expires_at': int(time.time()) + 300}
+    for pair in ('alice,bob', ''):
+        monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
+        for state, plan in [
+            ({}, 'plus'),
+            ({'referral': {'program': 'omi_pro_month_v1'}}, 'plus'),
+            ({'referral': {'program': program.PROGRAM}}, 'basic'),
+            ({program.CREDIT: {'seconds': 0}}, 'basic'),
+            ({'referral_pending': ['pending']}, 'basic'),
+            ({'referral_rewards': [1]}, 'basic'),
+            ({'subscription_promo': {**promo, 'source': program.PROGRAM}}, 'basic'),
+        ]:
+            bob.clear()
+            bob.update({'subscription_promo': promo, **state})
+            fallback()
+            assert bob['subscription']['plan'] == plan
 
 
 def test_both_activations_owe_go_release_once(env, bob):

@@ -3,7 +3,7 @@
 import hmac
 import os
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from config.plan_catalog import PlanType
 from config.subscription_promo import PROMO_FIELD, normalize_subscription_promo
@@ -47,9 +47,21 @@ def commercial_access(subscription: dict[str, Any], now: int, settled_stripe_id:
     return not isinstance(end, (int, float)) or end >= now
 
 
-def commercial_fallback(promo: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Keep referral time solely in the promo floor, never in payment history."""
-    return None if promo and promo.get('source') == PROGRAM else promo
+def commercial_fallback(user: dict[str, Any]) -> dict[str, Any] | None:
+    """Keep every promo out of a participant's commercial row, including refundable Shopify grants.
+
+    Even after the owner leaves the QA pair, a referral promo itself grants access until expiry.
+    Copying it into the commercial row would turn free time into payment history.
+    """
+    promo = user.get(PROMO_FIELD)
+    if not isinstance(promo, Mapping) or promo.get('source') == PROGRAM:
+        return None
+    referral = user.get('referral')
+    if isinstance(referral, Mapping) and referral.get('program') == PROGRAM:
+        return None
+    if any(field in user for field in (CREDIT, 'referral_pending', 'referral_rewards')):
+        return None
+    return dict(promo)
 
 
 def pause_patch(
