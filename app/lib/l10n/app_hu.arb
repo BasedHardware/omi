@@ -8,6 +8,7 @@
     "transcriptTab": "Átirat",
     "actionItemsTab": "Feladatok",
     "deleteConversationTitle": "Beszélgetés törlése?",
+    "conversationDeleteCloudWarning": "A felhőben tárolt másolatok törlődnek a fiókodból és az összes szinkronizált eszközödről. A visszavonási idő lejárta után a törlés végleges.",
     "deleteConversationMessage": "Ez törli a kapcsolódó emlékeket, feladatokat és hangfájlokat is.",
     "confirm": "Megerősítés",
     "cancel": "Mégse",

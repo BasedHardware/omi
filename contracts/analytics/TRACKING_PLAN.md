@@ -6,6 +6,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | --- | --- | --- | --- | --- |
 | walSpeechRetentionObserved | WAL Speech Retention Observed | flagged_count, flagged_estimated_bytes, flagged_early_age_removals, transcript_only_early_removals | active | wal-speech-retention |
 | onDeviceTranscriptionUsed | On Device Transcription Used | route, audio_ms, segment_count | active | on-device-transcription-usage |
+| onDeviceQueueOutcome | On Device Queue Outcome | result | active | on-device-queue-outcomes |
 | walWriteReceipt | WAL Write Receipt | result, recovered, withheld | active | wal-write-receipt |
 | savedPendantReconnectObserved | Saved Pendant Reconnect | trigger, attempt, result, disconnected_ms | active | saved-pendant-reconnect |
 | onboardingCompleted | Onboarding Completed | none | active | mobile-instrumentation-presence |
@@ -156,7 +157,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | productJourneyFirstResult | Product Journey First Result | journey, surface, object_id, duration_ms | active | mobile-product-outcomes |
 | productJourneyOutcome | Product Journey Outcome | journey, surface, object_id, outcome, failure, duration_ms, result_count | active | mobile-product-outcomes |
 | productValueEvent | Product Value | kind, surface, object_id, home_passage_ms, home_passage_ready_ms | active | mobile-product-outcomes |
-| conversationAction | Conversation Action | action, surface | active | mobile-conversation-actions |
+| conversationAction | Conversation Action | action, surface, count | active | mobile-conversation-actions |
 | conversationAskOpened | Conversation Ask Opened | conversation_state | active | mobile-conversation-ask-state |
 | speakerTagPromptsViewed | Speaker Tag Prompts Viewed | prompt_count, first_time | active | speaker-tag-prompts-funnel |
 | speakerTagPromptClipPlayed | Speaker Tag Prompt Clip Played | kind, loaded | active | speaker-tag-prompts-funnel |

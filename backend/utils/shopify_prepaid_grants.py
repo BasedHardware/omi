@@ -290,8 +290,8 @@ def _pick(rows: list[tuple[str, dict]], count: int, refund_id: Optional[str]) ->
 
 def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple[str, Optional[str]]]:
     """``(grant_id, refund_id)`` pairs. Cancelled or fully refunded: every grant. A partial refund revokes
-    one grant per refunded unit of its grant line (or of the Omi hardware); other lines and
-    shipping-only refunds keep every grant."""
+    one grant per refunded unit of its grant line. Hardware returns revoke only bundled free
+    months. Other lines and shipping-only refunds keep every grant."""
     if payload.get('cancelled_at') or payload.get('financial_status') in FULL_REFUND_STATUSES:
         return [(grant_id, None) for grant_id, _ in rows]
     chosen: dict[str, Optional[str]] = {}
@@ -330,8 +330,10 @@ def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple
             line_rows = [row for row in open_rows if (_grant_line(row[0]) or row[0]) == line]
             for grant_id in _pick(line_rows, count, refund_id):
                 chosen[grant_id] = refund_id
-        open_rows = [row for row in rows if row[0] not in chosen]
-        for grant_id in _pick(open_rows, hardware, refund_id):
+        free_months = [
+            row for row in open_rows if row[0] not in chosen and row[1].get('sku') in grant_config.PILOT_SKUS
+        ]
+        for grant_id in _pick(free_months, hardware, refund_id):
             chosen[grant_id] = refund_id
     return list(chosen.items())
 

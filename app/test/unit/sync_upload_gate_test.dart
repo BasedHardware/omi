@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -528,6 +529,56 @@ void main() {
     await prefs.saveString('uid', 'first');
     await expectLater(gate.upload([File('park.bin')]), throwsA(isA<SyncRecordingWaitException>()));
     expect(waits.isWaiting('wal:other.bin'), isFalse);
+  });
+
+  test('held files are counted by reason, once, and a daily conflict is not a park', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    late SyncUploadHttpException error;
+    final held = <Map<String, dynamic>>[];
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      clock: () => now,
+      fairUseStatusLoader: () async => null,
+      telemetryEmitter: (name, properties) {
+        if (name == RecordingUploadTelemetry.heldEvent) held.add(properties);
+      },
+      uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async =>
+          throw error,
+    );
+    Future<void> refuse(String file, SyncUploadHttpException answer) async {
+      error = answer;
+      await expectLater(gate.upload([File(file)]), throwsA(same(answer)));
+    }
+
+    SyncUploadHttpException conflict(String code) =>
+        SyncUploadHttpException.refused(http.Response('{"code":"$code"}', 409));
+    await refuse('privacy.bin', conflict('sync_batch_privacy_blocked'));
+    await refuse('own-key.bin', conflict('record_capture_byok_conflict'));
+    await refuse('conflict.bin', conflict('record_capture_conflict'));
+    for (final wait in [Duration.zero, const Duration(hours: 73), const Duration(hours: 24)]) {
+      now = now.add(wait);
+      await refuse('busy.bin', const SyncUploadHttpException(503, 'busy'));
+    }
+    WalTemporary503Retry.readFlag = (_) => true;
+    addTearDown(() => WalTemporary503Retry.readFlag = null);
+    for (final wait in [Duration.zero, const Duration(hours: 73)]) {
+      now = now.add(wait);
+      await refuse('switch-off.bin', const SyncUploadHttpException(503, 'busy'));
+    }
+    expect(held, [
+      {'file_count': 1, 'hold': 'parked', 'reason': 'privacy'},
+      {'file_count': 1, 'hold': 'parked', 'reason': 'own_key'},
+      {'file_count': 1, 'hold': 'daily_retry', 'reason': 'temporary_503'},
+      {'file_count': 1, 'hold': 'parked', 'reason': 'temporary_503'},
+    ]);
   });
 
   test('an unscoped 503 with Retry-After still pauses the account', () async {

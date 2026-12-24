@@ -8,6 +8,7 @@
     "transcriptTab": "Transcription",
     "actionItemsTab": "Tâches",
     "deleteConversationTitle": "Supprimer la conversation ?",
+    "conversationDeleteCloudWarning": "Les copies dans le cloud sont supprimées de votre compte et de tous les appareils synchronisés. La suppression est définitive une fois le délai d’annulation écoulé.",
     "deleteConversationMessage": "Cela supprimera également les souvenirs, tâches et fichiers audio associés.",
     "confirm": "Confirmer",
     "cancel": "Annuler",

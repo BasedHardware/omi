@@ -303,6 +303,8 @@ class Wal implements CustodyIndexRow {
     if (_onDeviceOnly == value) return;
     _changing();
     _onDeviceOnly = value;
+    // The cloud path transcribes a released recording from its audio.
+    if (!value) _onDeviceTranscript = null;
     _changed();
   }
 
@@ -344,6 +346,7 @@ class Wal implements CustodyIndexRow {
     if (_onDeviceConversation == value) return;
     _changing();
     _onDeviceConversation = value;
+    if (value != null) _onDeviceTranscript = null;
     _changed();
   }
 
@@ -354,6 +357,18 @@ class Wal implements CustodyIndexRow {
     if (_onDevicePreparedUpload == value) return;
     _changing();
     _onDevicePreparedUpload = value;
+    _changed();
+  }
+
+  /// The runner's decoded transcript of this file, kept until the server accepts it so a retry
+  /// does not decode the audio again. Times are relative to this recording. `session` is set once
+  /// the server has accepted the upload under that id but could not return the conversation.
+  Map<String, dynamic>? _onDeviceTranscript;
+  Map<String, dynamic>? get onDeviceTranscript => _onDeviceTranscript;
+  set onDeviceTranscript(Map<String, dynamic>? value) {
+    if (_onDeviceTranscript == value) return;
+    _changing();
+    _onDeviceTranscript = value;
     _changed();
   }
 
@@ -394,6 +409,7 @@ class Wal implements CustodyIndexRow {
     _changing();
     _audioReclaimed = true;
     _filePath = null;
+    _onDeviceTranscript = null;
     _changed();
   }
 
@@ -1469,6 +1485,8 @@ class Wal implements CustodyIndexRow {
       uploadRefusalLastAttemptAt: json['upload_refusal_last_attempt_at'] ?? 0,
       clockRecoveryValidBatches: json['clock_recovery_valid_batches'] ?? 0,
     )
+      .._onDeviceTranscript =
+          json['on_device_transcript'] is Map ? Map<String, dynamic>.from(json['on_device_transcript'] as Map) : null
       .._audioReclaimed = json['audio_reclaimed'] == true && json['file_path'] == null
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
       ..repairLoadedCustody();
@@ -1489,6 +1507,7 @@ class Wal implements CustodyIndexRow {
       if (deviceType != null) 'device_type': deviceType!.name,
       'on_device_conversation': onDeviceConversation,
       if (onDevicePreparedUpload != null) 'on_device_prepared_upload': onDevicePreparedUpload,
+      if (onDeviceTranscript != null) 'on_device_transcript': onDeviceTranscript,
       if (onDeviceUploadFailure != null) 'on_device_upload_failure': onDeviceUploadFailure,
       if (capturedOnDeviceOnly != null) 'captured_on_device_only': capturedOnDeviceOnly,
       'file_path': filePath,
@@ -1561,8 +1580,8 @@ class Wal implements CustodyIndexRow {
   /// Cheap change signal over exactly the fields [toJson] persists, so a save
   /// whose snapshot did not change can skip re-encoding the whole index. Every
   /// scalar and enum field mixes its value; string fields mix their content
-  /// hash; the three replaced-never-mutated object fields
-  /// ([onDeviceConversation], [onDevicePreparedUpload], [geolocation]) mix
+  /// hash; the four replaced-never-mutated object fields
+  /// ([onDeviceConversation], [onDevicePreparedUpload], [onDeviceTranscript], [geolocation]) mix
   /// instance identity. Runtime-only fields (isSyncing, transfer progress) are
   /// deliberately absent, like [toJson] itself. A new persisted field must be
   /// added here together with toJson, or its changes could be skipped.
@@ -1580,6 +1599,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, deviceType?.index ?? -1);
     h = _mixFingerprint(h, identityHashCode(onDeviceConversation));
     h = _mixFingerprint(h, identityHashCode(onDevicePreparedUpload));
+    h = _mixFingerprint(h, identityHashCode(onDeviceTranscript));
     h = _mixFingerprint(h, onDeviceUploadFailure?.hashCode ?? 0);
     h = _mixFingerprint(h, capturedOnDeviceOnly == null ? -1 : (capturedOnDeviceOnly! ? 1 : 0));
     h = _mixFingerprint(h, filePath?.hashCode ?? 0);

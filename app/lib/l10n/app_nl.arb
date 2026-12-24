@@ -8,6 +8,7 @@
     "transcriptTab": "Transcriptie",
     "actionItemsTab": "Taken",
     "deleteConversationTitle": "Gesprek verwijderen?",
+    "conversationDeleteCloudWarning": "De cloudkopieën worden uit je account en van alle gesynchroniseerde apparaten verwijderd. Zodra de tijd om dit ongedaan te maken voorbij is, is de verwijdering definitief.",
     "deleteConversationMessage": "Dit zal ook de bijbehorende herinneringen, taken en audiobestanden verwijderen.",
     "confirm": "Bevestigen",
     "cancel": "Annuleren",

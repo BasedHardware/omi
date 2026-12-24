@@ -1323,6 +1323,12 @@ class SharedPreferencesUtil {
   int get enabledAppsIntegrationsCount =>
       appsList.where((element) => element.enabled && element.worksExternally()).length;
 
+  // An opt-out made before the cloud warning, or on a phone-only row, must not hide it.
+  bool get showCloudConversationDeleteConfirmation =>
+      getBool('showCloudConversationDeleteConfirmation', defaultValue: true);
+
+  set showCloudConversationDeleteConfirmation(bool value) => saveBool('showCloudConversationDeleteConfirmation', value);
+
   bool get showConversationDeleteConfirmation {
     if (!getBool('conversationDeleteCascadeMigrated')) {
       saveBool('conversationDeleteCascadeMigrated', true);

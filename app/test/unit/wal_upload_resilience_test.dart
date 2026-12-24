@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -1561,7 +1562,35 @@ void main() {
       expect(files.map((file) => file.jobId), everyElement('accepted'));
     });
 
-    test('repeated bare 503s park only refused files across restart without acknowledging or deleting', () async {
+    for (final entry in <String, Object>{
+      'bare': const SyncUploadHttpException(503, 'unavailable'),
+      'pending': const SyncUploadHttpException(503, 'Custody pending', reasonCode: recordCapturePending),
+    }.entries) {
+      test('two ${entry.key} 503s three days apart never strand the file', () async {
+        final sync = ledger();
+        await seed(sync);
+        answer = () => entry.value;
+        await sync.syncAll();
+        now = now.add(const Duration(hours: 73));
+        await sync.syncAll();
+        expect(posts, hasLength(2));
+
+        answer = () => null;
+        final restarted = ledger()..testWals = await WalFileManager.loadWals();
+        now = now.add(const Duration(hours: 23));
+        await restarted.syncAll();
+        expect(posts, hasLength(2), reason: 'one retry a day');
+        now = now.add(const Duration(hours: 2));
+        await restarted.syncAll();
+        expect(posts, hasLength(3));
+        expect(restarted.testWals.single.status, WalStatus.uploaded);
+        expect(restarted.testWals.single.jobId, 'accepted');
+      });
+    }
+
+    test('switch off: a 503 past 72 hours parks the file across restart without deleting it', () async {
+      WalTemporary503Retry.readFlag = (flag) => flag == WalTemporary503Retry.killSwitchFlag;
+      addTearDown(() => WalTemporary503Retry.readFlag = null);
       final sync = ledger();
       final copy = await seed(sync);
       answer = () => const SyncUploadHttpException(503, 'unavailable');

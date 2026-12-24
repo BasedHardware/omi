@@ -30,6 +30,18 @@ class OmiComponentFactoryTest {
         assertTrue(missingFlutterLibrary(listOf(base, apk("lib/arm64-v8a/libapp.so")), abis))
     }
 
+    @Test fun intercomWaitsForTheNativeSplitEvenWhenConfigured() {
+        val base = apk("AndroidManifest.xml")
+        val missing = missingFlutterLibrary(listOf(base), abis)
+        assertFalse(shouldInitializeIntercom("id", "key", missing))
+
+        val arm = apk("lib/arm64-v8a/libflutter.so", "lib/arm64-v8a/libdatastore_shared_counter.so")
+        val repaired = missingFlutterLibrary(listOf(base, arm), abis)
+        assertTrue(shouldInitializeIntercom("id", "key", repaired))
+        assertFalse(shouldInitializeIntercom("", "key", repaired))
+        assertFalse(shouldInitializeIntercom("id", "", repaired))
+    }
+
     @Test fun splitAndUniversalApksKeepTheNormalLoader() {
         val flutter = apk("lib/arm64-v8a/libflutter.so")
         assertFalse(missingFlutterLibrary(listOf(apk(), apk(), flutter), abis))
