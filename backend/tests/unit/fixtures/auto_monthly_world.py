@@ -334,10 +334,17 @@ class World:
         self.invoices['in_yearly'] = dict(
             self.invoices['in_yearly'],
             attempt_count=attempts,
-            payment_intent={'id': 'pi_1', 'last_payment_error': error},
+            payment_intent={'id': 'pi_1', 'last_payment_error': error, 'latest_charge': f'ch_attempt_{attempts}'},
         )
         if at is not None:
             self.invoices['in_yearly']['next_payment_attempt'] = at + 2 * DAY
+        return dict(self.invoices['in_yearly'])
+
+    def customer_try_fails(self) -> Dict[str, Any]:
+        """The customer pays the invoice by hand and is declined: a new charge, the same attempt count."""
+        current = self.invoices['in_yearly']
+        intent = dict(current['payment_intent'], latest_charge='ch_customer_try')
+        self.invoices['in_yearly'] = dict(current, payment_intent=intent)
         return dict(self.invoices['in_yearly'])
 
     def record(self) -> Dict[str, str]:

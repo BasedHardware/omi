@@ -131,7 +131,7 @@ from utils.overage import (
     build_explainer_text,
     get_user_overage,
 )
-from utils.executors import db_executor, stripe_executor, run_blocking
+from utils.executors import db_executor, stripe_executor, run_blocking, start_background_task
 from utils.log_sanitizer import sanitize
 from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
@@ -3004,10 +3004,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         # Test yearly-decline-step-down: the notice and the one automatic monthly charge follow a
         # failed Stripe attempt. Without an active rule nothing is read and Stripe is not called.
         if auto_monthly_runner.rule_active():
-            if background_tasks is not None:
-                background_tasks.add_task(auto_monthly_runner.handle_payment_failed, event['data']['object'])
-            else:
-                await run_blocking(stripe_executor, auto_monthly_runner.handle_payment_failed, event['data']['object'])
+            # It may wait a minute for Stripe's next date: the answer and the event's other tasks do not.
+            start_background_task(
+                auto_monthly_runner.follow_payment_failed(event['data']['object']), name='auto_monthly_payment_failed'
+            )
         return {"status": "success"}
 
     if event['type'] in ('invoice.voided', 'invoice.marked_uncollectible'):
