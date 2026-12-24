@@ -3561,6 +3561,8 @@ FIELD_SITES = {
             ('failure', 'merge_pending', 'quarantine_reason', 'quarantined_at', 'recovery_state', 'state'),
         ),
         ('ProviderSttStore.settle.commit', 'state', "'result_ready'", ('result', 'state')),
+        # Admission refusal before submission and failover after an attempt each return the job to pending.
+        ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         (
             'ProviderSttStore.start.commit',
