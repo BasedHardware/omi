@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 COLLECTION = 'shopify_prepaid_grants'
 # Same projection users_db reads for the subscription, so the cached shape stays aligned.
-USER_FIELDS = ['subscription', 'stripe_renewal_state', PROMO_FIELD]
+USER_FIELDS = ['stripe_customer_id', 'subscription', 'stripe_renewal_state', PROMO_FIELD]
 AUTO_CHECK_SECONDS = 600
 
 # Claim outcomes.
@@ -154,7 +154,13 @@ def claim_auto_check_slot(uid: str, *, seconds: int = AUTO_CHECK_SECONDS) -> boo
 
 
 def claim_grant(
-    grant_id: str, uid: str, *, method: str, now: Optional[datetime] = None, firestore_client: Any | None = None
+    grant_id: str,
+    uid: str,
+    *,
+    method: str,
+    trial: Optional[dict] = None,
+    now: Optional[datetime] = None,
+    firestore_client: Any | None = None,
 ) -> tuple[str, Optional[int]]:
     """Claim ``grant_id`` for ``uid`` and write the owner's ``subscription_promo`` atomically.
 
@@ -182,7 +188,23 @@ def claim_grant(
         if status != grant_config.STATUS_UNCLAIMED:
             return MISSING, None
         user = (user_snapshot.to_dict() or {}) if user_snapshot.exists else {}
-        if grant_config.has_live_paid_plan(user.get('subscription'), user.get(PROMO_FIELD), clock):
+        stored = user.get('subscription') or {}
+        if trial:
+            # Stripe trials project to active. Only exempt this exact row, never a replacement or a promo.
+            if (
+                user.get('stripe_customer_id') != trial['customer']
+                or stored.get('provider')
+                or stored.get('prepaid')
+                or stored.get('stripe_subscription_id') not in (None, trial['id'])
+                or trial['trial_end'] <= clock.timestamp()
+            ):
+                return HAS_PLAN, None
+            if (
+                stored.get('stripe_subscription_id') == trial['id']
+                and stored.get('current_period_end') == trial['trial_end']
+            ):
+                stored = {}
+        if grant_config.has_live_paid_plan(stored, user.get(PROMO_FIELD), clock):
             return HAS_PLAN, None
         days = int(grant.get('days') or 0)
         plan = grant.get('plan') or grant_config.PLAN
@@ -196,6 +218,7 @@ def claim_grant(
                 'claimed_by_uid': uid,
                 'claimed_at': clock,
                 'claim_method': method,
+                **({'overlapping_trial': trial} if trial else {}),
                 'ends_at': ends_at,
             },
         )

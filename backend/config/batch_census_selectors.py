@@ -330,6 +330,13 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Migrate to durable projection wake and qualified due readers',
         'e811d9226d9c81815460dc77a77ea86e876fb8434c5e274db74faffdb08003e4',
     ),
+    'database.batch_pipeline_projection_followup_clock.random_open_commit': _legacy(
+        'Random start row of one follow-up discovery pass; the row itself is not worked',
+        1,
+        'once per serving process start, about 1,300 a day',
+        'Remove when follow-up discovery reads the durable follow-up due clock',
+        '6ebc9c4761a56362b4d78911e0d29b5bd00a386bf7cad1b701a2cb263fcac6fa',
+    ),
     'database.batch_pipeline_store.protected_capture_page': _legacy(
         'Capture window enforces service cohort while availability is checked locally',
         25,

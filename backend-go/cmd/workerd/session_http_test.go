@@ -44,6 +44,8 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 		{sessionstore.ErrReceiptConflict, http.StatusUnprocessableEntity, []string{"receipt_conflict"}, "receipt_conflict"},
 		{session.ErrInvalid, http.StatusUnprocessableEntity, nil, "invalid_input"},
 		{queue.ErrErased, http.StatusGone, nil, "privacy"},
+		{session.ErrOwnerRefused, http.StatusGone, nil, "privacy"},
+		{session.ErrPrivacyPending, http.StatusServiceUnavailable, nil, "privacy_pending"},
 		{session.ErrDeleted, http.StatusGone, nil, "deleted"},
 		{session.ErrExpired, http.StatusUnauthorized, nil, "expired"},
 		{errors.New("private detail"), http.StatusServiceUnavailable, nil, "store"},

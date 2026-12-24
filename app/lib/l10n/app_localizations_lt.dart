@@ -9365,6 +9365,29 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Išjungiama…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Baigę sąranką dukart paspauskite „Omi“ mygtuką, kad pradėtumėte įrašymą.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Visada įjungta';
+
+  @override
+  String get deviceRecordingAutomaticHint => '„Omi“ įrašo automatiškai.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Nepavyko patvirtinti įrašymo būsenos. Patikrinkite ryšį ir bandykite dar kartą.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kada „Omi“ turėtų įrašyti?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Prireikus';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kai telefonas prijungtas, dukart paspauskite „Omi“ mygtuką, kad pradėtumėte arba pristabdytumėte įrašymą.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Tinkinti dvigubą bakstelėjimą';
 
   @override
@@ -17780,4 +17803,47 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atkūrimas nebuvo baigtas';
+
+  @override
+  String get leadAgentTitle => 'Pagrindinis agentas';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Bakstelėkite pakabuką ir kalbėkite. $name gaus tai, ką sakote, ir atsakys atskirame pokalbyje.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name dar nenustatė balso. Nukopijuokite šią užklausą ir įklijuokite ją $name pokalbyje. Viskas, ką iki tol sakote, lauks savo eilės.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopijuoti balso sąrankos užklausą';
+
+  @override
+  String get leadAgentStatusListening => 'Pagrindinis · Klauso';
+
+  @override
+  String get leadAgentStatusWebhook => 'Pagrindinis · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Pagrindinis · Eilėje neprisijungus';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Balsas paruoštas';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Išsiųsta: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Išsiųsta: $name · Pristatyta';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Išsiųsta: $name · Eilėje';
+  }
 }

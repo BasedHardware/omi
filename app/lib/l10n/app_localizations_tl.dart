@@ -9436,6 +9436,30 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Pinapatay…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'Pagkatapos ng setup, pindutin nang dalawang beses ang button ng Omi para mag-record.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Laging naka-on';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Awtomatikong nagre-record ang Omi.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Hindi makumpirma ang status ng pag-record. Tingnan ang koneksyon at subukan ulit.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kailan magre-record ang Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Kapag kailangan';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kapag nakakonekta ang telepono, pindutin nang dalawang beses ang button ng Omi para simulan o i-pause ang pag-record.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'I-customize ang Double Tap';
 
   @override
@@ -17901,4 +17925,47 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Hindi natapos ang pag-restore';
+
+  @override
+  String get leadAgentTitle => 'Pangunahing Agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'I-tap ang iyong pendant at magsalita. Makukuha ng $name ang sinabi mo at sasagot sa sarili nitong chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Hindi pa na-set up ng $name ang voice. Kopyahin ang prompt na ito at i-paste kay $name. Anumang sabihin mo bago noon ay maghihintay muna.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopyahin ang Voice Setup Prompt';
+
+  @override
+  String get leadAgentStatusListening => 'Pangunahing · Nakikinig';
+
+  @override
+  String get leadAgentStatusWebhook => 'Pangunahing · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Pangunahing · Nagpapila habang offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Handa na ang voice';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Naipadala kay $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Naipadala kay $name · Naiparating';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Naipadala kay $name · Nakapila';
+  }
 }

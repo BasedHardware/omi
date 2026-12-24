@@ -515,10 +515,7 @@ def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> St
         try:
             result = yield from _shaped_conversation_notes_steps(prefix, **kwargs)
         except DeadlineExceeded as error:
-            if request_deadline_absolute() is None:
-                raise
-            # The notes chain can raise a dependency RPC's deadline. Keep the
-            # synchronous HTTP retry policy scoped to from-segments.
+            # The notes chain can raise a dependency RPC's deadline; that is transient.
             raise TimeoutError('notes dependency timed out') from error
         except TimeoutError as error:
             if not isinstance(error, RequestDeadlineExceeded) and request_deadline_exceeded():

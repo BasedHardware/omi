@@ -9376,6 +9376,29 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Izklapljam …';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po nastavitvi dvakrat pritisni gumb Omi za začetek snemanja.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vedno vklopljeno';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi snema samodejno.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Stanja snemanja ni bilo mogoče potrditi. Preverite povezavo in poskusite znova.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kdaj naj Omi snema?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Po potrebi';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Ko je telefon povezan, dvakrat pritisnite gumb na napravi Omi za začetek ali premor snemanja.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Prilagodite dvojni tap';
 
   @override
@@ -17778,4 +17801,47 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovitev ni bila dokončana';
+
+  @override
+  String get leadAgentTitle => 'Glavni agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tapnite obesek in govorite. $name prejme, kar povedate, in odgovori v lastnem klepetu.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Glas za $name še ni nastavljen. Kopirajte to navodilo in ga prilepite v klepet z $name. Vse, kar poveste do takrat, bo počakalo.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopiraj navodilo za nastavitev glasu';
+
+  @override
+  String get leadAgentStatusListening => 'Glavni agent · Posluša';
+
+  @override
+  String get leadAgentStatusWebhook => 'Glavni agent · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Glavni agent · V čakalni vrsti brez povezave';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Pripravljen za prejemanje glasu';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Poslano agentu $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Poslano agentu $name · Dostavljeno';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Poslano agentu $name · V čakalni vrsti';
+  }
 }

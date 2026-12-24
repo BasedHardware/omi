@@ -35,6 +35,7 @@ from config.request_clock import context_fields, parse_upload_age_ms, silence_fi
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import BaseModel
 
 from config.policy import resolve_batch_policy
@@ -42,6 +43,7 @@ from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
@@ -74,7 +76,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import pipeline_ledger, record_wal_handoff
+from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -1143,6 +1145,7 @@ async def sync_local_files_v2(
     if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
         should_lock = False
         allowance = gate
+        has_credits = allowance.managed
         record_phone_first_upload(allowance, phone_first)
         if not allowance.managed:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1451,7 +1454,7 @@ async def sync_local_files_v2(
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
-        async def archive_originals():
+        async def archive_originals(*, verified_cid: str | None = None):
             nonlocal archive_paths
             if archive_paths is not None:
                 return
@@ -1465,12 +1468,17 @@ async def sync_local_files_v2(
                     'app_version': client_device_context.app_version,
                     'firmware': x_omi_firmware_version if isinstance(x_omi_firmware_version, str) else None,
                     'device_model': x_omi_device_model if isinstance(x_omi_device_model, str) else None,
-                    'conversation_id': conversation_id if isinstance(conversation_id, str) else None,
+                    'conversation_id': verified_cid or (conversation_id if isinstance(conversation_id, str) else None),
                     'sync_job_id': job_id,
                 },
             )
 
             custody_lease.stored(paths, archive_paths)
+            if archive_paths and recording_session_id and not (future_capture or estimated_capture or retained_capture):
+
+                await run_blocking(
+                    db_executor, mobile_batch_guard.mark_archived, uid, recording_session_id, supplied_conversation_id
+                )
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
             # Batch intake can discover a registered owner after the direct lookup
@@ -1680,6 +1688,8 @@ async def sync_local_files_v2(
                     loaded_conversation=record_snapshot if owner else None,
                     rollover_target=supplied_conversation_id if rollover_skip is None else None,
                     rollover_skip=rollover_skip,
+                    late_funded=has_credits is True
+                    and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id),
                     rollover_s1=rollover_s1,
                     rollover_unsigned=unsigned if rollover_s1 else None,
                     evidence=intake_evidence,
@@ -1698,7 +1708,7 @@ async def sync_local_files_v2(
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
-            # staged bytes and identified the exact conversation memo writer.
+            # staged bytes and identified the exact conversation that must wait.
             # An early memo hit has not verified the bytes. A coverage wait can
             # still require archive, lease, settlement and partial-wake work.
             if (
@@ -1998,6 +2008,7 @@ def get_sync_job_status(
     x_omi_custody_repair_protocol: Optional[str] = Header(None, alias='X-Omi-Custody-Repair-Protocol'),
 ):
     """Poll for the status of an async sync job."""
+    start = time.monotonic()
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL.inc()
     if not admit_sync_job_poll(uid):
         OMI_SYNC_JOB_POLL_THROTTLED_TOTAL.inc()
@@ -2006,18 +2017,42 @@ def get_sync_job_status(
             detail='Sync job polling too frequent; retry later',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol)
+    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, start=start)
 
 
-def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str]):
+def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
+    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
+    try:
+        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
+    except ValueError:
+        seconds = 8
+    if seconds == 0:
+        return None
+    if not 0 < seconds < 30:
+        seconds = 8
+    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
+
+
+def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, start=None):
     try:
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
-        durable = (
-            get_durable_job_status(job_id, uid, artifact_retry=True)
-            if x_omi_custody_repair_protocol == '1'
-            else get_durable_job_status(job_id, uid)
-        )
+        budget = _status_read_budget(start) if job_id.startswith('bp_') else None
+        try:
+            with status_read_scope(budget):
+                durable = (
+                    get_durable_job_status(job_id, uid, artifact_retry=True)
+                    if x_omi_custody_repair_protocol == '1'
+                    else get_durable_job_status(job_id, uid)
+                )
+        except (DeadlineExceeded, ArtifactReadDeadline):
+            if budget is None:
+                raise
+            # No authority to ACK custody or expose a result until a poll succeeds.
+            record_fallback(
+                component='sync_dispatch', from_mode='none', to_mode='none', reason='timeout', outcome='degraded'
+            )
+            return {'job_id': job_id, 'status': 'processing', 'poll_after_ms': 3000}
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:

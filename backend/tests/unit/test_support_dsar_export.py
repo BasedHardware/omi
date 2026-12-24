@@ -1262,7 +1262,7 @@ def test_readme_gates_legal_preservation_note_and_supports_readme_note(seams):
         dsar_export.export(_args(), _ctx(apply=True), ActionRecord("r2"))
     readme_held = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
     assert "Conversations you deleted that we are keeping under a legal preservation" in readme_held
-    assert "is in audio/" in readme_held
+    assert "excludes those conversations and their audio" in readme_held
 
     # P2-8: when audio=False and held_deferred_deletes > 0, do not claim audio is in audio/.
     seams.created.clear()
@@ -1274,7 +1274,7 @@ def test_readme_gates_legal_preservation_note_and_supports_readme_note(seams):
         dsar_export.export(_args(audio=False), _ctx(apply=True), ActionRecord("r3"))
     readme_no_audio = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
     assert "Conversations you deleted that we are keeping under a legal preservation" in readme_no_audio
-    assert "is in audio/" not in readme_no_audio
+    assert "excludes those conversations and their audio" in readme_no_audio
 
     # P2-8: naive generated_at treated as UTC in serialize_audio_manifest.
     naive_manifest = json.loads(

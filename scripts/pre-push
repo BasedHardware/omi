@@ -308,6 +308,34 @@ check_firmware_formatters() {
   fi
 }
 
+resolve_app_flutter_bin() {
+  local pinned_flutter candidate
+  pinned_flutter=$(sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' app/.fvmrc 2>/dev/null | head -1)
+  for candidate in "$PWD/app/.fvm/flutter_sdk/bin/flutter" "$HOME/fvm/versions/$pinned_flutter/bin/flutter"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  local path_flutter
+  path_flutter=$(command -v flutter 2>/dev/null || true)
+  if [ -n "$path_flutter" ]; then
+    case "$path_flutter" in
+      /*) printf '%s\n' "$path_flutter" ;;
+      *) printf '%s/%s\n' "$PWD" "$path_flutter" ;;
+    esac
+  fi
+}
+
+FLUTTER_BIN="$(resolve_app_flutter_bin)"
+DART_BIN=""
+if [ -n "$FLUTTER_BIN" ]; then
+  DART_BIN="$(dirname "$FLUTTER_BIN")/dart"
+fi
+if [ ! -x "$DART_BIN" ]; then
+  DART_BIN="$(command -v dart 2>/dev/null || true)"
+fi
+
 check_optional_formatters() {
   local -a dart_files=()
   local -a python_files=()
@@ -337,15 +365,15 @@ check_optional_formatters() {
       if ci_prediction_selected "app-dart-format"; then
         ci_prediction_note_skipped "Dart formatting (PRE_PUSH_SKIP_DART_FORMAT=1)"
       fi
-    elif command -v dart >/dev/null 2>&1; then
+    elif [ -n "$DART_BIN" ] && [ -x "$DART_BIN" ]; then
       echo "==> dart format --set-exit-if-changed (${#dart_files[@]} file(s))"
-      dart format --line-length 120 --set-exit-if-changed --output=none "${dart_files[@]}"
+      "$DART_BIN" format --line-length 120 --set-exit-if-changed --output=none "${dart_files[@]}"
       if ci_prediction_selected "app-dart-format"; then
         ci_prediction_note_verified "Dart formatting"
       fi
     elif ci_prediction_selected "app-dart-format"; then
       echo "FAIL: changed app Dart files require the Dart SDK for local CI certification." >&2
-      echo "      Install Flutter (which includes Dart), then ensure 'dart' is on PATH." >&2
+      echo "      Install the pinned Flutter SDK in app/.fvm/flutter_sdk or ensure 'dart' is on PATH." >&2
       echo "      Deliberate hatch: PRE_PUSH_SKIP_DART_FORMAT=1 git push" >&2
       return 1
     else
@@ -416,16 +444,16 @@ check_flutter_generated_if_needed() {
   require_flutter_generated_prerequisites
 
   if ci_prediction_selected "flutter-codegen"; then
-    if ! command -v flutter >/dev/null 2>&1 || ! command -v dart >/dev/null 2>&1; then
+    if [ ! -x "$FLUTTER_BIN" ] || [ ! -x "$DART_BIN" ]; then
       echo "FAIL: changed Flutter generator inputs require Flutter and Dart for local CI certification." >&2
-      echo "      Install Flutter, then ensure both 'flutter' and its bundled 'dart' are on PATH." >&2
+      echo "      Install the pinned Flutter SDK in app/.fvm/flutter_sdk or ensure Flutter and Dart are on PATH." >&2
       echo "      Deliberate hatch: PRE_PUSH_SKIP_FLUTTER_GENERATED=1 git push" >&2
       return 1
     fi
     echo "==> Flutter build_runner generated-output check"
     (
       cd app
-      flutter pub run build_runner build --delete-conflicting-outputs
+      "$FLUTTER_BIN" pub run build_runner build --delete-conflicting-outputs
       git diff --exit-code -- lib || {
         echo "FAIL: generated Dart files are stale. Run: cd app && flutter pub run build_runner build --delete-conflicting-outputs" >&2
         exit 1
@@ -441,16 +469,16 @@ check_flutter_generated_if_needed() {
   fi
 
   if ci_prediction_selected "flutter-l10n"; then
-    if ! command -v flutter >/dev/null 2>&1; then
+    if [ ! -x "$FLUTTER_BIN" ]; then
       echo "FAIL: changed Flutter localization inputs require Flutter for local CI certification." >&2
-      echo "      Install Flutter, then ensure 'flutter' is on PATH." >&2
+      echo "      Install the pinned Flutter SDK in app/.fvm/flutter_sdk or ensure Flutter is on PATH." >&2
       echo "      Deliberate hatch: PRE_PUSH_SKIP_FLUTTER_GENERATED=1 git push" >&2
       return 1
     fi
     echo "==> Flutter l10n generated-output check"
     (
       cd app
-      flutter gen-l10n
+      "$FLUTTER_BIN" gen-l10n
       git diff --exit-code -- lib/l10n || {
         echo "FAIL: generated localization files are stale. Run: cd app && flutter gen-l10n" >&2
         exit 1

@@ -1,9 +1,8 @@
 """Short Redis memos of registered-record custody waits.
 
 Owns one bounded Redis key per (uid, conversation) whose record is still
-waiting on conversation-level state (no record jobs yet, owner reservation
-pending). A repeat upload for that conversation inside the window is answered
-with the same retryable wait before any file save, archive or decode, so a hot
+waiting on an owner reservation. A repeat upload for that conversation
+inside the window repeats the wait before any file save, archive or decode, so a hot
 client loop costs almost nothing. It never pauses the account and never
 releases audio: a hit only repeats a 503 that keeps local audio. Redis errors
 fail open to the full check (a pure cache miss, no mode change).

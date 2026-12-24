@@ -797,27 +797,23 @@ The September 19 incident arose from legacy sync adopting a different empty
 live-flap stub per WAL. Realtime reconnect reuse and empty-stub reaping remain
 explicit follow-ups. See `utils/sync/ARCHITECTURE.md` for recovery and indexing limits.
 
-### Continued iOS and macOS from-segments processing
+### From-segments uploads finish in the finalization job
 
-`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off` and controls the
-async notes path. Release can use `shadow` with
-`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
-or `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` (default empty)
-to enable the behavior for a cohort. `serve` enables it for keyed iOS and macOS uploads.
-The Backend revision needs CPU available between HTTP requests for the worker
-to continue after a response.
+`POST /v1/conversations/from-segments` validates the upload, stores the transcript
+and admits the durable finalization job (the one `/finalize` uses). No model runs
+in the request. It answers 200 with the finished conversation, waiting up to 20
+seconds for it; past that it answers the retryable 503
+`from_segments_processing_in_flight`, and a retry of the same upload reads the
+same row and never creates a second job. An upload with no session id gets one
+derived from its content.
 
-The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
-An admitted continuation worker keeps its existing processing claim while enrichment
-runs under a separate budget. Keyed iOS and macOS workers also use a separate budget with
-the continuation rollout off, each on its own executor. An HTTP budget cut uses
-`request_budget_exhausted`. A keyed replay that finds a live claim uses
-`from_segments_processing_in_flight` with the same retryable 503 body and
-headers in every rollout mode. A replay of a completed row returns the existing
-conversation response, independent of enrichment capacity. An aged claim can be retaken
-only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](changes/2026-11-28-keyed-ios-from-segments-budget.md) and the [macOS note](changes/2026-12-14-keyed-macos-from-segments-budget.md). The timing event marks the
-rollout cohort with `continued` ([SCA-3846 change note](changes/2026-12-04-from-segments-continued-cohort-field.md)).
+Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer API
+run the notes in the API process, because a job cannot hold request keys and the
+developer API answers with the finished conversation.
+
+A delete during processing wins: the job finds the row gone, or the recording's
+session id tombstoned, and writes nothing. See the
+[change note](changes/2026-12-22-from-segments-durable-handoff.md).
 
 ### Historical sync queue retirement
 

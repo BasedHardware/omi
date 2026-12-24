@@ -30,7 +30,7 @@ from tests.unit.test_record_wal_packet_diff import (
     _make_opus_pack_bytes,
 )
 from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
-from utils.batch_pipeline import record_wal_original as original
+from utils.batch_pipeline import artifact_reads, record_wal_original as original
 from utils.sync.lanes import parse_sync_filename_timestamp
 
 KEY = 'RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY'
@@ -284,6 +284,24 @@ def test_already_proved_original_still_uses_replay(selected_s1, world, monkeypat
     assert result.status_code == 202
     assert outcomes() - before == {('sync', 's1_replayed'): 1}
     assert not world.bucket.rows
+
+
+def test_original_poll_deadline_during_readback_cannot_ack(chunks, world, client, monkeypatch):
+    job = chunks.post(headers=chunks.signed).json()['job_id']
+    before = deepcopy(chunks.rows)
+    download = Blob.download_as_bytes
+
+    def expire(self, **options):
+        data = download(self, **options)
+        deadline = artifact_reads.status_read_budget.get().deadline
+        monkeypatch.setattr(artifact_reads, 'time', SimpleNamespace(monotonic=lambda: deadline))
+        return data
+
+    monkeypatch.setattr(Blob, 'download_as_bytes', expire)
+    response = client.get(f'/v2/sync-local-files/{job}')
+    assert response.status_code == 200
+    assert response.json()['status'] == 'processing' and response.json()['poll_after_ms'] == 3000
+    assert 'result' not in response.json() and chunks.rows == before
 
 
 @pytest.mark.parametrize(

@@ -9350,6 +9350,28 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Slår av…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Trykk to ganger på Omi etter oppsettet for å starte opptaket.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Alltid på';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi tar opp automatisk.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Kunne ikke bekrefte opptaksstatusen. Sjekk tilkoblingen og prøv igjen.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Når skal Omi ta opp?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Ved behov';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Når telefonen er tilkoblet, trykker du to ganger på Omi-knappen for å starte eller sette opptaket på pause.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Tilpass dobbelttrykk';
 
   @override
@@ -17750,4 +17772,47 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Gjenopprettingen ble ikke fullført';
+
+  @override
+  String get leadAgentTitle => 'Hovedagent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Trykk på anhenget ditt og snakk. $name mottar det du sier og svarer i sin egen chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name har ikke satt opp stemme ennå. Kopier denne prompten og lim den inn til $name. Alt du sier inntil da, settes på vent.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopier prompt for stemmeoppsett';
+
+  @override
+  String get leadAgentStatusListening => 'Hovedagent · Lytter';
+
+  @override
+  String get leadAgentStatusWebhook => 'Hovedagent · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Hovedagent · Offline, meldinger i kø';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Klar til å ta imot stemme';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Sendt til $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Sendt til $name · Levert';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Sendt til $name · I kø';
+  }
 }

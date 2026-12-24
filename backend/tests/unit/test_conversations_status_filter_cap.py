@@ -420,7 +420,10 @@ def test_negotiated_wire_preserves_missing_older_transcript(
     app = FastAPI()
     app.include_router(conv.router)
     app.dependency_overrides[conv.auth.get_current_user_uid] = lambda: 'u1'
-    response = TestClient(app).get('/v1/conversations', headers={'X-Omi-Home-List-Transcript': capability})
+    headers = {'X-Omi-Home-List-Transcript': capability}
+    with TestClient(app) as client:
+        assert client.get('/v1/conversations', headers=headers).status_code == 503
+        response = client.get('/v1/conversations?limit=50', headers=headers)
     assert response.status_code == 200
     assert response.headers['X-Omi-Conversation-Page-Size'] == '3'
     assert response.headers['X-Omi-Has-More'] == 'true'

@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "utils/hidden_paywall_signups.py",
+      "function": "start_hidden_signup_check",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Hidden-paywall alert (2026-12-22): counts a new account whose released app version hides the paywall. Detached so a slow read cannot delay or fail GET /v1/users/me/subscription. Losing it at SIGKILL misses at most one telemetry count per account"
+    },
+    {
       "path": "utils/ai_profile_refresh.py",
       "function": "schedule_refresh",
       "kind": "submit_with_context",
@@ -246,13 +253,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/other/request_deadline.py",
-      "function": "call_from_segments_enrichment",
-      "kind": "executor.submit",
-      "count": 1,
-      "why": "The bounded pool lets the caller enforce the enrichment deadline around synchronous dependencies. The caller waits for the result and cancels queued work on exit. Running work is read-only, so SIGKILL discards only a result that a retry can recompute."
-    },
-    {
       "path": "utils/other/storage.py",
       "function": "download_audio_chunks_and_merge._submit_job",
       "kind": "executor.submit",
@@ -454,6 +454,13 @@
       "kind": "submit_with_context",
       "count": 1,
       "why": "On-demand gate activity marker (#28974): at most once per (uid, feature) per UTC day per process, one pipelined Redis SET with a 14-day TTL onto postprocess_executor so MCP auth and Chat never wait on Redis. Losing it at SIGKILL is safe: the next use that day in another process (or the next day) re-marks, and the gates fail open (a missing marker history or Redis error admits the owner)."
+    },
+    {
+      "path": "utils/shopify_prepaid_grants.py",
+      "function": "auto_claim_for_user",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "SCA-10460 awaits the account-locked claim under asyncio.shield so a timed-out GET cannot release the lock mid-write. Before commit, a killed worker leaves the grant available. The transaction stores prepaid access and the original trial together. After commit, the next eligible lookup can retry the same trial stop idempotently before trial end. Without another lookup, a missed stop needs reconciliation before renewal."
     }
   ]
 }

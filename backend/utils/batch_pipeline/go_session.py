@@ -27,8 +27,8 @@ from utils.batch_pipeline.go_transport import (
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
-    'owner_proof byok_disabled wire envelope manifest expired deleted privacy receipt_conflict invalid_input '
-    'epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
+    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -207,6 +207,10 @@ class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
     """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
 
 
+class AdmissionPrivacyPending(GoAdmissionUnavailable):
+    """Workerd refused the audio only until a running privacy cleanup settles. The same upload may retry."""
+
+
 class AdmissionEpochSealed(GoAdmissionUnavailable):
     """Workerd rejected this request before inserting chunks. Earlier requests may exist."""
 
@@ -366,6 +370,8 @@ def _call(
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
+            if status == 503 and reason == 'privacy_pending':
+                raise AdmissionPrivacyPending('session admission waits for a privacy cleanup', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
@@ -526,7 +532,7 @@ def status(uid, handle):
         return None
     reply = _call('GET', '/internal/batch/session-status/' + handle, uid)
     if reply is not None and reply.get('job_id') != handle:
-        raise GoAdmissionUnavailable('session status receipt mismatch')
+        raise GoAdmissionUnavailable('session status receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
     return reply
 
 

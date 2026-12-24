@@ -111,6 +111,11 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	if os.Getenv("GO_BATCH_ROUTE_METRICS_ENABLED") == "true" && b.metrics != nil {
 		store.RegisterRouteEvents(b.metrics)
 	}
+	if b.metrics != nil {
+		if registerErr := store.RegisterAudioEvents(b.metrics); registerErr != nil {
+			return nil, synchttp.Ports{}, errors.New("could not register session audio counters")
+		}
+	}
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
