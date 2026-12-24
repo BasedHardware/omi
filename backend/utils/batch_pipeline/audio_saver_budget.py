@@ -1,15 +1,11 @@
 """What the playback saver may spend. It meters its own Google Cloud use and waits until that is paid for."""
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from time import monotonic, time
 from urllib.parse import urlsplit
 
-from prometheus_client import Counter
 from requests.adapters import HTTPAdapter
-
-SPENT = Counter(
-    'omi_go_audio_saver_spent_usd', 'Estimated Google Cloud cost of playback saves, at list prices.', ['kind']
-)
 
 # David, 2026-12-24: up to $30 a day all-in through January 11, while the paused days are caught up, then $20.
 CATCH_UP_USD, DAILY_USD = 30.0, 20.0
@@ -42,10 +38,12 @@ class Budget:
     one save per pod.
     """
 
-    def __init__(self, replicas: int, stop_usd: float | None = None):
+    def __init__(
+        self, replicas: int, stop_usd: float | None = None, spent: Callable[[str, float], None] = lambda *_: None
+    ):
         if replicas < 1:
             raise ValueError('replicas must be positive')
-        self.replicas, self.stop_usd = replicas, stop_usd
+        self.replicas, self.stop_usd, self.spent = replicas, stop_usd, spent
         self.total, self.requests, self.seen = 0.0, 0, monotonic()
         self.debt = self.rate() * START_SECONDS
 
@@ -55,7 +53,7 @@ class Budget:
     def charge(self, kind: str, usd: float) -> None:
         self.debt += usd
         self.total += usd
-        SPENT.labels(kind).inc(usd)
+        self.spent(kind, usd)
 
     def wait_seconds(self) -> float:
         """How long until everything charged so far is paid for."""

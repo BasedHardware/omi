@@ -17,7 +17,7 @@ from google.cloud import firestore
 from prometheus_client import Counter
 
 from config.batch_conversation_speakers import batch_unit_scope
-from config.go_batch import saver_chunks_only
+from config.go_audio_saver import saver_chunks_only
 from config.refactor_modes import default_on
 from database import conversations as conversations_db
 from database import (

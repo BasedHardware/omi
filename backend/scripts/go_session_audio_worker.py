@@ -11,12 +11,19 @@ from threading import Event
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from omi_logging import configure_logging
+
+configure_logging('go-playback-saver', default_format='json')
+
 from prometheus_client import Counter, Gauge, start_http_server
 
 from utils.batch_pipeline import audio_saver_budget, go_session, go_session_audio
 from utils.batch_pipeline.audio_saver_budget import Budget
 from utils.batch_pipeline.record_seal_cluster_repair import silent_dependencies
 
+SPENT = Counter(
+    'omi_go_audio_saver_spent_usd', 'Estimated Google Cloud cost of playback saves, at list prices.', ['kind']
+)
 CLAIMS = Counter('omi_go_audio_saver_claims', 'Claim attempts, including empty and failed requests.')
 SAVES = Counter('omi_go_audio_saver_saves', 'Completed save calls with saved playback.')
 SUCCESS = Gauge('omi_go_audio_saver_last_success_seconds', 'Unix time of the last successful save.')
@@ -71,14 +78,19 @@ def run(stop: Event, budget: Budget):
             stop.wait(60 + uniform(0, 10))
 
 
-if __name__ == '__main__':
+def main():
     stopped = Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     spending = Budget(
         int(os.environ['GO_BATCH_AUDIO_SAVER_REPLICAS']),
         float(os.environ.get('GO_BATCH_AUDIO_SAVER_STOP_USD') or 0) or None,
+        lambda kind, usd: SPENT.labels(kind).inc(usd),
     )
     spending.meter_storage()
     with silent_dependencies():
         start_http_server(8080)
         run(stopped, spending)
+
+
+if __name__ == '__main__':
+    main()

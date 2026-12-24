@@ -2,6 +2,7 @@
 
 import yaml
 
+from config import go_audio_saver, go_batch
 from tests.unit.test_record_seal_sweeper_deploy import BACKEND, render
 
 NAME = 'go-playback-saver'
@@ -39,7 +40,7 @@ def test_a_trial_is_one_pod_that_nothing_starts_again():
     assert render(*trial, '--set', 'audioSaver.replicas=2').returncode != 0
 
 
-def test_saver_uses_only_spare_cpu():
+def test_saver_uses_only_spare_cpu(monkeypatch):
     docs = documents(*ENABLE)
     spec = docs['Deployment', NAME]['spec']
     assert spec['replicas'] == 1
@@ -69,9 +70,11 @@ def test_saver_uses_only_spare_cpu():
     )
     env = {entry['name']: entry for entry in container['env']}
     assert env['NVIDIA_VISIBLE_DEVICES']['value'] == 'void'
-    assert env['GO_BATCH_AUDIO_SAVER_CHUNKS_ONLY']['value'] == 'true'
+    for name, entry in env.items():
+        monkeypatch.setenv(name, entry.get('value', 'from a secret'))
+    assert go_audio_saver.saver_chunks_only() and go_audio_saver.audio_saver_key() == 'from a secret'
+    assert go_batch.workerd_endpoint() == (env['GO_BATCH_WORKERD_URL']['value'],) * 2
     assert env['FIRESTORE_DATABASE_ID']['value'] == 'omi-uc1'
-    assert env['GO_BATCH_WORKERD_AUDIENCE']['value'] == env['GO_BATCH_WORKERD_URL']['value']
     assert {k for k, v in env.items() if 'valueFrom' in v} == {'GO_BATCH_AUDIO_SAVER_KEY', 'ENCRYPTION_SECRET'}
     assert 'envFrom' not in container and 'GO_BATCH_SESSION_EDGE_KEY' not in env
 

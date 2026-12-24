@@ -16,7 +16,8 @@ import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
-from config.go_batch import audio_saver_key, session_edge_key, workerd_endpoint
+from config.go_audio_saver import audio_saver_key
+from config.go_batch import session_edge_key, workerd_endpoint
 from utils.batch_pipeline.go_transport import (
     AdmissionFailure,
     GoAdmissionRefused,
