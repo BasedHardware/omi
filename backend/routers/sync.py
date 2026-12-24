@@ -1633,7 +1633,10 @@ async def sync_local_files_v2(
         elif ledger and ledger.get('engine') == 'go':
             # An ordinary rollback may have restored this exact upload. Never append it again.
             try:
-                record_response = await go_session_intake.prior_go_response(uid, ledger, conversation_id)
+                # None: an upload Go expired unfunded is a new attempt; fall through to intake below.
+                record_response = await go_session_intake.prior_go_response(
+                    uid, ledger, conversation_id, readmit_expired=True
+                )
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response('go_status_missing')
         else:
