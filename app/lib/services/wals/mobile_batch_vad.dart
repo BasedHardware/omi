@@ -37,9 +37,11 @@ class SileroMobileBatchVad implements MobileBatchVad {
   /// The bound onnxruntime_v2 put on one run before this owned the worker.
   static const defaultRunTimeout = Duration(seconds: 60);
 
-  static Future<SileroMobileBatchVad> load() async {
+  static Future<SileroMobileBatchVad> load({bool Function()? canStart}) async {
     requireCompatibleOnnx();
     final model = await rootBundle.load('assets/models/silero_vad.onnx');
+    // The phone may have locked while the asset was being read.
+    if (canStart != null && !canStart()) throw StateError('Silero VAD startup deferred');
     return acquireOrRelease((releases) async {
       final options = OrtSessionOptions();
       releases.add(options.release);

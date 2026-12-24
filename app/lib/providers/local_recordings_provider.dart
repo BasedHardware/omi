@@ -7,6 +7,7 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/utils/audio_player_utils.dart';
@@ -110,6 +111,11 @@ class LocalRecordingsProvider extends ChangeNotifier {
   int? _refreshSession;
   Future<void> refresh() {
     if (!_subscribed && _ledgerOverride == null) return Future.value();
+    // BLE disconnects refresh this list even behind the lock screen.
+    // Native finalization feeds the ledger directly and Home refreshes on resume.
+    if (defaultTargetPlatform == TargetPlatform.iOS && !ListenClientState.instance.value.foreground) {
+      return Future.value();
+    }
     final active = _refreshInFlight;
     final uid = SharedPreferencesUtil().uid;
     final session = _ledger.sessionGeneration;

@@ -151,6 +151,18 @@ List<Uint8List> _pattern(String name) => [
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('locking during the asset read defers native session creation', () async {
+    var foreground = true;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMessageHandler('flutter/assets', (_) async {
+      foreground = false;
+      return ByteData(1);
+    });
+    addTearDown(() => messenger.setMockMessageHandler('flutter/assets', null));
+    await expectLater(SileroMobileBatchVad.load(canStart: () => foreground),
+        throwsA(isA<StateError>().having((e) => e.message, 'message', 'Silero VAD startup deferred')));
+  });
+
   group('window and state parity with the previous implementation', () {
     for (final name in ['speech', 'silence', 'alternating']) {
       test('60 s of $name: identical probabilities and windows, one reused window, flat buffers', () async {

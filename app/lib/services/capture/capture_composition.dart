@@ -356,7 +356,9 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     unawaited(MobileBatchFileCapGate.maxFileSeconds().then((seconds) => buffer.maxFileSeconds = seconds));
     final lane = MobileStandardBatch(
       buffer: buffer,
-      loadVad: SileroMobileBatchVad.load,
+      loadVad: () => SileroMobileBatchVad.load(
+        canStart: () => !Platform.isIOS || ListenClientState.instance.value.foreground,
+      ),
       onSilenceChanged: hold.silenceChanged,
       hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () => FreeDiskSpace.instance.bytes(directory.path),

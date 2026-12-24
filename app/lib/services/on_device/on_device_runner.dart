@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:omi/backend/http/api/conversations.dart';
@@ -34,6 +34,7 @@ import 'package:omi/services/on_device/on_device_tuning.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
@@ -255,7 +256,12 @@ class OnDeviceRunner with WidgetsBindingObserver {
         controller.completedRecordingNames.clear();
         _publishedGeneration = generation;
       }
-      await intakeOnDeviceOverflow(sync, force: transcribeNow || forceOverflowScan, now: now);
+      // Native finalization and resume already trigger intake. A locked
+      // timer can still process indexed work without walking Documents.
+      final force = transcribeNow || forceOverflowScan;
+      if (force || defaultTargetPlatform != TargetPlatform.iOS || ListenClientState.instance.value.foreground) {
+        await intakeOnDeviceOverflow(sync, force: force, now: now);
+      }
       if (controller.settings.enabled || PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) {
         await sync.reclaimAllowanceHeldForOnDevice(generation: generation);
       }

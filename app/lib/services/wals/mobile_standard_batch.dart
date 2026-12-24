@@ -138,7 +138,16 @@ class MobileStandardBatch {
     _authorizedUid = ownerUid();
     _authorizedAt = now();
     if (!allowed) buffer.seal();
-    if (allowed && !_ready && !_initializing && !_closed) _initialization = _initialize();
+    if (allowed) _startIfNeeded();
+  }
+
+  // A reconnect can grant a fresh socket while iOS is parked. Keep a
+  // healthy model, but leave cold/failed lanes on the ordinary WAL path
+  // until resume. A grant must still be current after each async wait.
+  bool get _canInitialize => _hasGrant && (defaultTargetPlatform != TargetPlatform.iOS || visibility.value.foreground);
+
+  void _startIfNeeded() {
+    if (!_ready && !_initializing && _canInitialize) _initialization = _initialize();
   }
 
   Future<void> _initialize() async {
@@ -146,11 +155,13 @@ class MobileStandardBatch {
     try {
       await buffer.initialize(now: now(), background: !visibility.value.foreground);
       _bufferReady = true;
+      if (!_canInitialize) return;
       final bytes = await freeDiskBytes();
-      if (bytes == null || bytes < 512 * 1024 * 1024 || _closed) return;
+      if (bytes == null || bytes < 512 * 1024 * 1024) return;
       await _inference;
       await _vad?.close();
       _vad = null;
+      if (!_canInitialize) return;
       final model = await loadVad();
       if (_closed) {
         await model.close();
@@ -167,11 +178,11 @@ class MobileStandardBatch {
     }
   }
 
-  bool get eligible =>
+  bool get eligible => _ready && !buffer.failed && _hasGrant;
+
+  bool get _hasGrant =>
       !_closed &&
-      _ready &&
       _serverAllowed &&
-      !buffer.failed &&
       ownerUid().isNotEmpty &&
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
@@ -286,6 +297,7 @@ class MobileStandardBatch {
   }
 
   void visibilityChanged() {
+    if (visibility.value.foreground) _startIfNeeded();
     // Reliability experiment vendor_recognizer_on_opened_app: opening a transcript page seals the phone
     // file so the stored text behind the live words arrives sooner.
     if (visibility.value.transcriptVisible && _sealOnOpen()) buffer.seal();

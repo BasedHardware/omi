@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -103,7 +104,7 @@ void main() {
         reason: 'repeated reauthorization retries below budget must not enumerate Documents');
   });
 
-  test('SCA-7309: background near-budget re-initializations with no write since the last scan never rescan', () async {
+  test('30 locked minutes near budget never rescan Documents after writes', () async {
     final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
       ..writeAsBytesSync(List.filled(10, 1));
     final buffer = MobileBatchBuffer(
@@ -128,22 +129,24 @@ void main() {
       reason: 'external actors only delete: unchanged counts need no Documents enumeration',
     );
 
-    // A write since the last measurement makes the next unthrottled background re-initialization rescan.
+    // Even updated counts are conservative. Replay both 5 and 10 minute wakes.
     expect(buffer.append([1, 2, 3], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
     buffer.seal();
     await buffer.pending;
-    clock = clock.add(const Duration(minutes: 3));
-    await buffer.initialize(background: true);
-    expect(offUiIsolateWorkerCompletions, workersBefore + 1);
-    clock = clock.add(const Duration(minutes: 3));
-    await buffer.initialize(background: true);
-    expect(offUiIsolateWorkerCompletions, workersBefore + 1, reason: 'the scan measured that write');
+    final before = MobileBatchBuffer.usageScansForTesting;
+    for (var minute = 5; minute <= 30; minute += 5) {
+      clock = clock.add(const Duration(minutes: 5));
+      await buffer.initialize(background: true);
+      if (minute % 10 == 0) await buffer.initialize(background: true);
+    }
+    expect(MobileBatchBuffer.usageScansForTesting, before);
+    expect(offUiIsolateWorkerCompletions, workersBefore);
 
     // Foreground keeps the proactive rescan that recovers external deletions off the UI isolate.
     retained.deleteSync();
     clock = clock.add(const Duration(minutes: 3));
     await buffer.initialize();
-    expect(offUiIsolateWorkerCompletions, workersBefore + 2);
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1);
   });
 
   test('SCA-7309: an external deletion with no background rescan is still recovered at the budget refusal', () async {
@@ -205,6 +208,56 @@ void main() {
     }
     expect(offUiIsolateWorkerCompletions, workersBefore);
   });
+
+  for (final warm in [false, true]) {
+    test('iOS BLE bounces over 30 locked minutes never load ONNX or scan Documents (warm=$warm)', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final state = ListenClientState.instance;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        state.resetForTest();
+      });
+      var loads = 0;
+      final lane = MobileStandardBatch(
+        buffer: MobileBatchBuffer(directory: directory, publish: (_) async {}),
+        loadVad: () async {
+          loads++;
+          return _NoopVad();
+        },
+        freeDiskBytes: () async => 1 << 40,
+        visibility: state,
+        ownerUid: () => 'owner',
+        now: () => clock,
+      );
+      addTearDown(lane.close);
+      state.addListener(lane.visibilityChanged);
+      addTearDown(() => state.removeListener(lane.visibilityChanged));
+      if (warm) {
+        lane.authorize(true);
+        await lane.pendingInitialization;
+        expect(lane.eligible, isTrue);
+      }
+      state.resetForTest(foreground: false);
+      final before = MobileBatchBuffer.usageScansForTesting;
+      for (var minute = 1; minute <= 30; minute++) {
+        clock = clock.add(const Duration(minutes: 1));
+        if (minute == 2 || minute == 19) {
+          lane.authorize(false);
+          expect(lane.eligible, isFalse);
+        }
+        lane.authorize(true);
+        await lane.pendingInitialization;
+        expect(lane.route([1], codec: BleAudioCodec.opus, realtimeConsumer: false), warm);
+        await lane.pendingInference;
+      }
+      expect(loads, warm ? 1 : 0);
+      expect(MobileBatchBuffer.usageScansForTesting, before);
+      state.resetForTest();
+      await lane.pendingInitialization;
+      expect(lane.eligible, isTrue);
+      expect(loads, 1);
+    });
+  }
 
   test('near-budget rescans are throttled by rescanMinInterval and resume once elapsed', () async {
     final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
