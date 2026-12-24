@@ -896,6 +896,7 @@ def test_merge_stub_preserves_manual_intent_even_without_requested_reprocess(mon
     }
     monkeypatch.setattr(merger.conversations_db, 'get_conversation', lambda uid, cid: rows[cid])
     monkeypatch.setattr(merger, '_collect_all_photos', lambda *a: [])
+    monkeypatch.setattr(merger, '_copy_audio_chunks_for_merge', lambda *a, **kw: [])
     captured = []
 
     def stub(uid, payload):

@@ -167,7 +167,16 @@ def _go_holds_only_audio(row: dict[str, Any]) -> bool:
         and not row.get('server_batch_audio_received')
         and not server_batch_has_retained_audio(row)
         and RETAINED_AT not in row
-        and not any(row.get(key) for key in ('record_upload_failed', 'record_upload_sessions', 'record_audio_partial'))
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_revision',  # Every accepted pusher or recovery upload advances it.
+                'record_wal_handoff_present',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_audio_partial',
+            )
+        )
     )
 
 

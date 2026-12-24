@@ -144,7 +144,7 @@ jobs:
     # The sum of the shard and guardrail hang bounds this job can stand in for.
     timeout-minutes: 70
     outputs:
-      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || steps.resolve.outputs.full_ci }}
+      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || (github.event_name == 'push' && 'false') || steps.resolve.outputs.full_ci }}
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}
       unit_mode: ${{ steps.unit-shards.outputs.mode }}
       unit_main_base: ${{ steps.unit-plan.outputs.main_base }}
@@ -767,9 +767,10 @@ jobs:
   # `run-unit-ci.sh` runs `not integration and not slow`, which is correct
   # for PR latency but meant every `slow`-marked codebase guardrail in the
   # repository executed nowhere. This job runs exactly those, unselected, on
-  # every in-scope merge group and main push and nightly. Pull requests skip
-  # it: it failed 1 of 73 PR runs (SCA-9202), and the merge queue still runs it
-  # before anything lands.
+  # every in-scope merge group and nightly. Pull requests skip it: it failed 1
+  # of 73 PR runs (SCA-9202), and the merge queue still runs it before anything
+  # lands. A main push skips it too (ci-tier's full_ci): its SHA is the merge
+  # group's SHA, where the required suite already ran it.
   backend-unit-guardrails:
     name: Backend unit guardrails
     needs: ci-tier
@@ -889,7 +890,7 @@ jobs:
           guardrails_required=success
           if [ "$EVENT_NAME" = "pull_request" ] || [ "$FULL_CI" != true ]; then
             guardrails_required=skipped
-            notice='slow backend guardrails run in the merge queue, on main and nightly'
+            notice='slow backend guardrails run in the merge queue and nightly'
             echo "::notice title=Heavy CI deferred::$notice"
             echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"
           fi

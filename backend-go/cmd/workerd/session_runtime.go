@@ -47,6 +47,7 @@ type sessionRuntime struct {
 	vendors           map[session.Route]sessionVendor
 	vendorConcurrency int
 	seeder            retentionSeeder
+	audio             *audioTasks
 	close             func()
 }
 
@@ -144,7 +145,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, registry, outbox, store), close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
@@ -308,6 +309,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	s.startVendors(ctx, &group)
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
+	if s.audio != nil {
+		group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
+	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}

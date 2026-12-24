@@ -87,13 +87,16 @@ type desktopRequest struct {
 	channel  rules.Channel
 	// identity is the app identity asked for; "" when the request named none.
 	identity rules.Channel
+	// userAgent is read for the appcast only, where Sparkle states the installed version.
+	userAgent string
 }
 
 func decodeAppcast(in apix.Input) (desktopRequest, *apix.Error) {
 	q := query{in: in}
 	req := desktopRequest{
-		platform: rules.Platform(q.oneOf("platform", "macos", "macos", "windows", "linux")),
-		identity: rules.Channel(q.oneOf("identity", "stable", "stable", "beta")),
+		platform:  rules.Platform(q.oneOf("platform", "macos", "macos", "windows", "linux")),
+		identity:  rules.Channel(q.oneOf("identity", "stable", "stable", "beta")),
+		userAgent: in.Header(userAgentHeader),
 	}
 	return req, q.refused()
 }
@@ -122,7 +125,12 @@ const (
 	contentHTML = "text/html; charset=utf-8"
 )
 
-// appcast serves the Sparkle feed of one app identity.
+// userAgentHeader is how Sparkle states the installed app's version.
+const userAgentHeader = "User-Agent"
+
+// appcast serves the Sparkle feed of one app identity. Once the channel's latest is past the
+// configured key-rotation bridge, an app older than the bridge is offered that release first;
+// when it cannot be, the latest is served.
 func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (page, error) {
 	l, err := u.liveReleases(ctx, call, req.platform)
 	if err != nil {
@@ -136,8 +144,27 @@ func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (
 			return page{}, err
 		}
 	}
-	items := rules.AppcastItems(l.entries, req.identity, l.raw)
-	return page{contentType: contentXML, cacheControl: "max-age=300", body: rules.AppcastXML(items, req.platform)}, nil
+	latest := rules.AppcastItems(l.entries, req.identity, l.raw)
+	if u.ports.Bridge.Offers(req.platform, req.userAgent, latest) {
+		if err := u.loadRaw(ctx, call, l); err != nil {
+			return page{}, err
+		}
+		items := rules.BridgeItems(u.ports.Bridge, req.identity, l.raw)
+		if len(items) == 0 {
+			if release, found := u.ports.Releases.ByTag(ctx, call, u.ports.Bridge.Tag()); found {
+				items = rules.BridgeItems(u.ports.Bridge, req.identity, []rules.Release{release})
+			}
+		}
+		if len(items) > 0 {
+			return appcastPage(items, req.platform), nil
+		}
+		u.ports.BridgeMissed(u.ports.Bridge.Tag())
+	}
+	return appcastPage(latest, req.platform), nil
+}
+
+func appcastPage(items []rules.AppcastItem, platform rules.Platform) page {
+	return page{contentType: contentXML, cacheControl: "max-age=300", body: rules.AppcastXML(items, platform)}
 }
 
 func decodeDownloadLatest(in apix.Input) (desktopRequest, *apix.Error) {
