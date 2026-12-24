@@ -1115,8 +1115,42 @@ jobs:
 
       - name: Checkout admitted runtime source
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: &recover-shallow |
+          [[ "$TARGET_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          source_ref="$TARGET_SHA"
+          retry_deadline=$(( SECONDS + 480 ))
+          retry_delay=10
+          while :; do
+            rm -f .git/index.lock
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none --depth=1 origin "$source_ref" \
+              && { [[ "$source_ref" == refs/heads/* ]] || [[ "$(git rev-parse FETCH_HEAD)" == "$source_ref" ]]; } \
+              && TARGET_SHA="$(git rev-parse --verify 'FETCH_HEAD^{commit}')" \
+              && git checkout --progress --force "$TARGET_SHA" \
+              && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then break; fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then sleep_for=$(( remaining / 2 )); fi
+            if (( sleep_for < 1 )); then sleep_for=1; fi
+            sleep "$sleep_for"
+            if (( retry_delay < 60 )); then retry_delay=$(( retry_delay * 2 )); fi
+          done
+          exit 1
 
       - name: Fetch main's commit history
         # Lets the short tag disambiguate exactly as gcp_backend_listen_helm.yml resolves it.
@@ -1218,7 +1252,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ needs.firestore_readiness.outputs.admitted_sha }}
           # Read the shared cache but never write it: build-only moves no mutable tag.
-          cache-from: type=gha,scope=backend-runtime
+          cache-from: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache
 
       - name: Verify built runtime image before publish
         if: steps.image-tag.outputs.exists == 'false'
@@ -1294,9 +1328,21 @@ jobs:
     steps:
       - name: Checkout admitted listend source
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: *recover-shallow
 
       - name: Google Auth (WIF)
         uses: google-github-actions/auth@v3
@@ -1366,9 +1412,21 @@ jobs:
     steps:
       - name: Checkout admitted workerd source
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: *recover-shallow
 
       - name: Google Auth (WIF)
         uses: google-github-actions/auth@v3
@@ -1507,9 +1565,21 @@ jobs:
     steps:
       - name: Checkout admitted workerd source
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: *recover-shallow
 
       - name: Release values
         env:
@@ -2015,9 +2085,21 @@ jobs:
     steps:
       - name: Checkout admitted pushd chart
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: *recover-shallow
 
       - name: Install Helm
         if: inputs.mode != 'pushd-python'
@@ -2218,9 +2300,21 @@ jobs:
     steps:
       - name: Checkout admitted apid source
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: *recover-shallow
 
       - name: Google Auth (WIF)
         uses: google-github-actions/auth@v3
@@ -2361,9 +2455,21 @@ jobs:
 
       - name: Checkout admitted apid source
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
           persist-credentials: false
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: *recover-shallow
 
       - name: Install Helm
         uses: azure/setup-helm@v5
@@ -2611,8 +2717,20 @@ jobs:
 
       - name: Checkout admitted runtime source
         uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          filter: blob:none
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          TARGET_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: *recover-shallow
 
       - name: Checkout immutable image-contract controls
         uses: actions/checkout@v7
@@ -2637,9 +2755,11 @@ jobs:
       - name: Login to GCR
         run: gcloud auth configure-docker
 
-      # No setup-buildx-action here: the runner's default docker builder loads each
-      # image into the local store for the docker run probes, and pushes plain
-      # single-platform manifests whose config `imagetools inspect` reads at deploy.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
       - name: Build role images from backend/Dockerfile.roles and backend/edge/Dockerfile
         env:
           PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}

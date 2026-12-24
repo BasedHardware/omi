@@ -38,6 +38,15 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
         # Near the deadline use one BatchGet for up to 100 keys. Charge every
         # point read and require an explicit result even for missing keys.
         probe = grouped = False
+    standard_tail = (
+        budget is not None and budget.standard_conversation_page and budget.remaining_seconds <= BATCH_READ_SECONDS
+    )
+    if budget is not None and standard_tail:
+        budget.used_deadline_queries = True
+        # A standard page needs at most two queries for its usual 50 IDs.
+        # Skip the extra probe, without switching to a slower point-read stream.
+        probe = False
+        grouped = True
     size = 30 if grouped else 100
     deleted = set()
     for start in range(0, len(keys), size):
@@ -46,6 +55,9 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
         for attempt in range(2):
             try:
                 timeout = 2.0 if budget is None else min(2.0, budget.remaining_seconds / 2)
+                if budget is not None and standard_tail:
+                    # The retry shares the deadline. Never reserve time beyond it.
+                    timeout = min(BATCH_READ_SECONDS, budget.remaining_seconds)
                 if timeout <= 0:
                     raise ConversationMarkersUnavailable()
                 if probe:

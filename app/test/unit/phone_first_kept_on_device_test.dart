@@ -378,6 +378,258 @@ void main() {
       });
     });
 
+    group('a linked recording the monthly allowance kept', () {
+      var clock = now;
+      final gates = <SyncUploadGate>[];
+      setUp(() {
+        clock = now;
+        SyncJobPoller.instance.resetForTesting(clock: () => clock);
+      });
+
+      Wal linked(String name, {int age = 3600, int seconds = 60}) => Wal(
+            timerStart: nowSeconds - age,
+            codec: BleAudioCodec.opus,
+            seconds: seconds,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'phone',
+            filePath: name,
+            conversationId: 'conversation-$name',
+          );
+      Wal kept(String name, {int age = 3600, int seconds = 60}) => linked(name, age: age, seconds: seconds)
+        ..onDeviceOnly = true
+        ..capturedOnDeviceOnly = false
+        ..keptForAllowance = true
+        ..retryCount = walMaxAutoRetries;
+      Wal reload(Wal wal) => Wal.fromJson(wal.toJson());
+
+      Future<void> read({required bool out}) async {
+        SharedPreferencesUtil().uid = 'owner-a';
+        PhoneFirst.update(active: true, capable: true);
+        await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: out, at: clock);
+      }
+
+      /// A ledger over [wals] and the files of each request it sends; the app is suspended after
+      /// [maxRequests].
+      Future<(LocalWalSyncImpl, List<List<String>>)> ledger(List<Wal> wals,
+          {UploadFilesResult Function()? answer, SyncJobFetch Function(String)? status, int maxRequests = 100}) async {
+        final requests = <List<String>>[];
+        late final LocalWalSyncImpl sync;
+        final gate = SyncUploadGate(
+            limiter: SyncRateLimiter.instance,
+            clock: () => clock,
+            fairUseStatusLoader: () async => {'stage': 'none'},
+            uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async {
+              requests.add([for (final file in files) file.uri.pathSegments.last]);
+              if (requests.length >= maxRequests) sync.cancelSync();
+              return (answer ?? () => UploadFilesResult.queued('job-${requests.length}'))();
+            });
+        gates.add(gate);
+        sync = LocalWalSyncImpl(_Listener(),
+            now: () => clock,
+            persistWals: (_) async {},
+            uploadGate: gate,
+            jobStatusFetcher: status == null ? null : (id) async => status(id));
+        for (final wal in wals) {
+          await File('${dir.path}/${wal.filePath}').writeAsBytes([1, 2, 3]);
+        }
+        sync.testWals = wals;
+        addTearDown(sync.stop);
+        return (sync, requests);
+      }
+
+      test('stays while the account is out, through a restart and a new month', () async {
+        await read(out: true);
+        final fresh = linked('fresh.bin');
+        final (sync, requests) = await ledger([fresh]);
+        await sync.syncAll();
+        final loaded = reload(fresh);
+        expect(loaded.isLinkedAudioKept, isTrue);
+        expect(loaded.processing.canRunLocally(overflowEnabled: true), isFalse);
+
+        clock = DateTime.utc(2027, 1, 1, 9);
+        await read(out: false);
+        final (next, more) = await ledger([loaded]);
+        await next.syncAll();
+        expect([...requests, ...more], isEmpty);
+        expect(loaded.isLinkedAudioKept, isTrue);
+      });
+
+      test('an upgrade sends it, but not one the server holds or one meant for this phone only', () async {
+        await read(out: false);
+        final stuck = kept('stuck.bin');
+        final repair = kept('repair.bin', age: 7200)..keptForTranscriptRecovery = true;
+        final proved = kept('proved.bin')..audioEvidence = WalAudioEvidence.serverAudio;
+        final private = kept('private.bin')
+          ..capturedOnDeviceOnly = true
+          ..keptForAllowance = false;
+        final chosen = kept('chosen.bin')..capturedOnDeviceOnly = true;
+        final (sync, requests) = await ledger([stuck, repair, proved, private, chosen]);
+        expect(await sync.releaseLinkedAudioForUpgrade(), 2);
+        await sync.syncAll();
+        expect(requests.expand((files) => files), unorderedEquals(['stuck.bin', 'repair.bin']));
+        expect([proved, private, chosen].map((wal) => wal.onDeviceOnly), everyElement(isTrue));
+      });
+
+      test('an upgrade respects a choice to keep audio on this phone', () async {
+        await read(out: false);
+        final wal = kept('stuck.bin');
+        final (sync, _) = await ledger([wal]);
+        await SharedPreferencesUtil.rawPreferences!.setBool('onDeviceTranscription.keepEverythingOnDevice', true);
+        expect(await sync.releaseLinkedAudioForUpgrade(), 0);
+        expect(wal.isLinkedAudioKept, isTrue);
+      });
+
+      test('a limited plan sends only the newest that fit', () async {
+        await read(out: false);
+        final wals = [for (var i = 5; i > 0; i--) kept('r$i.bin', age: i * 86400)];
+        final (sync, requests) = await ledger(wals);
+        expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 150), 2);
+        await sync.syncAll();
+        expect(requests.expand((files) => files), unorderedEquals(['r1.bin', 'r2.bin']));
+        expect(wals.where((wal) => wal.isLinkedAudioKept).map((wal) => wal.filePath), ['r5.bin', 'r4.bin', 'r3.bin']);
+      });
+
+      test('a recording longer than what is left stays, and older ones that fit go', () async {
+        final (sync, _) = await ledger([
+          kept('long.bin', seconds: 3600),
+          kept('older.bin', age: 9000, seconds: 300),
+          kept('oldest.bin', age: 90000, seconds: 301),
+        ]);
+        expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 600), 1);
+        expect(sync.testWals.where((wal) => wal.onDeviceOnly).map((wal) => wal.filePath), ['long.bin', 'oldest.bin']);
+        expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 200), 0);
+      });
+
+      test('a resend the server completes at once settles a failed hold', () async {
+        await read(out: false);
+        final wal = linked('held.bin');
+        final (sync, requests) = await ledger([wal],
+            answer: () => UploadFilesResult.done(
+                SyncLocalFilesResponse(newConversationIds: ['conversation'], updatedConversationIds: [])));
+        await gates.last.deferFailedHold('held.bin');
+        clock = clock.add(const Duration(days: 1, minutes: 1));
+        await sync.syncAll();
+        expect(requests, hasLength(1));
+        expect(wal.status, WalStatus.synced);
+        expect(gates.last.failedHold('held.bin'), isFalse);
+      });
+
+      test('this month\'s minutes take every unlinked recording and leave linked ones', () async {
+        final unlinked = [
+          for (final name in ['a.bin', 'b.bin']) kept(name, seconds: 7200)..conversationId = null
+        ];
+        final (sync, _) = await ledger([...unlinked, kept('linked.bin')]);
+        expect(await sync.releaseKeptAudioForUpload(), 2);
+        expect(sync.testWals.where((wal) => wal.onDeviceOnly).map((wal) => wal.filePath), ['linked.bin']);
+      });
+
+      test('a server that keeps it again is not asked on every plan read', () async {
+        await read(out: false);
+        final wal = kept('kept.bin');
+        final (sync, requests) = await ledger([wal], answer: UploadFilesResult.kept);
+        for (var i = 0; i < 3; i++) {
+          await sync.releaseLinkedAudioForUpgrade();
+          await sync.syncAll();
+        }
+        expect(requests, hasLength(1));
+        expect(wal.isLinkedAudioKept, isTrue);
+      });
+
+      test('one the server already holds is sent once', () async {
+        await read(out: false);
+        final wal = kept('held.bin');
+        final (sync, requests) = await ledger([wal],
+            status: (id) => SyncJobFetch(
+                SyncJobFetchOutcome.ok, SyncJobStatusResponse.fromJson({'job_id': id, 'status': 'completed'})));
+        for (var i = 0; i < 3; i++) {
+          await sync.releaseLinkedAudioForUpgrade();
+          await sync.syncAll();
+          clock = clock.add(const Duration(minutes: 5));
+          await sync.reconcileUploadedWals();
+        }
+        expect(requests, hasLength(1));
+        expect(wal.status, WalStatus.synced);
+      });
+
+      test('a restart midway sends only what was not sent', () async {
+        await read(out: false);
+        var wals = [kept('one.bin'), kept('two.bin', age: 90000)];
+        final (first, before) = await ledger(wals, maxRequests: 1);
+        expect(await first.releaseLinkedAudioForUpgrade(), 2);
+        await first.syncAll();
+        wals = wals.map(reload).toList();
+        final (second, after) = await ledger(wals);
+        await second.syncAll();
+        expect([before, after], everyElement(hasLength(1)));
+        expect([...before, ...after].expand((files) => files), unorderedEquals(['one.bin', 'two.bin']));
+      });
+
+      test('thousands released at once do not go ahead of a new recording', () async {
+        await read(out: false);
+        final backlog = [for (var i = 0; i < 3000; i++) kept('old$i.bin', age: 10 * 86400 + i * 60)];
+        final (sync, requests) = await ledger([...backlog, linked('fresh.bin', age: 120)], maxRequests: 1);
+        expect(await sync.releaseLinkedAudioForUpgrade(), 3000);
+        await sync.syncAll();
+        expect(requests, [
+          ['fresh.bin']
+        ]);
+      });
+
+      test('a held recording whose job fails stays here, retries daily and settles once accepted', () async {
+        await read(out: false);
+        var accepted = false;
+        final wal = linked('held.bin');
+        final expires = now.add(const Duration(minutes: 30));
+        // The server answers a resend with the same job.
+        final (sync, requests) = await ledger([wal],
+            answer: () => UploadFilesResult.queued('job-1'),
+            status: (id) {
+              final held = clock.isBefore(expires);
+              return SyncJobFetch(
+                  SyncJobFetchOutcome.ok,
+                  SyncJobStatusResponse.fromJson({
+                    'job_id': id,
+                    'status': accepted ? 'completed' : (held ? 'queued' : 'failed'),
+                    if (held) 'reason_code': 'allowance_held',
+                    'total_segments': 1,
+                  }));
+            });
+        Future<void> pass() async {
+          await sync.reconcileUploadedWals();
+          await sync.resetExhaustedAutoRetries();
+          await sync.syncAll();
+        }
+
+        await pass(); // Sent.
+        clock = clock.add(const Duration(minutes: 10));
+        await pass(); // Held by the server.
+        expect(wal.allowanceHeld, isTrue);
+        const days = 5;
+        for (var hour = 0; hour < days * 24; hour++) {
+          clock = clock.add(const Duration(hours: 1));
+          await pass();
+          expect(await File('${dir.path}/held.bin').exists(), isTrue);
+          expect(wal.status, anyOf(WalStatus.miss, WalStatus.uploaded));
+        }
+        expect(requests.length, inInclusiveRange(days - 1, days + 1));
+        accepted = true;
+        for (var hour = 0; hour < 26; hour++) {
+          clock = clock.add(const Duration(hours: 1));
+          await pass();
+        }
+        expect(wal.status, WalStatus.synced);
+      });
+    });
+
     test('a recording the runner is transcribing is not released', () async {
       final sync = LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {});
       final wal = uploaded('busy.bin');

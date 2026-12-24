@@ -13,6 +13,7 @@ from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from database import stripe_checkout
 from utils import new_owner_offer, play_stripe_guard
+from utils.observability import checkout as checkout_metrics
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
@@ -72,7 +73,6 @@ from utils.billing_flags import (
 from utils.stripe_webhook_ledger import dispatch_with_ledger, RetryableBillingSkip
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.fair_use import clear_fair_use_on_upgrade
-from utils.batch_pipeline import go_paid_release
 from utils.notifications import send_subscription_paid_personalized_notification
 from utils.notification_dispatch import (
     NotificationIntent,
@@ -621,15 +621,12 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
                     new_subscription = _build_subscription_from_stripe_object(stripe_sub.to_dict())
                     if new_subscription is None:
                         return False
-                    # workerd reads the stored plan, never a promotion.
-                    stored = go_paid_release.stored_plan(uid)
                     users_db.update_user_subscription(
                         uid,
                         _subscription_write_data(new_subscription, stripe_sub.to_dict()),
                         checkout_token=token,
                         checkout_customer=customer_id,
                     )
-                    go_paid_release.after_paid_save(uid, f'checkout:{session.get("id")}', stored, new_subscription)
                     logger.info(f"Subscription for user {uid} updated from session {session.id}.")
         except FirestoreNotFound:
             logger.warning(
@@ -1101,6 +1098,7 @@ def play_client_refusal(http_request: Optional[Request], uid: str) -> Optional[J
     response_model_exclude_none=True,
 )
 @fresh_reader
+@checkout_metrics.measure
 def create_checkout_session_endpoint(
     request: CreateCheckoutRequest,
     uid: str = Depends(auth.get_current_user_uid),
@@ -1207,7 +1205,6 @@ def create_checkout_session_endpoint(
         raise HTTPException(status_code=400, detail="Prices have changed. Please reopen the plan page.")
 
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
-    idempotency_key = str(uuid.uuid4())
     try:
         checkout_options = {
             'customer_id': users_db.get_stripe_customer_id(uid),
@@ -1226,12 +1223,11 @@ def create_checkout_session_endpoint(
         superwall_metadata = superwall_revenue.checkout_metadata(uid, x_app_platform, request.superwall_paywall)
         if superwall_metadata:
             checkout_options['superwall_metadata'] = superwall_metadata
-        session = stripe_utils.create_subscription_checkout_session(
-            uid,
-            request.price_id,
-            idempotency_key,
-            **checkout_options,
-        )
+        session = stripe_utils.create_subscription_checkout_session(uid, request.price_id, None, **checkout_options)
+    except stripe_utils.AlreadySubscribed as error:
+        raise HTTPException(status_code=400, detail="User already has an active subscription (pending sync)") from error
+    except stripe_utils.AccountChanged as error:
+        raise HTTPException(status_code=409, detail="Subscription status changed. Please refresh.") from error
     except ValueError as e:
         if str(e) != 'local_currency_unavailable':
             raise
@@ -1298,12 +1294,6 @@ def _store_modified_subscription(
     new_subscription = _build_subscription_from_stripe_object(updated_sub_dict)
     if new_subscription:
         users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, updated_sub_dict))
-        go_paid_release.after_paid_save(
-            uid,
-            f'plan-change:{new_subscription.stripe_subscription_id}:{price_id}:{new_subscription.current_period_end}',
-            current_subscription,
-            new_subscription,
-        )
         set_credits_invalidation_signal(uid)
         if is_paid_plan(new_subscription.plan):
             conversations_db.unlock_all_conversations(uid)
@@ -2740,14 +2730,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             subscription_obj,
                             event.get('data', {}).get('previous_attributes'),
                         ),
-                    )
-                    await run_blocking(
-                        db_executor,
-                        go_paid_release.after_paid_save,
-                        uid,
-                        f'subscription:{event.get("id")}',
-                        previous_subscription,
-                        new_subscription,
                     )
                     event_subscription_id = subscription_obj.get('id')
                     if subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES and isinstance(

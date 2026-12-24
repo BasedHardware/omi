@@ -78,8 +78,11 @@ def run_claimed_retry(
     background_tasks: BackgroundTasks,
     *,
     first_party_only: bool = False,
+    automatic: bool = False,
 ) -> None:
     """Run one owned claim and finish it; the attention Retry and the automatic retry share it.
+
+    ``automatic`` says nobody asked for this run, so an old conversation gets no new tasks.
 
     Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
     """
@@ -118,6 +121,7 @@ def run_claimed_retry(
                 background_tasks,
                 None,
                 first_party_only=first_party_only,
+                automatic_retry=automatic,
             )
         finally:
             if deadline is not None:

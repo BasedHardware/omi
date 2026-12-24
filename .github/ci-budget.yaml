@@ -29,13 +29,13 @@
       "display_name": "Detect Changes",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 36,
+      "expected_runs_per_day": 1,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 37s on 12 executions). Linux forecast unchanged. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request paths and a draft skip; 16.3% of PRs match (replay of 732 main merges since 2026-12-15), so 35 PR runs/day plus the nightly call.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 37s on 12 executions). Linux forecast unchanged. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request paths and a draft skip; 16.3% of PRs match (replay of 732 main merges since 2026-12-15), so 35 PR runs/day plus the nightly call. PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -48,13 +48,13 @@
       "display_name": "Static Contracts",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 36,
+      "expected_runs_per_day": 1,
       "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    (needs.changes.outputs.has_backend_runtime_env == 'true')\n}}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-25 #26303 path-filter audit: has_backend_runtime_env also matches the 53 files pre-deploy-check.sh imports outside the old pattern (config/policy, shared config, deploy-contract scripts and their tests); +4 runs/day estimated at the retained p50 (+12 PR Linux minutes/day). SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): drafts defer it to ready_for_review; the forecast follows the same replay (35 PR runs/day, up from a stale 13).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-25 #26303 path-filter audit: has_backend_runtime_env also matches the 53 files pre-deploy-check.sh imports outside the old pattern (config/policy, shared config, deploy-contract scripts and their tests); +4 runs/day estimated at the retained p50 (+12 PR Linux minutes/day). SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): drafts defer it to ready_for_review; the forecast follows the same replay (35 PR runs/day, up from a stale 13). PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -85,7 +85,7 @@
       "budget_p50_minutes": 14,
       "display_name": "Backend emulator proofs run",
       "expected_merge_group_noop_runs_per_day": 0,
-      "expected_merge_group_runs_per_day": 35,
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day-plus-unfiltered-check-forecast",
       "expected_runs_per_day": 1,
@@ -94,7 +94,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "Retain the existing standard Linux runner and 18 expected daily runs; allow one extra p50 minute above the prior three for 26 summary recovery/expiry checks (11 seconds locally) and their test imports. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). WP1 replay forecasts one additional PR run/day for widened replay/batch-owner paths (19 to 20 total, including the unchanged one nightly call), adding 4 Linux runner-minutes/day within existing caps. This incremental frequency is provisional, not a production measurement. Pushes to main matching the new replay paths provisionally add at most one run per merged PR touching those paths, at the same 4-minute p50 on the same standard Linux runner and within the existing caps; this push forecast is unmeasured. Retain the existing 4-minute p50 target and standard runner; the new five-test emulator proof took 50.40 seconds locally (28.27 seconds in the scoped native-contention case). The job timeout and global caps are unchanged; terminal CI durations/frequency remain unmeasured for this new path coverage. L1 custody/nojob and lifecycle path coverage provisionally adds one PR run/day (20 to 21 total, with the existing one nightly call unchanged), or 4 Linux runner-minutes/day within existing caps. The existing lifecycle-services install step supports these proofs; retain the 4-minute p50 target and standard runner pending terminal CI measurements. M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises p50 from 4 to 6 minutes for its two new emulator proofs and test imports. SCA-3176 forecasts one additional daily invocation for LLM gateway paths and their direct emulator test, adding six Linux runner-minutes/day at the existing p50. The seven focused proofs took 3.54 seconds locally; CI frequency and timing remain provisional. 2026-11-25 #26303 path-filter audit (after #23919): the PR/push paths now cover the static import closure of every proof in run-emulator-proofs.sh (979 of 1878 reached files, including 31 of the proofs' own test files, were outside the old filter), so the job runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+246 PR Linux minutes/day). SCA-4737 provisionally budgets one additional daily PR run for changes limited to the age-gate unpark paths (63 to 64 total runs including one nightly call), adding six Linux runner-minutes/day at the existing p50. 2026-12-01 push-wakes whole chain: one more proof in the same job (worker and two writing instances as separate processes on the emulator and the existing redis-server, about one minute compressed); one more forecast run a day for changes limited to the new harness paths (backend/testing/batch_push_chain/**, its test file). The sampled p50 is left as it is until the next reseed measures the added minute. No new runner, matrix or timeout. SCA-7043 budgets 35 proof runs and 25 no-op groups per day as a provisional split, rounded from the prior backend-group forecast. Each adds 6 or 1 Linux runner-minutes respectively. The proof estimate includes checkout and scope. 2026-12-07 SCA-6392/#27478 repair: the pull request trigger no longer filters on paths, so the required \"Backend emulator proofs\" check reports on every pull request instead of going absent. The proof scope is the emulator-proofs preset in .github/actions/ci-tier/backend_unit_scope.py and a scope step reads the pull request's merge-base diff; out-of-scope pull requests report the check with every proof step skipped; out-of-scope pull requests skip every proof step after checkout and scope, which costs about one Linux runner-minute. Expected runs/day moves from 65 to 150: the ~62 sampled in-scope PR runs/day are unchanged and this forecast adds ~85 out-of-scope PR runs/day at the retained 6-minute p50 for in-scope runs and ~1 minute for the no-op ones. The forecast is unmeasured; the job timeout, runner and p50 target are unchanged. SCA-9202 (2026-12-18, David-approved merge-queue plan): the proofs measured 1288s serially in one job (merge-group run 50213151646, job wall 22.6 min), far above the 6-minute p50 modeled here, and were the longest required check in the queue. Three matrix shards now run the LPT-dealt thirds (planned 429/426/428s by run-emulator-proofs.sh), reseeded at 9 minutes per shard (about 1.5 minutes of setup plus 7.2 of proofs). Shards run only where the scope job says the proofs apply: the ~62 in-scope PR runs/day plus the nightly call, and the 35 in-scope merge groups/day; out-of-scope runs no longer start a proof runner. Real runner-minutes per in-scope run rise from ~22.6 to ~27 (two extra setups) while the required check wall drops from ~23 to ~10 minutes. SCA-9202 (2026-12-22): one runner now runs three deals side by side, each with its own emulator and Redis, then the three proofs that assert elapsed time on their own. It replaces three runners that each ran one proof at a time on four cores (measured 3 x 9.3 minutes over 298 merge-group shard jobs). 14 minutes is a forecast: 90 seconds of setup, about 7 minutes of parallel proofs and 4.7 minutes of timing proofs; reseed after the first week. SCA-9202 (2026-12-23, David-approved): the proofs no longer run on pull requests, so expected runs/day drops from 63 to the one nightly call. The 35 in-scope merge groups/day, their p50 and the nightly call are unchanged. In 2.75 days of PR runs, 4 of 321 heads failed only an emulator proof; those failures now surface in the merge group.",
+      "rationale": "Retain the existing standard Linux runner and 18 expected daily runs; allow one extra p50 minute above the prior three for 26 summary recovery/expiry checks (11 seconds locally) and their test imports. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). WP1 replay forecasts one additional PR run/day for widened replay/batch-owner paths (19 to 20 total, including the unchanged one nightly call), adding 4 Linux runner-minutes/day within existing caps. This incremental frequency is provisional, not a production measurement. Pushes to main matching the new replay paths provisionally add at most one run per merged PR touching those paths, at the same 4-minute p50 on the same standard Linux runner and within the existing caps; this push forecast is unmeasured. Retain the existing 4-minute p50 target and standard runner; the new five-test emulator proof took 50.40 seconds locally (28.27 seconds in the scoped native-contention case). The job timeout and global caps are unchanged; terminal CI durations/frequency remain unmeasured for this new path coverage. L1 custody/nojob and lifecycle path coverage provisionally adds one PR run/day (20 to 21 total, with the existing one nightly call unchanged), or 4 Linux runner-minutes/day within existing caps. The existing lifecycle-services install step supports these proofs; retain the 4-minute p50 target and standard runner pending terminal CI measurements. M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises p50 from 4 to 6 minutes for its two new emulator proofs and test imports. SCA-3176 forecasts one additional daily invocation for LLM gateway paths and their direct emulator test, adding six Linux runner-minutes/day at the existing p50. The seven focused proofs took 3.54 seconds locally; CI frequency and timing remain provisional. 2026-11-25 #26303 path-filter audit (after #23919): the PR/push paths now cover the static import closure of every proof in run-emulator-proofs.sh (979 of 1878 reached files, including 31 of the proofs' own test files, were outside the old filter), so the job runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+246 PR Linux minutes/day). SCA-4737 provisionally budgets one additional daily PR run for changes limited to the age-gate unpark paths (63 to 64 total runs including one nightly call), adding six Linux runner-minutes/day at the existing p50. 2026-12-01 push-wakes whole chain: one more proof in the same job (worker and two writing instances as separate processes on the emulator and the existing redis-server, about one minute compressed); one more forecast run a day for changes limited to the new harness paths (backend/testing/batch_push_chain/**, its test file). The sampled p50 is left as it is until the next reseed measures the added minute. No new runner, matrix or timeout. SCA-7043 budgets 35 proof runs and 25 no-op groups per day as a provisional split, rounded from the prior backend-group forecast. Each adds 6 or 1 Linux runner-minutes respectively. The proof estimate includes checkout and scope. 2026-12-07 SCA-6392/#27478 repair: the pull request trigger no longer filters on paths, so the required \"Backend emulator proofs\" check reports on every pull request instead of going absent. The proof scope is the emulator-proofs preset in .github/actions/ci-tier/backend_unit_scope.py and a scope step reads the pull request's merge-base diff; out-of-scope pull requests report the check with every proof step skipped; out-of-scope pull requests skip every proof step after checkout and scope, which costs about one Linux runner-minute. Expected runs/day moves from 65 to 150: the ~62 sampled in-scope PR runs/day are unchanged and this forecast adds ~85 out-of-scope PR runs/day at the retained 6-minute p50 for in-scope runs and ~1 minute for the no-op ones. The forecast is unmeasured; the job timeout, runner and p50 target are unchanged. SCA-9202 (2026-12-18, David-approved merge-queue plan): the proofs measured 1288s serially in one job (merge-group run 50213151646, job wall 22.6 min), far above the 6-minute p50 modeled here, and were the longest required check in the queue. Three matrix shards now run the LPT-dealt thirds (planned 429/426/428s by run-emulator-proofs.sh), reseeded at 9 minutes per shard (about 1.5 minutes of setup plus 7.2 of proofs). Shards run only where the scope job says the proofs apply: the ~62 in-scope PR runs/day plus the nightly call, and the 35 in-scope merge groups/day; out-of-scope runs no longer start a proof runner. Real runner-minutes per in-scope run rise from ~22.6 to ~27 (two extra setups) while the required check wall drops from ~23 to ~10 minutes. SCA-9202 (2026-12-22): one runner now runs three deals side by side, each with its own emulator and Redis, then the three proofs that assert elapsed time on their own. It replaces three runners that each ran one proof at a time on four cores (measured 3 x 9.3 minutes over 298 merge-group shard jobs). 14 minutes is a forecast: 90 seconds of setup, about 7 minutes of parallel proofs and 4.7 minutes of timing proofs; reseed after the first week. SCA-9202 (2026-12-23, David-approved): the proofs no longer run on pull requests, so expected runs/day drops from 63 to the one nightly call. The 35 in-scope merge groups/day, their p50 and the nightly call are unchanged. In 2.75 days of PR runs, 4 of 321 heads failed only an emulator proof; those failures now surface in the merge group. Budget every merge group for protected proofs at the previous full-run cost until affected selection is measured.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -126,7 +126,7 @@
       "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-emulator-proofs.yml/scope": {
-      "budget_p50_minutes": 1,
+      "budget_p50_minutes": 0.75,
       "display_name": "Backend emulator proofs scope",
       "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
@@ -137,13 +137,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-9202 (2026-12-18, David-approved merge-queue plan): the checkout, stage-1 preflight, diff and scope steps of the former single Backend emulator proofs job, split out so out-of-scope runs start no proof shard. It runs wherever the old job ran: 150 PR runs/day (1 nightly) and all 60 merge groups/day, at the one-minute no-op cost the old job carried for out-of-scope runs. SCA-9202 (2026-12-23): on a pull request this job only reports that the proofs do not apply, without a checkout. The one-minute p50 is kept for the merge-group and nightly runs.",
+      "rationale": "SCA-9202 (2026-12-18, David-approved merge-queue plan): the checkout, stage-1 preflight, diff and scope steps of the former single Backend emulator proofs job, split out so out-of-scope runs start no proof shard. It runs wherever the old job ran: 150 PR runs/day (1 nightly) and all 60 merge groups/day, at the one-minute no-op cost the old job carried for out-of-scope runs. SCA-9202 (2026-12-23): on a pull request this job only reports that the proofs do not apply, without a checkout. The one-minute p50 is kept for the merge-group and nightly runs. PR no-op uses slim. Merge groups plan the protected and affected proofs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' && 'ubuntu-slim' || 'ubuntu-latest' }}"
     },
     "backend-go-checks.yml/check": {
       "budget_p50_minutes": 15,
@@ -676,13 +676,13 @@
       "display_name": "contracts",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 63,
+      "expected_runs_per_day": 1,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-25 #26303 path-filter audit (after #23919): the PR paths now cover the static import closure of backend/testing/contracts (1258 of 1340 reached files were outside the old filter), so the workflow runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+31 PR Linux minutes/day per job).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-25 #26303 path-filter audit (after #23919): the PR paths now cover the static import closure of backend/testing/contracts (1258 of 1340 reached files were outside the old filter), so the workflow runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+31 PR Linux minutes/day per job). PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -695,13 +695,13 @@
       "display_name": "desktop-core-e2e-t0",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 63,
+      "expected_runs_per_day": 1,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-25 #26303 path-filter audit (after #23919): the PR paths now cover the static import closure of backend/testing/contracts (1258 of 1340 reached files were outside the old filter), so the workflow runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+31 PR Linux minutes/day per job).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-25 #26303 path-filter audit (after #23919): the PR paths now cover the static import closure of backend/testing/contracts (1258 of 1340 reached files were outside the old filter), so the workflow runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+31 PR Linux minutes/day per job). PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4084,13 +4084,13 @@
       "display_name": "Public Developer API contract",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 116,
+      "expected_runs_per_day": 2,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4173,7 +4173,7 @@
       "runs_on": "ubuntu-latest"
     },
     "pr-metadata.yml/metadata-preflight": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 3,
       "display_name": "PR Metadata Preflight",
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 1,
@@ -4182,7 +4182,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Metadata-only pull_request edits (edited, labeled, unlabeled). Same preflight Repo Checks used to run inline; one short Linux job per metadata event.",
+      "rationale": "Metadata-only pull_request edits (edited, labeled, unlabeled). Same preflight Repo Checks used to run inline; one short Linux job per metadata event. Shallow merge-base comparison normally avoids fetching branch history.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4404,7 +4404,7 @@
       "runs_on": "ubuntu-latest"
     },
     "repo-checks.yml/hygiene": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 8,
       "display_name": "Hygiene",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
@@ -4414,7 +4414,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Skips draft PRs until ready_for_review. Main pushes use the dedicated deterministic manifest job; the full hygiene lane remains scoped to PR and nightly runs.",
+      "rationale": "Skips draft PRs until ready_for_review. Main pushes use the dedicated deterministic manifest job; the full hygiene lane remains scoped to PR and nightly runs. Add three minutes for path-scoped OpenAPI, image closure, runtime and desktop contracts with shared setup.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4463,13 +4463,13 @@
       "display_name": "listen-edge image",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 2,
+      "expected_runs_per_day": 3,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Backend platform (plan B role images)",
-      "rationale": "2026-10-21 plan B B2 / plan D D2: release build of the listen-edge Rust image (cargo build --release, thin LTO) plus an HTTP health, identity and drain probe; same path filter as the roles job, about one PR run a day; 12-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-10-21 plan B B2 / plan D D2: release build of the listen-edge Rust image (cargo build --release, thin LTO) plus an HTTP health, identity and drain probe; same path filter as the roles job, about one PR run a day; 12-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-24: reserve one additional matching PR per day for the runtime Dockerfile and desktop manifest inputs, retaining the nightly run and per-run budget.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4482,13 +4482,13 @@
       "display_name": "python role images",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 2,
+      "expected_runs_per_day": 3,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Backend platform (plan B role images)",
-      "rationale": "2026-10-21 plan B B2, workflow change named by David 2026-10-21: builds the five backend/Dockerfile.roles targets sequentially on one runner (the four app targets share every layer, so this is about two cold builds: the runtime venv and the pusher venv), runs the offline dependency probe and a timed cold-start import per image. PR runs only when an image-definition input changes (Dockerfile.roles, locks, registry, contract scripts), about one a day; estimate 15-20 min cold, 25-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-10-21 plan B B2, workflow change named by David 2026-10-21: builds the five backend/Dockerfile.roles targets sequentially on one runner (the four app targets share every layer, so this is about two cold builds: the runtime venv and the pusher venv), runs the offline dependency probe and a timed cold-start import per image. PR runs only when an image-definition input changes (Dockerfile.roles, locks, registry, contract scripts), about one a day; estimate 15-20 min cold, 25-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-24: reserve one additional matching PR per day for the runtime Dockerfile and desktop manifest inputs, retaining the nightly run and per-run budget.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4507,7 +4507,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-01 secret-exposure PR: the authenticated GCP_CREDENTIALS branch was dead (that credential exists only in the development environment, which this job never bound, so the path never ran); needs/matrix dropped and the job reduced to a dispatch-only retirement notice that keeps the nightly job-set contract. Runner, trigger, and budget unchanged.",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-11-01 secret-exposure PR: the authenticated GCP_CREDENTIALS branch was dead (that credential exists only in the development environment, which this job never bound, so the path never ran); needs/matrix dropped and the job reduced to a dispatch-only retirement notice that keeps the nightly job-set contract. Runner, trigger, and budget unchanged. PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4520,13 +4520,13 @@
       "display_name": "source-closure",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 109,
+      "expected_runs_per_day": 2,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4818,94 +4818,8 @@
     "backend-checks.yml": {
       "name": "Backend Checks",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request path filter, so out-of-scope PRs start no runner.",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request path filter, so out-of-scope PRs start no runner. PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "triggers": {
-        "pull_request": {
-          "branches": "main",
-          "paths": [
-            "backend/charts/backend-listen/**",
-            "backend/config/__init__.py",
-            "backend/config/firestore_read_levers.py",
-            "backend/config/live_stt_gpu_fleet.py",
-            "backend/config/memory_rollout.py",
-            "backend/config/object_lake.py",
-            "backend/config/plan_catalog.py",
-            "backend/config/plan_catalog_generated.py",
-            "backend/config/policy/*.py",
-            "backend/config/prerecorded_stt.py",
-            "backend/config/rate_card.py",
-            "backend/config/rate_card_versions.py",
-            "backend/config/refactor_modes.py",
-            "backend/config/refactor_switches.py",
-            "backend/config/rollout_cohorts.py",
-            "backend/config/stt_provider_policy.py",
-            "backend/deploy/_generate_runtime_env_sources.py",
-            "backend/deploy/compose_runtime_env.py",
-            "backend/deploy/generate_read_lever_manifest.py",
-            "backend/deploy/runtime_env.yaml",
-            "backend/deploy/runtime_env/**",
-            "backend/docs/runbooks/prod_hotfix_runbook.mdx",
-            "backend/scripts/__init__.py",
-            "backend/scripts/attach_cloud_run_gmp_sidecar.py",
-            "backend/scripts/check_mcp_oauth_deploy_contract.*",
-            "backend/scripts/cloud_run_scope.py",
-            "backend/scripts/cloud_run_traffic_snapshot.py",
-            "backend/scripts/deploy_status_report.py",
-            "backend/scripts/firestore_workflow_policy.py",
-            "backend/scripts/pre-deploy-check.sh",
-            "backend/scripts/preflight-cloud-run-deploy.py",
-            "backend/scripts/render_backend_runtime_env.py",
-            "backend/scripts/render_gke_backend_config.py",
-            "backend/scripts/repair_cloud_run_traffic.py",
-            "backend/scripts/runtime_env_canary_ops.py",
-            "backend/scripts/runtime_env_capability_contracts.py",
-            "backend/scripts/runtime_env_compat.py",
-            "backend/scripts/runtime_env_durable_dispatch_contracts.py",
-            "backend/scripts/runtime_env_memory_contract.py",
-            "backend/scripts/runtime_env_parakeet_contract.py",
-            "backend/scripts/runtime_env_validation/**",
-            "backend/scripts/sync_backfill_routing.py",
-            "backend/scripts/validate-backend-runtime-env.py",
-            "backend/scripts/validate_forward_audio_lifecycle.py",
-            "backend/scripts/validate_frame_request_bucket_contract.py",
-            "backend/scripts/validate_object_lake_bucket_contract.py",
-            "backend/scripts/validate_storage_lifecycle.py",
-            "backend/scripts/verify_backend_release_vector.*",
-            "backend/scripts/verify_k8s_secret_keys.py",
-            "backend/scripts/verify_pusher_cohost_env_diff.py",
-            "backend/tests/fixtures/deploy_status/**",
-            "backend/tests/unit/test_backend_runtime_env_validator.py",
-            "backend/tests/unit/test_check_cloud_run_env_drift.py",
-            "backend/tests/unit/test_cloud_run_forbidden_env_deploy.py",
-            "backend/tests/unit/test_cloud_run_traffic_snapshot.py",
-            "backend/tests/unit/test_deploy_status_report.py",
-            "backend/tests/unit/test_mcp_oauth_deploy_contract.py",
-            "backend/tests/unit/test_preflight_cloud_run_deploy.py",
-            "backend/tests/unit/test_render_backend_runtime_env.py",
-            "backend/tests/unit/test_render_gke_backend_config.py",
-            "backend/tests/unit/test_repair_cloud_run_traffic.py",
-            "backend/tests/unit/test_verify_backend_release_vector.py",
-            "backend/utils/__init__.py",
-            "backend/utils/pusher_storage_budget.py",
-            "backend/utils/staging_fence.py",
-            "docs/docs.json",
-            ".github/actions/deploy-backend-stack/**",
-            ".github/actions/detect-changes/**",
-            ".github/actions/sync-backfill-lifecycle/**",
-            ".github/scripts/check_backend_deploy_source_admission.py",
-            ".github/scripts/test_check_backend_deploy_source_admission.py",
-            ".github/workflows/backend-checks.yml",
-            ".github/workflows/gcp_backend*.yaml",
-            ".github/workflows/gcp_backend*.yml",
-            ".github/workflows/repo-checks.yml"
-          ],
-          "types": [
-            "opened",
-            "synchronize",
-            "reopened",
-            "ready_for_review"
-          ]
-        },
         "workflow_call": {
           "inputs": {
             "nightly_main_sha": {
@@ -5256,79 +5170,8 @@
     "desktop-backend-contracts.yml": {
       "name": "Desktop Backend Contracts",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entry; no runner, matrix or command change. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entry; no runner, matrix or command change. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "triggers": {
-        "pull_request": {
-          "paths": [
-            ".github/workflows/desktop-backend-contracts.yml",
-            "backend/testing/contracts/**",
-            "backend/database/conversations.py",
-            "backend/database/helpers.py",
-            "backend/database/memories.py",
-            "backend/models/**",
-            "backend/test.sh",
-            "backend/utils/encryption.py",
-            "contract_tests/**",
-            "desktop/macos/scripts/desktop-core-harness.sh",
-            "desktop/macos/scripts/desktop-flow-lint.py",
-            "desktop/macos/scripts/desktop_flow_contract.py",
-            "desktop/macos/e2e/**",
-            "desktop/macos/Desktop/Sources/DesktopAutomationBridge.swift",
-            "desktop/macos/Desktop/Sources/DesktopAutomationOpenOmiShortcutQA.swift",
-            "desktop/macos/Desktop/Sources/FloatingControlBar/RealtimeHubController.swift",
-            "desktop/macos/Desktop/Sources/MainWindow/Pages/TasksPage.swift",
-            "desktop/macos/Desktop/Sources/MainWindow/Pages/MemoriesPage.swift",
-            "desktop/macos/Desktop/Sources/Rewind/Core/RewindArtifactGauntlet.swift",
-            "backend/config/*.py",
-            "backend/config/policy/**",
-            "backend/database/*.py",
-            "backend/database/cells/**",
-            "backend/database/directory/**",
-            "backend/database/jobstore/**",
-            "backend/database/ports/**",
-            "backend/omi_logging.py",
-            "backend/routers/*.py",
-            "backend/routers/listen/**",
-            "backend/scripts/__init__.py",
-            "backend/scripts/dart_model_groups.py",
-            "backend/scripts/dart_schema_groups.py",
-            "backend/scripts/generate_dart_models.py",
-            "backend/scripts/generate_swift_openapi_types.py",
-            "backend/scripts/generate_ts_openapi_types.py",
-            "backend/services/*.py",
-            "backend/testing/parity_pack_v0/**",
-            "backend/utils/*.py",
-            "backend/utils/account_cutover/**",
-            "backend/utils/agent_capabilities/**",
-            "backend/utils/batch_pipeline/**",
-            "backend/utils/capture/**",
-            "backend/utils/conversations/**",
-            "backend/utils/enrichment/**",
-            "backend/utils/home_feed/**",
-            "backend/utils/llm/**",
-            "backend/utils/llms/**",
-            "backend/utils/mcp_server/**",
-            "backend/utils/media/**",
-            "backend/utils/memory/**",
-            "backend/utils/messaging/**",
-            "backend/utils/observability/**",
-            "backend/utils/open_loops/**",
-            "backend/utils/other/**",
-            "backend/utils/retrieval/**",
-            "backend/utils/rollout/**",
-            "backend/utils/speaker_tag_prompts/**",
-            "backend/utils/speakers/**",
-            "backend/utils/stt/**",
-            "backend/utils/sync/**",
-            "backend/utils/task_intelligence/**"
-          ],
-          "types": [
-            "opened",
-            "synchronize",
-            "reopened",
-            "ready_for_review"
-          ]
-        },
         "workflow_call": {
           "inputs": {
             "nightly_main_sha": {
@@ -5992,7 +5835,7 @@
     "firmware_release.yml": {
       "name": "Firmware Build & Release (Omi CV1)",
       "owner": "CI maintainers",
-      "rationale": "Manual-only CV1 QA and tested-artifact promotion inputs; no automatic trigger, runner or job expansion.",
+      "rationale": "Manual-only CV1 QA and tested-artifact promotion inputs; qa_run_id accepts an earlier main commit with unchanged firmware. No automatic trigger, runner or job expansion.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6054,7 +5897,7 @@
             },
             "qa_run_id": {
               "default": "",
-              "description": "Required for publish: successful build-only run of this workflow at the same SHA",
+              "description": "Required for publish: successful build-only run of this workflow; firmware must be unchanged on main since its SHA",
               "type": "string"
             },
             "rollout_percent": {
@@ -7946,34 +7789,8 @@
     "openapi-contract.yml": {
       "name": "OpenAPI Contract",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "triggers": {
-        "pull_request": {
-          "paths": [
-            "backend/**",
-            "docs/api-reference/openapi.json",
-            "docs/api-reference/app-client-openapi.json",
-            "docs/api-reference/integration-public-openapi.json",
-            "app/lib/backend/http/api/**",
-            "app/lib/backend/schema/**",
-            "app/lib/backend/schema/gen/**",
-            "app/lib/models/announcement.dart",
-            "app/lib/models/subscription.dart",
-            "app/lib/models/user_usage.dart",
-            "desktop/windows/src/renderer/src/lib/omiApi.generated.ts",
-            "web/app/src/lib/omiApi.generated.ts",
-            "web/admin/lib/services/omi-api/omiApi.generated.ts",
-            "web/personas-open-source/src/lib/omiApi.generated.ts",
-            "docs/docs.json",
-            ".github/workflows/openapi-contract.yml"
-          ],
-          "types": [
-            "opened",
-            "synchronize",
-            "reopened",
-            "ready_for_review"
-          ]
-        },
         "workflow_call": {
           "inputs": {
             "nightly_main_sha": {
@@ -8289,10 +8106,11 @@
     "role_images.yml": {
       "name": "Role Images",
       "owner": "Backend platform (plan B role images)",
-      "rationale": "2026-10-21 plan B B2, named by David 2026-10-21: build-and-probe every role image on PRs that change an image-definition input and on every backend merge to main; never authenticates or pushes P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "Build and probe role images without credentials on matching PRs and main pushes. Both track Dockerfiles, locks, image contracts, edge sources and explicit build inputs. The unfiltered nightly still covers other backend changes. Draft PRs wait for ready_for_review.",
       "triggers": {
         "pull_request": {
           "paths": [
+            "backend/Dockerfile",
             "backend/Dockerfile.roles",
             "backend/pylock.runtime.toml",
             "backend/pusher/pylock.toml",
@@ -8301,6 +8119,7 @@
             "backend/scripts/role_images.py",
             "backend/edge/**",
             "backend/utils/stt/assets/silero_vad.onnx",
+            ".github/scripts/desktop_release_manifest.py",
             ".dockerignore",
             ".github/workflows/role_images.yml"
           ],
@@ -8316,7 +8135,16 @@
             "main"
           ],
           "paths": [
-            "backend/**",
+            "backend/Dockerfile",
+            "backend/Dockerfile.roles",
+            "backend/pylock.runtime.toml",
+            "backend/pusher/pylock.toml",
+            "backend/runtime_images.json",
+            "backend/scripts/runtime_image_contracts.py",
+            "backend/scripts/role_images.py",
+            "backend/edge/**",
+            "backend/utils/stt/assets/silero_vad.onnx",
+            ".github/scripts/desktop_release_manifest.py",
             ".dockerignore",
             ".github/workflows/role_images.yml"
           ]
@@ -8337,24 +8165,8 @@
     "runtime_image_contracts.yml": {
       "name": "Runtime Image Contracts",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. PR checks now share the Repo Checks checkout. Retain the pinned nightly call and existing dispatch triggers.",
       "triggers": {
-        "pull_request": {
-          "paths": [
-            "backend/**",
-            "plugins/**",
-            "Makefile",
-            ".github/workflows/runtime_image_contracts.yml",
-            ".github/workflows/desktop_backend_auto_dev.yml",
-            ".github/workflows/gcp_*.yml"
-          ],
-          "types": [
-            "opened",
-            "synchronize",
-            "reopened",
-            "ready_for_review"
-          ]
-        },
         "workflow_call": {
           "inputs": {
             "nightly_main_sha": {

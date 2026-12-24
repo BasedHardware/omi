@@ -180,8 +180,16 @@ workflows:
               $PROVENANCE_ARGS
           fi
 
+      - name: Verify exported iOS system imports before TestFlight
+        script: |
+          set -euo pipefail
+          ipas=(build/ios/ipa/*.ipa)
+          python3 scripts/verify_ios_system_imports.py "${ipas[@]}"
+          mkdir build/ios/testflight
+          mv "${ipas[@]}" build/ios/testflight/
+
     artifacts:
-      - build/ios/ipa/*.ipa
+      - build/ios/testflight/*.ipa
       - /tmp/xcodebuild_logs/*.log
       - flutter_drive.log
     publishing:
@@ -599,8 +607,16 @@ workflows:
               $PROVENANCE_ARGS
           fi
 
+      - name: Verify exported iOS system imports before TestFlight
+        script: |
+          set -euo pipefail
+          ipas=(build/ios/ipa/*.ipa)
+          python3 scripts/verify_ios_system_imports.py "${ipas[@]}"
+          mkdir build/ios/testflight
+          mv "${ipas[@]}" build/ios/testflight/
+
     artifacts:
-      - build/ios/ipa/*.ipa
+      - build/ios/testflight/*.ipa
       - /tmp/xcodebuild_logs/*.log
       - flutter_drive.log
     publishing:

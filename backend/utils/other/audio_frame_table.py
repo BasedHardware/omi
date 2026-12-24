@@ -76,6 +76,10 @@ def monotonic_frame_start(start: float, previous_end: float | None) -> float:
     return start
 
 
+class CaptureFrameOverlap(ValueError):
+    """An immutable frame table violates capture order."""
+
+
 def validate_frames(frames: list[dict], sample_rate: int, *, allow_empty: bool = False) -> int:
     """Validate a frame table; ``allow_empty`` admits retained zero-sample frames.
 
@@ -107,7 +111,7 @@ def validate_frames(frames: list[dict], sample_rate: int, *, allow_empty: bool =
         ):
             raise ValueError('invalid capture frame')
         if previous_end is not None and start - previous_end < -AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
-            raise ValueError('capture frames overlap')
+            raise CaptureFrameOverlap('capture frames overlap')
         if previous_end is not None and frame['gap_before'] != (abs(start - previous_end) > 0.002):
             raise ValueError('capture gap marker differs from frame positions')
         previous_sequence = sequence

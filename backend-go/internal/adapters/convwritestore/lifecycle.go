@@ -207,8 +207,8 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 	default:
 		return unavailable()
 	}
-	fields := row{"conversation_id": r.ID, "created_at": m["created_at"], "deleted_at": now,
-		"client_session_id": obj(m["external_data"])["from_segments_client_session_id"]}
+	fields := docstore.ConversationTombstone(r.ID, m, now)
+	fields["client_session_id"] = obj(m["external_data"])["from_segments_client_session_id"]
 	if marked {
 		fields = row{}
 	}

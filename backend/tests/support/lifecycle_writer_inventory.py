@@ -2679,6 +2679,35 @@ FIELD_SITES = {
             ('album_ready_at', 'channel', 'created_at', 'payload', 'provider', 'status'),
         ),
     ],
+    # Private retry inputs. complete_retry_partial publishes the completed row with its coordinator.
+    'database/mobile_late_admission.py': [
+        ('_claimed', 'record_audio_closed', 'False', ('record_audio_closed', 'server_batch_audio_closed')),
+        (
+            '_snapshot',
+            'status',
+            "'in_progress'",
+            (
+                'client_device_id',
+                'client_platform',
+                'created_at',
+                'data_protection_level',
+                'deleted',
+                'discarded',
+                'external_data',
+                'finished_at',
+                'has_content',
+                'id',
+                'language',
+                'private_cloud_sync_enabled',
+                'record_lane_owner',
+                'server_batch_audio_received',
+                'source',
+                'started_at',
+                'status',
+                'uid',
+            ),
+        ),
+    ],
     'database/open_loops.py': [
         ('upsert_loop', 'status', "loop.get('status')", ('data', 'data_compressed', 'id', 'last_activity_at', 'status'))
     ],

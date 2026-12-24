@@ -55,6 +55,10 @@ def mode(uid: str, now: float, *, positioned=False) -> tuple[str, int | None]:
 ORIGINAL_FIELD = 'record_wal_original_v1'
 ORIGINAL_IDS_FIELD = 'record_wal_original_ids_v1'
 PROJECTED_ORIGINAL_IDS_FIELD = 'record_wal_projected_original_ids_v1'
+# Copies kept for a phone whose device id changed (SCA-9435). Never listed for playback. Their own count, so that
+# only merges and erasure see them: finishing, retry and repair paths treat the conversation as before.
+DEVICE_ORIGINAL_FIELD = 'record_wal_device_original_v1'
+DEVICE_ORIGINAL_IDS_FIELD = 'record_wal_device_original_ids_v1'
 # Keep the conversation document bounded. Never evict a previously accepted original.
 MAX_ORIGINALS = 128
 SETTLED_FIELD = 'wal_duplicate_settled_v1'
@@ -69,6 +73,8 @@ AUDIO_PURGE_CUSTODY_FIELDS = (
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
     PROJECTED_ORIGINAL_IDS_FIELD,
+    DEVICE_ORIGINAL_FIELD,
+    DEVICE_ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
     RETAINED_DONORS_FIELD,
     MERGE_TARGET_FIELD,
@@ -79,6 +85,15 @@ AUDIO_PURGE_CUSTODY_FIELDS = (
 def has_separate_original(row) -> bool:
     # Both the recording and the visible playback card are bound to the receipt.
     return bool(row and (row.get(ORIGINAL_FIELD) or row.get(PROJECTED_ORIGINAL_IDS_FIELD)))
+
+
+def has_device_original(row) -> bool:
+    return bool(row and row.get(DEVICE_ORIGINAL_FIELD))
+
+
+def holds_original(row) -> bool:
+    """Audio archived under this conversation's own id. Merging it away would strand that audio from erasure."""
+    return has_separate_original(row) or has_device_original(row)
 
 
 def has_retained_custody(row) -> bool:

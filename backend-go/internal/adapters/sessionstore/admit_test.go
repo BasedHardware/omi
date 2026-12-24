@@ -330,3 +330,75 @@ func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 		t.Fatalf("committed rows = %d, want 2 (the canceled admission rolled back)", n)
 	}
 }
+
+func TestCaptureGapBinding(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	const (
+		trusted = `{"source":"omi","client_device_id":"one","is_locked":false}`
+		guessed = `{"source":"omi","client_device_id":"one","untrusted_capture":true,"recovery_id":"file-a"}`
+		legacy  = `{"source":"omi","client_device_id":"one","untrusted_capture":true}`
+	)
+	admit := func(t *testing.T, at float64, meta string) string {
+		t.Helper()
+		uid := t.Name()
+		var row session.Chunk
+		err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+			var err error
+			row, _, err = s.Admit(ctx, sc.Admitting(), session.Chunk{
+				UID: uid, Key: session.Key(uid, at, sha256.Sum256([]byte("clip"))),
+				CaptureStart: at, CaptureEnd: at + 1, State: session.Pending, Route: session.GPU,
+				Object: session.ObjectRef{URI: "gs://test/a", Generation: 1}, Metadata: []byte(meta),
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.SessionID
+	}
+	for _, tc := range []struct {
+		name, first, second string
+		join                bool
+	}{
+		{"device", trusted, `{"source":"omi","client_device_id":"two"}`, false},
+		{"source", trusted, `{"source":"phone","client_device_id":"one"}`, false},
+		{"lock", trusted, `{"source":"omi","client_device_id":"one","is_locked":true}`, false},
+		{"guessed after trusted", trusted, guessed, false},
+		{"trusted after guessed", guessed, trusted, false},
+		{"different files", guessed, `{"source":"omi","client_device_id":"one","untrusted_capture":true,"recovery_id":"file-b"}`, false},
+		{"same file", guessed, guessed, true},
+		{"legacy guesses", legacy, legacy, false},
+		{"legacy then recovered", legacy, guessed, false},
+		{"trusted open session", trusted, trusted, true},
+		{"named", `{"conversation_id":"target"}`, `{"conversation_id":"target","client_device_id":"two"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := admit(t, 100, tc.first)
+			second := admit(t, 101, tc.second)
+			if joined := first == second; joined != tc.join {
+				t.Errorf("joined = %t, want %t", joined, tc.join)
+			}
+			if admit(t, 100, tc.first) != first {
+				t.Error("retry changed the original session")
+			}
+		})
+	}
+	t.Run("nearest compatible", func(t *testing.T) {
+		first := admit(t, 100, trusted)
+		admit(t, 215, guessed)
+		if admit(t, 221, trusted) != first {
+			t.Fatal("closer incompatible session masked the 120-second boundary")
+		}
+	})
+	t.Run("mixed legacy session", func(t *testing.T) {
+		first := admit(t, 100, trusted)
+		admit(t, 101, trusted)
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET metadata=$2 WHERE uid=$1 AND capture_start_s=101`, t.Name(), guessed); err != nil {
+			t.Fatal(err)
+		}
+		if admit(t, 102, trusted) == first || admit(t, 101, guessed) != first || admit(t, 100, trusted) != first {
+			t.Fatal("admission extended or split an existing mixed recording")
+		}
+	})
+}

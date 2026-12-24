@@ -118,6 +118,17 @@ abstract final class PhoneFirst {
     }
   }
 
+  /// The last subscription read, however old, said this account was free with no cloud minutes left.
+  static bool get lastReadWasOut {
+    try {
+      final stored = SharedPreferencesUtil().getString(_outOfMinutesAtPref);
+      final uid = SharedPreferencesUtil().uid;
+      return uid.isNotEmpty && stored.endsWith(':$uid');
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// The phone can honour phone-first and a read from the last [allowanceFreshness], in the same UTC
   /// month as [now], said this free account has no cloud minutes left. Uploads then are skipped
   /// and the recording goes straight to on-device transcription (David 2026-12-01).
