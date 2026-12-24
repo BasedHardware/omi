@@ -43,7 +43,7 @@ from utils.batch_pipeline.input_retention import (
     staged_enqueue,
     TERMINAL_SECONDS,
 )
-from utils.batch_pipeline.held_terminal import RETAINED_DIGEST_CHANGED, retained_digest_changed_held
+from utils.batch_pipeline.held_terminal import AUDIO_DELETED, RETAINED_DIGEST_CHANGED, refused_for_good
 from database.batch_pipeline_allowance_hold import OWNERS as ALLOWANCE_OWNERS, STATE as ALLOWANCE_HELD
 from config.batch_pipeline import batch_held_dead_letter_enabled, HELD_DEAD_LETTER_SECONDS
 from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
@@ -433,9 +433,9 @@ class RecoveryStore(RecoveryFence):
                     or expired_at >= dead_before
                 ):
                     return None
-            if dead_before is not None and retained_digest_changed_held(job):
-                # A repeatedly disagreeing pinned source can never satisfy its
-                # manifest; nightly maintenance must not spend a requeue on it.
+            if dead_before is not None and refused_for_good(job):
+                # Deleted audio, or a source that can never satisfy its
+                # manifest: nightly maintenance must not spend a requeue on it.
                 return None
             return Scheduler.requeue_quarantined_in_transaction(tx, job, now, account=expected_job is None)
 
@@ -690,9 +690,9 @@ class RecoveryStore(RecoveryFence):
     def refuse_send(self, segment_id, token, now, refusal, *, started):
         """No byte of this attempt left. ``started``: the caller won ``start``; else a running attempt is not its own.
 
-        A deleted recording ends its recovery. A piece whose own time was deleted is held for good, so its
-        recording goes on without it. Any other piece is prepared again, unspent; one that waits on deleted
-        time is marked, so later pieces pass it."""
+        Deleted audio is held for good, so its recording goes on without it. (A card the store's own fence
+        calls deleted never gets here: ``checked`` raises.) Any other piece is prepared again, unspent; one
+        that waits on deleted time is marked, so later pieces pass it."""
         deleted = refusal.outcome == DispatchRefusalReason.DELETED
 
         def commit(tx):
@@ -704,18 +704,20 @@ class RecoveryStore(RecoveryFence):
                 or recovery.get('token') != token
             ):
                 return False
-            if not deleted and recovery.get('recognizers'):
+            if not recovery.get('recognizers'):
+                recovery = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at'}}
+            elif not deleted:
                 raise ValueError('a vendor already answered this intent')
-            job['recovery'] = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at'}}
-            if refusal.inside_live:
+            job['recovery'] = recovery
+            if deleted:
                 job['recovery_state'] = 'failed_held'
                 if batch_held_dead_letter_enabled():
                     job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
-                job['recovery'].update(settled_at=now, refusal={'reason': 'deleted_time'})
+                recovery.update(settled_at=now, refusal={'reason': AUDIO_DELETED})
             else:
-                job['recovery_state'] = 'cancelled' if deleted else 'prepared'
+                job['recovery_state'] = 'prepared'
             job.pop(CUT_FIELD, None)
-            if job['recovery_state'] == 'prepared' and refusal.outcome != DispatchRefusalReason.UNAVAILABLE:
+            if not deleted and refusal.outcome != DispatchRefusalReason.UNAVAILABLE:
                 job[CUT_FIELD] = True
             tx.put('jobs', segment_id, job)
             return True

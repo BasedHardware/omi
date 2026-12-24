@@ -14,6 +14,7 @@ from google.cloud import firestore
 
 from config.batch_pipeline import HELD_DEAD_LETTER_SECONDS
 from database import batch_pipeline_privacy, batch_pipeline_shadow_hook, batch_pipeline_store
+from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_quarantine_recovery import cancel_fenced_recovery as cancel_fenced
 from database.jobstore.postgres_store import PostgresStore
@@ -27,10 +28,11 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (  # noqa: F401 (
 from tests.unit.test_soniox_batch import FILE, TRANSCRIPT, TRANSCRIPTION
 from utils.batch_pipeline import dispatch_hold, merge, vendor_admission, vendor_route_metrics
 from utils.batch_pipeline.contracts import ProjectionBinding
-from utils.stt import allowance_watch, pre_recorded, soniox_batch
+from utils.batch_pipeline.held_terminal import refused_for_good
+from utils.stt import allowance_watch, batch_language, pre_recorded, soniox_batch
 
 CARD = ('users', 'synthetic-owner', 'conversations', 'card')
-MODULATE = pre_recorded.modulate_prerecorded_from_bytes
+MODULATE, OLD_ROUTE = pre_recorded.modulate_prerecorded_from_bytes, pre_recorded.prerecorded_from_bytes
 SONIOX, SONIOX_ASYNC = soniox_batch.transcribe, soniox_batch.transcribe_async
 SYNC_CLIENT = httpx.Client
 WORDS = [{'text': 'synthetic words', 'start_ms': 1000, 'duration_ms': 900, 'language': 'vi'}]
@@ -46,7 +48,7 @@ def cut(start, end):
 
 # The unit is [1, 6).
 MARKS = {
-    'purge': ({'v3_audio_purge_pending': True}, 'cancelled', 'deleted'),
+    'purge': ({'v3_audio_purge_pending': True}, 'failed_held', 'deleted'),
     'covered': ({'deleted_spans': [cut(0, 60)]}, 'failed_held', 'deleted'),
     'overlap': ({'deleted_spans': [cut(3, 60)]}, 'held', 'span_overlap'),
     'unknown': ({'deleted_spans': [{'start': at(0)}]}, 'held', 'span_unknown'),
@@ -72,6 +74,7 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
     row(client)['conversation_id'] = 'card'
     client.rows[CARD] = {}
     world = SimpleNamespace(card=client.rows[CARD], posts=[], utterances=WORDS, on_modulate=lambda: None)
+    world.on_probe = lambda: None
 
     def handler(request):
         if request.method == 'POST':
@@ -79,6 +82,9 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
         if request.url.path.endswith('velma-2-stt-batch'):
             world.on_modulate()
             return httpx.Response(200, json={'text': '', 'duration_ms': 5000, 'utterances': world.utterances})
+        if 'language-detection' in request.url.path:
+            world.on_probe()
+            return httpx.Response(200, json={'predicted_language_code': 'vi', 'confidence': 0.99})
         if request.url.path.endswith('/transcript'):
             return httpx.Response(200, json=TRANSCRIPT)
         created = TRANSCRIPTION if 'transcriptions' in request.url.path else FILE
@@ -130,9 +136,45 @@ def test_a_refused_unit_is_neither_downloaded_nor_sent(live, blocked, mark):
     assert row(client)['recovery_state'] == (waiting if outcome == 'held' else outcome)
     assert unspent(row(client))
     # The recording goes on without a piece that is deleted or waits on deleted time.
-    assert merge._passed_by_siblings(row(client)) is (mark in {'covered', 'overlap', 'unknown'})
-    if mark == 'covered':
+    assert merge._passed_by_siblings(row(client)) is (mark not in {'broken_link', 'broken_merge'})
+    if outcome == 'failed_held':
         assert row(client)['held_deadline_at'] == recovery.clock() + HELD_DEAD_LETTER_SECONDS
+
+
+def test_a_piece_deleted_without_its_recording_lets_the_others_pass(live, blocked):
+    client, artifacts, recovery, world = live
+    piece = next(iter(unit_privacy_ids(row(client)) - {'card'}))
+    client.rows[(*CARD[:-1], piece)] = {'v3_audio_erased': True}
+    assert recover(recovery) == 'failed_held'
+    artifacts.fetch_audio.assert_not_called()
+    assert world.posts == [] and blocked == ['deleted'] and unspent(row(client))
+    assert merge._passed_by_siblings(row(client))
+
+
+@pytest.mark.parametrize('mark', ['purge', 'covered'])
+def test_deleted_audio_is_never_requeued_on_its_own(live, mark):
+    client, _, recovery, world = live
+    world.card.update(MARKS[mark][0])
+    assert recover(recovery) == 'failed_held'
+    row(client).update(state='dead', dead_letter_reason='held_expired', held_expired_at=1, merge_pending=True)
+    now = recovery.clock()
+    assert recovery.protocol.requeue_quarantined('bad', now, dead_before=now) is False
+    assert row(client)['state'] == 'dead' and merge._passed_by_siblings(row(client))
+
+
+def test_audio_moved_to_a_live_card_between_two_reads_is_sent(live, blocked, monkeypatch):
+    _, _, recovery, world = live
+    check = dispatch_hold.refusal
+    world.card['deleted_spans'] = [cut(0, 60)]
+
+    def moved(*args, **kwargs):
+        answer = check(*args, **kwargs)
+        world.card.pop('deleted_spans', None)
+        return answer
+
+    monkeypatch.setattr(dispatch_hold, 'refusal', moved)
+    assert recover(recovery) == 'recovered'
+    assert world.posts == ['velma-2-stt-batch'] and blocked == []
 
 
 def test_a_failed_read_after_a_cut_holds_later_pieces_again(live):
@@ -186,18 +228,17 @@ def test_a_mark_written_during_the_first_call_stops_the_second_vendor(live, bloc
     client, _, recovery, world = live
     fields, outcome, reason = MARKS[mark]
     world.utterances, world.on_modulate = [], lambda: world.card.update(fields)
-    ended = 'cancelled' if outcome == 'cancelled' else 'failed_held'
-    if mark == 'broken_merge':
-        ended = 'held'  # Nothing can be written until the link is repaired.
-    assert recover(recovery, driver) == ended
+    # Nothing can be written until the broken link is repaired.
+    assert recover(recovery, driver) == ('held' if mark == 'broken_merge' else 'failed_held')
     assert world.posts == ['velma-2-stt-batch'] and set(blocked) == {reason}
     if mark == 'broken_merge':
         assert row(client)['recovery_state'] == 'running'
         return
     receipts = row(client)['recovery']['recognizers']
     assert receipts['modulate']['outcome'] == 'empty' and receipts['soniox']['outcome'] == 'refused'
-    # The first vendor was paid. A unit that stays keeps the proof of that.
-    assert outcome == 'cancelled' or row(client)['recovery']['started_at']
+    # The first vendor was paid, and the unit keeps the proof of that.
+    assert row(client)['recovery']['started_at']
+    assert refused_for_good(row(client)) is (reason == 'deleted')
 
 
 @pytest.mark.parametrize('mark', ['purge', 'covered', 'overlap', 'broken_link'])
@@ -275,6 +316,50 @@ def test_a_recognizer_that_never_asks_again_gets_no_deleted_audio(live, seconds,
     assert recover(recovery) == outcome
     assert artifacts.fetch_audio.called == (outcome == 'held' or seconds == 5.0) and not recovery.stt.called
     assert unspent(row(client))
+
+
+PROBE, STT = 'velma-2-language-detection-batch', 'velma-2-stt-batch'
+
+
+@pytest.mark.parametrize(
+    'mark, during, posts, outcome',
+    [
+        (None, None, [PROBE, STT], 'recovered'),
+        ('covered', 'download', [], 'failed_held'),
+        ('overlap', 'download', [], 'held'),
+        ('covered', 'probe', [PROBE], 'failed_held'),
+        ('broken_link', 'probe', [PROBE], 'failed_held'),
+        ('overlap', 'probe', [PROBE], 'failed_held'),
+    ],
+)
+def test_the_language_probe_of_the_old_route_is_checked_and_paid_once(
+    live, blocked, monkeypatch, mark, during, posts, outcome
+):
+    client, artifacts, recovery, world = live
+    del row(client)['worker_failure']
+    for name in ('EMPTY_ASR_SAFETY_NET', 'EMPTY_ASR_DISPOSITION', 'SPEECH_EMPTY_MULTILINGUAL'):
+        monkeypatch.setenv(f'BATCH_PIPELINE_{name}_ENABLED', 'false')
+    monkeypatch.setattr(pre_recorded, 'prerecorded_from_bytes', OLD_ROUTE)
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-only-key')
+    fallback = Mock()
+    monkeypatch.setattr(batch_language, '_outage_fallback', fallback)
+    change = lambda: world.card.update(MARKS[mark][0])
+    audio = artifacts.fetch_audio.return_value
+    if during == 'download':
+        artifacts.fetch_audio.side_effect = lambda *a, **kw: change() or audio
+    elif during == 'probe':
+        world.on_probe = change
+    assert recover(recovery) == outcome
+    assert world.posts == posts and blocked == ([MARKS[mark][2]] if mark else [])
+    fallback.assert_not_called()
+    if mark is None:
+        return
+    # A paid probe ends the attempt. An attempt that sent nothing runs once the marks allow it.
+    world.on_probe, artifacts.fetch_audio.side_effect = lambda: None, None
+    for key in MARKS[mark][0]:
+        del world.card[key]
+    assert recover(recovery) == ('recovered' if outcome == 'held' else 'held')
+    assert world.posts == (posts + [PROBE, STT] if outcome == 'held' else posts)
 
 
 def test_the_second_vendor_still_answers_for_a_wanted_unit(live):

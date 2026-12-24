@@ -6,8 +6,8 @@ download and inside every `POST` that carries audio or starts a paid job, for th
 
 | Outcome | What happens to the recovery |
 |---|---|
-| `deleted`, the recording or its card is gone | The intent ends as `cancelled`. No request, no charge |
-| `deleted`, only its time was deleted | The unit is `failed_held` with the reason `deleted_time` and the usual deadline. No request, no charge. The recording goes on without it |
+| `deleted` | The unit is `failed_held` with the reason `audio_deleted`. Nothing requeues it on its own. No request, no charge. The recording goes on without it |
+| `deleted`, and the store's own privacy fence says so too | The intent ends as `cancelled`, as before |
 | `span_overlap`, `span_unknown` before the first vendor | The same intent goes back to `prepared`, unspent, with its audio. It carries `dispatch_cut`, so later pieces of the recording pass it |
 | `unavailable` before the first vendor | The same intent goes back to `prepared`, unspent. Nothing passes it: the next read may allow it |
 | The same outcomes before the second vendor | The first vendor was already paid. The unit is `failed_held` with its audio and the receipt `refused`, as when the allowance denies a second opinion |
@@ -17,6 +17,10 @@ started its paid request meanwhile, that attempt stays as it is and is not paid 
 
 The request is checked with the decoded length, never the declared one. If the declared time is deleted right
 up to its end, the audio is downloaded and decoded first, because live audio may follow the cut.
+
+With the safety net and the multilingual mode both off, the first request is a language probe. It is checked
+too, and a refused probe tries no other recognizer. If only the transcription after a paid probe is refused, the
+attempt fails with its audio kept, like any other failed attempt, so the probe is not paid again.
 
 A merge chain that is broken, loops or is too long no longer cancels an intent. It cancelled live audio for
 good, although such a link can be repaired. All stores now keep the intent and it is `held`.

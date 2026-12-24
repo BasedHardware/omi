@@ -490,9 +490,7 @@ class QuarantineRecovery:
         """Deleted audio ends here. Anything undecided keeps its audio and its unspent intent."""
         vendor_route_metrics.dispatch_blocked(refusal.outcome)
         settled = self.protocol.refuse_send(segment_id, token, self.clock(), refusal, started=started)
-        if not settled or refusal.outcome != DispatchRefusalReason.DELETED:
-            return 'held'
-        return 'failed_held' if refusal.inside_live else 'cancelled'
+        return 'failed_held' if settled and refusal.outcome == DispatchRefusalReason.DELETED else 'held'
 
     def _refused_before_download(self, item, job):
         """``(refusal, decide_by_length)``. The declared time may be deleted while live audio follows the cut."""
@@ -505,7 +503,7 @@ class QuarantineRecovery:
         )
         if longest is not None and longest.outcome == DispatchRefusalReason.SPAN_OVERLAP:
             return None, True
-        return longest or refusal, False
+        return longest, False
 
     def recover(self, segment_id, owner_id):
         """Synchronous operator/test entrypoint; serving uses recover_async."""
@@ -692,12 +690,14 @@ class QuarantineRecovery:
             duration = item.duration_seconds
             decoded = wav_duration_seconds(audio)
             refusals: list[dispatch_hold.DispatchBlocked] = []
+            sent: list[bool] = []
 
-            def may_send(_billable):
+            def may_send(billable):
                 refusal = dispatch_hold.refusal(self.store, item, job, seconds=decoded)
                 if refusal is not None:
                     refusals.append(refusal)
                     raise refusal
+                sent.append(billable)
 
             if decide_by_length:
                 refusal = dispatch_hold.refusal(self.store, item, job, seconds=decoded)
@@ -840,7 +840,10 @@ class QuarantineRecovery:
             else:
                 failure = None
             if refusals:
-                return self._refuse_send(segment_id, token, refusals[0], started=True)
+                if not sent or refusals[0].outcome == DispatchRefusalReason.DELETED:
+                    return self._refuse_send(segment_id, token, refusals[0], started=True)
+                # The language probe was paid already: the attempt fails like any other and is not repeated.
+                vendor_route_metrics.dispatch_blocked(refusals[0].outcome)
             first_empty = empty is not None
             # Preserve bounded outcomes for ordinary multilingual recovery too;
             # an absent receipt must not be mistaken for an empty recognizer.
@@ -910,8 +913,8 @@ class QuarantineRecovery:
                     )
                     if refusals:
                         # The first vendor was paid, so a refused second opinion parks the unit with its
-                        # audio, as a denied allowance does. Only a deleted recording ends here.
-                        if refusals[0].outcome == DispatchRefusalReason.DELETED and not refusals[0].inside_live:
+                        # audio, as a denied allowance does. Only deleted audio ends here.
+                        if refusals[0].outcome == DispatchRefusalReason.DELETED:
                             return self._refuse_send(segment_id, token, refusals[0], started=True)
                         vendor_route_metrics.dispatch_blocked(refusals[0].outcome)
                     if payload is not None:
