@@ -328,8 +328,13 @@ same row lock, so a joining chunk keeps the session open, and text that lands on
 a closed one reopens it. A minute pass reopens external uploads that older workers
 closed too early, 32 at a time, and the publish loop does the rest. A closed
 session that was bound to a recording by device no longer knows which one. It
-publishes only while the owner has deleted no conversation since its audio
-arrived, and only within 25 days, because tombstones are kept for 30. It keeps its
+publishes only if every deletion since the audio arrived can be ruled out.
+A deleted recording must start strictly after the upload ends. For old markers
+without a start field, creation must be more than an hour later and no retained
+donor may point to that marker. The same transaction checks redirects in groups
+of up to 30 IDs until each donor has its own deletion record. Missing times,
+possible merged sources and more than 64 retained markers keep the text hidden.
+The check stops after 25 days because tombstones are kept for 30. The session keeps its
 old attempt when it reopens, so after a rollback an older worker leaves it waiting
 and a newer one can still publish it.
 
