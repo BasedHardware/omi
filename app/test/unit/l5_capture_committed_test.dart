@@ -135,6 +135,22 @@ void main() {
     copy.recordingSessionId = 'other';
     expect(await journal.covers('owner', copy), isFalse);
   });
+  test('proof that arrives after the allowance kept a linked copy here keeps it from uploading', () async {
+    await setRefactorFlags({'custody_durable_audio_release': true});
+    final ledger = await custodyLedger();
+    final copy = wal()
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = false
+      ..keptForAllowance = true;
+    await writeWal(directory, copy);
+    ledger.testWals = [copy];
+    expect(copy.isLinkedAudioKept, isTrue);
+    await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner', recordingSessionId: 'session');
+    expect(copy.audioEvidence, WalAudioEvidence.serverAudio);
+    expect(copy.isLinkedAudioKept, isFalse);
+    expect(copy.onDeviceOnly, isTrue);
+    expect(await ledger.releaseLinkedAudioForUpgrade(), 0);
+  });
   for (final enabled in [false, true]) {
     test('ledger receipt release is explicit opt-in ($enabled), and never deletes the file', () async {
       await setRefactorFlags({'custody_durable_audio_release': enabled});

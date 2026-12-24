@@ -77,4 +77,4 @@ class Budget:
                 self.charge(*cost)
             return send(adapter, request, *args, **kwargs)
 
-        HTTPAdapter.send = metered
+        setattr(HTTPAdapter, 'send', metered)

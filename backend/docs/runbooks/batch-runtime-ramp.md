@@ -244,10 +244,13 @@ object intact. An upload that starts with the stored audio adds only the rest an
 They retry without acknowledging the save.
 
 `omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces a save erased because the owner turned cloud
-sync off during their upload. If another save had just listed one, that recording may not play until sync is on
-again and its list is rebuilt. Expect 0. If it is ever above 0, check whether that recording plays, and make the
-repair run a second time a few minutes later: a stalled save can publish its old list after the first run. If it
-rises for owners who keep sync off, let the repair run for them too.
+sync off during their upload. If another save had just listed one, that recording does not play until its next save
+rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing drained
+`record_projection_rebuild_jobs` in production. Expect 0. If it is ever above 0, check whether that recording plays,
+and rebuild its list by hand once the owner's sync is on again.
+
+`omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
+playback list in ten tries. The recording plays once its next save lists it. Expect 0.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of

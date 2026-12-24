@@ -220,6 +220,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     byok = ModuleType('utils.byok')
     byok.get_byok_key = lambda _provider: None
     byok.get_byok_uid = lambda: None
+    byok.has_byok_keys = lambda: False
     byok.has_validated_byok_keys = lambda: False
     add('utils.byok', byok)
 

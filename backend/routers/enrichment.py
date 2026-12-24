@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import time
+from functools import partial
 
 from fastapi import APIRouter, Depends, Request
 from prometheus_client import Counter
@@ -147,11 +148,16 @@ def _go_session_audio(payload: object) -> tuple[str, str] | None:
     return uid, session
 
 
-async def _save_go_session_audio(uid: str, session: str) -> JSONResponse:
+# A playback list that still cannot be written on this retry is given up and counted, not asked for again for ever.
+LAST_AUDIO_RETRY = 9
+
+
+async def _save_go_session_audio(uid: str, session: str, retry_count: int) -> JSONResponse:
     from utils.batch_pipeline import go_session_audio
 
     try:
-        await run_blocking(postprocess_executor, go_session_audio.save, uid, session)
+        last_try = retry_count >= LAST_AUDIO_RETRY
+        await run_blocking(postprocess_executor, partial(go_session_audio.save, uid, session, last_try=last_try))
     except Exception as error:
         if not go_session_audio.transient(error):
             raise
@@ -160,19 +166,19 @@ async def _save_go_session_audio(uid: str, session: str) -> JSONResponse:
 
 
 @router.post('/v2/enrichment/run', include_in_schema=False)
-async def run_enrichment_task(request: Request, _retry_count: int = Depends(verify_enrichment_task)):
+async def run_enrichment_task(request: Request, retry_count: int = Depends(verify_enrichment_task)):
     with enrichment_route.attempt() as observation:
-        return await _run_enrichment(request, observation)
+        return await _run_enrichment(request, observation, retry_count)
 
 
-async def _run_enrichment(request, observation):
+async def _run_enrichment(request, observation, retry_count=0):
     try:
         payload = await request.json()
     except ValueError:
         payload = None
     if (owned := _go_session_audio(payload)) is not None:
         observation.path = 'go_session_audio'
-        return await _save_go_session_audio(*owned)
+        return await _save_go_session_audio(*owned, retry_count)
     if isinstance(payload, dict) and payload.get('kind') == 'v3_wake':
         return await _wake_v3(payload)
     task = _task(payload)

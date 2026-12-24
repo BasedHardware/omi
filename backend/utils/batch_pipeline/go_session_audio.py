@@ -99,7 +99,7 @@ BATCH = 50
 SAVE_SECONDS = 45
 for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'erased'):
     PIECES.labels(_outcome)
-for _outcome in ('saved', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
+for _outcome in ('saved', 'unlisted', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
 
 
@@ -352,7 +352,8 @@ def _would_store(save, item, parts, duration) -> str:
 class _Save:
     """One save of one session into the live conversation that holds its words."""
 
-    def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline):
+    def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False):
+        self.last_try = last_try
         self.client, self.uid, self.session, self.origin, self.target = client, uid, session, origin, target
         self.row, self.level, self.dry_run, self.deadline = row, level, dry_run, deadline
         self.segments = _segments(uid, row)
@@ -460,11 +461,12 @@ class _Save:
             return refusal
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
-        if self._publish() == 'handed_back':
-            return 'handed_back'
-        return 'failed' if self.counts['failed'] else 'saved'
+        published = self._publish()
+        return 'failed' if self.counts['failed'] and published != 'handed_back' else published
 
-    def _publish(self) -> str | None:
+    def _publish(self) -> str:
+        """``saved``, or ``unlisted`` when the last try could not write the playback list: the audio is stored, and the
+        recording plays once its next save lists it. ``handed_back`` when the saver may not list all of its audio."""
         if self.row.get(GO_SESSION_BINDING) == self.session and self.row.get('private_cloud_sync_enabled') is None:
             # Before the wake below rebuilds a v3 card from the row.
             _mark_synced(self.client, self.uid, self.session, self.target)
@@ -474,9 +476,12 @@ class _Save:
                 return 'handed_back'
             outcome = persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=True)
             # A merge while this save ran brings audio it cannot list. The repair queue alone may take weeks.
-            return 'handed_back' if outcome in ('deferred', 'error') else None
-        persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
-        return None
+            return 'handed_back' if outcome in ('deferred', 'error') else 'saved'
+        if persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc) != 'error':
+            return 'saved'
+        if self.last_try:
+            return 'unlisted'
+        raise GoAdmissionUnavailable('playback list not written')  # The session stays owed, and the next save lists.
 
 
 def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tuple[str | None, dict[str, int]]:
@@ -497,7 +502,7 @@ def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tupl
     return _mark_synced(client, uid, session, target, keys, dry_run=dry_run)
 
 
-def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
+def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = False) -> dict[str, int]:
     """Save what is missing and settle it with workerd. Raises when the request must be retried.
 
     ``dry_run`` checks every piece the same way and writes nothing. It counts a row it would correct as corrected.
@@ -528,7 +533,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
                 elif kept:
                     outcome = 'row_sync_off'
                 else:
-                    work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline)
+                    work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline, last_try)
                     counts = work.counts
                     outcome, states = work.run(pieces)
             except legal_holds.DestructiveOperationInProgress:

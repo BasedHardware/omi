@@ -1,63 +1,56 @@
-import { omiApi } from './apiClient'
-import { cloudConversationDeletePath } from './conversations/cloudConversationDelete'
 import { fetchAllMemories, deleteMemoriesPaced } from './memoriesBulk'
 import { planRetention, memoryJunkBreakdown, type SweepConvo } from './retentionRules'
-import { invalidateConversationsCache } from './pageCache'
+import { invalidateConversationsCache, isCompletedUpload } from './pageCache'
 import { getPreferences } from './preferences'
-import type { CloudConversation } from './conversationTypes'
 
 const SWEEP_INTERVAL_MS = 30 * 60 * 1000
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-// Normalize local + cloud conversations into SweepConvo for the planner.
-async function loadConvos(): Promise<SweepConvo[]> {
-  const out: SweepConvo[] = []
+// Cloud list rows can lack transcripts while locked or awaiting processing.
+// Only local recordings are eligible for automatic cleanup.
+type Candidate = SweepConvo & { cloudId: string; endedAt: number }
+
+async function loadLocalConvos(): Promise<Candidate[]> {
+  const out: Candidate[] = []
   try {
     const locals = await window.omi.listLocalConversations()
     for (const c of locals) {
-      out.push({ id: c.id, source: 'local', kind: c.kind, text: c.transcript ?? '' })
+      if (
+        c.kind === 'recording' &&
+        c.syncState === 'done' &&
+        !c.title &&
+        c.cloudId?.trim() &&
+        c.startedAt > 0 &&
+        c.endedAt > c.startedAt &&
+        c.endedAt <= Date.now() &&
+        isCompletedUpload(c.id, c.cloudId, c.transcript)
+      ) {
+        out.push({
+          id: c.id,
+          source: 'local',
+          kind: c.kind,
+          text: c.transcript,
+          cloudId: c.cloudId,
+          endedAt: c.endedAt
+        })
+      }
     }
   } catch (e) {
     console.warn('[retention] local conversations read failed:', (e as Error).message)
   }
-  try {
-    const r = await omiApi.get<CloudConversation[]>('/v1/conversations', {
-      params: { limit: 200, offset: 0 }
-    })
-    const list = Array.isArray(r.data) ? r.data : []
-    for (const c of list) {
-      // Only completed conversations are eligible — never feed a still-`processing`
-      // one to the planner (its transcript_segments may not be filled in yet).
-      if (c.status !== 'completed') continue
-      const text = (c.transcript_segments ?? []).map((s) => s.text).join(' ')
-      out.push({ id: c.id, source: 'cloud', text })
-    }
-  } catch (e) {
-    console.warn('[retention] cloud conversations read failed:', (e as Error).message)
-  }
   return out
 }
 
-// Delete conversations paced under the rate cap (live mode only).
-async function deleteConvosPaced(localIds: string[], cloudIds: string[]): Promise<number> {
+async function deleteLocalConvosPaced(candidates: Candidate[]): Promise<number> {
   let n = 0
-  for (const id of localIds) {
+  for (const { id, cloudId, endedAt, text } of candidates) {
+    if (!isCompletedUpload(id, cloudId, text)) continue
     try {
-      await window.omi.deleteLocalConversation(id)
-      n++
+      if (await window.omi.pruneSyncedRecording(id, cloudId, endedAt, text)) n++
     } catch (e) {
       console.warn('[retention] local convo delete failed:', id, (e as Error).message)
     }
     await sleep(200)
-  }
-  for (const id of cloudIds) {
-    try {
-      await omiApi.delete(cloudConversationDeletePath(id))
-      n++
-    } catch (e) {
-      console.warn('[retention] cloud convo delete failed:', id, (e as Error).message)
-    }
-    await sleep(1100) // stay under the per-hour cap
   }
   return n
 }
@@ -72,19 +65,14 @@ export type SweepTrigger = 'scheduled' | 'manual'
 export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promise<void> {
   const mode = getPreferences().retentionMode ?? 'dry-run'
   if (mode === 'off' || running) return
-  // A scheduled pass only earns its cost in 'live' mode, where it actually deletes
-  // something. In 'dry-run' the entire pass — a full `/v3/memories` page-through plus
-  // 200 conversations — ends at a console.log, and `retentionMode` is optional, so
-  // EVERY default install was paying that 48x/day to write a line into a DevTools
-  // console that is not open. Dry-run is a preview the user asks for (RewindTab's
-  // Preview button passes 'manual'), not a background job.
+  // Only an explicit Preview should page through memories in dry-run mode.
   if (trigger === 'scheduled' && mode !== 'live') return
   running = true
   try {
-    const [convos, memories] = await Promise.all([loadConvos(), fetchAllMemories()])
+    const [convos, memories] = await Promise.all([loadLocalConvos(), fetchAllMemories()])
     const plan = planRetention(convos, memories)
     const counts = {
-      convos: plan.localConvoIds.length + plan.cloudConvoIds.length,
+      convos: plan.localConvoIds.length,
       memories: plan.memoryIds.length
     }
     if (counts.convos === 0 && counts.memories === 0) return
@@ -98,11 +86,13 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
       const sampleLines = memories
         .filter((m) => junkSet.has(m.id))
         .slice(0, 25)
-        .map((m, i) => `  ${i + 1}. ${(m.content ?? '(no content)').replace(/\s+/g, ' ').slice(0, 200)}`)
+        .map(
+          (m, i) =>
+            `  ${i + 1}. ${(m.content ?? '(no content)').replace(/\s+/g, ' ').slice(0, 200)}`
+        )
         .join('\n')
       console.log(
-        `[retention] DRY-RUN would remove ${counts.convos} convos ` +
-          `(${plan.localConvoIds.length} local, ${plan.cloudConvoIds.length} cloud), ` +
+        `[retention] DRY-RUN would remove ${counts.convos} local recordings, ` +
           `${counts.memories} memories — ` +
           `${memBreakdown.screenSynth} screen-synth, ${memBreakdown.appIndex} app-index, ` +
           `${memBreakdown.meta} meta, ${memBreakdown.duplicate} duplicate\n` +
@@ -112,9 +102,12 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
     }
 
     // mode === 'live'
-    const convoN = await deleteConvosPaced(plan.localConvoIds, plan.cloudConvoIds)
+    const ids = new Set(plan.localConvoIds)
+    const convoN = await deleteLocalConvosPaced(convos.filter((c) => ids.has(c.id)))
     const memRes = await deleteMemoriesPaced(plan.memoryIds, () => {})
-    console.log(`[retention] removed ${convoN} convos, ${memRes.deleted} memories (${memRes.failed} failed)`)
+    console.log(
+      `[retention] removed ${convoN} convos, ${memRes.deleted} memories (${memRes.failed} failed)`
+    )
     invalidateConversationsCache()
   } catch (e) {
     console.warn('[retention] sweep failed:', (e as Error).message)

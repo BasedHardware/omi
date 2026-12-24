@@ -188,6 +188,43 @@ def test_partial_survivor_store_is_strict_and_retries_transient(world):
     assert calls.ready == []
 
 
+@pytest.mark.parametrize('switch', ['on', 'off'])
+def test_one_conflicting_chunk_in_the_middle_of_a_recording(world, monkeypatch, switch):
+    monkeypatch.setenv('PARTIAL_PLAYBACK_CONFLICT_SKIP_ENABLED', switch)
+    projector, calls = world
+    survivors = [
+        {'speaker_id_scope': 'sync:seg-1', 'start': start, 'end': start + 2.0, 'text': 'x'}
+        for start in (1.0, 6.0, 11.0)
+    ]
+    monkeypatch.setattr(conversations_db, 'decode_transcript_segments_verified', lambda *_args: survivors)
+    path = 'chunks/owner-1/conv-1/{:.3f}.opus'.format
+    taken = path(CAPTURE_AT + 6)
+    blobs = {taken: _Blob(b'other writer')}
+
+    class Fresh(_Blob):
+        def upload_from_string(self, payload, content_type=None, **kwargs):
+            self.writes.append(kwargs)
+            self.stored = payload
+
+    bucket = SimpleNamespace(blob=lambda name: blobs.setdefault(name, Fresh(None)))
+    monkeypatch.setattr(storage, 'upload_audio_chunk', _REAL_UPLOAD)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: Mock(bucket=lambda _name: bucket))
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: pcm)
+    counter = merge_audio.PARTIAL_CHUNK_CONFLICTS
+    before = {name: counter.labels(name)._value.get() for name in ('conflict', 'stored_after', 'skipped')}
+
+    _finish(projector, {**RECEIPT, 'incoming_segment_count': 4})  # 3 of 4 survived: partial path
+
+    assert blobs[taken].stored == b'other writer' and blobs[taken].writes == [{'if_generation_match': 0}]
+    stored = {name for name, blob in blobs.items() if blob.writes and name != taken}
+    first, last = path(CAPTURE_AT + 1), path(CAPTURE_AT + 11)
+    assert stored == ({first, last} if switch == 'on' else {first})
+    after = {name: counter.labels(name)._value.get() - value for name, value in before.items()}
+    kept = switch == 'on'
+    assert after == {'conflict': 1, 'stored_after': int(kept), 'skipped': int(not kept)}
+    assert calls.projected == ['conv-1'] and calls.ready == ['seg-1']
+
+
 def test_legacy_intake_store_stays_best_effort_and_non_strict(world, caplog):
     _projector, calls = world
     calls.error = ServiceUnavailable('gcs 503')
