@@ -177,6 +177,13 @@ jobs:
           # bare 0 is falsy in expressions.
           fetch-depth: '0'
           filter: blob:none
+          # Only the paths the scope reads. Writing the whole tree fetched
+          # every product blob and was most of this job's time.
+          sparse-checkout: |
+            .github
+            backend-go/docs
+            backend-go/tools/replay
+            scripts
 
       - name: Recover checkout after a truncated blob fetch
         # A blobless checkout hydrates its working tree with one on-demand blob
@@ -191,14 +198,14 @@ jobs:
         timeout-minutes: 10
         env:
           TARGET_SHA: ${{ github.sha }}
-          # Space-separated cone this checkout materializes; empty for a full tree.
-          SPARSE_PATTERNS: ''
-        run: |
+          # Space-separated cone this checkout materializes.
+          SPARSE_PATTERNS: .github backend-go/docs backend-go/tools/replay scripts
+        run: &recover_blobless_checkout |
           hydrate() {
             if [ -n "${SPARSE_PATTERNS:-}" ]; then
               read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
-              git sparse-checkout init --no-cone \
-                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+              git sparse-checkout init --cone \
+                && git sparse-checkout set "${sparse_paths[@]}" \
                 || return 1
             fi
             git checkout --progress --force "$TARGET_SHA" || return 1
@@ -305,19 +312,23 @@ jobs:
         if: steps.scope.outputs.go_changed == 'true' || steps.merge-group-scope.outputs.go_changed == 'true'
         run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
 
+  # A nightly call reports the caller's event name (schedule), never
+  # 'workflow_call', so it is recognised by its input. Until 2026-12-22 the
+  # condition tested the event name and the nightly run skipped this job.
   check:
     needs: [port-tasks, port-task-tests]
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           !cancelled() && (
-            github.event_name == 'workflow_call' ||
+            inputs.nightly_main_sha != '' ||
             (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
             (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true') ||
             (github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false') ||
             (github.event_name == 'merge_group' && needs.port-task-tests.result != 'success')
           ) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # `make check` is 13 min; the checkout and its recovery are bounded at 10 + 10.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend-go
@@ -350,16 +361,57 @@ jobs:
           echo "::error::Backend Go merge-group scope did not succeed"
           exit 1
         working-directory: .
-      - uses: actions/checkout@v7
+      # The frozen-migrations step compares commits and trees with the base
+      # branch, so history comes without blobs: fetching every blob of every
+      # branch took 150 s of each run. The Go tests read fixtures and sources
+      # from the listed directories only; one that opens another fails here
+      # until that directory is added.
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below, as in port-task-tests.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           persist-credentials: false
-          # The frozen-migrations step compares against the base branch.
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            backend
+            backend-go
+            contracts
+            scripts
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github backend backend-go contracts scripts
+        run: *recover_blobless_checkout
+      # setup-go's own cache saved 973 MB per merge group and per pull request
+      # into a ref no other run can read, which also evicted main's entries.
+      # Only the nightly run on main saves; every run restores the newest one.
+      # Go and golangci-lint key entries by content, so an old entry can only
+      # miss. Tests still run every time (-count=1).
       - uses: actions/setup-go@v7
         with:
           go-version-file: backend-go/go.mod
-          cache-dependency-path: backend-go/go.sum
+          cache: false
+      - name: Restore Go build and lint caches
+        uses: actions/cache/restore@v6
+        with:
+          path: &go_cache_paths |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: backend-go-check-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend-go/go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            backend-go-check-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend-go/go.sum') }}-
+            backend-go-check-v1-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -386,6 +438,12 @@ jobs:
           # Not a secret: the public test password scripts/with-redis.sh also uses.
           REDIS_TEST_PASSWORD: backend-go-test
         run: make check
+      - name: Save Go build and lint caches from the nightly main run
+        if: inputs.nightly_main_sha != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: *go_cache_paths
+          key: backend-go-check-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend-go/go.sum') }}-${{ github.run_id }}
 
   # The one context a ruleset requires (see the triggers above). It reports on
   # every non-draft pull request and every merge group, and it never runs the

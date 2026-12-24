@@ -318,3 +318,16 @@ func (s SessionOutbox) SendSessionWake(ctx context.Context, g queue.Guarded, id,
 	}
 	return s.Tasks.send(ctx, g, s.Policy.Default, sessionWakeName(id, token, generation), due, taskPayload{Kind: "sync_reprocess", Key: id, Token: token})
 }
+
+// SendAudio asks Python to save one published session's playable audio. The
+// session row owns the work, so a repeated or late task is harmless.
+func (s SessionOutbox) SendAudio(ctx context.Context, g docstore.Live, uid, id string, revision int64, retry time.Time) error {
+	if s.Tasks == nil || !s.Policy.Default.valid() {
+		return ErrConfiguration
+	}
+	name := "ga-" + digest(uid+"\x00"+id) + "-" + strconv.FormatInt(revision, 10)
+	if !retry.IsZero() {
+		name += "-" + strconv.FormatInt(retry.Unix(), 10)
+	}
+	return s.Tasks.send(ctx, g, s.Policy.Default, name, time.Time{}, audioPayload{Kind: "go_session_audio", UID: uid, Session: id})
+}

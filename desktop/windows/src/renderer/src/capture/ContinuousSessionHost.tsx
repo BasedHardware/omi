@@ -3,8 +3,16 @@ import { auth, onAuthStateChanged } from '../lib/firebase'
 import { getPreferences, onPreferencesChange } from '../lib/preferences'
 import { liveConversation, requestFinalize } from '../lib/liveConversation'
 import { formatAssistantLine, shouldInjectIntoLive } from '../lib/voice/injectedTranscript'
+import { recordingRecoveryEnabled, refreshRecordingRecovery } from '../lib/recordingRecovery'
 import { startLiveMicSession } from './liveMicSession'
 import { captureLiveStore } from './liveStore'
+
+/** After an outage only the always-on setting resumes capture by itself; a one-off live
+ *  view does not. Signing out ends the session, so that needs no check here. */
+function canResume(): boolean {
+  void refreshRecordingRecovery()
+  return !!getPreferences().continuousRecording && recordingRecoveryEnabled()
+}
 
 // Owns the always-on mic → /v4/listen session, INSIDE the capture window (moved
 // from the app-shell ContinuousRecordingHost). It runs the session when either:
@@ -49,7 +57,8 @@ export function ContinuousSessionHost(): null {
   const shouldRun = signedIn && (enabled || liveViews > 0)
   useEffect(() => {
     if (!shouldRun) return
-    const session = startLiveMicSession()
+    void refreshRecordingRecovery()
+    const session = startLiveMicSession(canResume)
     return () => session.stop()
   }, [shouldRun])
 

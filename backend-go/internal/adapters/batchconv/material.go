@@ -66,6 +66,20 @@ func CheckResult(c session.Chunk) error {
 	return err
 }
 
+// SegmentCount is the number of segments a chunk contributed when published.
+// Publication leaves out a chunk whose result cannot be read, so it has none.
+func SegmentCount(c session.Chunk) int {
+	var meta session.Metadata
+	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+		return 0
+	}
+	span, err := chunkSpan(c, meta, "")
+	if err != nil {
+		return 0
+	}
+	return len(value[[]rules.AssignmentRow](span.Incoming, transcriptField))
+}
+
 func chunkSpan(c session.Chunk, meta session.Metadata, conversation string) (rules.SessionSpan, error) {
 	media, err := decodeSpeech(c, meta, conversation)
 	if err != nil {

@@ -88,6 +88,7 @@ DateTime? _lastPendantConnection() => PendantAbsence.instance.lastConnectedAt(Sh
 class QuietPayerRow extends StatefulWidget {
   const QuietPayerRow({
     super.key,
+    this.fallback = const SizedBox.shrink(),
     this.loadMonthlyPayer,
     this.rememberedDevice,
     this.lastPendantConnection,
@@ -96,6 +97,9 @@ class QuietPayerRow extends StatefulWidget {
     this.assignOwnerArm,
     this.recordOwnerExposure,
   });
+
+  /// The next prompt when this row has nothing to show.
+  final Widget fallback;
 
   /// Tests swap in a fake; defaults to the yearly-switch read.
   final MonthlyPayerLoader? loadMonthlyPayer;
@@ -178,12 +182,12 @@ class _QuietPayerRowState extends State<QuietPayerRow> {
     });
     if (!list.refreshing) _settledNewest = list.newest;
     final newest = _settledNewest;
-    if (plan == null || !omiOffline || newest == null) return const SizedBox.shrink();
+    if (plan == null || !omiOffline || newest == null) return widget.fallback;
     final now = clock.now();
-    if (now.difference(newest) <= quietPayerAfter) return const SizedBox.shrink();
+    if (now.difference(newest) <= quietPayerAfter) return widget.fallback;
     // It connected recently and still nothing arrived: the owner wore it, so "check your Omi" is wrong.
     final connected = (widget.lastPendantConnection ?? _lastPendantConnection)();
-    if (connected != null && now.difference(connected) <= quietPayerAfter) return const SizedBox.shrink();
+    if (connected != null && now.difference(connected) <= quietPayerAfter) return widget.fallback;
     return _NothingInFlight(row: widget, subscriptionId: plan.subscriptionId);
   }
 }
@@ -216,7 +220,7 @@ class _NothingInFlight extends StatelessWidget {
     );
     // The open v3 conversation is Home's top row and is not in the conversation list.
     final liveWindow = context.select<ConversationsV3Provider?, bool>((v3) => v3 == null || v3.live != null);
-    if (capturing || processing || held || waitingOnPendant || liveWindow) return const SizedBox.shrink();
+    if (capturing || processing || held || waitingOnPendant || liveWindow) return row.fallback;
     final id = subscriptionId;
     if (id == null) return _QuietOwnerSlot(row: row);
     if (QuietPayerRow._monthlyAnswered.containsKey(id)) return _forPlan(QuietPayerRow._monthlyAnswered[id]);
@@ -225,14 +229,17 @@ class _NothingInFlight extends StatelessWidget {
       QuietPayerRow._monthlyAnswered[id] = answer;
       return answer;
     });
-    return FutureBuilder<bool?>(future: monthly, builder: (context, snapshot) => _forPlan(snapshot.data));
+    return FutureBuilder<bool?>(
+        future: monthly,
+        builder: (context, snapshot) =>
+            snapshot.connectionState == ConnectionState.done ? _forPlan(snapshot.data) : const SizedBox.shrink());
   }
 
   /// A paid monthly price keeps the row; any other answer is an owner in the test; none is nothing.
   Widget _forPlan(bool? monthly) => switch (monthly) {
         true => _QuietRow(devicePage: row.devicePage),
         false => _QuietOwnerSlot(row: row),
-        null => const SizedBox.shrink(),
+        null => row.fallback,
       };
 }
 
@@ -257,6 +264,7 @@ class _QuietOwnerSlotState extends State<_QuietOwnerSlot> with WidgetsBindingObs
   };
   bool _onHome = false;
   String? _readFor;
+  bool _reading = false;
 
   @override
   void initState() {
@@ -285,16 +293,17 @@ class _QuietOwnerSlotState extends State<_QuietOwnerSlot> with WidgetsBindingObs
     final uid = SharedPreferencesUtil().uid;
     final index = context.select<HomeProvider?, int?>((home) => home?.selectedIndex);
     _onHome = (index == null || index == HomeProvider.homeTab) && (ModalRoute.isCurrentOf(context) ?? true);
-    if (uid.isEmpty) return const SizedBox.shrink();
+    if (uid.isEmpty) return widget.row.fallback;
     if (!QuietPayerRow._ownerEnrolled.contains(uid)) {
       if (_onHome && _foreground && _readFor != uid) {
         _readFor = uid;
+        _reading = true;
         unawaited((widget.row.readOwnerFlag ?? HomeQuietOwnerRowGate.read)().then((on) {
           if (on == true) QuietPayerRow._ownerEnrolled.add(uid);
-          if (mounted) setState(() {});
+          if (mounted && _readFor == uid) setState(() => _reading = false);
         }));
       }
-      return const SizedBox.shrink();
+      return _reading ? const SizedBox.shrink() : widget.row.fallback;
     }
     final arm = (widget.row.assignOwnerArm ?? HomeQuietOwnerRowGate.arm)(uid);
     if (_onHome && _foreground && !QuietPayerRow._ownerExposed.contains(uid)) {
@@ -303,7 +312,7 @@ class _QuietOwnerSlotState extends State<_QuietOwnerSlot> with WidgetsBindingObs
         if (QuietPayerRow._ownerExposed.add(uid)) (widget.row.recordOwnerExposure ?? HomeQuietOwnerRowGate.record)(arm);
       });
     }
-    return arm == 'test' ? _QuietRow(devicePage: widget.row.devicePage, owner: true) : const SizedBox.shrink();
+    return arm == 'test' ? _QuietRow(devicePage: widget.row.devicePage, owner: true) : widget.row.fallback;
   }
 }
 

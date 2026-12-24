@@ -1812,7 +1812,8 @@
         "typing_extensions",
         "typing_extensions.TypeAliasType",
         "ulid",
-        "ulid.ULID"
+        "ulid.ULID",
+        "yaml"
       ],
       "dependency_probe_exclusions": {
         "omi_plugin_sdk": "models.structured imports the SDK only when a full checkout is present; job images use its built-in fallback."

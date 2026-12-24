@@ -883,6 +883,14 @@ class TestSearchMemoriesText:
         memories_db.get_memories_by_ids.reset_mock()
         memories_db.get_memories_by_ids.return_value = []
 
+    def test_search_query_stays_out_of_logs(self, caplog):
+        query = "a note for Alex Example"
+        with caplog.at_level("INFO", logger=memories_svc.logger.name):
+            result = memories_svc.search_memories_text(uid="test-uid", query=query)
+        assert query in result
+        assert "search_memories_text" in caplog.text
+        assert query not in caplog.text
+
     def test_no_results(self):
         result = memories_svc.search_memories_text(uid="test-uid", query="cooking")
         assert "No memories found" in result
@@ -958,6 +966,14 @@ class TestCreateActionItemText:
         }
         notif_mod.send_action_item_data_message.reset_mock()
         notif_mod.send_action_item_created_notification.reset_mock()
+
+    def test_creation_logs_only_the_created_id(self, caplog):
+        description = "Private task fixture"
+        with caplog.at_level("INFO", logger=action_items_svc.logger.name):
+            result = action_items_svc.create_action_item_text(uid="test-uid", description=description)
+        assert "Added" in result
+        assert description not in caplog.text
+        assert "test-item-id" in caplog.text
 
     def test_empty_description_rejected(self):
         result = action_items_svc.create_action_item_text(uid="test-uid", description="")

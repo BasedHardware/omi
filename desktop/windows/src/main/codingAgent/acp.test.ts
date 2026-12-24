@@ -63,6 +63,32 @@ describe('AcpRuntimeAdapter (mocked subprocess)', () => {
     return new AcpRuntimeAdapter({ acpEntry: 'stub-entry.mjs' })
   }
 
+  it('reports malformed ACP input without logging message text', async () => {
+    const logs: string[] = []
+    const adapter = new AcpRuntimeAdapter({
+      acpEntry: 'stub-entry.mjs',
+      log: (line) => logs.push(line)
+    })
+    const text = 'A private note for Alex Example'
+    scriptJsonRpc(proc, (message) => {
+      if (answerCommonHandshake(proc, message)) return
+      if (message.method === 'session/prompt' && message.id !== undefined) {
+        proc.stdout.write(`{"text":"${text}"\n`)
+        notify(proc, 'session/update', { text })
+        respond(proc, message.id, { stopReason: 'end_turn' })
+      }
+    })
+    await adapter.openBinding({ sessionId: 'omi-session', cwd: 'C:/work' })
+    try {
+      await adapter.executeAttempt(makeAttemptContext(), () => {}, new AbortController().signal)
+      expect(logs.join('\n')).toContain('Failed to parse acp ACP message')
+      expect(logs.join('\n')).toContain("session/update missing 'update' field")
+      expect(logs.join('\n')).not.toContain(text)
+    } finally {
+      await adapter.stop()
+    }
+  })
+
   it('opens a binding via initialize + session/new + session/set_model + session/set_mode', async () => {
     const adapter = makeAdapter()
     const seen = scriptJsonRpc(proc, (message) => {

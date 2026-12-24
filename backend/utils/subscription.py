@@ -11,7 +11,7 @@ from config.stt_cap_dispatch import any_legacy_admission_enabled as stt_cap_disp
 from utils.observability.stt_cap_dispatch import CONFIG_ERRORS
 import os
 from database.fsr_read_cache import fresh_reader, observe_funding_snapshot
-from config.policy.kill_switches import cloud_admission_enabled
+from config.policy.kill_switches import cloud_admission_enabled, cloud_admission_upload_scope
 from utils.observability.stt_cap_dispatch import record_cloud_admission_shadow
 from dataclasses import dataclass, replace
 import time
@@ -48,7 +48,7 @@ from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_va
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
 from utils.plan_wire_capabilities import understands_plan_identity
-from utils.transcription_allowance import TranscriptionAllowance
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
@@ -58,7 +58,14 @@ from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
 from database import cloud_admission_grace
 from utils import support_credit as credits
-from utils.cloud_admission import Facts, FundingReason, Grace, RefuseKeepOnDevice, admit_cloud
+from utils.cloud_admission import (
+    Facts,
+    FundingReason,
+    Grace,
+    RefuseKeepOnDevice,
+    admit_cloud,
+    first_pairing_window_live,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1529,11 +1536,15 @@ def _funding_facts(
     else:
         read_credit = credit_enabled and support_credit is credits.UNREAD
         if shadow_data is None:
-            raw, stored = cloud_admission_grace.read_funding(
+            raw, stored, first_paired_at = cloud_admission_grace.read_funding(
                 uid, include_credit=read_credit, firestore_client=firestore_client
             )
         else:
             raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
+            first_paired_at = cloud_admission_grace.first_paired_seconds(shadow_data)
+        # First: the upload gate funds a percentage user on this answer alone, so grace must not hide it.
+        if first_pairing_window_live(first_paired_at, now):
+            return Facts(now, first_paired_at=first_paired_at), None
         grace = Grace(**raw) if raw is not None else None
         if grace and grace.live(now):
             return Facts(now, grace=grace), None
@@ -1578,6 +1589,25 @@ def _monthly_allowance(uid, limit, usage, support_credit):
     return _with_go_published(credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted, usage)
 
 
+def _percentage_pairing_window(uid, subscription, now, firestore_client, *, credit_funded) -> bool:
+    """Whether the window funds a percentage user whose monthly credits just ran out.
+
+    They keep monthly credits outside the upload gate, so this one read happens only at exhaustion. A failed
+    read keeps a support-credit answer; with nothing else funding the user it is transient, never a denial.
+    """
+    if is_paid_plan(subscription.plan) or cloud_admission_upload_scope(uid, phone_first=True) is None:
+        return False
+    try:
+        _, _, first_paired_at = cloud_admission_grace.read_funding(
+            uid, include_credit=False, firestore_client=firestore_client
+        )
+    except Exception:
+        if credit_funded:
+            return False
+        raise
+    return first_pairing_window_live(first_paired_at, now)
+
+
 def resolve_transcription_allowance(
     uid: str,
     source: Optional[str] = None,
@@ -1590,11 +1620,16 @@ def resolve_transcription_allowance(
     provision_subscription: bool = True,
     ready_usage_only: bool = False,
     support_credit: Any = credits.UNREAD,
+    enforce: Optional[bool] = None,
 ) -> TranscriptionAllowance:
-    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission."""
+    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission.
+
+    ``enforce`` None follows the per-user gate (named accounts only). The sync upload gate passes True
+    for a percentage user, and False to ask for the monthly-credit answer regardless of enrolment. The
+    first-pairing window funds every enrolled Free user either way."""
     now = time.time()
     limit = remaining = None
-    enforce = cloud_admission_enabled()
+    enforce = cloud_admission_enabled(uid) if enforce is None else enforce
     snapshots = []
     usage_read: list = []
     try:
@@ -1636,6 +1671,12 @@ def resolve_transcription_allowance(
                             if lookup and ready_usage_only and usage is None
                             else _monthly_allowance(uid, limit, usage, support_credit)
                         )
+                    if result.reason in ('plan_allowance_exhausted', credits.REASON) and _percentage_pairing_window(
+                        uid, subscription, now, firestore_client, credit_funded=result.managed
+                    ):
+                        result = TranscriptionAllowance(
+                            'managed', None, FIRST_PAIRING_WINDOW_REASON, limit_seconds=limit
+                        )
                     _shadow_allowance(now, subscription, usage, support_credit, snapshots, result)
                     return result
                 facts, remaining = _funding_facts(
@@ -1670,18 +1711,22 @@ def resolve_transcription_allowance(
             return _with_go_published(plan, usage_read[-1] if usage_read else None)
         case FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE:
             return TranscriptionAllowance('managed', None, 'trial_charge_declined', limit_seconds=limit)
+        case FundingReason.FIRST_PAIRING_WINDOW:
+            return TranscriptionAllowance('managed', None, FIRST_PAIRING_WINDOW_REASON, limit_seconds=limit)
         case FundingReason.EXPLICIT_USER_CLICK:
             raise AssertionError('No explicit click producer')
     assert_never(decision.reason)
 
 
-def has_transcription_credits(uid: str, source: Optional[str] = None) -> bool:
+def has_transcription_credits(uid: str, source: Optional[str] = None, *, enforce: Optional[bool] = None) -> bool:
     """Whether the user may open Omi's managed STT right now — a thin wrapper over the one resolver.
 
     ``source`` is the listen-WS ``source`` query param (see
     :func:`resolve_transcription_allowance`).
     """
-    return resolve_transcription_allowance(uid, source).managed
+    if enforce is None:
+        return resolve_transcription_allowance(uid, source).managed
+    return resolve_transcription_allowance(uid, source, enforce=enforce).managed
 
 
 CONVERSATION_PROCESSING_MODE_ALLOWED = 'allowed'

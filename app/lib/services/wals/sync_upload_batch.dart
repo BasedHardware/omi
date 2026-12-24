@@ -6,6 +6,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
+import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
@@ -535,6 +536,8 @@ int _compareSyncPriority(
   return byStart != 0 ? byStart : aIndex.compareTo(bIndex);
 }
 
+const _refusedLastChanceSeconds = 3 * Duration.secondsPerDay;
+
 typedef _BatchKey = (String?, String?, bool);
 
 _BatchKey _batchKey(Wal wal) => (wal.conversationId, wal.recordingSessionId, wal.recoveredMobileBatchHold);
@@ -547,6 +550,11 @@ class _DrainRow {
         seconds = wal.seconds,
         clock = walCaptureTimeClass(wal, now) {
     refused = clock != WalCaptureTimeClass.live && (refusedBefore?.call(wal) ?? false);
+    final age = now - start;
+    final lastChance = clock == WalCaptureTimeClass.historical &&
+        age >= serverSyncLookbackSeconds - _refusedLastChanceSeconds &&
+        age <= serverSyncLookbackSeconds;
+    waitsBehind = refused && !lastChance;
   }
 
   final Wal wal;
@@ -557,15 +565,19 @@ class _DrainRow {
   final int seconds;
   final WalCaptureTimeClass clock;
 
+  /// The server has refused this file before, so it never shares a request with audio it has not.
+  late final bool refused;
+
   /// Asking again about a refused file waits for all audio the server has not refused. Refused
   /// files come due every day and are often the oldest, so an interrupted pass would otherwise
-  /// spend itself on them and never send the rest.
-  late final bool refused;
+  /// spend itself on them and never send the rest. One with a trusted capture time that is close
+  /// to the server's age limit, and not past it, does not wait: this may be its last chance.
+  late final bool waitsBehind;
 
   bool retired = false;
 
-  int compareTo(_DrainRow other) => refused != other.refused
-      ? (refused ? 1 : -1)
+  int compareTo(_DrainRow other) => waitsBehind != other.waitsBehind
+      ? (waitsBehind ? 1 : -1)
       : _compareSyncPriority(start, clock, index, other.start, other.clock, other.index);
 }
 
