@@ -16355,8 +16355,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle =>
-      'يتجاوز هذا التسجيل دقائقك السحابية لهذا الشهر. يحوّله هاتفك إلى نص مجانًا أثناء الشحن.';
+  String get phoneKeptAudioSubtitle => 'احتفظ Omi بهذا على هاتفك. يقوم هاتفك بتفريغه نصيًا مجانًا أثناء شحنه.';
 
   @override
   String get phoneKeptAudioTranscribing => 'جارٍ تحويل التسجيل إلى نص على هذا الهاتف…';
@@ -16368,10 +16367,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'اتصل بشبكة Wi-Fi لإعداد تحويل الصوت إلى نص على الهاتف';
 
   @override
-  String get phoneKeptAudioUnsupported => 'لا يستطيع هذا الهاتف تحويله إلى نص. استخدم دقائق هذا الشهر أو رقِّ خطتك.';
+  String get phoneKeptAudioUnsupported =>
+      'هذا الهاتف لا يستطيع التفريغ النصي على الجهاز. قم بالترقية إلى Omi Pro للتفريغ النصي السحابي.';
 
   @override
-  String get processOnPhoneNow => 'عالج على الهاتف الآن';
+  String get processOnPhoneNow => 'التفريغ النصي على هذا الهاتف';
 
   @override
   String get useThisMonthsMinutes => 'استخدم دقائق هذا الشهر';
@@ -17664,6 +17664,91 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'خطتك المجانية تُجري التفريغ النصي على هاتفك. قم بالترقية للتفريغ النصي في السحابة.';
+
+  @override
+  String get cloudHeldAudioBodyFree => 'كل ضغطة تحوّل تسجيلًا واحدًا إلى نص مكتوب، دون ملخص، باستخدام دقائق هذا الشهر.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'هذا الصوت ينتمي إلى محادثات محفوظة، لذا لا يستطيع هاتفك تفريغه نصيًا. قم بالترقية إلى Omi Pro للتفريغ النصي السحابي.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'يفرّغ هاتفك $freeAmount نصيًا مجانًا أثناء شحنه. أما $linkedAmount الآخر فينتمي إلى محادثات محفوظة ويحتاج إلى Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'المتابعة على هذا الهاتف';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'ينتهي التفريغ النصي السحابي في $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'التفريغ النصي السحابي حتى $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'احتفظ بالنصوص السحابية الفورية مع Omi Pro. وإلا، سيتحول Omi إلى التفريغ النصي المجاني غير المحدود على الجهاز — تلقائيًا ليلًا أثناء شحن هاتفك، أو عند الطلب في أي وقت (يستهلك البطارية).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'هذا الهاتف لا يستطيع التفريغ النصي على الجهاز. قم بالترقية إلى Omi Pro لمواصلة التفريغ النصي بعد $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'لماذا لا يستطيع هذا الهاتف التفريغ النصي';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'تم إيقاف التفريغ النصي دون اتصال مؤقتًا على Android 17 لمنع الأعطال. تظل تسجيلاتك بأمان على هاتفك — أو قم بالترقية إلى Omi Pro للتفريغ النصي السحابي الفوري.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'يتطلب التفريغ النصي على الجهاز معالج هاتف 64 بت مدعومًا. تظل تسجيلاتك بأمان على هاتفك — أو قم بالترقية إلى Omi Pro للتفريغ النصي السحابي الفوري.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'التفريغ النصي على الجهاز غير متوفر بعد لهذا الهاتف أو هذه اللغة. تظل تسجيلاتك بأمان على هاتفك — أو قم بالترقية إلى Omi Pro للتفريغ النصي السحابي الفوري.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'لماذا لا يستطيع هاتفك تفريغ هذا الصوت نصيًا';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'هذا الصوت هو كلام إضافي لمحادثات محفوظة مسبقًا في السحابة. تفريغه نصيًا على هاتفك سينشئ محادثات مكررة. قم بالترقية إلى Omi Pro لدمجه تلقائيًا في محادثاتك المحفوظة.';
+
+  @override
+  String get phoneHelpHowTitle => 'كيف يعمل التفريغ النصي على الهاتف';
+
+  @override
+  String get phoneHelpChargingTitle => 'مجانًا طوال الليل أثناء الشحن';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'يفرّغ Omi التسجيلات المحفوظة تلقائيًا أثناء التوصيل بالشاحن (يحتاج إلى Wi-Fi مرة واحدة لتنزيل نموذج الكلام).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'عند الطلب في أي وقت';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'اضغط $button للمعالجة فورًا (يستهلك البطارية).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'فوري مع Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'قم بالترقية للحصول على نصوص سحابية في الوقت الفعلي وتسميات للمتحدثين دون انتظار الشاحن.';
 
   @override
   String get leadAgentTitle => 'الوكيل الرئيسي';

@@ -32,6 +32,7 @@ import 'package:omi/pages/settings/widgets/usage/usage_stat_tile.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -489,6 +490,13 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     // The backend's name for the plan ("Plus", "Operator", …); "Free Plan" for the free tier.
     final planLabel = currentPlanDisplayName(context, provider.subscription);
 
+    // Where a free account's audio is transcribed now: the cloud while a new Omi's week is open, then
+    // this phone. Nothing to claim on a phone that has no speech engine.
+    final where = cloudWindowThroughLine(context, provider.subscription) ??
+        (phoneKeptEngineState(OnDeviceTranscriptionController.instance) == PhoneKeptEngineState.unsupported
+            ? null
+            : context.l10n.onDeviceTranscribedOnPhone);
+
     final badge = isPaid
         ? Container(
             padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
@@ -544,9 +552,10 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               ],
             ),
           if (!isPaid) ...[
-            const SizedBox(height: OmiSpacing.xxs),
-            Text(context.l10n.onDeviceTranscribedOnPhone,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            if (where != null) ...[
+              const SizedBox(height: OmiSpacing.xxs),
+              Text(where, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            ],
             const SizedBox(height: OmiSpacing.md),
             OmiButton(
               label: context.l10n.upgrade,
@@ -761,7 +770,9 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     final Widget content;
     if (balance != null) {
       content = Text(balance, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary));
-    } else if (limit > 0 && (allowance == null || allowance.remainingSeconds != null)) {
+    } else if (limit > 0 &&
+        subscription.hasMonthlyCloudMinutes &&
+        (allowance == null || allowance.remainingSeconds != null)) {
       content = _MinutesMeter(usedSeconds: subscription.transcriptionSecondsUsed, limitSeconds: limit);
     } else {
       return const SizedBox.shrink();

@@ -1,0 +1,16 @@
+{
+  "id": "on-device-capability",
+  "kind": "question",
+  "owner": "Goal: Margin",
+  "question": "What share of free accounts use a phone that can transcribe by itself (capable), and what blocks the rest, by engine, blocked_reason, model_state, speech_permission and os_version? Read it before cloud_admission_gate goes past 1%, and count people, not events.",
+  "query": "contracts/analytics/consumers/on-device-capability.sql",
+  "events": [
+    "onDeviceCapabilityObserved"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "build_number",
+    "blocked_reason"
+  ],
+  "zero_policy": "Zero events means no free account opened a build with this event in the selected namespace and build. It is sent at most once per account, phone and UTC day, only while the app is open. speech_permission is unknown on Android, whose engines need none. Desktop and web accounts never send it, so they are not in the denominator."
+}
