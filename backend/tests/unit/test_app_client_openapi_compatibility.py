@@ -679,7 +679,7 @@ def test_cli_reports_precise_breaking_paths(tmp_path, capsys):
 
 
 def test_compatibility_check_is_wired_in_ci_and_pre_push():
-    workflow = (ROOT / '.github/workflows/openapi-contract.yml').read_text(encoding='utf-8')
+    workflow = (ROOT / '.github/workflows/repo-checks.yml').read_text(encoding='utf-8')
     pre_push = (ROOT / 'scripts/pre-push').read_text(encoding='utf-8')
 
     assert 'fetch-depth: 0' in workflow

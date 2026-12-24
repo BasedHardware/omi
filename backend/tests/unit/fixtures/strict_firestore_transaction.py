@@ -66,6 +66,19 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
             _assert_storable(item)
 
 
+_MOBILE_LATE_FIELDS = [
+    'mobile_late_claim',
+    'mobile_late_upload',
+    'conversation_id',
+    'lifecycle_phase',
+    'listen_producer_token',
+    'job_id',
+    'status',
+    'usage_committed_at',
+    'usage_committed_seconds',
+    'allowance_billed_seconds',
+]
+
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
     'app-review config merge writes, projected client folder-membership BatchGet, '
@@ -156,6 +169,14 @@ class StrictFirestoreDocument:
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
                 ['subscription', 'stripe_checkout_state'],
+                ['subscription', 'paid_since', 'first_week_trialing', 'first_week_pending_paid_start'],
+                [
+                    'subscription',
+                    'stripe_checkout_state',
+                    'paid_since',
+                    'first_week_trialing',
+                    'first_week_pending_paid_start',
+                ],
                 [
                     'record_background_stt_exposed',
                     'record_background_stt_late',
@@ -195,6 +216,7 @@ class StrictFirestoreDocument:
                 ],
                 ['created_at', 'summary_blocked_reason'],
                 ['uid', 'recording_session_id', 'live_continuation'],
+                _MOBILE_LATE_FIELDS,
                 ["is_locked"],
                 ['v3_memory_pending'],
                 ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
@@ -729,11 +751,16 @@ class StrictFirestore:
         references: list[StrictFirestoreDocument],
         *,
         field_paths: list[str] | None = None,
+        timeout: float | None = None,
+        retry: Any = None,
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
+        if timeout is not None:
+            assert 0 < timeout <= 3 and retry is None
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
         # pending-marker masks (a non-transactional read of one or two fields) are modelled.
         if field_paths is not None and field_paths not in (
+            _MOBILE_LATE_FIELDS,
             ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],

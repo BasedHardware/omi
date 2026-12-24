@@ -86,9 +86,20 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	if fields := placeholder.Data(); fields["sync_recorded_end_at"] != time.Unix(101, 0).UTC() || fields["capture_time_trust"] != nil {
 		t.Fatalf("placeholder clock: close=%v trust=%v", fields["sync_recorded_end_at"], fields["capture_time_trust"])
 	}
-	admit(101, []byte(`{"untrusted_capture": true}`))
+	admit(101, nil)
 	if chunks[1].SessionID != sid {
 		t.Fatalf("late chunk joined %q, want %q", chunks[1].SessionID, sid)
+	}
+	admit(102, []byte(`{"untrusted_capture":true,"recovery_id":"file-a"}`))
+	if chunks[2].SessionID == sid {
+		t.Fatal("guessed capture joined a trusted session")
+	}
+	scope(func(a queue.Admitting) error {
+		return s.Publish(ctx, a, chunks[2].SessionID, now, writer)
+	})
+	guessed, setupErr := owner.Collection("conversations").Doc(chunks[2].SessionID).Get(ctx)
+	if setupErr != nil || guessed.Data()["capture_time_trust"] != "untrusted" {
+		t.Fatalf("missing untrusted placeholder: %v", setupErr)
 	}
 	var wakes []string
 	s.ReceiptCandidates = func(_ context.Context, owner string, ids []string) {
@@ -97,9 +108,13 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		}
 		wakes = append(wakes, ids...)
 	}
-	leases, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
-	if setupErr != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 {
+	leases, setupErr := s.Claim(ctx, session.GPU, 3, 3, time.Minute)
+	if setupErr != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 || leases[1].Chunk.CaptureStart != 101 {
 		t.Fatalf("lease order: %+v %v", leases, setupErr)
+	}
+	recovered, setupErr := s.Claim(ctx, session.GPU, 1, 1, time.Minute)
+	if setupErr != nil || len(recovered) != 1 || recovered[0].Chunk.SessionID != chunks[2].SessionID {
+		t.Fatalf("expected separate claim for guessed capture: %v", setupErr)
 	}
 	scope(func(a queue.Admitting) error {
 		finish := func(held sessionstore.Lease, text string) error {
@@ -119,6 +134,9 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 			if err == nil && !changed {
 				t.Fatal("settlement was lost")
 			}
+			return err
+		}
+		if err := finish(recovered[0], "recovered"); err != nil {
 			return err
 		}
 		if err := finish(leases[1], "late"); err != nil {
@@ -150,7 +168,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	}
 	stored := snapshot.Data()
 	closeAt := time.Unix(102, 0).UTC()
-	if stored["finished_at"] != closeAt || stored["sync_recorded_end_at"] != closeAt || stored["capture_time_trust"] != "untrusted" {
+	if stored["finished_at"] != closeAt || stored["sync_recorded_end_at"] != closeAt || stored["capture_time_trust"] != nil {
 		t.Fatalf("published clock: finish=%v close=%v trust=%v", stored["finished_at"], stored["sync_recorded_end_at"], stored["capture_time_trust"])
 	}
 	raw, setupErr := json.Marshal(map[string]any{"base64": stored["transcript_segments"]})

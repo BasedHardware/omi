@@ -8,6 +8,13 @@
       "why": "Hidden-paywall alert (2026-12-22): counts a new account whose released app version hides the paywall. Detached so a slow read cannot delay or fail GET /v1/users/me/subscription. Losing it at SIGKILL misses at most one telemetry count per account"
     },
     {
+      "path": "utils/batch_pipeline/refused_speech.py",
+      "function": "launch",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-10811 samples a decided 409 for aggregate metrics only. SIGKILL loses at most one sample per worker, the phone keeps its audio, the Redis marker expires and backend_server reaps the worker's temporary links."
+    },
+    {
       "path": "utils/ai_profile_refresh.py",
       "function": "schedule_refresh",
       "kind": "submit_with_context",
@@ -251,13 +258,6 @@
       "kind": "threading.Thread",
       "count": 1,
       "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/other/request_deadline.py",
-      "function": "call_from_segments_enrichment",
-      "kind": "executor.submit",
-      "count": 1,
-      "why": "The bounded pool lets the caller enforce the enrichment deadline around synchronous dependencies. The caller waits for the result and cancels queued work on exit. Running work is read-only, so SIGKILL discards only a result that a retry can recompute."
     },
     {
       "path": "utils/other/storage.py",

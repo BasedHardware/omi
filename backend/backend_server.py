@@ -3,6 +3,7 @@
 import logging
 import multiprocessing
 import os
+import shutil
 import signal
 import tempfile
 import time
@@ -13,6 +14,7 @@ from socket import socket
 from prometheus_client.multiprocess import mark_process_dead
 from uvicorn import Config, Server
 
+from config.batch_pipeline_refused_speech import refused_speech_dir
 from config.backend_sync_workers import STAGING_SYNC_SERVICE, opted_in, sidecar_port
 from omi_logging import configure_logging
 
@@ -76,6 +78,8 @@ def run_workers(app: str, port: int) -> None:
             if worker.pid is not None:
                 mark_process_dead(worker.pid, path=directory)
                 remove_worker_socket(directory, worker.pid)
+                # A killed worker cannot remove its own audio links.
+                shutil.rmtree(refused_speech_dir(worker.pid), ignore_errors=True)
             worker.close()
 
         try:
