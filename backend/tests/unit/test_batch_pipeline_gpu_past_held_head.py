@@ -289,6 +289,29 @@ def test_recent_only_rechecks_nomination_in_transaction(recent_only, monkeypatch
     assert not any(t == 'results' for t, _ in store.rows)
 
 
+def test_recent_cannot_commit_a_changed_alias_head(recent_only, monkeypatch):
+    read = recent_only.ready_pending
+
+    def changed(*args, **kwargs):
+        page = read(*args, **kwargs)
+        recent_only.rows['jobs', 'held']['source_alias_fallback'] = True
+        return page
+
+    monkeypatch.setattr(recent_only, 'ready_pending', changed)
+    monkeypatch.setattr('database.batch_pipeline_source_fallback.merge_ready', lambda *_: pytest.fail('alias merged'))
+    assert OrderedMerge(recent_only, head_wait_seconds=60).commit_next('heavy', 92000) is None
+    assert recent_only.rows['jobs', 'held']['merge_pending']
+
+
+@pytest.mark.parametrize('state, alias', [('provider_running', False), ('retry', False), ('result_ready', True)])
+def test_recent_cannot_cross_unsettled_provider(recent_only, state, alias):
+    recent_only.rows['jobs', 'mid'] = dict(
+        recent_only.rows['jobs', 'held'], segment_id='mid', capture_at=80000, state=state, source_alias_fallback=alias
+    )
+    assert OrderedMerge(recent_only, head_wait_seconds=60).commit_next('heavy', 92000) is None
+    assert recent_only.rows['jobs', 'gpu']['merge_pending']
+
+
 def test_recent_keeps_depth_hold(recent_only):
     recent_only.rows['owners', owner_key('heavy')]['log_sequence'] = 1
     merge = OrderedMerge(recent_only, head_wait_seconds=60, catch_up_depth=1)
@@ -375,8 +398,9 @@ def test_recent_wins_over_broad_and_old_result_lands_late_once(recent_only, monk
     monkeypatch.setattr(fair_use, 'record_speech_ms', lambda uid, ms, **kw: calls.append((kw['idempotency_key'], ms)))
     accounting = dict(completed=False, seconds=30, source='omi')
     projection.record_speech(binding, accounting, 92001)
-    projection.record_speech(binding, dict(accounting, completed=True), 92002)
-    assert calls == [('gpu-content', 30000)]
+    projection.record_speech(binding, accounting, 92002)
+    projection.record_speech(binding, dict(accounting, completed=True), 92003)
+    assert calls == [('gpu-content', 30000)] * 2
     # A later ordinary release still has the original result and its own position.
     monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'true')

@@ -801,6 +801,8 @@ class OrderedMerge:
             if candidate and candidate['state'] == 'retry':
                 stale[candidate['segment_id']] = candidate
             if candidate and candidate.get('source_alias_fallback') and candidate.get('state') == 'result_ready':
+                if recent_since is not None:
+                    return None
                 if records_only:
                     gate['engine_fenced'] = True
                     return None
@@ -949,7 +951,13 @@ class OrderedMerge:
                         ):
                             return None
                         break
-                    if _gone(row, now, wait) != 'dead' and not _backlog_held(row):
+                    if _gone(row, now, wait) == 'dead':
+                        continue
+                    if not _backlog_held(row):
+                        return None
+                    if recent_since is not None and (
+                        row.get('state') != 'result_ready' or row.get('source_alias_fallback')
+                    ):
                         return None
                 else:
                     return None
