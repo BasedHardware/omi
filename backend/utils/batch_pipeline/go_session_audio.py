@@ -358,7 +358,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
     state, target, row = _target(client, uid, session, origin)
     if state == 'live':
         outcome, level = _policy(client, uid, row)
-        if outcome is None and row.get('private_cloud_sync_enabled') is False:
+        if outcome is None and row is not None and row.get('private_cloud_sync_enabled') is False:
             outcome = 'row_sync_off'
         if outcome is None:
             try:
