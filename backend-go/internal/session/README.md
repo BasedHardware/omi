@@ -2,6 +2,7 @@
 
 | Rule | Test |
 | --- | --- |
+| Only unique, sample-aligned PCM matches within one second of the phone clock can remove audio. | `TestSharedWAL` |
 | A chunk key binds authenticated owner, exact capture start and audio hash. | `TestKeyScopesContentToOwnerAndCapture` |
 | Select a nearby capture interval deterministically and rebuild by capture time, breaking ties by chunk key. | `TestCaptureOrder` |
 | Publish at ten seconds of result quiet or sixty seconds since the first unflushed result. | `TestFlushDebounce` |

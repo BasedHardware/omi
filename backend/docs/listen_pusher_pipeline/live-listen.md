@@ -22,6 +22,12 @@ runs against local emulators only. The [shared producer fence and Home receipts]
 cover explicitly marked replay rows. The [loopback session harness](changes/2026-12-21-listend-live-orchestration.md)
 exercises the mobile handler through disconnect and drain. No serving route enrolls these rows.
 
+### Regrouped phone uploads
+
+The sync edge defaults `BATCH_GO_WAL_OVERLAP_ENABLED` to on. For [regrouped iOS and Android uploads](changes/2026-12-24-go-wal-overlap.md)
+the original upload handle polls all reused and new chunks. Setting it to `off` sends `X-Omi-Session-WAL-Overlap: off` on admission. Committed
+receipts still replay, even after audio retention expires.
+
 ## Windowed live transcription deadlines
 
 Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`

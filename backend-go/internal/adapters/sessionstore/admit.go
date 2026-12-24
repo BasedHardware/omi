@@ -153,7 +153,10 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	uid := a.Tenant()
 	out, err := s.commitUpload(ctx, a, handle, chunks, details, plan)
-	if err == nil && out.silent > 0 && kind == session.ExternalUpload && s.ReceiptCandidates != nil {
+	if err == nil && details.TrimmedSamples > 0 && s.ObserveTrimmedMinutes != nil {
+		s.ObserveTrimmedMinutes(float64(details.TrimmedSamples) / (60 * rules.WALRate))
+	}
+	if err == nil && (out.silent > 0 || details.TrimmedSamples > 0) && kind == session.ExternalUpload && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, []string{handle})
 	}
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
@@ -236,6 +239,9 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		return out, ErrEpochSealed
 	}
 	if details.ContentID != "" {
+		if err := lockWAL(ctx, tx, uid, details.Coverage); err != nil {
+			return out, err
+		}
 		var err error
 		chunks, err = completeExternalManifest(ctx, tx, uid, handle, chunks, details)
 		if err != nil || len(chunks) == 0 {

@@ -17,6 +17,7 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, workerd_endpoint
+from config.refactor_modes import default_on
 from utils.batch_pipeline.go_transport import (
     AdmissionFailure,
     GoAdmissionRefused,
@@ -314,6 +315,9 @@ def _call(
             hmac.digest(secret, f'allowance\n{method}\n{path}\n{subject}\n{claim}'.encode(), hashlib.sha256)
         )
         grant_header = {'X-Omi-Allowance': f'{claim}.{signature}'}
+    overlap_header = {}
+    if path == ADMISSION_PATH and not default_on('BATCH_GO_WAL_OVERLAP_ENABLED'):
+        overlap_header = {'X-Omi-Session-WAL-Overlap': 'off'}
     status = 0
     reason = 'identity'
     detail = None
@@ -334,6 +338,7 @@ def _call(
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 **grant_header,
+                **overlap_header,
                 'Content-Type': 'application/json',
                 **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },

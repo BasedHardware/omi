@@ -112,6 +112,13 @@ def call_headers(monkeypatch, **kwargs):
     return seen
 
 
+def test_go_wal_overlap_switch_only_disables_new_comparisons(monkeypatch):
+    monkeypatch.delenv('BATCH_GO_WAL_OVERLAP_ENABLED', raising=False)
+    assert 'X-Omi-Session-WAL-Overlap' not in call_headers(monkeypatch, byok=False)
+    monkeypatch.setenv('BATCH_GO_WAL_OVERLAP_ENABLED', 'off')
+    assert call_headers(monkeypatch, byok=False)['X-Omi-Session-WAL-Overlap'] == 'off'
+
+
 def test_the_claim_is_signed_over_the_request_and_the_proof_subject(monkeypatch):
     seen = call_headers(monkeypatch, byok=False, grant=(600, '2026-12'))
     subject = seen['X-Omi-Session-Owner'].split('.')[0]

@@ -197,8 +197,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, refusal, "manifest", detail)
 		return
 	}
-	details.AcceptBy = proof.expires
-	details.Allowance = proof.allowance
+	details.SkipWALOverlap = r.Header.Get("X-Omi-Session-WAL-Overlap") == "off"
+	details.AcceptBy, details.Allowance = proof.expires, proof.allowance
 	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)

@@ -35,6 +35,7 @@ type Intake struct {
 	Queue   *queue.Store
 	Store   UploadStore
 	Objects ObjectStore
+	WAL     WALPlanner
 }
 
 // UploadDetails holds upload metadata used for status polling.
@@ -63,6 +64,11 @@ type UploadDetails struct {
 	// has already resolved the owner's plan, promo, credit and usage, so the
 	// store obeys it instead of working the plan out again.
 	Allowance *AllowanceClaim
+	// SkipWALOverlap stops new comparisons without changing committed receipts.
+	SkipWALOverlap bool
+	// Coverage is checked again under the admission lock.
+	Coverage       []WALWitness
+	TrimmedSamples int
 }
 
 // AllowanceClaim is the edge's one allowance decision for an upload. Funded
@@ -150,7 +156,8 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 	handle := UploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}
 	write := func(a queue.Admitting) error {
-		if stageErr := s.stageAll(ctx, a, chunks, input); stageErr != nil {
+		staged, stageErr := s.stageUpload(ctx, a, handle, chunks, input, &details)
+		if stageErr != nil {
 			return stageErr
 		}
 		if ready != nil {
@@ -161,7 +168,7 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 			details.Plan = plan
 		}
 		var admitErr error
-		receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
+		receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, staged, details)
 		return admitErr
 	}
 	if scoped != nil {

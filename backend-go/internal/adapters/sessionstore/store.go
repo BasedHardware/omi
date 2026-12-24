@@ -39,7 +39,8 @@ type Store struct {
 	SecondTranscriber bool
 	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
 	// deletes it at settlement.
-	KeepStagedAudio bool
+	KeepStagedAudio       bool
+	ObserveTrimmedMinutes func(float64)
 	// ObserveCompleted receives newly committed successful units.
 	ObserveCompleted func(outcome string, count int)
 	observeRoute     func(session.Route, string)

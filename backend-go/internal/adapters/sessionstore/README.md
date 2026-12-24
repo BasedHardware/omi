@@ -2,6 +2,7 @@
 
 | Rule | Test |
 | --- | --- |
+| Regrouped phone uploads reuse retained audio from a bound conversation under the original handle. The receipt waits for every prior and new chunk. | `TestPhoneWALRegrouped`, `TestPhoneWALKeepsUnprovenAudio` in workerd |
 | Concurrent retries share one chunk. Tenant scopes cannot read or write each other's chunks. | `TestAdmitIdempotentAndOwnerScoped` |
 | VAD silence records a receipt without a session or work for compute. | `TestSilentIntakeRecordsWithoutCreatingSession` |
 | One SQL grant authorizes paid compute. Settlement accounts for a chunk once. | `TestPackedClaimAndOnePaidGrantAfterLostResponse` |
