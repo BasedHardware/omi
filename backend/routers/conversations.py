@@ -1593,6 +1593,8 @@ def get_conversations(
             # The index was rolled back for this owner: its continuation restarts at page one.
             page_offset, page_cursor = 0, None
         read_options = {'metadata_only': True, 'on_prepared': record_prepared} if wall_budget else {}
+        if wall_budget and accepts_compact:
+            read_options['rewind_prepared'] = rewind_prepared
         options = dict(
             include_discarded=include_discarded,
             statuses=status_filter,
@@ -1644,6 +1646,9 @@ def get_conversations(
 
     def record_prepared(row, checkpoint):
         prepared.append((row, checkpoint))
+
+    def rewind_prepared(count):
+        del prepared[-count:]
 
     try:
         raw, page_result, show_held = (
