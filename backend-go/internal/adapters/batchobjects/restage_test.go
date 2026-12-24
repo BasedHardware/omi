@@ -1,7 +1,7 @@
 package batchobjects
 
 import (
-	"io"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -21,11 +21,13 @@ func TestRestageReplacesOnlyTheEndedCopy(t *testing.T) {
 		current   int64 // the copy under the name, zero for none
 		raced     int64 // the copy another upload writes after the lookup
 		lookup    int   // the lookup's failure
+		held      bool  // the current copy is under a hold
 		want      int64
 		precond   string
 		wantError bool
 	}{
 		"ended copy":                    {current: 41, want: 99, precond: "41"},
+		"ended copy under a hold":       {current: 41, held: true, want: 41, precond: "0"},
 		"already cleaned up":            {want: 99, precond: "0"},
 		"another upload replaced it":    {current: 57, want: 57, precond: "0"},
 		"another upload wins the race":  {current: 41, raced: 58, want: 58, precond: "41"},
@@ -52,7 +54,7 @@ func TestRestageReplacesOnlyTheEndedCopy(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if _, err := io.WriteString(w, `{"generation":"`+strconv.FormatInt(current, 10)+`"}`); err != nil {
+				if _, err := fmt.Fprintf(w, `{"generation":"%d","temporaryHold":%t}`, current, tc.held); err != nil {
 					t.Error(err)
 				}
 				if r.Method == http.MethodGet && tc.raced != 0 {

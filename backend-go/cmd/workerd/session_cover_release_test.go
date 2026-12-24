@@ -24,8 +24,8 @@ import (
 // everyCopy is a bucket that still has every staged copy.
 type everyCopy struct{}
 
-func (everyCopy) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	return slices.Repeat([]bool{true}, len(chunks)), nil
+func (everyCopy) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]session.StoredCopy, error) {
+	return slices.Repeat([]session.StoredCopy{{Found: true}}, len(chunks)), nil
 }
 
 // A device upload is held for days without cover, then released by a paid save.

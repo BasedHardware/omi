@@ -91,6 +91,12 @@ type ObjectRef struct {
 	Generation int64
 }
 
+// StoredCopy is what the bucket has at the generation an ObjectRef names. The
+// bucket's age rule skips a copy under a hold.
+type StoredCopy struct {
+	Found, Held bool
+}
+
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
 // are populated at settlement. Result uses the existing batch worker JSON.
 type Chunk struct {

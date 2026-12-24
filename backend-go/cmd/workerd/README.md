@@ -378,6 +378,10 @@ proof. Python calls it for an owner whose transcription is covered and signs the
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
+A copy the bucket's age rule is about to delete counts only under a temporary hold, which that rule skips.
+Chunks of a sealed epoch come back while Go owns them: one is still unsettled, or Go took the owner's next epoch.
+An expired chunk whose time the owner's other audio covers by more than a tenth was cut differently and sent again:
+it stays closed, counted as `sent_again` in the log.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.

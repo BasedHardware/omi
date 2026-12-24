@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sync"
@@ -31,22 +33,23 @@ type coverFixture struct {
 type stagingBucket struct {
 	mu      sync.Mutex
 	changed map[session.IdempotencyKey]int64
+	held    bool
 	fail    error
 	during  func()
 	lookups int
 }
 
-func (b *stagingBucket) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
+func (b *stagingBucket) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]session.StoredCopy, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lookups += len(chunks)
 	if b.during != nil {
 		b.during()
 	}
-	stored := make([]bool, len(chunks))
+	stored := make([]session.StoredCopy, len(chunks))
 	for i, c := range chunks {
 		generation, changed := b.changed[c.Key]
-		stored[i] = !changed || generation == c.Object.Generation
+		stored[i] = session.StoredCopy{Found: !changed || generation == c.Object.Generation, Held: b.held}
 	}
 	return stored, b.fail
 }
@@ -393,6 +396,123 @@ func TestCoveredReleaseIsBoundedPerCall(t *testing.T) {
 	}
 }
 
+const sealed = `INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1);`
+
+// goReceipt is an upload that Go took from the owner in epoch.
+func goReceipt(epoch int, committed bool) string {
+	return fmt.Sprintf(`INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys)
+		VALUES ('owner',repeat('a',64),%d,'handle',%t,ARRAY['key'])`, epoch, committed)
+}
+
+// The owner left epoch 1 for Go's own epoch 2 while audio was still held, so Python never had it.
+func TestAudioOfAnEpochGoContinuedComesBackOnce(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	f.exec(sealed + goReceipt(2, true))
+	if owners := f.due(); !slices.Equal(owners, []string{"owner"}) {
+		t.Fatalf("due = %v", owners)
+	}
+	first := f.release("one", fullCover, false)
+	if first.Reopened == 0 || first.Reopened != first.Chunks {
+		t.Fatalf("first = %+v", first)
+	}
+	if again := f.release("two", fullCover, false); again != (PaidRelease{State: "none"}) {
+		t.Fatalf("again = %+v", again)
+	}
+}
+
+func TestOldExpiredAudioComesBackOnlyUnderAHold(t *testing.T) {
+	for name, age := range map[string]string{
+		"by its admission": `UPDATE session_chunks SET object_generation=1,received_at=clock_timestamp()-interval '13 days 21 hours'`,
+		"by its copy":      `UPDATE session_chunks SET object_generation=(extract(epoch FROM clock_timestamp()-interval '40 days')*1000000)::bigint`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			f.expire("owner")
+			f.exec(age)
+			if owners := f.due(); len(owners) != 0 {
+				t.Fatalf("due = %v", owners)
+			}
+			if got := f.release("plain", fullCover, false); got.Chunks != 0 || got.Gone == 0 || got.State != "none" {
+				t.Fatalf("without a hold = %+v", got)
+			}
+			f.bucket.held = true
+			f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"untrusted_capture":true}'`)
+			if got := f.release("guessed", fullCover, false); got.Chunks != 0 || got.Gone == 0 {
+				t.Fatalf("with a guessed time = %+v", got)
+			}
+			f.exec(`UPDATE session_chunks SET metadata=metadata-'untrusted_capture'`)
+			if got := f.release("held", fullCover, false); got.Reopened == 0 || got.Gone != 0 {
+				t.Fatalf("under a hold = %+v", got)
+			}
+		})
+	}
+}
+
+// A phone that was refused can cut the same audio differently and send it again.
+func TestExpiredAudioSentAgainStaysClosed(t *testing.T) {
+	for name, c := range map[string]struct {
+		start, sound float64
+		state        string
+		open         bool
+	}{
+		"transcribed since":    {1000, 40, "complete", false},
+		"silent since":         {1000, 40, "silent", false},
+		"waiting its turn":     {1000, 40, "pending", false},
+		"partly transcribed":   {990, 16, "complete", false},
+		"only neighbours":      {1039, 40, "complete", true},
+		"the new copy expired": {1000, 40, "failed", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			f.expire("owner")
+			f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,kind,state,capture_start_s,capture_end_s)
+				SELECT uid,'other',CASE WHEN $1::text<>'silent' THEN session_id END,'external_upload',$1,$2,$3 FROM sessions WHERE uid='owner' LIMIT 1`, c.state, c.start, c.start+c.sound)
+			got := f.release("one", fullCover, false)
+			if open := got.Reopened > 0; open != c.open || open == (got.SentAgain > 0) {
+				t.Fatalf("release = %+v", got)
+			}
+		})
+	}
+}
+
+// Two cuts of the same audio expired: one comes back.
+func TestOneOfTwoExpiredCutsComesBack(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	admitRecording(t, f.Store, "owner", 1003, 38)
+	f.expireThrough("owner", 2000)
+	got := f.release("one", fullCover, false)
+	if got.Reopened == 0 || got.SentAgain == 0 || got.Seconds > 45 {
+		t.Fatalf("release = %+v", got)
+	}
+	if again := f.release("two", fullCover, false); again.Chunks != 0 || again.SentAgain != got.SentAgain {
+		t.Fatalf("again = %+v", again)
+	}
+}
+
+func TestSpanCovered(t *testing.T) {
+	done := []span{{0, 10}, {20, 30}, {50, 60}}
+	for _, c := range []struct {
+		c            span
+		picked, want float64
+	}{
+		{span{10, 20}, math.Inf(-1), 0},
+		{span{5, 25}, math.Inf(-1), 10},
+		{span{0, 60}, math.Inf(-1), 30},
+		{span{12, 40}, 22, 18},
+		{span{12, 18}, 100, 6},
+		{span{40, 45}, 30, 0},
+	} {
+		if got := c.c.covered(done, c.picked); got != c.want {
+			t.Errorf("%v after %v covered = %v, want %v", c.c, c.picked, got, c.want)
+		}
+	}
+}
+
 func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 	for name, c := range map[string]struct {
 		fence string
@@ -400,8 +520,6 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 	}{
 		"audio deleted":         {fence: `UPDATE session_chunks SET object_uri=NULL,object_generation=NULL`},
 		"audio cleanup due":     {fence: `UPDATE session_chunks SET staging_purge_at=clock_timestamp()`},
-		"audio about to go":     {fence: `UPDATE session_chunks SET object_generation=1,received_at=clock_timestamp()-interval '13 days 21 hours'`},
-		"old copy reused":       {fence: `UPDATE session_chunks SET object_generation=(extract(epoch FROM clock_timestamp()-interval '14 days')*1000000)::bigint`},
 		"conversation deleted":  {fence: `UPDATE sessions SET deleted_at=clock_timestamp()`, held: true},
 		"deletion queued":       {fence: `INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions`, held: true},
 		"account being deleted": {fence: `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','')`, held: true},
@@ -409,6 +527,9 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 		"privacy purge since":   {fence: `INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('owner',now(),1,'',false,false)`},
 		"retention hold":        {fence: `INSERT INTO session_record_retention(uid,conversation_id,blocked) SELECT uid,session_id,true FROM sessions`, held: true},
 		"handback may be done":  {fence: `INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',9)`},
+		"Go came back later":    {fence: sealed + goReceipt(3, true)},
+		"upload not admitted":   {fence: sealed + goReceipt(2, false)},
+		"time was a guess":      {fence: sealed + goReceipt(2, true) + `; UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"untrusted_capture":true}'`},
 		"failed early":          {fence: `UPDATE session_chunks SET settled_at=allowance_deadline-interval '1 second'`},
 		"failed without a hold": {fence: `UPDATE session_chunks SET allowance_deadline=NULL`},
 		"was sent":              {fence: `UPDATE session_chunks SET reserved_at=now(),reservation='1',authorized_at=now()`},

@@ -2,7 +2,7 @@ package batchobjects
 
 import (
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,10 +20,12 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 	for name, tc := range map[string]struct {
 		current string // the generation under the name, empty for none
 		status  int    // a failure of the bucket itself
-		want    bool
+		held    bool
+		want    session.StoredCopy
 		err     error
 	}{
-		"stored":              {current: "42", want: true},
+		"stored":              {current: "42", want: session.StoredCopy{Found: true}},
+		"stored under a hold": {current: "42", held: true, want: session.StoredCopy{Found: true, Held: true}},
 		"deleted":             {},
 		"replaced":            {current: "43"},
 		"no access":           {current: "42", status: http.StatusForbidden, err: ErrStorageCall},
@@ -45,7 +47,7 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if _, err := io.WriteString(w, `{"generation":"`+tc.current+`"}`); err != nil {
+				if _, err := fmt.Fprintf(w, `{"generation":%q,"temporaryHold":%t}`, tc.current, tc.held); err != nil {
 					t.Error(err)
 				}
 			}))
@@ -58,7 +60,7 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 			a := queuetest.Admitting(t, "owner")
 			ref := session.ObjectRef{URI: "gs://fixture/" + store.prefix("owner", key) + "audio", Generation: 42}
 			got, err := store.Stored(t.Context(), a, []session.Chunk{{Key: key, Object: ref}})
-			if !errors.Is(err, tc.err) || err == nil && !slices.Equal(got, []bool{tc.want}) {
+			if !errors.Is(err, tc.err) || err == nil && !slices.Equal(got, []session.StoredCopy{tc.want}) {
 				t.Fatalf("stored = %v %v", got, err)
 			}
 		})

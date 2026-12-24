@@ -132,9 +132,10 @@ type PaidRelease struct {
 	Chunks  int64
 	Seconds float64
 	// Reopened of the Chunks had expired. OverLimit more wait for another call.
-	// Gone more had expired and their stored copy no longer exists. They are
-	// counted only for a release under the edge's allowance decision.
-	Reopened, OverLimit, Gone int64
+	// Gone more had expired and their stored copy no longer exists. SentAgain more
+	// had expired and the owner's other audio covers their time. Both are counted
+	// only for a release under the edge's allowance decision.
+	Reopened, OverLimit, Gone, SentAgain int64
 }
 
 // ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's

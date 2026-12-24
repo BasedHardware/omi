@@ -49,8 +49,9 @@ func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key
 
 // Restage puts a new attempt's audio in place of the copy an ended attempt left.
 // The bucket deletes a copy by its age, so reusing that one would leave the new
-// attempt less time than a first upload has. Any other copy belongs to another
-// upload of the same audio and is reused.
+// attempt less time than a first upload has. A copy under a hold is not deleted by
+// age and cannot be replaced, so it is reused. Any other copy belongs to another
+// upload of the same audio and is reused too.
 func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ended session.ObjectRef, audio []byte) (session.ObjectRef, error) {
 	if a.Err() != nil || !validSessionKey(key) || s.Objects == nil {
 		return session.ObjectRef{}, ErrObjectRef
@@ -60,7 +61,7 @@ func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key sess
 	if failure, ok := errors.AsType[*googleapi.Error](err); err != nil && (!ok || failure.Code != http.StatusNotFound) {
 		return session.ObjectRef{}, ErrStorageCall
 	}
-	if err == nil && current.Generation == ended.Generation {
+	if err == nil && current.Generation == ended.Generation && !current.TemporaryHold {
 		replace = ended.Generation
 	}
 	ref, _, err := s.stage(ctx, a, key, audio, replace)
@@ -107,11 +108,11 @@ func (s SessionObjects) Open(ctx context.Context, a queue.Admitting, key session
 // storedLookups bounds the parallel metadata reads of one Stored call.
 const storedLookups = 64
 
-// Stored reports, for each chunk, whether its staged audio still exists at exactly
-// the generation it names. Any failure but the bucket's own "not found" is an
-// error for the whole call, not an absence.
-func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	stored := make([]bool, len(chunks))
+// Stored reports, for each chunk, its staged audio at exactly the generation it
+// names. Any failure but the bucket's own "not found" is an error for the whole
+// call, not an absence.
+func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]session.StoredCopy, error) {
+	stored := make([]session.StoredCopy, len(chunks))
 	group, lookup := errgroup.WithContext(ctx)
 	group.SetLimit(storedLookups)
 	for i, c := range chunks {
@@ -120,22 +121,22 @@ func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []
 			return nil, errors.Join(err, group.Wait())
 		}
 		group.Go(func() (err error) {
-			stored[i], err = s.exists(lookup, loc, c.Object.Generation)
+			stored[i], err = s.lookup(lookup, loc, c.Object.Generation)
 			return err
 		})
 	}
 	return stored, group.Wait()
 }
 
-func (s SessionObjects) exists(ctx context.Context, loc address, generation int64) (bool, error) {
-	_, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation").Context(ctx).Do()
+func (s SessionObjects) lookup(ctx context.Context, loc address, generation int64) (session.StoredCopy, error) {
+	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation", "temporaryHold").Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
-		return false, nil
+		return session.StoredCopy{}, nil
 	}
 	if err != nil {
-		return false, ErrStorageCall
+		return session.StoredCopy{}, ErrStorageCall
 	}
-	return true, nil
+	return session.StoredCopy{Found: true, Held: object.TemporaryHold}, nil
 }
 
 // OpenResult reads the result object for a chunk.
