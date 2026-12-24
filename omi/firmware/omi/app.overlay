@@ -11,6 +11,10 @@
     };
 };
 
+/* The factory fixture reads BLE_ADDR and UNIT_ID. Keep TX without running
+ * the unused UARTE receiver throughout capture and microphone sleep. */
+&uart0 { disable-rx; };
+
 /* Application only. Recovery never invokes these devices' init functions. */
 &pdm0 { zephyr,deferred-init; };
 &i2s0 { zephyr,deferred-init; };
