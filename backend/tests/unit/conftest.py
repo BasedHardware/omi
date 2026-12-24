@@ -382,9 +382,12 @@ def _restore_runtime_stage():
 
 
 @pytest.fixture(autouse=True)
-def isolated_dream_dynamic_control(monkeypatch):
+def isolated_dynamic_controls(monkeypatch):
     """Unit tests inject flag state instead of reading remote operator config."""
-    from config import dream_control
+    from config import capture_deletion_control, dream_control
+
+    monkeypatch.setattr(capture_deletion_control, '_until', float('inf'))
+    monkeypatch.setattr(capture_deletion_control, '_mode', 'off')
 
     monkeypatch.setattr(dream_control, '_until', float('inf'))
     monkeypatch.setattr(dream_control, '_allowed', True)

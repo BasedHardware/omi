@@ -871,6 +871,14 @@ class ProjectionSession:
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             self.prepare(transaction, privacy_deleted=privacy_deleted)
+            if not (superseded or quarantined or privacy_deleted):
+                # Empty and silent results bypass conversation assignment.
+                from utils.sync.capture_deletion_fence import check_assignment
+
+                user = self.client.collection('users').document(self.binding.owner_id)
+                check_assignment(
+                    user, transaction, None, recording=(self.job.get('capture_at'), self.job.get('duration_seconds'))
+                )
             receipt = self.persist(
                 transaction,
                 superseded=superseded,

@@ -1492,3 +1492,7 @@ source revisions, prompt, [language](changes/2026-12-09-v3-outline-output-langua
 Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cache, first to evict.
 `off` skips replay and drops reserve rows on the next successful pass. Count hits separately from
 [model dispatches](changes/2026-12-10-v3-outline-call-attribution.md). A miss can still stop at admission.
+
+## Deleted capture retries
+
+[Admission, publication and the runtime switch](changes/2026-12-24-capture-deletion.md)

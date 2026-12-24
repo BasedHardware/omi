@@ -22,12 +22,15 @@ from typing import Any, Literal, Mapping
 
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.capture_decode import UNIT_FRAMES, canonical_pcm
+from utils.sync import capture_deletion_fence
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.legacy_dark import LegacySyncMode
 
 logger = logging.getLogger(__name__)
 
-HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'retry']
+HeldOutcome = Literal[
+    'admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'capture_deletion_pending', 'retry'
+]
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
@@ -117,7 +120,7 @@ def wav_units(path: str, capture_at: float, max_seconds: float):
 async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdmission:
     """Admit one claimed hold into batch. The caller holds the hold-row lease."""
     from utils.batch_pipeline import intake
-    from utils.executors import run_blocking, storage_executor
+    from utils.executors import db_executor, run_blocking, storage_executor
     from utils.sync import cap_hold
     from utils import backlog_release, funded_processing
     from utils.batch_pipeline.held_coverage import HeldDecoder
@@ -129,6 +132,8 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     hold_id = snapshot.id
     content_id = held_content_id(uid, hold_id)
     meta = await run_blocking(storage_executor, cap_hold.metadata, uid, dict(row))
+    if await run_blocking(db_executor, capture_deletion_fence.pending, uid, row, meta):
+        return HeldAdmission('capture_deletion_pending')
     directory = await run_blocking(storage_executor, cap_hold.recovery_directory, uid)
     try:
         path = str(Path(directory.name) / 'held.wav')
@@ -174,6 +179,8 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)
+    if code == 'sync_capture_deletion_pending':
+        return HeldAdmission('capture_deletion_pending')
     if code == 'sync_batch_privacy_blocked':
         branch = _branch(response)
         retry_owner = branch in _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES

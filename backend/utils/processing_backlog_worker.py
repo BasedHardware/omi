@@ -229,12 +229,11 @@ async def _process(uid, item) -> AttemptOutcome:
     try:
         recovered = await cap_hold_recovery.recover_selected(uid, snap)
     except cap_hold_recovery.HeldAdmissionDeferred as error:
-        logger.warning(
-            'event=processing_backlog outcome=hold_skipped uid=%s hold_id=%s reason=%s',
-            uid,
-            item['id'],
-            error.reason,
-        )
+        if error.reason == 'capture_deletion_pending':
+            # A prior batch admission may have committed before the hold checkpoint
+            # failed. Preserve the reservation until ownership is unambiguous.
+            return AttemptOutcome.RETRY
+        logger.warning('event=processing_backlog outcome=hold_skipped reason=%s', error.reason)
         return AttemptOutcome.SKIPPED
     return AttemptOutcome.COMPLETE if recovered else AttemptOutcome.RETRY
 

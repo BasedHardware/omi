@@ -47,12 +47,19 @@ def upload_capture_trust(context):
 
 def sync_unavailable_response(branch: str = 'intake_error') -> JSONResponse:
     """The single retryable intake answer for every failure except a proven decode refusal."""
+    pending = branch in ('go_capture_deletion_pending', 'capture_deletion_pending')
+    code = 'sync_capture_deletion_pending' if pending else 'sync_batch_unavailable'
+    detail = (
+        'Keep local audio while recording ownership is checked'
+        if pending
+        else 'Sync is temporarily unavailable; retain local audio'
+    )
     response = JSONResponse(
         status_code=503,
-        headers={'Retry-After': '30'},
-        content={'code': 'sync_batch_unavailable', 'detail': 'Sync is temporarily unavailable; retain local audio'},
+        headers={'Retry-After': '60' if pending else '30'},
+        content={'code': code, 'detail': detail},
     )
-    capture_receipt_telemetry.mark(response, reason='sync_batch_unavailable', branch=branch)
+    capture_receipt_telemetry.mark(response, reason=code, branch=branch)
     return response
 
 

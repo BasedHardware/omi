@@ -320,6 +320,17 @@ def worker_reservation(reservation, monkeypatch):
     return build
 
 
+async def test_capture_deletion_after_lost_batch_checkpoint_never_refunds_or_logs_ids(worker_reservation, caplog):
+    h = worker_reservation('audio', 7)
+    h.source.update(metadata='encrypted-live', audio_path='synthetic-held.wav')
+    h.provider.side_effect = worker.cap_hold_recovery.HeldAdmissionDeferred('capture_deletion_pending')
+    await worker.run(UID, continuation=True)
+    h.provider.assert_awaited_once()
+    assert h.choice['reserved'] == h.reserved and h.choice['remaining'] == 7
+    assert h.source['state'] == 'held'
+    assert 'hold_skipped' not in caplog.text
+
+
 @pytest.mark.parametrize('kind', ['audio', 'text'])
 @pytest.mark.parametrize('remaining', [7, None])
 async def test_reserved_excluded_item_refunds_then_processes_live_and_survives_restart(

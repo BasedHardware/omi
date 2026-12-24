@@ -7,6 +7,7 @@ class SyncAssignmentConflictReason(StrEnum):
     """One bounded token per raise site; ``other`` is only the unlabeled fallback."""
 
     OTHER = 'other'
+    CAPTURE_DELETION_PENDING = 'capture_deletion_pending'
     PROVENANCE_MISMATCH = 'provenance_mismatch'
     REDIRECT_CYCLE = 'redirect_cycle'
     REDIRECT_CHAIN_TOO_LONG = 'redirect_chain_too_long'
@@ -41,6 +42,7 @@ SYNC_ASSIGNMENT_CONFLICT_SUBTYPES = frozenset(reason.value for reason in SyncAss
 # toward the ledger's bounded repeat-failure pause, on every lane.
 SYNC_ASSIGNMENT_CONFLICT_STRUCTURAL = frozenset(
     {
+        SyncAssignmentConflictReason.CAPTURE_DELETION_PENDING.value,
         SyncAssignmentConflictReason.PROVENANCE_MISMATCH.value,
         SyncAssignmentConflictReason.REDIRECT_CYCLE.value,
         SyncAssignmentConflictReason.REDIRECT_CHAIN_TOO_LONG.value,

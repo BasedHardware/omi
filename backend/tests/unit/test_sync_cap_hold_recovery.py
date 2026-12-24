@@ -944,3 +944,30 @@ async def test_pacing_denial_still_finalizes_previously_completed_siblings(state
     recovery.finalize_recovered_sync_segment.assert_called_once()
     assert state.row['finalized_paths'] == ['completed.wav']
     recovery.process_segment.assert_not_called()
+
+
+async def test_legacy_ambiguous_hold_never_reaches_stt(state, monkeypatch):
+    monkeypatch.setattr(recovery.capture_deletion_fence, 'mode', lambda: 'on')
+    with pytest.raises(recovery.HeldAdmissionDeferred, match='capture_deletion_pending'):
+        await recovery._recover_row('synthetic', state.snapshot, state.row)
+    recovery.cap_hold.read_audio.assert_not_called()
+    recovery.process_segment.assert_not_called()
+    assert state.row['state'] == 'held'
+
+
+async def test_deletion_during_legacy_stt_keeps_hold_and_provider_checkpoint(state, monkeypatch):
+    # The assignment transaction refuses the target. False must not be settled as silence.
+    deleted = False
+
+    def superseded(*args, **kwargs):
+        nonlocal deleted
+        deleted = True
+        kwargs['deferred_outcome']['provider_called'] = True
+        return False
+
+    monkeypatch.setattr(recovery.capture_deletion_fence, 'pending', lambda *a: deleted)
+    monkeypatch.setattr(recovery, 'process_segment', superseded)
+    assert not await recovery._recover_row('synthetic', state.snapshot, state.row)
+    assert state.row['piece_receipts']['1792152000.wav']['state'] == 'dispatched'
+    assert state.row['state'] == 'held' and 'finalized' not in state.row
+    recovery.record_usage.assert_not_called()

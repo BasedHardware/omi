@@ -912,6 +912,7 @@ def test_serving_never_parks_an_owner(monkeypatch, step0, engine):
         (403, 'byok_disabled', go_session.GoAdmissionRefused, 'byok_disabled'),
         (422, 'vendor_spans', go_session.GoAdmissionRefused, 'vendor_spans'),
         (503, 'store', go_session.GoAdmissionUnavailable, 'store'),
+        (503, 'capture_deletion_pending', go_session.AdmissionCaptureDeletionPending, 'capture_deletion_pending'),
         (503, 'privacy_pending', go_session.AdmissionPrivacyPending, 'privacy_pending'),
         (410, 'privacy_pending', go_session.GoAdmissionUnavailable, 'privacy_pending'),
         (200, 'untrusted-detail', go_session.GoAdmissionUnavailable, 'receipt_mismatch'),
@@ -957,7 +958,14 @@ def test_session_privacy_fence_is_not_an_intake_outage(monkeypatch):
     assert (batch_rollout.go_intake_error('gone')._value.get(), batch_rollout.go_intake_ok._value.get()) == before
 
 
-@pytest.mark.parametrize('tag,branch', [('privacy_pending', 'go_privacy_pending'), ('future_tag', None)])
+@pytest.mark.parametrize(
+    'tag,branch',
+    [
+        ('privacy_pending', 'go_privacy_pending'),
+        ('capture_deletion_pending', 'go_capture_deletion_pending'),
+        ('future_tag', None),
+    ],
+)
 def test_session_privacy_wait_is_a_retryable_answer(monkeypatch, tag, branch):
     """The real transport: a pending cleanup answers a retryable 503. An edge that does not know a 503 tag also retries."""
     monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
@@ -977,9 +985,12 @@ def test_session_privacy_wait_is_a_retryable_answer(monkeypatch, tag, branch):
             assert type(caught.value) is go_session.GoAdmissionUnavailable
         else:
             response, _ = admit_one_unit(monkeypatch, close_before_send=False, real_transport=True)
-            assert response.status_code == 503 and response.headers['Retry-After'] == '30'
-            assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
-            assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('sync_batch_unavailable', branch)
+            assert response.status_code == 503
+            assert response.headers['Retry-After'] == ('60' if tag == 'capture_deletion_pending' else '30')
+            code = 'sync_capture_deletion_pending' if tag == 'capture_deletion_pending' else 'sync_batch_unavailable'
+            assert json.loads(response.body)['code'] == code
+            assert 'job_id' not in json.loads(response.body)
+            assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == (code, branch)
             marked.assert_called_once_with(branch)
     respond.assert_called_once()
     assert [c._value.get() for c in counters] == [before[0] + int(branch is None), before[1]]

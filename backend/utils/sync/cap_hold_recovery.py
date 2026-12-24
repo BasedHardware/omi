@@ -24,7 +24,7 @@ from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_e
 from utils.stt.pre_recorded import get_prerecorded_service
 from utils import funded_processing
 from utils.batch_pipeline import cap_hold_admission, go_backfill
-from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
+from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget, capture_deletion_fence
 from utils.sync.cap_hold_erasure import erase as _erase
 from utils.observability.held_content import record_recovery, record_pacing
 from utils.observability.reasons import HeldRecoverySkipOutcome
@@ -112,6 +112,10 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
             return await _save(uid, snapshot, row, {'finalized': True, 'ledger_already_settled': True})
         if status != 'ready':
             return False
+    if await run_blocking(db_executor, capture_deletion_fence.pending, uid, row, meta):
+        if row.get('piece_receipts') or row.get('processed_paths'):
+            return False  # Recovery already started. Never refund a spent reservation as unadmitted.
+        raise HeldAdmissionDeferred('capture_deletion_pending')
     if not row.get('piece_receipts') and not await run_blocking(
         db_executor, _new_dispatch_allowed, uid, lane, meta.get('sync_lane') == 'backfill'
     ):
@@ -222,6 +226,10 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                         segment_path, context = await cap_recovery_plan.stage_piece(
                             uid, name, plan[name], directory, local_paths, contexts
                         )
+                        # VAD may have rebound this piece, or the target may have been deleted since planning.
+                        if await run_blocking(db_executor, capture_deletion_fence.pending, uid, row, meta, context):
+                            pending = True
+                            continue
                         coverage_state = (
                             await run_blocking(db_executor, piece_state, uid, segment_path, meta, context)
                             if not cached_result
@@ -356,6 +364,11 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                         record_reconciliation('cleared_noncall', snapshot.id, name)
                         pending = True
                         continue
+                    # Assignment transaction saw a deletion during STT. Preserve the result checkpoint and source.
+                    if not ok and await run_blocking(
+                        db_executor, capture_deletion_fence.pending, uid, row, meta, context
+                    ):
+                        return False
                     if attempt == 2:
                         record_reconciliation('redispatched', snapshot.id, name)
                     if errors or outcome.get('cap_held') or outcome.get('recovery_ambiguous'):
@@ -590,9 +603,12 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
                     return False
                 await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
                 return True
-            if admitted.outcome in ('privacy_blocked', 'deferred') and not admitted.retry_owner:
-                # Hold stays held (never erased), lease releases in finally, and the backlog
-                # worker advances past this item instead of deadlocking the owner's queue.
+            if (
+                admitted.outcome in ('privacy_blocked', 'deferred', 'capture_deletion_pending')
+                and not admitted.retry_owner
+            ):
+                # Keep the hold, release the lease in finally. Deletion waits preserve
+                # the reservation because an earlier admission may already own it.
                 raise HeldAdmissionDeferred(admitted.outcome)
             if admitted.outcome not in ('admitted', 'already_admitted'):
                 return False

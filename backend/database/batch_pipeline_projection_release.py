@@ -40,6 +40,7 @@ from config.batch_pipeline import (
     projection_restorable_cap_expiry_enabled,
 )
 from utils.conversations.fragment_visibility import is_automatic_discard
+from utils.sync.assignment_errors import SyncAssignmentConflictReason as Reason
 
 logger = logging.getLogger(__name__)
 
@@ -236,6 +237,12 @@ class ProjectionReleaseStore:
                 return False
             binding = normalized_binding(job['projection_binding']) if job.get('projection_binding') else None
             receipt = entry.get('projection') or {}
+            # A live target alone cannot prove a deleted recording was restored.
+            if any(
+                part.get('hold_conflict_subtype') == Reason.CAPTURE_DELETION_PENDING
+                for part in [receipt, *(entry.get('projection_parts') or {}).values()]
+            ):
+                return False
             # Multipart summaries can remain ambiguous holds after a privacy
             # refusal. Fence every receipt before either expiry path or release.
             if projection_restorable_cap_expiry_enabled() and (

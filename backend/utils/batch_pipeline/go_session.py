@@ -27,7 +27,7 @@ from utils.batch_pipeline.go_transport import (
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
-    'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
+    'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending capture_deletion_pending receipt_conflict '
     'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
@@ -211,6 +211,10 @@ class AdmissionPrivacyPending(GoAdmissionUnavailable):
     """Workerd refused the audio only until a running privacy cleanup settles. The same upload may retry."""
 
 
+class AdmissionCaptureDeletionPending(GoAdmissionUnavailable):
+    """Overlap with a deleted recording. Keep the phone's copy and retry the same upload."""
+
+
 class AdmissionEpochSealed(GoAdmissionUnavailable):
     """Workerd rejected this request before inserting chunks. Earlier requests may exist."""
 
@@ -370,6 +374,8 @@ def _call(
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
+            if status == 503 and reason == 'capture_deletion_pending':
+                raise AdmissionCaptureDeletionPending('recording deletion pending', reason=failure) from None
             if status == 503 and reason == 'privacy_pending':
                 raise AdmissionPrivacyPending('session admission waits for a privacy cleanup', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:

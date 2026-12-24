@@ -110,7 +110,7 @@ from utils.batch_pipeline import (
 )
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
-from utils.sync import designed_refusal, lanes, legacy_dark
+from utils.sync import capture_deletion_fence, designed_refusal, lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
@@ -1294,6 +1294,9 @@ async def accept_upload(
             group=_coalescing_group,
             decode=decode,
         )
+        deletion_mode = await run_blocking(db_executor, capture_deletion_fence.mode)
+        if deletion_mode is None:
+            raise capture_deletion_fence.CaptureDeletionPending
         held_response = await _coalescing_try_offer(
             store,
             artifacts,
@@ -1318,7 +1321,8 @@ async def accept_upload(
             ),
             upload_arguments,
             evidence,
-            check_overlap=check_overlap,
+            # A coalescing offer can ACK the raw bundle before the capture interval is checked.
+            check_overlap=check_overlap or deletion_mode == 'on',
         )
         if held_response is not None:
             return held_response
@@ -1355,6 +1359,10 @@ async def accept_upload(
                 decoder=upload_decoder(uid, client_device_id, intake_context),
             )
         )
+        if deletion_mode != 'off':
+            iterator = capture_deletion_fence.guard_upload(
+                uid, iterator, os.path.dirname(decode_paths[0]), deletion_mode
+            )
         items = []
         source_aliases = {}
 
@@ -1748,6 +1756,9 @@ async def accept_upload(
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
             return await batch_receipt_response(store, uid, content_id, outcome['job_id'], status)
         return sync_content_in_progress_response(outcome.get('job_id'))
+    except capture_deletion_fence.CaptureDeletionPending:
+        designed_refusal.mark_designed_refusal('capture_deletion_pending')
+        return sync_unavailable_response('capture_deletion_pending')
     except BatchPrivacyBlocked as error:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
         return privacy_blocked_response(error)

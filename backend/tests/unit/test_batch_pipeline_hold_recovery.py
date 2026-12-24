@@ -23,6 +23,7 @@ from tests.unit.test_batch_pipeline_owner_chain_projection import (
 from utils.batch_pipeline import projection
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync import capture_deletion_fence
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason as Reason
 
 
@@ -156,6 +157,32 @@ def real_projection(monkeypatch):
         projector._assign('unit', current_job, current_entry, current_binding, finish=False)
 
     return SimpleNamespace(**locals())
+
+
+@pytest.mark.parametrize('outcome', ['success', 'silence'])
+def test_deletion_during_transcription_holds_projection_without_ack_or_erasure(real_projection, monkeypatch, outcome):
+    lane = real_projection
+    monkeypatch.setattr(capture_deletion_fence, 'mode', lambda: 'on')
+    monkeypatch.setattr(conversations, 'get_closest_fenced_conversation_to_timestamps', lambda *a: None)
+    binding = replace(lane.binding, record_origin=False, target_conversation_id=None)
+    job = lane.client.rows[lane.namespace + '_jobs', 'unit']
+    job['projection_binding'] = asdict(binding)
+    job['result']['outcome'] = outcome
+    index = {
+        'id': 'old',
+        'started_at': datetime.fromtimestamp(1009.5, timezone.utc),
+        'finished_at': lane.target['finished_at'],
+    }
+    lane.client.rows['users', binding.owner_id, 'sync_assignment', '1970-01-01'] = {'entries': [index]}
+    lane.client.rows['users', binding.owner_id, 'deleted_conversations', 'old'] = {}
+    lane.assign()
+    result = lane.client.rows[lane.namespace + '_results', 'unit']
+    assert result['projection_state'] == 'quarantine_held'
+    assert result['projection']['hold_conflict_subtype'] == 'capture_deletion_pending'
+    assert not ProjectionReleaseStore(lane.projector.store).release('unit', 30001)
+    assert lane.client.rows[lane.ledger.path]['status'] == 'processing'
+    assert lane.client.rows[lane.namespace + '_jobs', 'unit']['audio_uri'] == lane.work.audio_uri
+    assert not any('conversations' in path for path in lane.client.rows)
 
 
 def test_landed_target_releases_projects_once_and_renews_episode_budget(real_projection):
