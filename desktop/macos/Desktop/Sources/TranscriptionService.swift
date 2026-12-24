@@ -177,6 +177,8 @@ class TranscriptionService: @unchecked Sendable {
     func installRecoveryForTesting(_ copy: ListenRecovery) { recovery = copy }
   #endif
   private var recovery: ListenRecovery?
+  private var recoveryOwner: String?
+  private var recoveryObservers = Set<AnyCancellable>()
   private var capacityTask: Task<Void, Never>?
   private var copyFailed = false
   private var reconnectTask: Task<Void, Never>?
@@ -364,6 +366,8 @@ class TranscriptionService: @unchecked Sendable {
       audioBufferLock.unlock()
     }
 
+    recoveryObservers.removeAll()
+    recovery?.close()
     disconnect()
     return unsent
   }
@@ -620,7 +624,9 @@ class TranscriptionService: @unchecked Sendable {
       audioBufferLock.unlock()
       return
     }
-    if !succeeded { restoreReplayFrameLocked(frame, batch: batch) }
+    // A failed completion after dispatch has unknown server custody. When
+    // protected locally it is playable there, never sent a second time.
+    if !succeeded && recovery == nil { restoreReplayFrameLocked(frame, batch: batch) }
     batch.outstanding -= 1
     guard batch.outstanding == 0 else {
       audioBufferLock.unlock()
@@ -708,26 +714,52 @@ class TranscriptionService: @unchecked Sendable {
   // MARK: - Private Methods (Connection)
 
   private func stopAfterCopyFailure() {
+    recovery?.close()
     shouldReconnect = false
     capacityTask?.cancel()
     reconnectTask?.cancel()
     disconnect()
-    onError?(TranscriptionError.webSocketError("Recording stopped. Local recovery storage is unavailable."))
+    onError?(ListenRecoveryFailure())
   }
 
-  private func prepareRecovery(_ header: String) throws {
-    guard streamingMode == .conversation,
-      let root = ProcessInfo.processInfo.environment["OMI_LISTEN_RECOVERY_DIR"], !root.isEmpty
-    else { return }
+  @MainActor
+  private func prepareRecovery(_ header: String) async throws {
+    guard streamingMode == .conversation, let root = ListenRecovery.root else { return }
+    guard shouldReconnect else { return }
     guard let token = header.split(separator: " ").last,
-      let user = AuthService.localUserId(fromIDToken: String(token)), !user.isEmpty
+      let user = AuthService.localUserId(fromIDToken: String(token)), !user.isEmpty,
+      AuthState.shared.isSignedIn, AuthState.shared.userId == user
     else { throw CocoaError(.fileWriteNoPermission) }
-    try audioBufferLock.withLock {
-      if let recovery {
-        guard recovery.matches(user) else { throw CocoaError(.fileWriteNoPermission) }
-        return
+    if let recoveryOwner {
+      guard recoveryOwner == user else { throw CocoaError(.fileWriteNoPermission) }
+      return
+    }
+    recoveryOwner = user
+    for event in [Notification.Name.userDidSignOut, .sessionDidInvalidate, .sessionDidAuthenticate] {
+      NotificationCenter.default.publisher(for: event).sink { [weak self] notification in
+        let authenticated = notification.name == .sessionDidAuthenticate
+        Task { @MainActor [weak self] in
+          guard let self, self.shouldReconnect else { return }
+          if !authenticated || AuthState.shared.userId != user {
+            self.stop(discardBufferedAudio: true)
+          }
+        }
+      }.store(in: &recoveryObservers)
+    }
+    let copy = try ListenRecovery(root: root, owner: user)
+    guard copy.enabled else {
+      if copy.paused {
+        // With consent revoked, probe on explicit start without recording.
+        // Clearing consent alone must never clear a persisted refusal.
+        let (data, status) = try await Self.capacity(header)
+        guard shouldReconnect, AuthState.shared.isSignedIn, AuthState.shared.userId == user,
+          try copy.confirm(status: status, data: data)
+        else { throw CocoaError(.fileWriteNoPermission) }
       }
-      let copy = try ListenRecovery(root: URL(fileURLWithPath: root), owner: user)
+      return
+    }
+    try copy.prepare()
+    try audioBufferLock.withLock {
       for frame in pendingAudio { try copy.append(frame) }
       try copy.append(audioBuffer)
       recovery = copy
@@ -741,7 +773,7 @@ class TranscriptionService: @unchecked Sendable {
     audioBufferLock.withLock {
       isConnected = false
       do { try recovery.pause() } catch { log("Listen storage pause could not be persisted") }
-      // The uncertain tail is already in the WAV. A late callback cannot
+      // The uncertain tail is already encrypted locally. A late callback cannot
       // add it to the reconnect queue after the quota fence.
       unsettledReplayBatch = nil
     }
@@ -754,25 +786,31 @@ class TranscriptionService: @unchecked Sendable {
     scheduleCapacityCheck(recovery)
   }
 
+  private static func capacity(_ header: String) async throws -> (Data, Int) {
+    guard let url = URL(string: pythonBackendBaseURL + "v4/listen/storage-capacity") else {
+      throw TranscriptionError.missingBackendURL
+    }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+    request.setValue(header, forHTTPHeaderField: "Authorization")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+  }
+
   private func scheduleCapacityCheck(_ copy: ListenRecovery) {
     guard capacityTask == nil, shouldReconnect else { return }
     capacityTask = Task { [weak self] in
       while !Task.isCancelled {
         do {
           try await Task.sleep(for: .seconds(300))
-          guard let self, self.shouldReconnect, self.recovery === copy,
-            let url = URL(string: Self.pythonBackendBaseURL + "v4/listen/storage-capacity")
-          else { return }
+          guard let self, self.shouldReconnect, self.recovery === copy else { return }
           let auth = await MainActor.run { AuthService.shared }
           let header = try await auth.getAuthHeader(forceRefresh: false)
           guard let token = header.split(separator: " ").last,
             let user = AuthService.localUserId(fromIDToken: String(token)), copy.matches(user)
           else { return }
-          var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-          request.setValue(header, forHTTPHeaderField: "Authorization")
-          let (data, response) = try await URLSession.shared.data(for: request)
+          let (data, status) = try await Self.capacity(header)
           guard !Task.isCancelled, self.shouldReconnect, self.recovery === copy else { return }
-          if try copy.confirm(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data) {
+          if try copy.confirm(status: status, data: data) {
             self.capacityTask = nil
             self.connect()
             return
@@ -810,12 +848,14 @@ class TranscriptionService: @unchecked Sendable {
         let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
         guard self.shouldReconnect else { return }
         do {
-          try self.prepareRecovery(authHeader)
+          if ListenRecovery.root != nil { try await self.prepareRecovery(authHeader) }
         } catch {
+          guard self.shouldReconnect else { return }
           self.copyFailed = true
           self.stopAfterCopyFailure()
           return
         }
+        guard self.shouldReconnect else { return }
         if let copy = self.recovery, copy.paused {
           self.scheduleCapacityCheck(copy)
           self.onLocalCaptureReady?()

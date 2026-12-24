@@ -26,6 +26,7 @@ import { getPreferences, setPreferences } from '../../../lib/preferences'
 import { syncLanguage } from '../../../lib/userProfile'
 import { toast } from '../../../lib/toast'
 import { SettingRow } from '../SettingRow'
+import { ListenRecoveryCard } from './ListenRecoveryCard'
 import { Toggle } from '../Toggle'
 
 const AUTO_DETECT = 'multi'
@@ -107,6 +108,7 @@ export function TranscriptionTab(): React.JSX.Element {
         keywords="vad voice activity detection silence gate deepgram cost usage"
         control={<Toggle on={vadGate} onChange={changeVadGate} label="Local VAD gate" />}
       />
+      <ListenRecoveryCard />
     </>
   )
 }

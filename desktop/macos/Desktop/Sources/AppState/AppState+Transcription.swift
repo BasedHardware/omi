@@ -235,6 +235,12 @@ extension AppState {
                 source: self?.currentConversationSource.rawValue,
                 stage: "streaming"
               )
+              if error is ListenRecoveryFailure {
+                self?.captureAttempt?.noteErrorTerminal()
+                self?.stopTranscription(finalizationReason: .recordingDisabled)
+                self?.transcriptionServiceError = error.localizedDescription
+                return
+              }
               // Cloud WS gave up (reconnects exhausted) → try to keep recording on-device
               // instead of dropping it. Falls through to stopTranscription if not possible.
               self?.handleCloudSTTReconnectFailure()

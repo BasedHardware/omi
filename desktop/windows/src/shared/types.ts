@@ -242,6 +242,19 @@ export type ListenSource = 'mic' | 'system'
  *    structurally impossible. */
 export type ListenMode = 'conversation' | 'ptt' | 'transcribe'
 
+export type RecoveryAction =
+  | { type: 'list' }
+  | { type: 'consent'; enabled: boolean }
+  | { type: 'play' | 'delete'; id: string }
+
+export type RecoveryState = {
+  enabled: boolean
+  paused: boolean
+  recording: boolean
+  clips: string[]
+  audio?: Uint8Array
+}
+
 export type ListenStartArgs = {
   sessionId: string
   source: ListenSource
@@ -786,6 +799,7 @@ export type OmiBridgeApi = {
   // Returns an unsubscribe function.
   onGpuContextLost: (cb: () => void) => () => void
   // Omi v4/listen WebSocket sessions (main-process owned).
+  listenRecovery: (uid: string, action: RecoveryAction) => Promise<RecoveryState | null>
   listenStart: (args: ListenStartArgs) => Promise<void>
   /** Resolves with the seconds of captured audio the session could not deliver. */
   listenStop: (sessionId: string) => Promise<number>

@@ -204,16 +204,26 @@ export async function startOmiListen(
   void refreshLongReconnectBuffer()
   const longReconnectBuffer = mode === 'conversation' && longReconnectBufferEnabled()
   const open = (idToken: string): Promise<void> =>
-    window.omi.listenStart({
-      sessionId,
-      source,
-      token: idToken,
-      deviceIdHash,
-      language,
-      mode,
-      clientConversationId,
-      longReconnectBuffer
-    })
+    window.omi
+      .listenStart({
+        sessionId,
+        source,
+        token: idToken,
+        deviceIdHash,
+        language,
+        mode,
+        clientConversationId,
+        longReconnectBuffer
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.message.includes('ListenRecoveryError')) {
+          throw Object.assign(
+            new Error('Recording stopped. Check local audio recovery in Transcription settings.'),
+            { name: 'ListenRecoveryError' }
+          )
+        }
+        throw error
+      })
 
   try {
     await open(token)
@@ -245,14 +255,20 @@ export async function startOmiListen(
       window.omi.listenFinalize(sessionId)
     },
     reconnect: async (): Promise<void> => {
-      if (stopped) return
+      if (stopped || storagePaused) return
       try {
         // getIdToken refreshes an expired token; the session may be hours old.
         const refreshedToken = await user.getIdToken()
         if (stopped) return
         await open(refreshedToken)
       } catch (e) {
-        if (!stopped) cb.onError(transportError(e instanceof Error ? e.message : String(e)), true)
+        if (!stopped)
+          cb.onError(
+            e instanceof Error && e.name === 'ListenRecoveryError'
+              ? e
+              : transportError(e instanceof Error ? e.message : String(e)),
+            true
+          )
       }
     }
   }

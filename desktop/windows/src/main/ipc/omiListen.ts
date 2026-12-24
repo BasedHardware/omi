@@ -1,6 +1,14 @@
 import { ipcMain, WebContents, webContents } from 'electron'
 import WebSocket from 'ws'
-import { ListenRecovery } from './listenRecovery'
+import { ListenRecovery, sweepRecovery } from './listenRecovery'
+import { verifyFirebaseIdToken } from '../auth/firebaseIdToken'
+import {
+  getBackendSession,
+  getSessionEpoch,
+  onSessionChange,
+  tokenUid
+} from '../assistants/core/session'
+import type { RecoveryAction, RecoveryState } from '../../shared/types'
 import {
   LISTEN_HANDSHAKE_TIMEOUT_MS,
   LISTEN_RECONNECT_MAX_BYTES,
@@ -315,6 +323,10 @@ function sendAudio(s: Session, chunk: Buffer): void {
     s.ws.send(chunk)
     return
   }
+  if (s.recovery) {
+    s.ws.send(chunk)
+    return
+  }
   s.inFlight.push(chunk)
   s.ws.send(chunk, (err) => {
     if (!err && s.inFlight[0] === chunk) s.inFlight.shift()
@@ -440,7 +452,7 @@ function pauseStorage(id: string, s: Session): void {
   emit(s.ownerId, { sessionId: id, kind: 'storage-paused' })
 }
 
-function startSession(args: ListenStartArgs, owner: WebContents): void {
+function startSession(args: ListenStartArgs, owner: WebContents, account?: ListenRecovery): void {
   const registeredOwner = sessionOwners.get(args.sessionId)
   if (registeredOwner !== undefined && registeredOwner !== owner.id) {
     console.warn('[omi-listen] rejected cross-owner session replacement')
@@ -498,11 +510,12 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
 
   const longReconnectBuffer =
     resumed?.longReconnectBuffer ?? (mode === 'conversation' && args.longReconnectBuffer !== false)
-  const root = process.env.OMI_LISTEN_RECOVERY_DIR
-  const uid = mode === 'conversation' && root ? decodeUidFromIdToken(args.token) : ''
-  const recovery = resumed?.recovery ?? (root && uid ? new ListenRecovery(root, uid) : undefined)
-  if (resumed?.recovery && !resumed.recovery.matches(uid)) return
   if (resumed?.copyFailed || resumed?.checking) return
+  // Never adopt another session's buffered audio or start copying halfway
+  // through a recording when the user changes preferences.
+  const recovery = resumed ? resumed.recovery : account
+  if (recovery && (!account || recovery.owner !== account.owner)) throw new Error('Account changed')
+  recovery?.prepare()
   const paused = recovery?.paused
   const headers = buildListenHeaders(args.token, args.deviceIdHash)
   if (recovery) headers['X-Omi-Storage-Pause'] = '1'
@@ -551,8 +564,15 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     void recovery.check(args.token).then((available) => {
       session.checking = false
       if (sessions.get(args.sessionId) !== session || session.copyFailed) return
-      if (available) startSession(args, owner)
-      else emit(session.ownerId, { sessionId: args.sessionId, kind: 'storage-paused' })
+      if (available) {
+        try {
+          startSession(args, owner, recovery)
+        } catch {
+          session.copyFailed = true
+          recovery.close()
+          emit(session.ownerId, { sessionId: args.sessionId, kind: 'storage-copy-failed' })
+        }
+      } else emit(session.ownerId, { sessionId: args.sessionId, kind: 'storage-paused' })
     })
     return
   }
@@ -691,6 +711,8 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     session.closed = true
     stopKeepalive(session)
     stopReplayTimer(session)
+    // With a local copy, attempted writes of unknown outcome stay local.
+    if (session.recovery) session.inFlight = []
     if (session.inFlight.length > 0) {
       // Never written to the socket, so older than everything still pending.
       for (const frame of session.inFlight) session.pendingBytes += frame.byteLength
@@ -751,6 +773,7 @@ function feedSession(sessionId: string, pcm: ArrayBuffer): void {
   try {
     s.recovery?.append(Buffer.from(pcm))
   } catch {
+    s.recovery?.close()
     s.copyFailed = true
     s.closed = true
     stopKeepalive(s)
@@ -826,7 +849,72 @@ export function isListenSessionOwnedBy(sessionId: string, ownerId: number): bool
   return sessionOwners.get(sessionId) === ownerId
 }
 
-export function registerOmiListenHandlers(canStartSession: (ownerId: number) => boolean): void {
+async function verifiedRecovery(root: string, expectedUid: string): Promise<ListenRecovery> {
+  const session = getBackendSession()
+  const epoch = getSessionEpoch()
+  const uid = session && (await verifyFirebaseIdToken(session.token))
+  if (!uid || uid !== expectedUid || epoch !== getSessionEpoch())
+    throw new Error('Sign in required')
+  return new ListenRecovery(root, uid)
+}
+
+function registerRecovery(canManage: (id: number) => boolean): void {
+  const root = process.env.OMI_LISTEN_RECOVERY_DIR
+  if (root) {
+    const sweep = (): void => {
+      try {
+        sweepRecovery(root)
+      } catch {
+        console.warn('[omi-listen] Recovery cleanup failed')
+      }
+    }
+    sweep()
+    setInterval(sweep, 60_000).unref()
+  }
+  onSessionChange(() => {
+    const uid = tokenUid(getBackendSession()?.token ?? '')
+    for (const [id, s] of sessions) {
+      if (!s.recovery || (uid && s.recovery.matches(uid))) continue
+      s.closed = true // do not flush the old queue on sign-out
+      killSession(id, s, 'account changed')
+      sessionOwners.delete(id)
+    }
+  })
+  ipcMain.handle(
+    'omi-listen:recovery',
+    async (e, uid: string, action: RecoveryAction): Promise<RecoveryState | null> => {
+      const root = process.env.OMI_LISTEN_RECOVERY_DIR
+      if (!root) return null
+      if (!canManage(e.sender.id)) throw new Error('Untrusted window')
+      const epoch = getSessionEpoch()
+      const store = await verifiedRecovery(root, uid)
+      if (epoch !== getSessionEpoch() || !canManage(e.sender.id)) throw new Error('Account changed')
+      const recording = [...sessions.values()].some(
+        (s) => s.recovery?.matches(uid) && !s.copyFailed
+      )
+      if (action.type === 'consent') {
+        if (recording || typeof action.enabled !== 'boolean')
+          throw new Error('Stop recording first')
+        store.setEnabled(action.enabled)
+      }
+      if (action.type === 'delete') store.delete(action.id)
+      const audio = action.type === 'play' ? store.recover(action.id) : undefined
+      return {
+        enabled: store.enabled,
+        paused: store.paused,
+        recording,
+        clips: store.clips(),
+        audio
+      }
+    }
+  )
+}
+
+export function registerOmiListenHandlers(
+  canStartSession: (ownerId: number) => boolean,
+  canManage = canStartSession
+): void {
+  registerRecovery(canManage)
   // Expose the byte counters to the E2E harnesses (VAD-playback / soak) so a
   // Playwright electronApp.evaluate can read them from the main process. Gated on
   // OMI_E2E — inert in production.
@@ -837,7 +925,30 @@ export function registerOmiListenHandlers(canStartSession: (ownerId: number) => 
     if (!canStartSession(e.sender.id)) {
       throw new Error('listen session is not allowed from this window')
     }
-    startSession(args, e.sender)
+    const root = process.env.OMI_LISTEN_RECOVERY_DIR
+    if (root && (args.mode ?? 'conversation') === 'conversation') {
+      const epoch = getSessionEpoch()
+      const existing = sessions.get(args.sessionId)
+      const current = (): boolean =>
+        epoch === getSessionEpoch() &&
+        canStartSession(e.sender.id) &&
+        sessions.get(args.sessionId) === existing
+      return verifiedRecovery(root, decodeUidFromIdToken(args.token))
+        .then(async (store) => {
+          // Turning off local copies must neither bypass the pause nor
+          // require opting back in to use cloud capture once space returns.
+          if (!store.enabled && store.paused && !(await store.check(args.token, current)))
+            throw new Error('Cloud storage is paused')
+          if (!current()) throw new Error('Account changed')
+          startSession(args, e.sender, store.enabled ? store : undefined)
+        })
+        .catch(() => {
+          // Electron strips custom error types across IPC. Keep filesystem
+          // details in main and let the renderer classify this as terminal.
+          throw new Error('ListenRecoveryError')
+        })
+    }
+    return startSession(args, e.sender)
   })
   ipcMain.handle('omi-listen:stop', (e, sessionId: string) => {
     return stopSession(sessionId, e.sender.id)

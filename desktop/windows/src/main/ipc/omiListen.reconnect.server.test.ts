@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'net'
@@ -23,7 +23,19 @@ vi.mock('ws', async (importOriginal) => {
   }
   return { default: LocalWebSocket }
 })
+vi.mock('../auth/firebaseIdToken', () => ({
+  verifyFirebaseIdToken: vi.fn(async (token: string) =>
+    token === 'first' ? 'synthetic' : token === 'second' ? 'other' : null
+  )
+}))
+import { setBackendSession } from '../assistants/core/session'
 vi.mock('electron', () => ({
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'test',
+    encryptString: (s: string) => Buffer.from(s),
+    decryptString: (b: Buffer) => b.toString()
+  },
   app: { getPath: () => '/tmp' },
   ipcMain: {
     handle: (ch: string, fn: (...args: unknown[]) => void) => h.ipc.set(ch, fn),
@@ -37,6 +49,7 @@ vi.mock('electron', () => ({
   }
 }))
 
+import { ListenRecovery } from './listenRecovery'
 import { registerOmiListenHandlers } from './omiListen'
 
 const { WebSocketServer } = await vi.importActual<typeof import('ws')>('ws')
@@ -113,6 +126,9 @@ it('retains a successful write when storage refuses and sends only the unsent su
       source: 'mic',
       mode: 'conversation'
     })
+  setBackendSession({ apiBase: '', desktopApiBase: '', token: 'first' })
+  const store = new ListenRecovery(root, 'synthetic')
+  store.setEnabled(true)
   const first = accepted.length
   const baseline = received.length
   const pcm = Array.from({ length: 30 }, (_, i) => {
@@ -121,7 +137,7 @@ it('retains a successful write when storage refuses and sends only the unsent su
     return bytes
   })
   try {
-    start()
+    await start()
     await vi.waitFor(() => expect(accepted.length).toBe(first + 1))
     for (const bytes of pcm.slice(0, 10)) call('feed', 'recovery', bytes)
     await vi.waitFor(() => expect(received.length).toBe(baseline + 10))
@@ -132,23 +148,24 @@ it('retains a successful write when storage refuses and sends only the unsent su
       'fetch',
       vi.fn(async () => Response.json({ available: false }))
     )
-    start()
+    await start()
     await vi.waitFor(() => expect(h.kinds.filter((k) => k === 'storage-paused')).toHaveLength(2))
     expect(accepted.length).toBe(first + 1)
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => Response.json({ available: true }))
     )
-    start()
+    await start()
     await vi.waitFor(() => expect(received.length).toBe(baseline + pcm.length))
     expect(received.slice(baseline)).toEqual(pcm.map((_, i) => i))
-    const dir = join(root, readdirSync(root)[0])
-    const wav = readFileSync(join(dir, readdirSync(dir)[0]))
+    call('stop', 'recovery')
+    const wav = store.recover(store.clips()[0])
     expect(wav.subarray(44).equals(Buffer.concat(pcm.map((bytes) => Buffer.from(bytes))))).toBe(
       true
     )
   } finally {
     call('stop', 'recovery')
+    setBackendSession(null)
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
     rmSync(root, { recursive: true, force: true })

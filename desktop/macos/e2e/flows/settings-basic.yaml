@@ -25,6 +25,7 @@ covers:
   # S2b/S2c drive the slider's own published value through the bridge, cursor-free.
   - desktop/macos/Desktop/Sources/DesktopAutomationBridge+GlassTransparency.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Sections/SettingsContentView+Transcription.swift
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Sections/ListenRecoveryCard.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Sections/MicrophonePickerCard.swift
   # S6b opens and dismisses the real save panel, exercising the visible account export row
   # and the export view's idle/progress/error region without writing an export file.
@@ -91,7 +92,7 @@ steps:
 
   - id: S4
     name: Navigate to Transcription section
-    do: "Click 'Transcription' in the Settings section list. Verify Language Mode card appears with 'Auto-Detect (Multi-Language)' and 'Single Language (Better Accuracy)' options. Voice Assistant Languages and Custom Vocabulary sections should be visible."
+    do: "Click 'Transcription' in the Settings section list. Verify Language Mode card appears with 'Auto-Detect (Multi-Language)' and 'Single Language (Better Accuracy)' options. Voice Assistant Languages and Custom Vocabulary sections should be visible. Local audio recovery is hidden by default. In an isolated recovery fixture verify the switch starts off, then enable it, stop a synthetic recording, restart, play and delete the saved clip."
     expect:
       text_visible:
         - Transcription
