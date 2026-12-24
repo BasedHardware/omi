@@ -2466,7 +2466,9 @@ actor RewindDatabase {
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)
-    return addingSpeakerLabelSourceMigration(migrator)
+    migrator = addingSpeakerLabelSourceMigration(migrator)
+    RewindHotPathSchema.registerMigrations(on: &migrator)
+    return migrator
   }
 
   /// Kept as one callable migration boundary so a populated legacy table can be exercised in a
