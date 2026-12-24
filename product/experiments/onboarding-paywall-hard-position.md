@@ -1,8 +1,21 @@
 # Pre-registration: a paywall with or without a close, at the start or the end of onboarding (`onboarding-paywall-hard-position`)
 
-**Status: built, not enrolling.** No rule exists. Nik ordered the test on Dec 21 2026; the rule is
-created by the launch owner once the preconditions at the end of this page are closed. The paywall,
-prices, trial terms and plans are the shipped ones in every arm.
+**Status: enrolling since 2026-12-22**, Omi rule v327, PostHog 715894 (results only). Nik ordered
+the test on Dec 21 2026. The paywall, prices, trial terms and plans are the shipped ones in every
+arm.
+
+## Changes since launch
+
+- **2026-12-24 14:29 UTC, rule v327:** weights went from 25/25/25/25 to `soft_start` 50 and
+  `hard_start` 50. `soft_end` and `hard_end` stay in the payload at 0, so they take no new readers
+  and keep the ones they have. Nik's experiments consultant asked for it, so the two start arms fill
+  twice as fast. The start arms were 1:1 before and after, so their data can be pooled. The
+  comparison of start against end stops at the accounts enrolled by then. A pooled hard against
+  soft comparison must be split by position or use the start arms only.
+- **2026-12-23 23:31 UTC, inside Superwall:** English iOS readers get one of two versions of the
+  same paywall, 50/50: a close button, or a text link that closes it. A hard arm hides both.
+
+## Pre-registration
 
 **Question.** Two questions in one test, read as two main effects and their interaction:
 1. Does a paywall the reader cannot close start more subscriptions per onboarding entrant than the
