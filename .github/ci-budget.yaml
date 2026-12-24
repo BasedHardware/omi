@@ -4463,13 +4463,13 @@
       "display_name": "listen-edge image",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 2,
+      "expected_runs_per_day": 3,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Backend platform (plan B role images)",
-      "rationale": "2026-10-21 plan B B2 / plan D D2: release build of the listen-edge Rust image (cargo build --release, thin LTO) plus an HTTP health, identity and drain probe; same path filter as the roles job, about one PR run a day; 12-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-10-21 plan B B2 / plan D D2: release build of the listen-edge Rust image (cargo build --release, thin LTO) plus an HTTP health, identity and drain probe; same path filter as the roles job, about one PR run a day; 12-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-24: reserve one additional matching PR per day for the runtime Dockerfile and desktop manifest inputs, retaining the nightly run and per-run budget.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4482,13 +4482,13 @@
       "display_name": "python role images",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 2,
+      "expected_runs_per_day": 3,
       "if": "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Backend platform (plan B role images)",
-      "rationale": "2026-10-21 plan B B2, workflow change named by David 2026-10-21: builds the five backend/Dockerfile.roles targets sequentially on one runner (the four app targets share every layer, so this is about two cold builds: the runtime venv and the pusher venv), runs the offline dependency probe and a timed cold-start import per image. PR runs only when an image-definition input changes (Dockerfile.roles, locks, registry, contract scripts), about one a day; estimate 15-20 min cold, 25-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-10-21 plan B B2, workflow change named by David 2026-10-21: builds the five backend/Dockerfile.roles targets sequentially on one runner (the four app targets share every layer, so this is about two cold builds: the runtime venv and the pusher venv), runs the offline dependency probe and a timed cold-start import per image. PR runs only when an image-definition input changes (Dockerfile.roles, locks, registry, contract scripts), about one a day; estimate 15-20 min cold, 25-minute p50 budget P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-24: reserve one additional matching PR per day for the runtime Dockerfile and desktop manifest inputs, retaining the nightly run and per-run budget.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -8289,10 +8289,11 @@
     "role_images.yml": {
       "name": "Role Images",
       "owner": "Backend platform (plan B role images)",
-      "rationale": "2026-10-21 plan B B2, named by David 2026-10-21: build-and-probe every role image on PRs that change an image-definition input and on every backend merge to main; never authenticates or pushes P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "Build and probe role images without credentials on matching PRs and main pushes. Both track Dockerfiles, locks, image contracts, edge sources and explicit build inputs. The unfiltered nightly still covers other backend changes. Draft PRs wait for ready_for_review.",
       "triggers": {
         "pull_request": {
           "paths": [
+            "backend/Dockerfile",
             "backend/Dockerfile.roles",
             "backend/pylock.runtime.toml",
             "backend/pusher/pylock.toml",
@@ -8301,6 +8302,7 @@
             "backend/scripts/role_images.py",
             "backend/edge/**",
             "backend/utils/stt/assets/silero_vad.onnx",
+            ".github/scripts/desktop_release_manifest.py",
             ".dockerignore",
             ".github/workflows/role_images.yml"
           ],
@@ -8316,7 +8318,16 @@
             "main"
           ],
           "paths": [
-            "backend/**",
+            "backend/Dockerfile",
+            "backend/Dockerfile.roles",
+            "backend/pylock.runtime.toml",
+            "backend/pusher/pylock.toml",
+            "backend/runtime_images.json",
+            "backend/scripts/runtime_image_contracts.py",
+            "backend/scripts/role_images.py",
+            "backend/edge/**",
+            "backend/utils/stt/assets/silero_vad.onnx",
+            ".github/scripts/desktop_release_manifest.py",
             ".dockerignore",
             ".github/workflows/role_images.yml"
           ]

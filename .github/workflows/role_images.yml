@@ -20,6 +20,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - "backend/Dockerfile"
       - "backend/Dockerfile.roles"
       - "backend/pylock.runtime.toml"
       - "backend/pusher/pylock.toml"
@@ -28,12 +29,22 @@ on:
       - "backend/scripts/role_images.py"
       - "backend/edge/**"
       - "backend/utils/stt/assets/silero_vad.onnx"
+      - ".github/scripts/desktop_release_manifest.py"
       - ".dockerignore"
       - ".github/workflows/role_images.yml"
   push:
     branches: [main]
     paths:
-      - "backend/**"
+      - "backend/Dockerfile"
+      - "backend/Dockerfile.roles"
+      - "backend/pylock.runtime.toml"
+      - "backend/pusher/pylock.toml"
+      - "backend/runtime_images.json"
+      - "backend/scripts/runtime_image_contracts.py"
+      - "backend/scripts/role_images.py"
+      - "backend/edge/**"
+      - "backend/utils/stt/assets/silero_vad.onnx"
+      - ".github/scripts/desktop_release_manifest.py"
       - ".dockerignore"
       - ".github/workflows/role_images.yml"
   workflow_dispatch:
