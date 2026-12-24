@@ -92,6 +92,67 @@ final class MemoriesCacheReconcilePruneTests: XCTestCase {
     )
   }
 
+  func testCascadeFollowsShortPageCursorBeforePruning() async throws {
+    let live = (0..<623).map { makeMemory(id: "live-\($0)", tier: .longTerm) }
+    let orphan = makeMemory(id: "gone", tier: .longTerm)
+    try await MemoryStorage.shared.syncServerMemories(live + [orphan])
+
+    var cursors: [String?] = []
+    await MemoriesViewModel().refreshMemoriesAfterConversationCascade { limit, cursor, _ in
+      XCTAssertEqual(limit, 500)
+      cursors.append(cursor)
+      if cursor == nil { return self.page(Array(live.prefix(375)), nextCursor: "more") }
+      return self.page(Array(live.dropFirst(375)))
+    }
+    XCTAssertEqual(cursors, [nil, "more"])
+    let retained = try await MemoryStorage.shared.getMemoryByBackendId("live-622")
+    let removed = try await MemoryStorage.shared.getMemoryByBackendId("gone")
+    XCTAssertEqual(retained?.deleted, false)
+    XCTAssertEqual(removed?.deleted, true)
+  }
+
+  func testCascadeRejectsUnprovenEndOfList() async throws {
+    let kept = makeMemory(id: "kept", tier: .longTerm)
+    let other = makeMemory(id: "other", tier: .longTerm)
+    try await MemoryStorage.shared.syncServerMemories([kept])
+    let start = page([other], nextCursor: "next")
+    let full = (0..<500).map { makeMemory(id: "full-\($0)", tier: .longTerm) }
+    let cases = [
+      [page([])], [page([], nextCursor: "next")], [page([other], truncated: true)],
+      [start, page([], truncated: true)], [start, page([full[0]], truncated: true)],
+      [start, page([full[0]], nextCursor: "next")], [start, page([other])],
+      [page(full)], [start],
+    ]
+    for pages in cases {
+      var index = 0
+      await MemoriesViewModel().refreshMemoriesAfterConversationCascade { _, _, _ in
+        guard index < pages.count else {
+          XCTAssertEqual(pages.count, 1)
+          throw URLError(.timedOut)
+        }
+        defer { index += 1 }
+        return pages[index]
+      }
+      XCTAssertEqual(index, pages.count)
+      let row = try await MemoryStorage.shared.getMemoryByBackendId("kept")
+      XCTAssertEqual(row?.deleted, false)
+      let partial = try await MemoryStorage.shared.getMemoryByBackendId("other")
+      XCTAssertNil(partial)
+    }
+  }
+
+  func testCascadeAbortsIfAuthorizationChangesDuringFetch() async throws {
+    let kept = makeMemory(id: "kept", tier: .longTerm)
+    try await MemoryStorage.shared.syncServerMemories([kept])
+    await MemoriesViewModel().refreshMemoriesAfterConversationCascade { _, _, _ in
+      RuntimeOwnerAuthorizationAuthority.shared.beginTransition()
+      RuntimeOwnerAuthorizationAuthority.shared.endTransition(ownerID: self.testUserId)
+      return self.page([self.makeMemory(id: "other", tier: .longTerm)])
+    }
+    let row = try await MemoryStorage.shared.getMemoryByBackendId("kept")
+    XCTAssertEqual(row?.deleted, false)
+  }
+
   func testPrunesMemoryDeletedOnAnotherDevice() async throws {
     let kept = makeMemory(id: "kept-1", tier: .longTerm)
     let deletedElsewhere = makeMemory(id: "deleted-elsewhere", tier: .longTerm)
@@ -121,6 +182,92 @@ final class MemoriesCacheReconcilePruneTests: XCTestCase {
     XCTAssertEqual(keptRecord?.deleted, false)
     let goneRecord = try await MemoryStorage.shared.getMemoryByBackendId("archive-gone")
     XCTAssertEqual(goneRecord?.deleted, true)
+  }
+
+  func testReconcileAcceptsFullTerminalPageAfterEmptyCursorWindow() async throws {
+    let gone = makeMemory(id: "gone", tier: .longTerm)
+    try await MemoryStorage.shared.syncServerMemories([gone])
+    let live = (0..<500).map { makeMemory(id: "live-\($0)", tier: .longTerm) }
+    let model = MemoriesViewModel()
+    var cursors: [String?] = []
+    model.reconcilePageFetch = { _, cursor, _ in
+      cursors.append(cursor)
+      return cursor == nil ? self.page([], nextCursor: "second") : self.page(live)
+    }
+    await model.reconcileCacheIfNeeded()
+    XCTAssertEqual(cursors, [nil, "second"])
+    let retained = try await MemoryStorage.shared.getMemoryByBackendId("live-499")
+    let removed = try await MemoryStorage.shared.getMemoryByBackendId("gone")
+    XCTAssertEqual(retained?.deleted, false)
+    XCTAssertEqual(removed?.deleted, true)
+  }
+
+  func testReconcileKeepsUnseenRowsIfCursorRestarts() async throws {
+    let kept = makeMemory(id: "unseen", tier: .longTerm)
+    let repeated = makeMemory(id: "repeated", tier: .longTerm)
+    try await MemoryStorage.shared.syncServerMemories([kept])
+    let model = MemoriesViewModel()
+    var calls = 0
+    model.reconcilePageFetch = { _, _, _ in
+      calls += 1
+      return self.page([repeated], nextCursor: calls < 3 ? "token-\(calls)" : nil)
+    }
+    await model.reconcileCacheIfNeeded()
+    XCTAssertEqual(calls, 2)
+    let record = try await MemoryStorage.shared.getMemoryByBackendId("unseen")
+    XCTAssertEqual(record?.deleted, false)
+  }
+
+  func testUnendingEmptyCursorWindowsAreBounded() {
+    var pagination = MemorySyncPagination()
+    for index in 0..<1_000 {
+      XCTAssertTrue(pagination.accept(page([], nextCursor: "new-\(index)")))
+    }
+    XCTAssertFalse(pagination.accept(page([], nextCursor: "still-more")))
+  }
+
+  func testStaleAuthorizationBlocksBothStorageWrites() async throws {
+    let kept = makeMemory(id: "kept", tier: .longTerm)
+    try await MemoryStorage.shared.syncServerMemories([kept])
+    let owner = try XCTUnwrap(RuntimeOwnerIdentity.captureAuthorizationSnapshot())
+    RuntimeOwnerAuthorizationAuthority.shared.beginTransition()
+    RuntimeOwnerAuthorizationAuthority.shared.endTransition(ownerID: testUserId)
+    do {
+      try await MemoryStorage.shared.syncServerMemories([makeMemory(id: "old", tier: .longTerm)], owner: owner)
+      XCTFail("Expected stale sync to abort")
+    } catch is CancellationError {}
+    do {
+      try await MemoryStorage.shared.softDeleteSyncedOrphans(
+        keepingBackendIds: [], within: .allIncludingArchive, owner: owner)
+      XCTFail("Expected stale prune to abort")
+    } catch is CancellationError {}
+    let wrong = try await MemoryStorage.shared.getMemoryByBackendId("old")
+    let retained = try await MemoryStorage.shared.getMemoryByBackendId("kept")
+    XCTAssertNil(wrong)
+    XCTAssertEqual(retained?.deleted, false)
+  }
+
+  func testReconcilePreservesUnseenRowsOnTruncatedFullPage() async throws {
+    try await checkFullPageWithoutCursor(truncated: true)
+  }
+
+  func testReconcilePreservesUnseenRowsOnAmbiguousFullPage() async throws {
+    try await checkFullPageWithoutCursor(truncated: false)
+  }
+
+  private func checkFullPageWithoutCursor(truncated: Bool) async throws {
+    let rows = (0..<623).map { makeMemory(id: "memory-\($0)", tier: .longTerm) }
+    try await MemoryStorage.shared.syncServerMemories(rows)
+    let response = page(Array(rows.prefix(500)), truncated: truncated)
+    let model = makeViewModel(returning: response)
+    await model.reconcileCacheIfNeeded()
+
+    var visible = 0
+    for row in rows.dropFirst(500) {
+      let record = try await MemoryStorage.shared.getMemoryByBackendId(row.id)
+      if record?.deleted == false { visible += 1 }
+    }
+    XCTAssertEqual(visible, 123)
   }
 
   func testTruncatedPullPrunesNothing() async throws {
