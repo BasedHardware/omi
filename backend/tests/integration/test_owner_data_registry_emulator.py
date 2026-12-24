@@ -50,7 +50,7 @@ def _client():
 def test_every_declared_store_is_erased_and_verified_without_touching_another_owner():
     client = _client()
     declared = {collection for collection, _, _ in registry.owner_stores()}
-    assert {'testers', 'dream_users', 'analytics', 'import_jobs', 'x_connector_users'} <= declared
+    assert {'testers', 'dream_users', 'analytics', 'csat_ratings', 'import_jobs', 'x_connector_users'} <= declared
     uid, other = f'gone-{uuid4().hex[:8]}', f'stays-{uuid4().hex[:8]}'
     _seed(client, uid)
     kept = _seed(client, other)
@@ -89,6 +89,12 @@ def test_ratings_outlive_the_account_once_and_without_anything_pointing_back(mon
     originals = {'analytics': analytics, 'feedback_events': event}
     for collection, kept in originals.items():
         client.collection(collection).document(f'seed-{uid}').set({**identifying, **kept, 'created_at': when})
+    # This store keeps its time as unix seconds.
+    csat = {'platform': 'macos', 'score': 2}
+    extra = {'app_version': '1.2.3', 'revision': 4}
+    client.collection('csat_ratings').document(f'macos_{uid}').set(
+        {**identifying, **csat, **extra, 'created_at': int(when.timestamp())}
+    )
 
     # A commit that never lands leaves the original and no copy.
     def interrupted(self, *args, **kwargs):
@@ -115,4 +121,7 @@ def test_ratings_outlive_the_account_once_and_without_anything_pointing_back(mon
         [row] = client.collection(collection).stream()
         assert row.to_dict() == {**kept, 'created_at': day}
         assert uid not in row.id and row.id != f'seed-{uid}'
+    [row] = client.collection('csat_ratings').stream()
+    assert row.to_dict() == {**csat, 'created_at': int(day.timestamp())}
+    assert uid not in row.id
     assert registry.remaining_owner_records(uid, client) == []

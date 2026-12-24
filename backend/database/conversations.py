@@ -1305,11 +1305,13 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         rows = []
         ids = []
         candidates = 0
-        # Leave room for marker verification and preparation even on a slow stream.
-        reserve = budget.remaining_seconds / 2 if budget is not None else None
+        remaining = budget.remaining_seconds if budget is not None else 0
         if budget is not None and budget.large_conversation_page:
             # Avoid repeated half-page splits as a slow scan approaches its deadline.
-            reserve = min(reserve, conversation_markers.BATCH_READ_SECONDS)
+            reserve = min(remaining / 2, conversation_markers.BATCH_READ_SECONDS)
+        else:
+            # Verify an early prefix before a slow stream can strand the whole page.
+            reserve = remaining - min(2.0, remaining / 2)
         for _ in range(100 if uid is not None else 1):
             try:
                 doc = next(stream, None)
@@ -1335,7 +1337,9 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
                 break
         if not rows:
             return
-        blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
+        blocked = set()
+        if uid is not None:
+            blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget, timeout_limit=4.0)
         for doc, row, candidate in rows:
             allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
             if allowed:
@@ -1745,7 +1749,7 @@ def _collect_visible_conversation_page(
     def consume(row, doc, storage_rows, hidden_rows):
         budget.check()
         try:
-            # The projected page resolves missing evidence before preparing any row.
+            # The projected reader checks compact evidence before preparation.
             prepared = (
                 row if hydrate_fields is not None else prepare_conversation_for_read(row, uid, read_budget=budget)
             )
@@ -3171,6 +3175,7 @@ def get_conversations_without_photos(
     indexed_home: bool = False,
     metadata_only: bool = False,
     on_prepared=None,
+    rewind_prepared: Optional[Callable[[int], None]] = None,
     home_cutoff: Optional[datetime] = None,
     home_branch: Optional[str] = None,
     list_route: Optional[str] = None,
@@ -3327,6 +3332,10 @@ def get_conversations_without_photos(
         return collect(conversations_ref, None, on_prepared)
 
     def full_page_fallback(reason: str):
+        # A replay can change order or visibility. Rewind just this branch,
+        # preserving any indexed rows preceding a replay of the legacy tail.
+        if published and rewind_prepared is not None:
+            rewind_prepared(published)
         record_fallback(
             component='firestore_read',
             from_mode='projected',
@@ -3337,16 +3346,44 @@ def get_conversations_without_photos(
         )
         return collect(conversations_ref, None, on_prepared)
 
+    published = 0
     checkpoints = {}
 
+    def attach_evidence(row):
+        value = None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row)
+        if value is None:
+            return False
+        row.pop('_home_list_snapshot_id', None)
+        row['home_list_transcript_evidence'] = value
+        return True
+
+    def publish(row, checkpoint):
+        budget.check()
+        try:
+            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
+        except ListReadBudgetExhausted as error:
+            budget.mark_exhausted(error.reason)
+            raise
+        budget.check()
+        on_prepared(prepared, checkpoint)
+
     def record_checkpoint(row, checkpoint):
+        nonlocal published
+        # Only publish a contiguous prefix. A row without evidence needs a
+        # full snapshot before it or anything behind it can advance the cursor.
+        if rewind_prepared is not None and not checkpoints and attach_evidence(row):
+            publish(row, checkpoint)
+            published += 1
+            return
         checkpoints[id(row)] = checkpoint
 
     rows = collect(
-        conversations_ref.select(hydrate_fields), hydrate_fields, record_checkpoint if on_prepared is not None else None
+        conversations_ref.select(hydrate_fields),
+        hydrate_fields,
+        record_checkpoint if on_prepared is not None else None,
     )
-    compact = [None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row) for row in rows]
-    missing = [row for row, value in zip(rows, compact) if value is None]
+    pending = rows[published:]
+    missing = [row for row in pending if not attach_evidence(row)]
     if missing:
         # A certified account can still have stale or ineligible rows. Hydrate
         # only those rows. A newer snapshot may use the original checkpoint
@@ -3356,6 +3393,8 @@ def get_conversations_without_photos(
                 db, [collection.document(row['_home_list_snapshot_id']) for row in missing], budget
             )
         except ListReadBudgetExhausted as exc:
+            if published:
+                raise
             return full_page_fallback('timeout' if exc.reason == 'deadline' else 'capacity_full')
         full_rows = {doc.id: document_data_with_revision(doc) for doc in snapshots}
         visible = _visibility(
@@ -3386,16 +3425,9 @@ def get_conversations_without_photos(
                 return full_page_fallback('policy')
             row.clear()
             row.update(full)
-    for row, value in zip(rows, compact):
-        row.pop('_home_list_snapshot_id', None)
-        if value is not None:
-            row['home_list_transcript_evidence'] = value
     if on_prepared is not None:
-        for row in rows:
-            budget.check()
-            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
-            budget.check()
-            on_prepared(prepared, checkpoints[id(row)])
+        for row in pending:
+            publish(row, checkpoints[id(row)])
     return rows
 
 

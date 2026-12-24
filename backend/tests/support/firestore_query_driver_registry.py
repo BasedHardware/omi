@@ -1773,6 +1773,7 @@ _add(
         'database.conversation_markers.deleted_ids',
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
         neutrals={
+            'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
             'budget': (None, 'timeout and accounting only'),
@@ -2004,6 +2005,7 @@ _add(
             'show_held': (False, 'post-read visibility only; same query'),
             'metadata_only': (False, 'wrapper decode behavior only; same query'),
             'on_prepared': (None, 'row preparation callback only; same query'),
+            'rewind_prepared': (None, 'discard staged compact checkpoints on full replay; same query'),
             'limit': _LIMIT,
             'offset': _OFFSET,
             'budget': _BUDGET,
