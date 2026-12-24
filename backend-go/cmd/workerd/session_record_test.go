@@ -82,6 +82,10 @@ func (m *memoryObjects) Stage(_ context.Context, a queue.Admitting, key session.
 	return session.ObjectRef{URI: "gs://memory/" + string(key), Generation: 1}, nil
 }
 
+func (m *memoryObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef, audio []byte) (session.ObjectRef, error) {
+	return m.Stage(ctx, a, key, audio)
+}
+
 func (m *memoryObjects) Open(_ context.Context, _ queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

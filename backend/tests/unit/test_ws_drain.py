@@ -8,10 +8,17 @@ from __future__ import annotations
 
 import asyncio
 import random
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from starlette.websockets import WebSocket, WebSocketState
 
 import routers.other as other
+import utils.ws_drain as ws_drain
+from utils.stt.live_failure import send_live_stt_audio
+from utils.stt.live_outcome import LiveLegOutcome
+from utils.stt.recovery_state import LiveRecoveryController, RecoveryState
 from utils.ws_drain import (
     DEREGISTER_SECONDS,
     LISTEN_DRAIN,
@@ -171,3 +178,134 @@ async def test_listen_drain_does_not_set_the_sigterm_marker(monkeypatch):
     await drain.begin()
     # Sessions still open in the window keep BYOK finalization and STT recovery.
     assert pod_drain.is_draining() is False
+
+
+async def test_listen_slow_close_does_not_shift_healthy_deadline(monkeypatch):
+    monkeypatch.setattr(ws_drain, 'DEREGISTER_SECONDS', 0)
+    monkeypatch.setenv(LISTEN_DRAIN_JITTER_ENV, '1')
+    monkeypatch.setattr(LISTEN_DRAIN, '_uniform', lambda low, high: 0)
+    stalled = asyncio.Event()
+    healthy = asyncio.Event()
+
+    async def slow():
+        stalled.set()
+        await healthy.wait()
+
+    async def fast():
+        await stalled.wait()
+        healthy.set()
+
+    LISTEN_DRAIN.register(slow)
+    LISTEN_DRAIN.register(fast)
+    await asyncio.wait_for(LISTEN_DRAIN.begin(), 2)
+    assert healthy.is_set()
+
+
+@pytest.mark.parametrize('path', ['/v4/listen', '/v4/web/listen'])
+async def test_provider_death_during_restart_echo_skips_recovery(monkeypatch, path):
+    monkeypatch.setattr(ws_drain, 'DEREGISTER_SECONDS', 0)
+    monkeypatch.setenv(LISTEN_DRAIN_JITTER_ENV, '1')
+    monkeypatch.setattr(LISTEN_DRAIN, '_uniform', lambda low, high: 0)
+    closing, echo = asyncio.Event(), asyncio.Event()
+
+    async def send(message):
+        if message['type'] == 'websocket.close' and message['code'] == 1012:
+            closing.set()
+            await echo.wait()
+
+    async def app(scope, receive, write):
+        client = WebSocket(scope, receive, write)
+        await client.accept()
+        session = SimpleNamespace(active=True, shutdown_event=asyncio.Event(), stt_terminal_failure=False)
+        host = SimpleNamespace(state=session, request=SimpleNamespace(websocket=client))
+        recovery = LiveRecoveryController(host)
+        session.receiver = SimpleNamespace(recovery_enabled=True, recovery=recovery)
+        outcome = LiveLegOutcome(
+            'soniox', 'en', None, None, lambda **kwargs: None, client_has_left=recovery.client_has_left
+        )
+        leg = SimpleNamespace(is_connection_dead=True, leg_outcome=outcome)
+        failover = AsyncMock(return_value=True)
+
+        drain = LISTEN_DRAIN.begin()
+        try:
+            assert not recovery.client_has_left()
+            await closing.wait()
+            assert client.application_state == WebSocketState.CONNECTED
+            outcome.observe_death()
+            assert outcome.claim('connection_lost') == 'normal_close'
+            assert recovery.state == RecoveryState.client_leaving
+            await send_live_stt_audio(
+                client,
+                session,
+                stt_socket=leg,
+                audio=b'ab',
+                provider='soniox',
+                platform=None,
+                attempt_failover=failover,
+            )
+            failover.assert_not_awaited()
+            assert session.active
+        finally:
+            echo.set()
+            await drain
+
+    async with asyncio.timeout(2):
+        receive = AsyncMock(return_value={'type': 'websocket.connect'})
+        await ws_drain.ListenDrainMiddleware(app)({'type': 'websocket', 'path': path}, receive, send)
+
+
+async def test_listen_term_reuses_pending_plan_and_serializes_writes(monkeypatch):
+    monkeypatch.setattr(ws_drain, 'DEREGISTER_SECONDS', 0)
+    monkeypatch.setattr(ws_drain, 'TERM_JITTER_SECONDS', 0)
+    monkeypatch.setenv(LISTEN_DRAIN_JITTER_ENV, '500')
+    windows = []
+    monkeypatch.setattr(LISTEN_DRAIN, '_uniform', lambda _, high: windows.append(high) or high)
+    sending, release, closed, exited = (asyncio.Event() for _ in range(4))
+    writes = []
+
+    async def send(message):
+        if message['type'] == 'websocket.send':
+            sending.set()
+            await release.wait()
+        writes.append(message['type'])
+        if message['type'] == 'websocket.close':
+            closed.set()
+
+    async def app(scope, receive, write):
+        await write({'type': 'websocket.accept'})
+        await write({'type': 'websocket.send', 'bytes': b'tail'})
+        await closed.wait()
+        await write({'type': 'websocket.close', 'code': 1000})
+
+    async with asyncio.timeout(2):
+        session = asyncio.create_task(
+            ws_drain.ListenDrainMiddleware(app)({'type': 'websocket', 'path': '/v4/listen'}, None, send)
+        )
+        await sending.wait()
+        hook = LISTEN_DRAIN.begin()
+        while not windows:
+            await asyncio.sleep(0)
+        LISTEN_DRAIN.terminate(exited.set)
+        assert hook is LISTEN_DRAIN.begin()
+        while LISTEN_DRAIN.open_sockets:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not closed.is_set()
+        release.set()
+        await session
+        await exited.wait()
+        assert windows == [180, 0]
+        assert writes == ['websocket.accept', 'websocket.send', 'websocket.close']
+
+
+async def test_zero_listen_window_defers_one_close_until_term(monkeypatch):
+    monkeypatch.setenv(LISTEN_DRAIN_JITTER_ENV, '0')
+    clock = _Clock()
+    monkeypatch.setattr(LISTEN_DRAIN, '_sleep', clock.sleep)
+    closed, _ = _sockets(LISTEN_DRAIN, clock, 1)
+    await LISTEN_DRAIN.begin()
+    assert closed[0] == []
+    exited = asyncio.Event()
+    LISTEN_DRAIN.terminate(exited.set)
+    await asyncio.wait_for(exited.wait(), 1)
+    assert closed[0] == [DEREGISTER_SECONDS]
