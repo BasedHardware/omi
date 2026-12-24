@@ -5298,5 +5298,16 @@
     "shopifyClaimFailed": "Neizdevās izmantot Omi Pro. Lūdzu, mēģiniet vēlreiz.",
     "shopifyClaimSuccess": "Omi Pro ir aktīvs līdz {date}.",
     "playRestoreOtherSignInTitle": "Mēs atradām jūsu Omi Pro",
-    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta"
+    "playRestoreUnavailableTitle": "Atjaunošana netika pabeigta",
+    "leadAgentTitle": "Vadošais aģents",
+    "leadAgentDescription": "Pieskarieties savam kulonam un runājiet. {name} saņem to, ko jūs sakat, un atbild savā čatā.",
+    "leadAgentNeedsSetup": "Balss vēl nav iestatīta {name} pusē. Nokopējiet šo uzvedni un ielīmējiet to {name} čatā. Viss, ko sakat pirms tam, gaidīs savu rindu.",
+    "leadAgentCopySetupPrompt": "Kopēt balss iestatīšanas uzvedni",
+    "leadAgentStatusListening": "Vadošais · Klausās",
+    "leadAgentStatusWebhook": "Vadošais · Webhook",
+    "leadAgentStatusQueuing": "Vadošais · Rindā bezsaistē",
+    "leadAgentStatusVoiceReady": "Balss gatava",
+    "leadAgentSentTo": "Nosūtīts: {name}",
+    "leadAgentSentDelivered": "Nosūtīts: {name} · Piegādāts",
+    "leadAgentSentQueued": "Nosūtīts: {name} · Rindā"
 }

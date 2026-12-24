@@ -4,6 +4,7 @@ Real route, response model and billing_recovery decision; storage and Stripe are
 The entitlement stays Basic (past_due→Basic is unchanged): only payment_issue is added.
 """
 
+import threading
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -11,9 +12,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database.firestore_read_scope import request_read_budget
 from routers import users as users_router
 from tests.support.billing_stripe import stub_billing_stripe
-from utils import billing_recovery, subscription as subscription_module
+from utils import billing_recovery, hidden_paywall_signups, subscription as subscription_module
 
 NOW = int(datetime.now(timezone.utc).timestamp())
 OMI_PRO_MONTHLY = 'price_1TuIa81F8wnoWYvw0iX0j5M8'
@@ -173,7 +175,38 @@ def test_no_payment_issue_unless_stripe_says_past_due_or_unpaid(monkeypatch, str
     assert 'payment_issue' not in body
 
 
+@pytest.mark.parametrize('hidden', [True, False])
+def test_only_a_hidden_answer_is_checked_for_a_new_signup(monkeypatch, hidden):
+    recorded = []
+    monkeypatch.setattr(users_router, 'start_hidden_signup_check', lambda *args: recorded.append(args))
+
+    body, _ = _client(monkeypatch, hide_subscription_ui=hidden)
+
+    assert body['show_subscription_ui'] is not hidden
+    assert recorded == ([('fixture-user', 'ios', '1.0.600')] if hidden else [])
+
+
+def test_a_stalled_signup_check_neither_delays_nor_shares_the_response_budget(monkeypatch):
+    release, finished, budgets = threading.Event(), threading.Event(), []
+
+    def stalled(*args):
+        budgets.append(request_read_budget.get())
+        if release.wait(10):
+            finished.set()
+
+    monkeypatch.setattr(hidden_paywall_signups, 'record_hidden_signup', stalled)
+    try:
+        body, _ = _client(monkeypatch, hide_subscription_ui=True)
+        assert body['show_subscription_ui'] is False
+        assert not finished.is_set()
+    finally:
+        release.set()
+    assert finished.wait(10)
+    assert budgets == [None]
+
+
 def test_hidden_subscription_ui_never_reports_or_reads_an_invoice(monkeypatch):
+    monkeypatch.setattr(users_router, 'start_hidden_signup_check', lambda *args: None)
     body, stripe_calls = _client(monkeypatch, hide_subscription_ui=True)
 
     assert 'payment_issue' not in body

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/app_channel.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/widgets/text_selection_controls.dart';
 
@@ -10,7 +12,10 @@ class HumanMessage extends StatelessWidget {
   final ServerMessage message;
   final Function(String)? onAskOmi;
 
-  const HumanMessage({super.key, required this.message, this.onAskOmi});
+  /// Test seam: the Lead Agent label shows on TestFlight only.
+  final AppChannel Function() channel;
+
+  const HumanMessage({super.key, required this.message, this.onAskOmi, this.channel = currentAppChannel});
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +78,38 @@ class HumanMessage extends StatelessWidget {
               ),
             ],
           ),
+          if (message.routedToAgentName case final String agent when channel() == AppChannel.beta)
+            Padding(
+              padding: const EdgeInsets.only(top: OmiSpacing.xs),
+              child: _SentToAgentLabel(agent: agent, deliveryStatus: message.deliveryStatus),
+            ),
         ],
+      ),
+    );
+  }
+}
+
+/// Which agent a pendant voice question went to, and whether it has it yet.
+class _SentToAgentLabel extends StatelessWidget {
+  const _SentToAgentLabel({required this.agent, required this.deliveryStatus});
+
+  final String agent;
+  final String? deliveryStatus;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Container(
+      key: const ValueKey('sent_to_agent'),
+      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
+      decoration: BoxDecoration(color: OmiColors.messageSurface, borderRadius: OmiRadius.pillAll),
+      child: Text(
+        switch (deliveryStatus) {
+          'delivered' => l10n.leadAgentSentDelivered(agent),
+          'pending' => l10n.leadAgentSentQueued(agent),
+          _ => l10n.leadAgentSentTo(agent),
+        },
+        style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
       ),
     );
   }

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:crypto/crypto.dart';
+import 'package:omi/backend/http/api/sync_privacy_check.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1321,6 +1323,78 @@ void main() {
     expect(restored.jobId, 'accepted-waiting-session');
     expect(retainedFile.existsSync(), isTrue);
   });
+
+  for (final allowed in [true, false]) {
+    test(
+        'a full pass asks about files an older build parked, and ${allowed ? 'only then uploads' : 'never uploads'} them',
+        () async {
+      var now = DateTime.utc(2026, 12, 29);
+      const owner = 'parked-owner';
+      await SharedPreferencesUtil().saveString('uid', owner);
+      String hash(String value) => sha256.convert(utf8.encode(value)).toString();
+      final stamp = now.millisecondsSinceEpoch ~/ 1000;
+      Wal row(String name, int age) => _makeWal(timerStart: stamp - age, filePath: name)
+        ..conversationId = 'c-$name'
+        ..recordingSessionId = 's-$name';
+      final newer = row('newer.bin', 86400), older = row('older.bin', 40 * 86400);
+      final expired = row('expired.bin', 61 * 86400), unnamed = row('unnamed.bin', 86400)..conversationId = null;
+      final wals = [newer, older, expired, unnamed];
+      for (final wal in wals) {
+        await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 42]);
+      }
+      await SharedPreferencesUtil().saveString(
+        'recordingCustodyWaitsV2.${hash(owner)}',
+        jsonEncode({
+          'owner': owner,
+          'waits': {
+            for (final wal in wals) hash('wal:${wal.filePath}'): [-1, 30, now.millisecondsSinceEpoch - 1]
+          },
+        }),
+      );
+      final asked = <String>[];
+      final waits = RecordingWaitDeferrals(() => now, persist: true)..confirmAccountSync(owner, true);
+      final phone = LocalWalSyncImpl(
+        listener,
+        now: () => now,
+        uploadGate: SyncUploadGate(
+          limiter: SyncRateLimiter.instance,
+          recordingWaits: waits,
+          fairUseStatusLoader: () async => null,
+          parkCheck: (conversation, session, _) async {
+            asked.add('$conversation/$session');
+            return allowed ? SyncPrivacyAnswer.allowed : SyncPrivacyAnswer.refused;
+          },
+          uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async {
+            uploadAttempts.add(files.map((file) => file.uri.pathSegments.last).toList());
+            return UploadFilesResult.queued('accepted');
+          },
+        ),
+      )..testWals = wals;
+
+      await phone.syncLiveCaptureOnly();
+      await phone.syncParkedBurst(burstBudget: const Duration(seconds: 5));
+      expect(asked, isEmpty, reason: 'only a full pass asks');
+      await phone.syncAll();
+      expect(asked, ['c-older.bin/s-older.bin', 'c-newer.bin/s-newer.bin']);
+      expect(uploadAttempts, isEmpty);
+      now = now.add(const Duration(hours: 1));
+      await phone.syncAll();
+      expect(uploadAttempts.expand((batch) => batch),
+          unorderedEquals(allowed ? ['older.bin', 'newer.bin'] : const <String>[]));
+      expect(asked, hasLength(2));
+      for (final wal in wals) {
+        expect(await File('${tempDir.path}/${wal.filePath}').readAsBytes(), [1, 0, 0, 0, 42]);
+      }
+    });
+  }
 
   group('a copy the server keeps answering with the record wait', () {
     late DateTime now;

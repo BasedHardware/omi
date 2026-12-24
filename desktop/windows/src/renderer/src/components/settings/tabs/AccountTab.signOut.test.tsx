@@ -24,6 +24,11 @@ vi.mock('../../../lib/recordingRecovery', () => ({
 import { AccountTab } from './AccountTab'
 import { SettingsSearchProvider } from '../SettingsSearchProvider'
 import { SIGN_OUT_UPLOAD_LIMIT_MS } from '../../../lib/signOut'
+import {
+  __resetRetryThrottle,
+  retryUnsyncedConversations
+} from '../../../lib/sync/conversationSync'
+import * as gate from '../../../../../main/ipc/uploadGate'
 
 const pending: LocalConversation = {
   id: 'local-1',
@@ -40,6 +45,7 @@ const listLocalConversations = vi.fn(async () => [...rows.values()])
 
 beforeEach(() => {
   vi.useFakeTimers()
+  __resetRetryThrottle()
   h.enabled = true
   h.track.mockClear()
   h.signOutUser.mockClear()
@@ -55,11 +61,17 @@ beforeEach(() => {
     claimConversationForPosting: async (id: string) => {
       rows.set(id, { ...rows.get(id)!, syncState: 'posting' })
       return true
-    }
+    },
+    beginUpload: async () => gate.beginUpload(),
+    mayUpload: async (ticket: number | null) => gate.mayUpload(ticket),
+    endUpload: async () => gate.endUpload(),
+    pauseUploads: () => gate.pauseUploads(),
+    resumeUploads: async () => gate.resumeUploads()
   }
 })
 afterEach(() => {
   cleanup()
+  gate.resumeUploads()
   vi.useRealTimers()
 })
 
@@ -116,27 +128,83 @@ describe('sign out with pending recordings', () => {
     expect(h.signOutUser).toHaveBeenCalledOnce()
   })
 
-  it('stops waiting for a stalled upload at the limit, then asks', async () => {
+  // A post that stays open until the returned function answers it.
+  function holdPost(): () => void {
     let finish = (): void => {}
-    h.post.mockReturnValue(
-      new Promise((resolve) => {
-        finish = () => resolve({ data: { id: 'cloud-1' } })
-      })
+    h.post.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ data: { id: 'cloud-1' } })))
     )
-    await clickSignOut(SIGN_OUT_UPLOAD_LIMIT_MS - 1)
+    return () => finish()
+  }
+
+  it('a slow upload that lands after 10s is counted as saved, without asking', async () => {
+    const finish = holdPost()
+    await clickSignOut(SIGN_OUT_UPLOAD_LIMIT_MS + 1_000)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(h.signOutUser).not.toHaveBeenCalled()
+    await act(async () => {
+      finish()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(rows.get('local-1')!.syncState).toBe('done')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(h.signOutUser).toHaveBeenCalledOnce()
+  })
+
+  it('stops waiting for a stalled upload at the cap, then asks', async () => {
+    const finish = holdPost()
+    await clickSignOut(SIGN_OUT_UPLOAD_LIMIT_MS + gate.SETTLE_LIMIT_MS - 1)
     expect(screen.queryByRole('dialog')).toBeNull()
     await act(() => vi.advanceTimersByTimeAsync(1))
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(h.signOutUser).not.toHaveBeenCalled()
-    await act(async () => finish()) // leave no upload in flight for the next test
+    await act(async () => {
+      finish() // leave no upload in flight for the next test
+      await vi.advanceTimersByTimeAsync(0)
+    })
   })
 
-  it('cancels the upload before asking, so a deleted recording cannot reach the cloud', async () => {
-    h.post.mockReturnValue(new Promise(() => {}))
-    rows = new Map([['slow', { ...pending, id: 'slow' }]])
-    await clickSignOut(SIGN_OUT_UPLOAD_LIMIT_MS)
+  it('a retry while the dialog is open sends nothing; staying signed in resumes uploads', async () => {
+    h.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 500 } })
+    await clickSignOut()
     expect(screen.getByRole('dialog')).toBeTruthy()
-    expect(h.post.mock.calls[0][2].signal.aborted).toBe(true)
+    await retryUnsyncedConversations([...rows.values()])
+    expect(h.post).toHaveBeenCalledOnce()
+    fireEvent.click(button('Keep me signed in'))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    __resetRetryThrottle()
+    await retryUnsyncedConversations([...rows.values()])
+    expect(h.post).toHaveBeenCalledTimes(2)
+    expect(rows.get('local-1')!.syncState).toBe('done')
+  })
+
+  it('sends nothing during the wipe, and resumes uploads when sign-out fails', async () => {
+    h.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 500 } })
+    h.signOutUser.mockImplementationOnce(async () => {
+      await retryUnsyncedConversations([...rows.values()])
+      throw new Error('offline')
+    })
+    await clickSignOut()
+    fireEvent.click(button('Sign out and delete'))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(h.signOutUser).toHaveBeenCalledOnce()
+    expect(h.post).toHaveBeenCalledOnce()
+    __resetRetryThrottle()
+    await retryUnsyncedConversations([...rows.values()])
+    expect(rows.get('local-1')!.syncState).toBe('done')
+  })
+
+  it('asks again when another recording was saved while the dialog was open', async () => {
+    h.post.mockRejectedValue({ isAxiosError: true, response: { status: 500 } })
+    await clickSignOut()
+    rows.set('local-2', { ...pending, id: 'local-2' })
+    fireEvent.click(button('Sign out and delete'))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(h.signOutUser).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog').textContent).toContain('2 recordings on this computer')
+    fireEvent.click(button('Sign out and delete'))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(h.signOutUser).toHaveBeenCalledOnce()
   })
 
   it('asks about a local-only recording without uploading it', async () => {

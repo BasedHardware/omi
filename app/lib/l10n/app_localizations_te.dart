@@ -17823,4 +17823,47 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'పునరుద్ధరణ పూర్తి కాలేదు';
+
+  @override
+  String get leadAgentTitle => 'లీడ్ ఏజెంట్';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'మీ పెండెంట్‌ను నొక్కి మాట్లాడండి. మీరు చెప్పినది $nameకి చేరుతుంది మరియు అది దాని స్వంత చాట్‌లో స్పందిస్తుంది.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ఇంకా వాయిస్ సెటప్ చేయలేదు. ఈ ప్రాంప్ట్‌ను కాపీ చేసి $nameకి పేస్ట్ చేయండి. అంత వరకు మీరు చెప్పేది దాని కోసం వేచి ఉంటుంది.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయండి';
+
+  @override
+  String get leadAgentStatusListening => 'లీడ్ · వింటున్నది';
+
+  @override
+  String get leadAgentStatusWebhook => 'లీడ్ · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'లీడ్ · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'వాయిస్ సిద్ధంగా ఉంది';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '$nameకి పంపబడింది';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '$nameకి పంపబడింది · చేరింది';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '$nameకి పంపబడింది · క్యూలో ఉంది';
+  }
 }

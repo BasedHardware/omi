@@ -17789,4 +17789,47 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Аднаўленне не завяршылася';
+
+  @override
+  String get leadAgentTitle => 'Галоўны агент';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Дакраніцеся да прывескі і кажыце. $name атрымлівае тое, што вы кажаце, і адказвае ў сваім уласным чаце.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'У $name яшчэ няма наладжанага галасу. Скапіюйце гэты запыт і ўстаўце яго ў размову з $name. Усё, што вы скажаце да гэтага, будзе чакаць.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Скапіяваць запыт налады галасу';
+
+  @override
+  String get leadAgentStatusListening => 'Галоўны · Слухае';
+
+  @override
+  String get leadAgentStatusWebhook => 'Галоўны · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Галоўны · Чакае па-за сеткай';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Голас гатовы';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Адпраўлена агенту $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Адпраўлена агенту $name · Дастаўлена';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Адпраўлена агенту $name · У чарзе';
+  }
 }

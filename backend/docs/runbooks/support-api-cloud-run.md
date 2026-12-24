@@ -167,9 +167,50 @@ gcloud run services add-iam-policy-binding omi-support-api \
 ```
 
 `--timeout 3600` and the 2 GiB memory are for DSAR exports, which spool the zip to
-the instance's in-memory disk; a large account with audio needs more memory, not a
-longer timeout. Until `SUPPORT_API_AUDIENCE` is set, every operator route answers
+the instance's in-memory disk. For a large account use the separate job below.
+Until `SUPPORT_API_AUDIENCE` is set, every operator route answers
 503 (fail closed).
+
+## Prepare a large export privately
+
+Use a separate Cloud Run job with the reviewed backend image pinned by digest.
+Run `python -m scripts.support.dsar_job` with one task, zero retries and no
+arguments. Use the same customer database, Redis, encryption and storage
+configuration as the private service. Set `OMI_BACKEND_RELEASE_SHA` to the
+verified image's full source commit. The job needs create and read access to
+the private export bucket. It never signs URLs or sends data to a recipient.
+
+Restrict the job spec and the approval secret to the approving operator.
+Give the runner execution permission without overrides. Mount one immutable,
+explicitly numbered secret version at `/var/run/dsar/approval.json`. Its JSON
+must supply all of these fields.
+
+- `ticket`, `uid`, unique `approval_id`, recorded `approval_note_id` and `actor`.
+- `release` (the full commit), `issued_at` and `expires_at` (UTC epoch seconds,
+  at most four hours apart).
+- Explicit booleans for `audio`, `include_staging_audio` and `include_speech_profile`.
+
+The approval file is the authorization. Never accept a caller-supplied file
+or mutable secret alias. The first run claims the approval, including on
+subsequent failure. Obtain a fresh approval for another attempt.
+
+The job streams independent ZIP64 parts to
+`gs://based-hardware-privacy-exports/{ticket}/private/{approval_id}/`.
+It rotates at 14 GiB or before a member would exceed the 20 GiB ceiling.
+The final part and parts preceding an unusually large file can be smaller.
+Extract each into its own directory. Part 1 contains the account JSON.
+Each part has its own checksums and the last README has the full notes.
+The job caps inventory and audio members at 200,000 each. It rejects a sealed
+input larger than 128 MiB, a single audio member over 19.75 GiB or a ZIP over
+20 GiB. Allow memory for account metadata, inventory and one decrypted object.
+Allow time for a full generation-pinned readback of each part.
+
+Require the private `complete.json` receipt and matching successful
+`support_actions` audit digest before considering delivery. Verify the listed
+generations, sizes and SHA-256 values. Unknown omissions, incomplete data,
+changed access and verification failures block completion. Treat all objects
+without a verified receipt as private and unavailable for delivery. Leave
+them to the existing export lifecycle. Delivery requires a separate review.
 
 ## Verify
 

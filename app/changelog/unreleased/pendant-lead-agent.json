@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Sending pendant questions to a Lead Agent shows on TestFlight only. Nothing changes in the App Store build."
+}
