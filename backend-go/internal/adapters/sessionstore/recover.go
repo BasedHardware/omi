@@ -18,6 +18,7 @@ type RecoveryWalk struct {
 	recordings map[[2]string]bool
 	Skipped    bool // eligible during the walk, but unavailable under lock
 	Pieces     int
+	LeftOut    int  // recoverable, but their owner would see something new
 	Seconds    map[string]float64
 	Oldest     string
 }
@@ -53,10 +54,17 @@ const interrupted = ` FROM session_chunks c JOIN sessions s USING(uid,session_id
  AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))
  AND (c.route='gpu' AND (c.attempts<$3 OR $4) OR ` + mayResend + `)`
 
+// addsNothingNew is a conversation its owner already sees, with its one summary done.
+// Words for anything else could add a conversation, notes, tasks or a notification.
+const addsNothingNew = `(s.conversation_id IS NOT NULL AND s.empty_at IS NULL AND s.closed_at IS NULL AND s.revision>0
+ AND (s.live OR s.summary_at IS NOT NULL))`
+
+// A recovered chunk is marked phone_retry: if its owner edits the conversation before the
+// words arrive, they stay with this session and start no new conversation.
 const recoverSQL = `WITH due AS (
  SELECT c.uid,c.chunk_key,c.route,CASE WHEN c.route='gpu' AND c.attempts<$3 THEN 'gpu'
  WHEN c.route='gpu' THEN 'modulate' ELSE ` + otherVendor + ` END AS next` + interrupted + `
- AND c.object_generation=$5 AND c.object_uri=$6 FOR UPDATE OF c SKIP LOCKED
+ AND ` + addsNothingNew + ` AND c.object_generation=$5 AND c.object_uri=$6 FOR UPDATE OF c SKIP LOCKED
  ), missing AS (
  UPDATE session_chunks c SET metadata=COALESCE(c.metadata,'{}'::jsonb)||'{"failure_reason":"staged_missing"}'::jsonb
  FROM due d WHERE NOT $7 AND c.uid=d.uid AND c.chunk_key=d.chunk_key
@@ -68,9 +76,9 @@ const recoverSQL = `WITH due AS (
  WHEN d.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
  jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
  ELSE COALESCE(c.metadata,'{}'::jsonb)||'{"vendor_resend":"recovered"}'::jsonb END)
- ||CASE WHEN c.paid AND NOT ` + byokChunk + ` THEN '{"recovery_metered":true}'::jsonb ELSE '{}'::jsonb END
+ ||'{"phone_retry":true}'::jsonb||CASE WHEN c.paid AND NOT ` + byokChunk + ` THEN '{"recovery_metered":true}'::jsonb ELSE '{}'::jsonb END
  FROM due d WHERE $7 AND c.uid=d.uid AND c.chunk_key=d.chunk_key RETURNING c.uid,c.session_id)
- UPDATE sessions SET last_chunk_at=clock_timestamp(),` + reopenEmptySQL + `
+ UPDATE sessions SET last_chunk_at=clock_timestamp()
  WHERE (uid,session_id) IN (SELECT uid,session_id FROM reopened)`
 
 // ReopenInterrupted advances one bounded page on the advisory-lock connection.
@@ -114,13 +122,18 @@ func (s *Store) recoverOne(ctx context.Context, conn *pgx.Conn, w *RecoveryWalk,
 	c := session.Chunk{UID: uid, Key: session.IdempotencyKey(key)}
 	var seconds float64
 	var day string
+	var quiet bool
 	err := conn.QueryRow(ctx, `SELECT c.session_id,c.route,c.object_uri,c.object_generation,c.capture_end_s-c.capture_start_s,
- to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM-DD')`+interrupted, uid, key, attempts, s.SecondTranscriber).Scan(&c.SessionID, &c.Route, &c.Object.URI, &c.Object.Generation, &seconds, &day)
+ to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM-DD'),`+addsNothingNew+interrupted, uid, key, attempts, s.SecondTranscriber).Scan(&c.SessionID, &c.Route, &c.Object.URI, &c.Object.Generation, &seconds, &day, &quiet)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if !quiet {
+		w.LeftOut++
+		return false, nil
 	}
 	if apply {
 		changed, applyErr := s.applyRecovery(ctx, conn, w, c, attempts)

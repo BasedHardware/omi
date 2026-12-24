@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
@@ -36,6 +35,7 @@ func (f *handoverFixture) failLeasedAsOldWorker() {
 	f.t.Helper()
 	f.exec("UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=now(),paid=true WHERE state='reserved'")
 	f.exec("INSERT INTO owner_usage(uid,paid_calls) VALUES ('owner',1) ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+1")
+	f.exec("UPDATE sessions SET conversation_id='shown',revision=1,flushed=1,summary_at=now()")
 }
 
 func (f *handoverFixture) reopen(limit int) {
@@ -133,6 +133,10 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		"audio expiring":             "UPDATE session_chunks SET received_at=now()-interval '14 days'",
 		"old staged object":          "UPDATE session_chunks SET object_generation=(extract(epoch FROM now()-interval '14 days')*1000000)::bigint",
 		"audio removed":              "UPDATE session_chunks SET object_uri=NULL,object_generation=NULL",
+		"never shown":                "UPDATE sessions SET conversation_id=NULL",
+		"closed as empty":            "UPDATE sessions SET empty_at=now()",
+		"closed to new speech":       "UPDATE sessions SET closed_at=now()",
+		"summary still due":          "UPDATE sessions SET summary_at=NULL",
 		"never sent":                 "UPDATE session_chunks SET authorized_at=NULL",
 		"journal":                    `UPDATE session_chunks SET metadata=metadata||'{"journal_content":"x"}'`,
 		"recording":                  "UPDATE session_chunks SET kind='native_record'",
@@ -191,6 +195,7 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 			codec := crypt.New("0123456789abcdef0123456789abcdef")
 			writer := batchconv.SessionWriter{Docs: db.Store, Codec: codec, Clock: clock.Fixed{T: now}, Count: func(string, string, int) {}}
 			f.failAsOldWorker(session.Modulate)
+			f.exec("UPDATE sessions SET conversation_id=NULL,revision=0,flushed=0,summary_at=NULL")
 			sid := f.want(session.Failed, session.Modulate).SessionID
 			publish := func() {
 				t.Helper()
@@ -252,6 +257,10 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 				}
 			}
 			f.reopen(10)
+			if !sibling {
+				f.want(session.Failed, session.Modulate)
+				return
+			}
 			f.want(session.Pending, session.Soniox)
 			late := heardWords()
 			late[0].Text = "recovered"
@@ -259,18 +268,17 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 			publish()
 
 			if name == "edited" {
-				old := sid
-				sid = f.want(session.Complete, session.Soniox).SessionID
-				if sid == old {
-					t.Fatal("late words not moved to successor")
+				var sessions, blocked int
+				if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sessions),
+					(SELECT count(*) FROM session_chunks WHERE metadata ? 'phone_retry_blocked')`).Scan(&sessions, &blocked); err != nil || sessions != 1 || blocked != 1 {
+					t.Fatalf("sessions %d, blocked chunks %d, %v", sessions, blocked, err)
 				}
-				publish()
-				sibling = false
+				return
 			}
 			// A summary runs once: a conversation that had one gets no second run or push.
 			f.exec("UPDATE sessions SET last_chunk_at=now()-interval '1 day'")
 			targets, err := f.gpu.store.SummaryTargets(ctx, time.Now(), 10)
-			if err != nil || (len(targets) == 0) != sibling {
+			if err != nil || len(targets) != 0 {
 				t.Fatalf("summaries due = %v, %v", targets, err)
 			}
 
@@ -306,26 +314,6 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 				return line.Text == "Recovered" || line.Text == "Recovered word"
 			}) {
 				t.Fatalf("recovered words missing: %+v", transcript)
-			}
-		})
-	}
-}
-
-// An older worker creates a conversation for any session without an attempt time, and
-// the live recording this one was bound to may have been deleted.
-func TestReopenedLiveSessionKeepsItsAttempt(t *testing.T) {
-	for _, live := range []bool{true, false} {
-		t.Run("live "+strconv.FormatBool(live), func(t *testing.T) {
-			f := newHandoverFixture(t)
-			f.failAsOldWorker(session.Modulate)
-			f.exec("UPDATE sessions SET empty_at=now(),initialize_started_at=now(),live=" + strconv.FormatBool(live))
-			f.reopen(10)
-			var open, attempted, stillLive bool
-			if err := f.pool.QueryRow(t.Context(), "SELECT empty_at IS NULL,initialize_started_at IS NOT NULL,live FROM sessions").Scan(&open, &attempted, &stillLive); err != nil {
-				t.Fatal(err)
-			}
-			if !open || attempted != live || stillLive != live {
-				t.Fatalf("open %t, attempted %t, live %t", open, attempted, stillLive)
 			}
 		})
 	}
@@ -384,6 +372,12 @@ func TestRecoveryReadOnlyAndRestart(t *testing.T) {
 		t.Fatal("incorrect totals")
 	}
 	f.want(session.Failed, session.Modulate)
+	f.exec("UPDATE sessions SET summary_at=NULL")
+	var other sessionstore.RecoveryWalk
+	if _, err = f.gpu.store.ReopenInterrupted(ctx, conn.Conn(), &other, 3, 0); err != nil || other.Pieces != 0 || other.LeftOut != 1 {
+		t.Fatalf("left out: %+v, %v", other, err)
+	}
+	f.exec("UPDATE sessions SET summary_at=now()")
 	f.gpu.store.Copies = everyCopy{}
 	type outcome struct {
 		pieces int
