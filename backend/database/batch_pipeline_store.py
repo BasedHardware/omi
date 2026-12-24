@@ -17,6 +17,7 @@ from typing import Any, Callable, Protocol, TypeVar
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
+from config.capture_retention import RETAINED_AT
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
@@ -251,6 +252,49 @@ class FirestoreTransaction:
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
         self.patches.setdefault((table, key), {}).update(deepcopy(fields))
+
+    def held_replay_snapshot(self, uid: str, conversation_id: str):
+        ref = self._ref('conversations', f'{uid}/{conversation_id}')
+        return ref.get(
+            transaction=self.transaction,
+            field_paths=[
+                'id',
+                'owner_uid',
+                'owner_id',
+                'uid',
+                'status',
+                'deleted',
+                'sync_merged_into',
+                RETAINED_AT,
+                'data_protection_level',
+                'local_replay_unit_ids',
+            ],
+        )
+
+    def defer_held_rejoin(self, uid: str, conversation_id: str, fields: dict) -> None:
+        # Flush performs privacy reads before staging any writes. Keep the general
+        # patch API closed and use an update (never a set) for this existing row.
+        allowed = {
+            'transcript_segments',
+            'transcript_segments_compressed',
+            'local_replay_unit_ids',
+            'structured.title',
+            'structured.overview',
+            'discarded',
+            'recording',
+            'home_hidden',
+            'home_hidden_reason',
+            'home_list_visible',
+            'has_content',
+            'summary_output_present',
+            'started_at',
+            'finished_at',
+            'language',
+            'data_protection_level',
+        }
+        if fields.keys() - allowed or not fields.get('local_replay_unit_ids'):
+            raise ValueError('invalid held replay patch')
+        self.patches['conversations', f'{uid}/{conversation_id}'] = deepcopy(fields)
 
     def defer_set(self, ref: Any, value: dict) -> None:
         """Set a document outside the batch tables at flush, after every read of this transaction.
