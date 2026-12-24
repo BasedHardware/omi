@@ -99,8 +99,81 @@ token. Allow finite leases to expire and redrive any remaining obligations, then
 verify handback and journal preservation. Handback preserves an old
 takeover's nonempty cursor and each member journal without revoking a replacement
 worker's lease. If a leader is gone, followers recover through finite leases.
-A product revert restores the readiness gate. Release must write a fresh
-readiness marker after re-verifying the consumer revision set to resume coalescing.
+If a qualified target requires a readiness marker, Release must refresh it
+after re-verifying the consumer revision set before resuming coalescing.
+
+## Roll back purge retries without losing the generation fence
+
+For [#29260](https://github.com/BasedHardware/omi/pull/29260), keep
+`CONVERSATION_BATCH_PURGE_COALESCING_ENABLED=false` throughout. Use the
+retained backend image below. Never revert the generation fence from #29289.
+A pre-fence dispatcher can reuse generation 1 after recreation and either
+consumer can then accept a stale delivery. The existing release floor alone
+does not prevent this.
+
+- Source `b4881eb826635c634785cc68dd68969be2faacc7`
+- Tree `f480b0243105456e1e4cffc05c799634e59a1c2b`
+- Image `us-docker.pkg.dev/based-hardware/gcr.io/backend@sha256:d26c2272b0323a3143aea2359fb92d403668441d96c956aff2ee6a3cbc531d13`
+
+Preserve the `b4881eb` tag for retention. Select the image by digest. It keeps
+the Firestore update-time floor in both `claim_dispatch` and follower sealing,
+guards late queue responses and honors committed cooldowns on handback.
+It restores the 60 s enqueue failure delay and ordinary lost-task redrive for
+reserved names (600 s on the first attempt). A new worker 429 returns a
+retryable failure and can retry immediately on queue redelivery. Existing
+forward cooldowns still bar early delivery.
+
+### Verify before admitting either image
+
+From a clean draft checkout with full history, current `origin/main` and a
+synced backend venv, verify the rollback tree and the draft diff. Run on
+multica-worker-1 with a disposable loopback Firestore emulator at its actual
+local port. The test reads the rollback job store, scan coordinator, Cloud
+Tasks helper and purge reconciler from the pinned Git object. It shares other
+dependencies with the forward checkout and uses synthetic task transport.
+Require 15 passes and zero skips.
+
+```bash
+set -eu
+rollback=b4881eb826635c634785cc68dd68969be2faacc7
+base=$(git merge-base origin/main HEAD)
+git merge-base --is-ancestor 52e8c0907880cb382888c56f3ddb9644eb817573 "$rollback"
+git merge-base --is-ancestor "$rollback" "$base"
+test "$(git rev-parse "$rollback^{tree}")" = f480b0243105456e1e4cffc05c799634e59a1c2b
+git diff --name-only "$base" HEAD -- backend/database backend/utils
+git diff --stat "$rollback" "$base" -- backend/database backend/utils
+cd backend
+"$HOME/.local/bin/omi-heavy" run --wait 180 --timeout 60 -- env -u GOOGLE_APPLICATION_CREDENTIALS \
+  -u CLOUDSDK_CONFIG -u CLOUDSDK_CORE_PROJECT FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 \
+  GOOGLE_CLOUD_PROJECT=demo-omi .venv/bin/python -m pytest -q -rs \
+  tests/integration/test_conversation_purge_rollback_emulator.py
+```
+
+Only the four modules above should appear in the draft runtime diff. Review
+intervening main changes separately for rollback compatibility. Stop on any
+custody mismatch. Source replay alone cannot qualify either image.
+
+1. Once the forward build is authorized, Release must verify retention,
+   provenance, revisions and release floors for both digests. Record the pair
+   and replay both directions with the exact images in isolation under bounded
+   `omi-heavy` on multica-worker-1 before rollout. Requalify if the source,
+   build inputs or floor changes. Require deletion and recreation under rollback,
+   stale g1 and prior high generation rejected by each consumer, follower sealing,
+   checkpoint and populated journal recovery, early duplicates fenced during
+   cooldown, redrive after a reserved name, and eventual completion with
+   unrelated rows preserved.
+2. Obtain David’s explicit daytime ET GO separately for merge and each
+   rollout step. Inventory every dispatcher, including startup/periodic
+   reconciliation and any instance eligible to lead, plus traffic, tags and
+   task targets on both queues. Keep unfenced instances out of dispatch and
+   follower sealing before exposing the retry policy. Stop if a target cannot
+   be verified. Never reset generations or clear obligations, journals or queues.
+3. On a custody violation, lost redrive, rising retry failures or worsening
+   pending age, halt expansion. Under Release control move all affected
+   dispatchers and consumers to the qualified rollback digest. Keep redrive
+   active, let finite leases settle, verify effective digests and flag state
+   across every target, and confirm pending age recovers and completions
+   continue. Escalate any gap to the deletion owner before proceeding.
 
 ## Canary and owner
 
