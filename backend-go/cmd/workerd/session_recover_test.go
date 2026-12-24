@@ -144,6 +144,13 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 	}
 }
 
+// liveClaim is a live recording with one card that claims this many seconds of it.
+func liveClaim(seconds int64) map[string]any {
+	start := int64(handoverKeyStart)
+	return map[string]any{"recording": true, "claims": []any{map[string]any{
+		"conversation_id": "card", "start": time.Unix(start, 0), "end": time.Unix(start+seconds, 0)}}}
+}
+
 func TestRecoveryRespectsEveryFence(t *testing.T) {
 	for name, fence := range map[string]string{
 		"held backfill":              `UPDATE session_chunks SET metadata=metadata||'{"hold_content":"x"}'`,
@@ -195,12 +202,16 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		"deleted part":   {row: map[string]any{"deleted_spans": []any{map[string]any{"start": time.Unix(int64(handoverKeyStart), 0), "end": time.Unix(int64(handoverKeyStart)+60, 0)}}}, outcome: "refused"},
 		"partly deleted": {row: map[string]any{"deleted_spans": []any{map[string]any{"start": time.Unix(int64(handoverKeyStart)+1, 0), "end": time.Unix(int64(handoverKeyStart)+2, 0)}}}, outcome: "refused"},
 		"live recording": {row: map[string]any{"recording": true}, outcome: "recording"},
+		"beside a card":  {row: liveClaim(1), outcome: "recording"},
+		"inside a card":  {row: liveClaim(3600), outcome: "sent"},
 	} {
 		t.Run("conversation/"+name, func(t *testing.T) {
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(session.Modulate)
 			f.recoverable()
 			f.card("shown", c.row)
+			start := time.Unix(int64(handoverKeyStart), 0)
+			f.card("card", map[string]any{"kind": "conversation", "v3_notes_written": true, "started_at": start, "finished_at": start.Add(time.Hour)})
 			checked := c.outcome
 			if checked == "sent" {
 				checked = "sendable"

@@ -3,12 +3,14 @@ package sessionstore
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -31,6 +33,7 @@ type RecoveryPiece struct {
 	Copied              time.Time // the bucket deletes the copy 14 days later
 	conversation        string
 	object              session.ObjectRef
+	start, end          float64
 }
 
 // RecoveryOutcome says what a check or a send did with one piece.
@@ -45,7 +48,8 @@ const (
 	RecoveryRefused RecoveryOutcome = "refused"
 	// RecoveryNotShown has no conversation its owner sees now, so its words could add one.
 	RecoveryNotShown RecoveryOutcome = "not_shown"
-	// RecoveryRecording is a live recording, whose late words can change its notes.
+	// RecoveryRecording is a live recording with no finished conversation around the piece, so
+	// its words could start one or change notes.
 	RecoveryRecording RecoveryOutcome = "recording"
 	// RecoveryCopyGone has lost its audio.
 	RecoveryCopyGone RecoveryOutcome = "copy_gone"
@@ -86,7 +90,7 @@ const interrupted = ` FROM session_chunks c JOIN sessions s USING(uid,session_id
 const addsNothingNew = `(s.conversation_id IS NOT NULL AND s.empty_at IS NULL AND s.closed_at IS NULL AND s.revision>0
  AND (s.live OR s.summary_at IS NOT NULL))`
 
-const recoveryPiece = `SELECT c.session_id,c.route,c.object_uri,c.object_generation,c.capture_end_s-c.capture_start_s,
+const recoveryPiece = `SELECT c.session_id,c.route,c.object_uri,c.object_generation,c.capture_start_s,c.capture_end_s,
  CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END,
  COALESCE(s.conversation_id,''),` + addsNothingNew + interrupted
 
@@ -159,10 +163,11 @@ func tid(block int64) string { return "(" + strconv.FormatInt(block, 10) + ",0)"
 // readRecovery fills p from its current rows. It reports whether every SQL check allows a
 // send, and whether the words would then join a conversation already published.
 func readRecovery(ctx context.Context, conn *pgx.Conn, p *RecoveryPiece) (allowed, joins bool, err error) {
-	err = conn.QueryRow(ctx, recoveryPiece, p.UID, p.Key).Scan(&p.SessionID, &p.Route, &p.object.URI, &p.object.Generation, &p.Seconds, &p.Copied, &p.conversation, &joins)
+	err = conn.QueryRow(ctx, recoveryPiece, p.UID, p.Key).Scan(&p.SessionID, &p.Route, &p.object.URI, &p.object.Generation, &p.start, &p.end, &p.Copied, &p.conversation, &joins)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, nil
 	}
+	p.Seconds = p.end - p.start
 	return err == nil, joins, err
 }
 
@@ -235,28 +240,37 @@ func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitt
 	return outcome, nil
 }
 
-// ownerSees reads the conversation the words would join. A recording is only the source of
-// its conversations: the builder places late words there and may rewrite notes or start a
-// conversation, so a rescue leaves it alone.
+// ownerSees reads the conversation the words would join. For a live recording that is the
+// finished card around the piece. The write that adds the words checks the same card again
+// (batchconv.SessionWriter.withoutHomeless).
 func (s *Store) ownerSees(ctx context.Context, a queue.Admitting, p *RecoveryPiece) (RecoveryOutcome, error) {
-	var row struct {
-		Deleted   bool `firestore:"deleted"`
-		Discarded bool `firestore:"discarded"`
-		Merged    any  `firestore:"sync_merged_into"`
-		Recording bool `firestore:"recording"`
-	}
-	var found bool
-	err := s.Plans.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) (readErr error) {
-		found, readErr = tx.Get([]string{"conversations", p.conversation}, &row)
-		return readErr
+	seen := RecoveryNotShown
+	err := s.Plans.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
+		var row, card map[string]any
+		found, err := tx.Get([]string{"conversations", p.conversation}, &row)
+		if err != nil || !found || row["deleted"] == true || row["discarded"] == true ||
+			row["sync_merged_into"] != nil && row["sync_merged_into"] != "" {
+			return err
+		}
+		if row["recording"] != true {
+			seen = RecoverySendable
+			return nil
+		}
+		seen = RecoveryRecording
+		start, end := instant(p.start), instant(p.end)
+		id := rules.ClaimedWhole(row, start, end)
+		if id == "" {
+			return nil
+		}
+		if found, err = tx.Get([]string{"conversations", id}, &card); found && rules.TakesRescuedWords(card, start, end, s.Plans.Clock.Now()) {
+			seen = RecoverySendable
+		}
+		return err
 	})
-	switch {
-	case err != nil:
+	if err != nil {
 		return RecoveryUnknown, err
-	case !found, row.Deleted, row.Discarded, row.Merged != nil && row.Merged != "":
-		return RecoveryNotShown, nil
-	case row.Recording:
-		return RecoveryRecording, nil
 	}
-	return RecoverySendable, nil
+	return seen, nil
 }
+
+func instant(seconds float64) time.Time { return time.UnixMicro(int64(math.Round(seconds * 1e6))) }

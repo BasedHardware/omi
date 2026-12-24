@@ -145,6 +145,37 @@ async def test_late_words_reach_the_cards_python_gives_and_a_repeated_publish_ch
 
 
 @pytest.mark.asyncio
+async def test_rescued_words_inside_a_finished_card_change_only_its_transcript(passes):  # noqa: F811
+    """Go adds rescued words to a live recording only inside one finished card (``rules.TakesRescuedWords``)."""
+    run, _, _ = passes
+    started = datetime.now(timezone.utc) - timedelta(days=3)
+
+    def live(*lines, **extra):
+        end = started + timedelta(seconds=130)
+        segments = [{'id': f'l-{a}', 'text': text, 'start': a, 'end': b} for a, b, text in lines]
+        return source('live', started_at=started, finished_at=end, transcript_segments=segments, **extra)
+
+    first, last = (0, 40, 'first planning words ' * 40), (100, 130, 'last planning words ' * 40)
+    (card,) = (await run({'live': live(first, last)}))[4]
+    claims = [{'conversation_id': card['id'], **claim} for claim in card['_v3_claims']['live']]
+    assert claims == [{'conversation_id': card['id'], 'start': card['started_at'], 'end': card['finished_at']}]
+    settled = {'v3_process_pending': False, 'v3_notes_written': True, 'v3_created_pending': False}
+    existing = {card['id']: {**card, **settled, 'structured': {'title': 'Venue plans', 'overview': 'Kept.'}}}
+
+    inside = (60, 80, 'rescued words about the budget ' * 60)
+    (landed,) = (await run({'live': live(first, inside, last, claims=claims)}, existing=existing))[4]
+    assert landed['id'] == card['id'] and 'budget' in _text(landed)
+    assert not any(landed.get(key) for key in ('v3_process_pending', 'v3_created_pending', 'v3_memory_pending'))
+    assert landed['structured']['title'] == 'Venue plans' and not landed.get('v3_rewrites')
+    assert landed['status'] == card['status'] and not landed.get('home_hidden')
+
+    # Without Go's check, the same words past the card would start a conversation.
+    outside = (900, 960, 'rescued words about the budget ' * 60)
+    rows = (await run({'live': live(first, last, outside, claims=claims)}, existing=existing))[4]
+    assert [row for row in rows if row['id'] != card['id'] and 'budget' in _text(row)]
+
+
+@pytest.mark.asyncio
 async def test_an_upload_over_72_hours_old_makes_no_model_call(passes, monkeypatch):  # noqa: F811
     run, prompts, _ = passes
     paid = Mock(side_effect=AssertionError('paid call'))
