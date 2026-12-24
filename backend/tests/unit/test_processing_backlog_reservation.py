@@ -320,15 +320,51 @@ def worker_reservation(reservation, monkeypatch):
     return build
 
 
-async def test_capture_deletion_after_lost_batch_checkpoint_never_refunds_or_logs_ids(worker_reservation, caplog):
+@pytest.mark.parametrize('prior', ['none', 'python', 'intake', 'reservation', 'go', 'go_absent', 'unavailable'])
+async def test_deletion_wait_preserves_source_and_skips_only_its_own_hold(
+    worker_reservation, monkeypatch, caplog, prior
+):
+    from config import go_batch
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from database.sync_content_documents import sync_content_document
+    from utils.batch_pipeline import go_backfill
+
     h = worker_reservation('audio', 7)
     h.source.update(metadata='encrypted-live', audio_path='synthetic-held.wav')
-    h.provider.side_effect = worker.cap_hold_recovery.HeldAdmissionDeferred('capture_deletion_pending')
+    h.choice.update(cursor_audio={'at': 20, 'id': 'excluded'})
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    reservations = worker.cap_hold_reservations
+    monkeypatch.setattr(reservations, 'get_firestore_client', lambda: h.client)
+    monkeypatch.setattr(go_batch, 'session_log_configured', lambda: True)
+    content = cap_hold_admission.held_content_id(UID, 'excluded')
+    receipt = Mock(return_value={'found': prior == 'go'})
+    monkeypatch.setattr(go_backfill, 'receipt', receipt)
+    if prior == 'python':
+        h.client.rows[sync_content_document(h.client, UID, content).path] = {'status': 'processing'}
+    elif prior == 'intake':
+        h.client.rows['batch_pipeline_dev_intakes', intake.JOB_PREFIX + content[:32]] = {'content_id': content}
+    elif prior == 'reservation':
+        h.client.rows[reservations._ref(UID, h.client).path] = {'entries': {'excluded': {'units': 3}}}
+    elif prior in {'go', 'go_absent', 'unavailable'}:
+        h.client.rows['batch_pipeline_dev_owners', privacy_owner_key(UID)] = {
+            'batch_engine': 'python',
+            'batch_engine_epoch': 2,
+        }
+        if prior == 'unavailable':
+            receipt.side_effect = TimeoutError
+    h.provider.side_effect = [worker.cap_hold_recovery.HeldAdmissionDeferred('capture_deletion_pending'), True]
     await worker.run(UID, continuation=True)
-    h.provider.assert_awaited_once()
-    assert h.choice['reserved'] == h.reserved and h.choice['remaining'] == 7
-    assert h.source['state'] == 'held'
+    assert h.source['state'] == 'held' and h.source['audio_path'] == 'synthetic-held.wav'
     assert 'hold_skipped' not in caplog.text
+    if prior in {'go', 'go_absent', 'unavailable'}:
+        receipt.assert_called_once_with(UID, content)
+    if prior == 'unavailable':
+        h.provider.assert_awaited_once()
+        assert h.choice['reserved'] == h.reserved and h.choice['remaining'] == 7
+        return
+    assert [call.args[1].to_dict()['name'] for call in h.provider.await_args_list] == ['excluded', 'live']
+    assert h.choice['reserved'] == {}
+    assert h.choice['remaining'] == (8 if prior in {'none', 'go_absent'} else 5)
 
 
 @pytest.mark.parametrize('kind', ['audio', 'text'])

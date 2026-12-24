@@ -279,5 +279,8 @@ type uploadReceipts struct{ *sessionstore.Store }
 
 func (r uploadReceipts) Projection(ctx context.Context, a queue.Admitting, id string) (synchttp.Status, error) {
 	u, err := r.Status(ctx, a, id)
+	if err == nil {
+		err = r.CheckReceipt(ctx, a, id)
+	}
 	return uploadStatus(u), err
 }

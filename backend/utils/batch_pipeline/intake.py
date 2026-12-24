@@ -1304,6 +1304,7 @@ async def accept_upload(
             context,
             language,
             policy,
+            deletion_mode,
             (
                 _coalescing_group,
                 previous,
@@ -1321,8 +1322,7 @@ async def accept_upload(
             ),
             upload_arguments,
             evidence,
-            # A coalescing offer can ACK the raw bundle before the capture interval is checked.
-            check_overlap=check_overlap or deletion_mode == 'on',
+            check_overlap=check_overlap,
         )
         if held_response is not None:
             return held_response
@@ -2012,14 +2012,15 @@ async def _coalescing_try_offer(
     context,
     language,
     policy,
+    deletion_mode: str,
     eligibility: tuple,
     arguments: dict,
     evidence: IntakeRouteEvidence | None,
     *,
     check_overlap: bool = False,
 ) -> JSONResponse | None:
-    if check_overlap:
-        # The unbound iOS lane compares and admits the same original bundle.
+    if check_overlap or deletion_mode == 'on':
+        # Do not acknowledge a bundle before checking its original capture intervals.
         return None
     if upload_capture_trust(arguments.get('intake_context')) == 'untrusted':
         return None  # Do not pack independent unknown-date sources together.

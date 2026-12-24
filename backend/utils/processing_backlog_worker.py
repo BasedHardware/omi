@@ -230,9 +230,18 @@ async def _process(uid, item) -> AttemptOutcome:
         recovered = await cap_hold_recovery.recover_selected(uid, snap)
     except cap_hold_recovery.HeldAdmissionDeferred as error:
         if error.reason == 'capture_deletion_pending':
-            # A prior batch admission may have committed before the hold checkpoint
-            # failed. Preserve the reservation until ownership is unambiguous.
-            return AttemptOutcome.RETRY
+            # A prior handoff can commit before the hold checkpoint. Keep its debit,
+            # but never let an unowned hold starve the rest of the owner's choice.
+            try:
+                admitted = _legacy_started(snap.to_dict() or {}) or await run_blocking(
+                    db_executor, cap_hold_reservations.admission_exists, uid, item['id']
+                )
+            except Exception as exc:
+                logger.warning(
+                    'event=processing_backlog outcome=receipt_unavailable exception_type=%s', type(exc).__name__
+                )
+                return AttemptOutcome.RETRY
+            return AttemptOutcome.DEFERRED if admitted else AttemptOutcome.SKIPPED
         logger.warning('event=processing_backlog outcome=hold_skipped reason=%s', error.reason)
         return AttemptOutcome.SKIPPED
     return AttemptOutcome.COMPLETE if recovered else AttemptOutcome.RETRY
@@ -328,7 +337,7 @@ async def run(
             backlog_release.source.reset(token_source)
             backlog_release.normal_priority.reset(token_priority)
         if outcome is AttemptOutcome.SKIPPED:
-            # Never admitted (privacy fence or unsupported Go missing target): keep the hold intact,
+            # Proven unadmitted: keep the hold intact,
             # clear the reservation, and refund the units reserved for it in one fenced checkpoint.
             return await save(_skip_refund_updates(job, item))
         if outcome in (AttemptOutcome.COMPLETE, AttemptOutcome.DEFERRED):

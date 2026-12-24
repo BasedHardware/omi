@@ -66,16 +66,22 @@ func (s *Store) ConfigureCaptureFence(now clock.Clock, docs *docstore.Store, reg
 // A purge may already have replaced the source session. Check both in
 // one snapshot, including notices whose range has not been filled in yet.
 // Closed sessions have a trimmed range in the purge log (see closedEdge).
-const captureOverlapSQL = `WITH candidates AS (
+const captureOverlapSQL = `WITH spans AS (SELECT $3::double precision AS lo,$4::double precision AS hi),` + captureCandidates
+
+const receiptOverlapSQL = `WITH spans AS MATERIALIZED (
+ SELECT capture_start_s AS lo,capture_end_s AS hi FROM session_chunks
+ WHERE uid=$1 AND upload_ids @> ARRAY[$3::text]),` + captureCandidates
+
+const captureCandidates = ` candidates AS (
  SELECT s.deleted_at IS NOT NULL OR p.uid IS NOT NULL AS blocked, candidate.id AS source
  FROM sessions s CROSS JOIN LATERAL (
  SELECT DISTINCT id FROM unnest(ARRAY[s.conversation_id,NULLIF(s.target_conversation_id,''),s.session_id]) id WHERE id IS NOT NULL
  ) candidate LEFT JOIN session_privacy_purges p ON p.uid=s.uid AND p.conversation_id=candidate.id
- WHERE s.uid=$1 AND s.session_id<>$2 AND s.capture_start_s<$4 AND s.capture_end_s>$3
+ WHERE s.uid=$1 AND s.session_id<>$2 AND EXISTS (SELECT FROM spans WHERE s.capture_start_s<hi AND s.capture_end_s>lo)
  UNION ALL
  SELECT true,p.conversation_id FROM session_privacy_purges p
- WHERE p.uid=$1 AND p.conversation_id<>'' AND p.capture_start_s<$4+` + pg.CapturePadding + `
- AND p.capture_end_s>$3-` + pg.CapturePadding + `
+ WHERE p.uid=$1 AND p.conversation_id<>'' AND EXISTS (SELECT FROM spans WHERE p.capture_start_s<hi+` + pg.CapturePadding + `
+ AND p.capture_end_s>lo-` + pg.CapturePadding + `)
  LIMIT 9)
  SELECT COALESCE(bool_or(blocked),false),array_agg(source) FROM candidates`
 
@@ -193,6 +199,29 @@ func (s *Store) checkReplay(ctx context.Context, tx pgx.Tx, a queue.Admitting, c
 		if guardErr := s.checkCapture(ctx, tx, a, &row, "admit"); guardErr != nil {
 			return guardErr
 		}
+	}
+	return nil
+}
+
+// CheckReceipt guards only replay and WAL receipt lookup. A matching handle
+// skips admission, and a deletion may still be in transit to Postgres.
+func (s *Store) CheckReceipt(ctx context.Context, a queue.Admitting, handle string) error {
+	mode := s.CaptureFence.Current(ctx)
+	if mode == "off" {
+		return nil
+	}
+	if err := a.Err(); err != nil {
+		return err
+	}
+	var ids []string
+	var blocked bool
+	err := s.pool.QueryRow(ctx, receiptOverlapSQL, a.Tenant(), "", handle).Scan(&blocked, &ids)
+	if mode != "unknown" && err == nil && !blocked && len(ids) <= 8 &&
+		(len(ids) == 0 || s.checkSourceMarkers(ctx, a, ids) == nil) {
+		return nil
+	}
+	if s.CaptureFence.Blocks("receipt", mode) {
+		return session.ErrCapturePending
 	}
 	return nil
 }

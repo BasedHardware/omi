@@ -92,9 +92,33 @@ def pending(uid, row, meta, context=None) -> bool:
     return current != 'shadow' and reason != 'allow'
 
 
+def _indexed_lineage(user, transaction, cid):
+    # Smart merge redirects the donor without rewriting the day index. A deleted
+    # donor with a valid redirect is not itself proof of user deletion.
+    seen = set()
+    for _ in range(17):  # Up to 16 donors and one survivor.
+        if not isinstance(cid, str) or not cid or '/' in cid or cid in seen:
+            return 'unknown'
+        seen.add(cid)
+        marker = user.collection('deleted_conversations').document(cid)
+        if marker.get(transaction=transaction, field_paths=['deleted']).exists:
+            return 'deleted'
+        ref = user.collection('conversations').document(cid)
+        card = ref.get(
+            transaction=transaction, field_paths=['deleted', 'sync_merged_into', 'smart_merge.role']
+        ).to_dict()
+        if card is None:
+            return 'unknown'
+        cid = card.get('sync_merged_into')
+        if cid is None:
+            if (card.get('smart_merge') or {}).get('role') == 'donor':
+                return 'unknown'
+            return 'deleted' if card.get('deleted') else 'allow'
+    return 'unknown'
+
+
 def _overlap(user, span, transaction, index):
     # Day buckets survive deletion of the parent. Do not use the normal merge gap here.
-    markers = user.collection('deleted_conversations')
     overlaps = 0
     for row in index.read(span):
         if row['started_at'] >= span['finished_at'] or row['finished_at'] <= span['started_at']:
@@ -102,8 +126,9 @@ def _overlap(user, span, transaction, index):
         overlaps += 1
         if overlaps > 8:
             return 'unknown'
-        if markers.document(row['id']).get(transaction=transaction, field_paths=['deleted']).exists:
-            return 'deleted'
+        reason = _indexed_lineage(user, transaction, row['id'])
+        if reason != 'allow':
+            return reason
     return 'allow'
 
 
@@ -150,7 +175,8 @@ def guard_upload(uid, units, directory, current):
     index = None
     with closing(units), SpooledTemporaryFile(max_size=8 << 20, dir=directory) as spool:
         pending = []
-        for unit in units:
+        total = 0
+        for count, unit in enumerate(units, 1):
             try:
                 if index is None:
                     user = get_data_plane_firestore_client().collection('users').document(uid)
@@ -161,11 +187,14 @@ def guard_upload(uid, units, directory, current):
                 reason = _overlap(user, _span(start, unit.duration_seconds), None, index)
             except Exception:
                 reason = 'lookup_failed'
+            total += len(unit.wav)
+            if reason == 'allow' and (count > 128 or total > _MAX_BUNDLE_BYTES):
+                reason = 'bundle_limit'
             _DECISIONS.labels('admit', current, reason).inc()
             if current == 'shadow':
                 yield unit
                 continue
-            if reason != 'allow' or len(pending) >= 128 or spool.tell() + len(unit.wav) > _MAX_BUNDLE_BYTES:
+            if reason != 'allow':
                 raise CaptureDeletionPending
             pending.append((replace(unit, wav=b''), spool.write(unit.wav)))
         spool.seek(0)

@@ -113,8 +113,6 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         if status != 'ready':
             return False
     if await run_blocking(db_executor, capture_deletion_fence.pending, uid, row, meta):
-        if row.get('piece_receipts') or row.get('processed_paths'):
-            return False  # Recovery already started. Never refund a spent reservation as unadmitted.
         raise HeldAdmissionDeferred('capture_deletion_pending')
     if not row.get('piece_receipts') and not await run_blocking(
         db_executor, _new_dispatch_allowed, uid, lane, meta.get('sync_lane') == 'backfill'
@@ -607,8 +605,8 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
                 admitted.outcome in ('privacy_blocked', 'deferred', 'capture_deletion_pending')
                 and not admitted.retry_owner
             ):
-                # Keep the hold, release the lease in finally. Deletion waits preserve
-                # the reservation because an earlier admission may already own it.
+                # Keep the hold and release the lease. The backlog worker checks
+                # for a lost handoff before returning any deletion-wait reservation.
                 raise HeldAdmissionDeferred(admitted.outcome)
             if admitted.outcome not in ('admitted', 'already_admitted'):
                 return False

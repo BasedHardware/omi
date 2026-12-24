@@ -249,3 +249,28 @@ func TestCaptureDeletionSharedRecording(t *testing.T) {
 		t.Fatal("unexpected new source")
 	}
 }
+
+func TestCaptureDeletionAlreadyFlushed(t *testing.T) {
+	f, wire := capturePair(t, "on")
+	if got := f.post(f.uid, wire); got != 200 {
+		t.Fatal(got)
+	}
+	f.settle()
+	for range 2 {
+		if err := f.publishExternal(f.runtime.writer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := session.Key(f.uid, wire.Chunks[0].Capture, sha256.Sum256(f.audio))
+	f.scope(func(a queue.Admitting) error {
+		status, err := f.store.Status(t.Context(), a, key.UploadID())
+		if err != nil || status.Status != "completed" || status.Result == nil {
+			t.Fatalf("not published: %+v %v", status, err)
+		}
+		f.writeTombstone(f.sid)
+		if err := f.store.CheckReceipt(t.Context(), a, key.UploadID()); !errors.Is(err, session.ErrCapturePending) {
+			t.Fatalf("released stale receipt: %v", err)
+		}
+		return nil
+	})
+}

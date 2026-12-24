@@ -31,9 +31,10 @@ Python checks the upload bundle before dispatch and reads assignment day buckets
 again in the assignment transaction. Enforcement spools up to 128 units and
 256 MiB per bundle. A held source also needs consistent target, recording
 lineage and bounds before either batch or legacy recognition. Ambiguous or
-shared sources stay held. A retained reservation can delay later holds.
+shared sources stay held. Check for an earlier handoff before refunding a reservation. If that
+check fails the queue waits. Otherwise skip this source and continue.
 
-A synchronous ambiguous upload returns HTTP 503 with
+An ambiguous upload or receipt lookup returns HTTP 503 with
 `sync_capture_deletion_pending`. Keep the original and retry. A wait discovered
 after admission prevents publication and reports `capture_deletion_pending`.
 Existing final decisions for proven deletions still apply. The guard cannot

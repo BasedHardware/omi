@@ -65,6 +65,41 @@ def test_explicit_target_never_bypasses_a_deleted_overlap_on_replan(monkeypatch,
     assert store.rows == before
 
 
+@pytest.mark.parametrize(
+    'end', ['marker', 'middle_marker', 'missing', 'cycle', 'broken', 'deleted', 'too_long', 'live']
+)
+def test_stale_index_follows_donors_inside_the_assignment_transaction(monkeypatch, end):
+    monkeypatch.setattr(fence, 'mode', lambda: 'on')
+    store = StrictFirestore()
+    intake(store, chunk('d0', 1000))
+    for i in range(16):
+        store.rows['users', 'u', 'conversations', f'd{i}'] = dict(deleted=True, sync_merged_into=f'd{i+1}')
+    survivor = chunk('d16', 1000)
+    store.rows['users', 'u', 'conversations', 'd16'] = survivor
+    if end in ('marker', 'middle_marker'):
+        store.rows['users', 'u', 'deleted_conversations', 'd16' if end == 'marker' else 'd7'] = {}
+    elif end == 'missing':
+        del store.rows['users', 'u', 'conversations', 'd16']
+    elif end == 'cycle':
+        store.rows['users', 'u', 'conversations', 'd8']['sync_merged_into'] = 'd0'
+    elif end == 'broken':
+        survivor['smart_merge'] = {'role': 'donor'}
+    elif end == 'deleted':
+        survivor['deleted'] = True
+    elif end == 'too_long':
+        survivor['sync_merged_into'] = 'd17'
+        store.rows['users', 'u', 'conversations', 'd17'] = chunk('d17', 1000)
+    else:
+        result, _, _ = intake(store, chunk('retry', 1001), target_id='d16')
+        assert result['id'] == 'd16'
+        return
+    before = deepcopy(store.rows)
+    with pytest.raises(SyncAssignmentConflict) as exc:
+        intake(store, chunk('retry', 1001))
+    assert exc.value.subtype == 'capture_deletion_pending'
+    assert store.rows == before
+
+
 def test_shared_control_handles_rollback_and_cache_failure(monkeypatch):
     store = StrictFirestore()
     key = ('rollout_cohorts', '_ramp_capture_deletion_fence')
@@ -187,4 +222,21 @@ def test_large_checked_upload_replays_exact_units_and_closes_private_spool(captu
     with pytest.raises(fence.CaptureDeletionPending):
         next(fence.guard_upload('u', (u for u in [unit, unit]), tmp_path, 'on'))
     assert not list(tmp_path.iterdir())
+    count = fence._DECISIONS.labels('admit', 'shadow', 'bundle_limit')
+    before = count._value.get()
     assert list(fence.guard_upload('u', (u for u in [unit, unit]), tmp_path, 'shadow')) == [unit, unit]
+    assert count._value.get() == before + 1
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'on'])
+def test_bundle_limit_counts_the_129th_unit_in_both_modes(capture, tmp_path, mode):
+    unit = audio_unit(1000, bytes(20))
+    count = fence._DECISIONS.labels('admit', mode, 'bundle_limit')
+    before = count._value.get()
+    guarded = fence.guard_upload('u', (unit for _ in range(129)), tmp_path, mode)
+    if mode == 'shadow':
+        assert len(list(guarded)) == 129
+    else:
+        with pytest.raises(fence.CaptureDeletionPending):
+            next(guarded)
+    assert count._value.get() == before + 1

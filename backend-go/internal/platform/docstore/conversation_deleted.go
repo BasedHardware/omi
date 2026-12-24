@@ -18,7 +18,11 @@ func (t *Tx) CaptureDeleted(uid, id string) (bool, error) {
 }
 
 func (t *Tx) followDeletion(uid, id string, capture bool) (bool, error) {
-	for hop := range maxMergeHops {
+	limit := maxMergeHops
+	if capture {
+		limit++
+	} // 16 donors plus the final live row.
+	for hop := range limit {
 		if capture || hop > 0 {
 			if gone, err := t.deletionMarker(uid, id); err != nil || gone {
 				return gone, err
@@ -39,7 +43,7 @@ func (t *Tx) followDeletion(uid, id string, capture bool) (bool, error) {
 		if !exists {
 			return !capture || hop != 0, nil
 		}
-		if !data.Deleted || data.MergedInto == "" {
+		if data.MergedInto == "" || (!capture && !data.Deleted) {
 			return data.Deleted, nil
 		}
 		id = data.MergedInto
