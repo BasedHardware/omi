@@ -114,7 +114,8 @@ class SuperwallPaywallPage extends StatefulWidget {
     const placement = SuperwallService.checkoutAbandonedPlacement;
     if (!await SuperwallService.wouldPresent(placement, {'source': source, 'interval': 'year'})) return false;
     if (!context.mounted) return false;
-    final result = await routeToPage(context, SuperwallPaywallPage(source: source, placement: placement));
+    final result =
+        await routeToPage(context, SuperwallPaywallPage(source: source, placement: placement), fullWindow: true);
     return result == true;
   }
 

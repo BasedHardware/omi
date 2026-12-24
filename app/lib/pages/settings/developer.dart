@@ -360,7 +360,7 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
           canPop: !dirty,
           onPopInvokedWithResult: (didPop, _) async {
             if (didPop) return;
-            if (await _confirmDiscard(provider) && context.mounted) Navigator.of(context).pop();
+            if (await _confirmDiscard(provider) && context.mounted) omiPop(context);
           },
           child: GestureDetector(
             onTap: () => FocusScope.of(context).unfocus(),

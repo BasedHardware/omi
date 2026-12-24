@@ -351,7 +351,11 @@ class _ConversationListItemState extends State<ConversationListItem> {
       if (result is Map && result['deleted'] == true) return;
       bool stillExists = provider.conversations.any((c) => c.id == widget.conversation.id);
       if (stillExists) {
-        String newTitle = context.read<ConversationDetailProvider>().conversation.structured.title;
+        // The detail provider is shared: by now it may hold the conversation of the next row tapped,
+        // whose title is not this one's.
+        final open = context.read<ConversationDetailProvider>().conversationOrNull;
+        if (open == null || open.id != widget.conversation.id) return;
+        final newTitle = open.structured.title;
         if (startingTitle != newTitle) {
           widget.conversation.structured.title = newTitle;
           provider.upsertConversation(widget.conversation);
@@ -433,6 +437,11 @@ class _ConversationListItemState extends State<ConversationListItem> {
       });
     }
 
+    return OmiPaneSelection(paneKey: widget.conversation.id, builder: _buildRow);
+  }
+
+  /// [openBeside]: this conversation is open in the pane beside the list.
+  Widget _buildRow(BuildContext context, bool openBeside) {
     return RepaintBoundary(
       child: Selector<ConversationProvider,
           ({int visualSignature, bool isSelectionMode, bool isSelected, bool isMerging, bool isEligible})>(
@@ -488,7 +497,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                     duration: const Duration(milliseconds: 200),
                     opacity: (isSelectionMode && !isEligible) ? 0.6 : 1.0,
                     child: Semantics(
-                      selected: isSelectionMode ? isSelected : null,
+                      selected: isSelectionMode ? isSelected : (openBeside ? true : null),
                       child: HomeSwipeDelete(
                         enabled: !isSelectionMode && !isMerging && !_isLive && widget.homeEpisode == null,
                         // One delete path (D5): confirm unless opted out, then Undo. The confirm
@@ -513,7 +522,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                             duration: const Duration(milliseconds: 200),
                             width: double.maxFinite,
                             decoration: BoxDecoration(
-                              color: isSelected
+                              color: isSelected || (openBeside && !isSelectionMode)
                                   ? OmiColors.surface3
                                   : (isSelectionMode && !isEligible)
                                       ? OmiColors.surface2

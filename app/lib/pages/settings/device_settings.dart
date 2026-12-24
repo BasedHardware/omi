@@ -301,6 +301,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
               latestFirmwareDetails: provider.latestOmiGlassFirmwareDetails,
             )
           : FirmwareUpdate(device: provider.pairedDevice),
+      fullWindow: true,
     );
   }
 
@@ -312,7 +313,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       confirmLabel: context.l10n.rollBack,
     );
     if (!confirmed || !mounted) return;
-    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice, isRollback: true));
+    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice, isRollback: true), fullWindow: true);
   }
 
   Future<void> _openChargingHelp(DeviceProvider provider) async {
@@ -359,7 +360,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   }
 
   void _leaveConnect() {
-    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+    if (mounted && Navigator.of(context).canPop()) omiPop(context);
   }
 
   // Forget and unpair. Neither can be undone, so both confirm every time (ux-contract §4).
@@ -375,7 +376,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   }
 
   void _leavePage() {
-    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+    if (mounted && Navigator.of(context).canPop()) omiPop(context);
   }
 
   Future<void> _forgetDevice(DeviceProvider provider) async {
@@ -526,7 +527,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.graduationCap),
             title: l10n.deviceTutorial,
-            onTap: () => routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true)),
+            onTap: () =>
+                routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true), fullWindow: true),
           ),
         // Ray-Ban Meta: on-demand photo capture. The Meta AI app manages its firmware, so the
         // update rows are hidden for it.

@@ -260,6 +260,7 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
     const TypedEvents().emit(PaywallVariantFallback(variant: PaywallVariantFallbackVariant.web, reason: reason));
     Navigator.of(context).pushReplacement(
       omiPageRoute(
+        fullWindow: true,
         builder: (_) => UsagePage(showUpgradeDialog: true, paywallSource: widget.source, forceNativePaywall: true),
       ),
     );

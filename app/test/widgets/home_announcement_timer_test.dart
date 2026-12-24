@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart' show User, UserMetadata;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,9 +18,15 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/chat/chat_route.dart';
+import 'package:omi/pages/chat/page.dart';
+import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/home/page.dart';
+import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
@@ -156,6 +164,96 @@ void main() {
         expect(start.isUtc && end.isUtc && !end.isBefore(start), isTrue);
         expect(analytics.events['Pendant Reconnect Nudge Shown']!['event_id'], isNotEmpty);
         await _disposeHomePage(tester);
+      });
+    }
+  });
+
+  group('Home in two panes', () {
+    setUpAll(loadFonts);
+    for (final brightness in Brightness.values) {
+      testWidgets('Ask Omi rests beside Home, and a conversation opens beside it (${brightness.name})', (tester) async {
+        _stubPlugins();
+        await installCrashlyticsRecorder();
+        tester.view.physicalSize = const Size(466, 678);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final palette = OmiColors.active;
+        OmiColors.active = OmiColors.forBrightness(brightness);
+        addTearDown(() => OmiColors.active = palette);
+        PackageInfo.setMockInitialValues(
+            appName: 'Omi', packageName: 'com.omi.test', version: '1', buildNumber: '1', buildSignature: '');
+        await tester.runAsync(() async {
+          await JourneyHermeticBoot.start(extraPrefs: {'onboardingCompleted': true, 'aiConsentGiven': true});
+          try {
+            await ServiceManager.init();
+          } catch (_) {}
+        });
+        addTearDown(JourneyHermeticBoot.stop);
+        const boundary = ValueKey('home_panes_render');
+        final panes = OmiPanesController();
+        await JourneyHermeticBoot.pumpPage(tester,
+            page: OmiPaneHost(primary: const HomePage(), companion: (_) => const ChatPage(resting: true)),
+            providers: [
+              ..._homeProviders(),
+              ChangeNotifierProvider<ConversationProvider>(create: (_) => seededHomeConversationProvider()),
+              ChangeNotifierProxyProvider2<AppProvider, ConversationProvider, ConversationDetailProvider>(
+                create: (_) => ConversationDetailProvider(
+                  fetchConversation: (_) async => null,
+                  fetchEnabledSummaryApps: () async => [],
+                  fetchSuggestedSummaryApps: (_) async => [],
+                ),
+                update: (_, apps, conversations, detail) => detail!..setProviders(apps, conversations),
+              ),
+            ],
+            appBuilder: (page) => RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  navigatorKey: globalNavigatorKey,
+                  navigatorObservers: [panes],
+                  debugShowCheckedModeBanner: false,
+                  localizationsDelegates: AppLocalizations.localizationsDelegates,
+                  supportedLocales: const [Locale('en')],
+                  theme: renderEvidenceTheme(brightness: brightness),
+                  builder: (_, child) => OmiPanes(controller: panes, child: child!),
+                  onGenerateRoute: (_) => omiPageRoute<void>(builder: (_) => page),
+                )));
+        await settleRenderFrames(tester);
+        final askBar = find.descendant(of: find.byType(HomePage), matching: find.byType(HomeChatBarBackdrop));
+        expect(askBar, findsOneWidget, reason: 'one pane: Home keeps its bar');
+        expect(find.byType(ChatPage), findsNothing);
+        await captureRenderFrame(tester, '001-mobile-ios-duo-closed-home-${brightness.name}', boundaryKey: boundary);
+
+        tester.view.physicalSize = const Size(890, 626);
+        await settleRenderFrames(tester, frames: 12);
+        expect(askBar, findsNothing, reason: 'Ask Omi is beside it');
+        expect(tester.getRect(find.byType(ChatPage)), const Rect.fromLTRB(445, 0, 890, 626));
+        expect(find.byKey(const Key('chat_close')), findsNothing, reason: 'nothing opened it');
+        expect(find.byType(ConversationDetailPage), findsNothing);
+        expect(globalNavigatorKey.currentState!.canPop(), isFalse);
+        await captureRenderFrame(tester, '002-mobile-ios-duo-home-ask-omi-${brightness.name}', boundaryKey: boundary);
+
+        await tester.tap(find.byType(ConversationListItem).first);
+        await settleRenderFrames(tester, frames: 20);
+        expect(tester.getTopLeft(find.byType(ConversationDetailPage)).dx, 445);
+        expect(askBar, findsOneWidget, reason: 'Ask Omi is covered, so Home offers it again');
+        await captureRenderFrame(tester, '003-mobile-ios-duo-home-detail-${brightness.name}', boundaryKey: boundary);
+
+        unawaited(openChatSheet(tester.element(find.byType(ConversationDetailPage)), const ChatPage()));
+        await settleRenderFrames(tester, frames: 20);
+        expect(tester.getTopLeft(find.byType(ConversationDetailPage)).dx, 0);
+        expect(tester.getTopLeft(find.byType(ChatPage)).dx, 445);
+        expect(find.byKey(const Key('chat_close')), findsOneWidget);
+        await captureRenderFrame(tester, '004-mobile-ios-duo-detail-chat-${brightness.name}', boundaryKey: boundary);
+
+        tester.view.physicalSize = const Size(626, 890);
+        await settleRenderFrames(tester, frames: 12);
+        await captureRenderFrame(tester, '005-mobile-ios-duo-upright-chat-${brightness.name}', boundaryKey: boundary);
+
+        HomeNavigation.returnHome(tester.element(find.byType(HomePage, skipOffstage: false)));
+        await settleRenderFrames(tester, frames: 20);
+        await captureRenderFrame(tester, '006-mobile-ios-duo-upright-home-${brightness.name}', boundaryKey: boundary);
+        await _disposeHomePage(tester);
+        await tester.pump(const Duration(seconds: 5));
       });
     }
   });

@@ -77,6 +77,10 @@ class ChatPage extends StatefulWidget {
   final bool autoStartVoice;
   final ChatPageContext? initialChatContext;
 
+  /// Beside Home with nothing opened yet. It has no close control, and nothing happens on its own
+  /// that the reader would only expect after opening chat: no health sync, no plans sheet.
+  final bool resting;
+
   const ChatPage({
     super.key,
     this.isPivotBottom = false,
@@ -84,6 +88,7 @@ class ChatPage extends StatefulWidget {
     this.initialDraft,
     this.autoStartVoice = false,
     this.initialChatContext,
+    this.resting = false,
   });
 
   @override
@@ -91,6 +96,10 @@ class ChatPage extends StatefulWidget {
 }
 
 class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+  /// The chat that owns read-aloud. A closing chat outlives the one that takes over while it slides
+  /// away, and must not switch the new one's off.
+  static ChatPageState? _reader;
+
   TextEditingController textController = TextEditingController();
   late ScrollController scrollController;
   late FocusNode textFieldFocusNode;
@@ -148,6 +157,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     textFieldFocusNode = FocusNode();
     textFieldFocusNode.addListener(() {
       if (textFieldFocusNode.hasFocus) {
+        if (widget.resting) _syncHealthOnce();
         // Keep the live edge visible when the keyboard opens only if the reader is following.
         _scheduleModeAwareScroll(delayMs: 300, animated: true);
       }
@@ -158,6 +168,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       if (!mounted) return;
       var provider = context.read<MessageProvider>();
       _messageProvider = provider;
+      _reader = this;
       provider.readAloud.active = true;
       // Listen for quota exceeded from any send path (text or voice)
       provider.addListener(_onMessageProviderChanged);
@@ -172,7 +183,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
         setState(() => _chatScope = widget.initialChatContext);
       }
       // Sync Apple Health data if connected (ensures fresh data for health queries)
-      _syncAppleHealthIfConnected();
+      if (!widget.resting) _syncHealthOnce();
       // Auto-start voice recording if requested (e.g., from home chat bar mic button)
       if (widget.autoStartVoice && _isInitialLoad) {
         _runLater(const Duration(milliseconds: 300), () {
@@ -217,6 +228,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   void _onMessageProviderChanged() {
     final provider = context.read<MessageProvider>();
     _observeMessagesForAutoScroll(provider);
+    // At rest a limit reached earlier waits until the reader sends something here.
+    if (widget.resting && _sendTurn == 0) return;
     if (mounted && provider.isChatQuotaExceeded && !_quotaSheetShown) {
       _quotaSheetShown = true;
       if (provider.chatAtCap == null) _showPlansSheetOnQuotaExceeded();
@@ -254,14 +267,17 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final readAloud = _messageProvider?.readAloud;
-    if (readAloud == null) return;
+    if (readAloud == null || _reader != this) return;
     readAloud.active = state == AppLifecycleState.resumed;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _messageProvider?.readAloud.active = false;
+    if (_reader == this) {
+      _reader = null;
+      _messageProvider?.readAloud.active = false;
+    }
     _messageProvider?.removeListener(_onMessageProviderChanged);
     _cancelOwnedLifecycleTimers();
     _latestJumpIdleTimer?.cancel();
@@ -304,6 +320,14 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     _ownedLifecycleTimers.clear();
   }
 
+  bool _healthSynced = false;
+
+  void _syncHealthOnce() {
+    if (_healthSynced) return;
+    _healthSynced = true;
+    _syncAppleHealthIfConnected();
+  }
+
   void _syncAppleHealthIfConnected() async {
     final appleHealthService = AppleHealthService();
     if (appleHealthService.isAvailable) {
@@ -321,6 +345,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final docked = widget.resting || OmiPanes.isDocked(context);
 
     return ChatEntrance(
       child: Selector2<MessageProvider, ConnectivityProvider, Object>(
@@ -358,11 +383,12 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           return AnimatedContainer(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOut,
-            color: isGlass ? Colors.transparent : OmiColors.surface0,
+            // Docked there is no page underneath to look through to.
+            color: isGlass && !docked ? Colors.transparent : OmiColors.surface0,
             child: Scaffold(
               key: scaffoldKey,
               backgroundColor: Colors.transparent,
-              appBar: ChatHeader(provider: provider),
+              appBar: ChatHeader(provider: provider, docked: docked, closable: !widget.resting),
               endDrawer: ChatAppsDrawer(
                 onSelectApp: (id) => _handleAppSelection(id, context.read<AppProvider>()),
                 onEnableApps: _navigateToChatAppsPage,
@@ -1162,7 +1188,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   /// Disables a chat app everywhere, with Undo (the same action as Disable on its detail page).
   Future<void> _disableChatApp(App app) async {
     final messageProvider = context.read<MessageProvider>();
-    Navigator.of(context).maybePop(); // close the drawer so the Undo toast is visible
+    scaffoldKey.currentState?.closeEndDrawer(); // close the drawer so the Undo toast is visible
     await disableAppWithUndo(
       context,
       app,

@@ -288,7 +288,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
       return;
     }
     final show = widget.onShowRange;
-    Navigator.of(context).pop();
+    omiPop(context);
     show?.call(range.start, range.end);
   }
 

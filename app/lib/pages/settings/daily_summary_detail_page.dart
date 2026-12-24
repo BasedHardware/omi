@@ -222,7 +222,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
         source: analyticsSource,
       );
       OmiFeedback.confirm(context, context.l10n.recapDeletedSnackbar);
-      Navigator.pop(context, {'deleted': true, 'summaryId': widget.summaryId});
+      omiPop(context, {'deleted': true, 'summaryId': widget.summaryId});
     } else {
       PlatformManager.instance.analytics.dailySummaryDeleteFailed(
         summaryId: widget.summaryId,
@@ -333,7 +333,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
               action: OmiButton.secondary(
                 label: context.l10n.goBack,
                 size: OmiButtonSize.compact,
-                onPressed: () => Navigator.pop(context),
+                onPressed: () => omiPop(context),
               ),
             ),
           ),
