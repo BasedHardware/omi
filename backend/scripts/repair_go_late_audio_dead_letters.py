@@ -10,6 +10,8 @@ has no notes to the ordinary v3 sweep, which finishes it exactly like a first fi
 call, or no model call under the task word minimum. Cards never delivered before then run their ordinary derived
 effects once. It writes no transcript, title, audio, sync or privacy field.
 
+A recording with no card to release is left alone, with its failure and its Retry: no v3 sweep would write its notes.
+
 Firestore cannot prove that Go finished an upload, so ``--go-done`` lists the settled ones from SQL, one
 ``uid,conversation_id,session_id,revision`` line each. A row whose published revision differs is left.
 
@@ -37,8 +39,7 @@ from google.cloud import firestore
 from config import historical_tier
 from database import home_feed, legal_holds, processing_attention, redis_db
 from database._client import get_firestore_client
-from database.account_deletion_marker import account_deletion_document
-from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database.conversation_finalization_jobs import FINALIZATION_JOBS_COLLECTION
 from database.conversations_v3 import user_conversations
@@ -55,6 +56,7 @@ from utils.conversations.v3 import backfill, policy
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, MIN_TASK_WORDS, text_word_count
 
 FAILURE_CODE = 'processing_failed'
+GO_NOT_CHECKED = 'NOT CHECKED: no --go-done list, so Go may still be adding words to some of these recordings'
 PAGE = 200
 # One transaction reads and may write every card; far above any recording seen, far below Firestore's limit.
 MAX_CARDS = 200
@@ -86,7 +88,7 @@ def recording_skip(row, job_id, job):
         return reason
     if row.get('finalization_job_id') != job_id or row.get('finalization_revision') != job.get('finalization_revision'):
         return 'other_job'
-    if not (row.get('recording') and row.get('has_content') and _go_holds_only_audio(row)):
+    if not (row.get('has_content') and _go_holds_only_audio(row)):
         return 'other_shape'
     if row.get('finalization_status') != 'dead_letter':
         return 'already_repaired'
@@ -96,6 +98,24 @@ def recording_skip(row, job_id, job):
     # Go marks the row pending in the same write that adds words; the builder has not placed them yet.
     if row.get('v3_pending'):
         return 'words_landing'
+    return None
+
+
+def releasable(row):
+    """Another failed recording this script can also repair, so a card may wait for it."""
+    return not protected(row) and row.get('finalization_status') == 'dead_letter' and _go_holds_only_audio(row)
+
+
+def privacy_refusal(tx, client, uid, ids=()):
+    """The batch lane's own write fence, read live in this transaction (None: writes are allowed).
+
+    It covers a deleted, missing, migrating or private account, a blocked or purging privacy record, cloud sync
+    turned off, and each id's deletion tombstone. It writes nothing.
+    """
+    try:
+        assert_batch_write_allowed(client, tx, uid, conversation_ids=ids, live=True, allow_token_mint=False)
+    except BatchPrivacyBlocked as error:
+        return error.reason.value
     return None
 
 
@@ -137,9 +157,8 @@ def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=No
         reason = 'go_not_done'
     if reason:
         return 'skipped_' + reason, Counter(), {}
-    marker = account_deletion_document(uid, firestore_client=client).get(transaction=tx)
-    if account_deletion_marker_blocks_access(marker_exists=marker.exists, raw_status=_data(marker).get('wipe_status')):
-        return 'skipped_account_deletion', Counter(), {}
+    if reason := privacy_refusal(tx, client, uid, [rid]):
+        return 'skipped_' + reason, Counter(), {}
     hold = client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=tx)
     if (legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'):
         return 'skipped_legal_hold', Counter(), {}
@@ -157,17 +176,29 @@ def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=No
     }
     others = {r for card in failed.values() for r in card.get('v3_recording_ids') or []} - {rid}
     sources = {r: _data(rows.document(r).get(transaction=tx)) for r in sorted(others)}
+    tombstones = client.collection('users').document(uid).collection('deleted_conversations')
+    deleted = {cid for cid in failed if tombstones.document(cid).get(transaction=tx).exists}
 
-    totals, patches = Counter(), {}
+    totals, patches, waiting = Counter(), {}, 0
     for cid, card in failed.items():
-        if reason := protected(card):
+        still_failed = [
+            sources[r]
+            for r in card.get('v3_recording_ids') or []
+            if r != rid and policy.transcription_failed(sources[r])
+        ]
+        if reason := 'deleted' if cid in deleted else protected(card):
             totals['cards_left_' + reason] += 1
-        elif any(policy.transcription_failed(sources[r]) for r in card.get('v3_recording_ids') or [] if r != rid):
-            # Another of its recordings is still failed; repairing that one releases the card.
+        elif still_failed:
             totals['cards_left_other_recording_failed'] += 1
+            waiting += all(map(releasable, still_failed))
         else:
             patches[cid] = card_patch(card)
             totals.update(home_totals(card, {**card, **patches[cid]}))
+    if not patches and not waiting:
+        # Nothing would write this recording's notes, so its failure and its Retry must stay. Without the
+        # recording marker the row is itself the conversation: its owner was not on v3 at capture.
+        totals['no_cards_on_v3' if row.get('recording') else 'no_cards_not_on_v3'] += 1
+        return 'skipped_no_cards', totals, {}
     user = f'users/{uid}'
     item_path = f'{user}/processing_attention_items/{processing_attention.item_id(rid, row)}'
     item = _data(client.document(item_path).get(transaction=tx))
@@ -287,6 +318,8 @@ def dead_letters(client, since, until):
 
 
 def run(client, *, since, until, limit, apply, proof=None, record=None, stop_file=None):
+    if apply and proof is None:
+        raise ValueError('a repair needs the list of settled Go sessions')
     outcomes, totals, people = Counter(), Counter(), set()
     done, stopped = 'repaired' if apply else 'would_repair', None
     for snapshot in dead_letters(client, since, until):
@@ -307,7 +340,7 @@ def run(client, *, since, until, limit, apply, proof=None, record=None, stop_fil
     micro_usd = totals.pop('estimated_micro_usd', 0)
     return {
         'apply': apply,
-        'go_done_checked': proof is not None,
+        'go_done': 'checked' if proof is not None else GO_NOT_CHECKED,
         'stopped_by': stopped,
         'recordings': dict(sorted(outcomes.items())),
         'people': len(people),
@@ -352,8 +385,7 @@ def recorder(log):
 
 def undo_in_transaction(tx, client, uid, docs):
     """Put back each document whose repaired fields all still hold what the repair wrote."""
-    marker = account_deletion_document(uid, firestore_client=client).get(transaction=tx)
-    if account_deletion_marker_blocks_access(marker_exists=marker.exists, raw_status=_data(marker).get('wipe_status')):
+    if privacy_refusal(tx, client, uid):
         return Counter(documents_left=len(docs))
     refs = [client.document(doc['path']) for doc in docs]
     current = [_data(ref.get(transaction=tx)) for ref in refs]

@@ -9,6 +9,7 @@ from google.cloud import firestore
 
 from config import listen_reconnect
 from database import processing_attention
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.go_conversation_purge import GO_SESSION_BINDING
 from scripts import repair_go_late_audio_dead_letters as repair
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -18,6 +19,7 @@ NOW = datetime.now(timezone.utc)
 JOB = ('conversation_finalization_jobs', 'job')
 ROW = ('users', 'u', 'conversations', 'rec')
 CARD = ('users', 'u', 'conversations', 'card')
+USER = ('users', 'u')
 OTHER = ('users', 'u', 'conversations', 'rec2')
 PROOF = {('u', 'rec'): ('bss', 3)}
 
@@ -48,6 +50,7 @@ def recording(**change):
         'record_audio_closed': True,
         listen_reconnect.FIELD: {'version': 1, 'phase': 'ended'},
         'has_content': True,
+        'private_cloud_sync_enabled': True,
         'status': 'completed',
         'finalization_status': 'dead_letter',
         'finalization_job_id': 'job',
@@ -93,6 +96,7 @@ def store(job_row=None, row=None, card_row=None, **rows):
             JOB: job_row or job(),
             ROW: row,
             CARD: card_row or card(),
+            USER: {'data_protection_level': 'enhanced', 'private_cloud_sync_enabled': True},
             ('users', 'u', 'processing_attention_items', item): {'active': True, 'conversation_id': 'rec'},
             **{tuple(path.split('/')): value for path, value in rows.items()},
         },
@@ -178,7 +182,6 @@ def test_dry_run_writes_nothing():
         ({'record_upload_failed': True}, 'other_shape'),
         ({'record_audio_closed': False}, 'other_shape'),
         ({'has_content': False}, 'other_shape'),
-        ({'recording': False}, 'other_shape'),
         ({'status': 'processing'}, 'not_completed'),
         ({'v3_pending': True}, 'words_landing'),
         ({'sync_batch_session_revision': 4}, 'go_not_done'),
@@ -191,21 +194,68 @@ def test_other_recordings_are_left(change, reason):
     assert client.rows == before
 
 
+PRIVACY = 'batch_pipeline_privacy/' + privacy_owner_key('u')
+
+
 @pytest.mark.parametrize(
     'path, value, reason',
     [
-        ('account_deletions/u', {'wipe_status': 'pending'}, 'account_deletion'),
-        ('legal_holds/u', {'schema_version': 1, 'issuer': 'omi_legal', 'active': True}, 'legal_hold'),
+        ('account_deletions/u', {'wipe_status': 'pending'}, 'account_deleted'),
+        ('users/u', {'migration_status': {'target_level': 'standard'}}, 'data_protection_changed'),
+        ('users/u', {'data_protection_level': 'private'}, 'data_protection_changed'),
+        ('users/u', {'private_cloud_sync_enabled': False}, 'recording_privacy_changed'),
+        (PRIVACY, {'blocked': True}, 'privacy_generation_changed'),
+        (PRIVACY, {'purging': True}, 'privacy_generation_changed'),
+        ('users/u/deleted_conversations/rec', {}, 'conversation_deleted'),
+        ('legal_holds/u', {'active': True}, 'legal_hold'),
     ],
 )
-def test_account_fences(monkeypatch, path, value, reason):
-    client = store(**{path: value})
-    if reason == 'account_deletion':
-        monkeypatch.setattr(repair, 'account_deletion_document', lambda uid, firestore_client: client.document(path))
-    else:
-        monkeypatch.setattr(repair.legal_holds, 'validate_legal_hold_snapshot', lambda hold: hold.to_dict())
+def test_account_and_deletion_fences(monkeypatch, path, value, reason):
+    monkeypatch.setattr(repair.legal_holds, 'validate_legal_hold_snapshot', lambda hold: hold.to_dict())
+    client = store()
+    client.rows[tuple(path.split('/'))] = value
+    before = {key: dict(row) for key, row in client.rows.items()}
     assert go(client)['recordings'] == {'skipped_' + reason: 1}
-    assert client.rows[ROW]['finalization_status'] == 'dead_letter'
+    assert client.rows == before
+
+
+def test_missing_account_is_refused():
+    client = store()
+    del client.rows[USER]
+    assert go(client)['recordings'] == {'skipped_account_missing': 1}
+
+
+@pytest.mark.parametrize(
+    'row, card_row, count',
+    [
+        ({'claims': []}, {}, 'no_cards_on_v3'),
+        ({'claims': None}, {}, 'no_cards_on_v3'),
+        ({'recording': None, 'claims': None}, {}, 'no_cards_not_on_v3'),
+        ({}, {'v3_process_failed': False}, 'no_cards_on_v3'),
+        ({}, {'v3_process_failure_reason': 'outline'}, 'no_cards_on_v3'),
+        ({}, {'v3_derived': False}, 'no_cards_on_v3'),
+        ({}, {'deleted': True}, 'no_cards_on_v3'),
+    ],
+)
+def test_recording_without_a_card_to_release_keeps_its_failure(row, card_row, count):
+    client = store(row=recording(**row), card_row=card(**card_row))
+    before = {path: dict(value) for path, value in client.rows.items()}
+    report = go(client)
+    assert report['recordings'] == {'skipped_no_cards': 1} and report[count] == 1 and report['people'] == 0
+    assert client.rows == before
+
+
+def test_deleted_card_is_left_while_its_sibling_is_released():
+    claims = [{'conversation_id': cid, 'start': 0, 'end': 9} for cid in ('card', 'gone')]
+    client = store(row=recording(claims=claims))
+    gone = ('users', 'u', 'conversations', 'gone')
+    client.rows[gone] = card(id='gone')
+    before = dict(client.rows[gone])
+    client.rows[('users', 'u', 'deleted_conversations', 'gone')] = {}
+    report = go(client)
+    assert report['recordings'] == {'repaired': 1} and report['cards_left_deleted'] == 1
+    assert client.rows[gone] == before
+    assert client.rows[CARD]['v3_process_pending'] is True
 
 
 @pytest.mark.parametrize('change', [{'last_failure_code': 'other'}, {'status': 'completed'}])
@@ -214,30 +264,37 @@ def test_other_jobs_are_left(change):
 
 
 @pytest.mark.parametrize(
-    'change',
+    'change, reason',
     [
-        {'deleted': True},
-        {'discarded': True},
-        {'is_locked': True},
-        {'sync_merged_into': 'x'},
-        {'data_protection_level': 'private'},
-        {'backfilled': True},
-        {'v3_process_failure_reason': 'outline'},
-        {'v3_process_failed': False},
-        {'v3_derived': False},
+        ({'discarded': True}, 'discarded'),
+        ({'is_locked': True}, 'locked'),
+        ({'sync_merged_into': 'x'}, 'merged'),
+        ({'data_protection_level': 'private'}, 'private'),
+        ({'backfilled': True}, 'historical'),
     ],
 )
-def test_other_cards_are_left(change):
+def test_protected_cards_are_left(change, reason):
     client = store(card_row=card(**change))
     before = dict(client.rows[CARD])
-    assert go(client)['recordings'] == {'repaired': 1}
+    report = go(client)
+    assert report['recordings'] == {'skipped_no_cards': 1} and report['cards_left_' + reason] == 1
     assert client.rows[CARD] == before
+
+
+def test_card_whose_other_recording_cannot_be_repaired_changes_nothing():
+    client = store(card_row=card(v3_recording_ids=['rec', 'rec2']))
+    client.rows[OTHER] = recording(record_upload_failed=True)
+    before = {path: dict(value) for path, value in client.rows.items()}
+    assert go(client)['recordings'] == {'skipped_no_cards': 1}
+    assert client.rows == before
 
 
 def test_card_waits_for_its_other_failed_recording():
     client = store(card_row=card(v3_recording_ids=['rec', 'rec2']))
     client.rows[OTHER] = recording()
-    assert go(client)['cards_left_other_recording_failed'] == 1
+    report = go(client)
+    assert report['recordings'] == {'repaired': 1} and report['cards_left_other_recording_failed'] == 1
+    assert client.rows[ROW]['finalization_status'] == 'completed'
     assert client.rows[CARD]['v3_process_failed'] is True
     client.rows[OTHER]['finalization_status'] = 'completed'
     client.rows[ROW]['finalization_status'] = 'dead_letter'
@@ -355,3 +412,14 @@ def test_apply_needs_proof_log_and_stop_file(tmp_path):
     proof = tmp_path / 'done.csv'
     proof.write_text('u,rec,bss,3\n')
     assert repair.read_proof(proof) == PROOF
+
+
+def test_go_list_is_named_when_missing_and_needed_to_write():
+    client = store()
+    assert go(client, apply=False)['go_done'] == 'checked'
+    assert go(client, apply=False, proof=None)['go_done'].startswith('NOT CHECKED')
+    with pytest.raises(ValueError):
+        go(client, proof=None)
+    assert client.rows[ROW]['finalization_status'] == 'dead_letter'
+    with pytest.raises(SystemExit):
+        repair.main(['--since', '2026-12-23T06:00:00Z', '--limit', '1', '--apply', '--log', 'l', '--stop-file', 's'])
