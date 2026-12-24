@@ -119,6 +119,7 @@ test_evaluate_conversation_flex.py
 test_export_openapi_hint.py
 test_external_oauth_public_contract.py
 test_fair_use_classifier_offload.py
+test_fast_collect.py
 test_fast_unit_duration_guard.py
 test_file_tools_sanitization.py
 test_finops_auth_http.py

@@ -270,6 +270,7 @@ AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_PIECES_PER_CALL = 5000
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+COVER_DUE_PATH = '/internal/batch/session-cover-due'
 USAGE_PATH = '/internal/batch/session-usage'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
@@ -311,7 +312,7 @@ def _call(
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     grant_header = {}
-    if grant is not None and byok is False:
+    if grant is not None and (byok is False or path == PAID_RELEASE_PATH):
         # Its own header, signed over the proof's subject: an older workerd never reads it.
         claim = f'{grant[0]}:{grant[1]}'
         signature = _b64(
@@ -380,14 +381,39 @@ def _call(
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
-def release_paid_held(uid, key, *, timeout, dry_run=False):
-    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
+def cover_due(after, limit):
+    """Look at the next owners by ID: ``([[oldest arrival, uid], ...] of those at risk, where to go on)``.
+
+    At risk is held audio that expires within a day, or expired and is still stored. An empty
+    second value is the end. The list spans owners, so workerd checks this service's identity and there is no owner proof.
+    """
+    origin, audience = workerd_endpoint()
+    try:
+        token = fetch_id_token(partial(GoogleRequest(), timeout=2), audience)
+        response = httpx.post(
+            origin + COVER_DUE_PATH,
+            json={'version': 1, 'after': after, 'limit': limit},
+            headers={'Authorization': f'Bearer {token}'},
+            timeout=30,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        reply = response.json()
+        if reply['version'] != 1:
+            raise ValueError
+        return [[float(owner['oldest']), str(owner['uid'])] for owner in reply['owners'] or []], str(reply['next'])
+    except Exception as error:
+        raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
+
+
+def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):
+    """Release a covered owner's held audio under the signed allowance decision; without one workerd reads the plan.
 
     A dry run answers what the release would do and writes nothing. None when workerd has
     erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
     """
     body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
-    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, grant=grant)
     if reply is None:
         return None
     if (

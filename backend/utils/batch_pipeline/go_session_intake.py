@@ -333,7 +333,9 @@ async def prior_go_response(uid, previous, cid, *, store=None, pin=None):
     return response
 
 
-async def enroll_external_owner(uid, store, content_id, pin, previous, mode, policy, *, exclusions):
+async def enroll_external_owner(
+    uid, store, content_id, pin, previous, mode, policy, *, exclusions, mobile_wal_ids: tuple[str, ...] = ()
+):
     if (
         pin.engine != 'python'
         or previous
@@ -346,7 +348,8 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
     ):
         return pin, None
     try:
-        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id), None
+        extra = {'mobile_wal_ids': mobile_wal_ids} if mobile_wal_ids else {}
+        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id, **extra), None
     except GoCohortRefused as error:
         # Keep attribution local to this attempt. The transaction fence still decides custody.
         return pin, error.cause
@@ -476,6 +479,11 @@ def allowance_claim(allowance, period):
         return None
     if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
         return None
+    return signed_allowance(allowance, period)
+
+
+def signed_allowance(allowance, period):
+    """The claim itself, for an upload or for the release of audio Go holds."""
     if not allowance.managed:
         if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
             raise GoAdmissionUnavailable('allowance unresolved; retry')
@@ -590,6 +598,7 @@ async def admit_session_upload(
                         'vendor_spans': spans,
                         'vendor_skip': not spans or seconds < min_speech_seconds(),
                     }
+                recovery_id = getattr(unit, 'recovery_id', None)
                 await run_blocking(
                     sync_executor,
                     upload.add,
@@ -605,7 +614,8 @@ async def admit_session_upload(
                         'conversation_id': seed.conversation_id or '',
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
-                        'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
+                        'untrusted_capture': bool(recovery_id),
+                        **({'recovery_id': recovery_id} if recovery_id else {}),
                         **evidence_fields,
                         **(backfill.metadata() if backfill else {}),
                     },

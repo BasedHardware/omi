@@ -9346,6 +9346,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Turning off…';
 
   @override
+  String get deviceRecordingAfterSetup => 'After setup, double tap Omi to start recording.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Always on';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi records automatically.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Couldn’t confirm the recording state. Check your connection and try again.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'When should Omi record?';
+
+  @override
+  String get deviceRecordingOnDemand => 'On demand';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'With your phone connected, double tap Omi to start or pause.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Customize double tap';
 
   @override

@@ -1145,6 +1145,7 @@ async def sync_local_files_v2(
     if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
         should_lock = False
         allowance = gate
+        has_credits = allowance.managed
         record_phone_first_upload(allowance, phone_first)
         if not allowance.managed:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1453,7 +1454,7 @@ async def sync_local_files_v2(
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
-        async def archive_originals():
+        async def archive_originals(*, verified_cid: str | None = None):
             nonlocal archive_paths
             if archive_paths is not None:
                 return
@@ -1467,7 +1468,7 @@ async def sync_local_files_v2(
                     'app_version': client_device_context.app_version,
                     'firmware': x_omi_firmware_version if isinstance(x_omi_firmware_version, str) else None,
                     'device_model': x_omi_device_model if isinstance(x_omi_device_model, str) else None,
-                    'conversation_id': conversation_id if isinstance(conversation_id, str) else None,
+                    'conversation_id': verified_cid or (conversation_id if isinstance(conversation_id, str) else None),
                     'sync_job_id': job_id,
                 },
             )
@@ -1561,6 +1562,7 @@ async def sync_local_files_v2(
                 None if future_capture or estimated_capture or retained_capture else recording_session_id
             ),
             before_coverage=archive_originals,
+            measurement_clock=(request.headers.get('x-request-start-time'), upload_arrived_at) if request else None,
             audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
@@ -1684,6 +1686,8 @@ async def sync_local_files_v2(
                     loaded_conversation=record_snapshot if owner else None,
                     rollover_target=supplied_conversation_id if rollover_skip is None else None,
                     rollover_skip=rollover_skip,
+                    late_funded=has_credits is True
+                    and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id),
                     rollover_s1=rollover_s1,
                     rollover_unsigned=unsigned if rollover_s1 else None,
                     evidence=intake_evidence,
@@ -1702,7 +1706,7 @@ async def sync_local_files_v2(
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
-            # staged bytes and identified the exact conversation memo writer.
+            # staged bytes and identified the exact conversation that must wait.
             # An early memo hit has not verified the bytes. A coverage wait can
             # still require archive, lease, settlement and partial-wake work.
             if (

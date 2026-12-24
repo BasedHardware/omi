@@ -9404,6 +9404,29 @@ class AppLocalizationsIt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Spegnimento in corso…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Dopo la configurazione, premi due volte il pulsante di Omi per registrare.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Sempre attivo';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi registra automaticamente.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Impossibile confermare lo stato della registrazione. Controlla la connessione e riprova.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Quando deve registrare Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Su richiesta';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Con il telefono connesso, premi due volte il pulsante di Omi per avviare o mettere in pausa la registrazione.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Personalizza il doppio tocco';
 
   @override

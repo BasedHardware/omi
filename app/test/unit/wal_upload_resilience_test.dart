@@ -1484,6 +1484,36 @@ void main() {
       expect(copy.recordWaitUntil, 0);
     });
 
+    test('repeated missing-job 503s preserve the only local copy across restarts and daily retries', () async {
+      var sync = ledger();
+      await seed(sync);
+      answer = () => SyncUploadHttpException.server(http.Response(
+            '{"code":"record_capture_pending","retry_after_seconds":3600}',
+            503,
+            headers: {
+              'retry-after': HttpDate.format(now.add(const Duration(hours: 1))),
+              'x-omi-record-retry': 'missing-jobs-v1',
+            },
+          ));
+
+      // Cross both the fourth long answer and the 72-hour retry boundary.
+      for (var attempt = 1; attempt <= 6; attempt++) {
+        await sync.syncAll();
+        expect(posts, hasLength(attempt));
+        expect(posts.last, ['copy.bin']);
+        sync = ledger()..testWals = await WalFileManager.loadWals();
+        final restored = sync.testWals.single;
+        expect(restored.status, WalStatus.miss);
+        expect(restored.recordWaitCopy, isTrue);
+        expect(restored.jobId, isNull);
+        expect(restored.retryCount, 0);
+        expect(await File('${tempDir.path}/copy.bin').readAsBytes(), [1, 0, 0, 0, 42]);
+        await sync.syncAll();
+        expect(posts, hasLength(attempt), reason: 'restart must preserve the wait');
+        now = now.add(const Duration(days: 1));
+      }
+    });
+
     test('the six hour wait survives a restart and a deliberate single upload still goes out', () async {
       final sync = ledger();
       await seed(sync);

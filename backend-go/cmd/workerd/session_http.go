@@ -61,7 +61,7 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
-	// allowance is the edge's signed allowance decision for this upload. It
+	// allowance is the edge's signed allowance decision for this upload or release. It
 	// rides a header of its own, so an older workerd ignores it and an older
 	// edge sends none; either way the plan is read here, as before.
 	allowance *session.AllowanceClaim
@@ -101,7 +101,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
-	if admission && funding == "platform" {
+	if admission && funding == "platform" || r.Method == http.MethodPost && r.URL.Path == sessionPaidRelease {
 		proved.allowance = s.allowanceClaim(r, encoded)
 	}
 	return proved
@@ -114,7 +114,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
-	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))

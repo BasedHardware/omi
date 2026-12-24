@@ -23,7 +23,12 @@ from database.quiet_check_retirement import (
     stop_quiet_check_for_conversation,
 )
 from database._client import get_firestore_client
-from database import conversation_finalization_jobs as jobs_db, mobile_batch_guard
+from database import (
+    conversation_finalization_jobs as jobs_db,
+    mobile_batch_guard,
+    mobile_late_marker,
+    mobile_late_metrics,
+)
 from database.go_conversation_purge import GO_SESSION_BINDING
 from models.conversation_continuity import continuation_timeout
 from config.capture_retention import RETAINED_AT
@@ -239,9 +244,12 @@ def _evaluate_quiet_check(
     client = _client(firestore_client)
     job_ref = client.collection(jobs_db.FINALIZATION_JOBS_COLLECTION).document(job_id)
     closed_row: dict[str, str] = {}
+    marked_pending = False
 
     @track_queue_transaction(firestore.transactional)
     def evaluate(transaction: Any) -> dict[str, Any]:
+        nonlocal marked_pending
+        marked_pending = False
         closed_row.clear()
         job = job_ref.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(job):
@@ -337,6 +345,8 @@ def _evaluate_quiet_check(
                 )
             )
         ):
+            if mobile_review:
+                marked_pending = mobile_late_marker.mark_pending(client, transaction, row_ref, row, now)
             if mobile_review or unknown_closed_lease:
                 transaction.update(row_ref, {'closed_batch_lease_review_at': now})
             reason = (
@@ -393,6 +403,8 @@ def _evaluate_quiet_check(
         result = evaluate(client.transaction())
         bump.bind_uid(closed_row.get('uid'))
         bump.add(closed_row.get('conversation_id'))
+    if marked_pending:
+        mobile_late_metrics.observe('empty_marked')
     return result
 
 
