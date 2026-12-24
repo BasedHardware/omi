@@ -17,6 +17,11 @@ from firebase_admin import auth as firebase_auth
 from config.llm_spend import pinecone_enabled
 from database import account_deletion_recheck as recheck_db
 from database import account_redis_keys
+from database.account_deletion_plugin_holdback import (
+    PluginHoldbackReadError,
+    log_plugin_holdback_unavailable,
+    verify_global_plugin_holdback_store,
+)
 from database.account_deletion_transitions import reopen_user_deletion_wipe
 from database import vector_db
 from database._client import get_data_plane_firestore_client
@@ -43,8 +48,10 @@ _GCS_LIST_TIMEOUT_SECONDS = 15.0
 _T7_PASS_BUDGET_SECONDS = 60.0
 # Shorter than the 3600s alert alignment window so an active overdue incident does not flap open/closed.
 _OVERDUE_SCAN_INTERVAL_SECONDS = 3000.0
+_HOLDBACK_HEALTH_SCAN_INTERVAL_SECONDS = 3000.0
 _RECHECK_STALLED_AFTER = timedelta(days=2)
 _last_overdue_scan_at: float | None = None
+_last_holdback_health_scan_at: float | None = None
 
 
 def _offline() -> bool:
@@ -306,9 +313,32 @@ def report_overdue_deletions(*, firestore_client: Any = None, now: datetime | No
             )
 
 
+def report_plugin_holdback_store_health(*, firestore_client: Any = None) -> bool:
+    """Verify the global plugin holdback store integrity and emit an alert event on any outage."""
+    if _offline() and firestore_client is None:
+        return True
+    try:
+        verify_global_plugin_holdback_store(firestore_client=firestore_client)
+        return True
+    except PluginHoldbackReadError as exc:
+        log_plugin_holdback_unavailable(
+            reason=exc.reason,
+            source='monitor',
+            error_type=type(exc).__name__,
+        )
+        return False
+    except Exception as exc:
+        log_plugin_holdback_unavailable(
+            reason='store_read_failed',
+            source='monitor',
+            error_type=type(exc).__name__,
+        )
+        return False
+
+
 def run_monitoring_pass(*, force_overdue: bool = False, monotonic: Callable[[], float] = time.monotonic) -> None:
     """One timer pass. Each part fails on its own and loudly, so a broken monitor is an alert too."""
-    global _last_overdue_scan_at
+    global _last_overdue_scan_at, _last_holdback_health_scan_at
     now_mono = monotonic()
     if (
         force_overdue
@@ -321,6 +351,20 @@ def run_monitoring_pass(*, force_overdue: bool = False, monotonic: Callable[[], 
         except Exception as exc:
             logger.error(
                 'event=account_deletion_recheck_failed stage=monitor_overdue error_type=%s', type(exc).__name__
+            )
+    if (
+        force_overdue
+        or _last_holdback_health_scan_at is None
+        or now_mono - _last_holdback_health_scan_at >= _HOLDBACK_HEALTH_SCAN_INTERVAL_SECONDS
+    ):
+        try:
+            if report_plugin_holdback_store_health():
+                _last_holdback_health_scan_at = monotonic()
+        except Exception as exc:
+            log_plugin_holdback_unavailable(
+                reason='store_read_failed',
+                source='monitor',
+                error_type=type(exc).__name__,
             )
     try:
         run_due_t7_checks()

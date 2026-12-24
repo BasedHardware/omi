@@ -62,6 +62,7 @@ def _patch_route(monkeypatch, app_data):
 
     monkeypatch.setattr(apps_router, 'run_blocking', _passthrough)
     monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda _app_id: app_data)
+    monkeypatch.setattr(apps_router, 'is_app_creator_deletion_blocked', lambda _app: False)
     monkeypatch.setattr(apps_router, 'exchange_oauth_code', _exchange)
     return reached
 

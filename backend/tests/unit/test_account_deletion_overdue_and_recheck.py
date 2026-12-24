@@ -503,22 +503,26 @@ def test_reopened_deletion_drops_due_date_on_record_or_defer():
 
 def test_one_broken_monitor_is_loud_and_does_not_stop_the_other(monkeypatch, caplog):
     monkeypatch.setattr(recheck, '_last_overdue_scan_at', None)
+    monkeypatch.setattr(recheck, '_last_holdback_health_scan_at', None)
 
     def broken():
         raise RuntimeError('query failed')
 
     ran = []
     monkeypatch.setattr(recheck, 'report_overdue_deletions', broken)
+    monkeypatch.setattr(recheck, 'report_plugin_holdback_store_health', lambda: ran.append('holdback') or True)
     monkeypatch.setattr(recheck, 'run_due_t7_checks', lambda: ran.append('t7'))
     with caplog.at_level('ERROR', logger=recheck.logger.name):
         recheck.run_monitoring_pass()
-    assert ran == ['t7']
+    assert ran == ['holdback', 't7']
     assert 'stage=monitor_overdue error_type=RuntimeError' in caplog.text
     assert recheck._last_overdue_scan_at is None
+    assert recheck._last_holdback_health_scan_at is not None
 
 
 def test_monitoring_pass_throttles_overdue_scan_to_hourly_and_retries_after_error(monkeypatch):
     monkeypatch.setattr(recheck, '_last_overdue_scan_at', None)
+    monkeypatch.setattr(recheck, '_last_holdback_health_scan_at', None)
     calls: list[str] = []
     now_mono = [1000.0]
     fail_once = [True]
@@ -530,25 +534,26 @@ def test_monitoring_pass_throttles_overdue_scan_to_hourly_and_retries_after_erro
             raise RuntimeError('transient')
 
     monkeypatch.setattr(recheck, 'report_overdue_deletions', overdue)
+    monkeypatch.setattr(recheck, 'report_plugin_holdback_store_health', lambda: calls.append('holdback') or True)
     monkeypatch.setattr(recheck, 'run_due_t7_checks', lambda: calls.append('t7'))
 
     recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
-    assert calls == ['overdue', 't7']
+    assert calls == ['overdue', 'holdback', 't7']
 
     # Failed overdue scan does not start the 1-hour throttle; next pass retries immediately.
     now_mono[0] = 1300.0
     recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
-    assert calls == ['overdue', 't7', 'overdue', 't7']
+    assert calls == ['overdue', 'holdback', 't7', 'overdue', 't7']
 
-    # Within an hour of a successful scan, overdue is skipped while T+7 still runs.
+    # Within an hour of a successful scan, overdue and holdback health are skipped while T+7 still runs.
     now_mono[0] = 2000.0
     recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
-    assert calls == ['overdue', 't7', 'overdue', 't7', 't7']
+    assert calls == ['overdue', 'holdback', 't7', 'overdue', 't7', 't7']
 
-    # After an hour, overdue runs again.
+    # After an hour, overdue and holdback health run again.
     now_mono[0] = 4900.0
     recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
-    assert calls == ['overdue', 't7', 'overdue', 't7', 't7', 'overdue', 't7']
+    assert calls == ['overdue', 'holdback', 't7', 'overdue', 't7', 't7', 'overdue', 'holdback', 't7']
 
 
 def test_reconcile_runs_wipe_retries_before_monitoring(monkeypatch):
@@ -587,7 +592,11 @@ def test_reconcile_still_runs_monitoring_when_pending_query_fails(monkeypatch):
 def test_monitoring_manifests_match_the_logged_events():
     import re
 
-    for name in ('account-deletion-overdue', 'account-deletion-recheck-failed'):
+    for name in (
+        'account-deletion-overdue',
+        'account-deletion-recheck-failed',
+        'account-deletion-plugin-holdback-unavailable',
+    ):
         metric = json.loads((MONITORING_DIR / f'{name}.metric.json').read_text())
         alert = json.loads((MONITORING_DIR / f'{name}.alert.json').read_text())
         assert metric['name'] == name.replace('-', '_')
@@ -606,6 +615,15 @@ def test_monitoring_manifests_match_the_logged_events():
     kind_extractor = overdue_metric['labelExtractors']['kind']
     pattern = re.search(r'"(kind=[^"]+)"', kind_extractor).group(1)
     assert re.search(pattern, 'event=account_deletion_overdue kind=billing_failed count=1').group(1) == 'billing_failed'
+
+    holdback_metric = json.loads(
+        (MONITORING_DIR / 'account-deletion-plugin-holdback-unavailable.metric.json').read_text()
+    )
+    reason_pattern = re.search(r'"(reason=[^"]+)"', holdback_metric['labelExtractors']['reason']).group(1)
+    source_pattern = re.search(r'"(source=[^"]+)"', holdback_metric['labelExtractors']['source']).group(1)
+    sample = 'event=account_deletion_plugin_holdback_unavailable reason=marker_missing source=wipe owner_hash=abc123'
+    assert re.search(reason_pattern, sample).group(1) == 'marker_missing'
+    assert re.search(source_pattern, sample).group(1) == 'wipe'
 
 
 @pytest.mark.parametrize('signed_up_again', [False, True])

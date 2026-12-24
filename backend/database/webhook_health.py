@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 
 from database._client import db
+from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.redis_db import r
 
 logger = logging.getLogger(__name__)
@@ -333,6 +335,18 @@ def disable_app_in_firestore(app_id: str, error: str, failure_hours: int):
     try:
         apps_collection = 'plugins_data'
         app_ref = db.collection(apps_collection).document(app_id)
+        snap = app_ref.get()
+        if getattr(snap, 'exists', False) is True:
+            raw: object = snap.to_dict()
+            if isinstance(raw, dict):
+                creator_uid = cast(Dict[str, Any], raw).get('uid')
+                if isinstance(creator_uid, str) and creator_uid.strip():
+                    if account_deletion_blocks_user_work(creator_uid):
+                        logger.info(
+                            'Skipping webhook auto-disable Firestore write for deleting creator owner_hash=%s',
+                            privacy_owner_key(creator_uid)[:12],
+                        )
+                        return
         app_ref.update(
             {
                 'disabled': True,

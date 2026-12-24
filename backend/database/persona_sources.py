@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from google.cloud.firestore_v1 import transactional
 
 from database._client import get_firestore_client
-from database.apps import apps_collection
+from database.apps import apps_collection, is_creator_deletion_blocked_for_write
 from models.app import GENERATED_PROMPT_MARK, PrivateSources, is_persona, sent_app_fields
 from models.persona_sources import (
     EditRefused,
@@ -34,6 +34,8 @@ def _save(
     def save(transaction: Any) -> Optional[Dict[str, Any]]:
         current = ref.get(transaction=transaction).to_dict()
         if not isinstance(current, dict) or current.get('uid') != uid:
+            return None
+        if is_creator_deletion_blocked_for_write(uid, client=client, transaction=transaction):
             return None
         updates = plan(current)
         if updates is None:

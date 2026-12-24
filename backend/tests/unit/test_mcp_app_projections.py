@@ -657,7 +657,7 @@ def test_webhook_auto_disable_invalidates_catalog_caches(monkeypatch):
     from database import webhook_health
 
     updated = Mock()
-    doc_ref = SimpleNamespace(update=updated)
+    doc_ref = SimpleNamespace(get=lambda: SimpleNamespace(exists=False), update=updated)
     monkeypatch.setattr(
         webhook_health, 'db', SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda aid: doc_ref))
     )

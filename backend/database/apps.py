@@ -5,6 +5,7 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud.firestore_v1.base_query import BaseCompositeFilter, FieldFilter
 from google.cloud.firestore_v1.field_path import FieldPath
+from google.cloud import firestore
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
@@ -31,6 +32,12 @@ from .redis_db import (
     claim_username_latch,
     delete_generic_cache,
 )
+from database.account_deletion_marker import (
+    ACCOUNT_DELETION_COLLECTION,
+    account_deletion_blocks_user_work,
+    account_deletion_firestore_client,
+)
+from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from ._client import db, get_firestore_client
 import json
 import logging
@@ -48,6 +55,60 @@ _AND_OP: Any = 'AND'
 def _typed_doc(doc: Any) -> Dict[str, Any]:
     raw: object = doc.to_dict()
     return cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+
+
+def is_creator_deletion_blocked_for_write(
+    creator_uid: object,
+    *,
+    client: Any,
+    transaction: Any = None,
+) -> bool:
+    """Return True when ``creator_uid`` has a blocking deletion marker on the data plane.
+
+    Reads ``account_deletions/{creator_uid}`` atomically inside ``transaction`` when ``client``
+    is on the same Firestore plane as the deletion authority (or is an injected test fake), and
+    reads fresh from ``account_deletion_firestore_client()`` on split-plane deployments so a
+    compute-plane default can never miss a data-plane deletion marker.
+    """
+    if not isinstance(creator_uid, str) or not creator_uid.strip():
+        return False
+    marker_client = account_deletion_firestore_client() if isinstance(client, firestore.Client) else client
+    if marker_client is client:
+        ref = client.collection(ACCOUNT_DELETION_COLLECTION).document(creator_uid)
+        snap = ref.get(transaction=transaction) if transaction is not None else ref.get()
+        exists = getattr(snap, 'exists', False) is True
+        raw: object = snap.to_dict() if exists else None
+        marker_data = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+        wipe_status = normalize_account_deletion_status(
+            marker_exists=exists,
+            raw_status=marker_data.get('wipe_status'),
+        )
+        return account_deletion_blocks_access(wipe_status)
+    return bool(account_deletion_blocks_user_work(creator_uid, firestore_client=marker_client, fresh=True))
+
+
+def _first_active_persona_doc(docs: Any, *, include_id: bool = False) -> Optional[Dict[str, Any]]:
+    """Return the first persona doc whose creator is not blocked by an account-deletion marker.
+
+    Preserved personas of deleted creators stay in ``plugins_data``; scanning a small bounded
+    page avoids older preserved ULIDs permanently shadowing a reclaimed username/handle.
+    Fails closed (returns None) if deletion authority is unavailable.
+    """
+    for doc in docs or ():
+        raw: object = doc.to_dict()
+        if not isinstance(raw, dict):
+            continue
+        data = cast(Dict[str, Any], raw)
+        creator_uid = data.get('uid')
+        if isinstance(creator_uid, str) and creator_uid.strip():
+            try:
+                if account_deletion_blocks_user_work(creator_uid):
+                    continue
+            except Exception:
+                logger.warning('persona lookup hidden because deletion authority is unavailable')
+                return None
+        return {**data, 'id': doc.id} if include_id else data
+    return None
 
 
 # *****************************
@@ -494,6 +555,8 @@ def commit_mcp_oauth_token_refresh(
         current = _typed_doc(snapshot)
         if expected_uid is not None and current.get('uid') != expected_uid:
             return False, None
+        if is_creator_deletion_blocked_for_write(current.get('uid'), client=client, transaction=transaction):
+            return False, None
         raw_integration: object = current.get('external_integration')
         integration: Dict[str, Any] = (
             dict(cast(Dict[str, Any], raw_integration)) if isinstance(raw_integration, dict) else {}
@@ -566,8 +629,11 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
         snapshot = ref.get(transaction=tx)
         if not snapshot.exists:
             return None
+        app = _typed_doc(snapshot)
+        if is_creator_deletion_blocked_for_write(app.get('uid'), client=client, transaction=tx):
+            return None
         tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
-        return _typed_doc(snapshot)
+        return app
 
     return change(client.transaction())
 
@@ -591,6 +657,8 @@ def apply_versioned_app_review(app_id: str, uid: str, approved: bool, review_ver
         or app.get('uid') != uid
         or not isinstance(app.get('name'), str)
     ):
+        return None
+    if is_creator_deletion_blocked_for_write(uid, client=client):
         return None
     try:
         ref.update(
@@ -781,10 +849,26 @@ def get_personas_by_username_db(persona_id: str) -> Optional[List[Dict[str, Any]
 
 
 def persona_username_owners_db(username: str) -> Set[str]:
-    """Uids of the persona docs that hold this username. An ordinary app's username field never counts."""
+    """Uids of active persona docs that hold this username. An ordinary app's username field never counts.
+
+    Preserved personas whose creators are blocked by an account-deletion marker do not hold the
+    username, preventing handle squatting and existence oracles after account deletion.
+    """
     filters = [FieldFilter('username', '==', username), FieldFilter('capabilities', 'array_contains', 'persona')]
     docs = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(10).get()
-    return {uid for doc in docs if isinstance(uid := _typed_doc(doc).get('uid'), str) and uid}
+    active_owners: Set[str] = set()
+    for doc in docs:
+        uid = _typed_doc(doc).get('uid')
+        if not isinstance(uid, str) or not uid.strip():
+            continue
+        try:
+            if account_deletion_blocks_user_work(uid):
+                continue
+        except Exception:
+            # Fail closed against duplicate username claims if deletion authority is unreachable.
+            pass
+        active_owners.add(uid)
+    return active_owners
 
 
 def username_owner_db(username: str) -> Optional[str]:
@@ -805,15 +889,8 @@ def claim_username(username: str, uid: str) -> None:
 
 def get_persona_by_username_db(username: str) -> Optional[Dict[str, Any]]:
     filters = [FieldFilter('username', '==', username), FieldFilter('capabilities', 'array_contains', 'persona')]
-    persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(1)
-    docs = persona_ref.get()
-    if not docs:
-        return None
-    doc = next(iter(docs), None)
-    if not doc:
-        return None
-    raw: object = doc.to_dict()
-    return cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
+    persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(10)
+    return _first_active_persona_doc(persona_ref.get(), include_id=False)
 
 
 def get_persona_by_id_db(persona_id: str) -> Optional[Dict[str, Any]]:
@@ -883,14 +960,8 @@ def get_user_persona_by_uid(uid: str) -> Optional[Dict[str, Any]]:
 
 def get_persona_by_twitter_handle_db(handle: str) -> Optional[Dict[str, Any]]:
     filters = [FieldFilter('category', '==', 'personality-emulation'), FieldFilter('twitter.username', '==', handle)]
-    persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(1)
-    docs = persona_ref.get()
-    if not docs:
-        return None
-    doc = next(iter(docs), None)
-    if not doc:
-        return None
-    return {'id': doc.id, **_typed_doc(doc)}
+    persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(10)
+    return _first_active_persona_doc(persona_ref.get(), include_id=True)
 
 
 def get_persona_by_username_twitter_handle_db(username: str, handle: str) -> Optional[Dict[str, Any]]:
@@ -899,14 +970,8 @@ def get_persona_by_username_twitter_handle_db(username: str, handle: str) -> Opt
         FieldFilter('category', '==', 'personality-emulation'),
         FieldFilter('twitter.username', '==', handle),
     ]
-    persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(1)
-    docs = persona_ref.get()
-    if not docs:
-        return None
-    doc = next(iter(docs), None)
-    if not doc:
-        return None
-    return {**_typed_doc(doc), 'id': doc.id}
+    persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(10)
+    return _first_active_persona_doc(persona_ref.get(), include_id=True)
 
 
 def get_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
