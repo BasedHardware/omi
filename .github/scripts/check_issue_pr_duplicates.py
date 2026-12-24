@@ -36,7 +36,7 @@ def get_page(url, token):
         except (urllib.error.URLError, TimeoutError) as error:
             transient = not isinstance(error, urllib.error.HTTPError) or error.code in (500, 502, 503, 504)
             if not transient or attempt == 2:
-                raise SystemExit(f"could not list open PRs: {error}; re-run the Hygiene job")
+                raise SystemExit(f"could not list open PRs: {error}; re-run the PR Metadata job")
             time.sleep(2 * (attempt + 1))
 
 
@@ -87,8 +87,8 @@ def main():
     for key, number, branch in found:
         print(f"{key} already has open PR #{number} (branch {branch}).", file=sys.stderr)
     print("Push this change to that PR's branch. If this PR replaces it, close #N. If the split is deliberate "
-          "(a D5 or risk boundary), add a body line `ISSUE_PR_SPLIT: <why>`. A close or a body edit does not "
-          "rerun this check: re-run the Hygiene job or push again.", file=sys.stderr)
+          "(a D5 or risk boundary), add a body line `ISSUE_PR_SPLIT: <why>`: editing the PR body re-runs this "
+          "check (PR Metadata / Duplicate PR check), and so does a new push.", file=sys.stderr)
     return 1
 
 
