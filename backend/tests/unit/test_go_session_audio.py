@@ -205,7 +205,7 @@ def world(monkeypatch):
     monkeypatch.setattr(go_session_audio, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(go_session, '_call', world.workerd)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: world.bucket)
-    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: b'opus' + pcm)
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm, complexity: b'opus' + pcm)
     project = lambda uid, cid, _row, on_listing: (on_listing(), world.projected.append((uid, cid)))
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', project)
     return world

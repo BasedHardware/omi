@@ -10,6 +10,9 @@ from utils import encryption
 from utils.other import storage
 
 TOLERANCE = 0.001
+# Encoding is the largest part of a save's CPU. Effort 5 takes about half the CPU of libopus's own 9, at the same size
+# and nearly the same sound.
+OPUS_COMPLEXITY = 5
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
@@ -78,7 +81,7 @@ def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple
 def store(uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str) -> str:
     """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted."""
     bucket = storage.get_private_cloud_sync_bucket()
-    opus = storage.encode_pcm_to_opus(pcm)
+    opus = storage.encode_pcm_to_opus(pcm, complexity=OPUS_COMPLEXITY)
     digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
