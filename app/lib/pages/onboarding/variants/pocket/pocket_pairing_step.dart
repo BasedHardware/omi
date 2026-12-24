@@ -80,6 +80,9 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
 
   bool _advanceScheduled = false;
 
+  /// A sheet or page opened from the step (help, the store, the account menu's pages) is over it.
+  bool _covered = false;
+
   @override
   void initState() {
     super.initState();
@@ -105,6 +108,7 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
         setState(() => _customer = true);
       case DeviceGateStanding.finished:
         _done = true;
+        _uncover();
         widget.onAlreadyFinished();
     }
   }
@@ -113,10 +117,11 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
       widget.mayLeave || _customer || RetentionList.onboardingSkip.value.contains(RetentionTuning.deviceGate);
 
   /// The pendant already connected, or a saved one reconnecting on its own while the step is open,
-  /// completes pairing once. A tap-to-connect still connecting or settling is left to
-  /// [OnboardingProvider.handleTap], which calls goNext itself after its settle and persistence.
+  /// completes pairing once; under a page opened from the step, when the reader is back. A
+  /// tap-to-connect still connecting or settling is left to [OnboardingProvider.handleTap], which calls
+  /// goNext itself after its settle and persistence.
   void _maybeAdvanceOnReconnect() {
-    if (_done || _advanceScheduled) return;
+    if (_done || _covered || _advanceScheduled) return;
     final devices = context.read<DeviceProvider>();
     final onboarding = context.read<OnboardingProvider>();
     if (!devices.isConnected || devices.connectedDevice == null) return;
@@ -124,7 +129,7 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
     _advanceScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _advanceScheduled = false;
-      if (!mounted || _done) return;
+      if (!mounted || _done || _covered) return;
       // Re-check after the frame: the pendant may have dropped, or a tap may have started.
       final d = context.read<DeviceProvider>();
       final o = context.read<OnboardingProvider>();
@@ -146,10 +151,18 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
     super.dispose();
   }
 
+  /// Closes what the reader opened over the step (help while Omi was connecting): the next page would
+  /// open under it.
+  void _uncover() {
+    final step = ModalRoute.of(context);
+    if (step != null && !step.isCurrent) Navigator.of(context).popUntil((route) => route == step);
+  }
+
   void _finish(bool connected) {
     // A connect that settles after the reader left must not advance twice.
     if (_done || !mounted) return;
     _done = true;
+    _uncover();
     if (connected && _wait != DeviceWait.none) _track(OnboardingWaitingRoomAction.connected);
     unawaited(DeviceWait.none.save(_uid));
     PlatformManager.instance.analytics
@@ -209,6 +222,8 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
 
   @override
   Widget build(BuildContext context) {
+    // Builds again when what covers the step closes, and the check below runs then.
+    _covered = ModalRoute.of(context)?.isCurrent == false;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {

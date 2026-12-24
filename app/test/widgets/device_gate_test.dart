@@ -20,13 +20,16 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/device_gate/device_waiting_room.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
 import '../support/recording_analytics.dart';
 
@@ -216,6 +219,39 @@ void main() {
       expect(await gate.waitingRoomActions(tester), isEmpty);
     });
 
+    testWidgets('an Omi that connects while the reader is in the help waits for them to come back', (tester) async {
+      phone(tester);
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_trouble');
+      expect(find.byType(OmiPairingHelpSheet), findsOneWidget);
+      gate.devices.connect();
+      await _Gate.settle(tester);
+      expect(find.byType(OmiPairingHelpSheet), findsOneWidget);
+      expect(gate.done, isEmpty);
+
+      await tester.binding.handlePopRoute();
+      await _Gate.settle(tester);
+      expect(gate.done, [true]);
+    });
+
+    testWidgets('help opened while the picked Omi connects closes before the next step', (tester) async {
+      phone(tester);
+      final previous = AccessorySetup.instance;
+      AccessorySetup.instance =
+          AccessorySetup(isIOS: true, invoke: (method, [_]) async => method == 'isSupported' ? true : null);
+      addTearDown(() => AccessorySetup.instance = previous);
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_next');
+      final step = tester.widget<AccessoryPairingStep>(find.byType(AccessoryPairingStep));
+      await gate.tap(tester, 'pairing_accessory_trouble');
+      expect(find.byType(OmiPairingHelpSheet), findsOneWidget);
+
+      step.onConnected();
+      await _Gate.settle(tester);
+      expect(find.byType(OmiPairingHelpSheet), findsNothing);
+      expect(gate.done, [true]);
+    });
+
     testWidgets('is still new when the account cannot be read', (tester) async {
       phone(tester);
       final answer = Completer<DeviceGateStanding>();
@@ -362,8 +398,13 @@ void main() {
 
     testWidgets('an account that finished onboarding before goes Home, once, without a choice', (tester) async {
       phone(tester);
-      gate.standing = () async => DeviceGateStanding.finished;
+      final answer = Completer<DeviceGateStanding>();
+      gate.standing = () => answer.future;
       await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_trouble');
+      answer.complete(DeviceGateStanding.finished);
+      await _Gate.settle(tester);
+      expect(find.byType(OmiPairingHelpSheet), findsNothing);
       expect(gate.finishedBefore, 1);
       gate.devices.connect();
       await _Gate.settle(tester);
