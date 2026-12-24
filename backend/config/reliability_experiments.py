@@ -57,6 +57,7 @@ TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
+RECENT_GPU_PAST_HELD_HEAD_FLAG_KEY = 'recent_gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
 
@@ -390,6 +391,11 @@ EXPERIMENTS = {
         'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
         'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
         'nothing for that audio until its transcript lands.'
+    ),
+    RECENT_GPU_PAST_HELD_HEAD_FLAG_KEY: (
+        'After the fresh probe and head wait, allow an independent GPU catch-up captured in the last day '
+        'to pass a held provider head. Recheck fresh work and the recent pending prefix transactionally. '
+        'Older work stays queued. Off leaves capture order and the separate broad GPU rule unchanged.'
     ),
     GPU_PAST_HELD_HEAD_FLAG_KEY: (
         'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '

@@ -153,9 +153,44 @@ def _ready_gpu(row: dict) -> bool:
     )
 
 
-def _held_gpu_rows(fetch_page: Callable[..., list[dict]], key: str) -> Iterator[dict]:
-    cursor = None
-    for _ in range(HELD_GPU_MAX_PAGES):
+def _independent_recent_unit(tx, row: dict, head: dict) -> bool:
+    # The time cursor can skip pending siblings. The immutable binding cannot.
+    binding = row.get('projection_binding') or {}
+    earlier = head.get('projection_binding') or {}
+    siblings = binding.get('segment_ids')
+    if (
+        not binding.get('content_id')
+        or not binding.get('job_id')
+        or binding.get('owner_id') != row['owner_id']
+        or binding.get('is_locked')
+        or binding.get('partial_record')
+        or binding['content_id'] == earlier.get('content_id')
+        or binding['job_id'] == earlier.get('job_id')
+        or not isinstance(siblings, (tuple, list))
+        or not 1 <= len(siblings) <= 128
+        or not all(isinstance(s, str) and s and '/' not in s for s in siblings)
+        or len(set(siblings)) != len(siblings)
+        or row['segment_id'] not in siblings
+    ):
+        return False
+    target = binding.get('target_conversation_id') or row.get('conversation_id')
+    if target and (
+        not binding.get('native_record')
+        or target in (head.get('conversation_id'), earlier.get('target_conversation_id'))
+    ):
+        return False
+    for segment in siblings:
+        if segment == row['segment_id']:
+            return True
+        previous = tx.get('jobs', segment)
+        if not previous or previous.get('state') != 'committed' or previous.get('projection_binding') != binding:
+            return False
+    return False
+
+
+def _held_gpu_rows(fetch_page: Callable[..., list[dict]], key: str, *, since: float | None = None) -> Iterator[dict]:
+    cursor = None if since is None else (since, '')
+    for _ in range(HELD_GPU_MAX_PAGES if since is None else 1):
         page = fetch_page(key, HELD_GPU_PAGE_ROWS, after=cursor)
         yield from page
         if len(page) < HELD_GPU_PAGE_ROWS:
@@ -735,6 +770,7 @@ class OrderedMerge:
             require_queued_gpu_head: bool = False,
             gpu_behind_held: tuple[str, float] | None = None,
             past_held_head: bool = False,
+            recent_since: float | None = None,
             deleted_head: str | None = None,
         ):
             blocked.clear()  # Firestore may retry this callback.
@@ -876,12 +912,41 @@ class OrderedMerge:
                 held_head = past_held_head and bool(candidate) and _backlog_held(candidate)
                 if not candidate or (_gone(candidate, now, wait) != 'dead' and not held_head):
                     return None
+                if recent_since is not None:
+                    if (
+                        not held_head
+                        or candidate['state'] != 'result_ready'
+                        or candidate['capture_at'] >= recent_since
+                        or candidate.get('owner_id') != owner_id
+                    ):
+                        return None
+                    # A fresh result can arrive after the outside probe. Never displace it.
+                    try:
+                        if tx.fresh_first_ready_pending(key) is not None:
+                            return None
+                    except Aborted:
+                        raise
+                    except GoogleAPICallError as error:
+                        raise _FreshGateReadError(error) from error
                 # The outside ready page only nominates a row. Require it to be
                 # in the bounded pending prefix so a concurrent insert/redrive
                 # ahead of it is checked in this same transaction.
-                for row in _held_gpu_rows(tx.pending_page, key):
+                for row in _held_gpu_rows(tx.pending_page, key, since=recent_since):
                     if row['segment_id'] == segment_id:
                         if not _ready_gpu(row):
+                            return None
+                        if recent_since is not None and not (
+                            row.get('owner_id') == owner_id
+                            and row.get('fresh_capture') is False
+                            and not row.get('source_alias_fallback')
+                            and row.get('capture_time_trust') is None
+                            and not row.get('source_alias_of')
+                            and not row.get('audio_erased_at')
+                            and recent_since <= row['capture_at'] <= now
+                            and (ready_at := _ready_since(row)) is not None
+                            and wait <= now - ready_at
+                            and _independent_recent_unit(tx, row, candidate)
+                        ):
                             return None
                         break
                     if _gone(row, now, wait) != 'dead' and not _backlog_held(row):
@@ -890,7 +955,9 @@ class OrderedMerge:
                     return None
                 bypass.update(head_state=candidate['state'], waited=waited)
                 if held_head:
-                    bypass['held_head'] = True
+                    bypass['held_head'] = (
+                        'recent_gpu_past_held_head' if recent_since is not None else 'gpu_past_held_head'
+                    )
                 candidate = row
             elif exact is not None:
                 # Recovered release: the wake's row must still be this owner's
@@ -1413,38 +1480,53 @@ class OrderedMerge:
                 entry = self.store.run(lambda tx: commit(tx, allow_aged_gpu=True))
             except BatchPrivacyBlocked:
                 return None
-        if (
-            entry is None
-            and strict_held_backlog
-            and wait > 0
-            and fresh_query
-            and fresh_probe_succeeded
-            and reliability_experiments.enabled(reliability_experiments.GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id)
-        ):
-            # Rule gpu_past_held_head: a ready head held as provider backlog lets a GPU result that
-            # has waited the head wait pass it, through the same in-transaction prefix check as a
-            # dead head. Fresh discovery must clear the way; depth, siblings and privacy still decide.
-            try:
-                gpu = next((row for row in _held_gpu_rows(self.store.ready_pending, key) if _ready_gpu(row)), None)
-            except GoogleAPICallError as error:
-                logger.warning(
-                    'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',
-                    self.commit_source,
-                    type(error).__name__,
-                )
-                gpu = None
-            since = _ready_since(gpu) if gpu is not None else None
-            if since is not None and now - since < wait:
-                wait_until(since)
-            elif gpu is not None and since is not None:
-                nominated = (gpu['segment_id'], now - since)
+        if entry is None and strict_held_backlog and wait > 0 and fresh_query and fresh_probe_succeeded:
+            recent = reliability_experiments.enabled(
+                reliability_experiments.RECENT_GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id
+            )
+            if recent or reliability_experiments.enabled(reliability_experiments.GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id):
+                # Seek by capture time in both queries. An old GPU row outside the window must
+                # neither starve recent work nor be released with it. Binding order spans the cutoff.
+                recent_since = now - 86400 if recent else None
                 try:
-                    entry = self.store.run(lambda tx: commit(tx, gpu_behind_held=nominated, past_held_head=True))
-                except BatchPrivacyBlocked:
-                    self.held_owners.discard(owner_id)
-                    return None
-                if held.get('catch_up'):
-                    self.held_owners.add(owner_id)
+                    gpu = next(
+                        (
+                            row
+                            for row in _held_gpu_rows(self.store.ready_pending, key, since=recent_since)
+                            if _ready_gpu(row)
+                        ),
+                        None,
+                    )
+                except GoogleAPICallError as error:
+                    logger.warning(
+                        'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',
+                        self.commit_source,
+                        type(error).__name__,
+                    )
+                    gpu = None
+                since = _ready_since(gpu) if gpu is not None else None
+                if since is not None and now - since < wait:
+                    wait_until(since)
+                elif gpu is not None and since is not None:
+                    nominated = (gpu['segment_id'], now - since)
+                    try:
+                        entry = self.store.run(
+                            lambda tx: commit(
+                                tx, gpu_behind_held=nominated, past_held_head=True, recent_since=recent_since
+                            )
+                        )
+                    except _FreshGateReadError as failure:
+                        logger.warning(
+                            'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',
+                            self.commit_source,
+                            type(failure.error).__name__,
+                        )
+                        return None
+                    except BatchPrivacyBlocked:
+                        self.held_owners.discard(owner_id)
+                        return None
+                    if held.get('catch_up'):
+                        self.held_owners.add(owner_id)
         if entry is None and strict_blocked and wait > 0:
             # The strict transaction issues no head-wait query. Probe outside
             # it so a blocked owner takes no extra transactional query lock;
@@ -1612,7 +1694,7 @@ class OrderedMerge:
                 head_state = bypass['head_state'] if bypass['head_state'] in _HEAD_STATES else 'other'
                 logger.info(
                     'event=batch_merge outcome=%s source=%s head_state=%s wait_bucket=%s count=1',
-                    'gpu_past_held_head' if bypass.get('held_head') else 'head_wait_bypass',
+                    bypass.get('held_head', 'head_wait_bypass'),
                     self.commit_source,
                     head_state,
                     _wait_bucket(bypass['waited']),
