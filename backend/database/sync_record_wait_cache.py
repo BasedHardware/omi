@@ -19,10 +19,12 @@ stays the existing retryable 503, so no client-visible behaviour changes.
 
 import hashlib
 import json
+import time
 
 from typing import Optional
 
 from config.batch_pipeline_coverage_wait import coverage_wait_ttl_seconds
+from config.batch_pipeline_refused_speech import MAX_DAILY_SAMPLES
 from database.redis_connection import create_bounded_redis_client
 from utils.observability.fallback import record_fallback
 from database.redis_db import delete_generic_cache, get_generic_cache, set_generic_cache
@@ -85,6 +87,22 @@ def claim_gap_fill_marker(record_key: str, wal_key: str, ttl: int) -> bool:
             outcome='degraded',
         )
         return True
+
+
+def claim_refused_speech_marker(content_id: str) -> bool:
+    """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count."""
+    key = hashlib.sha256(content_id.encode()).hexdigest()
+    try:
+        client = _marker_client()
+        if not client.set(f'sync:refused_speech:v1:{key}', '1', ex=14 * 86400, nx=True):
+            return False
+        # Reserve a full sample before any Firestore read. Retries do not consume another slot.
+        day = f'sync:refused_speech:count:{int(time.time()) // 86400}'
+        with client.pipeline() as pipe:
+            count, _ = pipe.incr(day).expire(day, 2 * 86400).execute()
+        return count <= MAX_DAILY_SAMPLES
+    except Exception:
+        return False
 
 
 def cached_coverage_wait(key: str) -> bool:

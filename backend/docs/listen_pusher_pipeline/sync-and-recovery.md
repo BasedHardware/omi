@@ -1,5 +1,7 @@
 # Sync and recovery
 
+Disable the [1% refusal sample](changes/2026-12-24-refused-speech.md) with `RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false`.
+
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Cohort-scoped legacy sync retirement
