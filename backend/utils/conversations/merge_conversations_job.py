@@ -122,7 +122,7 @@ def resume_source_cleanup(job: dict) -> bool:
     cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
     if cards:
         # The lost worker may have stopped before this. A repeat changes nothing.
-        conversations_v3.transfer_claims(owner, cards, survivor)
+        conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation(owner, cid)

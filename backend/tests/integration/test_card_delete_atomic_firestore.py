@@ -8,7 +8,7 @@ import threading
 import time
 
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import Aborted, InvalidArgument
+from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument
 from google.cloud import firestore
 import pytest
 
@@ -18,6 +18,7 @@ from database import conversations_v3 as v3
 from database import legal_holds
 from database import privacy_check_metrics as metrics
 from database import recording_cuts as cuts
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: F401
     _drain_erasures,
     plane,
@@ -315,30 +316,65 @@ def test_a_card_reassigned_during_its_delete_is_cut_where_its_claim_went(monkeyp
     assert field not in _recording(cards).to_dict()
 
 
-def test_a_resumed_merge_moves_the_claim_before_it_removes_the_source(monkeypatch, cards, route):
-    """Its worker was lost after the seal, and the person deleted a source before the merge came back."""
-    _busy(monkeypatch, route)
-    _rows(cards).document('merged').set(_card('merged', 0, 60))
-    sealed = {'merge_job_id': 'job', 'transcript_corrections_moved_to': 'merged'}
-    _rows(cards).document('gone').update(sealed)
-    assert _delete(route).status_code == 204
-    _assert_blocked(cards)
-
+def _sealed_merge(monkeypatch, plane, *sources, remove=None):
+    """A merge into ``merged`` whose worker was lost after the seal. Returns its resume."""
+    _rows(plane).document('merged').set(_card('merged', 0, 60))
+    for cid in sources:
+        sealed = {'merge_job_id': 'job', 'transcript_corrections_moved_to': 'merged'}
+        _rows(plane).document(cid).update(sealed)
     job = {
-        'uid': cards.uid,
+        'uid': plane.uid,
         'job_id': 'job',
         'lease_epoch': 1,
         'merge_target_id': 'merged',
-        'conversation_ids': ['gone'],
+        'conversation_ids': list(sources),
     }
+    remove = remove or (lambda _uid, cid, _target: _rows(plane).document(cid).delete())
     monkeypatch.setattr(merge_job, 'checkpoint', lambda *_: None)
     monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', lambda *_: None)
-    monkeypatch.setattr(
-        merge_conversations, 'delete_merged_source', lambda _uid, cid, _target: _rows(cards).document(cid).delete()
-    )
-    assert merge_job.resume_source_cleanup(job)
+    monkeypatch.setattr(merge_conversations, 'delete_merged_source', remove)
+    return lambda: merge_job.resume_source_cleanup(job)
+
+
+def test_a_resumed_merge_moves_the_claim_of_a_source_deleted_meanwhile(monkeypatch, cards, route):
+    _busy(monkeypatch, route)
+    resume = _sealed_merge(monkeypatch, cards, 'gone')
+    assert _delete(route).status_code == 204
+    _assert_blocked(cards)
+    assert resume()
     row = _recording(cards).to_dict()
     assert _claim('merged', 0, 60) in row['claims'] and row[cuts.SEND_BLOCKED] == [] and 'deleted_spans' not in row
+
+
+@pytest.mark.parametrize('old', [{'recording': True, 'deleted': True, 'claims': []}, None])
+def test_a_resumed_merge_finishes_when_a_listed_recording_is_gone(monkeypatch, cards, old):
+    """A card keeps listing a recording it holds nothing of, and its last holder was deleted."""
+    if old:
+        _rows(cards).document('old').set(old)
+    _rows(cards).document('gone').update({'v3_recording_ids': ['old', 'rec']})
+    assert _sealed_merge(monkeypatch, cards, 'gone')()
+    assert not _rows(cards).document('gone').get().exists
+    assert _claim('merged', 0, 60) in _recording(cards).to_dict()['claims']
+    assert _recording(cards, 'old').exists is bool(old)
+
+
+def test_a_resumed_merge_moves_every_claim_before_it_removes_a_source(monkeypatch, cards):
+    def lost(*_):
+        raise RuntimeError('worker lost')
+
+    with pytest.raises(RuntimeError, match='worker lost'):
+        _sealed_merge(monkeypatch, cards, 'gone', 'kept', remove=lost)()
+    claims = _recording(cards).to_dict()['claims']
+    assert sorted(claims, key=lambda c: c['start']) == [_claim('merged', 0, 60), _claim('merged', 90, 150)]
+
+
+def test_a_resumed_merge_leaves_the_claims_of_a_card_of_another_merge(monkeypatch, cards):
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    _rows(cards).document('kept').update({'merge_job_id': 'other'})
+    with pytest.raises(merge_job.MergeLeaseLost):
+        resume()
+    assert _claim('kept', 90, 150) in _recording(cards).to_dict()['claims']
+    assert _rows(cards).document('kept').get().exists
 
 
 def test_a_merge_leaves_the_block_when_the_merged_card_is_deleted_too(monkeypatch, cards, route):
@@ -478,13 +514,40 @@ def test_a_delete_takes_no_lock_on_a_recording(monkeypatch, cards, path):
     read = api.batch_get_documents
 
     def watched(request, *args, **kwargs):
-        seen.extend((name.rsplit('/', 1)[1], bool(request.get('transaction'))) for name in request['documents'])
+        seen.extend(('/'.join(name.split('/')[-2:]), bool(request.get('transaction'))) for name in request['documents'])
         return read(request, *args, **kwargs)
 
     monkeypatch.setattr(api, 'batch_get_documents', watched)
     path(cards.uid, 'gone')
-    assert ('rec', False) in seen and ('rec', True) not in seen
-    assert ('gone', True) in seen, 'the card itself is read in the transaction'
+    assert ('conversations/rec', False) in seen and ('conversations/rec', True) not in seen
+    assert ('conversations/gone', True) in seen, 'the card itself is read in the transaction'
+
+
+@pytest.mark.parametrize('lost', [Aborted, FailedPrecondition])
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_a_delete_out_of_time_does_not_start_over(monkeypatch, cards, path, lost):
+    """The client library repeats an aborted commit on its own and knows no deadline."""
+    monkeypatch.setattr(tombstones, 'DELETE_RETRY_SECONDS', 0.0)
+    tries = []
+
+    def lose(self):
+        tries.append(1)
+        self._rollback()
+        raise lost('speech landed first')
+
+    monkeypatch.setattr(firestore.Transaction, '_commit', lose)
+    with pytest.raises(FirestoreContentionExhausted):
+        path(cards.uid, 'gone')
+    assert len(tries) == 1
+    _assert_untouched(cards)
+
+
+def test_a_cut_does_not_ask_again_for_audio_that_is_erased(cards):
+    ref = _rows(cards).document('rec')
+    ref.update({'status': 'completed', 'claims': [_claim('gone', 0, 60)], 'v3_audio_erased': True})
+    tombstones.record_deletion(cards.uid, 'gone')
+    row = ref.get().to_dict()
+    assert row['deleted_spans'] == [_claim('gone', 0, 60)] and not row.get('v3_audio_purge_pending')
 
 
 def test_live_speech_and_the_delete_of_its_earlier_card_both_land(cards):

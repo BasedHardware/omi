@@ -14,7 +14,8 @@ the end of a legal hold, cut nothing until its erasure ran. In between, the reco
   right after the delete was accepted.
 - **Erasure**: the runner writes the cut and lifts the block in one transaction. If it stops before that, the
   block stays. A merge that moves the claim to another card lifts the block in the same transaction. It
-  refuses a merged card that has a delete mark itself, and a resumed merge moves the claims before it removes its sources.
+  refuses a merged card that has a delete mark itself. A resumed merge moves the claims before it removes its sources,
+  and passes over a listed recording that is already erased, which would otherwise stop it for good.
 - **A recording at the document size limit** has no room for either. The mark commits alone, so the card disappears,
   and the cut stays owed. The app's cascade delete then answers 204 as an accepted delete, and so does every repeat.
   Its runner fails and returns every ten minutes until the cut fits, and the card's row stays until then. A delete

@@ -3799,8 +3799,12 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     return replace(purge, custody_invalidated=custody_invalidated) if purge else False
 
 
-def transfer_claims(uid, sources, target, *, firestore_client=None):
-    """Replace source claims with the durable merged window before source erase."""
+def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=None):
+    """Replace source claims with the durable merged window before source erase.
+
+    A card lists recordings it no longer holds, and they can be erased. A resumed merge passes
+    over those: its result is already final, and a refusal would keep its sources for good.
+    """
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
     ids = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
@@ -3809,7 +3813,9 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
     @firestore.transactional
     def transfer(tx):
         target_row = coll.document(target['id']).get(transaction=tx).to_dict() or {}
-        target_mark = client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
+        target_mark = (
+            client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
+        )
         target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
@@ -3817,6 +3823,8 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
+        if resumed:
+            records = [(rid, snap) for rid, snap in records if snap.exists and not snap.to_dict().get('deleted')]
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
