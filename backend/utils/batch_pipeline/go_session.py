@@ -83,6 +83,9 @@ class Upload:
         self._file = TemporaryFile()
         self._journal = {}
         self._chunks: list[tuple[str, int]] = []
+        # Held chunks this upload repeats (SCA-10803) and their epoch; no audio is sent for them.
+        self.covered: set[str] = set()
+        self._epoch = None
 
     def add(self, audio, capture_at, route, metadata):
         if len(self._chunks) >= MAX_UPLOAD_CHUNKS:
@@ -104,7 +107,12 @@ class Upload:
         self._file.close()
 
     def keys(self):
-        return sorted({key for key, _ in self._chunks})
+        return sorted({key for key, _ in self._chunks} | self.covered)
+
+    def cover(self, keys, epoch):
+        """Name held chunks whose samples the edge proved this upload repeats."""
+        self.covered.update(keys)
+        self._epoch = epoch
 
     _keys = keys
 
@@ -146,6 +154,9 @@ class Upload:
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
+        if self.covered:
+            wire['covered_keys'] = sorted(self.covered)
+            wire['engine_epoch'] = self._epoch
         wire.update(self._journal)
         if record is not None:
             # Native Record funding comes from the validated claim, not sync request keys.
@@ -492,6 +503,33 @@ def settle_audio(uid, session, states, *, finished):
             pieces.setdefault(states[key], []).append(key)
         done = finished and number == len(batches)
         _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'pieces': pieces, 'finished': done})
+
+
+REPEATS_PATH = '/internal/batch/session-repeats'
+MAX_REPEATS = 16
+
+
+def repeats(uid, request):
+    """Held chunks a unit may repeat: ``key``, capture, ``audio_uri``, ``session`` and ``conversation_id``.
+
+    A workerd without the route answers none. Anything malformed raises, and the caller then trims nothing.
+    """
+    reply = _call('POST', REPEATS_PATH, uid, _json_bytes(request), timeout=5)
+    if reply is None:
+        return []
+    chunks = reply.get('chunks')
+    if reply.get('version') != 1 or not isinstance(chunks, list) or len(chunks) > MAX_REPEATS:
+        raise GoAdmissionUnavailable('session repeats mismatch')
+    for chunk in chunks:
+        if (
+            not isinstance(chunk, dict)
+            or not isinstance(chunk.get('key'), str)
+            or not re.fullmatch(r'[a-f0-9]{64}', chunk['key'])
+            or not all(type(chunk.get(name)) in (int, float) for name in ('capture_start', 'capture_end'))
+            or not all(isinstance(chunk.get(name), str) for name in ('audio_uri', 'session', 'conversation_id'))
+        ):
+            raise GoAdmissionUnavailable('session repeats malformed')
+    return chunks
 
 
 def backfill_receipt(uid, content_id):

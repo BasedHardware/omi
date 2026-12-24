@@ -34,6 +34,11 @@ upload handle. Workerd verifies that the request's chunks belong to that set.
 The handle uses the sorted, unique keys and the edge returns it after every
 request has a receipt. Replaying a part reuses the committed chunks.
 Only external uploads may supply `content_id` or nonempty `chunk_keys`.
+An external upload may list `covered_keys`, a subset of `chunk_keys` naming
+chunks workerd already holds whose samples the edge proved it repeats, with
+`engine_epoch`; it then may carry no chunk of its own. Each covered chunk must
+still be held at commit, or the admission is refused with `covered_changed`.
+`POST /internal/batch/session-repeats` lists the held chunks a unit may repeat.
 Native and WAL uploads must send their chunks and sealed evidence together
 in one request. Manifest fields on record uploads return HTTP 422.
 

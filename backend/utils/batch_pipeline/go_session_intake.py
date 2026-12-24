@@ -37,8 +37,9 @@ from database.batch_engine_pin import (
     settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
-from utils.batch_pipeline import go_session
-from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
+from utils.batch_pipeline import go_session, go_session_repeats
+from utils.batch_pipeline.artifact_policy import artifacts_for
+from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
 from utils.batch_pipeline.intake_support import (
     next_unit,
@@ -522,7 +523,9 @@ async def admit_session_upload(
     byok=False,
     client_platform=None,
     allowance_claim=None,
+    trim_repeats=True,
 ):
+    arguments = dict(locals())
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
     if record_owned:
@@ -551,6 +554,37 @@ async def admit_session_upload(
         priority=int(seed.priority),
         sync_predecessor=False,
     )
+    repeats = None
+    if (
+        trim_repeats
+        and backfill is None
+        and not step0_session_cohort_contains(uid)
+        and go_session_repeats.eligible(
+            intake_context,
+            device=device,
+            platform=client_platform,
+            conversation=seed.conversation_id,
+            record=wal_target is not None,
+            decode=decoder,
+            content_id=content_id,
+        )
+    ):
+        repeats = go_session_repeats.Repeats(
+            uid,
+            device=device,
+            source=source,
+            locked=locked,
+            epoch=pin.epoch,
+            generation=context.generation,
+            content_id=content_id,
+            artifacts=partial(artifacts_for, store),
+            conversations=go_session_repeats.conversation_row,
+        )
+
+    async def resend_whole(trimmed):
+        trimmed.resent()
+        return await admit_session_upload(**{**arguments, 'trim_repeats': False})
+
     if decoder is None:
         from utils.capture.batch_coverage import decode_for_intake
 
@@ -567,6 +601,8 @@ async def admit_session_upload(
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
         iterator = decoder(maximum)
+        if repeats is not None:
+            iterator = repeats.prepare(iterator)
         try:
             while unit := await run_blocking(sync_executor, next_unit, iterator):
                 capture = getattr(unit, 'stored_capture_at', None)
@@ -631,7 +667,15 @@ async def admit_session_upload(
                 )
             ):
                 return sync_unavailable_response('go_record_target')
-        if not upload:
+        if repeats is not None and repeats.covered:
+            if (
+                len(upload.keys()) > go_session.MAX_UPLOAD_CHUNKS
+                or repeats.received_bytes * 4 // 3 + len(upload.keys()) * 4096 > go_session.MAX_ADMISSION_BYTES
+            ):
+                # One request or none: staged parts could not be withdrawn if a covered chunk went away.
+                return await resend_whole(repeats)
+            repeats.record(upload)
+        if not upload and not upload.covered:
             return covered_response()
         facts = await capture_facts(intake_context, client_platform)
         from utils.conversations.v3 import triggers as v3_triggers
@@ -663,12 +707,16 @@ async def admit_session_upload(
             raise
         except Exception as error:
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            if repeats is not None and upload.covered and reason is AdmissionFailure.INVALID_COVERED_CHANGED:
+                return await resend_whole(repeats)  # A definitive 422: nothing of this attempt was admitted.
             batch_rollout.go_intake_error(reason).inc()
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:
             return sync_unavailable_response('go_submit_not_sent')
         batch_rollout.go_intake_ok.inc()
+        if repeats is not None and upload.covered:
+            repeats.accepted()
         if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
             batch_rollout.observe_byok_intake('go', byok, user)
     finally:
@@ -677,7 +725,7 @@ async def admit_session_upload(
         receipt_replayed()
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
-    return queued_response(receipt['upload_id'], lane, len(paths), len(upload))
+    return queued_response(receipt['upload_id'], lane, len(paths), len(upload) + len(upload.covered))
 
 
 def queued_response(handle: str, lane: str, files: int, segments: int):
