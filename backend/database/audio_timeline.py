@@ -12,10 +12,14 @@ utils/routers layers use.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import Dict, List, Mapping, Optional, Tuple
 
 # 1 ms: filename-rounding tolerance for coverage and continuity checks.
 COVERAGE_TOLERANCE_SECONDS = 0.001
+# Past this many parts a listing joins neighbours this close, so a long recording's list stays small.
+MAX_EXACT_PARTS = 50
+NEAR_SECONDS = 1.0
 
 
 def chunk_span(chunk: Mapping) -> Optional[Dict]:
@@ -147,6 +151,32 @@ def group_chunks_by_coverage(
         else:
             groups[-1].append(chunk)
     return groups
+
+
+def join_near_groups(groups: List[List[Dict]]) -> List[List[Dict]]:
+    """Join neighbouring exact groups whose clocks differ by at most ``NEAR_SECONDS``, either way.
+
+    A phone stamps each piece on its own clock, so pieces recorded back to back rarely meet within a millisecond.
+    Every piece keeps its own span; the builders fill a small gap with silence and play an overlap once, so times
+    inside a joined part stay true. A part that starts or ends no later than the one before it stays apart, and so
+    does one holding a timestamp that another piece shares: the builders tell those apart by the exact grouping.
+    """
+    stamps = Counter(chunk['timestamp'] for group in groups for chunk in group)
+    joined: List[List[Dict]] = []
+    before: Optional[Tuple[float, float]] = None
+    for group in groups:
+        first, last = chunk_span(group[0]), chunk_span(group[-1])
+        if first is None or last is None:
+            return groups  # Without a span on every chunk, nothing says where the audio ends.
+        start, end = first['start'], last['start'] + last['samples'] / last['sample_rate']
+        apart = any(stamps[chunk['timestamp']] > 1 for chunk in group)
+        near = before is not None and abs(start - before[1]) <= NEAR_SECONDS and start > before[0] and end > before[1]
+        if near and not apart:
+            joined[-1].extend(group)
+        else:
+            joined.append(list(group))
+        before = None if apart else (last['start'], end)
+    return joined
 
 
 def get_extension_for_path(path: str) -> str:
