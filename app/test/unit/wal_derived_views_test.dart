@@ -135,14 +135,19 @@ void main() {
 
   test('pending inventory expires at its exact deadline and recovers on confirmation', () {
     final wal = _row(1700000000, WalStatus.uploaded)..uploadedAt = 2000000000;
-    final views = WalDerivedViews([wal]);
-    addTearDown(views.dispose);
     final expiry = wal.pendingWorkExpiresAt ?? 2000086401;
+    var now = expiry - 1;
+    final views = WalDerivedViews([wal], clock: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+    addTearDown(views.dispose);
+    expect(views.pendingNonConversationSeconds, 30);
     expect(views.pendingWorkAt(nowSeconds: expiry - 1), [wal]);
+    now = expiry;
+    expect(views.pendingNonConversationSeconds, catchUpStaleHandleOff ? 30 : 0);
     expect(views.pendingWorkAt(nowSeconds: expiry), catchUpStaleHandleOff ? [wal] : isEmpty);
     wal.jobPendingConfirmedAt = expiry;
     views.refresh();
     expect(views.pendingWorkAt(nowSeconds: expiry), [wal]);
+    expect(views.pendingNonConversationSeconds, 30);
     expect(wal.status, WalStatus.uploaded);
   });
 

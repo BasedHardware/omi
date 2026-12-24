@@ -184,10 +184,10 @@
     },
     {
       "path": "utils/conversations/process_conversation.py",
-      "function": "_write_action_items",
+      "function": "_deliver_written_action_items",
       "kind": "submit_with_context",
       "count": 2,
-      "why": "pre-existing; unreviewed; action-item integration auto-sync is fire-and-forget"
+      "why": "The two existing integration auto-sync submissions moved with post-commit delivery. Losing an export on worker exit leaves the committed Omi tasks intact."
     },
     {
       "path": "utils/conversations/process_conversation.py",

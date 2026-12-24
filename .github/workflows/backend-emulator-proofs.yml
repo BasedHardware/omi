@@ -442,7 +442,10 @@ jobs:
             redis-server --bind 127.0.0.1 --port "$(( port + 400 ))" --save '' > /dev/null &
             redis_pid=$!
             trap 'kill "$redis_pid" 2> /dev/null || true' EXIT
-            EMULATOR_PROOF_SHARD="$deal" REDIS_DB_PORT="$(( port + 400 ))" firebase emulators:exec \
+            # firebase-tools keeps one hub-<project>.json in the temp directory and doesn't write it
+            # atomically. Deals that share it can read it half-written and die at startup.
+            mkdir -p "$RUNNER_TEMP/deal-$name" || exit 1
+            TMPDIR="$RUNNER_TEMP/deal-$name" EMULATOR_PROOF_SHARD="$deal" REDIS_DB_PORT="$(( port + 400 ))" firebase emulators:exec \
               --config "firebase.proof-deal-$name.json" \
               --only firestore \
               --project demo-omi-isolated-tests \

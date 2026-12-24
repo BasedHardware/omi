@@ -199,7 +199,7 @@ BODY_DIGEST = {
     'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
-    'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
+    'database.conversation_list_bookmarks.fill_offset_page': 'e8f4e9b6dcd29a2ebbf7a649cc21e9a0a94627ccedbba230142ad911295ad20e',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
@@ -1702,6 +1702,16 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.conversation_markers.deleted_ids',
+        base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
+        neutrals={
+            'budget': (None, 'timeout and accounting only'),
+            'client': (None, 'defaults to the shared Firestore client'),
+        },
+    )
+)
+_add(
     CoveredByEntry(
         'database.conversations._collect_visible_conversation_page',
         covered_by=(
@@ -1999,7 +2009,11 @@ _add(
         'database.conversations.iter_all_conversations',
         base={'uid': UID},
         domains={'include_discarded': [True, False]},
-        neutrals={'batch_size': _PAGE, 'include_recordings': (False, 'post-read visibility only')},
+        neutrals={
+            'batch_size': _PAGE,
+            'include_recordings': (False, 'post-read visibility only'),
+            'on_read': (None, 'post-read links only'),
+        },
     )
 )
 _add(
@@ -2553,6 +2567,9 @@ for _fn in (
     _entry = DriverEntry(f'database.knowledge_graph.{_fn}', base={'uid': UID})
     if _fn in ('get_knowledge_edges', 'get_knowledge_nodes'):
         _entry.neutrals['limit'] = (100, 'graph bound; fixed, not filter-affecting')
+        _entry.neutrals['budget'] = _BUDGET
+    if _fn == 'get_knowledge_nodes':
+        _entry.neutrals['node_cache'] = (None, 'output cache only')
     _add(_entry)
 _add(DriverEntry('database.knowledge_graph.find_node_by_label_or_alias', base={'uid': UID, 'label': 'shape-label'}))
 _add(
@@ -2899,7 +2916,13 @@ _add(
 )
 _add(DriverEntry('database.memories.get_memories_to_migrate', base={'uid': UID, 'target_level': 'level-2'}))
 _add(DriverEntry('database.memories.get_memory_ids', base={'uid': UID}))
-_add(DriverEntry('database.memories.get_memory_ids_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.memories.get_memory_ids_for_conversation',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        neutrals={'budget': _BUDGET, 'limit': (101, 'citation count only, same filters')},
+    )
+)
 _add(
     DriverEntry(
         'database.memories.linked_conversation_ids',
@@ -3397,6 +3420,11 @@ _add(
 _add(
     DriverEntry(
         'database.staged_tasks.batch_update_staged_scores', base={'uid': UID, 'scores': [{'id': 'task-1', 'score': 1}]}
+    )
+)
+_add(
+    DriverEntry(
+        'database.staged_tasks.clear_page', base={'uid': UID, 'collection': 'staged_tasks', 'after': 'a', 'limit': 25}
     )
 )
 _add(DriverEntry('database.staged_tasks.clear_staged_tasks', base={'uid': UID}))

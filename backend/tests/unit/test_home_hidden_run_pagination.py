@@ -909,3 +909,215 @@ def test_day_cursor_resume_reads_current_rows_and_has_an_independent_kill_switch
     _, response = call_route(routes, **params, cursor=cursor, offset=3)
     assert fallback_query.counts['offsets'] == [3]
     assert 'X-Omi-Day-Cursor' not in response.headers
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+def test_marker_exclusion_refills_page_and_resumes(monkeypatch, routes, hybrid, mode):
+    data, cutoff, visible = recent_owner(recent_visible=5, recent_hidden=0, tail_visible=7, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    blocked = {visible[1], visible[4], visible[6]}
+    for row in data:
+        row['deleted'] = False
+    query = CountingQuery(data)
+    query.markers = blocked
+    monkeypatch.setattr(db, 'db', query)
+    first, response = call_route(routes, request=home_request(mode), limit=4)
+    expected = [key for key in visible if key not in blocked]
+    assert [row['id'] for row in first] == expected[:4]
+    assert response.headers['X-Omi-Home-Page-Mode'] == mode
+    if mode == 'indexed':
+        advance = dict(cursor=response.headers['X-Omi-Next-Cursor'])
+    else:
+        advance = dict(offset=int(response.headers['X-Omi-Conversation-Page-Size']))
+        assert advance['offset'] == 6
+    second, _ = call_route(routes, request=home_request(mode), limit=4, **advance)
+    assert [row['id'] for row in second] == expected[4:8]
+    assert query.marker_batches[0] == visible[:4]
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+@pytest.mark.parametrize('failure', ['missing', 'rpc', 'duplicate'])
+def test_marker_retry_is_complete_or_fails_request(monkeypatch, routes, hybrid, mode, failure):
+    from fastapi import HTTPException
+
+    data, cutoff, visible = recent_owner(recent_visible=6, recent_hidden=0, tail_visible=2, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    query = CountingQuery(data)
+    query.markers = {visible[1]}
+    read = query.get_all
+    fail = [True, False, True, True]
+
+    def get_all(refs, **kwargs):
+        batch = list(read(refs, **kwargs))
+        if fail.pop(0):
+            if failure == 'rpc':
+                raise TimeoutError()
+            if failure == 'duplicate':
+                return batch + batch[:1]
+            return batch[1:]
+        return batch
+
+    monkeypatch.setattr(query, 'get_all', get_all)
+    monkeypatch.setattr(db, 'db', query)
+    body, _ = call_route(routes, request=home_request(mode), limit=1)
+    assert [row['id'] for row in body] == visible[:1]
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, request=home_request(mode), limit=4)
+    assert error.value.status_code == 503
+    assert not fail
+
+
+def test_marker_exclusion_during_lean_refill(monkeypatch):
+    data, visible = owner(before=2, hidden=50, after=65)
+    query = CountingQuery(data)
+    query.markers = {visible[2]}
+    monkeypatch.setattr(db, 'db', query)
+    info = {}
+    result = db.get_conversations_without_photos('u', limit=PAGE, hide_home=True, cursor_page=info, budget=budget())
+    assert query.counts['lean'] > 0
+    assert [row['id'] for row in result] == visible[:2] + visible[3 : PAGE + 1]
+    assert info['storage_rows'] == PAGE + 51
+
+
+def test_stalled_marker_read_cannot_publish_an_empty_page(monkeypatch, routes):
+    from threading import Event
+    from fastapi import HTTPException
+
+    entered, release, finished = Event(), Event(), Event()
+    query = CountingQuery(owner(before=3, hidden=0, after=0)[0])
+    read = query.get_all
+
+    def stalled(refs, **kwargs):
+        entered.set()
+        release.wait(5)
+        finished.set()
+        return read(refs, **kwargs)
+
+    monkeypatch.setattr(query, 'get_all', stalled)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '1.0')
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    try:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, limit=3, statuses='')
+        assert entered.is_set()
+        assert error.value.status_code == 503
+    finally:
+        release.set()
+        if entered.is_set():
+            assert finished.wait(2)
+
+
+def test_markers_preserve_discarded_visible_offsets(monkeypatch):
+    data, visible = owner(before=8, hidden=0, after=0)
+    query = CountingQuery(data)
+    query.markers = {visible[0], visible[2]}
+    monkeypatch.setattr(db, 'db', query)
+    info = {}
+    result = db.get_conversations_without_photos('u', limit=2, offset=1, include_discarded=True, cursor_page=info)
+    assert [row['id'] for row in result] == visible[3:5]
+    assert info['storage_rows'] == 2
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+def test_stream_interrupted_with_unverified_candidates(monkeypatch, routes, hybrid, mode):
+    from fastapi import HTTPException
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    data, cutoff, _ = recent_owner(recent_visible=6, recent_hidden=0, tail_visible=2, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    original = db.budgeted_stream_iter
+
+    def interrupted(*args, **kwargs):
+        stream = iter(original(*args, **kwargs))
+        yield next(stream)
+        yield next(stream)
+        raise ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(db, 'budgeted_stream_iter', interrupted)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, request=home_request(mode), limit=4)
+    assert error.value.status_code == 503
+
+
+def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
+    data, visible = owner(before=60, hidden=0, after=0)
+    query = CountingQuery(data)
+    monkeypatch.setattr(db, 'db', query)
+    first = db.get_conversations_without_photos('u', limit=PAGE, budget=budget())
+    assert [row['id'] for row in first] == visible[:PAGE]
+    assert query.marker_probes == 1 and not query.marker_batches
+    query.markers.add(visible[0])
+    second = db.get_conversations_without_photos('u', limit=PAGE, budget=budget())
+    assert [row['id'] for row in second] == visible[1 : PAGE + 1]
+    assert query.marker_probes == 2
+    assert query.marker_batches[:2] == [visible[:30], visible[30:PAGE]]
+
+
+def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+
+    data, _ = owner(before=PAGE, hidden=0, after=0)
+    query = CountingQuery(data)
+    collection = query.collection
+    probes = []
+
+    def failed(**kwargs):
+        probes.append(kwargs['timeout'])
+        raise TimeoutError()
+
+    def collections(name):
+        ref = collection(name)
+        if name == 'deleted_conversations':
+            ref.select = lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=failed))
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(db, 'db', query)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes)
+    assert error.value.status_code == 503
+    assert len(probes) == 2
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+@pytest.mark.parametrize('recover', [True, False])
+def test_later_marker_group_retries_before_any_page_is_returned(monkeypatch, routes, hybrid, mode, recover):
+    from fastapi import HTTPException
+
+    data, cutoff, visible = recent_owner(recent_visible=60, recent_hidden=0, tail_visible=5, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    query = CountingQuery(data)
+    query.markers = {visible[29], visible[30], visible[49]}
+    collection = query.collection
+    attempts = []
+
+    def collections(name):
+        ref = collection(name)
+        if name != 'deleted_conversations':
+            return ref
+        where = ref.where
+
+        def interrupted(*, filter):
+            if filter.value[0].id == visible[30]:
+                attempts.append(1)
+                if not recover or len(attempts) == 1:
+                    raise TimeoutError()
+            return where(filter=filter)
+
+        ref.where = interrupted
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(db, 'db', query)
+    if recover:
+        page, response = call_route(routes, request=home_request(mode), limit=PAGE)
+        assert response.headers['X-Omi-Home-Page-Mode'] == mode
+        assert [row['id'] for row in page] == [key for key in visible if key not in query.markers][:PAGE]
+    else:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, request=home_request(mode), limit=PAGE)
+        assert error.value.status_code == 503
+    assert len(attempts) == 2

@@ -57,6 +57,7 @@ _JOB_FIELD_PATHS = [
 ]
 _RESULT_FIELD_PATHS = ["projection_state"]
 _ARTIFACT_FIELD_PATHS = [
+    "state",
     "capture_at",
     "duration_seconds",
     "conversation_ids",

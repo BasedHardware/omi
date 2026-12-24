@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 
 from config.open_loops import open_loops_enabled
 from database import candidates, notifications as notification_db, review_changes, review_store
@@ -31,6 +31,14 @@ from models.review import (
 from utils import entity_pages, review
 from utils.open_loops import service as open_loops_service
 from utils.other import endpoints as auth
+from utils.other.list_budget import (
+    ListReadBudgetExhausted,
+    finish_list_budget,
+    list_read_budget_for_request,
+    resolve_list_read_max_documents,
+    OMI_LIST_TRUNCATED_HEADER,
+    OMI_LIST_TRUNCATED_VALUE,
+)
 from utils.speaker_tag_prompts.service import TagPromptInvalid
 from utils.task_intelligence.task_links import TaskLinkValidationError
 
@@ -169,9 +177,31 @@ def redo_review_change(change_id: str, uid: str = WriteUser):
     return _call(review_changes.set_undone, uid, change_id, False)
 
 
+def _projection(request, response, uid, key, reader, ceiling):
+    budget = list_read_budget_for_request(
+        request,
+        route=reader.__name__,
+        owner_uid=uid,
+        strict_documents=True,
+        max_documents=min(ceiling, resolve_list_read_max_documents(owner_uid=uid)),
+    )
+    budget.require_bounded_queries = True
+    try:
+        result = _call(reader, uid, key, budget=budget)
+    except ListReadBudgetExhausted as exc:
+        budget.observe('truncated')
+        raise HTTPException(
+            status_code=503,
+            detail='entity_read_budget_exhausted',
+            headers={OMI_LIST_TRUNCATED_HEADER: OMI_LIST_TRUNCATED_VALUE},
+        ) from exc
+    finish_list_budget(response, budget)
+    return result
+
+
 @router.get('/v1/entities/{entity_id}/page', response_model=EntityPage, tags=['entity_pages'])
-def get_entity_page(entity_id: str, uid: str = ReadUser):
-    return _call(entity_pages.get_entity_page, uid, entity_id)
+def get_entity_page(request: Request, response: Response, entity_id: str, uid: str = ReadUser):
+    return _projection(request, response, uid, entity_id, entity_pages.get_entity_page, 1536)
 
 
 @router.post(
@@ -191,5 +221,7 @@ def correct_entity(entity_id: str, correction: EntityCorrection, uid: str = Writ
 
 
 @router.get('/v1/conversations/{conversation_id}/entities', response_model=EntitiesResponse, tags=['entity_pages'])
-def get_conversation_entities(conversation_id: str, uid: str = ReadUser):
-    return EntitiesResponse(entities=_call(entity_pages.conversation_entities, uid, conversation_id))
+def get_conversation_entities(request: Request, response: Response, conversation_id: str, uid: str = ReadUser):
+    return EntitiesResponse(
+        entities=_projection(request, response, uid, conversation_id, entity_pages.conversation_entities, 768)
+    )
