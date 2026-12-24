@@ -48,13 +48,18 @@ def _left(world, reason, state='row_sync_off'):
 
 def test_a_default_off_on_a_row_go_created_is_corrected_and_its_audio_listed(created):
     before = deepcopy(created.client.rows)
-    assert save(dry_run=True) == {'stored': 2, 'corrected_rows': 1, 'saved': 1}
+    assert save(dry_run=True) == {'stored': 2, 'corrected_rows': 1, 'corrected_rows_voices_on': 1, 'saved': 1}
     assert created.client.rows == before and created.states == {} and created.bucket.names == set()
-    assert save() == {'stored': 2, 'corrected_rows': 1, 'saved': 1}
+    assert save() == {'stored': 2, 'corrected_rows': 1, 'corrected_rows_voices_on': 1, 'saved': 1}
     assert created.row['private_cloud_sync_enabled'] is True
     assert created.row['audio_files'][0]['chunk_timestamps'] == [START, START + 10]
     created.states.clear()
     assert save() == {'present': 2, 'saved': 1}
+
+
+def test_a_dry_run_says_how_many_corrected_rows_belong_to_owners_who_save_other_voices(created):
+    created.user['save_other_voice_profiles'] = False
+    assert save(dry_run=True) == {'stored': 2, 'corrected_rows': 1, 'saved': 1}
 
 
 def test_a_dry_run_opens_no_transaction(created, monkeypatch):
@@ -193,15 +198,23 @@ def _with_card(world, others, card_flag=OFF, **card_fields):
 def test_a_card_is_corrected_only_if_every_recording_it_draws_on_passes(created, others, corrected):
     """The session's recording is the last one here: whichever is corrected last corrects the card."""
     rows, card = _with_card(created, others)
-    expected = {'stored': 2, 'saved': 1, 'corrected_rows': 1, 'corrected_cards' if corrected else 'left_cards': 1}
+    rows_corrected = {'corrected_rows': 1, 'corrected_rows_voices_on': 1}
+    expected = {'stored': 2, 'saved': 1, **rows_corrected, 'corrected_cards' if corrected else 'left_cards': 1}
     assert save(dry_run=True) == expected and rows[card]['private_cloud_sync_enabled'] is False
     assert save() == expected
     assert created.row['private_cloud_sync_enabled'] is True and rows[card]['private_cloud_sync_enabled'] is corrected
 
 
-def test_a_manually_merged_card_keeps_its_off(created):
-    merged = {'merge_metadata': {'source_conversation_ids': ['a', 'b']}}
-    rows, card = _with_card(created, {}, external_data=merged)
+@pytest.mark.parametrize(
+    'merged',
+    [
+        {'external_data': {'merge_metadata': {'source_conversation_ids': ['a', 'b']}}},
+        {'smart_merge': {'role': 'survivor'}},
+        {'sync_merged_from': ['other']},
+    ],
+)
+def test_a_card_that_carries_any_merge_keeps_its_off(created, merged):
+    rows, card = _with_card(created, {}, **merged)
     assert save()['left_cards'] == 1 and rows[card]['private_cloud_sync_enabled'] is False
 
 

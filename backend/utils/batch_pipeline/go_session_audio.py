@@ -32,6 +32,7 @@ from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 from utils.batch_pipeline.session_objects import fetch_session_audio
 from utils.conversations.final_pass_split import derived_piece_ids
 from utils.other import storage
+from utils.speakers import auto_enroll
 from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
@@ -168,6 +169,12 @@ def _go_only(conversation_id, row) -> bool:
     return row.get(GO_SESSION_BINDING) == conversation_id and row.get('sync_merged_from') is None
 
 
+def _merged(row) -> bool:
+    return bool(
+        row.get('sync_merged_from') or row.get('smart_merge') or (row.get('external_data') or {}).get('merge_metadata')
+    )
+
+
 def _kept_off(uid, session, conversation_id, row, keys) -> str | None:
     """Why the row's own off stays, or None when only an earlier summary's default can have written it.
 
@@ -175,7 +182,7 @@ def _kept_off(uid, session, conversation_id, row, keys) -> str | None:
     """
     if conversation_id != session:
         return 'joined'
-    if row.get('sync_merged_from') or row.get('smart_merge') or (row.get('external_data') or {}).get('merge_metadata'):
+    if _merged(row):
         return 'merged_sources'
     if not _go_only(conversation_id, row):
         return 'other_writer'
@@ -198,7 +205,7 @@ def _mark_synced(client, uid, session, conversation_id, keys=(), *, dry_run=Fals
 
     A v3 card copies the flag from the hidden recording it starts with and then keeps its own, so a
     card built from such a row is corrected with it. The flag also permits voice learning, so every
-    recording the card draws on must allow it, and what a manual merge wrote on its result stays.
+    recording the card draws on must allow it, and what a merge wrote on its result stays.
     """
     user = client.collection('users').document(uid)
     conversations = user.collection('conversations')
@@ -233,7 +240,7 @@ def _mark_synced(client, uid, session, conversation_id, keys=(), *, dry_run=Fals
         corrected = [
             card
             for card, copy in cards
-            if not (copy.get('external_data') or {}).get('merge_metadata')
+            if not _merged(copy)
             and conversation_id in (ids := copy.get('v3_recording_ids') or [])
             and all(allows(rid, tx) for rid in ids if rid != conversation_id)
         ]
@@ -241,6 +248,8 @@ def _mark_synced(client, uid, session, conversation_id, keys=(), *, dry_run=Fals
             for permitted in (ref, *corrected):
                 tx.update(permitted, {'private_cloud_sync_enabled': True})
         done = {'corrected_rows': int(flag is False), 'corrected_cards': len(corrected)}
+        if flag is False and auto_enroll.retained(owner.to_dict() or {}):
+            done['corrected_rows_voices_on'] = 1  # The owner also lets the app keep other people's voices.
         return None, {**done, 'left_cards': len(cards) - len(corrected)}
 
     if dry_run:

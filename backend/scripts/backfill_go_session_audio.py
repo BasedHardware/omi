@@ -3,8 +3,9 @@
 
 A row whose own cloud sync is off is corrected first when only an old summary's default can have written it
 (``go_session_audio``). ``corrected_rows`` and ``corrected_cards`` count what a dry run would correct, or ``--apply``
-did. Every other off stays, stores nothing and is counted by reason as ``row_sync_off_<reason>``; ``left_cards`` are
-v3 cards whose own off stays while their recording is corrected.
+did; ``corrected_rows_voices_on`` are the rows whose owner also saves other people's voices. Every other off stays,
+stores nothing and is counted by reason as ``row_sync_off_<reason>``; ``left_cards`` are v3 cards whose own off stays
+while their recording is corrected.
 
 Dry run is the default and writes nothing: it checks every unsaved piece against the bucket, never
 ``audio_files``, and that the staged source still exists. ``--apply`` saves what is missing, as the serving task
