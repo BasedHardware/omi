@@ -167,12 +167,18 @@ def test_lines_of_a_settled_piece_are_the_sessions_own(created, state):
     assert created.asked == [[KEYS[0]]] * 2  # Only the unlisted unit, once by each of the two.
 
 
-def _left_after_one(world, reason):
+def _left_after_one(world, reason, settled='saved'):
     before, names = deepcopy(world.client.rows), set(world.bucket.names)
     expected = {f'row_sync_off_{reason}': 1, 'row_sync_off': 1}
     assert save(dry_run=True) == expected and save() == expected
     assert world.client.rows == before and world.bucket.names == names and world.fetches == []
-    assert world.states == {KEYS[0]: 'saved', KEYS[1]: 'row_sync_off'} and world.finished == 1
+    assert world.states == {KEYS[0]: settled, KEYS[1]: 'row_sync_off'} and world.finished == 1
+
+
+def test_a_piece_from_when_the_owner_had_sync_off_keeps_the_off(created):
+    """Correcting the row would also permit voice learning on what was said then."""
+    _one_piece_settled(created, 'sync_off')
+    _left_after_one(created, 'other_speech', 'sync_off')
 
 
 @pytest.mark.parametrize('unit', ['9' * 64, 'python-unit'])

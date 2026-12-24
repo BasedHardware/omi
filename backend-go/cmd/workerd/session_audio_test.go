@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -174,6 +175,11 @@ func TestSessionAudioOwnsOnlyItsOwnTranscribedPieces(t *testing.T) {
 		}
 		return reply.Owned
 	}
+	off := keys[slices.Index(states, "sync_off")]
+	if owned("owner", off) || owned("owner", keys...) {
+		t.Fatal("a piece from when the owner had cloud sync off counts as the session's own")
+	}
+	keys = slices.DeleteFunc(keys, func(key string) bool { return key == off })
 	if !owned("owner", keys...) || !owned("owner", keys[0], keys[0]) {
 		t.Fatal("a settled piece is not counted as the session's own")
 	}

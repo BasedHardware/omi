@@ -195,7 +195,8 @@ class _World:
             assert 0 < len(request['keys']) <= go_session.AUDIO_PIECES_PER_CALL
             assert all(re.fullmatch('[0-9a-f]{64}', key) for key in request['keys'])  # It refuses any other.
             self.asked.append(request['keys'])
-            return {'version': 1, 'owned': set(request['keys']) <= {chunk['key'] for chunk in self.chunks}}
+            mine = {chunk['key'] for chunk in self.chunks if self.states.get(chunk['key']) != 'sync_off'}
+            return {'version': 1, 'owned': set(request['keys']) <= mine}
         assert path == go_session.AUDIO_PATH
         looked_at_again = (
             None,

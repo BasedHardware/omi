@@ -124,7 +124,8 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 }
 
 // OwnsPieces reports whether every key names a transcribed piece of this one
-// session, whatever became of its audio. An absent or deleted session owns none.
+// session. A piece settled while its owner had cloud sync off does not count, so
+// nothing said then can turn sync on. An absent or deleted session owns none.
 func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, keys []string) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
@@ -132,7 +133,8 @@ func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, ke
 	var owned bool
 	err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM unnest($3::text[]) AS asked(key) WHERE NOT EXISTS (
 		SELECT FROM sessions s JOIN session_chunks c USING (uid,session_id)
-		WHERE s.uid=$1 AND s.session_id=$2 AND s.deleted_at IS NULL AND c.chunk_key=asked.key AND `+transcribed+`))`,
+		WHERE s.uid=$1 AND s.session_id=$2 AND s.deleted_at IS NULL AND c.chunk_key=asked.key
+		AND c.audio_state IS DISTINCT FROM 'sync_off' AND `+transcribed+`))`,
 		a.Tenant(), id, keys).Scan(&owned)
 	return owned, err
 }

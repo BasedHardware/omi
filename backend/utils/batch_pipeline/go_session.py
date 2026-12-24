@@ -484,7 +484,10 @@ def unsaved_audio(uid, session):
 
 
 def owns_pieces(uid, session, keys):
-    """Whether every key names a transcribed piece of this session, saved or not. None: workerd is too old to say."""
+    """Whether every key names a transcribed piece of this session. None: workerd is too old to say.
+
+    A piece settled while the owner had cloud sync off is a no.
+    """
     keys = sorted(keys)
     if not all(re.fullmatch('[0-9a-f]{64}', key) for key in keys):
         return False  # Python batch names its units differently, and workerd refuses a malformed key.
