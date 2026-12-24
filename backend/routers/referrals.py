@@ -3,10 +3,10 @@
 import time
 
 import firebase_admin.auth
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.routing import Match
 from starlette.types import Scope
 
@@ -40,14 +40,14 @@ class ReferralClaimResponse(BaseModel):
     trial_days: int
 
 
-def _available(uid: str) -> None:
+async def _available(uid: str = Depends(auth.get_current_user_uid)) -> str:
     if not program.enabled(uid):
         raise HTTPException(status_code=404, detail='Referral unavailable')
+    return uid
 
 
 @router.get('/v1/users/me/referral')
-async def get_referral_link(uid: str = Depends(auth.get_current_user_uid)) -> ReferralLinkResponse:
-    _available(uid)
+async def get_referral_link(uid: str = Depends(_available)) -> ReferralLinkResponse:
     try:
         code = referrals.signed_code(uid)
     except ValueError as error:
@@ -58,19 +58,32 @@ async def get_referral_link(uid: str = Depends(auth.get_current_user_uid)) -> Re
 
 @router.get('/r/{code}', response_class=RedirectResponse, status_code=302, include_in_schema=False)
 def capture_referral(code: str) -> RedirectResponse:
-    if not program.qa_pair():
+    uid = referrals.resolve(code) if program.qa_pair() else None
+    if not uid:
         return RedirectResponse('https://app.omi.me/login', status_code=302)
-    uid = referrals.resolve(code)
-    if uid:
-        referrals.track(uid, 'Referral Link Opened')
-    # Preserve the retired link's plain sign-in fallback without forwarding invalid input.
-    suffix = f'?referral_code={code}' if uid else ''
-    return RedirectResponse(f'https://app.omi.me/login{suffix}', status_code=302, headers={'Cache-Control': 'no-store'})
+    referrals.track(uid, 'Referral Link Opened')
+    return RedirectResponse(
+        f'https://app.omi.me/login?referral_code={code}', status_code=302, headers={'Cache-Control': 'no-store'}
+    )
+
+
+async def _claim_body(request: Request) -> ReferralClaimRequest:
+    # FastAPI would parse a declared body before resolving the QA dependency, even for invalid JSON.
+    media_type = request.headers.get('content-type', '').partition(';')[0].strip().lower()
+    if media_type != 'application/json' and not (
+        media_type.startswith('application/') and media_type.endswith('+json')
+    ):
+        raise HTTPException(status_code=422, detail='Invalid referral claim')
+    try:
+        return ReferralClaimRequest.model_validate_json(await request.body())
+    except ValidationError:
+        raise HTTPException(status_code=422, detail='Invalid referral claim') from None
 
 
 @router.post('/v1/users/me/referral/claim')
-def claim_referral(body: ReferralClaimRequest, uid: str = Depends(auth.get_current_user_uid)) -> ReferralClaimResponse:
-    _available(uid)
+def claim_referral(
+    uid: str = Depends(_available), body: ReferralClaimRequest = Depends(_claim_body)
+) -> ReferralClaimResponse:
     inviter = referrals.resolve(body.code)
     if not inviter:
         raise HTTPException(status_code=404, detail='Referral unavailable')

@@ -375,3 +375,21 @@ def test_pair_rotation_preserves_other_pending_award(env, monkeypatch, capped):
     assert env.db.rows['users', 'bob']['referral']['outcome'] == ('capped' if capped else 'earned')
     assert not store.has_pending('alice', 'bob') and store.has_pending('alice', 'carol')
     assert 'outcome' not in env.db.rows['users', 'carol']['referral']
+
+
+@pytest.mark.parametrize('body', ['{}', '{'])
+def test_outsider_claim_hidden_before_validation(env, body):
+    env.uid = 'outsider'
+    headers = {'content-type': 'application/json'}
+    assert env.client.post(CLAIM, content=body, headers=headers).status_code == 404
+    env.uid = 'alice'
+    assert env.client.post(CLAIM, content=body, headers=headers).status_code == 422
+    assert not env.db.transactions and not env.events
+
+
+def test_enabled_invalid_redirect_preserves_legacy_headers(env):
+    old = RedirectResponse('https://app.omi.me/login', status_code=302)
+    response = env.client.get('/r/hardware', follow_redirects=False)
+    assert response.status_code == old.status_code and response.headers == old.headers
+    valid = env.client.get('/r/' + referrals.signed_code('bob'), follow_redirects=False)
+    assert valid.headers['cache-control'] == 'no-store'
