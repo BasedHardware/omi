@@ -97,6 +97,29 @@ func Relay(drain context.Context, wall clock.Clock, client, upstream Socket, aud
 	}
 	client.End(session, plan.Client)
 	upstream.End(session, plan.Upstream)
+	// Python's echo is independent of the client RTT. Let the existing reader
+	// receive the client's echo before Abort tears down the TCP connection.
+	if event.Cause == rules.CauseUpstreamClosed && plan.Client.Code == rules.CodeServiceRestart {
+		waitRestartAck(drain, wall, fromClient)
+	}
+}
+
+func waitRestartAck(drain context.Context, wall clock.Clock, fromClient <-chan incoming) {
+	timeout := wall.After(2 * time.Second)
+	for {
+		select {
+		case <-drain.Done():
+			return
+		case <-timeout:
+			return
+		case msg := <-fromClient:
+			// An in-flight data frame can precede the echo. Python has already
+			// closed, so don't write to it again or restart the timeout.
+			if msg.peer != nil {
+				return
+			}
+		}
+	}
 }
 
 func read(session Session, wall clock.Clock, src Socket, out chan<- incoming, stop <-chan struct{}) {

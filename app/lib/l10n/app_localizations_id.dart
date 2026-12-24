@@ -17774,4 +17774,47 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
+
+  @override
+  String get leadAgentTitle => 'Agen Utama';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Ketuk Pendant Anda dan bicara. $name menerima apa yang Anda ucapkan dan membalas di chatnya sendiri.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name belum menyiapkan suara. Salin prompt ini dan tempelkan ke $name. Apa pun yang Anda ucapkan sebelum itu akan menunggunya.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Salin prompt penyiapan suara';
+
+  @override
+  String get leadAgentStatusListening => 'Utama · Mendengarkan';
+
+  @override
+  String get leadAgentStatusWebhook => 'Utama · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Utama · Mengantre saat offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Suara siap';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Terkirim ke $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Terkirim ke $name · Diterima';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Terkirim ke $name · Mengantre';
+  }
 }

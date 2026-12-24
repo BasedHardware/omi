@@ -893,7 +893,7 @@ export class AcpRuntimeAdapter implements RuntimeAdapter {
         this.notificationHandler?.(msg.method as string, msg.params)
       }
     } catch {
-      this.log(`Failed to parse ${this.adapterId} ACP message: ${line.slice(0, 200)}`)
+      this.log(`Failed to parse ${this.adapterId} ACP message (${line.length} characters)`)
     }
   }
 
@@ -971,7 +971,7 @@ export class AcpRuntimeAdapter implements RuntimeAdapter {
   ): boolean {
     const update = params.update as Record<string, unknown> | undefined
     if (!update) {
-      this.log(`session/update missing 'update' field: ${JSON.stringify(params).slice(0, 200)}`)
+      this.log("session/update missing 'update' field")
       return false
     }
 

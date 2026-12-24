@@ -333,7 +333,7 @@ void main() {
 
   testWidgets('On the Way with mixed days', (tester) async {
     await pumpOnTheWay(tester);
-    for (final status in ['Uploading', 'Transcribing', 'Next', 'Queued']) {
+    for (final status in ['Uploading', 'Uploaded', 'Next', 'Queued']) {
       expect(find.text(status), findsOneWidget, reason: status);
     }
     expect(find.text('Try Again'), findsNothing);

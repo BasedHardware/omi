@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -97,7 +98,9 @@ class OrphanDryRunReporter {
       {required bool interrupted,
       String? interruptionReason,
       Future<void> Function(Map<String, Object?>) emit = _emit,
-      void Function(WalIndexMix) emitIndexMix = _emitIndexMix}) async {
+      void Function(WalIndexMix) emitIndexMix = _emitIndexMix,
+      Future<String> Function()? appVersion,
+      void Function(OfflineSyncCoverage) emitCoverage = _emitCoverage}) async {
     if (!_busy) return;
     try {
       if (counts == null) {
@@ -140,6 +143,26 @@ class OrphanDryRunReporter {
       _published = true;
       await prefs.setInt(_lastReport, now.millisecondsSinceEpoch);
       await emit(report);
+      if (!interrupted && counts['sources_stable'] == true && counts['offline_sync_coverage'] is Map) {
+        try {
+          final version = await (appVersion?.call() ?? PackageInfo.fromPlatform().then((p) => p.version));
+          if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version) || prefs.getBool('product_analytics_enabled') == false) {
+            return;
+          }
+          final coverage = counts['offline_sync_coverage'] as Map;
+          final event = OfflineSyncCoverage(
+            provenUnsent: coverage['proven_unsent'] as int,
+            ambiguous: coverage['ambiguous'] as int,
+            unknownOwner: coverage['unknown_owner'] as int,
+          );
+          // Exclusive creation arbitrates concurrent reporters. A sign-out
+          // clears preferences but must not cause another observation.
+          await File('${dir.path}/.offline-sync-coverage-$version').create(exclusive: true);
+          emitCoverage(event);
+        } on PathExistsException {
+          // Already reported for this installation and version.
+        } catch (_) {/* Measurement must never affect the queue. */}
+      }
     } finally {
       _busy = false;
       await prefs.remove(_pending);
@@ -153,6 +176,8 @@ class OrphanDryRunReporter {
       const TypedEvents().emit(eventFor(report));
     }
   }
+
+  static void _emitCoverage(OfflineSyncCoverage event) => const TypedEvents().emit(event);
 
   static void _emitIndexMix(WalIndexMix event) => const TypedEvents().emit(event);
 

@@ -43,6 +43,32 @@ func (s SessionObjects) Stage(ctx context.Context, a queue.Admitting, key sessio
 // StageCreated distinguishes generations this admission created from those
 // recovered on retry. Only fresh generations are eligible for rollback.
 func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, bool, error) {
+	return s.stage(ctx, a, key, audio, 0)
+}
+
+// Restage puts a new attempt's audio in place of the copy an ended attempt left.
+// The bucket deletes a copy by its age, so reusing that one would leave the new
+// attempt less time than a first upload has. Any other copy belongs to another
+// upload of the same audio and is reused.
+func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ended session.ObjectRef, audio []byte) (session.ObjectRef, error) {
+	if a.Err() != nil || !validSessionKey(key) || s.Objects == nil {
+		return session.ObjectRef{}, ErrObjectRef
+	}
+	var replace int64
+	current, err := s.Objects.Get(s.Bucket, s.prefix(a.Tenant(), key)+"audio").Context(ctx).Do()
+	if failure, ok := errors.AsType[*googleapi.Error](err); err != nil && (!ok || failure.Code != http.StatusNotFound) {
+		return session.ObjectRef{}, ErrStorageCall
+	}
+	if err == nil && current.Generation == ended.Generation {
+		replace = ended.Generation
+	}
+	ref, _, err := s.stage(ctx, a, key, audio, replace)
+	return ref, err
+}
+
+// stage writes the audio only while the name still holds generation replace, zero
+// for no copy, and otherwise returns the copy that is there.
+func (s SessionObjects) stage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte, replace int64) (session.ObjectRef, bool, error) {
 	if err := a.Err(); err != nil {
 		return session.ObjectRef{}, false, err
 	}
@@ -56,7 +82,7 @@ func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key
 		return session.ObjectRef{}, false, err
 	}
 	object := &gcs.Object{Name: name, ContentType: "application/octet-stream"}
-	created, err := s.Objects.Insert(s.Bucket, object).IfGenerationMatch(0).
+	created, err := s.Objects.Insert(s.Bucket, object).IfGenerationMatch(replace).
 		Media(strings.NewReader(sealed), googleapi.ChunkSize(0)).Context(ctx).Do()
 	fresh := err == nil
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusPreconditionFailed {

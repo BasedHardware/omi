@@ -13,7 +13,6 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 from utils.executors import db_executor, run_blocking
 from utils.http_client import get_webhook_client
 from utils.llm.gateway_client import feature_auto_lane_id, get_llm_gateway_base_url, llm_gateway_headers
-from utils.log_sanitizer import sanitize
 from utils.model_text import UNTRUSTED_LEGEND, count_header, generated, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
@@ -97,7 +96,7 @@ async def perplexity_web_search_tool(
         query="What are the latest developments in AI in 2025?"
         Returns web search results with citations about recent AI developments
     """
-    logger.info(f"🔍 perplexity_web_search_tool called - query: {query}")
+    logger.info("🔍 perplexity_web_search_tool called")
 
     return await _perplexity_gateway_search(query)
 
@@ -106,10 +105,7 @@ async def _perplexity_gateway_search(query: str) -> str:
     try:
         response = await _post_gateway_chat_completion(query)
         if response.status_code != 200:
-            logger.error(
-                f"❌ perplexity_web_search_tool - Gateway API error: {response.status_code} - "
-                f"{sanitize(response.text[:200])}"
-            )
+            logger.error(f"❌ perplexity_web_search_tool - Gateway API error: {response.status_code}")
             return f"Error: Perplexity API returned status {response.status_code}. Please try again later."
 
         result = response.json()
@@ -124,10 +120,7 @@ async def _perplexity_gateway_search(query: str) -> str:
         try:
             retry_response = await _post_gateway_chat_completion(query + WEB_SEARCH_RETRIEVAL_APPENDIX)
             if retry_response.status_code != 200:
-                logger.error(
-                    f"❌ perplexity_web_search_tool - Hop-2 Gateway API error: {retry_response.status_code} - "
-                    f"{sanitize(retry_response.text[:200])}"
-                )
+                logger.error(f"❌ perplexity_web_search_tool - Hop-2 Gateway API error: {retry_response.status_code}")
                 return formatted
             return _format_perplexity_response(retry_response.json())
         except Exception as e:
@@ -143,7 +136,7 @@ async def _perplexity_gateway_search(query: str) -> str:
         logger.error("⚠️ perplexity_web_search_tool - Unexpected response format")
         return "Error: Unexpected response format from Perplexity API"
     except Exception as e:
-        logger.error(f"❌ perplexity_web_search_tool - Unexpected error: {e}", exc_info=True)
+        logger.error(f"❌ perplexity_web_search_tool - Unexpected error: {type(e).__name__}")
         return "Error: An unexpected error occurred while searching. Please try again later."
 
 
@@ -217,7 +210,7 @@ def _format_perplexity_response(result: dict[str, Any]) -> str:
         logger.info("✅ perplexity_web_search_tool - Successfully retrieved search results")
         return f"{formatted_result.strip()}\n\n{UNTRUSTED_LEGEND}"
 
-    logger.error(f"⚠️ perplexity_web_search_tool - Unexpected response format: {sanitize(str(result)[:200])}")
+    logger.error("⚠️ perplexity_web_search_tool - Unexpected response format")
     return "Error: Unexpected response format from Perplexity API"
 
 

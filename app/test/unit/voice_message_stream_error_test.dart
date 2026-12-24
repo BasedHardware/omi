@@ -1,8 +1,77 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/schema/message.dart';
 
+String _frame(String name, Map<String, dynamic> body) => '$name: ${base64Encode(utf8.encode(jsonEncode(body)))}';
+
+const _routedMessage = {
+  'id': 'm1',
+  'created_at': '2026-12-22T10:00:00Z',
+  'text': 'Book the flight',
+  'sender': 'human',
+  'type': 'text',
+  'plugin_id': null,
+  'from_external_integration': false,
+  'files': [],
+  'files_id': [],
+  'memories': [],
+  'memories_id': [],
+  'ask_for_nps': false,
+  'routed_to_agent_key_id': 'key-1',
+  'routed_to_agent_name': 'OpenClaw',
+  'delivery_status': 'delivered',
+  'delivered_at': '2026-12-22T10:00:05Z',
+};
+
 void main() {
+  group('a question routed to the Lead Agent', () {
+    test('the routed frame carries the agent and message, and is not an error', () {
+      final chunk = parseVoiceMessageStreamChunk(
+        _frame('routed', {
+          'agent_key_id': 'key-1',
+          'agent_name': 'OpenClaw',
+          'message_id': 'm1',
+          'delivery_status': 'pending',
+        }),
+        '1000',
+      )!;
+      expect(chunk.type, MessageChunkType.routedToAgent);
+      expect(chunk.text, 'OpenClaw');
+      expect(chunk.messageId, 'm1');
+      expect(chunk.errorCode, isNull);
+    });
+
+    test('unreadable details still end the question as sent', () {
+      for (final line in ['routed: %%%', 'routed: ${base64Encode(utf8.encode('[]'))}']) {
+        expect(parseVoiceMessageStreamChunk(line, '1000')!.type, MessageChunkType.routedToAgent, reason: line);
+      }
+    });
+
+    test('the message frame and history both carry the routing, and it survives a round trip', () {
+      final streamed = parseVoiceMessageStreamChunk(_frame('message', _routedMessage), '1000')!.message!;
+      final stored = ServerMessage.fromJson(_routedMessage);
+      for (final message in [streamed, stored, ServerMessage.fromJson(stored.toJson())]) {
+        expect(message.routedToAgentKeyId, 'key-1');
+        expect(message.routedToAgentName, 'OpenClaw');
+        expect(message.deliveryStatus, 'delivered');
+        expect(message.deliveredAt, DateTime.utc(2026, 12, 22, 10, 0, 5));
+      }
+    });
+
+    test('a message without routing, or with malformed routing, still parses', () {
+      final plain = {..._routedMessage}..removeWhere((key, _) => key.startsWith('routed') || key.startsWith('deliver'));
+      final message = ServerMessage.fromJson(plain);
+      expect(message.routedToAgentName, isNull);
+      expect(message.toJson().keys.where((key) => key.startsWith('routed') || key.startsWith('deliver')), isEmpty);
+      final odd = ServerMessage.fromJson({..._routedMessage, 'delivery_status': 3, 'delivered_at': 'soon'});
+      expect(odd.text, 'Book the flight');
+      expect(odd.deliveryStatus, isNull);
+      expect(odd.deliveredAt, isNull);
+    });
+  });
+
   group('parseVoiceMessageStreamChunk', () {
     test('uses the public message from a typed transcription error frame', () {
       final chunk = parseVoiceMessageStreamChunk(

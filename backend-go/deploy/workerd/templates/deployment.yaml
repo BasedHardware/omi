@@ -132,6 +132,10 @@ spec:
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.keepStagedAudio must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_KEEP_STAGED_AUDIO, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.saveSessionAudio }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.saveSessionAudio must be on, off or empty" }}{{ end }}
+            - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:

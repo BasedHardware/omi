@@ -2798,6 +2798,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Offline Sync Coverage": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/offline-sync-coverage.sql"
+   ],
+   "note": "One completed observation per installation and app version, bounded by the existing daily dry-run volume. Default sampling applies. No recording, user or device properties."
+  },
   "Orphan Reclaim Dry Run": {
    "est_events_per_day": 2050,
    "identified": true,
@@ -4347,6 +4356,42 @@
     "contracts/analytics/consumers/battery-reading-hidden.sql"
    ],
    "note": "SCA-3665 Package A (2026-12-16): off the keep list, 2% default sample; zero insights and zero query_log reads. Readers weight by omi_sample_pct."
+  },
+  "Pendant Reconnect Nudge Eligible": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
+   ],
+   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+  },
+  "Pendant Reconnect Nudge Shown": {
+   "est_events_per_day": 250,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
+   ],
+   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+  },
+  "Pendant Reconnect Nudge Tapped": {
+   "est_events_per_day": 250,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
+   ],
+   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+  },
+  "Pendant Reconnect Nudge Dismissed": {
+   "est_events_per_day": 250,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
+   ],
+   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
   },
   "Pendant Stop Question Shown": {
    "est_events_per_day": 106,

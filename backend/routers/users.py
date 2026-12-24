@@ -159,10 +159,12 @@ from utils.cloud_tasks import (
 from database import (
     batch_pipeline_conversation_purge_scans,
     conversation_batch_purge_jobs,
+    session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
@@ -455,7 +457,7 @@ async def run_conversation_batch_purge(
         kind = payload.get('kind', 'batch_purge') if isinstance(payload, dict) else None
         if not isinstance(job_id, str) or not job_id or not isinstance(generation, int) or generation < 1:
             raise ValueError('job_id and a positive generation are required')
-        if kind not in {'batch_purge', 'erasure'}:
+        if kind not in {'batch_purge', 'erasure', 'session_audio'}:
             raise ValueError('unknown obligation kind')
     except Exception as e:
         logger.error(f'conversation_batch_purge handler: invalid payload, dropping task: {sanitize(str(e))}')
@@ -466,6 +468,10 @@ async def run_conversation_batch_purge(
         from routers.conversations import erase_accepted_conversation
 
         run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+    elif kind == 'session_audio':
+        from utils.batch_pipeline.go_session_audio import erase_saved_audio
+
+        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:
@@ -1305,6 +1311,8 @@ async def get_user_subscription_endpoint(
     response, already_read = await run_billing_read(
         budget, lambda: _get_user_subscription(request, uid, x_app_platform, x_app_version, x_app_build)
     )
+    if not response.show_subscription_ui:
+        start_hidden_signup_check(uid, x_app_platform, x_app_version)
     response.cloud_screen_vectors = await run_billing_read(
         budget,
         lambda: _subscription_screen_vectors(uid, already_read),

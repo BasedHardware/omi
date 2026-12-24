@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
+import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/services/devices/models.dart';
@@ -488,6 +490,25 @@ void main() {
       expect(nullStatus(), BeeEncryptionStatus.keyDoesNotDecrypt);
     });
 
+    test('late fetch cannot restore a forgotten key or report status', () async {
+      const id = 'pending-bee';
+      final backend = InMemoryBeeSecureBackend();
+      BeeKeyStore.backendForTesting = backend;
+      final pending = Completer<BeeKeyFetchResult>();
+      final fetch = BeeDeviceConnection.storeFetchedKey(id, '0102030405060708', pending.future);
+      await BeeDeviceConnection.forget(id);
+      final before = BeeDeviceConnection.encryptionStatus.value;
+      pending.complete(BeeKeyFetchResult(Uint8List.fromList(vToken), 'test'));
+      try {
+        await fetch;
+      } on BeeCloudException catch (e) {
+        expect(e.reason, BeeFetchFailure.notConnected);
+      }
+      expect(backend.values, isEmpty);
+      expect(BeeKeyStore.hasKeyCached(id), isFalse);
+      expect(BeeDeviceConnection.encryptionStatus.value, same(before));
+    });
+
     test('forgetting a bracelet drops its key, status and secure id', () async {
       BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
       const id = 'forget-bee';
@@ -627,15 +648,13 @@ void main() {
       expect(status(), BeeEncryptionStatus.sealedNoKey);
     });
 
-    test('unknown firmware with no usable secure IDs clears the status to the plain path', () async {
-      // Firmware version never read (usesEncryption == null) and the secure IDs
-      // come back unusable: the bracelet must be treated as plain old firmware
-      // so its AAC audio reads as listening, not left on connecting with the
-      // live words hidden.
+    test('unknown firmware waits for a plain frame before verifying capture', () async {
       connectTo(_FakeBeeTransport(sealed: true, secureId: const []));
       expect(await run(''), isTrue);
       expect(transport.writes, [beeCmdGetSecureIds]);
-      expect(status(), isNull);
+      expect(BeeDeviceConnection.beeCaptureVerified(status()), isFalse);
+      expect(conn.processAudioPackets([0, 0, ...vStreamFrames.first]), [vStreamFrames.first]);
+      expect(BeeDeviceConnection.beeCaptureVerified(status()), isTrue);
       expect(conn.isEncryptedStream, isFalse);
       expect(transport.audioSubscriptions, 1);
     });
