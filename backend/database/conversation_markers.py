@@ -39,7 +39,7 @@ def deleted_ids(
     budget=None,
     batch_get: bool = False,
     read_deadline=None,
-    attempt_seconds: float = BATCH_READ_SECONDS,
+    export_context=None,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -82,8 +82,17 @@ def deleted_ids(
         batch = keys[start : start + size]
         refs = [markers.document(key) for key in batch]
         for attempt in range(2):
-            # Neither a transcript nor an export can authorize a retry past its deadline.
-            limit = min(attempt_seconds, read_deadline.remaining()) if read_deadline is not None else attempt_seconds
+            if export_context is not None:
+                from database.transcript_multipart import ReadDeadline
+
+                # Each RPC is capped at five seconds. Only failed
+                # attempts draw down the shared export recovery allowance.
+                read_deadline = ReadDeadline.start(export_context.marker_seconds_remaining)
+                limit = min(5.0, read_deadline.remaining())
+            else:
+                limit = BATCH_READ_SECONDS
+                if read_deadline is not None:
+                    limit = min(limit, read_deadline.remaining())
             try:
                 timeout = limit if budget is None else min(limit, budget.remaining_seconds / 2)
                 if budget is not None and standard_tail:
@@ -124,7 +133,9 @@ def deleted_ids(
                 deleted.update(key for key, exists in seen.items() if exists)
                 break
             except Exception as exc:
-                if read_deadline is not None:
+                if export_context is not None:
+                    export_context.marker_seconds_remaining = read_deadline.remaining()
+                elif read_deadline is not None:
                     read_deadline.remaining()
                 if attempt:
                     raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc

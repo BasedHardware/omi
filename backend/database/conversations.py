@@ -998,12 +998,8 @@ def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
     if context is None:
         return conversation_markers.deleted_ids(uid, ids, client=db)
 
-    # One deadline spans the probe, all 100-key chunks and their retries.
-    deadline = transcript_multipart.ReadDeadline.start(context.marker_seconds_remaining)
     try:
-        deleted = conversation_markers.deleted_ids(uid, ids, client=db, read_deadline=deadline, attempt_seconds=5.0)
-        context.marker_seconds_remaining = deadline.remaining()
-        return deleted
+        return conversation_markers.deleted_ids(uid, ids, client=db, export_context=context)
     except transcript_multipart.MultipartReadExpired as exc:
         raise conversation_markers.ConversationMarkersUnavailable('Export marker deadline expired') from exc
 

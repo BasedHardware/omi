@@ -347,14 +347,14 @@ def test_marker_budget_spans_pages_and_stops_retry(monkeypatch):
     def read(refs, *, timeout, **kwargs):
         nonlocal clock
         timeouts.append(timeout)
-        clock += 2
-        if refs[0].id == '400':
+        if len(timeouts) in (1, 3) or refs[0].id == '400':
+            clock += timeout
             raise DeadlineExceeded('late page')
         return [SimpleNamespace(id=ref.id, exists=ref.id == '0') for ref in refs]
 
     client.get_all.side_effect = read
     payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1')))
-    assert timeouts == [5, 5, 5, 5, 4, 2]
+    assert timeouts == [5, 5, 5, 2, 2, 2, 2]
     assert payload['export_complete'] is False
     assert payload['error']['retryable'] is True
     assert payload['conversations'] == [{'id': str(i)} for i in range(1, 400)]
@@ -416,7 +416,9 @@ def test_frame_marker_failure_uses_remaining_conversation_budget(monkeypatch):
     def read(refs, **kwargs):
         nonlocal clock
         if refs[0].id == '0':
-            clock += 3
+            if client.get_all.call_count == 1:
+                clock += 3
+                raise DeadlineExceeded('first conversation attempt')
             return [SimpleNamespace(id='0', exists=False)]
         raise DeadlineExceeded('frame parent')
 
@@ -430,7 +432,30 @@ def test_frame_marker_failure_uses_remaining_conversation_budget(monkeypatch):
     context = data_export.PortabilityReadContext()
     context.marker_seconds_remaining = 4.0
     payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1', read_context=context)))
-    assert [call.kwargs['timeout'] for call in client.get_all.call_args_list] == [4, 1, 1]
+    assert [call.kwargs['timeout'] for call in client.get_all.call_args_list] == [4, 1, 1, 1]
     assert payload['frame_requests'] == [{'state': 'expired'}]
     assert payload['export_complete'] is False
     assert 'export_manifest' not in payload
+
+
+def test_healthy_frame_checks_can_exceed_retry_budget(monkeypatch):
+    client = _marker_pages(monkeypatch, 1)
+    clock = 0.0
+    monkeypatch.setattr(data_export.conversations_db.transcript_multipart, 'monotonic', lambda: clock)
+
+    def read(refs, **kwargs):
+        nonlocal clock
+        clock += 0.025
+        return [SimpleNamespace(id=ref.id, exists=ref.id == '500') for ref in refs]
+
+    def rows(uid, name):
+        if name == 'frame_requests':
+            for index in range(1, 501):
+                yield {'state': 'expired', 'conversation_id': str(index)}
+
+    client.get_all.side_effect = read
+    monkeypatch.setattr(data_export, '_iter_user_subcollection', rows)
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1')))
+    assert clock > 12
+    assert payload['export_complete'] is True
+    assert [row['conversation_id'] for row in payload['frame_requests']] == [str(i) for i in range(1, 500)]
