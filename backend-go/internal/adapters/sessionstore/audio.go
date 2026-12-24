@@ -123,6 +123,20 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 	return row, chunks, err
 }
 
+// OwnsPieces reports whether every key names a transcribed piece of this one
+// session, whatever became of its audio. An absent or deleted session owns none.
+func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, keys []string) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	var owned bool
+	err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM unnest($3::text[]) AS asked(key) WHERE NOT EXISTS (
+		SELECT FROM sessions s JOIN session_chunks c USING (uid,session_id)
+		WHERE s.uid=$1 AND s.session_id=$2 AND s.deleted_at IS NULL AND c.chunk_key=asked.key AND `+transcribed+`))`,
+		a.Tenant(), id, keys).Scan(&owned)
+	return owned, err
+}
+
 // SettleAudio records what one save did with each piece. A finished save frees
 // the session's slot; if pieces were published while it ran, the next save is
 // asked for at once. An unfinished one stays owed and is retried.

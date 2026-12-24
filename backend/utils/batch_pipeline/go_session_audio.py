@@ -60,7 +60,8 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played.
-# ``unlisted_card``: a manual merge made the target a v3 card without a recording, and nothing lists audio saved there.
+# ``unlisted_card``: a manual merge made the target a v3 card without a recording, and nothing lists audio saved there
+# after the merge: ``persist_sync_playback`` skips cards, and the pieces a merge copied name files fixed at the merge.
 # Unlike the others these two are looked at again whenever the session is saved.
 REFUSED = ('gone', 'sync_off', 'row_sync_off', 'unlisted_card', 'unsupported_protection')
 # Why a row's own off was kept: ``_kept_off`` and ``_correct``.
@@ -72,9 +73,11 @@ ROW_SYNC_OFF = (
     'no_words',
     'other_speech',
     'unattributed',
+    'unproven',
     'disabled',
 )
 CORRECT_ENV = 'GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED'
+UNIT = 'final:batch:'  # Before a piece's key on its lines. Python batch uses it for its own units too.
 MERGE_HOPS = 16
 # A long save records its progress this often, so one cut short does not start over.
 BATCH = 50
@@ -194,14 +197,14 @@ def _kept_off(uid, session, conversation_id, row, keys) -> str | None:
         return 'no_words'
     if None in units:
         return 'unattributed'
-    return None if units <= {f'final:batch:{key}' for key in keys} else 'other_speech'
+    return None if units <= {UNIT + key for key in keys} else 'other_speech'
 
 
 def _mark_synced(client, uid, session, conversation_id, keys=(), *, dry_run=False) -> tuple[str | None, dict[str, int]]:
     """Rows Go published before it wrote the flag lack it, so voice learning and label repair skip them.
 
     An off that only a summary's default can have written is corrected too, if every line belongs to ``keys``, the
-    session's own pieces. Returns why the row was left, and what was corrected.
+    session's own transcribed pieces. Returns why the row was left, and what was corrected.
 
     A v3 card copies the flag from the hidden recording it starts with and then keeps its own, so a
     card built from such a row is corrected with it. The flag also permits voice learning, so every
@@ -396,13 +399,22 @@ class _Save:
         persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
 
 
-def _correct(client, uid, session, origin, target, pieces, dry_run) -> tuple[str | None, dict[str, int]]:
+def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tuple[str | None, dict[str, int]]:
     """Correct the target's own off before anything is stored there, or say why it stays."""
     if target != origin:
         return 'merged', {}
     if not default_on(CORRECT_ENV):
         return 'disabled', {}
-    return _mark_synced(client, uid, session, target, {piece['key'] for piece in pieces}, dry_run=dry_run)
+    keys = {piece['key'] for piece in pieces}
+    if _kept_off(uid, session, target, row, keys) == 'other_speech':
+        # The list holds unsaved pieces only, so ask workerd whether the other lines are from the session's settled ones.
+        others = {segment['unit'].removeprefix(UNIT) for segment in _segments(uid, row)} - keys
+        owned = go_session.owns_pieces(uid, session, others)
+        if owned is None:
+            return 'unproven', {}  # Looked at again, like every other off that stays.
+        if owned:
+            keys |= others
+    return _mark_synced(client, uid, session, target, keys, dry_run=dry_run)
 
 
 def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
@@ -428,7 +440,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,))
                 if row.get('private_cloud_sync_enabled') is False:
-                    kept, corrected = _correct(client, uid, session, origin, target, pieces, dry_run)
+                    kept, corrected = _correct(client, uid, session, origin, target, row, pieces, dry_run)
                     row = {**row, 'private_cloud_sync_enabled': True}
                 if kept == 'target_changed':
                     outcome, kept = kept, None  # Asked for again: the next save sees the new state.

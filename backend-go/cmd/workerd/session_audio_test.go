@@ -68,6 +68,7 @@ type audioReply struct {
 	Gone         bool                `json:"gone"`
 	More         bool                `json:"more"`
 	Saved        bool                `json:"saved"`
+	Owned        bool                `json:"owned"`
 	Conversation string              `json:"conversation_id"`
 	Chunks       []sessionAudioChunk `json:"chunks"`
 }
@@ -139,6 +140,69 @@ func TestSessionAudioListsOnlyTheAskingOwnersSession(t *testing.T) {
 		if code, _ := f.call("owner", sessionAudioPath, body); code != http.StatusUnprocessableEntity {
 			t.Fatalf("%s = %d", body, code)
 		}
+	}
+}
+
+func TestSessionAudioOwnsOnlyItsOwnTranscribedPieces(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	states := sessionstore.AudioStates()
+	f.seed("owner", "bss_a", "conv-a", len(states))
+	keys := f.unsaved()
+	for i, state := range states {
+		f.settle(state, false, keys[i])
+	}
+	f.seed("owner", "bss_b", "conv-b", 1)
+	f.seed("other", "bss_c", "conv-c", 1)
+	keyOf := func(id string) (key string) {
+		if err := f.pool.QueryRow(t.Context(), "SELECT chunk_key FROM session_chunks WHERE session_id=$1", id).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	failed, blocked := strings.Repeat("0", 64), f.add("bss_a", "a", 200, 3)
+	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at) VALUES ('owner',$1,'bss_a',1,2,'failed',now())`, failed)
+	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"phone_retry_blocked":true}' WHERE chunk_key=$1`, blocked)
+	owned := func(uid string, keys ...string) bool {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"session": "bss_a", "keys": keys})
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, reply := f.call(uid, sessionAudioOwnedPath, string(body))
+		if code != http.StatusOK {
+			t.Fatalf("owned = %d", code)
+		}
+		return reply.Owned
+	}
+	if !owned("owner", keys...) || !owned("owner", keys[0], keys[0]) {
+		t.Fatal("a settled piece is not counted as the session's own")
+	}
+	for name, key := range map[string]string{
+		"another session's": keyOf("bss_b"), "another owner's": keyOf("bss_c"), "an unknown": strings.Repeat("f", 64),
+		"a failed": failed, "a blocked": blocked,
+	} {
+		if owned("owner", append([]string{key}, keys...)...) {
+			t.Fatalf("%s piece passed as the session's own", name)
+		}
+	}
+	if owned("other", keys...) || owned("nobody", keys...) {
+		t.Fatal("another owner's question was answered with yes")
+	}
+	many := make([]string, 5000) // As many as Python asks about in one call.
+	for i := range many {
+		many[i] = keys[i%len(keys)]
+	}
+	if !owned("owner", many...) {
+		t.Fatal("a full call was refused")
+	}
+	for _, body := range []string{`{"session":"bss_a"}`, `{"session":"bss_a","keys":["x"]}`, `{"session":"bss_a","keys":[],"after":""}`} {
+		if code, _ := f.call("owner", sessionAudioOwnedPath, body); code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s = %d", body, code)
+		}
+	}
+	f.exec("UPDATE sessions SET deleted_at=now() WHERE session_id='bss_a'")
+	if owned("owner", keys...) {
+		t.Fatal("a deleted session still owns pieces")
 	}
 }
 

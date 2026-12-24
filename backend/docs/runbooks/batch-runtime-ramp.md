@@ -141,6 +141,7 @@ line). The label says why an off stayed:
 | `joined`, `merged` | Go did not create the row: it was a live recording, or the session was merged into another row |
 | `merged_sources`, `other_writer` | Another recording was merged into the row, or an assignment wrote to it |
 | `other_speech`, `unattributed`, `no_words` | A line is not from this session's pieces, carries no piece, or there is none |
+| `unproven` | Some lines are from pieces that were settled earlier, and `workerd` is too old to confirm they are this session's. Install the new one; the next save looks again |
 | `disabled` | `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` is false. That stops new corrections and undoes none |
 
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so

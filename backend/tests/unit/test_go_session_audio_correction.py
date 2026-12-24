@@ -13,7 +13,8 @@ from tests.unit.test_go_session_audio import KEYS, SESSION, START, UID, _card, _
 from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
 from tests.unit.test_go_session_audio_survivors import GO, OFF, ON, _merged_flag, listed  # noqa: F401
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
-from utils.batch_pipeline import go_session_audio
+from utils.batch_pipeline import go_session, go_session_audio, record_projection_rebuild
+from utils.conversations.v3 import audio
 
 OTHER = 'bss_' + 'b' * 64
 
@@ -141,6 +142,65 @@ def test_one_line_that_is_not_from_the_sessions_pieces_keeps_the_off(created, li
     _left(created, reason)
 
 
+def _one_piece_settled(world, state='saved'):
+    """The first piece was settled before a summary wrote the off, and the second one arrived later."""
+    world.row.update(ON)
+    first, second = world.chunks
+    world.chunks = [first]
+    save()
+    world.states[KEYS[0]] = state
+    world.chunks = [first, second]
+    world.fetches.clear()
+    world.row.update(OFF)
+    world.finished = 0
+
+
+@pytest.mark.parametrize('state', ['saved', 'no_words', 'staged_missing'])
+def test_lines_of_a_settled_piece_are_the_sessions_own(created, state):
+    _one_piece_settled(created, state)
+    before = dict(created.bucket.metadata)
+    expected = {'stored': 1, 'corrected_rows': 1, 'corrected_rows_voices_on': 1, 'saved': 1}
+    assert save(dry_run=True) == expected and created.row['private_cloud_sync_enabled'] is False
+    assert save() == expected and created.row['private_cloud_sync_enabled'] is True
+    assert created.states == {KEYS[0]: state, KEYS[1]: 'saved'}
+    assert created.fetches == [created.name(KEYS[1])] and before.items() <= created.bucket.metadata.items()
+    assert created.asked == [[KEYS[0]]] * 2  # Only the unlisted unit, once by each of the two.
+
+
+def _left_after_one(world, reason):
+    before, names = deepcopy(world.client.rows), set(world.bucket.names)
+    expected = {f'row_sync_off_{reason}': 1, 'row_sync_off': 1}
+    assert save(dry_run=True) == expected and save() == expected
+    assert world.client.rows == before and world.bucket.names == names and world.fetches == []
+    assert world.states == {KEYS[0]: 'saved', KEYS[1]: 'row_sync_off'} and world.finished == 1
+
+
+@pytest.mark.parametrize('unit', ['9' * 64, 'python-unit'])
+def test_one_foreign_line_beside_a_settled_piece_keeps_the_off(created, unit):
+    _one_piece_settled(created)
+    created.row['transcript_segments'].append(_segment(unit, 'x', 13.0, 14.0))
+    _left_after_one(created, 'other_speech')
+
+
+def test_a_workerd_that_cannot_say_whose_the_lines_are_keeps_the_off(created):
+    _one_piece_settled(created)
+    created.old_workerd = True
+    _left_after_one(created, 'unproven')
+    created.old_workerd = False
+    assert save()['corrected_rows'] == 1 and created.states == dict.fromkeys(KEYS, 'saved')
+
+
+def test_a_row_whose_pieces_are_all_unsaved_asks_nothing(created):
+    created.old_workerd = True
+    assert save()['corrected_rows'] == 1
+
+
+def test_ownership_is_asked_in_parts_and_every_part_must_pass(created, monkeypatch):
+    monkeypatch.setattr(go_session, 'AUDIO_PIECES_PER_CALL', 1)
+    assert go_session.owns_pieces(UID, SESSION, set(KEYS)) is True and created.asked == [[KEYS[0]], [KEYS[1]]]
+    assert go_session.owns_pieces(UID, SESSION, {*KEYS, '9' * 64}) is False
+
+
 @pytest.mark.parametrize('change', ['owner', 'account', 'merging', 'speech'])
 def test_a_change_during_the_correction_wins(created, monkeypatch, change):
     real, seen = StrictFirestore.transaction, []
@@ -229,3 +289,24 @@ def test_nothing_is_stored_under_a_merged_card_that_would_not_list_it(created, f
     assert created.states == dict.fromkeys(KEYS, 'unlisted_card') and created.finished == 1
     created.client.rows[_path(SURVIVOR)].update(ON, v3_derived=False)
     assert save() == {'stored': 2, 'saved': 1}
+
+
+@pytest.mark.parametrize('own_audio', [False, True])
+def test_a_merged_card_never_lists_audio_saved_after_the_merge(created, monkeypatch, own_audio):
+    """A card with a copied piece of its own plays the file fixed at the merge, so later audio there has no player."""
+    card = _merge(created, {**ON, 'v3_derived': True, 'recording_pieces': [], 'audio_files': []})
+    if own_audio:  # What merge_conversations.py writes for audio it copied.
+        file = {'id': 'file', 'conversation_id': SURVIVOR, 'chunk_timestamps': [START], 'duration': 10.0}
+        piece = {'recording_id': SURVIVOR, 'audio_file_id': 'file', 'start': 0.0, 'end': 10.0}
+        card.update(audio_files=[file], recording_pieces=[piece])
+        created.bucket.names.add(f'chunks/{UID}/{SURVIVOR}/{START:.3f}.opus')
+    names = set(created.bucket.names)
+    assert save(dry_run=True) == save() == {'unlisted_card': 1}
+    assert created.bucket.names == names and created.states == dict.fromkeys(KEYS, 'unlisted_card')
+    # Why: with the next piece stored there, the real listing and player still know only the copied one.
+    created.bucket.names.add(f'chunks/{UID}/{SURVIVOR}/{START + 10:.3f}.opus')
+    record_projection_rebuild.persist_sync_playback(UID, SURVIVOR, card)
+    read = lambda _uid, cid: dict(created.client.rows[_path(cid)])
+    monkeypatch.setattr(go_session_audio.conversations_db, 'get_conversation', read)
+    parts = audio.playback_snapshot(UID, card)['_v3_playback_parts']
+    assert [part['source']['chunk_timestamps'] for part in parts] == [[START]] * own_audio
