@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from firebase_admin.auth import UserNotFoundError
 
 from config.memory_l1_admission import L1_FIRST_DAY_MIN_OWNER_WORDS, L1_MIN_OWNER_WORDS
 from config.on_demand_gates import ACTIVITY_WINDOW_SECONDS
@@ -268,19 +269,30 @@ def test_unreadable_account_age_extracts_and_is_read_again(monkeypatch):
     # A skipped conversation is never extracted later, so an Auth outage must not decide it.
     monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
     conversation = _long_row('age-unavailable-inactive')
-    monkeypatch.setattr(l1_admission, 'account_created_at', MagicMock(side_effect=ValueError('unavailable')))
+    monkeypatch.setattr(l1_admission, 'account_created_at', MagicMock(side_effect=ConnectionError('unavailable')))
     assert l1_admission.skip('synthetic', conversation) is False
     _signed_up(monkeypatch, conversation, before=timedelta(days=90))
     assert l1_admission.skip('synthetic', conversation) is True
 
 
-def test_imported_text_on_the_first_day_keeps_the_activity_gate(monkeypatch):
+@pytest.mark.parametrize('answer', [UserNotFoundError('gone'), ValueError('no creation time')])
+def test_an_account_without_a_sign_up_time_keeps_the_activity_gate(monkeypatch, answer):
+    # Retrying never changes this answer, so it must not admit every later recording.
     monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
-    conversation = _long_row('imported-first-day')
-    conversation.source = 'external_integration'
-    created = _signed_up(monkeypatch, conversation, before=timedelta(minutes=5))
+    monkeypatch.setattr(l1_admission, 'account_created_at', MagicMock(side_effect=answer))
+    assert [l1_admission.skip('synthetic', _long_row(f'gone-{day}')) for day in (1, 45, 90)] == [True] * 3
+
+
+@pytest.mark.parametrize('words', [L1_FIRST_DAY_MIN_OWNER_WORDS, L1_MIN_OWNER_WORDS + 10])
+@pytest.mark.parametrize('marks', [{'source': 'external_integration'}, {'imported': True}])
+def test_imported_text_on_the_first_day_keeps_the_activity_gate(monkeypatch, marks, words):
+    monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
+    conversation = _existing_desktop('imported-first-day')
+    conversation.transcript_segments = [segment('owner', words)]
+    for name, value in marks.items():
+        setattr(conversation, name, value)
+    _signed_up(monkeypatch, conversation, before=timedelta(minutes=5))
     assert l1_admission.skip('synthetic', conversation) is True
-    created.assert_not_called()
 
 
 def test_sign_up_time_is_read_once_per_owner(monkeypatch):

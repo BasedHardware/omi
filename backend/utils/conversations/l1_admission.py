@@ -23,6 +23,7 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
+from firebase_admin import auth
 from prometheus_client import Counter
 from utils.observability.reasons import MemoryL1Reason, ReasonFamily, reason_label
 
@@ -142,31 +143,33 @@ def _signed_up_at(uid: str) -> float:
 def _first_day(uid: str, conversation: Any, *, unreadable: bool = False) -> bool:
     """Whether the conversation was recorded within a day of the account's sign-up.
 
-    ``unreadable`` is the answer when the sign-up time cannot be read.
+    ``unreadable`` is the answer when the read fails. An account that is gone or has no
+    sign-up time stays that way, so it is never first-day.
     """
     recorded_at = _field(conversation, 'started_at') or _field(conversation, 'created_at')
     if not isinstance(recorded_at, datetime):
         return False
     try:
         age = recorded_at.timestamp() - _signed_up_at(uid)
-    except Exception:
+    except Exception as error:
+        admit = unreadable and not isinstance(error, (auth.UserNotFoundError, ValueError))
         record_fallback(
             component='conversation_finalization',
             from_mode='first_day_floor',
-            to_mode='admit' if unreadable else 'normal_floor',
+            to_mode='admit' if admit else 'normal_floor',
             reason='other',
             outcome='degraded',
             log=logger,
         )
-        return unreadable
+        return admit
     return 0 <= age < L1_FIRST_DAY_SECONDS
 
 
 def _first_day_recording(uid: str, conversation: Any) -> bool:
     """A first-day recording, not imported text. A skip is never retried, so a failed account read admits."""
-    return _value(_field(conversation, 'source')) != 'external_integration' and _first_day(
-        uid, conversation, unreadable=True
-    )
+    if _field(conversation, 'imported') or _value(_field(conversation, 'source')) == 'external_integration':
+        return False
+    return _first_day(uid, conversation, unreadable=True)
 
 
 def _inactive_owner(uid: str, conversation: Any) -> bool:
@@ -177,15 +180,9 @@ def _inactive_owner(uid: str, conversation: Any) -> bool:
 def skip(uid: str, conversation: Any) -> bool:
     """Count, log and report whether this conversation's L1 call must be skipped."""
     reason = skip_reason(conversation)
-    first_day = reason == SHORT_OWNER_SPEECH and _first_day(uid, conversation)
-    if first_day:
+    if reason == SHORT_OWNER_SPEECH and _first_day(uid, conversation):
         reason = skip_reason(conversation, min_owner_words=L1_FIRST_DAY_MIN_OWNER_WORDS)
-    if (
-        reason is None
-        and not first_day
-        and _inactive_owner(uid, conversation)
-        and not _first_day_recording(uid, conversation)
-    ):
+    if reason is None and _inactive_owner(uid, conversation) and not _first_day_recording(uid, conversation):
         reason = INACTIVE_OWNER
     if reason is None:
         return False
