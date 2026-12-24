@@ -97,3 +97,11 @@ def test_a_broken_shadow_cannot_change_the_answer(recorded, monkeypatch):
     expected = arbitrate(rows(0.184, 0.232))
     monkeypatch.setattr(shadow, 'SHADOW', None)
     assert arbitrate(rows(0.184, 0.232)) == expected
+
+
+def test_sync_family_gmp_profiles_keep_shadow_counter():
+    from scripts.check_prometheus_gmp_keep import REPO_ROOT, SYNC_FAMILY_PROFILES, kept, profile_rules
+
+    for profile in SYNC_FAMILY_PROFILES:
+        rules = profile_rules((REPO_ROOT / profile).read_text(encoding='utf-8'))
+        assert kept(rules, shadow._NAME), f'{shadow._NAME} dropped by {profile}'

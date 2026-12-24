@@ -62,8 +62,15 @@ _LATIN_LANGUAGES = frozenset(
     'af bs ca cs cy da de en es et eu fi fil fr ga gl hr hu id is it lt lv ms nb nl nn no pl pt ro sk sl sq sv sw tl '
     'tr vi'.split()
 )
-_MIN_SCRIPT_LETTERS = 20
-_MAX_FOREIGN_SCRIPT_SHARE = 0.25
+MIN_SCRIPT_LETTERS = 20
+MAX_FOREIGN_SCRIPT_SHARE = 0.25
+
+
+def script_counts(text: str) -> tuple[int, int]:
+    """Return ``(total_letters, non_latin_letters)`` for ``text``."""
+    letters = [char for char in text if char.isalpha()]
+    foreign = sum(not char.isascii() and 'LATIN' not in unicodedata.name(char, '') for char in letters)
+    return len(letters), foreign
 
 
 def script_mismatch(text: str, target_language: str | None) -> bool:
@@ -72,9 +79,8 @@ def script_mismatch(text: str, target_language: str | None) -> bool:
     base, *subtags = normalize_language(target_language).split('-')
     if base not in _LATIN_LANGUAGES or any(len(tag) == 4 and tag != 'latn' for tag in subtags):
         return False
-    letters = [char for char in text if char.isalpha()]
-    foreign = sum(not char.isascii() and 'LATIN' not in unicodedata.name(char, '') for char in letters)
-    return len(letters) >= _MIN_SCRIPT_LETTERS and foreign > _MAX_FOREIGN_SCRIPT_SHARE * len(letters)
+    total, foreign = script_counts(text)
+    return total >= MIN_SCRIPT_LETTERS and foreign > MAX_FOREIGN_SCRIPT_SHARE * total
 
 
 # Detection stays local and ignores short untagged speech.

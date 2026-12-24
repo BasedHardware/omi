@@ -29,6 +29,7 @@ from utils.speaker_tag_prompts.clips import pcm_to_wav
 from utils.observability.owner_recognition_diagnostics import batch_embedding, read_stop, resolver_counts
 from utils.executors import BATCH_IDENTITY_REVALIDATION_WORKERS, batch_identity_revalidation_executor
 
+LONGEST_UNIT_FIRST_ENV = 'SPEAKER_RESOLUTION_LONGEST_UNIT_FIRST'
 # Every decoded unit is revalidated (one reference transaction plus source
 # fences) before anything leaves this invocation: before the cache upload and
 # again before publication (``speaker_resolution._resolve_original_batch``).
@@ -125,7 +126,7 @@ def decode_order(references, segments, keys):
     one holding most of a long conversation could be the one never opened. Only segments of a second or more count,
     because shorter ones never receive a vector.
     """
-    if not default_on('SPEAKER_RESOLUTION_LONGEST_UNIT_FIRST'):
+    if not default_on(LONGEST_UNIT_FIRST_ENV):
         return references
     speech = dict.fromkeys(references, 0.0)
     for segment in segments:

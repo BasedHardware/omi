@@ -16,6 +16,7 @@ from utils.batch_pipeline.contracts import bound_vad_receipt
 
 logger = logging.getLogger(__name__)
 
+QUARANTINE_RECOVERY_SILENCE_GATE_SHADOW_ENV = 'QUARANTINE_RECOVERY_SILENCE_GATE_SHADOW_ENABLED'
 # Best gate on the 166-unit Dec 2-4 holdout. CPU alone dropped a real 61 s, 183-word unit (CPU 0.03 s, GPU 5.37 s).
 CPU_VAD_LIMIT_SECONDS = 1.0
 GPU_VAD_LIMIT_SECONDS = 3.0
@@ -55,7 +56,7 @@ def silence_gate_outcome(cpu_seconds, gpu_seconds):
 def observe_silence_gate(job, cpu_seconds) -> None:
     """Count one unit about to be sent to a recognizer; never raises."""
     try:
-        if not default_on('QUARANTINE_RECOVERY_SILENCE_GATE_SHADOW_ENABLED'):
+        if not default_on(QUARANTINE_RECOVERY_SILENCE_GATE_SHADOW_ENV):
             return
         # Read the receipt itself: ``worker_vad_speech`` also answers None for a measured zero.
         receipt = job.get('worker_vad_receipt')

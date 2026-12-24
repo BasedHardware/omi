@@ -18,11 +18,12 @@ from config.refactor_modes import default_on
 
 logger = logging.getLogger(__name__)
 
+OWNER_SELF_CONTENTION_SHADOW_ENV = 'OWNER_SELF_CONTENTION_SHADOW_ENABLED'
 # 0.30 sat next to a probable passenger at 0.305 in the 2026-12-23 audit.
 OWNER_SELF_CONTENTION_SHADOW_THRESHOLD = 0.25
 OUTCOMES = ('would_recover', 'rejected_threshold', 'rejected_person_margin')
 PHASES = ('live', 'finished')
-# The omi_owner_recognition_ prefix is in the sync-family scrape keep list; omi_speaker_ is not.
+# Listed in the sync-family Cloud Run GMP keep regexes under owner_recognition_(...).
 _NAME = 'omi_owner_recognition_self_contention_shadow_total'
 
 
@@ -72,7 +73,7 @@ def observe_owner_contention(
             return
         if any(d.person_id == 'user' for d in decisions.values()):
             return  # A clear owner remains; nothing was lost.
-        if not default_on('OWNER_SELF_CONTENTION_SHADOW_ENABLED'):
+        if not default_on(OWNER_SELF_CONTENTION_SHADOW_ENV):
             return
         voices = sorted(
             (

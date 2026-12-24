@@ -144,6 +144,13 @@ def test_notes_in_their_language_buy_no_second_call(monkeypatch, body, language)
         ('not json', 'error'),
         (notes(CHINESE), 'accepted_with_problems'),  # still the wrong script
         (notes(ENGLISH, ids=()), 'accepted_with_problems'),  # lost its sources
+        ('{}', 'accepted_with_problems'),  # empty JSON defaults must never wipe notes
+        (notes(ENGLISH, title=''), 'accepted_with_problems'),  # omitted non-empty title
+        (notes(CHINESE[:8], title='Ok'), 'accepted_with_problems'),  # short foreign reply under 20 letters
+        (
+            json.dumps({**json.loads(notes(ENGLISH)), 'category': 'personal'}),
+            'accepted_with_problems',
+        ),  # changed non-prose category
     ],
 )
 def test_a_failed_rewrite_keeps_the_first_notes(monkeypatch, reply, outcome):
@@ -151,6 +158,55 @@ def test_a_failed_rewrite_keeps_the_first_notes(monkeypatch, reply, outcome):
     model = Model(notes(CHINESE), reply)
     assert CHINESE in write(monkeypatch, model).overview
     assert len(model.asked) == 2 and count(outcome) == before + 1
+
+
+def test_action_item_wrong_script_triggers_rewrite(monkeypatch):
+    before = count('repaired')
+    first = json.dumps(
+        {
+            'title': 'Plan',
+            'overview': 'Short plan.',
+            'category': 'work',
+            'sections': [],
+            'action_items': [{'description': CHINESE, 'source_segment_ids': ['s1']}],
+            'events': [],
+        },
+        ensure_ascii=False,
+    )
+    second = json.dumps(
+        {
+            'title': 'Plan',
+            'overview': 'Short plan.',
+            'category': 'work',
+            'sections': [],
+            'action_items': [{'description': ENGLISH, 'source_segment_ids': ['s1']}],
+            'events': [],
+        },
+        ensure_ascii=False,
+    )
+    model = Model(first, second)
+    result = write(monkeypatch, model)
+    assert result.action_items[0].description == ENGLISH
+    assert len(model.asked) == 2 and count('repaired') == before + 1
+
+
+def test_empty_json_reply_cannot_wipe_sectionless_notes(monkeypatch):
+    before = count('accepted_with_problems')
+    first = json.dumps(
+        {
+            'title': '计划',
+            'overview': CHINESE,
+            'category': 'work',
+            'sections': [],
+            'action_items': [],
+            'events': [],
+        },
+        ensure_ascii=False,
+    )
+    model = Model(first, '{}')
+    result = write(monkeypatch, model)
+    assert result.overview == CHINESE and result.title == '计划'
+    assert len(model.asked) == 2 and count('accepted_with_problems') == before + 1
 
 
 def test_off_keeps_the_first_notes(monkeypatch):
