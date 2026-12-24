@@ -1,0 +1,702 @@
+import asyncio
+from collections import Counter
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as Obj
+from unittest.mock import Mock
+
+import pytest
+
+from database import audio_timeline
+from database.batch_pipeline_privacy import privacy_owner_key
+from scripts import repair_live_archive as tool
+from scripts import repair_go_late_audio_dead_letters as quiet
+from utils.conversations.finalizer import _record_registration_required
+
+START = datetime.now(timezone.utc) - timedelta(days=6)
+USER = 'users/secret'
+ROW = USER + '/conversations/rec'
+CARD = USER + '/conversations/card'
+JOB = tool.JOBS + '/job'
+COMMON = dict(
+    data_protection_level='standard',
+    private_cloud_sync_enabled=True,
+    status='completed',
+    started_at=START,
+    finished_at=START + timedelta(seconds=20),
+)
+SPEECH = (
+    'We decided to meet at the station tomorrow morning to discuss the new budget and finalize our plans for next week.'
+)
+
+
+def word(text=SPEECH, start=1, end=8):
+    return dict(text=text, start=start, end=end, speaker='SPEAKER_00', is_user=False)
+
+
+def blob(start, end, sync=False):
+    return Obj(
+        name=f'chunks/secret/rec/{start}.batch.enc',
+        generation=123,
+        metadata=dict(
+            v2_start=START.timestamp() + start,
+            v2_samples=(end - start) * 16000,
+            v2_sample_rate=16000,
+            **({'rendition': 'sync-pcm-reencode'} if sync else {}),
+        ),
+    )
+
+
+class Ref:
+    def __init__(self, db, path):
+        self.db, self.path, self.id = db, path, path.split('/')[-1]
+
+    def collection(self, k):
+        return Ref(self.db, self.path + '/' + k)
+
+    document = collection
+
+    def get(self, transaction=None, **kwargs):
+        if transaction:
+            assert not transaction.write_results
+        data = deepcopy(self.db.rows.get(self.path))
+        return Obj(
+            reference=self,
+            id=self.id,
+            exists=data is not None,
+            to_dict=lambda: deepcopy(data),
+            update_time=self.db.times.get(self.path, START),
+        )
+
+
+class DB:
+    def __init__(self):
+        self.times = {}
+        self.rows = {
+            USER: dict(private_cloud_sync_enabled=True, data_protection_level='standard'),
+            JOB: dict(
+                uid='secret', conversation_id='rec', status='dead_letter', requires_byok=False, finalization_revision=1
+            ),
+            ROW: dict(
+                **COMMON,
+                record_lane_owner='batch_live_v1',
+                finalization_job_id='job',
+                finalization_revision=1,
+                finalization_status='dead_letter',
+                server_batch_audio_received=True,
+                transcript_segments=[],
+            ),
+        }
+
+    def collection(self, k):
+        return Ref(self, k)
+
+    def transaction(self, max_attempts):
+        def write(ref, data):
+            self.rows[ref.path] = deepcopy(data)
+            self.times[ref.path] = datetime.now(timezone.utc)
+            tx.write_results.append(Obj(update_time=self.times[ref.path]))
+
+        tx = Obj(set=write, write_results=[])
+        return tx
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    db = DB()
+    db.rows[ROW]['claims'] = [dict(conversation_id='card', start=START, end=COMMON['finished_at'])]
+    db.rows[CARD] = failed_card('card')
+    monkeypatch.setattr(tool.core, 'LEDGER_ROOT', tmp_path)
+    ledger = tool.core.Ledger(tmp_path / 'private', create=True)
+    monkeypatch.setattr(tool.core.firestore, 'transactional', lambda f: f)
+    monkeypatch.setattr(tool, 'prepare', lambda *a: None)
+
+    def recognize(*args):
+        assert db.rows[ROW][tool.MARK]['state'] == 'claimed'
+        return [word()]
+
+    paid = Mock(side_effect=recognize)
+    real_recognize = tool.recognize
+    monkeypatch.setattr(tool, 'recognize', paid)
+    bucket = Obj(list_blobs=lambda **kw: [blob(0, 20)])
+    storage = Obj(bucket=lambda name: bucket)
+    mod = Obj(timeline=audio_timeline)
+
+    def item():
+        return tool.Recording(db, 'job', ledger, Counter(), Counter())
+
+    yield Obj(
+        db=db,
+        mod=mod,
+        storage=storage,
+        ledger=ledger,
+        paid=paid,
+        real_recognize=real_recognize,
+        item=item,
+        run=lambda apply=True: item().repair(mod, storage, apply),
+        bucket=bucket,
+    )
+    ledger.close()
+
+
+@pytest.mark.parametrize('group', ['A', 'B', 'C'])
+def test_append_undo_and_never_repay(setup, group):
+    row = setup.db.rows[ROW]
+    row.update(discarded=group == 'C', structured={'title': 'unchanged'}, notes='original')
+    if group == 'B':
+        row['transcript_segments'] = [word('existing', 12, 18)]
+    before = deepcopy(row)
+    assert setup.run(False) == ('append_and_assess' if group == 'C' else 'append_if_speech')
+    assert setup.run() == 'words'
+    now = setup.db.rows[ROW]
+    assert tool.segments('secret', now) == [word()] + before['transcript_segments']
+    assert not now['discarded'] and not _record_registration_required(now)
+    assert now['notes'] == 'original' and now['structured'] == before['structured'] and now['started_at'] == START
+    assert setup.item().finish(False, False) == 'waiting'
+    assert setup.item().finish(True, False) == 'would_undo'
+    assert setup.item().finish(True, True) == 'undone'
+    assert {k: v for k, v in setup.db.rows[ROW].items() if k != tool.MARK} == before
+    with pytest.raises(tool.Refused):
+        setup.run()
+    assert setup.paid.call_count == 1
+
+
+def test_subtraction():
+    report = {}
+    parts = tool.layout(
+        COMMON, [word('old', 3, 7)], [blob(0, 12), blob(4, 8, True), blob(10, 18)], Obj(timeline=audio_timeline), report
+    )
+    assert [(a / 16000, b / 16000) for a, b, *_ in parts] == [(0, 3), (8, 12), (12, 18)]
+    assert all(ref['generation'] == 123 for *_, ref in parts)
+    assert report == {'audio_seconds': 13, 'uncovered_seconds': 2, 'missing_bounds': 1}
+
+
+@pytest.mark.parametrize('text,outcome', [('', 'no_speech'), ('Thank you', 'not_relevant'), ('um', 'not_relevant')])
+def test_hidden(setup, text, outcome):
+    setup.db.rows[ROW]['discarded'] = True
+    setup.paid.side_effect = lambda *_: [word(text, 1, 1.4)] if text else []
+    assert setup.run() == outcome
+    assert setup.db.rows[ROW]['discarded']
+    assert setup.db.rows[CARD] == failed_card('card')
+
+
+def test_uncertain(setup):
+    setup.paid.side_effect = RuntimeError('lost response')
+    with pytest.raises(RuntimeError):
+        setup.run()
+    with pytest.raises(tool.Refused, match='claimed'):
+        setup.run()
+    assert setup.paid.call_count == 1
+
+
+def test_resume(setup, monkeypatch):
+    original = tool.Recording.commit
+
+    def crash(self, step, *a):
+        if step == 'write':
+            raise OSError()
+        original(self, step, *a)
+
+    with monkeypatch.context() as m:
+        m.setattr(tool.Recording, 'commit', crash)
+        with pytest.raises(OSError):
+            setup.run()
+    assert setup.run() == 'words'
+    assert setup.paid.call_count == 1
+
+
+@pytest.mark.parametrize('phase', ['claim', 'write', 'undo'])
+@pytest.mark.parametrize(
+    'path,change',
+    [
+        ('account_deletions/secret', {'wipe_status': 'pending'}),
+        (USER + '/deleted_conversations/rec', {}),
+        ('batch_pipeline_privacy/' + privacy_owner_key('secret'), {'blocked': True}),
+        ('legal_holds/secret', {'active': True}),
+        (USER, {'private_cloud_sync_enabled': False}),
+        (ROW, {'private_cloud_sync_enabled': False}),
+        (ROW, {'is_locked': True}),
+        (ROW, {'uses_custom_stt': True}),
+        (CARD, {'uses_custom_stt': True}),
+        (CARD, {'private_cloud_sync_enabled': False}),
+        (CARD, {'requires_byok': True}),
+        (CARD, {'listen_finalization_requires_byok': True}),
+        (CARD, {'data_protection_level': 'private'}),
+        (ROW, {'listen_finalization_requires_byok': True}),
+        (ROW, {'deleted': True}),
+        (ROW, {'user_title': 'edit'}),
+        (JOB, {'requires_byok': True}),
+    ],
+)
+def test_refusal_inside_transaction(setup, phase, path, change, monkeypatch):
+    item = setup.item()
+    item.read(None)
+    monkeypatch.setattr(quiet.legal_holds, 'validate_legal_hold_snapshot', lambda s: s.to_dict())
+    setup.db.rows.setdefault(path, {}).update(change)
+    with pytest.raises(tool.Refused):
+        item.commit(phase, {'rec': {'touched': True}})
+    assert 'touched' not in setup.db.rows[ROW]
+
+
+@pytest.mark.parametrize('written', [True, False])
+def test_card(setup, written):
+    setup.db.rows[ROW]['claims'] = [dict(conversation_id='card', start=START, end=COMMON['finished_at'])]
+    setup.db.rows[CARD] = dict(
+        **COMMON,
+        v3_derived=True,
+        v3_recording_ids=['rec'],
+        v3_process_failed=True,
+        v3_process_failure_reason='transcription',
+        transcript_segments=[],
+    )
+    setup.run()
+    card = setup.db.rows[CARD]
+    assert card['v3_quiet_repair'] and card['v3_process_pending'] and not quiet.policy.created_eligible(card)
+    assert tool.segments('secret', card) == [word()]
+    assert setup.item().finish(False, False) == 'waiting'
+
+    card['v3_process_fingerprint'] = setup.item().history['write_intent']['inputs']['card']
+    card.update(
+        v3_notes_written=written,
+        v3_process_pending=False,
+        tile_state='done',
+        summary_covers_through=card['finished_at'],
+    )
+    setup.db.times[CARD] = datetime.now(timezone.utc)
+    card['user_title'] = 'edited'
+    with pytest.raises(tool.Refused):
+        setup.item().finish(False, False)
+    del card['user_title']
+    assert setup.item().finish(False, False) == ('notes_landed' if written else 'settled_without_full_notes')
+    if not written:
+        assert setup.item().finish(True, True) == 'undone'
+        assert setup.db.rows[CARD]['v3_process_failed'] and not setup.db.rows[CARD]['transcript_segments']
+        return
+    card['unrelated'] = 'edit'
+    with pytest.raises(tool.Refused):
+        setup.item().finish(True, True)
+    assert setup.db.rows[ROW]['has_content']
+
+
+def test_redacted_limit(monkeypatch, capsys):
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    assert tool.main(['apply', '--list', 'secret', '--limit', '6']) == 1
+    assert 'secret' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('cap,expected', [(1, []), (3, ['job']), (20, ['job', 'expired'])])
+def test_finder(setup, monkeypatch, cap, expected):
+    db = setup.db
+    db.rows[JOB]['terminal_at'] = START
+    db.rows[tool.JOBS + '/expired'] = dict(
+        db.rows[JOB],
+        status='completed',
+        conversation_id='late',
+        live_archive_wait_started_at=START,
+        completed_at=START + timedelta(minutes=11),
+    )
+    db.rows[USER + '/conversations/late'] = dict(
+        db.rows[ROW], finalization_job_id='expired', finalization_status='completed'
+    )
+
+    class Query:
+        def __init__(self, field):
+            self.field = field
+
+        def order_by(self, field):
+            assert field == self.field
+            self.docs = [Ref(db, k).get() for k, v in db.rows.items() if k.startswith(tool.JOBS + '/') and field in v]
+            return self
+
+        def limit(self, n):
+            self.n = n
+            return self
+
+        def stream(self, **kw):
+            return iter(self.docs[: self.n])
+
+        def start_after(self, last):
+            self.docs = self.docs[self.docs.index(last) + 1 :]
+            return self
+
+    monkeypatch.setattr(Ref, 'where', lambda self, filter: Query(filter.field_path), raising=False)
+    totals = Counter()
+    output = []
+    tool.find(db, setup.bucket, START, cap, output, totals)
+    assert [r['job'] for r in output] == expected
+    assert totals['reads'] <= cap
+
+
+def test_enhanced_reuses_codec(setup):
+    from utils import encryption
+
+    mod = Obj(encryption=encryption)
+    row = {'data_protection_level': 'enhanced'}
+    row.update(tool.transcript(mod, 'secret', row, [word()]))
+    assert SPEECH not in row['transcript_segments']
+    assert tool.segments('secret', row) == [word()]
+
+
+def test_edit_during_payment(setup):
+    def paid(*_):
+        setup.db.times[ROW] = datetime.now(timezone.utc)
+        setup.db.rows[ROW]['notes'] = 'edited'
+        return [word()]
+
+    setup.paid.side_effect = paid
+    with pytest.raises(tool.Refused, match='changed'):
+        setup.run()
+    assert setup.db.rows[ROW]['notes'] == 'edited'
+    assert not setup.db.rows[ROW]['transcript_segments']
+
+
+def test_plan_small_list_and_redaction(setup, monkeypatch, capsys):
+    import json
+
+    setup.db.rows[ROW]['transcript_segments'] = [word('private utterance', 12, 18)]
+    f = tool.core.Ledger(tool.core.LEDGER_ROOT / 'jobs', create=True)
+    f.append(dict(job='job'))
+    f.close()
+    monkeypatch.setattr(tool.core.firestore, 'Client', lambda **kw: setup.db)
+    monkeypatch.setattr(tool.core.storage, 'Client', lambda **kw: Obj(bucket=lambda *_: setup.bucket))
+    monkeypatch.setattr(tool.core, 'runtime', lambda: Obj(timeline=audio_timeline))
+    assert tool.main(['--list', 'jobs']) == 0
+    out = capsys.readouterr().out
+    assert 'secret' not in out and 'private utterance' not in out
+    row = json.loads(out)['rows'][0]
+    assert row['cards_finished'] == row['card_waits_for_other_recording'] == 0
+    assert row['cards_to_release'] == row['cards_getting_words'] == 1
+    assert row['number'] == 1 and row['audio_seconds'] == 14 and row['uncovered_seconds'] == 0 and row['reads'] > 0
+    setup.paid.assert_not_called()
+
+
+def test_one_dispatch_and_time_mapping(monkeypatch):
+    from utils.stt import pre_recorded
+
+    call = Mock(
+        return_value=([dict(text='across', timestamp=[0.5, 1.1]), dict(text='after', timestamp=[1.2, 1.8])], 'en')
+    )
+    monkeypatch.setattr(pre_recorded, 'modulate_prerecorded_from_bytes', call)
+    counts = Counter()
+    result = tool.recognize((b'wav', 2, [{'start': 0, 'end': 2}], [[0, 16000, 0], [64000, 80000, 16000]]), counts)
+    assert call.call_count == 1
+    assert len(result) == 1 and result[0]['start'] == 4.2 and result[0]['end'] == 4.8
+    assert counts == {'sent_seconds': 2, 'boundary_words_held': 1}
+
+
+def test_recent_requires_completed_quiet_card():
+    now = datetime.now(timezone.utc)
+    card = dict(finished_at=now - timedelta(hours=2), v3_quiet_repair=True)
+    assert 'too_recent' in quiet.outside({'c': card}, now, True)
+    for state in ('claimed', 'held', 'undone'):
+        assert 'too_recent' in quiet.outside({'c': {**card, tool.MARK: {'state': state}}}, now, True)
+    assert not quiet.outside({'c': {**card, **tool.quiet_patch(card)}}, now, True)
+    card['v3_unopened'] = True
+    assert 'first_open' in quiet.outside({'c': {**card, **tool.quiet_patch(card)}}, now, True)
+
+
+def test_hard_cap(monkeypatch, tmp_path):
+    monkeypatch.setattr(tool.core, 'LEDGER_ROOT', tmp_path)
+    f = tool.core.Ledger(tmp_path / 'jobs', create=True)
+    for i in range(7):
+        f.append(dict(job=str(i)))
+    f.close()
+    monkeypatch.setattr(tool.core.firestore, 'Client', Mock())
+    monkeypatch.setattr(tool.core.storage, 'Client', Mock())
+    monkeypatch.setattr(tool.core, 'runtime', Mock())
+    monkeypatch.setenv('MODULATE_API_KEY', 'dummy')
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    applier = Mock(return_value='done')
+    monkeypatch.setattr(tool.Recording, 'repair', applier)
+    assert tool.main(['apply', '--list', 'jobs']) == 0
+    assert applier.call_count == 5
+    applier.reset_mock()
+    assert tool.main(['apply', '--list', 'jobs', '--limit', '7', '--over-five']) == 1
+    applier.assert_not_called()
+
+
+def test_source_window_and_pcm_join(monkeypatch):
+    from utils import encryption
+    from utils.batch_pipeline import recovery_recognizers as rec
+
+    audio = bytes(range(200)) * 3200
+    source = Mock(return_value=audio)
+    mod = Obj(encryption=encryption, timeline=audio_timeline, source=Obj(read_reference=source))
+    monkeypatch.setattr(rec, 'inspect_audio', lambda obj, wav: (None, obj.duration_seconds, []))
+    start = START.timestamp()
+    old = dict(word('known', 7, 8), audio_source=dict(type='sync', start=start + 5, end=start + 10))
+    parts = tool.layout(COMMON, [old], [blob(0, 20)], mod, {})
+    wav, seconds, spans, mapping = tool.prepare(mod, None, 'secret', 'rec', parts)
+    assert seconds == 15 and mapping == [[0, 80000, 0], [160000, 320000, 80000]]
+    assert wav[44:] == audio[:160000] + audio[320000:]
+    assert source.call_count == 1 and source.call_args.args[1]['generation'] == 123
+    assert tool.recognize((wav, seconds, spans, mapping), Counter()) == []
+
+
+def test_changed_version_alone_blocks_transaction(setup):
+    item = setup.item()
+    item.read(None)
+    setup.db.times[ROW] = datetime.now(timezone.utc)
+    with pytest.raises(tool.Refused, match='changed'):
+        item.commit('claim', {'rec': {tool.MARK: {'state': 'claimed'}}})
+    assert tool.MARK not in setup.db.rows[ROW]
+
+
+def test_apply_withdrawn_authority_before_undo(setup):
+    setup.run()
+    setup.db.rows[USER]['private_cloud_sync_enabled'] = False
+    with pytest.raises(tool.Refused):
+        setup.item().finish(True, True)
+    assert setup.db.rows[ROW]['has_content']
+
+
+@pytest.mark.parametrize('hidden', [False, True])
+def test_no_card_before_payment(setup, hidden):
+    setup.db.rows[ROW].update(claims=[], discarded=hidden)
+    with pytest.raises(tool.Refused, match='no_card'):
+        setup.run()
+    setup.paid.assert_not_called()
+
+
+def failed_card(cid, start=START, shared=False):
+    return dict(
+        COMMON,
+        id=cid,
+        created_at=start,
+        started_at=start,
+        finished_at=start + timedelta(seconds=20),
+        v3_derived=True,
+        v3_recording_ids=['rec', 'other'] if shared else ['rec'],
+        v3_process_failed=True,
+        v3_process_failure_reason='transcription',
+        sync_content_revision=1,
+        structured={'title': 'Station budget'},
+        language='en',
+        transcript_segments=[word(SPEECH * 6, 8, 20)],
+    )
+
+
+@pytest.mark.parametrize(
+    'count,finished,shared,silent', [(13, 0, 2, False), (13, 0, 2, True), (8, 4, 5, False), (1, 0, 0, False)]
+)
+def test_measured_recordings(setup, monkeypatch, count, finished, shared, silent):
+    rows = setup.db.rows
+    rows.pop(CARD, None)
+    row = rows[ROW]
+    row.update(
+        claims=[],
+        finished_at=START + timedelta(seconds=20 * count),
+        transcript_segments=[word('old', 7, 20 * count)],
+        has_content=True,
+    )
+    setup.bucket.list_blobs = lambda **kw: [blob(0, 20 * count)]
+    rows[USER + '/conversations/other'] = dict(COMMON)
+    cards = []
+    for i in range(count):
+        cid = f'c{i}'
+        start = START + timedelta(seconds=i * 20)
+        key = USER + '/conversations/' + cid
+        cards.append(key)
+        card = rows[key] = failed_card(cid, start, i in (0, 1, 2, 4, 5) if finished else i < shared)
+        if i < finished:
+            card.update(
+                v3_notes_written=True,
+                summary_covers_through=card['finished_at'],
+                v3_process_failed=False,
+                v3_process_failure_reason=None,
+                tile_state='done',
+            )
+            card['structured'].update(overview='Original notes', sections=[{'title': 'Existing'}])
+        elif count == 13 and i == 1:
+            card.update(v3_notes_written=True, summary_covers_through=None)
+        row['claims'].append(dict(conversation_id=cid, start=start, end=card['finished_at']))
+    setup.paid.side_effect = lambda *_: [] if silent else [word(start=0, end=7)]
+    before = deepcopy(rows)
+    plan = setup.item()
+    plan.repair(setup.mod, setup.storage, False)
+    assert plan.report['audio_seconds'] == 7 and plan.report['uncovered_seconds'] == 0
+    assert plan.report['cards_finished'] == finished and plan.report['cards_to_release'] == count - finished
+    assert plan.report['cards_getting_words'] == 1 and plan.report['reads'] > count
+    item = setup.item()
+    assert item.repair(setup.mod, setup.storage, True) == ('no_speech' if silent else 'words')
+    assert item.report['words_in_finished_card'] == int(bool(finished))
+    assert rows[ROW][tool.MARK]['state'] == 'completed'
+    assert rows[ROW]['finalization_status'] == 'completed' and not _record_registration_required(rows[ROW])
+    assert sum(bool(rows[k].get('v3_process_pending')) for k in cards) == count - finished
+    assert setup.item().finish(False, False) == 'waiting'
+    for key in cards:
+        process_card(setup.db, key, monkeypatch)
+    for key in cards[:finished]:
+        assert all(rows[key][k] == v for k, v in before[key].items() if k != 'transcript_segments')
+        assert not any(rows[key].get(k) for k in ('v3_process_pending', 'v3_created_pending', 'v3_pending'))
+        assert (
+            tool.segments('secret', rows[key])
+            == ([word(start=0, end=7)] if key == cards[0] else []) + before[key]['transcript_segments']
+        )
+    for key in cards[finished:]:
+        assert rows[key]['v3_notes_written'] and rows[key]['structured']['overview']
+        assert rows[key]['structured']['title'] == 'Station budget'
+    assert setup.item().finish(False, False) == 'notes_landed'
+    assert setup.item().finish(True, True) == 'undone'
+    assert all(rows[k] == before[k] for k in cards)
+    assert {k: v for k, v in rows[ROW].items() if k != tool.MARK} == before[ROW]
+    assert setup.paid.call_count == 1
+
+
+def process_card(db, key, monkeypatch):
+    from database import conversations, conversations_v3 as store, conversations_v3_leases as leases
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+    from utils.conversations import process_conversation as processor
+    from utils.conversations.v3 import service
+    from models.structured import Structured
+
+    client = StrictFirestore()
+    client.rows.update({tuple(k.split('/')): deepcopy(v) for k, v in db.rows.items()})
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(leases, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', db.times.get(key, START), raising=False)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'id', property(lambda snap: snap.to_dict()['id']))
+    monkeypatch.setattr(conversations, 'db', client)
+    monkeypatch.setattr(processor, '_enrich_meeting_context', lambda *_: None)
+    monkeypatch.setattr(processor, 'resolve_speakers_for_processing', lambda *a, **kw: False)
+    monkeypatch.setattr(processor, '_conversation_people', lambda *_: [])
+    monkeypatch.setattr(processor, 'save_structured_vector', Mock())
+    model = Structured(
+        title='New title',
+        action_items=[dict(description='Send the budget')],
+        overview='The team agreed to meet tomorrow.',
+        sections=[dict(heading='Plan', body_markdown='Meet tomorrow.')],
+    )
+    generate = Mock(return_value=(model, False))
+    monkeypatch.setattr(processor, '_get_structured', generate)
+    effects = Mock()
+    for name in (
+        'trigger_conversation_apps',
+        '_save_action_items',
+        '_extract_memories',
+        'submit_with_context',
+        'conversation_created_webhook',
+        'dispatch_primary_notes_refresh',
+    ):
+        monkeypatch.setattr(processor, name, effects)
+    cid = db.rows[key]['id']
+    assert asyncio.run(service.summarise('secret', cid)) == 'done'
+    assert generate.call_count == int(bool(db.rows[key].get('v3_process_pending')))
+    assert not any('action_items' in path for path in client.rows)
+    effects.assert_not_called()
+    db.rows[key] = client.rows[tuple(key.split('/'))]
+    if generate.called:
+        db.times[key] = datetime.now(timezone.utc)
+    assert not db.rows[key].get('v3_created_pending') and not db.rows[key].get('v3_memory_pending')
+
+
+@pytest.mark.parametrize('status', [307, 400, 401, 429, 500, 503, 200, None])
+def test_http_single_attempt(setup, monkeypatch, status):
+    import httpx
+    from utils.stt import pre_recorded
+
+    monkeypatch.setenv('MODULATE_API_KEY', 'dummy')
+    monkeypatch.setattr(pre_recorded, 'vendor_fail_fast_enabled', lambda: False)
+
+    def send(self, request):
+        calls.append(request.method)
+        if status is None:
+            raise httpx.ReadTimeout('lost')
+        return httpx.Response(
+            status, request=request, headers={'location': 'https://example.invalid'}, content=b'invalid'
+        )
+
+    calls = []
+    monkeypatch.setattr(httpx.HTTPTransport, 'handle_request', send)
+    monkeypatch.setattr(tool, 'recognize', setup.real_recognize)
+    monkeypatch.setattr(tool, 'prepare', lambda *_: (b'wav', 2, [{'start': 0, 'end': 2}], [[0, 32000, 0]]))
+    with pytest.raises(RuntimeError):
+        setup.run()
+    with pytest.raises(tool.Refused, match='claimed'):
+        setup.run()
+    assert calls == ['POST']
+
+
+@pytest.mark.parametrize(
+    'failure', [dict(status='failed'), dict(record_upload_failed=True), dict(finalization_status='dead_letter')]
+)
+def test_waits_for_other_recording(setup, failure):
+    rows = setup.db.rows
+    rows[CARD]['v3_recording_ids'].append('other')
+    rows[USER + '/conversations/other'] = dict(COMMON, **failure)
+    for apply in (False, True):
+        item = setup.item()
+        item.repair(setup.mod, setup.storage, apply)
+        assert item.report['card_waits_for_other_recording'] == 1
+        assert item.report['cards_getting_words'] == 1 and not item.report['cards_to_release']
+    assert rows[CARD]['v3_process_failed'] and not rows[CARD].get('v3_process_pending')
+    assert tool.segments('secret', rows[CARD])[0] == word()
+    assert setup.item().finish(False, False) == 'settled_without_full_notes'
+    assert setup.item().finish(True, True) == 'undone'
+
+
+def test_skip_per_card(setup):
+    rows = setup.db.rows
+    for cid, fields in [
+        ('busy', dict(v3_process_pending=True)),
+        ('locked', dict(is_locked=True)),
+        ('edited', dict(user_title='mine')),
+        ('discarded', dict(discarded=True)),
+        ('deleted', dict(deleted=True)),
+        ('gone', {}),
+        ('tomb', {}),
+    ]:
+        rows[ROW]['claims'].append(dict(rows[ROW]['claims'][0], conversation_id=cid))
+        if cid != 'gone':
+            rows[USER + '/conversations/' + cid] = dict(failed_card(cid), **fields)
+    rows[USER + '/deleted_conversations/tomb'] = {}
+    before = deepcopy(rows)
+    item = setup.item()
+    item.repair(setup.mod, setup.storage, True)
+    assert item.report['cards_left_deleted'] == 3
+    assert all(item.report['cards_left_' + r] == 1 for r in ('busy', 'edited', 'locked', 'discarded'))
+    assert rows[CARD]['v3_process_pending']
+    assert all(rows[k] == v for k, v in before.items() if k not in (ROW, CARD))
+
+
+def test_blocker_race_before_write(setup, monkeypatch):
+    rows = setup.db.rows
+    rows[CARD]['v3_recording_ids'].append('other')
+    original = tool.Recording.commit
+
+    def race(self, step, patches):
+        if step == 'write':
+            rows[USER + '/conversations/other'] = dict(status='failed')
+        original(self, step, patches)
+
+    monkeypatch.setattr(tool.Recording, 'commit', race)
+    with pytest.raises(tool.Refused, match='changed'):
+        setup.run()
+    assert not rows[CARD].get('v3_process_pending')
+    assert setup.run() == 'words' and setup.paid.call_count == 1
+    assert rows[CARD]['v3_process_failed']
+
+
+def test_plan_intersection_and_apply_containment(setup):
+    setup.db.rows[ROW]['claims'][0]['end'] = START + timedelta(seconds=3)
+    plan = setup.item()
+    plan.repair(setup.mod, setup.storage, False)
+    assert plan.report['cards_getting_words'] == 1
+    setup.run()
+    assert setup.db.rows[CARD]['transcript_segments'] == failed_card('card')['transcript_segments']
+    assert setup.db.rows[CARD]['v3_process_pending']
+
+
+def test_enhanced_settle(setup, monkeypatch):
+    from utils import encryption
+
+    setup.mod.encryption = encryption
+    for key in (USER, ROW, CARD):
+        setup.db.rows[key]['data_protection_level'] = 'enhanced'
+    card = setup.db.rows[CARD]
+    card.update(tool.transcript(setup.mod, 'secret', card, []))
+    assert setup.run() == 'words'
+    process_card(setup.db, CARD, monkeypatch)
+    assert setup.item().finish(False, False) == 'notes_landed'
+    assert setup.item().finish(True, True) == 'undone'
+    assert setup.db.rows[CARD] == card

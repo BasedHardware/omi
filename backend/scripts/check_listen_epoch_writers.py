@@ -84,6 +84,11 @@ def _writer(kind: str, reason: str, bump_owner: str | tuple[str, ...] | None = N
 # not_live: the write targets another document, is fenced on a non-live status, only touches
 # fields the socket does not watch, or is the socket's own lease renewal.
 INVENTORY: dict[str, Writer] = {
+    'backend/scripts/repair_live_archive.py::Recording.repair': _writer(
+        BUMP,
+        'The operator commits words and visibility under the same epoch fence as claim and undo.',
+        'backend/scripts/repair_live_archive.py::Recording.commit',
+    ),
     'backend/database/action_item_refresh_policy.py::plan': _writer(
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
@@ -467,6 +472,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/review_memory_hygiene.py::set_undone': _writer(
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:335,361,401,408)',
+    ),
+    'backend/database/server_batch_audio.py::close_missing_window': _writer(
+        BUMP,
+        'Sets the watched closed flag server_batch_audio_closed when finalization stops waiting for the first live window; the producer socket can still hold the row',
     ),
     'backend/database/server_batch_audio.py::close_server_batch_audio': _writer(
         BUMP,
@@ -895,7 +904,7 @@ def violations(found: dict[str, ast.AST], units: dict[str, ast.AST], inventory: 
 
 
 def source_files() -> list[Path]:
-    files: list[Path] = []
+    files: list[Path] = [REPO_ROOT / 'backend/scripts/repair_live_archive.py']
     for root in SOURCE_ROOTS:
         files.extend((REPO_ROOT / root).rglob('*.py'))
     return sorted(path for path in files if '__pycache__' not in path.parts)

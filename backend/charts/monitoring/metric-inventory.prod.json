@@ -1618,6 +1618,7 @@
     "omi_reason_total",
     "omi_reason_unknown_total",
     "omi_record_audio_partial_byok_refusals_total",
+    "omi_record_live_audio_missing_total",
     "omi_record_register_refused_total",
     "omi_repeat_work_finalizations_total",
     "omi_runtime_percent",
