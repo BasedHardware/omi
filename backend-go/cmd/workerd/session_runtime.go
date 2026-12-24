@@ -445,8 +445,17 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 	}
 }
 
-func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
+func newDeletionMetrics(registry *prometheus.Registry) func(string) func(string) {
 	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
-	registry.MustRegister(checks)
-	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
+	// A check gives up after 350 ms.
+	seconds := prometheus.NewHistogram(prometheus.HistogramOpts{Name: "omi_session_vendor_deletion_check_seconds", Help: "Time of one deletion check, from the binding query to the last document read.",
+		Buckets: []float64{.005, .01, .02, .03, .05, .075, .1, .15, .25, .35, .5}})
+	registry.MustRegister(checks, seconds)
+	return func(stage string) func(string) {
+		started := time.Now()
+		return func(outcome string) {
+			checks.WithLabelValues(stage, outcome).Inc()
+			seconds.Observe(time.Since(started).Seconds())
+		}
+	}
 }
