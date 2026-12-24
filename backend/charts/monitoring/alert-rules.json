@@ -37649,9 +37649,9 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
       "summary": "For six hours a late-sweep stage had due intents and settled none of them.",
       "user_impact": "Artifacts that landed after a privacy change or account deletion stay stored until the stalled stage drains.",
-      "scope": "Production FSR-leader late-sweep census (exact due counts) and per-stage settled outcomes in 15-minute windows; proof settles as superseded, scope_verified or proof_unresolved, execution as completed or superseded. A paused bpp_late_erasure_execute with due execution rows fires this page.",
+      "scope": "Production FSR-leader late-sweep census (exact due counts) and per-stage settled outcomes in 15-minute windows; proof settles as superseded, scope_verified or proof_unresolved, execution as completed or superseded.",
       "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_proof_due, _execution_due and increase(omi_batch_pipeline_privacy_post_window_outcomes_total[1h]) by stage and outcome; check the 'batch privacy late sweep tick' log line.",
-      "safe_next_action": "Check is_conversation_batch_purge_dispatch_configured, the FSR leader, bpp_late_erasure_execute and the tick's retry error types. Preserve legal-hold fences; do not bulk-delete intents.",
+      "safe_next_action": "Check is_conversation_batch_purge_dispatch_configured, the FSR leader and the tick's retry error types. Preserve legal-hold fences; do not bulk-delete intents.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
     },
     "labels": {
@@ -37735,7 +37735,7 @@
       "user_impact": "A deleted account may still have batch artifacts stored more than a day after deletion.",
       "scope": "Production FSR-leader census of pending account_deleted intents (execute_at or due_at present), aged from the wipe commit. Dead-lettered rows alert through dead-letter stock instead.",
       "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds with its census observation time.",
-      "safe_next_action": "Sev1. Confirm bpp_late_erasure_execute is on and BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS admits account_deleted, then check legal holds and the tick's error types for that row. Preserve legal-hold fences.",
+      "safe_next_action": "Sev1. Confirm BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS admits account_deleted, then check legal holds and the tick's error types for that row. Preserve legal-hold fences.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
     },
     "labels": {

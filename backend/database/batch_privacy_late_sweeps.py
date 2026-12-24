@@ -15,7 +15,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_client import _parse_batch_get  # pyright: ignore[reportPrivateUsage]
 from google.cloud.firestore_v1.field_path import FieldPath
 
-from config.firestore_read_levers import lever_enabled, lever_percent
 from database import legal_holds, rpc_deadline
 from database._client import get_data_plane_firestore_client
 from database.batch_account_authority_schema import (
@@ -82,9 +81,6 @@ DEFAULT_EXECUTE_BUDGET_SECONDS = 25
 RESTRICTED_EXECUTE_SCAN = 500
 # Skipped rows keep their date, so a filtered scan pages past them, up to this many pages a tick.
 RESTRICTED_EXECUTE_PAGES = 4
-# Late-sweep execution admits owners by a stable uid share (0-100). The delayed
-# conversation purge that shares this lever stays closed below 100.
-EXECUTE_LEVER = 'bpp_late_erasure_execute'
 ACCOUNT_DELETED_SCAN = 500
 # Proof that history cannot settle parks the intent (no schedule, row kept)
 # instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
@@ -639,10 +635,6 @@ def _run(client, event, now, origin=None):
     if origin is None and 'execute_at' not in data:
         _reschedule(event, {'due_at': firestore.DELETE_FIELD, 'execute_at': max(now, changed_at + DELAY)})
         return 'queued'
-    # The owner share admits only the live sweep; an operator re-drive (origin) stays 100-only,
-    # since it runs outside the reconciler's reason restriction.
-    if not lever_enabled(EXECUTE_LEVER, uid if origin is None else None):
-        return 'paused'
     if changed_at + DELAY > now:
         if origin is None:
             _reschedule(event, {'execute_at': changed_at + DELAY})
@@ -841,7 +833,7 @@ def _step(client, event, now, counts) -> str:
         except Exception:
             pass  # Another runner may already have moved or completed the row.
         outcome = 'retry'
-    if outcome in ('retry', 'held', 'paused', 'early', 'waiting_for_upload', 'changed'):
+    if outcome in ('retry', 'held', 'early', 'waiting_for_upload', 'changed'):
         record_queue_rows('privacy_late_erasure', 'noop')
     counts[outcome] = counts.get(outcome, 0) + 1
     POST_WINDOW_OUTCOMES.labels('execution' if field == 'execute_at' else 'proof', outcome).inc()
@@ -856,24 +848,15 @@ def _execute_reasons() -> frozenset[str] | None:
     return frozenset(configured & REASONS) if configured else None
 
 
-def _admitted(event, reasons: frozenset[str] | None) -> bool:
-    data = event.to_dict() or {}
-    if reasons is not None and data.get('reason') not in reasons:
-        return False
-    uid = data.get('uid')
-    # At 100 every row runs, so a malformed one still reaches its dead letter.
-    return lever_enabled(EXECUTE_LEVER, uid if isinstance(uid, str) else None)
-
-
 def _execution_candidates(client, now, cap, reasons):
-    """Due execution rows the reason restriction and owner share admit, oldest first."""
-    filtered = reasons is not None or lever_percent(EXECUTE_LEVER) < 100
-    size = max(cap, RESTRICTED_EXECUTE_SCAN) if filtered else cap
+    """Due execution rows the reason restriction admits, oldest first."""
+    size = max(cap, RESTRICTED_EXECUTE_SCAN) if reasons is not None else cap
     after = None
-    for _ in range(RESTRICTED_EXECUTE_PAGES if filtered else 1):
+    for _ in range(RESTRICTED_EXECUTE_PAGES if reasons is not None else 1):
         page = due_jobs(now=now, limit=size, execution=True, firestore_client=client, after=after)
         for event in page:
-            if _admitted(event, reasons):
+            # Unrestricted, every row runs, so a malformed one still reaches its dead letter.
+            if reasons is None or (event.to_dict() or {}).get('reason') in reasons:
                 yield event
         if len(page) < size:
             return
@@ -976,15 +959,14 @@ def reconcile_batch_privacy_late_sweeps(
     # Execution erases. It runs first, on its own intent cap and time budget,
     # so a proof backlog cannot starve it and certified work finishes within
     # the hour; the legal-hold fence still gates every destructive unit.
-    if lever_percent(EXECUTE_LEVER) > 0:
-        stop_at = _clock() + execute_budget_seconds
-        taken = 0
-        # Rows outside the reason restriction or the owner share use no execution slot.
-        for event in _execution_candidates(client, now, cap, _execute_reasons()):
-            if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
-                break
-            taken += 1
-            _execute(client, event, stop_at, steps, counts)
+    stop_at = _clock() + execute_budget_seconds
+    taken = 0
+    # Rows outside the reason restriction use no execution slot.
+    for event in _execution_candidates(client, now, cap, _execute_reasons()):
+        if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
+            break
+        taken += 1
+        _execute(client, event, stop_at, steps, counts)
     # Proof is a few reads and one guarded write and erases nothing, so it
     # drains in volume: arrivals outpace a destructive-sized cap (SCA-6348).
     stop_at = _clock() + budget_seconds
