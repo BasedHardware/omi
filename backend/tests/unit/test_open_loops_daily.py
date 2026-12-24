@@ -730,6 +730,7 @@ def test_merge_donor_locked_and_discarded_rows_never_contribute():
         {'id': 'donor', 'sync_merged_into': 'target', 'structured': {'title': 'Donor'}},
         {'id': 'locked', 'is_locked': True, 'structured': {'title': 'Locked'}},
         {'id': 'discarded', 'discarded': True, 'structured': {'title': 'Discarded'}},
+        {'id': 'quiet', 'v3_quiet_repair': True, 'structured': {'title': 'Quiet'}},
         {'id': 'kept', 'structured': {'title': 'Kept'}},
     ]
     assert [row['id'] for row in daily.eligible_day_rows(UID, rows)] == ['kept']

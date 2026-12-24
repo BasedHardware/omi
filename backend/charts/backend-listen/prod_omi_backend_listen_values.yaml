@@ -460,8 +460,6 @@ env:
     value: "true"
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
-  - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
   - name: LIFECYCLE_V2_MODE
     value: "shadow"
   - name: LIFECYCLE_V2_MODE_SERVE_PERCENT
@@ -538,11 +536,6 @@ env:
     value: "1"
   - name: OMI_LLM_GATEWAY_FEATURE_MODE
     value: "gateway"
-  # Cached-evidence shadow only; authoritative grouping stays incumbent.
-  - name: SPEAKER_GROUPING_SHADOW
-    value: "off"
-  - name: SPEAKER_GROUPING_SHADOW_PERCENT
-    value: "0"
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: DREAM_AGENT_ENABLED

@@ -245,7 +245,7 @@ async def test_concurrent_retries_return_a_parked_owner_once_and_resent_files_st
         admitted.append((content_id, pin))
         return intake.start_response(status(uid, 'bp_go_' + content_id))
 
-    def status(subject, handle):
+    def status(subject, handle, *, replay=False):
         return {
             'job_id': handle,
             'status': 'queued',

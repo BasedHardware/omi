@@ -712,6 +712,7 @@ class SyncPlaybackAudioFilesOutcome(StrEnum):
     HELD = 'held'
     GONE = 'gone'
     NO_CHUNKS = 'no_chunks'
+    TOO_LARGE = 'too_large'
     ERROR = 'error'
 
 

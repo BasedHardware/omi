@@ -2960,6 +2960,22 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceNoSample',
     'personVoiceSection',
     'personWhyConfidence',
+    'personaSourcesAllow',
+    'personaSourcesAllowDetail',
+    'personaSourcesChangeLater',
+    'personaSourcesLater',
+    'personaSourcesNow',
+    'personaSourcesPublicOnly',
+    'personaSourcesPublicOnlyDetail',
+    'personaSourcesPublishTitle',
+    'personaSourcesSavedAllowed',
+    'personaSourcesSavedPublicOnly',
+    'personaSourcesSetting',
+    'personaSourcesSettingDetail',
+    'personaSourcesStateAllowed',
+    'personaSourcesStatePublicOnly',
+    'personaSourcesStateUnanswered',
+    'personaSourcesTitle',
     'personalGrowthJourney',
     'personalizingExperience',
     'phone',
@@ -4924,6 +4940,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceNeedsSeconds': ['seconds', 'name'],
     'personVoiceNoSampleDetail': ['name'],
     'personVoiceRecognized': ['name'],
+    'personaSourcesPublicBody': ['name'],
+    'personaSourcesPublishBody': ['name'],
     'phoneFreeCallsRemaining': ['remaining', 'limit'],
     'phoneFreeCallsRemainingWithMax': ['remaining', 'limit', 'minutes'],
     'phoneKeptAudioTitle': ['duration'],
@@ -17546,6 +17564,78 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get personWhyConfidence =>
       RemoteCopy.active?.text('personWhyConfidence', localeName) ?? super.personWhyConfidence;
+
+  @override
+  String get personaSourcesAllow =>
+      RemoteCopy.active?.text('personaSourcesAllow', localeName) ?? super.personaSourcesAllow;
+
+  @override
+  String get personaSourcesAllowDetail =>
+      RemoteCopy.active?.text('personaSourcesAllowDetail', localeName) ?? super.personaSourcesAllowDetail;
+
+  @override
+  String get personaSourcesChangeLater =>
+      RemoteCopy.active?.text('personaSourcesChangeLater', localeName) ?? super.personaSourcesChangeLater;
+
+  @override
+  String get personaSourcesLater =>
+      RemoteCopy.active?.text('personaSourcesLater', localeName) ?? super.personaSourcesLater;
+
+  @override
+  String get personaSourcesNow => RemoteCopy.active?.text('personaSourcesNow', localeName) ?? super.personaSourcesNow;
+
+  @override
+  String personaSourcesPublicBody(String name) =>
+      RemoteCopy.active?.format('personaSourcesPublicBody', localeName, [name]) ?? super.personaSourcesPublicBody(name);
+
+  @override
+  String get personaSourcesPublicOnly =>
+      RemoteCopy.active?.text('personaSourcesPublicOnly', localeName) ?? super.personaSourcesPublicOnly;
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      RemoteCopy.active?.text('personaSourcesPublicOnlyDetail', localeName) ?? super.personaSourcesPublicOnlyDetail;
+
+  @override
+  String personaSourcesPublishBody(String name) =>
+      RemoteCopy.active?.format('personaSourcesPublishBody', localeName, [name]) ??
+      super.personaSourcesPublishBody(name);
+
+  @override
+  String get personaSourcesPublishTitle =>
+      RemoteCopy.active?.text('personaSourcesPublishTitle', localeName) ?? super.personaSourcesPublishTitle;
+
+  @override
+  String get personaSourcesSavedAllowed =>
+      RemoteCopy.active?.text('personaSourcesSavedAllowed', localeName) ?? super.personaSourcesSavedAllowed;
+
+  @override
+  String get personaSourcesSavedPublicOnly =>
+      RemoteCopy.active?.text('personaSourcesSavedPublicOnly', localeName) ?? super.personaSourcesSavedPublicOnly;
+
+  @override
+  String get personaSourcesSetting =>
+      RemoteCopy.active?.text('personaSourcesSetting', localeName) ?? super.personaSourcesSetting;
+
+  @override
+  String get personaSourcesSettingDetail =>
+      RemoteCopy.active?.text('personaSourcesSettingDetail', localeName) ?? super.personaSourcesSettingDetail;
+
+  @override
+  String get personaSourcesStateAllowed =>
+      RemoteCopy.active?.text('personaSourcesStateAllowed', localeName) ?? super.personaSourcesStateAllowed;
+
+  @override
+  String get personaSourcesStatePublicOnly =>
+      RemoteCopy.active?.text('personaSourcesStatePublicOnly', localeName) ?? super.personaSourcesStatePublicOnly;
+
+  @override
+  String get personaSourcesStateUnanswered =>
+      RemoteCopy.active?.text('personaSourcesStateUnanswered', localeName) ?? super.personaSourcesStateUnanswered;
+
+  @override
+  String get personaSourcesTitle =>
+      RemoteCopy.active?.text('personaSourcesTitle', localeName) ?? super.personaSourcesTitle;
 
   @override
   String get personalGrowthJourney =>
