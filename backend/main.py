@@ -89,6 +89,7 @@ from services.conversation_finalization import reconcile_abandoned_byok_finaliza
 from services.conversation_finalization import reconcile_listen_finalization_jobs
 from services.conversation_finalization import reconcile_stale_in_progress_conversations
 from services.conversation_finalization import reconcile_stale_processing_conversations
+from database import conversation_deletion_audit
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
 from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
@@ -411,6 +412,12 @@ def _reconcile_batch_erasure():
         reconcile_audio_purges()
     except Exception as error:
         logger.error("Audio gate recovery failed (%s)", type(error).__name__)
+    # Before the purges: a failing purge pass is when an unfinished deletion must still be reported.
+    if is_conversation_batch_purge_dispatch_configured():
+        try:
+            conversation_deletion_audit.tick()
+        except Exception as error:
+            logger.warning('event=conversation_deletion_audit_failed exception_type=%s', type(error).__name__)
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()

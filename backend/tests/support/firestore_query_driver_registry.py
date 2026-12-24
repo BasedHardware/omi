@@ -234,6 +234,7 @@ BODY_DIGEST = {
     'database.stuck_people.held_people': '79af2217221de381fb42669782a0aecb477041b82b09c8840ce9190b9795104c',
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
+    'database.conversation_deletion_audit._check_page': 'b6ef59517df95ec2357263c42a47125b714f4b3b5059ca399c85dae7121899cf',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
     'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
     'database.conversations.get_closest_fenced_conversation_to_timestamps': '11e1da68257e2f8aba2928086615a63e1f4cebcd77c0312aa83bc54f33e0753f',
@@ -495,6 +496,29 @@ _add(
     )
 )
 
+_add(
+    DriverEntry(
+        'database.conversation_deletion_audit.aged_markers',
+        base={'since': T0, 'until': T0 + timedelta(days=1)},
+        domains={'after_path': ['', 'users/u/deleted_conversations/c']},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversation_deletion_audit._check_page',
+        ('database.conversation_deletion_audit.aged_markers',),
+        'The audit pages aged_markers and follows it only with projected point reads.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversation_deletion_audit._check_page'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversation_deletion_audit.tick',
+        ('database.conversation_deletion_audit.aged_markers',),
+        'One bounded audit page per fleet slot.',
+    )
+)
 _add(DriverEntry('database.audio_purge.reconcile', base={'storage_client': None, 'buckets': []}))
 _add(
     CoveredByEntry(

@@ -521,6 +521,9 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
     calls = []
     namespace['reconcile_audio_purges'] = lambda: calls.append(('audio_purges', current_read_origin()))
     namespace['reconcile_batch_privacy_late_sweeps'] = lambda: calls.append(('late_sweeps', current_read_origin()))
+    namespace['conversation_deletion_audit'] = SimpleNamespace(
+        tick=lambda: calls.append(('deletion_audit', current_read_origin()))
+    )
     replicas = [{}, {}]
     current = [0]
 
@@ -577,7 +580,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
                 '_drain_conversation_batch_purges',
             ):
                 namespace[function]()
-    for sweep in ('audio_purges', 'late_sweeps'):
+    for sweep in ('audio_purges', 'late_sweeps', 'deletion_audit'):
         assert [origin for name, origin in calls if name == sweep] == ['job:reconcile_conversation_batch_purges']
         calls = [(name, origin) for name, origin in calls if name != sweep]
     # Paid releases have no startup drain: their loop starts only where workerd is configured.
@@ -589,6 +592,17 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
         for name in expected - {'reconcile_conversation_batch_purges'}:
             assert executions[name] is namespace['db_executor'], name
         assert executions['reconcile_conversation_batch_purges'] is namespace['erasure_executor']
+
+
+def test_deletion_audit_runs_when_the_purge_pass_fails():
+    namespace = _main_loop_functions()
+    ticks = []
+    namespace['reconcile_audio_purges'] = lambda: None
+    namespace['conversation_deletion_audit'] = SimpleNamespace(tick=lambda: ticks.append(1))
+    namespace['reconcile_conversation_batch_purges'] = lambda: 1 / 0
+    with pytest.raises(ZeroDivisionError):
+        namespace['_reconcile_batch_erasure']()
+    assert ticks == [1]
 
 
 def test_cadence_defaults_overrides_and_ttl_floor(monkeypatch):
