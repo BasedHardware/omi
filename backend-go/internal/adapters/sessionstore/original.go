@@ -16,6 +16,19 @@ func (s *Store) ExternalUpload(ctx context.Context, a queue.Admitting, content s
 	if err := a.Err(); err != nil {
 		return "", err
 	}
+	return s.lookupUpload(ctx, a, content, epoch, false)
+}
+
+// ReplayUpload allows workerd to check the surviving sessions of a partially
+// purged manifest. Other receipt consumers retain their cancellation contract.
+func (s *Store) ReplayUpload(ctx context.Context, a queue.Admitting, content string, epoch int64) (string, error) {
+	if err := a.Err(); err != nil {
+		return "", err
+	}
+	return s.lookupUpload(ctx, a, content, epoch, true)
+}
+
+func (s *Store) lookupUpload(ctx context.Context, a queue.Admitting, content string, epoch int64, replay bool) (string, error) {
 	var sealed bool
 	var handle string
 	var committed, cancelled bool
@@ -32,7 +45,7 @@ func (s *Store) ExternalUpload(ctx context.Context, a queue.Admitting, content s
 	if sealed {
 		return "", ErrEpochSealed
 	}
-	if cancelled {
+	if cancelled && (!replay || !committed) {
 		return "", session.ErrDeleted
 	}
 	if !committed {

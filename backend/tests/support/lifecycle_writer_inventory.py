@@ -40,6 +40,10 @@ FIELD_SITES = {
     'utils/plugin_transport_wire.py': [
         ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
     ],
+    # A user's Retry clears a recording's failure once its words are saved and no live audio is owed.
+    'utils/conversations/recording_retry.py': [
+        ('_changes', 'finalization_status', "'completed'", ('finalization_status', 'summary_retryable')),
+    ],
     # Redis End receipt outcomes are independent of conversation and job status.
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),

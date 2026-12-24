@@ -5,11 +5,8 @@ on the instance that admitted it and removes a failed request's whole subtree. T
 trial guard needs that per-instance stock as ``aggregate staging bytes``: large values
 mean upload bodies (or their leftovers) are piling up inside the container.
 
-One sampler per instance. The walk is the only producer, and it runs only in the
-process holding the instance maintenance lease, so a two-worker instance never counts
-the same tree twice. Values are exposed through the ordinary ``/metrics`` scrape (the
-worker-group collector merges and picks the leader's gauge first), so a replaced
-worker that still holds staged bytes cannot add a second sample.
+One sampler per instance, in the single backend-sync process. The walk is the only
+producer; values are exposed through the ordinary ``/metrics`` scrape.
 
 No content, uid, job id or path label is published: the only output is whole-tree byte
 and file totals plus the walk's own age and completeness. A tree that does not exist

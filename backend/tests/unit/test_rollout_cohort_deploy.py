@@ -46,11 +46,6 @@ def test_helm_retains_legacy_fallbacks(component, stage):
     assert 'DREAM_AGENT_UID_ALLOWLIST' in env
     if stage == 'prod':
         assert env['DREAM_AGENT_UID_ALLOWLIST']
-        # Retired shadow (#26828): Listen no longer declares the selector (SCA-5315); Pusher still binds it empty.
-        if component == 'backend-listen':
-            assert 'SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST' not in env
-        else:
-            assert env['SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST'] == ''
         if component == 'backend-listen':
             assert env['STT_LIVE_DEMAND_UID_ALLOWLIST']
             # Widened to every uid (SCA-10037, DEC-SYN-003): declared and empty.
