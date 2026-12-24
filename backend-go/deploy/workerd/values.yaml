@@ -34,6 +34,12 @@ intake:
   summaryQueue: ""
   summaryHandler: ""
   summaryInvoker: ""
+  # CONVERSATIONS_V3_MULTIPART_WRITES and CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, read as the Python backend reads
+  # them: only "on" with a cohort promotes an oversized session transcript into parts (SCA-10726). "" renders
+  # nothing and promotes none; a conversation already in parts is always read and keeps taking words.
+  # Turn on only after every reader and rollback build reads parts (SCA-2520).
+  multipartWrites: ""
+  multipartWriteCohort: ""
   # Optional override for GO_BATCH_VENDOR_CONCURRENCY (1..32; the binary defaults to 2 per pod). Prod sets it in values-prod.yaml.
   vendorConcurrency: ""
   # GO_BATCH_SESSION_NATIVE_RECORD: "on" admits native_record/wal kinds and runs the promote pass; "" or "off" refuses them (403).
@@ -45,12 +51,6 @@ intake:
   gpuSecondTranscriber: ""
   # GO_BATCH_KEEP_STAGED_AUDIO: settled chunks keep their source audio until the bucket lifecycle or a privacy purge. "" or "on" is on; "off" deletes it at settlement.
   keepStagedAudio: ""
-  # CONVERSATIONS_V3_MULTIPART_WRITES and CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, read as the Python backend reads
-  # them: only "on" with a cohort promotes an oversized session transcript into parts (SCA-10726). "" renders
-  # nothing and promotes none; a conversation already in parts is always read and keeps taking words.
-  # Turn on only after every reader and rollback build reads parts (SCA-2520).
-  multipartWrites: ""
-  multipartWriteCohort: ""
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true
