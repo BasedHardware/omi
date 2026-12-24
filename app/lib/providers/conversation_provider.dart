@@ -1301,25 +1301,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _ensurePollLifecycle();
-    // Pausing must not burn a backoff step: the shimmer is not on screen.
-    if (!_foregroundPollsAllowed) {
-      _initialFetchRetryTimer?.cancel();
-      _initialFetchRetryTimer = null;
-      _resumeInitialFetchRetry = true;
-      return;
-    }
     _initialFetchRetryTimer?.cancel();
+    _initialFetchRetryTimer = null;
+    _resumeInitialFetchRetry = !_foregroundPollsAllowed;
+    if (_resumeInitialFetchRetry) return;
     // Only a retry that runs consumes a fast step (2s, 4s, 6s, 8s).
     final fast = _initialFetchRetryCount < _maxInitialFetchRetries;
     final delaySeconds = fast ? 2 * (_initialFetchRetryCount + 1) : _slowFetchRetryIntervalSeconds;
     _initialFetchRetryTimer = Timer(Duration(seconds: delaySeconds), () {
-      if (!_foregroundPollsAllowed) {
-        _resumeInitialFetchRetry = true;
-        return;
-      }
       // A full fetch clears search. Closing search will resume the pending retry.
       if (!conversationsLoadFailed || !_isSignedIn() || hasActiveSearch) return;
-      if (_isLoadingConversationList) {
+      if (!_foregroundPollsAllowed || _isLoadingConversationList) {
         _scheduleInitialFetchRetry();
         return;
       }
