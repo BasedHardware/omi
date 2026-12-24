@@ -1,5 +1,6 @@
 import type { AxiosRequestConfig } from 'axios'
 import { auth } from './firebase'
+import { getCacheUid } from './persistentCache'
 import { omiApi } from './apiClient'
 import { cloudConversationDeletePath } from './conversations/cloudConversationDelete'
 import { fetchAllMemories, deleteMemoriesPaced, listTruncatedFromResponse } from './memoriesBulk'
@@ -26,8 +27,14 @@ function finished(c: RetentionConversation): boolean {
     !!c.id.trim() &&
     c.status === 'completed' &&
     c.is_locked === false &&
-    !!c.finished_at &&
-    Number.isFinite(Date.parse(c.finished_at)) &&
+    typeof c.created_at === 'string' &&
+    Number.isFinite(Date.parse(c.created_at)) &&
+    typeof c.started_at === 'string' &&
+    typeof c.finished_at === 'string' &&
+    Date.parse(c.finished_at) >= Date.parse(c.started_at) &&
+    !!c.structured &&
+    !c.summary_on_open &&
+    !c.summary_retryable &&
     !c.recording &&
     !c.record_audio_partial &&
     c.capture_coverage !== 'incomplete' &&
@@ -43,18 +50,45 @@ function finished(c: RetentionConversation): boolean {
 }
 
 function empty(c: RetentionConversation): boolean {
+  if (!finished(c)) return false
+  const note = c.structured
+  // Require the full note and attachment collections. An omitted field in
+  // a projection is not evidence that the corresponding content is empty.
   return (
-    finished(c) &&
     c.transcript_segments?.length === 0 &&
     !c.conversation_audio &&
-    !c.audio_files?.length &&
-    !c.structured?.overview?.trim() &&
-    !c.structured?.sections?.length &&
-    !c.structured?.action_items?.length &&
-    !c.structured?.events?.length &&
-    !c.photos?.length &&
-    !c.excluded_speakers?.length
+    !c.recording_pieces?.length &&
+    !c.live_summary &&
+    !c.client_processing &&
+    !c.user_overview?.trim() &&
+    !c.user_corrections?.length &&
+    !c.external_data &&
+    !c.apps_results?.length &&
+    !c.plugins_results?.length &&
+    !c.excluded_speakers?.length &&
+    !note.note_claims?.length &&
+    [note.title, note.overview, note.gist].every(
+      (value) => typeof value === 'string' && !value.trim()
+    ) &&
+    [
+      c.audio_files,
+      c.photos,
+      note.sections,
+      note.action_items,
+      note.events,
+      note.insights,
+      note.participants
+    ].every((items) => Array.isArray(items) && items.length === 0)
   )
+}
+
+function segmentText(segments?: { text: string }[] | null): string {
+  if (!Array.isArray(segments) || !segments.every((s) => typeof s?.text === 'string')) return ''
+  return segments
+    .map((s) => s.text)
+    .join(' ')
+    .trim()
+    .replace(/\s+/g, ' ')
 }
 
 async function loadConvos(): Promise<SweepConvo[]> {
@@ -90,9 +124,11 @@ async function loadConvos(): Promise<SweepConvo[]> {
       !Number.isFinite(c.startedAt) ||
       !Number.isFinite(c.endedAt) ||
       c.endedAt <= c.startedAt ||
-      typeof c.transcript !== 'string' ||
-      !peer.transcript_segments?.some((s) => s.text?.trim())
+      typeof c.transcript !== 'string'
     )
+      continue
+    const text = c.transcript.trim().replace(/\s+/g, ' ')
+    if (!text || segmentText(peer.transcript_segments) !== text || segmentText(c.segments) !== text)
       continue
     out.push({ id: c.id, source: 'local', kind: c.kind, text: c.transcript })
   }
@@ -163,14 +199,15 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
   // Preview button passes 'manual'), not a background job.
   if (trigger === 'scheduled' && mode !== 'live') return
   const owner = auth.currentUser
-  if (!owner) return
+  if (!owner?.uid || owner.uid !== getCacheUid()) return
+  const sameOwner = (): boolean => auth.currentUser === owner && getCacheUid() === owner.uid
   running = true
   try {
     const [convos, memories] = await Promise.all([
       loadConvos(),
       fetchAllMemories({ requireComplete: true })
     ])
-    if (auth.currentUser !== owner) return
+    if (!sameOwner() || memories.some((m) => m.uid !== owner.uid)) return
     const plan = planRetention(convos, memories)
     const counts = {
       convos: plan.localConvoIds.length + plan.cloudConvoIds.length,
@@ -204,8 +241,7 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
     }
 
     // mode === 'live'
-    const canSend = (): boolean =>
-      auth.currentUser === owner && getPreferences().retentionMode === 'live'
+    const canSend = (): boolean => sameOwner() && getPreferences().retentionMode === 'live'
     const convoN = await deleteConvosPaced(plan.localConvoIds, plan.cloudConvoIds, canSend)
     const memRes = await deleteMemoriesPaced(
       plan.memoryIds,

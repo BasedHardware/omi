@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({
   invalidateConversationsCache: vi.fn()
 }))
 
-vi.mock('./firebase', () => ({ auth: { currentUser: {} } }))
+vi.mock('./firebase', () => ({ auth: { currentUser: { uid: 'owner' } } }))
 vi.mock('./apiClient', () => ({ omiApi: { get: h.get, delete: h.del } }))
 vi.mock('./memoriesBulk', () => ({
   listTruncatedFromResponse: () => false,
@@ -34,6 +34,7 @@ const listLocalConversations = vi.fn()
 const backendCalls = (): number => h.get.mock.calls.length + h.fetchAllMemories.mock.calls.length
 
 beforeEach(() => {
+  localStorage.setItem('omi.lastSignedInUid', 'owner')
   vi.clearAllMocks()
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -48,6 +49,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  localStorage.clear()
   vi.restoreAllMocks()
 })
 

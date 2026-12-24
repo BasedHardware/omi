@@ -31,8 +31,8 @@ export async function setConversationTitle(id: string, title: string): Promise<v
 }
 
 /** Only for the detail confirmation and list delete after the Undo window. */
-export async function deleteCloudConversation(id: string, canSend?: () => boolean): Promise<void> {
-  const config: AxiosRequestConfig & { __canSend?: () => boolean } = {
+export async function deleteCloudConversation(id: string, canSend: () => boolean): Promise<void> {
+  const config: AxiosRequestConfig & { __canSend: () => boolean } = {
     headers: { 'X-Omi-Delete-Intent': 'manual' },
     __canSend: canSend
   }

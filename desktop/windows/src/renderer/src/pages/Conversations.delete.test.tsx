@@ -11,6 +11,8 @@ import {
 } from '../lib/pageCache'
 
 const h = vi.hoisted(() => ({ get: vi.fn(), del: vi.fn(), local: vi.fn() }))
+const session = vi.hoisted(() => ({ currentUser: { uid: 'owner' } }))
+vi.mock('../lib/firebase', () => ({ auth: session }))
 vi.mock('../lib/apiClient', () => ({ omiApi: { get: h.get, delete: h.del } }))
 vi.mock('../lib/analytics', () => ({ trackEvent: vi.fn() }))
 vi.mock('../lib/conversations/folders', () => ({
@@ -24,6 +26,7 @@ function row(id: string): ConversationRow {
 }
 beforeEach(() => {
   vi.resetAllMocks()
+  session.currentUser = { uid: 'owner' }
   vi.useFakeTimers()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   localStorage.setItem('omi.lastSignedInUid', 'owner')
@@ -106,6 +109,7 @@ it('keeps a newer title and a new conversation that arrived before the failure',
 it('does not send after switching accounts in the undo window', async () => {
   mount()
   removeFirst()
+  session.currentUser = { uid: 'other' }
   localStorage.setItem('omi.lastSignedInUid', 'other')
   await expire()
   expect(h.del).not.toHaveBeenCalled()
@@ -122,6 +126,7 @@ it('stops the batch and never restores the old account after a switch mid-reques
   mount()
   removeAll()
   await expire()
+  session.currentUser = { uid: 'other' }
   localStorage.setItem('omi.lastSignedInUid', 'other')
   h.get.mockResolvedValue({ data: [{ id: 'Other', structured: { title: 'Other' } }] })
   await act(async () => {
@@ -145,3 +150,65 @@ it('Undo never sends a request', async () => {
   expect(h.del).not.toHaveBeenCalled()
   expect(screen.getByText('Alpha')).toBeTruthy()
 })
+
+it('does not delete as a replacement Firebase user even before the cache uid changes', async () => {
+  mount()
+  removeFirst()
+  session.currentUser = { uid: 'other' }
+  await expire()
+  expect(h.del).not.toHaveBeenCalled()
+  expect(screen.queryByText('Alpha')).toBeNull()
+})
+it('passes a Firebase session guard through to the request interceptor', async () => {
+  mount()
+  removeFirst()
+  await expire()
+  const { omiApi } = await vi.importActual<typeof import('../lib/apiClient')>('../lib/apiClient')
+  const [path, config] = h.del.mock.calls[0]
+  const adapter = vi.fn()
+  const getIdToken = vi.fn(async () => {
+    session.currentUser = { uid: 'other' }
+    return 'synthetic'
+  })
+  Object.assign(session.currentUser, { getIdToken })
+  await expect(omiApi.delete(path, { ...config, adapter })).rejects.toThrow('Request owner changed')
+  expect(getIdToken).toHaveBeenCalledOnce()
+  expect(adapter).not.toHaveBeenCalled()
+})
+it.each([false, true])(
+  'accepts a late refresh after a 409 and excludes successful deletes (batch %s)',
+  async (batch) => {
+    let finish!: (r: unknown) => void
+    h.get.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    h.del.mockRejectedValueOnce({ response: { status: 409 } }).mockResolvedValueOnce({})
+    mount()
+    if (batch) removeAll()
+    else removeFirst()
+    await act(async () => {
+      refreshCloudConversations()
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    await expire()
+    expect(screen.getByText('Delete failed')).toBeTruthy()
+    await act(async () =>
+      finish({
+        data: [
+          { id: 'Alpha', structured: { title: 'Edited' } },
+          { id: 'Beta', structured: { title: 'Beta' } },
+          { id: 'New', structured: { title: 'Fresh row' } }
+        ]
+      })
+    )
+    expect(screen.getByText('Edited')).toBeTruthy()
+    expect(screen.getByText('Fresh row')).toBeTruthy()
+    expect(screen.queryByText('Alpha')).toBeNull()
+    expect(!!screen.queryByText('Beta')).toBe(!batch)
+    expect(conversationsCache.rows?.map((r) => r.title)).toEqual(
+      batch ? ['Edited', 'Fresh row'] : ['Edited', 'Beta', 'Fresh row']
+    )
+  }
+)

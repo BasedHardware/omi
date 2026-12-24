@@ -10,6 +10,7 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import { omiApi } from '../lib/apiClient'
+import { auth } from '../lib/firebase'
 import { toast } from '../lib/toast'
 import {
   conversationsCache,
@@ -170,6 +171,9 @@ export function Conversations(): React.JSX.Element {
   // Monotonic generation of loadAll() calls — a superseded (stale) fetch must not
   // overwrite fresher rows (fixes the concurrent-refetch clobber).
   const loadGenRef = useRef(0)
+  // Keep deletion outcomes for the latest in-flight GET. Reconcile just the
+  // affected IDs so that fresh rows and edits in that response still land.
+  const loadDeletes = useRef(new Map<string, ConversationRow | null>())
   // Generation + timer for the post-merge poll, so a new merge (or unmount) cancels
   // an in-flight poll and its pending setTimeout.
   const mergePollGenRef = useRef(0)
@@ -190,9 +194,11 @@ export function Conversations(): React.JSX.Element {
   const loadAll = useCallback(
     async (showLoading = false): Promise<Set<string> | null> => {
       const gen = ++loadGenRef.current
+      loadDeletes.current.clear()
       // The account this fetch belongs to; re-checked before committing so a fetch
       // that resolves after an account switch can't publish A's rows under B.
       const originUid = getCacheUid()
+      const session = auth.currentUser
       if (showLoading) setLoading(true)
       conversationsCache.error = null
       setError(null)
@@ -255,7 +261,7 @@ export function Conversations(): React.JSX.Element {
       // at the top so a just-finalized conversation shows instantly.
       reconcilePending(out.filter((r) => r.source === 'cloud'))
       // Hide the originals until an in-flight merge is confirmed.
-      const merged = removeRows(
+      let merged = removeRows(
         [...getPendingConversations(), ...out].sort((a, b) => b.sortAt - a.sortAt),
         suppressedIdsRef.current
       )
@@ -266,7 +272,11 @@ export function Conversations(): React.JSX.Element {
       // in flight, drop the result entirely — teardown already purged the outgoing
       // account, and committing here would repopulate its conversations (in memory
       // AND in the per-uid disk snapshot) under the new account's uid.
-      if (getCacheUid() !== originUid) return cloudIds
+      if (getCacheUid() !== originUid || auth.currentUser !== session || session?.uid !== originUid)
+        return cloudIds
+      for (const [id, failed] of loadDeletes.current) {
+        merged = failed ? restoreRows(merged, [failed]) : removeRows(merged, [id])
+      }
       // Cache-first resilience: a SILENT revalidation whose cloud fetch failed
       // (offline cold start, transient blip) must not wipe the already-shown
       // default-view rows — a hydrated cold-start snapshot or a prior load — down to
@@ -401,10 +411,11 @@ export function Conversations(): React.JSX.Element {
   )
   // Hide pending deletes only in the view. A refresh can still update their
   // titles and other fields while Undo or the server response is outstanding.
-  const owner = getCacheUid()
+  const session = auth.currentUser
+  const owner = session?.uid === getCacheUid() ? session.uid : null
   const visible = useMemo(
     () =>
-      rowsOwner === owner
+      owner && rowsOwner === owner
         ? applyFilters(
             pendingDelete?.owner === owner ? removeRows(rows, pendingDelete.ids) : rows,
             filters
@@ -482,7 +493,8 @@ export function Conversations(): React.JSX.Element {
   // --- Delete (5s undo, batched) ---
 
   const executeDeletion = async (targets: ConversationRow[], owner: string): Promise<void> => {
-    const canSend = (): boolean => mountedRef.current && getCacheUid() === owner
+    const canSend = (): boolean =>
+      mountedRef.current && auth.currentUser === session && getCacheUid() === owner
     const failed: ConversationRow[] = []
     const deleted = new Set<string>()
     setDeleting(true)
@@ -499,10 +511,8 @@ export function Conversations(): React.JSX.Element {
       }
       if (!canSend()) return
 
-      // A read started before this result must not drop a restored row or
-      // resurrect a successful delete. Prefer any newer copy already present.
-      loadGenRef.current++
-      setLoading(false)
+      for (const id of deleted) loadDeletes.current.set(id, null)
+      for (const row of failed) loadDeletes.current.set(row.id, row)
       setRows((prev) => restoreRows(removeRows(prev, deleted), failed))
       if (conversationsCache.rows) {
         const kept = removeRows(conversationsCache.rows, deleted)
@@ -529,7 +539,14 @@ export function Conversations(): React.JSX.Element {
   }
 
   const scheduleDelete = (ids: string[]): void => {
-    if (!owner || owner !== getCacheUid() || deleting || ids.length === 0) return
+    if (
+      !owner ||
+      auth.currentUser !== session ||
+      owner !== getCacheUid() ||
+      deleting ||
+      ids.length === 0
+    )
+      return
     const idSet = new Set(ids)
     const targets = rows.filter((r) => idSet.has(r.id) && !r.pending)
     if (targets.length === 0) return
@@ -549,7 +566,7 @@ export function Conversations(): React.JSX.Element {
       clearTimeout(pendingTimeoutRef.current)
       pendingTimeoutRef.current = null
     }
-    if (pendingDelete && getCacheUid() === pendingDelete.owner) {
+    if (pendingDelete && owner === pendingDelete.owner && getCacheUid() === owner) {
       setRows((prev) => restoreRows(prev, pendingDelete.removed))
     }
     setPendingDelete(null)

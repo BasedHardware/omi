@@ -106,10 +106,17 @@ export async function fetchAllMemoriesPaged(
           typeof m.id !== 'string' ||
           !m.id.trim() ||
           byId.has(m.id) ||
-          m.is_locked ||
+          m.is_locked !== false ||
+          typeof m.uid !== 'string' ||
+          !m.uid.trim() ||
+          typeof m.created_at !== 'string' ||
+          !Number.isFinite(Date.parse(m.created_at)) ||
+          typeof m.updated_at !== 'string' ||
+          !Number.isFinite(Date.parse(m.updated_at)) ||
           typeof m.content !== 'string' ||
           !m.content.trim() ||
-          (m.tags != null && !Array.isArray(m.tags)))
+          (m.tags != null &&
+            (!Array.isArray(m.tags) || m.tags.some((tag) => typeof tag !== 'string'))))
       )
         throw new Error('Incomplete memory row during cleanup')
       if (m.id && !byId.has(m.id)) {

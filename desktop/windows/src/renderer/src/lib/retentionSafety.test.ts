@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), delete: vi.fn() }))
-const session = vi.hoisted(() => ({ currentUser: {} }))
+const session = vi.hoisted(() => ({ currentUser: { uid: 'owner' } }))
 vi.mock('./firebase', () => ({ auth: session }))
 vi.mock('./apiClient', () => ({ omiApi: api }))
 vi.mock('./pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
@@ -16,6 +16,20 @@ const empty = {
   id: 'cloud',
   status: 'completed',
   is_locked: false,
+  created_at: '2026-01-01T00:00:00Z',
+  started_at: '2026-01-01T00:00:00Z',
+  structured: {
+    title: '',
+    overview: '',
+    gist: '',
+    sections: [],
+    action_items: [],
+    events: [],
+    insights: [],
+    participants: []
+  },
+  photos: [],
+  audio_files: [],
   finished_at: '2026-01-01T00:00:15Z',
   transcript_segments: []
 }
@@ -30,7 +44,14 @@ const synced = {
   segments: [{ text: 'hi' }]
 }
 const spoken = { ...empty, transcript_segments: [{ text: 'hi' }] }
-const junk = { id: 'memory', content: 'Uses Warp' }
+const junk = {
+  id: 'memory',
+  content: 'Uses Warp',
+  uid: 'owner',
+  is_locked: false,
+  created_at: empty.created_at,
+  updated_at: empty.finished_at
+}
 const response = (data: unknown, headers: Record<string, string> = {}) => ({
   status: 200,
   data,
@@ -44,6 +65,8 @@ const memories = vi.fn()
 
 beforeEach(() => {
   vi.resetAllMocks()
+  session.currentUser = { uid: 'owner' }
+  localStorage.setItem('omi.lastSignedInUid', 'owner')
   vi.useFakeTimers()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -60,6 +83,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  localStorage.clear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -72,9 +96,13 @@ async function run(): Promise<void> {
 }
 
 it('only the direct user action carries manual delete intent', async () => {
-  await deleteCloudConversation('cloud')
+  const canSend = () => true
+  await deleteCloudConversation('cloud', canSend)
   expect(api.delete.mock.calls).toEqual([
-    ['/v1/conversations/cloud?cascade=true', { headers: { 'X-Omi-Delete-Intent': 'manual' } }]
+    [
+      '/v1/conversations/cloud?cascade=true',
+      { headers: { 'X-Omi-Delete-Intent': 'manual' }, __canSend: canSend }
+    ]
   ])
 })
 
@@ -108,6 +136,19 @@ it.each([
 
 it.each([
   response(spoken),
+  ...[
+    { structured: undefined },
+    { structured: {} },
+    { created_at: undefined },
+    { started_at: undefined },
+    { user_overview: 'Personal note' },
+    { summary_retryable: true },
+    { summary_on_open: true },
+    { structured: { ...empty.structured, gist: 'One note' } },
+    { structured: { ...empty.structured, title: 'Saved title' } },
+    { audio_files: undefined },
+    { photos: undefined }
+  ].map((patch) => response({ ...empty, ...patch })),
   response({ ...empty, is_locked: true }),
   response({ ...empty, id: 'other' }),
   response({ ...empty, status: 'processing' }),
@@ -157,6 +198,14 @@ it('only removes short local recordings with a finished, synced cloud copy', asy
 })
 
 it.each([
+  response([{ id: 'M', content: 'Uses Warp' }]),
+  ...[
+    { uid: undefined },
+    { uid: 'other' },
+    { created_at: undefined },
+    { updated_at: 'invalid' },
+    { is_locked: undefined }
+  ].map((patch) => response([{ ...junk, ...patch }])),
   response([junk], { 'x-omi-list-truncated': 'true' }),
   { ...response([junk]), status: 206 },
   response([{ ...junk, is_locked: true }]),
@@ -179,7 +228,7 @@ it('still removes junk after a complete memory walk', async () => {
 it('stops automatic conversation and memory deletes on account change', async () => {
   memories.mockResolvedValueOnce(response([junk]))
   detail.mockImplementationOnce(() => {
-    session.currentUser = {}
+    session.currentUser = { uid: 'other' }
     return response(empty)
   })
   await run()
@@ -190,4 +239,30 @@ it('skips a failed detail read', async () => {
   detail.mockRejectedValueOnce(Error('503'))
   await run()
   expect(api.delete).not.toHaveBeenCalled()
+})
+
+it('preserves a short local transcript if the linked finished peer contains different content', async () => {
+  list.mockResolvedValue(response([spoken]))
+  detail.mockResolvedValue(response(spoken))
+  listLocals.mockResolvedValue([
+    { ...synced, transcript: 'do not share' },
+    { ...synced, id: 'other', segments: [{ text: 'not yet synced' }] }
+  ])
+  await run()
+  expect(localDelete).not.toHaveBeenCalled()
+})
+
+it('does not start a live sweep while Firebase and the local account disagree', async () => {
+  session.currentUser = { uid: 'other' }
+  await run()
+  expect(api.delete).not.toHaveBeenCalled()
+})
+
+it('fences both automatic delete requests when the Firebase session changes', async () => {
+  memories.mockResolvedValueOnce(response([junk]))
+  await run()
+  expect(api.delete).toHaveBeenCalledTimes(2)
+  for (const [, config] of api.delete.mock.calls) expect(config.__canSend()).toBe(true)
+  session.currentUser = { uid: 'other' }
+  for (const [, config] of api.delete.mock.calls) expect(config.__canSend()).toBe(false)
 })
