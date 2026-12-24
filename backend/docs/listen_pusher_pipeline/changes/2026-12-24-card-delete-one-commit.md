@@ -15,7 +15,9 @@ the end of a legal hold, cut nothing until its erasure ran. In between, the reco
 - **Erasure**: the runner writes the cut and lifts the block in one transaction. If it stops before that, the
   block stays. A merge that moves the claim to another card lifts the block in the same transaction.
 - **A recording at the document size limit** has no room for either. The mark commits alone, so the card disappears,
-  and the cut stays owed: the runner, or the repeated request, fails until it fits.
+  and the cut stays owed. The app's cascade delete then answers 204 as an accepted delete, and so does every repeat.
+  Its runner fails and returns with growing pauses until the cut fits; nothing is erased before that. A delete
+  that has no runner (without cascade, or from the developer API) still answers 500 with the mark kept.
 
 Only the vendor send check may read `send_blocked_spans`, and sync custody refuses to move claims or redirect a
 recording that has one, as it does for `deleted_spans`. Python sends already refuse a claim whose conversation

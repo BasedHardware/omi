@@ -2402,6 +2402,11 @@ def delete_conversation(
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
+    except conversation_tombstones.RecordingCutOwed:
+        if not accepting:
+            raise
+        # A retry would fail the same way until the recording has room. The runner comes back for it.
+        return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'

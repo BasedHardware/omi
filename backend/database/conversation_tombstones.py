@@ -42,6 +42,10 @@ class ConversationDeleteTargetChanged(RuntimeError):
     """The conversation disappeared after the delete request observed it."""
 
 
+class RecordingCutOwed(RuntimeError):
+    """The card is hidden, but one of its recordings is too full to take the cut. Nothing is erased yet."""
+
+
 _DEFERRED_BATCH_PURGES: ContextVar[Optional[Tuple[str, List[str]]]] = ContextVar(
     'deferred_conversation_batch_purges', default=None
 )
@@ -520,8 +524,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
 
     purge_chunks(uid, conversation_id, firestore_client=db)
     if uncut is not None:
-        # Hidden but not cut: the caller, or the erasure it armed, must come back.
-        raise uncut
+        raise RecordingCutOwed(conversation_id) from uncut
     if deferred is not None:
         return
     # Intent remains durable if storage cleanup fails, and retry runs the purge

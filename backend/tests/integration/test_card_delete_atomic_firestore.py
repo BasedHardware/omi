@@ -332,9 +332,9 @@ def test_a_merge_that_takes_the_claim_takes_the_block_with_it(monkeypatch, cards
     assert _claim('merged', 0, 60) in row['claims']
 
 
-@pytest.mark.parametrize('accepted', [True, False])
-def test_a_card_of_a_full_recording_still_disappears_and_its_cut_stays_owed(monkeypatch, cards, route, accepted):
-    ref, room = _rows(cards).document('rec'), 1_048_576
+def _fill(monkeypatch, plane):
+    """Bring the recording to the document size limit, to the byte."""
+    ref, room = _rows(plane).document('rec'), 1_048_576
     while room > 1:
         room //= 2
         try:
@@ -351,29 +351,46 @@ def test_a_card_of_a_full_recording_still_disappears_and_its_cut_stays_owed(monk
             raise InvalidArgument('cannot be written because its size exceeds the maximum allowed size') from error
 
     monkeypatch.setattr(firestore.Transaction, '_commit', refuse_as_production_does)
-    path = 'accept' if accepted else 'delete'
-    full = metrics.DELETE_COMMITS.labels(path, 'recording_full')
-    before = full._value.get()
-    if accepted:
+    return ref
+
+
+@pytest.mark.parametrize('busy', [True, False])
+def test_a_card_of_a_full_recording_is_accepted_and_its_cut_stays_owed(monkeypatch, cards, route, busy):
+    ref = _fill(monkeypatch, cards)
+    if busy:
         _busy(monkeypatch, route)
-    assert _delete(route).status_code == (204 if accepted else 500)
-    assert full._value.get() == before + 1
-    assert _mark(cards).exists
+    full = metrics.DELETE_COMMITS.labels('accept', 'recording_full')
+    before = full._value.get()
+    marks = []
+    for _ in range(3):
+        answer = _delete(route)
+        assert (answer.status_code, answer.headers['X-Omi-Delete-Outcome']) == (204, 'accepted_deferred')
+        marks.append(_mark(cards).get('deleted_at'))
+    assert marks[0] and len(set(marks)) == 1 and full._value.get() == before + 3
+    assert _rows(cards).document('gone').get().get('deleted') is True
     row = _recording(cards).to_dict()
     assert cuts.SEND_BLOCKED not in row and 'deleted_spans' not in row and len(row['claims']) == 2
-    if accepted:
-        with pytest.raises(InvalidArgument):
-            _drain_erasures(monkeypatch, route)
-        assert jobs.erasure_job_ref(cards.client, cards.uid, 'gone').get().get('last_outcome') == 'failed'
-        assert _rows(cards).document('gone').get().exists
+
+    owed = jobs.erasure_job_ref(cards.client, cards.uid, 'gone')
+    with pytest.raises(tombstones.RecordingCutOwed):
+        _drain_erasures(monkeypatch, route)
+    assert owed.get().get('last_outcome') == 'failed' and _rows(cards).document('gone').get().exists
 
     ref.update({'transcript': ''})
-    if accepted:
-        assert 'erased' in _drain_erasures(monkeypatch, route)
-    else:
-        assert _delete(route).status_code == 204
+    assert 'erased' in _drain_erasures(monkeypatch, route)
     _assert_cut(cards)
     assert not _rows(cards).document('gone').get().exists
+    assert _delete(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+
+
+def test_a_full_recording_fails_a_delete_that_has_no_runner(monkeypatch, cards, route):
+    """Nothing would come back for the cut, so this one must not look done."""
+    ref = _fill(monkeypatch, cards)
+    assert _delete(route, cascade=False).status_code == 500
+    assert _mark(cards).exists and not jobs.erasure_job_ref(cards.client, cards.uid, 'gone').get().exists
+    ref.update({'transcript': ''})
+    assert _delete(route, cascade=False).status_code == 204
+    _assert_cut(cards)
 
 
 @pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
