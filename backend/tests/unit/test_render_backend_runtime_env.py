@@ -1053,10 +1053,15 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             superwall_key,
         }
         | batch_step0,
-        **{
-            ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
-            for name in ('backend-sync', 'backend-sync-backfill')
-        },
+        ('services', 'backend-sync'): {
+            settle_older,
+            locked_owners,
+            recovery_dsn,
+            ('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+            ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+        }
+        | batch_step0,
+        ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,
         ('services', 'backend-integration'): {
             settle_older,
             locked_owners,

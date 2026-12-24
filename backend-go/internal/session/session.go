@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 )
@@ -24,6 +25,19 @@ func Key(uid string, captureStart float64, content [sha256.Size]byte) Idempotenc
 	h.Write(content[:])
 	return IdempotencyKey(hex.EncodeToString(h.Sum(nil)))
 }
+
+// SessionID is the standalone ID when this chunk starts a session.
+func (k IdempotencyKey) SessionID() string { return "bss_" + string(k) }
+
+// SuccessorID names the session that takes a closed session's later speech.
+func SuccessorID(id string) string {
+	sum := sha256.Sum256([]byte("session-successor\x00" + id))
+	return "bss_" + hex.EncodeToString(sum[:])
+}
+
+// ReplayFence identifies a purged chunk that joined another chunk's session.
+// A slash keeps these local fences disjoint from Firestore conversation IDs.
+func (k IdempotencyKey) ReplayFence() string { return "chunk/" + string(k) }
 
 // UploadID derives the public upload handle for the chunk key.
 func (k IdempotencyKey) UploadID() string { return "bp_go_" + string(k) }
@@ -94,6 +108,8 @@ type Chunk struct {
 	SpeechSeconds float64
 	Paid          bool
 	Kind          Kind
+	// ResultRevision is the session revision that added the result, zero when unknown.
+	ResultRevision int64
 }
 
 // Session tracks the publication state of a group of captured chunks.
@@ -125,6 +141,19 @@ type Session struct {
 	FinishedAt time.Time
 	// Drained means no chunk of the session awaits compute.
 	Drained bool
+	// DeviceTarget is the live recording matched before the first write, "" when
+	// none was, and nil when nobody looked.
+	DeviceTarget *string
+	// DeviceUnsavedSince is when the first audio arrived of a session that may
+	// have matched a recording nobody saved. Zero means no match was lost.
+	DeviceUnsavedSince time.Time
+}
+
+// MatchesDevice reports whether a session finds its recording by capture device.
+func (s Session) MatchesDevice() bool {
+	kind, _ := s.Kind.Normalize()
+	return kind == ExternalUpload && !s.Metadata.UntrustedCapture &&
+		s.Metadata.ConversationID == "" && s.Metadata.ClientDeviceID != ""
 }
 
 // OwnerUsage is incremented in the same transaction that settles a chunk.
@@ -149,7 +178,26 @@ type Result struct {
 	SpeechSeconds        float64
 	Paid                 bool
 	Failed               bool
+	// FailureReason is a closed cause kept on a failed chunk.
+	FailureReason string
 }
+
+// InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
+type InitializationDeletionError struct{ ID string }
+
+func (InitializationDeletionError) Error() string { return ErrDeleted.Error() }
+func (InitializationDeletionError) Unwrap() error { return ErrDeleted }
+
+// ClosedError means a conversation takes no more speech: it was merged into another one, or its
+// owner shared or edited it. Nothing was written.
+type ClosedError struct {
+	BlockedRetries []IdempotencyKey // These must stay with the original session.
+	Keys           []IdempotencyKey // Chunks the conversation refused.
+	Rest           bool             // Other chunks may still be published.
+	Untouched      bool             // The conversation has never shown any speech.
+}
+
+func (ClosedError) Error() string { return "session: conversation takes no more speech" }
 
 var (
 	// ErrInvalid indicates invalid session input.
@@ -163,6 +211,13 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
+	ErrMissingBinding = errors.New("session: missing initialization binding")
+	// ErrInitializeAbsent is a missing binding with no trace of a write. Once the
+	// earlier transaction has expired, the write either never landed or was deleted.
+	ErrInitializeAbsent = fmt.Errorf("%w: no write found", ErrMissingBinding)
+	// ErrInitializeRefused means the writer rejected initialization before commit.
+	ErrInitializeRefused = errors.New("session: initialization refused before commit")
 )
 
 // CaptureGap bounds the gap between chunks in one session.
@@ -180,6 +235,8 @@ type Metadata struct {
 	Language          string       `json:"language"`
 	Source            string       `json:"source"`
 	ClientDeviceID    string       `json:"client_device_id"`
+	ClientPlatform    string       `json:"client_platform,omitempty"`
+	Geolocation       *Geolocation `json:"geolocation,omitempty"`
 	ConversationID    string       `json:"conversation_id"`
 	Locked            bool         `json:"is_locked"`
 	Fresh             bool         `json:"fresh"`
@@ -189,6 +246,32 @@ type Metadata struct {
 	// Funding is set by the edge from the owner proof. A request body that
 	// supplies it is refused.
 	Funding Funding `json:"funding,omitempty"`
+	// PhoneRetry requires a readable publication before releasing the phone copy.
+	PhoneRetry bool `json:"phone_retry,omitempty"`
+	// GPUHandover is the speech to transcribe in a chunk the GPU failed and a
+	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
+	// that a worker built before handovers finds no spans and sends nothing.
+	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
+	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
+	VendorJob string `json:"vendor_job,omitempty"`
+	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
+	V3 bool `json:"v3,omitempty"`
+}
+
+// StoreOnly reports a value that only the store may set, so no request carries it.
+func (m Metadata) StoreOnly() bool { return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" }
+
+// Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.
+type Geolocation struct {
+	GooglePlaceID *string    `json:"google_place_id"`
+	Latitude      float64    `json:"latitude"`
+	Longitude     float64    `json:"longitude"`
+	Address       *string    `json:"address"`
+	LocationType  *string    `json:"location_type"`
+	CapturedAt    *time.Time `json:"captured_at"`
+	CaptureSource *string    `json:"capture_source"`
+	Accuracy      *float64   `json:"accuracy"`
+	Altitude      *float64   `json:"altitude"`
 }
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.

@@ -23,7 +23,6 @@ def test_classification_persists_minimum_and_restore_clears_marker(monkeypatch, 
     from utils.conversations import relevance_media as media
 
     monkeypatch.setenv('MEDIA_NOISE_MODE', 'serve')
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
     actual_structured = pc._get_structured
     spies = _spy_managed_effects(monkeypatch, pc)
@@ -132,7 +131,6 @@ async def test_completed_media_replay_does_not_run_derived_effects(monkeypatch, 
         finalizer.lifecycle_service, 'claim_finalization_fanout', lambda *_: {'status': 'claimed', 'fanout_key': 'key'}
     )
     monkeypatch.setattr(finalizer.lifecycle_service, 'complete_finalization_fanout', MagicMock(return_value=True))
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *_: None)
     monkeypatch.setattr(finalizer, 'schedule_person_voice_learning_retry', lambda *_: None)
     monkeypatch.setattr(finalizer, 'smart_merge_step', AsyncMock(return_value=False))
     for name in ['process_conversation', 'extract_memories']:

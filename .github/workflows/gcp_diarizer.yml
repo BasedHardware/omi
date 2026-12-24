@@ -241,7 +241,7 @@ jobs:
       github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker'
       && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
       && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin'
-      && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true
+      && github.event.inputs.image_digest == '' && inputs.worker_rollback_receipt == '' && inputs.worker_dry_run != true
     environment: prod
     permissions:
       contents: read
@@ -255,13 +255,28 @@ jobs:
       image_digest: ${{ steps.build.outputs.image_digest }}
     steps:
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: main
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       # Same production-source selection as the deploy job, so the image is built from the exact
       # merged commit the deploy pins to. Keep these two in step.
@@ -425,6 +440,7 @@ jobs:
           sparse-checkout: /.github/scripts/validate_deploy_inputs.sh
 
       - name: Validate Environment Input
+        id: validate
         env:
           DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
@@ -447,19 +463,44 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           set -euo pipefail
+          # Never infer a revision from rollout history. An omitted digest must be
+          # pinned by the receipt and pass the same validation as an explicit one.
+          if [[ -n "$ROLLBACK_RECEIPT" ]]; then
+            prior="$(jq -er '.before.image' <<< "$ROLLBACK_RECEIPT")"
+            [[ "$prior" =~ ^gcr\.io/based-hardware/batch-pipeline-worker@(sha256:[a-f0-9]{64})$ ]] || exit 1
+            digest="${BASH_REMATCH[1]}"
+            [[ -z "$CANDIDATE_DIGEST" || "$CANDIDATE_DIGEST" == "$digest" ]] || { echo "Rollback digest differs from receipt" >&2; exit 1; }
+            export CANDIDATE_DIGEST="$digest"
+            echo "rollback_digest=$digest" >> "$GITHUB_OUTPUT"
+          fi
           # SCA-8631: the provenance job runs this exact script before its first registry write,
           # so a dispatch rejected here cannot have pushed or attested an image first.
           bash .github/deploy-inputs/.github/scripts/validate_deploy_inputs.sh
 
       # To workaround "no space left on device" issue of GitHub-hosted runner
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch }}
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Select merged production source and image tag
         id: vars
@@ -468,6 +509,7 @@ jobs:
           DEPLOY_REF: ${{ github.event.inputs.branch }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
           MODE: ${{ inputs.mode }}
+          ROLLBACK_DIGEST: ${{ steps.validate.outputs.rollback_digest }}
           PINNED_SOURCE: ${{ needs.batch-worker-provenance.outputs.source_sha }}
         run: |
           set -euo pipefail
@@ -484,8 +526,8 @@ jobs:
               [[ "$DEPLOY_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "Production source must be main or a full merged SHA" >&2; exit 1; }
               source_sha="$DEPLOY_REF"
             fi
-            if [[ "$MODE" == publish-only && "$(git cat-file -t "$source_sha")" != commit ]]; then
-              echo "Publish-only source must name a commit object" >&2
+            if [[ ( "$MODE" == publish-only || -n "${ROLLBACK_DIGEST:-}" ) && "$(git cat-file -t "$source_sha")" != commit ]]; then
+              echo "Published or rollback source must name a commit object" >&2
               exit 1
             fi
             git merge-base --is-ancestor "$source_sha" origin/main
@@ -497,10 +539,17 @@ jobs:
               # The dormant fallback must be capable of enforcing the v2 provider release gate.
               git merge-base --is-ancestor a132bc69a99ed9c6ec7121b2f6f0cb50c54ff06a "$source_sha"
             fi
-            git checkout --detach "$source_sha"
+            # The inverse needs only commit metadata. Firestore checks out its own
+            # admitted source, and verification scripts come from the workflow SHA.
+            if [[ -z "${ROLLBACK_DIGEST:-}" ]]; then
+              git checkout --detach "$source_sha"
+            fi
           fi
-          echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
-          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ -z "${ROLLBACK_DIGEST:-}" ]]; then
+            source_sha=$(git rev-parse HEAD)
+          fi
+          echo "short_sha=$(git rev-parse --short=7 "$source_sha")" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
 
       - name: Checkout immutable Firestore gate controls
         uses: actions/checkout@v7
@@ -559,6 +608,7 @@ jobs:
         env:
           DEPLOY_ENV: ${{ vars.ENV }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          ROLLBACK_DIGEST: ${{ steps.validate.outputs.rollback_digest }}
         run: |
           if [[ "$DEPLOY_ENV" != "dev" && "$DEPLOY_ENV" != "prod" ]]; then
             echo "Invalid deployment environment variable: $DEPLOY_ENV"
@@ -595,7 +645,7 @@ jobs:
               exit 1
               ;;
           esac
-          if [[ ! -f "$dockerfile" || ! -f "$values_file" ]]; then
+          if [[ -z "$ROLLBACK_DIGEST" && ( ! -f "$dockerfile" || ! -f "$values_file" ) ]]; then
             echo "Deployment inputs are missing for $SERVICE in $DEPLOY_ENV"
             exit 1
           fi
@@ -633,6 +683,8 @@ jobs:
 
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
+        with:
+          install_components: ${{ inputs.mode != 'publish-only' && inputs.worker_dry_run != true && 'gke-gcloud-auth-plugin' || '' }}
 
       - run: gcloud auth configure-docker
         if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
@@ -641,7 +693,7 @@ jobs:
       # attestations write token is scoped. Every other service and development run builds here.
       - name: Build and Push Docker image
         id: build
-        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true
+        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_rollback_receipt == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
@@ -684,12 +736,13 @@ jobs:
 
       - name: Verify promoted worker digest
         id: promote
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest != ''
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && (github.event.inputs.image_digest != '' || steps.validate.outputs.rollback_digest != '')
         # Reachable in worker_dry_run mode, which holds prod-train: bound the registry read.
         timeout-minutes: 5
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
-          IMAGE_DIGEST: ${{ github.event.inputs.image_digest }}
+          IMAGE_DIGEST: ${{ steps.validate.outputs.rollback_digest || github.event.inputs.image_digest }}
+          SOURCE_SHA: ${{ steps.vars.outputs.source_sha }}
         run: |
           set -euo pipefail
           # Digest promotion skips the 4.7 GB rebuild: the image must already be in this
@@ -704,8 +757,8 @@ jobs:
           fi
           docker buildx imagetools inspect "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" \
             --format '{{ json .Image.Config.Labels }}' > "$RUNNER_TEMP/worker-labels.json"
-          python3 backend/scripts/check_release_tree.py image \
-            --labels-json "$RUNNER_TEMP/worker-labels.json" --sha "$(git rev-parse HEAD)"
+          python3 .github/firestore-workflow/backend/scripts/check_release_tree.py image \
+            --labels-json "$RUNNER_TEMP/worker-labels.json" --sha "$SOURCE_SHA"
           echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
 
       # Admit every distinct Helm digest (including independent pins) or the exact preserve-live
@@ -937,6 +990,7 @@ jobs:
       # covers a serial roll plus slow drains. A lost runner (run 39456573983,
       # 2026-10-20) still ends with no conclusion: re-run the job.
       - name: Verify rollout
+        id: rollout
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && inputs.worker_dry_run != true
         timeout-minutes: 95
         env:
@@ -946,18 +1000,74 @@ jobs:
           EXPECTED_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
         run: |
-          rollout_timeout=600s
+          # The deploy action writes a static token. Keep its cluster and CA, and use
+          # the WIF credential source for fresh tokens during verification and diagnostics.
+          kubectl config set-credentials rollout-verifier \
+            --exec-command=gke-gcloud-auth-plugin --exec-api-version=client.authentication.k8s.io/v1beta1 \
+            --exec-arg=--use_application_default_credentials >/dev/null
+          kubectl config set-context --current --user=rollout-verifier >/dev/null
+
+          rollout_budget=600
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
-            rollout_timeout=5400s
+            rollout_budget=5400
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
-            # Batch install runbook's rollout wait: one T4 replica on the dedicated pool.
-            rollout_timeout=900s
+            rollout_budget=900
           fi
-          # Siblings start together; share the wait budget so two slow rollouts
-          # cannot overrun this step's 95-minute deadline before diagnostics.
-          rollout_deadline=$((SECONDS + ${rollout_timeout%s}))
-          if ! kubectl -n "$DEPLOY_NAMESPACE" rollout status "deploy/$TARGET_RELEASE" --timeout="$rollout_timeout"; then
-            timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE" || true
+          rollout_deadline=$((SECONDS + rollout_budget))
+          command_errors="$(mktemp)"
+          trap 'rm -f "$command_errors"' EXIT
+
+          classify_credential_error() {
+            if grep -Eqi 'Unauthorized|You must be logged in|getting credentials: exec:.*gke-gcloud-auth-plugin' <<< "$1"; then
+              echo "credential_expired=true" >> "$GITHUB_OUTPUT"
+              echo "::error::GKE credential expired or could not be refreshed" >&2
+            fi
+          }
+
+          read_cluster() {
+            local output status=0
+            output="$(timeout "$request_budget" kubectl -n "$DEPLOY_NAMESPACE" \
+              --request-timeout="${request_budget}s" "$@" 2>"$command_errors")" || status=$?
+            cat "$command_errors" >&2
+            if (( status != 0 )); then
+              classify_credential_error "$(<"$command_errors")"
+              return "$status"
+            fi
+            printf '%s' "$output"
+          }
+
+          wait_for_rollout() {
+            local target="$1" remaining output
+            while (( (remaining = rollout_deadline - SECONDS) > 0 )); do
+              local request_budget=$((remaining < 30 ? remaining : 30))
+              # --watch=false uses kubectl's rollout verdict with a fresh client each time.
+              output="$(read_cluster rollout status "deploy/$target" --watch=false --timeout="${request_budget}s")" || return 1
+              printf '%s\n' "$output"
+              if [[ "$output" == *" successfully rolled out"* ]]; then
+                return 0
+              fi
+              remaining=$((rollout_deadline - SECONDS))
+              if (( remaining > 0 )); then
+                sleep "$((remaining < 15 ? remaining : 15))"
+              fi
+            done
+            echo "::error::timed out waiting for deploy/$target to roll out" >&2
+            return 1
+          }
+
+          report() {
+            if ! timeout 120 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
+              --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE" 2>"$command_errors"; then
+              cat "$command_errors" >&2
+              classify_credential_error "$(<"$command_errors")"
+              return 1
+            fi
+            cat "$command_errors" >&2
+          }
+
+          request_budget=30
+          if ! wait_for_rollout "$TARGET_RELEASE"; then
+            report || true
             exit 1
           fi
           if [[ -n "${EXPECTED_DIGEST:-}" ]]; then
@@ -965,7 +1075,7 @@ jobs:
             if [[ "$PRESERVE_LIVE" == true ]]; then
               image_path='{.spec.template.spec.containers[?(@.name=="worker")].image}'
             fi
-            deployed_image="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$TARGET_RELEASE" --request-timeout=30s \
+            deployed_image="$(read_cluster get "deploy/$TARGET_RELEASE" \
               -o "jsonpath=$image_path")"
             if [[ "$deployed_image" != *"@$EXPECTED_DIGEST" ]]; then
               echo "::error::deploy/$TARGET_RELEASE rolled out $deployed_image, not the expected digest $EXPECTED_DIGEST"
@@ -977,17 +1087,15 @@ jobs:
           # when it is serving, it must roll out the same digest too.
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             fallback="$TARGET_RELEASE-t4"
-            fallback_replicas="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$fallback" --request-timeout=30s \
+            fallback_replicas="$(read_cluster get "deploy/$fallback" \
               --ignore-not-found -o jsonpath='{.spec.replicas}')"
             if [[ -n "$fallback_replicas" && "$fallback_replicas" != "0" ]]; then
-              fallback_remaining=$((rollout_deadline - SECONDS))
-              if (( fallback_remaining <= 0 )); then
-                echo "::error::rollout budget exhausted before verifying deploy/$fallback"
+              if ! wait_for_rollout "$fallback"; then
+                report || true
                 exit 1
               fi
-              kubectl -n "$DEPLOY_NAMESPACE" rollout status "deploy/$fallback" --timeout="${fallback_remaining}s" || exit 1
               if [[ -n "${EXPECTED_DIGEST:-}" ]]; then
-                fallback_image="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$fallback" --request-timeout=30s \
+                fallback_image="$(read_cluster get "deploy/$fallback" \
                   -o jsonpath='{.spec.template.spec.containers[0].image}')"
                 if [[ "$fallback_image" != *"@$EXPECTED_DIGEST" ]]; then
                   echo "::error::deploy/$fallback rolled out $fallback_image, not the expected digest $EXPECTED_DIGEST"
@@ -997,12 +1105,21 @@ jobs:
               echo "deploy/$fallback ($fallback_replicas replicas) is ready"
             fi
           fi
-          timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
+          report
+
+      # The step conclusion is the deployer's machine-readable failure signal.
+      - name: GKE rollout credential expired
+        if: failure() && steps.rollout.outputs.credential_expired == 'true' && inputs.worker_dry_run != true
+        run: exit 1
 
       - name: Verify preserved worker runtime and sibling bindings
         if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true
+        timeout-minutes: 6
+        env:
+          ROLLBACK_DIGEST: ${{ steps.validate.outputs.rollback_digest }}
         run: |
           python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify \
+            --rollback-digest "$ROLLBACK_DIGEST" \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
       - name: Dry-run the dormant T4 image repin

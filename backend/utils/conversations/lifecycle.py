@@ -56,6 +56,7 @@ from utils.conversations.finalization_decision import (
 )
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.sync import bridge_wake
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations import terminal_settled
 from utils.llm.gateway_error_contract import (
@@ -203,6 +204,12 @@ def create_processing_conversation(uid: str, conversation_data: dict[str, Any], 
     return True
 
 
+def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) -> bool:
+    """Store a finished recording before its finalization job is admitted; False if the row exists."""
+    _require_status(conversation_data, ConversationStatus.in_progress)
+    return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
+
+
 def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
     """Create a terminal intake or processing result without granting processors recreate authority."""
     _require_status(conversation_data, ConversationStatus.completed)
@@ -277,6 +284,7 @@ def persist_processed_conversation(
     def _observe_first_completion() -> None:
         if not conversation_data.get('deferred'):
             observe_completed_conversation_shape(uid, conversation_data)
+        bridge_wake.wake_waiters(uid, conversation_data['id'])
 
     kwargs: dict[str, Any] = {
         'on_first_completion': _observe_first_completion,
@@ -447,6 +455,7 @@ def complete_retry_partial(
     retained_patch: dict[str, Any],
     *,
     now: datetime,
+    create: bool = False,
 ) -> None:
     """Publish only the partial generation joined to a fenced retry coordinator."""
     terminal = {**current, **retained_patch}
@@ -481,10 +490,10 @@ def complete_retry_partial(
         **retained_patch,
         listen_reconnect.FIELD: {**producer, 'phase': 'ended', 'deadline_at': now, 'lease_expires_at': now},
     }
-    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now)
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, create=create)
 
 
-def _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now):
+def _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, *, create=False):
     terminal = {**terminal, 'status': 'completed'}
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     updates = {
@@ -501,7 +510,10 @@ def _finish_registered_capture(transaction, conversation_ref, current, retained_
             ),
         ),
     }
-    transaction.update(conversation_ref, updates)
+    if create:
+        transaction.create(conversation_ref, {**current, **updates})
+    else:
+        transaction.update(conversation_ref, updates)
 
 
 def complete(uid: str, conversation_id: str) -> bool:
@@ -512,6 +524,7 @@ def complete(uid: str, conversation_id: str) -> bool:
         ConversationStatus.processing,
         ConversationStatus.completed,
     ):
+        bridge_wake.wake_waiters(uid, conversation_id)
         return True
     return conversations_db.claim_conversation_status(
         uid,

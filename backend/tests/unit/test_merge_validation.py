@@ -82,6 +82,7 @@ def merge():
 
     cloud_tasks_stub = ModuleType("utils.cloud_tasks")
     cloud_tasks_stub.is_audio_merge_dispatch_enabled = MagicMock(return_value=False)
+    cloud_tasks_stub.is_conversation_batch_purge_dispatch_configured = MagicMock(return_value=False)
 
     # The lifecycle service owns writes used only by perform_merge_async. The
     # pure validation surface under test must not import its database graph.

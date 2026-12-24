@@ -96,6 +96,11 @@ const omi: OmiBridgeApi = {
   deleteConversationFolder: (id: string) => ipcRenderer.invoke('db:deleteConversationFolder', id),
   claimConversationForPosting: (id: string, resetAttempts?: boolean) =>
     ipcRenderer.invoke('db:claimConversationForPosting', id, resetAttempts),
+  beginUpload: () => ipcRenderer.invoke('uploads:begin'),
+  mayUpload: (ticket: number | null) => ipcRenderer.invoke('uploads:may', ticket),
+  endUpload: () => ipcRenderer.invoke('uploads:end'),
+  pauseUploads: () => ipcRenderer.invoke('uploads:pause'),
+  resumeUploads: () => ipcRenderer.invoke('uploads:resume'),
   // --- PR8: LiveNotes (local-only AI + manual notes during a live recording) ---
   createTranscriptionSession: (session: { id: string; startedAt: number; createdAt: number }) =>
     ipcRenderer.invoke('db:createTranscriptionSession', session),

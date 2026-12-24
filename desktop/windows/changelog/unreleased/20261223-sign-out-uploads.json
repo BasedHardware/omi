@@ -1,0 +1,1 @@
+{ "changes": ["Signing out waits for uploads already in progress, and a recording you choose to delete is no longer uploaded while the sign-out question is open"] }

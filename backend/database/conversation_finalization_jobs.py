@@ -33,6 +33,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyRea
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
 from database.conversation_revisions import firestore_revision_datetime
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.conversation_terminal_effects import (
     begin_terminal_transaction_attempt,
     refresh_terminal_visibility_after_commit,
@@ -1712,6 +1713,16 @@ def _claim_finalization_fanout_txn(
         transaction.update(job_ref, _fenced_finalization_update(now))
         _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
         return _fanout_claim('fenced', fanout_key)
+
+    # An uploaded recording can be deleted under its client session id, and a delete commits its
+    # tombstone before it removes the row. Reading both here leaves no gap before derived effects.
+    session_id = (conversation.get('external_data') or {}).get('from_segments_client_session_id')
+    if session_id:
+        tombstones = conversation_ref.parent.parent.collection(TOMBSTONES)
+        if any(tombstones.document(key).get(transaction=transaction).exists for key in (conversation_id, session_id)):
+            transaction.update(job_ref, _fenced_finalization_update(now))
+            _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
+            return _fanout_claim('fenced', fanout_key)
 
     # Only an otherwise current, restored generation needs registration replay.
     # Missing/discarded/superseded rows retain the terminal stale outcome above.

@@ -7,6 +7,7 @@
 // Start on sign-in / launch, stop on sign-out. The pass itself is idempotent and
 // shares retryUnsyncedConversations' 60s throttle with the page-mount trigger, so
 // running both can't double-post.
+import { refreshRecordingRecovery } from '../recordingRecovery'
 import { retryUnsyncedConversations } from './conversationSync'
 
 const SWEEP_INTERVAL_MS = 60_000
@@ -15,6 +16,7 @@ let timer: ReturnType<typeof setInterval> | null = null
 
 async function sweepOnce(): Promise<void> {
   try {
+    await refreshRecordingRecovery()
     const locals = await window.omi.listLocalConversations()
     await retryUnsyncedConversations(locals)
   } catch (e) {

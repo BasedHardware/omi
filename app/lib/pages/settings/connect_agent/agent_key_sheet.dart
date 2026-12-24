@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
+import 'package:omi/pages/settings/connect_agent/lead_agent_controls.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -226,10 +227,19 @@ Future<ActiveAgentAction?> showActiveAgentSheet(
   required String keyId,
   required DateTime? lastUsedAt,
   required AgentConnectService service,
+  bool isLeadAgent = false,
+  bool voiceReady = false,
 }) {
   return showOmiSheet<ActiveAgentAction>(
     context: context,
-    builder: (context) => ActiveAgentSheet(agent: agent, keyId: keyId, lastUsedAt: lastUsedAt, service: service),
+    builder: (context) => ActiveAgentSheet(
+      agent: agent,
+      keyId: keyId,
+      lastUsedAt: lastUsedAt,
+      service: service,
+      isLeadAgent: isLeadAgent,
+      voiceReady: voiceReady,
+    ),
   );
 }
 
@@ -240,12 +250,20 @@ class ActiveAgentSheet extends StatefulWidget {
     required this.keyId,
     required this.lastUsedAt,
     required this.service,
+    this.isLeadAgent = false,
+    this.voiceReady = false,
   });
 
   final KeyAgent agent;
   final String keyId;
   final DateTime? lastUsedAt;
   final AgentConnectService service;
+
+  /// Whether this agent receives pendant voice questions now.
+  final bool isLeadAgent;
+
+  /// Whether the agent has set up a way to receive them.
+  final bool voiceReady;
 
   @override
   State<ActiveAgentSheet> createState() => _ActiveAgentSheetState();
@@ -312,6 +330,17 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
             ],
           ),
           const SizedBox(height: OmiSpacing.xl),
+          // An agent that has not used its key yet has nothing to receive voice with.
+          if (widget.service.leadAgentEnabled && lastUsed != null) ...[
+            LeadAgentControls(
+              agent: widget.agent,
+              keyId: widget.keyId,
+              service: widget.service,
+              isLeadAgent: widget.isLeadAgent,
+              voiceReady: widget.voiceReady,
+            ),
+            const SizedBox(height: OmiSpacing.xl),
+          ],
           OmiButton.secondary(
             key: const ValueKey('agent_key_reconnect'),
             label: l10n.connectAgentNewLinkShort,

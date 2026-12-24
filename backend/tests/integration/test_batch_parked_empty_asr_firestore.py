@@ -38,6 +38,7 @@ def test_two_sweepers_share_one_remaining_unpark(lane, monkeypatch, cap):
         return True
 
     monkeypatch.setattr(module, 'sync_allowed', funded)
+    monkeypatch.setattr(module.upload_entitlement, 'classify', lambda _uid: 'paid')
     outcomes = Mock()
     monkeypatch.setattr(module, 'count_parked_empty_asr', outcomes)
     sweepers = [module.QuarantineRecovery(lane.store, Mock(), clock=lambda: 3601) for _ in range(2)]

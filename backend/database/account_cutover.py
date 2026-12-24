@@ -9,6 +9,7 @@ from copy import deepcopy
 from typing import Any, Optional, cast
 
 from database import _client, redis_db
+from database.mcp_auth_read import mcp_auth_rpc_options
 from database.read_boundary import MalformedDocError, parse_snapshot_strict
 from models.account_cutover import AccountCutoverRecord, AccountCutoverState
 
@@ -187,7 +188,7 @@ def get_account_cutover_record(
     """
 
     ref = _control_ref(uid, firestore_client=firestore_client)
-    snapshot = ref.get(transaction=transaction) if transaction is not None else ref.get()
+    snapshot = ref.get(transaction=transaction) if transaction is not None else ref.get(**mcp_auth_rpc_options())
     if getattr(snapshot, 'exists', False) is not True:
         return default_legacy_record(uid)
     return _parse_bound_record(uid, snapshot)

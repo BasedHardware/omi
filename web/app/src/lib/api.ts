@@ -1,3 +1,5 @@
+import type { AudioUrlsResponse } from './omiApi.generated';
+import { playbackFiles, type PlaybackFile } from './conversationPlayback';
 import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
@@ -29,7 +31,6 @@ import type {
   MessageChunk,
   MessageChunkType,
   MessageFile,
-  AudioFileUrlInfo,
 } from '@/types/conversation';
 // Generated REST response envelopes (backend OpenAPI authority).
 import type {
@@ -41,6 +42,7 @@ import type {
   StoreRecordingPermissionResponse,
   ClientFlagsResponse,
   ConnectorAccess,
+  PersonaSources,
 } from './omiApi.generated';
 import {
   normalizeKnowledgeLedgerMemories,
@@ -279,7 +281,9 @@ export async function getConversation(
   // Neither an auto-selected outline in cache nor an in-flight prefetch can satisfy a click.
   if (mode !== 'read') {
     const row = await fetchWithAuth<Conversation>(
-      `/v1/conversations/${encodeURIComponent(id)}${mode === 'poll' ? '?status_poll=1' : ''}`,
+      `/v1/conversations/${encodeURIComponent(id)}${
+        mode === 'poll' ? '?status_poll=1' : ''
+      }`,
       mode === 'open' ? { headers: { 'X-Omi-Recording-Detail': '1' } } : {},
     );
     setCache(cacheKeys.conversation(id), row, CACHE_TTL.SHORT);
@@ -1455,6 +1459,10 @@ export async function getApp(appId: string): Promise<App> {
   return fetchWithAuth<App>(`/v1/apps/${appId}`);
 }
 
+export function getPersonaSources(signal: AbortSignal): Promise<PersonaSources[]> {
+  return fetchWithAuth<PersonaSources[]>('/v1/apps/persona-sources', { signal });
+}
+
 /**
  * Get app categories
  */
@@ -1601,7 +1609,19 @@ export async function updateApp(
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'No error body');
     console.error('Update app error:', response.status, errorText);
-    throw new Error(`Failed to update app: ${response.status}`);
+    let detail: unknown = null;
+    if (response.status === 409) {
+      try {
+        detail = JSON.parse(errorText)?.detail;
+      } catch {
+        // Not JSON: the status below is all there is to show.
+      }
+    }
+    throw new Error(
+      typeof detail === 'string' && detail
+        ? detail
+        : `Failed to update app: ${response.status}`,
+    );
   }
 }
 
@@ -2807,13 +2827,15 @@ export function getAudioStreamUrl(
 export async function getConversationAudioUrls(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<AudioFileUrlInfo[]> {
+  onOriginals?: (ids: string[]) => void,
+): Promise<PlaybackFile[]> {
   try {
-    const response = await fetchWithAuth<{ audio_files: AudioFileUrlInfo[] }>(
+    const response = await fetchWithAuth<AudioUrlsResponse>(
       `/v1/sync/audio/${conversationId}/urls`,
       { signal },
     );
-    return response.audio_files || [];
+    if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
+    return playbackFiles(response);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       return []; // Silently return empty for aborted requests
@@ -2831,14 +2853,14 @@ export async function getConversationAudioUrls(
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: AudioFileUrlInfo[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null }> {
   try {
-    const response = await fetchWithAuth<{
-      audio_files: AudioFileUrlInfo[];
-      poll_after_ms?: number | null;
-    }>(`/v1/sync/audio/${conversationId}/urls`, { signal });
+    const response = await fetchWithAuth<AudioUrlsResponse>(
+      `/v1/sync/audio/${conversationId}/urls`,
+      { signal },
+    );
     return {
-      files: response.audio_files || [],
+      files: playbackFiles(response),
       pollAfterMs: response.poll_after_ms ?? null,
     };
   } catch (error) {
@@ -2896,11 +2918,12 @@ export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
 export async function fetchAudioBlob(
   conversationId: string,
   audioFileId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const headers = await getAudioAuthHeaders();
   const url = getAudioStreamUrl(conversationId, audioFileId);
 
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, signal, cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Failed to fetch audio: ${response.status} ${response.statusText}`);
   }

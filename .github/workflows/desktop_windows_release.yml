@@ -78,24 +78,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Windows clients since #10610 fail closed without this production route.
-      # Probe BOTH channels that real clients can request: beta (opt-in) and
-      # stable (the default for fresh installs and un-toggled settings). The
-      # backend never falls stable through to beta, so a beta-only probe passing
-      # while stable 404s would still ship a broken default cohort.
+      # Windows clients since #10610 fail closed without this route on their API origin.
+      # Even on a Beta build, updates default to stable until the user opts
+      # into beta updates. Check both channels on both profile origins.
       #
       # Break-glass: the probe is skipped only when the dispatcher supplies the
       # literal confirmation sentinel "I ACKNOWLEDGE THE ROUTE IS REQUIRED" plus a
       # tracking-issue/reason. An empty or arbitrary value still runs the probe.
       # The sentinel is checked through an env var (not direct interpolation) so
       # operator-supplied reason text is treated as data, not shell syntax.
-      - name: Probe production Windows update-feed (beta + stable)
+      - name: Probe both Windows update-feed origins and channels
         if: ${{ !contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
         shell: bash
         run: |
-          python3 .github/scripts/probe_windows_update_feed.py \
-            --channel beta \
-            --channel stable
+          python3 .github/scripts/probe_windows_update_feed.py --release-profiles
 
       - name: Probe bypassed (audited emergency release)
         if: ${{ contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
@@ -250,14 +246,12 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.x'
-      - name: Re-probe production Windows update-feed before publish
+      - name: Re-probe both Windows update-feed origins and channels before publish
         if: ${{ !contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          python .github/scripts/probe_windows_update_feed.py \
-            --channel beta \
-            --channel stable
+          python .github/scripts/probe_windows_update_feed.py --release-profiles
 
       - uses: pnpm/action-setup@v6
         with:

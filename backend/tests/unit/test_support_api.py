@@ -14,9 +14,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 import support_api
+from database import conversation_tombstones
 from database import conversations as conversations_db
 from database import support_actions
 from routers import support_ops
+from utils.conversations import pre_pairing_quarantine as policy
 from utils import encryption
 from utils import support_api_auth
 from utils.batch_pipeline.owner_cancel import CancelResult, Outcome
@@ -84,6 +86,8 @@ def _bearer(email: str = CALLER, audience: str = AUDIENCE, verified: bool = True
 
 @pytest.fixture
 def api(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     monkeypatch.setenv(support_api_auth.AUDIENCE_ENV, AUDIENCE)
     monkeypatch.delenv(support_api_auth.ALLOWED_CALLERS_ENV, raising=False)
     verifier = Mock(side_effect=_claims)
@@ -932,3 +936,81 @@ def test_held_upload_cancel_refuses_owner_cancelled_row_already_erased(api, held
     response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
     assert response.status_code == 409
     assert held.cancelled == []
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_support_read_never_returns_removed_recording_text(api, monkeypatch, deleted):
+    row = _stored_conversation(UID, 'conv-1')
+    row.update(
+        recording=True,
+        deleted=deleted,
+        deleted_spans=[{'start': row['started_at'], 'end': row['started_at'] + timedelta(seconds=1.5)}],
+    )
+    conversations_db._mark_transcript_decode_status(UID, row)
+    monkeypatch.setattr(conversations_db, '_get_conversation_with_photos', lambda *a, **kw: row)
+    response = _get(api, f'/v1/support/conversation/{UID}/conv-1', customer_consent='true')
+    assert response.status_code == (404 if deleted else 200)
+    assert 'hello from the customer' not in response.text
+    assert 'Weekly sync' not in response.text
+    if not deleted:
+        assert [s['text'] for s in response.json()['transcript_segments']] == ['and a reply']
+
+
+@pytest.mark.parametrize('reason', ['tombstone', 'before_pairing', 'no_anchor'])
+def test_support_show_requires_current_authority(api, monkeypatch, reason):
+    row = _stored_conversation(UID, 'conv-1')
+    row['capture_time_trust'] = 'untrusted'
+    anchor = {'before_pairing': NOW + timedelta(days=1), 'tombstone': NOW - timedelta(days=1), 'no_anchor': None}[
+        reason
+    ]
+    monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: anchor)
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: reason == 'tombstone')
+    monkeypatch.setattr(conversations_db, '_get_conversation_with_photos', lambda *a, **kw: row)
+    response = _get(api, f'/v1/support/conversation/{UID}/conv-1', customer_consent='true')
+    assert response.status_code == 404
+    assert 'Weekly sync' not in response.text
+
+
+@pytest.mark.parametrize('reason', ['unclaimed', 'erased', 'separate', 'partial'])
+def test_support_requires_a_current_source(api, monkeypatch, reason):
+    row = _stored_conversation(UID, 'conv-1')
+    row.update(v3_derived=True, v3_recording_ids=['source'])
+    conversations_db._mark_transcript_decode_status(UID, row)
+    source = {
+        'id': 'source',
+        'recording': True,
+        'claims': [{'conversation_id': 'conv-1', 'start': NOW - timedelta(minutes=5), 'end': NOW}],
+        'deleted_spans': [{'start': NOW, 'end': NOW + timedelta(minutes=2)}],
+    }
+    if reason == 'partial':
+        split = row['started_at'] + timedelta(seconds=1.5)
+        source['claims'][0]['start'] = split
+        source['deleted_spans'] = [{'start': row['started_at'], 'end': split}]
+    if reason == 'unclaimed':
+        source['claims'].clear()
+    if reason == 'erased':
+        source['v3_audio_erased'] = True
+    client = Mock()
+    user = client.collection.return_value.document.return_value
+    user.collection.side_effect = lambda key: SimpleNamespace(
+        document=lambda rid: SimpleNamespace(id=rid, path=f'{key}/{rid}')
+    )
+
+    def read(refs, field_paths):
+        assert not {'audio_files', 'transcript_segments', 'structured'}.intersection(field_paths)
+        return [
+            SimpleNamespace(reference=ref, exists=ref.path == 'conversations/source', to_dict=lambda: source)
+            for ref in reversed(refs)
+        ]
+
+    client.get_all.side_effect = read
+    monkeypatch.setattr(support_ops.media_disclosure, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations_db, '_get_conversation_with_photos', lambda *a, **kw: row)
+    response = _get(api, f'/v1/support/conversation/{UID}/conv-1', customer_consent='true')
+    assert response.status_code == (200 if reason in ('separate', 'partial') else 404)
+    if reason == 'partial':
+        assert 'hello from the customer' not in response.text
+        assert 'and a reply' in response.text
+        assert response.json()['metadata']['audio_files'] == 0
+    assert ('Weekly sync' in response.text) is (reason == 'separate')
+    client.get_all.assert_called_once()

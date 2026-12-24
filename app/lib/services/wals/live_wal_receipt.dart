@@ -532,9 +532,9 @@ class LiveWalReceipt {
     return (wal: decodeWalIndexRow(fields), length: length, binding: binding);
   }
 
-  static Future<bool> isValidPendingReceipt(File entry) async {
+  static Future<String?> pendingReceiptOwner(File entry) async {
     final name = _receiptBasename(entry.path);
-    return name != null && await _read(entry, name) != null;
+    return name == null ? null : (await _read(entry, name))?.binding.owner;
   }
 
   static Future<bool> _matchesAudio(

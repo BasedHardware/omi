@@ -25,7 +25,6 @@ import 'package:omi/pages/conversations/widgets/sync_step_bar.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/ui/ui.dart';
@@ -103,8 +102,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           final ring = WalSyncs.isRingBufferFirmware(d.currentFirmwareVersion);
           return (ring, ring ? d.ringStatus : null);
         });
-        context.select((UserProvider u) => u.privateCloudSyncEnabled);
-        final userProvider = context.read<UserProvider>();
         _held.watch(syncProvider.derivedWals);
         final syncState = syncProvider.syncState;
         final history = syncProvider.syncedHistory;
@@ -143,11 +140,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       DeviceStorageCard(status: ringStatus),
                     ],
                     const SizedBox(height: 32),
-                    _buildStorageSettings(userProvider, syncProvider),
+                    _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(
-                          walSeconds(syncProvider.derivedWals.pendingWork.where((w) => !walIsConversationCopy(w)))),
+                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -261,7 +257,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       } else {
         final job = p.offlineServerProcessingSeconds;
         title = amounts.transcribingSeconds > 0
-            ? '${l.syncDetailsTranscribing} · ${dur(amounts.transcribingSeconds)}'
+            ? '${l.syncSectionUploaded} · ${dur(amounts.transcribingSeconds)}'
             : l.syncCardProcessing;
         subtitle = l.syncProcessingBackgroundHint;
         barStep = SyncStep.transcribe;
@@ -477,8 +473,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // Storage settings
   // ─────────────────────────────────────────
 
-  Widget _buildStorageSettings(UserProvider userProvider, SyncProvider syncProvider) {
-    final isCloudOn = userProvider.privateCloudSyncEnabled;
+  Widget _buildStorageSettings(SyncProvider syncProvider) {
     final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
     final autoRemoveDays = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
     final recentPolicy = SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent;
@@ -495,11 +490,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           value: keepAudioOnPhoneValue(context.l10n),
           onTap: () => routeToPage(context, const LocalStoragePage()).then((_) => setState(() {})),
         ),
-        OmiSettingsRow(
-          leading: const FaIcon(FontAwesomeIcons.cloud),
-          title: context.l10n.storeAudioOnCloud,
-          value: isCloudOn ? context.l10n.on : context.l10n.off,
-          onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
+        Builder(
+          builder: (context) => OmiSettingsRow(
+            leading: const FaIcon(FontAwesomeIcons.cloud),
+            title: context.l10n.storeAudioOnCloud,
+            value: cloudStorageStatus(context),
+            onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
+          ),
         ),
         // The 7-day policy replaces Auto-Remove; upgraded installs keep their legacy toggle.
         if (!recentPolicy)
@@ -989,7 +986,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       final label = walsAwaitServerConfirmation(block ?? [wal])
           ? context.l10n.deviceUploadsWaitingOnServer
-          : context.l10n.syncDetailsTranscribing;
+          : context.l10n.syncSectionUploaded;
       return (OmiColors.textSecondary, label);
     }
     if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
@@ -1107,7 +1104,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       case WalSyncDisplayState.syncing:
         return (OmiColors.textSecondary, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusBackingUp);
       case WalSyncDisplayState.uploaded:
-        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.syncDetailsTranscribing);
+        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.syncSectionUploaded);
       case WalSyncDisplayState.waiting:
         return (OmiColors.textTertiary, FontAwesomeIcons.cloudArrowUp, context.l10n.syncStatusWaiting);
       case WalSyncDisplayState.retrying:

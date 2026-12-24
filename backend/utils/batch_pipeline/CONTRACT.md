@@ -269,6 +269,16 @@ metric.
 | `batch_projection:completed` | `P:ProjectionStore.acknowledge.commit` | Terminal | none | none | none | No held-specific switch | Keep receipts; no automatic reopening |
 | `batch_projection:erased` | `database/batch_pipeline_purge.py:_write_erased_result` | Terminal privacy disposition | none | none | none | No held switch bypasses privacy | This is explicit privacy deletion, never dead-lettering |
 
+#### Playback storage and overlap masks
+
+A receipt that requires audio stays `persisted` while its playback store fails transiently, and the step retries
+on the same pinned staging input. The async follow-up closes the step after the 24 h head bound. A strict chunk upload never overwrites
+different bytes already committed under its key; that conflict closes the step.
+
+A live/WAL overlap proof may mask samples only when the opposite job already holds a durable result
+(`result_ready` or `committed`) and retained input. A queued, leased, held or quarantined job never owns
+samples another job skips, and a masked job proves later overlaps only from its unmasked ranges.
+
 #### Projection delivery scheduling
 
 The normal merge and source-alias fallback stamp an obligation on the committed
@@ -546,7 +556,14 @@ listed end plus rounding slack may prove a short tail before download. It
 never proves admission. Set the switch off to restore the full walk and
 empty-teardown inventory logging. Transient store, staging,
 attest and partial failures, and any other text, keep the flat 60 s. A due-now
-seal wake still wins; a late tail without one waits at most 15 min. Kill switch:
+seal wake still wins; a late tail without one waits at most 15 min. A row
+whose last three or more consecutive attempts refused the tail on an identical
+listing (object generations and metagenerations, sizes, spans, both Finish clocks
+and the running `runtime_revision()`) re-refuses without downloading retained
+audio (SCA-6215). An unknown serving revision or any missing or invalid object
+version prevents reuse and resets the count. A new revision, a changed listing
+or a changed Finish triggers a fresh walk, and
+`RECORD_TAIL_REFUSAL_REUSE=false/0/off/no` walks on the next retry. Kill switch:
 `RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores 60 s for new defers;
 `available_at` values already written stay at most 15 min out and are not
 rewritten. Privacy blocks keep their original defer behavior. No new

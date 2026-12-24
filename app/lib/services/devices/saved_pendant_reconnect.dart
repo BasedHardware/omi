@@ -159,7 +159,7 @@ class SavedPendantReconnect {
       _generation++; // Fence pending config/connect continuations.
       _runningGeneration = null;
       final id = _ownedTarget;
-      if (id != null) await configure(id, !value);
+      if (id != null && (value || !blocked(id))) await configure(id, !value);
       if (value) {
         _emit(_trigger, _attempt, 'skipped:kill_switch', _elapsed);
       } else {

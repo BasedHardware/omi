@@ -71,6 +71,7 @@ def enabled(monkeypatch):
     monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
     monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
 
 
@@ -179,6 +180,8 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
     'fault',
     [
         'none',
+        'earlier_epoch',
+        'later_epoch',
         'own_lease',
         'other_lease',
         'packed',
@@ -209,7 +212,9 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         handle = upload.handle()
     finally:
         upload.close()
-    marker = dict(engine_epoch=3, upload_revision=2, claim_token='token')
+    # A parked owner comes back to Go at the next epoch, so a finished recording can be one or more behind the pin.
+    epoch = {'earlier_epoch': 2, 'later_epoch': 4}.get(fault, 3)
+    marker = dict(engine_epoch=epoch, upload_revision=2, claim_token='token')
     target = ('users', UID, 'conversations', CID)
     owner = ('batch_pipeline_dev_owners', privacy_owner_key(UID))
     ledger = ('users', UID, 'sync_content_ledger_dev')
@@ -303,7 +308,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
         assert not status_calls
     if fault in ('own_lease', 'other_lease'):
         assert client.rows[target]['record_upload_sessions'] == leases
-    if fault in ('none', 'packed', 'finish', 'own_lease'):
+    if fault in ('none', 'earlier_epoch', 'packed', 'finish', 'own_lease'):
         assert result.status_code == 202, result.body
         # One routing read finds the Go native_record fence first.
         assert len(reads) == 19
@@ -335,7 +340,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
 def test_group_cannot_claim_after_pin(enabled):
     store = group_store()
     store.rows['owners', 'owner-hash'] = OWNER
-    assert groups.enqueue(store, member('one'), 'key', 10) == 'wait'
+    assert groups.enqueue(store, member('one'), 'key', 10) is None
     assert ('content', 'owner/one') not in store.rows
 
 
@@ -354,6 +359,21 @@ def test_handoff_refusal_preserves_custody_and_labels_the_gate(monkeypatch, enab
     with pytest.raises(pins.GoCohortRefused) as error:
         pins.begin_go_handoff(SimpleNamespace(client=client, namespace='batch_pipeline_dev'), UID, content_id='wal')
     assert error.value.cause.value == cause
+    assert not client.transactions[0].has_written
+
+
+@pytest.mark.parametrize('route', ['off', ''])
+def test_draining_receipts_block_handoff_whatever_the_wal_route_says(monkeypatch, enabled, route):
+    monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', route)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    rows: dict[tuple[str, ...], dict] = {
+        ('batch_pipeline_dev_coalesce_quota', 'global'): {'owners': {privacy_owner_key(UID): 1}}
+    }
+    client = StrictFirestore(rows)
+    with pytest.raises(pins.GoCohortRefused) as error:
+        pins.begin_go_handoff(SimpleNamespace(client=client, namespace='batch_pipeline_dev'), UID)
+    assert error.value.cause.value == 'coalescing_receipt'
     assert not client.transactions[0].has_written
 
 
@@ -463,3 +483,66 @@ async def test_projected_go_receipt_checks_current_target(monkeypatch, enabled, 
     else:
         assert calls == []
         assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cid', [None, CID], ids=['ordinary', 'sync_recording'])
+@pytest.mark.parametrize('state', ['completed', 'failed', 'reopenable'])
+async def test_a_file_from_an_earlier_go_epoch_is_answered_or_retried(monkeypatch, enabled, cid, state):
+    """After a parked owner returns to Go, the ledger holds the old epoch's receipts. Only a file Go would
+    transcribe again goes back to admission, at the owner's current epoch."""
+    from utils.capture import batch_coverage
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    content, handle = 'a' * 64, 'bp_go_' + 'b' * 64
+    receipt = dict(engine='go', engine_epoch=2, job_id=handle, status='go_session_receipt')
+    ledger = ('users', UID, 'sync_content_ledger_dev', content)
+    rows: dict[tuple[str, ...], dict] = {
+        ('users', UID): {'private_cloud_sync_enabled': True},
+        ('batch_pipeline_dev_owners', privacy_owner_key(UID)): OWNER,
+        ledger: receipt,
+        ('users', UID, 'conversations', CID): TARGET,
+    }
+    client = StrictFirestore(rows)
+    _install_store(monkeypatch, intake, client)
+    calls = []
+
+    def status(uid, job):
+        assert (uid, job) == (UID, handle)
+        reply = dict(job_id=handle, total_files=1, total_segments=1, poll_after_ms=0, lane='fresh')
+        if state == 'reopenable':
+            return dict(reply, status='failed', reopenable=True)
+        return dict(reply, status=state)
+
+    def submit(method, path, uid, body, **kwargs):
+        wire = json.loads(body)
+        calls.append(wire)
+        return dict(version=1, disposition='accepted', upload_id='bp_go_' + wire['chunk_keys'][0])
+
+    monkeypatch.setattr(go_session, 'status', status)
+    monkeypatch.setattr(go_session, '_call', submit)
+    monkeypatch.setattr(batch_coverage, 'decode_for_intake', lambda *a, **kw: iter([UNIT]))
+    response = await intake.accept_upload(
+        uid=UID,
+        job_id='original',
+        content_id=content,
+        paths=['one'],
+        lane='fresh',
+        recording_age_seconds=1,
+        source='omi',
+        should_lock=False,
+        conversation_id=cid,
+        client_device_id='device',
+        client_platform='ios',
+        policy=POLICY,
+        routing_pin=PIN,
+        intake_context={},
+    )
+    assert response is not None and response.status_code == 202, response and response.body
+    body = json.loads(response.body)
+    if state == 'reopenable':
+        assert body['status'] == 'queued' and [wire['content_id'] for wire in calls] == [content]
+        assert calls[0]['chunks'][0]['meta']['engine_epoch'] == PIN.epoch
+    else:
+        assert (body['status'], body['job_id'], calls) == (state, handle, [])
+    assert client.rows[ledger] == receipt
