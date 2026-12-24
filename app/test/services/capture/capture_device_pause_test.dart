@@ -3,7 +3,10 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/capture/pendant_recording_choice.dart';
@@ -29,6 +32,8 @@ void main() {
   final muteWrites = <bool>[];
 
   setUp(() async {
+    PendantRecordingChoice.access.debugSetFlag(true);
+    addTearDown(PendantRecordingChoice.access.debugReset);
     directory = await Directory.systemTemp.createTemp('capture_pause_');
     rejectMuteWrite = false;
     reportedMute = null;
@@ -55,7 +60,7 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  Future<bool> chooseManual({bool connected = true, bool retry = false}) => applyPendantRecordingChoice(
+  Future<bool> chooseManual({bool connected = true, bool retry = false}) => PendantRecordingChoice.apply(
         prefs: SharedPreferencesUtil(),
         capture: world.controller,
         deviceId: pendant.id,
@@ -65,6 +70,55 @@ void main() {
         isCurrent: () => connected,
         readMuted: () async => reportedMute,
       );
+
+  test('a missing rule, failed request or changed account keeps the shortcut and recording untouched', () async {
+    reportedMute = false;
+    const qa = AuthSessionSnapshot(ownerUid: 'qa', generation: 1);
+    final changed = StreamController<int>.broadcast(sync: true);
+    addTearDown(changed.close);
+    final gate = PendantRecordingChoice.access;
+    for (final reply in <ApiResult<List<GeneratedClientFlag>>>[
+      const ApiSuccess([]),
+      const ApiFailure(ApiProblem(ApiProblemKind.transport)),
+      const ApiSuccess([GeneratedClientFlag(key: 'mobile-onboarding-recording-choice', enabled: false)]),
+      const ApiSuccess([GeneratedClientFlag(key: 'mobile-onboarding-recording-choice', enabled: true)]),
+    ]) {
+      gate.debugConfigure(
+        session: () => qa,
+        isCurrent: (_) => true,
+        sessionChanges: () => changed.stream,
+        fetch: () async => reply,
+      );
+      gate.refreshIfDue();
+      expect(gate.enabled, isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(gate.enabled, reply is ApiSuccess<List<GeneratedClientFlag>> && reply.data.any((flag) => flag.enabled));
+      changed.add(2);
+      expect(await chooseManual(), isFalse);
+    }
+    expect(muteWrites, isEmpty);
+    expect(world.controller.isPaused, isFalse);
+    expect(SharedPreferencesUtil().doubleTapAction, 0);
+  });
+
+  test('revoking the offer before mute readback cannot assign the shortcut', () async {
+    reportedMute = false;
+    final ok = await PendantRecordingChoice.apply(
+      capture: world.controller,
+      prefs: SharedPreferencesUtil(),
+      deviceId: pendant.id,
+      manual: true,
+      wasPaused: false,
+      isCurrent: () => true,
+      readMuted: () async {
+        PendantRecordingChoice.access.debugSetFlag(false);
+        return reportedMute;
+      },
+    );
+    expect(ok, isFalse);
+    expect(world.controller.isPaused, isTrue);
+    expect(SharedPreferencesUtil().doubleTapAction, 0);
+  });
 
   test('manual setup closes the socket and double taps resume and pause twice', () async {
     reportedMute = false;
@@ -146,7 +200,7 @@ void main() {
   test('retrying resume needs the explicit Resume action after a rejected unmute', () async {
     reportedMute = false;
     expect(await chooseManual(), isTrue);
-    Future<bool> resume({required bool retry, required bool wasPaused}) => applyPendantRecordingChoice(
+    Future<bool> resume({required bool retry, required bool wasPaused}) => PendantRecordingChoice.apply(
           prefs: SharedPreferencesUtil(),
           capture: world.controller,
           deviceId: pendant.id,

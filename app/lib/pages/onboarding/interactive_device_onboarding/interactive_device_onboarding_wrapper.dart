@@ -51,6 +51,8 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
   void initState() {
     super.initState();
     _onboardingProvider = DeviceOnboardingProvider();
+    PendantRecordingChoice.access.listenable.addListener(_onChoiceAccessChanged);
+    PendantRecordingChoice.access.refreshIfDue();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -82,6 +84,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
     }
     _captureProvider?.restoreBatchModeAfterOnboarding();
     _captureProvider?.deviceOnboardingProvider = null;
+    PendantRecordingChoice.access.listenable.removeListener(_onChoiceAccessChanged);
     _onboardingProvider.dispose();
     super.dispose();
   }
@@ -100,7 +103,14 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
     }
   }
 
-  static const killSwitchFlag = 'mobile-onboarding-recording-choice-off';
+  void _onChoiceAccessChanged() {
+    if (PendantRecordingChoice.access.enabled || _onboardingProvider.recordingChoiceDeviceId == null) return;
+    setState(() {
+      _onboardingProvider.recordingChoiceDeviceId = null;
+      _onboardingProvider.choosingRecording = false;
+    });
+  }
+
   bool _checkingDevice = false;
   bool _applyingChoice = false;
   OmiDeviceConnection? _failedChoiceLink;
@@ -128,13 +138,16 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
     final device = context.read<DeviceProvider>().connectedDevice;
     if (!tour.reviewingFromSummary &&
         device != null &&
-        !AnalyticsManager().isBooleanFeatureEnabledCached(killSwitchFlag) &&
+        PendantRecordingChoice.access.enabled &&
         DeviceUtils.isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name)) {
       // Old firmware can pause only on the phone. Require a readable hardware mute.
       final link = _activePendant(device.id);
       final muted = await link?.getCaptureMuted().timeout(const Duration(seconds: 2), onTimeout: () => null);
       if (!mounted) return;
-      if (muted != null && muted == _captureProvider?.isPaused && link == _activePendant(device.id)) {
+      if (PendantRecordingChoice.access.enabled &&
+          muted != null &&
+          muted == _captureProvider?.isPaused &&
+          link == _activePendant(device.id)) {
         tour.recordingChoiceDeviceId = device.id;
         tour.choosingRecording = true;
       }
@@ -152,7 +165,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
     if (link == null || capture.isPaused != wasPaused) return false;
     _applyingChoice = true;
     try {
-      final saved = await applyPendantRecordingChoice(
+      final saved = await PendantRecordingChoice.apply(
         prefs: SharedPreferencesUtil(),
         capture: capture,
         deviceId: id,
