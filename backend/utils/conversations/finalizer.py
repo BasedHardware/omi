@@ -12,14 +12,16 @@ from typing import Any
 from enum import Enum
 
 from fastapi import HTTPException
-from config import historical_tier
+from config import historical_tier, listen_reconnect
 from utils.llm import structure_flex
 from config.batch_pipeline import RecordOwnerContention
+from config.capture_retention import RETAINED_AT
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.enrichment.admission import ConversationAbsorbed
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
+from config.server_batch import has_retained_audio as server_batch_has_retained_audio
 from config.server_batch import live_audio_uncommitted as server_batch_live_audio_uncommitted
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
@@ -149,23 +151,33 @@ class ConversationFinalizationDisposition(str, Enum):
     discarded = 'discarded'
 
 
-def _record_registration_required(row: dict[str, Any]) -> bool:
-    """Retain required audio obligations; discarded, proven-empty and Go-only rows have none.
+def _go_holds_only_audio(row: dict[str, Any]) -> bool:
+    """True when a Go upload holds this recording's only audio and no live audio can still be committed.
 
-    The words of a Go-only row came from a phone upload that Go holds. The live socket closed without
-    retained audio, so there is nothing for the record lane to register.
+    ``server_batch_audio_received`` alone is not proof: a refused first-frame mark leaves it false while the
+    listen session holds frames. The reconnect producer is: once its row leaves ``in_progress``, the archive
+    transactions refuse every later commit, and the phone keeps the frames it has no receipt for.
     """
+    return bool(
+        row.get(GO_SESSION_BINDING)
+        and server_batch_owned(row)
+        and listen_reconnect.producer(row)
+        and row.get('status') in {'processing', 'completed'}
+        and row.get('record_audio_closed') is True
+        and not row.get('server_batch_audio_received')
+        and not server_batch_has_retained_audio(row)
+        and RETAINED_AT not in row
+        and not any(row.get(key) for key in ('record_upload_failed', 'record_upload_sessions', 'record_audio_partial'))
+    )
+
+
+def _record_registration_required(row: dict[str, Any]) -> bool:
+    """Retain required audio obligations; discarded, proven-empty and Go-only rows have none."""
     return (
         row.get('record_lane_owner') == 'batch_live_v1'
         and not row.get('discarded')
         and not server_batch_proven_empty(row)
-        and not (
-            row.get(GO_SESSION_BINDING)
-            and row.get('record_audio_closed')
-            and not row.get('server_batch_audio_received')
-            and server_batch_owned(row)
-            and not server_batch_has_audio(row)
-        )
+        and not _go_holds_only_audio(row)
     )
 
 

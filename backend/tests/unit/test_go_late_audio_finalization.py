@@ -2,8 +2,12 @@
 
 import pytest
 
+from config import listen_reconnect
+from config.capture_retention import RETAINED_AT
+from database import server_batch_audio
 from database.go_conversation_purge import GO_SESSION_BINDING
 from models.conversation_enums import ConversationStatus
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_smart_merge_finalizer import harness, _Conversation, _finalize  # noqa: F401
 from utils.conversations import finalizer
 
@@ -16,6 +20,7 @@ GO_ONLY = {
     'private_cloud_sync_enabled': True,
     'has_content': True,
     'status': 'processing',
+    listen_reconnect.FIELD: {'version': 1, 'phase': 'active', 'token': 'live', 'drained': False},
 }
 
 
@@ -26,10 +31,27 @@ GO_ONLY = {
     [
         ({}, True),
         ({GO_SESSION_BINDING: None}, False),
+        ({listen_reconnect.FIELD: None}, False),
         ({'record_audio_closed': False}, False),
         ({'server_batch_audio_received': True}, False),
+        ({'server_batch_audio_start': 1.0, 'server_batch_audio_end': 9.0, 'has_content': False}, False),
+        ({'record_upload_failed': True}, False),
+        ({'record_upload_sessions': {'token': {'pod': 'p'}}}, False),
+        ({'record_audio_partial': {'generation': 1}}, False),
+        ({RETAINED_AT: None}, False),
     ],
-    ids=['go only', 'no go session', 'live audio still open', 'live audio received'],
+    ids=[
+        'go only',
+        'no go session',
+        'no reconnect producer',
+        'pusher upload still open',
+        'live audio received',
+        'live audio bounds',
+        'failed upload',
+        'open upload',
+        'partial audio',
+        'held for a paused account',
+    ],
 )
 async def test_go_only_row_owes_no_live_registration(harness, monkeypatch, initial, change, finishes):  # noqa: F811
     calls, row = harness
@@ -74,3 +96,29 @@ async def test_go_only_row_owes_no_live_registration(harness, monkeypatch, initi
         with pytest.raises(finalizer.ConversationFinalizationError):
             await _finalize()
     assert finalizer.RECORD_REGISTER_REFUSED._value.get() == refused + (not finishes)
+
+
+def test_in_progress_row_keeps_its_registration():
+    row = {'id': 'n', **GO_ONLY, 'status': 'in_progress'}
+    assert finalizer._record_registration_required(row)  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize('status', ['processing', 'completed'])
+def test_failed_first_frame_mark_cannot_commit_live_audio_later(monkeypatch, status):
+    """The exemption's proof: after the row leaves in_progress, the live archive's writes are refused."""
+    path = ('users', 'u', 'conversations', 'n')
+    held = {'id': 'n', **GO_ONLY, 'status': 'in_progress'}  # The mark failed, so received is still false.
+    store = StrictFirestore({path: dict(held)})
+    store.rows[path]['status'] = status
+    before = dict(store.rows[path])
+    assert not finalizer._record_registration_required(before)  # pyright: ignore[reportPrivateUsage]
+    late = dict(firestore_client=store, producer_token='live')
+    assert server_batch_audio.note_server_batch_audio('u', 'n', 1.0, 9.0, **late) is False
+    assert server_batch_audio.note_server_batch_audio_received('u', 'n', **late) is False
+    assert server_batch_audio.note_server_batch_audio('u', 'n', 1.0, 9.0, firestore_client=store) is False
+    assert store.rows[path] == before
+    # The same commit succeeds while the row is in progress, so the refusal above is the status fence.
+    store.rows[path] = dict(held)
+    assert server_batch_audio.note_server_batch_audio('u', 'n', 1.0, 9.0, **late) is True
+    assert store.rows[path]['server_batch_audio_received'] is True
+    assert finalizer._record_registration_required({**store.rows[path], 'status': status})
