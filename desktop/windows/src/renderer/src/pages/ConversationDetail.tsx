@@ -15,6 +15,9 @@ import {
   Trash2
 } from 'lucide-react'
 import { omiApi } from '../lib/apiClient'
+import { auth } from '../lib/firebase'
+import { getCacheUid } from '../lib/persistentCache'
+import { deleteCloudConversation } from '../lib/conversations/mutations'
 import { isLocalConversationId, isPendingConversationId } from '../lib/conversationId'
 import { invalidateConversationsCache } from '../lib/pageCache'
 import { toast } from '../lib/toast'
@@ -226,6 +229,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
   const [drawerOpen, setDrawerOpen] = useState(false) // Mac: closed by default
   const [renaming, setRenaming] = useState(false)
   const [naming, setNaming] = useState<TranscriptSegment | null>(null)
+  const [detailOwner] = useState(() => auth.currentUser)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [copied, setCopied] = useState<'link' | 'transcript' | null>(null)
   const [reprocessing, setReprocessing] = useState(false)
@@ -373,13 +377,18 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
 
   const onDelete = async (): Promise<void> => {
     setConfirmDelete(false)
+    const canSend = (): boolean =>
+      !!detailOwner && auth.currentUser === detailOwner && getCacheUid() === detailOwner.uid
+    if (!canSend()) return
     try {
       if (isLocal) await window.omi.deleteLocalConversation(id)
-      else await omiApi.delete(`/v1/conversations/${id}`)
+      else await deleteCloudConversation(id, canSend)
+      if (!canSend()) return
       invalidateConversationsCache()
       toast('Conversation deleted', { tone: 'info' })
       navigate('/conversations')
     } catch (e) {
+      if (!canSend()) return
       toast('Delete failed', { tone: 'error', body: (e as Error).message })
     }
   }

@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Auto-cleanup keeps cloud conversations and unsynced recordings. Failed manual deletes restore the recording to the list."
+  ]
+}

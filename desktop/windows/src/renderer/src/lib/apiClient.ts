@@ -22,6 +22,7 @@ const MAX_RETRIES = 5
 type RetryConfig = InternalAxiosRequestConfig & {
   __retryCount?: number
   __noRetry?: boolean
+  __canSend?: () => boolean
   __reauthTried?: boolean
   __sessionPreserving?: boolean
 }
@@ -37,6 +38,7 @@ export async function responseErrorHandler(
   error: { config?: RetryConfig; response?: { status?: number; headers?: Record<string, unknown> } }
 ): Promise<AxiosResponse> {
   const config = error.config
+  if (config?.__canSend && !config.__canSend()) return Promise.reject(error)
   const status = error.response?.status
 
   // 401: the backend rejected our Firebase token. Force-refresh once and retry.
@@ -50,6 +52,7 @@ export async function responseErrorHandler(
     const preserving = config.__sessionPreserving === true
     if (!config.__reauthTried) {
       const outcome = await refreshIdToken()
+      if (config.__canSend && !config.__canSend()) return Promise.reject(error)
       if (outcome.status === 'ok') {
         config.__reauthTried = true // consumed our one retry
         config.headers.Authorization = `Bearer ${outcome.token}`
@@ -123,6 +126,8 @@ function makeClient(baseURL: string): AxiosInstance {
   const client = axios.create({ baseURL, timeout: 12_000 })
 
   client.interceptors.request.use(async (config) => {
+    const canSend = (config as RetryConfig).__canSend
+    if (canSend && !canSend()) throw new Error('Request owner changed')
     // Platform + version tag on every request — same convention as the macOS/
     // Flutter clients (their shared header builders), so the backend can give
     // Windows-appropriate answers, version-gate features, and attribute quota.
@@ -130,6 +135,7 @@ function makeClient(baseURL: string): AxiosInstance {
     const user = auth.currentUser
     if (user) {
       const token = await user.getIdToken()
+      if (canSend && !canSend()) throw new Error('Request owner changed')
       config.headers.Authorization = `Bearer ${token}`
     }
     // BYOK: when the user has a full key set, attach X-BYOK-* (all-or-none) so

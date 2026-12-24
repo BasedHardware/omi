@@ -109,6 +109,7 @@ export default {
   },
   nsis: {
     oneClick: false,
+    include: 'scripts/stable-upgrade.nsh',
     perMachine: false,
     allowToChangeInstallationDirectory: true,
     // No spaces in the artifact name: electron-updater downloads the installer by

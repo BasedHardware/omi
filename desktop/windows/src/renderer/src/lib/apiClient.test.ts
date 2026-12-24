@@ -147,3 +147,16 @@ describe('applyPlatformHeaders — platform identity headers', () => {
     expect('X-App-Version' in config.headers).toBe(false)
   })
 })
+
+it('does not retry a delete after the owner changes during token refresh', async () => {
+  const { client, calls } = fakeClient()
+  let sameOwner = true
+  h.refreshIdToken.mockImplementation(async () => {
+    sameOwner = false
+    return { status: 'ok', token: 'replacement' }
+  })
+  const error = err401({ __canSend: () => sameOwner })
+  await expect(responseErrorHandler(client, error)).rejects.toBe(error)
+  expect(calls).toEqual([])
+  expect(h.forceReauth).not.toHaveBeenCalled()
+})

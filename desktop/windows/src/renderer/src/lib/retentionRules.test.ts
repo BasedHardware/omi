@@ -4,13 +4,22 @@ import {
   isEmptyConversation,
   isMetaJunkMemory,
   junkMemoryIds,
-  memoryJunkBreakdown,
-  planRetention,
-  type SweepConvo
+  memoryJunkBreakdown
 } from './retentionRules'
 import { SCREEN_TAG } from './screenTag'
 
-const mem = (id: string, content: string, tags?: string[]): { id: string; uid: string; content: string; created_at: string; updated_at: string; tags?: string[] } => ({ id, uid: '', content, created_at: '', updated_at: '', tags })
+const mem = (
+  id: string,
+  content: string,
+  tags?: string[]
+): {
+  id: string
+  uid: string
+  content: string
+  created_at: string
+  updated_at: string
+  tags?: string[]
+} => ({ id, uid: '', content, created_at: '', updated_at: '', tags })
 
 it('transcriptWordCount ignores speaker/section scaffolding', () => {
   expect(transcriptWordCount('Microphone:\nYou: hello there friend')).toBe(3)
@@ -24,7 +33,9 @@ it('isEmptyConversation is true under 5 real words', () => {
 })
 
 it('isMetaJunkMemory matches the store phrasing but NOT substantive "memories of/from"', () => {
-  expect(isMetaJunkMemory('The user has 547 memories stored within the Omi application.')).toBe(true)
+  expect(isMetaJunkMemory('The user has 547 memories stored within the Omi application.')).toBe(
+    true
+  )
   expect(isMetaJunkMemory('The user has 12 memories saved.')).toBe(true)
   expect(isMetaJunkMemory('The user has 8 memories in Omi.')).toBe(true)
   expect(isMetaJunkMemory('The user has 3 cats.')).toBe(false)
@@ -47,19 +58,6 @@ it('junkMemoryIds unions app-index, meta-junk, and exact duplicates', () => {
   expect(ids).toEqual(['a', 'b', 'd'])
 })
 
-it('planRetention selects empty convos (local non-chat, cloud) + junk memories', () => {
-  const convos: SweepConvo[] = [
-    { id: 'l1', source: 'local', kind: 'recording', text: 'You: hi bye' }, // empty → drop
-    { id: 'l2', source: 'local', kind: 'recording', text: 'You: this is clearly a real conversation' }, // keep
-    { id: 'l3', source: 'local', kind: 'chat', text: 'hi' }, // chat → never touch
-    { id: 'c1', source: 'cloud', text: '' } // empty cloud → drop
-  ]
-  const plan = planRetention(convos, [mem('a', 'Uses Warp')])
-  expect(plan.localConvoIds).toEqual(['l1'])
-  expect(plan.cloudConvoIds).toEqual(['c1'])
-  expect(plan.memoryIds).toEqual(['a'])
-})
-
 it('memoryJunkBreakdown categorizes junk by reason and sums to junkMemoryIds', () => {
   const mems = [
     mem('s1', 'Screen thing', [SCREEN_TAG]), // screen-synth
@@ -72,15 +70,4 @@ it('memoryJunkBreakdown categorizes junk by reason and sums to junkMemoryIds', (
   const b = memoryJunkBreakdown(mems)
   expect(b).toEqual({ total: 4, screenSynth: 1, appIndex: 1, meta: 1, duplicate: 1 })
   expect(b.total).toBe(junkMemoryIds(mems).length)
-})
-
-it('cloud rule only prunes TRULY empty convos, never merely-short ones', () => {
-  const convos: SweepConvo[] = [
-    { id: 'cShort', source: 'cloud', text: 'You: quick note here' }, // 3 words — KEEP (could be a real phone note)
-    { id: 'cEmpty', source: 'cloud', text: '   ' }, // no words — drop
-    { id: 'lShort', source: 'local', kind: 'recording', text: 'You: quick note here' } // 3 words local — drop (our fragment)
-  ]
-  const plan = planRetention(convos, [])
-  expect(plan.cloudConvoIds).toEqual(['cEmpty'])
-  expect(plan.localConvoIds).toEqual(['lShort'])
 })

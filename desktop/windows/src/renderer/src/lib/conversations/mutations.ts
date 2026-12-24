@@ -4,6 +4,7 @@
 // rows may be passed here — local-only/chat rows have no backend id (see
 // isCloudBacked in filtering.ts).
 
+import type { AxiosRequestConfig } from 'axios'
 import { omiApi } from '../apiClient'
 import type { MergeConversationsResponse } from '../omiApi.generated'
 
@@ -24,6 +25,15 @@ export async function moveConversationToFolder(id: string, folderId: string | nu
  *  window.omi.updateLocalConversationTitle instead. */
 export async function setConversationTitle(id: string, title: string): Promise<void> {
   await omiApi.patch(`/v1/conversations/${id}/title`, null, { params: { title } })
+}
+
+/** Only for the detail confirmation and list delete after the Undo window. */
+export async function deleteCloudConversation(id: string, canSend: () => boolean): Promise<void> {
+  const config: AxiosRequestConfig & { __canSend: () => boolean } = {
+    headers: { 'X-Omi-Delete-Intent': 'manual' },
+    __canSend: canSend
+  }
+  await omiApi.delete(`/v1/conversations/${id}`, config)
 }
 
 /** Mac's "Copy link" (APIClient.getConversationShareLink): flip the conversation

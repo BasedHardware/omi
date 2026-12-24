@@ -11,6 +11,7 @@ import {
   Trash2,
   Target
 } from 'lucide-react'
+import { runRetentionSweep } from '../../../lib/retentionSweep'
 import { runScreenSynthesisOnce } from '../../../lib/screenSynthesis'
 import { BUILT_IN_EXCLUDED_APPS } from '../../../../../shared/rewindExclusions'
 import { SettingRow } from '../SettingRow'
@@ -43,6 +44,7 @@ export function RewindTab(): React.JSX.Element {
   const changeRetention = (mode: 'off' | 'dry-run' | 'live'): void => {
     setRetention(mode)
     setPreferences({ retentionMode: mode })
+    if (mode === 'dry-run') void runRetentionSweep('manual')
   }
 
   useEffect(() => {
@@ -107,7 +109,7 @@ export function RewindTab(): React.JSX.Element {
       <SettingRow
         icon={Trash2}
         title="Auto-cleanup"
-        subtitle="Remove empty conversations and junk memories. Preview logs what it would delete; switch to Delete to apply."
+        subtitle="Remove local copies of short synced recordings and junk memories. Cloud conversations are kept. Preview logs what would be removed."
         keywords="retention cleanup delete conversations memories sweep"
       >
         <div className="flex gap-1">
