@@ -248,6 +248,7 @@ class StrictFirestoreDocument:
                 [
                     'external_data',
                     'created_at',
+                    'started_at',
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',

@@ -35,6 +35,7 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 			store, bench, ref := quietFixture(t)
 			start := store.Clock.Now()
 			row := read(t, bench, conversationPath)
+			row["started_at"] = start.UTC()
 			delete(row, "transcript_segments")
 			row["record_lane_owner"], row["server_batch_audio_closed"], row["server_batch_audio_received"] = "batch_live_v1", true, false
 			row["private_cloud_sync_enabled"] = true
@@ -54,6 +55,9 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 			tombstone := "users/" + ref.Owner + "/deleted_conversations/" + ref.ID
 			if bench.Exists(t, benchPath(ref)) == tc.proof || bench.Exists(t, tombstone) != tc.proof {
 				t.Fatalf("incorrect deletion with storage proof=%t", tc.proof)
+			}
+			if tc.proof && read(t, bench, tombstone)["started_at"] != start.UTC() {
+				t.Fatal("quiet cleanup lost recording start")
 			}
 		})
 	}
