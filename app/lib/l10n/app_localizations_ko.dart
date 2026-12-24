@@ -15121,7 +15121,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi는 계속 녹음 중입니다.';
+  String get freeCapBody => '무료 클라우드 전사가 일시 중지되었습니다.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15136,10 +15136,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get freeCapProWaiting => '대기 중인 녹음을 전사합니다';
 
   @override
-  String get planChoiceRowTitle => 'Omi는 계속 녹음 중입니다';
+  String get planChoiceRowTitle => '전사를 이어갈 방법을 선택하세요';
 
   @override
-  String get planChoiceRowSubtitle => '전사를 이어갈 방법을 선택하세요';
+  String get planChoiceRowSubtitle => 'Omi Pro 또는 이 휴대폰에서';
 
   @override
   String get freeCapPhoneSubtitle => '무료. 다시 전환할 때까지 유지됩니다.';
@@ -15839,7 +15839,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitle => '안전하게 보관됨 · 잠금 해제하여 읽기';
 
   @override
-  String get homeLockedSubtitleNoPlans => '안전하게 보관 · 처리하려면 업그레이드';
+  String get homeLockedSubtitleNoPlans => '안전하게 보관 중 · 처리 일시 중지';
 
   @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';

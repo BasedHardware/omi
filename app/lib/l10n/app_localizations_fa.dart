@@ -15336,7 +15336,7 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi همچنان در حال ضبط است.';
+  String get freeCapBody => 'رونویسی رایگان شما در فضای ابری موقتاً متوقف شده است.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15351,10 +15351,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get freeCapProWaiting => 'ضبط‌های در انتظار شما را رونویسی می‌کند';
 
   @override
-  String get planChoiceRowTitle => 'Omi همچنان در حال ضبط است';
+  String get planChoiceRowTitle => 'انتخاب کنید رونویسی چگونه ادامه پیدا کند';
 
   @override
-  String get planChoiceRowSubtitle => 'انتخاب کنید رونویسی چگونه ادامه پیدا کند';
+  String get planChoiceRowSubtitle => 'Omi Pro یا روی این گوشی';
 
   @override
   String get freeCapPhoneSubtitle => 'رایگان. تا وقتی برنگردید روشن می‌ماند.';
@@ -16069,7 +16069,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeLockedSubtitle => 'ایمن نگهداری شده · برای خواندن باز کنید';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'ایمن نگه داشته شده · برای پردازش ارتقا دهید';
+  String get homeLockedSubtitleNoPlans => 'در جای امن · پردازش موقتاً متوقف است';
 
   @override
   String get homeTakingLonger => 'بیشتر از معمول طول می‌کشد';

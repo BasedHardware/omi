@@ -15253,7 +15253,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'لا يزال Omi يسجّل.';
+  String get freeCapBody => 'توقف النسخ السحابي المجاني مؤقتًا.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15268,10 +15268,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get freeCapProWaiting => 'يفرّغ تسجيلاتك المنتظرة';
 
   @override
-  String get planChoiceRowTitle => 'لا يزال Omi يسجّل';
+  String get planChoiceRowTitle => 'اختر كيف تواصل التفريغ';
 
   @override
-  String get planChoiceRowSubtitle => 'اختر كيف تواصل التفريغ';
+  String get planChoiceRowSubtitle => 'Omi Pro أو على هذا الهاتف';
 
   @override
   String get freeCapPhoneSubtitle => 'مجاني. يبقى مفعّلًا حتى تعود.';
@@ -15980,7 +15980,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get homeLockedSubtitle => 'محفوظة بأمان · افتح القفل للقراءة';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · قم بالترقية للمعالجة';
+  String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · المعالجة متوقفة مؤقتًا';
 
   @override
   String get homeTakingLonger => 'يستغرق وقتًا أطول من المعتاد';

@@ -15402,7 +15402,7 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi ఇంకా రికార్డ్ చేస్తోంది.';
+  String get freeCapBody => 'మీ ఉచిత క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ తాత్కాలికంగా ఆగింది.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15417,10 +15417,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get freeCapProWaiting => 'వేచి ఉన్న మీ రికార్డింగ్‌లను ట్రాన్స్‌క్రైబ్ చేస్తుంది';
 
   @override
-  String get planChoiceRowTitle => 'Omi ఇంకా రికార్డ్ చేస్తోంది';
+  String get planChoiceRowTitle => 'ట్రాన్స్‌క్రిప్షన్ ఎలా కొనసాగించాలో ఎంచుకోండి';
 
   @override
-  String get planChoiceRowSubtitle => 'ట్రాన్స్‌క్రిప్షన్ ఎలా కొనసాగించాలో ఎంచుకోండి';
+  String get planChoiceRowSubtitle => 'Omi Pro లేదా ఈ ఫోన్‌లో';
 
   @override
   String get freeCapPhoneSubtitle => 'ఉచితం. మీరు తిరిగి మార్చే వరకు ఆన్‌లో ఉంటుంది.';
@@ -16139,7 +16139,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get homeLockedSubtitle => 'సురక్షితంగా ఉంచబడింది · చదవడానికి అన్‌లాక్ చేయండి';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'సురక్షితంగా ఉంచబడింది · ప్రక్రియ చేయడానికి అప్‌గ్రేడ్ చేయండి';
+  String get homeLockedSubtitleNoPlans => 'సురక్షితంగా ఉంది · ప్రాసెసింగ్ ఆగింది';
 
   @override
   String get homeTakingLonger => 'సాధారణం కంటే ఎక్కువ సమయం పడుతోంది';

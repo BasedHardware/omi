@@ -15090,7 +15090,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi 仍在录音。';
+  String get freeCapBody => '免费云端转录已暂停。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15105,10 +15105,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get freeCapProWaiting => '转录你等待中的录音';
 
   @override
-  String get planChoiceRowTitle => 'Omi 仍在录音';
+  String get planChoiceRowTitle => '选择继续转录的方式';
 
   @override
-  String get planChoiceRowSubtitle => '选择继续转录的方式';
+  String get planChoiceRowSubtitle => '使用 Omi Pro 或在本机转录';
 
   @override
   String get freeCapPhoneSubtitle => '免费。在你切换回来之前保持开启。';
@@ -15805,7 +15805,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeLockedSubtitle => '已妥善保存 · 解锁后可阅读';
 
   @override
-  String get homeLockedSubtitleNoPlans => '已妥善保存 · 升级后处理';
+  String get homeLockedSubtitleNoPlans => '已安全保存 · 处理已暂停';
 
   @override
   String get homeTakingLonger => '耗时比平时更长';

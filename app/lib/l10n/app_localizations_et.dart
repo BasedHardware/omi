@@ -15335,7 +15335,7 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi salvestab edasi.';
+  String get freeCapBody => 'Tasuta transkribeerimine pilves on peatatud.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15350,10 +15350,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get freeCapProWaiting => 'Transkribeerib ootel salvestused';
 
   @override
-  String get planChoiceRowTitle => 'Omi salvestab edasi';
+  String get planChoiceRowTitle => 'Vali, kuidas transkribeerimist jätkata';
 
   @override
-  String get planChoiceRowSubtitle => 'Vali, kuidas transkribeerimist jätkata';
+  String get planChoiceRowSubtitle => 'Omi Pro või selles telefonis';
 
   @override
   String get freeCapPhoneSubtitle => 'Tasuta. Jääb sisse, kuni lülitad tagasi.';
@@ -16069,7 +16069,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get homeLockedSubtitle => 'Turvaliselt hoitud · ava lugemiseks';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Turvaliselt talletatud · mine üle kõrgemale paketile töötlemiseks';
+  String get homeLockedSubtitleNoPlans => 'Turvaliselt salvestatud · töötlemine peatatud';
 
   @override
   String get homeTakingLonger => 'Võtab tavapärasest rohkem aega';

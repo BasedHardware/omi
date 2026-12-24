@@ -21,6 +21,7 @@ import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
+import '../helpers/real_fonts.dart';
 import '../support/fake_play_billing.dart';
 
 const _atCap =
@@ -184,6 +185,8 @@ Widget _app(Widget child, {Locale locale = const Locale('en'), double textScale 
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadFonts);
   setUp(() async {
     SuperwallGate.resetForTesting();
     SharedPreferences.setMockInitialValues({});
@@ -328,6 +331,8 @@ void main() {
       addTearDown(usage.dispose);
       await _open(tester, usage);
       expect(find.text('Choose how to keep transcribing'), findsOneWidget);
+      expect(find.text('Your free cloud transcription has paused.'), findsOneWidget);
+      expect(find.text('Omi is still recording.'), findsNothing);
       final titleRect = tester.getRect(find.text('Choose how to keep transcribing'));
       final closeRect = tester.getRect(find.byType(OmiCloseButton));
       expect(titleRect.top, lessThan(closeRect.bottom), reason: 'title sits in the sheet header next to close X');
@@ -385,6 +390,35 @@ void main() {
         expect(sheetTitle.didExceedMaxLines, isFalse, reason: 'sheet title must not truncate at AX5');
         expect(find.byKey(const Key('free_cap_upgrade')), findsOneWidget);
         expect(tester.takeException(), isNull);
+      });
+    }
+
+    for (final scale in [1.0, 1.6, 53 / 17]) {
+      testWidgets('Pro price and action precede benefits only at large text ($scale)', (tester) async {
+        tester.view.physicalSize = const Size(402, 874);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final usage = _Usage(trialEligible: true)..debugSetAvailablePlans(_catalog());
+        addTearDown(usage.dispose);
+        await _open(tester, usage, textScale: scale);
+        final upgrade = tester.getRect(find.byKey(const Key('free_cap_upgrade')));
+        final price = tester.getRect(find.byKey(const Key('free_cap_price')));
+        expect(upgrade.bottom, lessThan(price.top));
+        expect(price.bottom, lessThanOrEqualTo(tester.getRect(find.byType(OmiSheetScaffold)).bottom));
+        for (final benefit in [
+          'Unlimited cloud transcription',
+          'Best accuracy',
+          'Transcribes your waiting recordings'
+        ]) {
+          final rect = tester.getRect(find.text(benefit));
+          if (scale >= 1.6) {
+            expect(price.bottom, lessThan(rect.top));
+          } else {
+            expect(rect.bottom, lessThan(upgrade.top));
+          }
+        }
+        expect(price.bottom, lessThan(tester.getTopLeft(find.byKey(const Key('free_cap_phone'))).dy));
       });
     }
 

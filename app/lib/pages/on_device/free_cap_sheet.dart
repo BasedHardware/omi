@@ -39,7 +39,7 @@ Future<FreeCapChoice?> showFreeCapSheet(
   final listenable = usage == null ? null : Listenable.merge([usage, SuperwallGate.stateRevision]);
   return showOmiSheet<FreeCapChoice>(
     context: context,
-    title: context.l10n.planChoiceRowSubtitle,
+    title: context.l10n.planChoiceRowTitle,
     padding: EdgeInsets.zero,
     builder: (sheetContext) {
       FreeCapSheet sheet() => FreeCapSheet(
@@ -187,6 +187,21 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final offer = widget.offer;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final body = Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4));
+    final benefits = [
+      for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
+        Padding(
+          padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+          child: Row(
+            children: [
+              Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
+              const SizedBox(width: OmiSpacing.sm),
+              Expanded(child: Text(line, style: OmiType.subhead)),
+            ],
+          ),
+        ),
+    ];
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: OmiSpacing.md),
       child: Column(
@@ -197,26 +212,17 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
-                const SizedBox(height: OmiSpacing.lg),
+                if (!largeText) ...[body, const SizedBox(height: OmiSpacing.lg)],
                 Column(
                   key: const Key('free_cap_pro'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(l10n.omiProPlanName, style: OmiType.headline),
                     const SizedBox(height: OmiSpacing.sm),
-                    for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
-                        child: Row(
-                          children: [
-                            Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
-                            const SizedBox(width: OmiSpacing.sm),
-                            Expanded(child: Text(line, style: OmiType.subhead)),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: OmiSpacing.sm),
+                    if (!largeText) ...[
+                      ...benefits,
+                      const SizedBox(height: OmiSpacing.sm),
+                    ],
                     OmiButton(
                       key: const Key('free_cap_upgrade'),
                       label: _upgradeLabel(context),
@@ -236,6 +242,12 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
                           style: OmiType.footnote,
                         ),
                       ),
+                    ],
+                    if (largeText) ...[
+                      const SizedBox(height: OmiSpacing.md),
+                      body,
+                      const SizedBox(height: OmiSpacing.sm),
+                      ...benefits,
                     ],
                   ],
                 ),

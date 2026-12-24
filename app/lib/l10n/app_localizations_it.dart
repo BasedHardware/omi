@@ -15415,7 +15415,7 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi continua a registrare.';
+  String get freeCapBody => 'La trascrizione gratuita nel cloud è in pausa.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15430,10 +15430,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get freeCapProWaiting => 'Trascrive le registrazioni in attesa';
 
   @override
-  String get planChoiceRowTitle => 'Omi continua a registrare';
+  String get planChoiceRowTitle => 'Scegli come continuare la trascrizione';
 
   @override
-  String get planChoiceRowSubtitle => 'Scegli come continuare la trascrizione';
+  String get planChoiceRowSubtitle => 'Omi Pro o su questo telefono';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Resta attivo finché non torni indietro.';
@@ -16155,7 +16155,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get homeLockedSubtitle => 'Conservate al sicuro · sblocca per leggere';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Al sicuro · passa a un piano superiore per elaborarle';
+  String get homeLockedSubtitleNoPlans => 'Al sicuro · elaborazione in pausa';
 
   @override
   String get homeTakingLonger => 'Richiede più tempo del solito';

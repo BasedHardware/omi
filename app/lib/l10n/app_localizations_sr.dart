@@ -15347,7 +15347,7 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi и даље снима.';
+  String get freeCapBody => 'Бесплатна транскрипција у облаку је паузирана.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15362,10 +15362,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get freeCapProWaiting => 'Транскрибује ваше снимке на чекању';
 
   @override
-  String get planChoiceRowTitle => 'Omi и даље снима';
+  String get planChoiceRowTitle => 'Изаберите како да наставите са транскрипцијом';
 
   @override
-  String get planChoiceRowSubtitle => 'Изаберите како да наставите са транскрипцијом';
+  String get planChoiceRowSubtitle => 'Omi Pro или на овом телефону';
 
   @override
   String get freeCapPhoneSubtitle => 'Бесплатно. Остаје укључено док се не вратите.';
@@ -16082,7 +16082,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get homeLockedSubtitle => 'Безбедно сачувано · откључајте да бисте прочитали';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Безбедно сачувани · надогради за обраду';
+  String get homeLockedSubtitleNoPlans => 'На сигурном · обрада је паузирана';
 
   @override
   String get homeTakingLonger => 'Траје дуже него обично';

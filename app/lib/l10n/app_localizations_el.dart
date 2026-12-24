@@ -15441,7 +15441,7 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Το Omi συνεχίζει την εγγραφή.';
+  String get freeCapBody => 'Η δωρεάν μεταγραφή στο cloud έχει τεθεί σε παύση.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15456,10 +15456,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get freeCapProWaiting => 'Μεταγράφει τις εγγραφές σας σε αναμονή';
 
   @override
-  String get planChoiceRowTitle => 'Το Omi συνεχίζει την εγγραφή';
+  String get planChoiceRowTitle => 'Επιλέξτε πώς θα συνεχιστεί η μεταγραφή';
 
   @override
-  String get planChoiceRowSubtitle => 'Επιλέξτε πώς θα συνεχιστεί η μεταγραφή';
+  String get planChoiceRowSubtitle => 'Omi Pro ή σε αυτό το τηλέφωνο';
 
   @override
   String get freeCapPhoneSubtitle => 'Δωρεάν. Παραμένει ενεργό μέχρι να επιστρέψετε.';
@@ -16187,7 +16187,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ασφαλώς αποθηκευμένη · ξεκλειδώστε για ανάγνωση';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Διατηρούνται με ασφάλεια · αναβαθμίστε για επεξεργασία';
+  String get homeLockedSubtitleNoPlans => 'Σε ασφαλή αποθήκευση · επεξεργασία σε παύση';
 
   @override
   String get homeTakingLonger => 'Αργεί περισσότερο από το συνηθισμένο';

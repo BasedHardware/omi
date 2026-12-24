@@ -15377,7 +15377,7 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi masih merakam.';
+  String get freeCapBody => 'Transkripsi awan percuma anda dijeda.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15392,10 +15392,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get freeCapProWaiting => 'Mentranskripsi rakaman anda yang menunggu';
 
   @override
-  String get planChoiceRowTitle => 'Omi masih merakam';
+  String get planChoiceRowTitle => 'Pilih cara untuk terus mentranskripsi';
 
   @override
-  String get planChoiceRowSubtitle => 'Pilih cara untuk terus mentranskripsi';
+  String get planChoiceRowSubtitle => 'Omi Pro atau pada telefon ini';
 
   @override
   String get freeCapPhoneSubtitle => 'Percuma. Kekal aktif sehingga anda bertukar semula.';
@@ -16115,7 +16115,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get homeLockedSubtitle => 'Disimpan dengan selamat · buka kunci untuk baca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · naik taraf untuk diproses';
+  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · pemprosesan dijeda';
 
   @override
   String get homeTakingLonger => 'Mengambil masa lebih lama daripada biasa';

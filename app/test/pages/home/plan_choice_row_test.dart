@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:package_info_plus/package_info_plus.dart';
@@ -187,7 +188,8 @@ void main() {
   group('the row', () {
     testWidgets('asks with the limit sheet\'s own words, opens the choice, and cannot be swiped away', (tester) async {
       final opened = await _pump(tester, _response(allowance: _credit));
-      expect(find.text("Omi is still recording"), findsOneWidget);
+      expect(find.text('Omi is still recording'), findsNothing);
+      expect(find.text('Omi Pro or on this phone'), findsOneWidget);
       expect(find.text('Choose how to keep transcribing'), findsOneWidget);
       await tester.drag(_row, const Offset(-600, 0));
       await tester.pumpAndSettle();
@@ -197,6 +199,22 @@ void main() {
       expect(opened, hasLength(1));
       // Looking is not choosing: the question stays.
       expect(_row, findsOneWidget);
+    });
+
+    testWidgets('the full choice and both options fit at AX5', (tester) async {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 53 / 17;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pump(tester, _response());
+      for (final text in ['Choose how to keep transcribing', 'Omi Pro or on this phone']) {
+        final paragraph = tester.renderObject<RenderParagraph>(find.text(text));
+        expect(paragraph.didExceedMaxLines, isFalse, reason: text);
+        expect(paragraph.maxLines, isNull);
+      }
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('says the phone took over, and leaves once that is seen', (tester) async {

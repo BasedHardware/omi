@@ -15270,7 +15270,7 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi ยังบันทึกอยู่';
+  String get freeCapBody => 'การถอดเสียงฟรีบนคลาวด์ของคุณหยุดชั่วคราว';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15285,10 +15285,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get freeCapProWaiting => 'ถอดเสียงไฟล์บันทึกที่รออยู่';
 
   @override
-  String get planChoiceRowTitle => 'Omi ยังบันทึกอยู่';
+  String get planChoiceRowTitle => 'เลือกวิธีถอดเสียงต่อ';
 
   @override
-  String get planChoiceRowSubtitle => 'เลือกวิธีถอดเสียงต่อ';
+  String get planChoiceRowSubtitle => 'Omi Pro หรือบนโทรศัพท์นี้';
 
   @override
   String get freeCapPhoneSubtitle => 'ฟรี เปิดใช้ไว้จนกว่าคุณจะเปลี่ยนกลับ';
@@ -16000,7 +16000,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeLockedSubtitle => 'เก็บไว้อย่างปลอดภัย · ปลดล็อกเพื่ออ่าน';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'เก็บไว้อย่างปลอดภัย · อัปเกรดเพื่อประมวลผล';
+  String get homeLockedSubtitleNoPlans => 'เก็บไว้อย่างปลอดภัย · หยุดประมวลผลชั่วคราว';
 
   @override
   String get homeTakingLonger => 'ใช้เวลานานกว่าปกติ';

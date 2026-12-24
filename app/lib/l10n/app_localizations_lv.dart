@@ -15373,7 +15373,7 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi joprojām ieraksta.';
+  String get freeCapBody => 'Bezmaksas transkribēšana mākonī ir apturēta.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15388,10 +15388,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get freeCapProWaiting => 'Transkribē jūsu gaidošos ierakstus';
 
   @override
-  String get planChoiceRowTitle => 'Omi joprojām ieraksta';
+  String get planChoiceRowTitle => 'Izvēlieties, kā turpināt transkribēšanu';
 
   @override
-  String get planChoiceRowSubtitle => 'Izvēlieties, kā turpināt transkribēšanu';
+  String get planChoiceRowSubtitle => 'Omi Pro vai šajā tālrunī';
 
   @override
   String get freeCapPhoneSubtitle => 'Bez maksas. Paliek ieslēgts, līdz pārslēdzat atpakaļ.';
@@ -16107,7 +16107,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get homeLockedSubtitle => 'Uzglabātas drošībā · atbloķēt lasīšanai';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Droši saglabāti · jauniniet, lai apstrādātu';
+  String get homeLockedSubtitleNoPlans => 'Droši saglabāts · apstrāde apturēta';
 
   @override
   String get homeTakingLonger => 'Aizņem vairāk laika nekā parasti';
