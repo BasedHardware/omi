@@ -46,13 +46,17 @@ def _row(world, job):
 
 
 def _redrive(monkeypatch, old, world):
-    # Run ordinary dispatch with the pre-PR jobs API while delayed execution
-    # is closed. Only Cloud Tasks transport and probing are replaced.
+    # Run ordinary dispatch with the pre-PR jobs API, which has no delayed queue
+    # to read. Only Cloud Tasks transport and probing are replaced.
     from utils.conversations import deletion_batch_purge as reconcile
 
     queued = []
+    ordinary_due = old.jobs.due_jobs
     with monkeypatch.context() as scoped:
         scoped.setattr(reconcile, 'purge_jobs', old.jobs)
+        scoped.setattr(
+            old.jobs, 'due_jobs', lambda *, post_window=False, **kwargs: [] if post_window else ordinary_due(**kwargs)
+        )
         scoped.setattr(reconcile, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_consumer_ready', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_task_pending', lambda *a, **k: False)
@@ -373,7 +377,7 @@ def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old
     accepted = set()
     deliveries = []
 
-    def send(_target, payload):
+    def send(_target, payload, *, read_timeout):
         identity = (payload['uid'], payload['conversation_id'])
         deliveries.append(identity)
         accepted.add(identity)
@@ -418,3 +422,38 @@ def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old
     assert go_conversation_purge.reconcile() == 0
     assert deliveries == [(world.uid, cid)] * 2
     assert accepted == {(world.uid, cid)}
+
+
+def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
+    from database import conversation_tombstones, go_conversation_purge
+
+    rows = world.client.collection(f'users/{world.uid}/conversations')
+    source, survivor = rows.document('source'), rows.document('survivor')
+    source.set({go_conversation_purge.GO_SESSION_BINDING: 'synthetic-session', 'transcript_segments': ['words']})
+    survivor.set({'status': 'completed'})
+
+    def notices():
+        jobs_ref = world.client.collection(jobs.COLLECTION).stream()
+        return [row.get('conversation_id') for row in jobs_ref if 'go_notice_due_at' in row.to_dict()]
+
+    go_conversation_purge.delete_document(world.client, source, world.uid, 'source', 'survivor')
+    assert notices() == []
+    redirect = source.get().to_dict()
+    redirect.pop('home_source_version', None)  # the commit hook stamps every conversation write
+    assert redirect == {
+        'id': 'source',
+        'deleted': True,
+        'discarded': True,
+        'sync_merged_into': 'survivor',
+        'sync_content_revision': 1,
+        go_conversation_purge.GO_SESSION_BINDING: 'synthetic-session',
+    }
+    merged = survivor.get().to_dict()
+    merged.pop('home_source_version', None)
+    assert merged == {'status': 'completed', 'sync_merged_from': ['source']}
+
+    conversation_tombstones.accept_deletion(uid=world.uid, conversation_id='survivor', firestore_client=world.client)
+    for donor in survivor.get().get('sync_merged_from'):
+        go_conversation_purge.delete_document(world.client, rows.document(donor), world.uid, donor)
+    assert notices() == ['source']
+    assert not source.get().exists

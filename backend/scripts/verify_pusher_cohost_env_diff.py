@@ -113,6 +113,8 @@ _BATCH_PIPELINE_LISTEN_ONLY = frozenset(
         # Held expiry/requeue is owned by main.py maintenance/RPC and GPU workers;
         # pusher does not run the held maintenance loop or worker failure writer.
         'BATCH_HELD_DEAD_LETTER_ENABLED',
+        # Go usage is published by the enrichment route, which only main.py mounts.
+        'BATCH_GO_USAGE_PUBLISH_ENABLED',
         # The hourly census runs on the same main.py held maintenance lane.
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
         # main.py owns the record intake drain; pusher.main never starts it.
@@ -242,7 +244,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "GEMINI_API_KEY",
             "GROQ_API_KEY",
             "HOSTED_PUSHER_API_URL",
-            "HOSTED_TRANSLATION_API_URL",
             "HOSTED_VAD_API_URL",
             "LISTEN_FINALIZATION_BYOK_ABANDONMENT_ENABLED",
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",
@@ -521,7 +522,7 @@ SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     # The 1% windowed-TDT canary is listen-only. Pusher retains its streaming
     # and prerecorded policy while allocated listen sessions may lead with TDT.
     # Backend-listen also owns the queue-age publisher; pusher remains disabled.
-    "prod": frozenset({"BUCKET_SPEECH_PROFILES", "DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
+    "prod": frozenset({"DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
 }
 
 

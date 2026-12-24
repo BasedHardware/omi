@@ -108,6 +108,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // An account whose recordings are all older history has no warm row.
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
         _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid);
+        final singleRowRetry = _singleRowRetry(context, syncProvider, ringFirmware: ringFirmware);
+        final rowShowsError = syncState.hasError &&
+            SyncProvider.isPendingUploadError(syncState.errorMessage) &&
+            singleRowRetry &&
+            (syncState.failedWal == null || syncProvider.retryableAttentionWals.contains(syncState.failedWal));
         final blocks = hasAnyRecording && _filter == WalDisplayFilter.synced
             // Older history lives in wal_index.sqlite; loaded pages join the list in place.
             ? _synced.of(history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
@@ -134,7 +139,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
-                    if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
+                    if (syncState.hasError && !rowShowsError) ...[
+                      const SizedBox(height: 16),
+                      _buildErrorCard(syncState, syncProvider),
+                    ],
                     if (ringFirmware && ringStatus != null) ...[
                       const SizedBox(height: 16),
                       DeviceStorageCard(status: ringStatus),
@@ -143,8 +151,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(
-                          walSeconds(syncProvider.derivedWals.pendingWork.where((w) => !walIsConversationCopy(w)))),
+                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -166,6 +173,18 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
   // Overall status card
   // ─────────────────────────────────────────
+
+  // The Synced tab hides Pending rows, AX5 pushes rows below the fold, and
+  // waiting or ring audio or custom transcription still need the card action.
+  bool _singleRowRetry(BuildContext context, SyncProvider p, {required bool ringFirmware}) =>
+      _filter == WalDisplayFilter.pending &&
+      _pending.attentionCount == 1 &&
+      _pending.retryableCount == 1 &&
+      _pending.rows.length == 1 &&
+      _pending.rows.single.wals.every(walRetryCanHelp) &&
+      (!ringFirmware || p.readyRingSeconds == 0) &&
+      MediaQuery.textScalerOf(context).scale(1) < 1.6 &&
+      !SharedPreferencesUtil().useCustomStt;
 
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
@@ -258,7 +277,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       } else {
         final job = p.offlineServerProcessingSeconds;
         title = amounts.transcribingSeconds > 0
-            ? '${l.syncDetailsTranscribing} · ${dur(amounts.transcribingSeconds)}'
+            ? '${l.syncSectionUploaded} · ${dur(amounts.transcribingSeconds)}'
             : l.syncCardProcessing;
         subtitle = l.syncProcessingBackgroundHint;
         barStep = SyncStep.transcribe;
@@ -269,7 +288,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
-      if (p.retryableAttentionWals.isNotEmpty) {
+      if (!_singleRowRetry(context, p, ringFirmware: ringFirmware) && p.retryableAttentionWals.isNotEmpty) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
@@ -987,7 +1006,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       final label = walsAwaitServerConfirmation(block ?? [wal])
           ? context.l10n.deviceUploadsWaitingOnServer
-          : context.l10n.syncDetailsTranscribing;
+          : context.l10n.syncSectionUploaded;
       return (OmiColors.textSecondary, label);
     }
     if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
@@ -1105,7 +1124,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       case WalSyncDisplayState.syncing:
         return (OmiColors.textSecondary, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusBackingUp);
       case WalSyncDisplayState.uploaded:
-        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.syncDetailsTranscribing);
+        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.syncSectionUploaded);
       case WalSyncDisplayState.waiting:
         return (OmiColors.textTertiary, FontAwesomeIcons.cloudArrowUp, context.l10n.syncStatusWaiting);
       case WalSyncDisplayState.retrying:

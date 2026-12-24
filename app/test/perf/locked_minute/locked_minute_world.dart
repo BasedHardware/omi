@@ -28,13 +28,16 @@ import 'package:omi/services/devices/connectors/device_connection.dart' show Rin
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart' show PureSocketStatus;
+import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart' show BatchLiveContext;
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
-import 'package:omi/services/wals/local_wal_sync.dart' show UnacknowledgedDiskWals;
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/services/wals/wal_active_slices.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
@@ -59,7 +62,7 @@ final lockedMinutePendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceT
 /// [timerSites] splits `timer_fires` by the app code that created each timer.
 class LockedMinuteRun {
   LockedMinuteRun(this.historyRows, this.counters, this.timerSites, this.scenario, this.lockedSeconds,
-      {this.batchSyncSites = const {}, this.listingSites = const {}});
+      {this.batchSyncSites = const {}, this.listingSites = const {}, this.preferenceKeys = const {}});
 
   final int historyRows;
   final Map<String, int> counters;
@@ -74,6 +77,9 @@ class LockedMinuteRun {
 
   /// Where `directory_listings` came from.
   final Map<String, int> listingSites;
+
+  /// `preference_writes` by key.
+  final Map<String, int> preferenceKeys;
 }
 
 /// Runs the locked scenario: [syncedHistory] uploaded recordings and
@@ -191,6 +197,8 @@ Future<LockedMinuteRun> _run(
   world.scheduler.onFire = (timer) => counts.fire(timer.site ?? timer.label);
   _observeWorkers(counts);
   AnalyticsManager.resetForTesting();
+  // Its once-a-minute stamp follows the virtual clock, which starts over with every run.
+  SyncHealthWatchdog.instance.resetForTesting();
   AnalyticsManager.configure(_CountingAnalytics());
 
   final link = ScriptedDeviceConnection();
@@ -206,16 +214,7 @@ Future<LockedMinuteRun> _run(
             directory: temp,
             now: world.clock.now,
             maxBytes: batchMaxBytes ?? 256 * 1024 * 1024,
-            pendingPublishedUsage: () {
-              if (!phone.fleetInventoryReady) return null;
-              var files = 0, bytes = 0;
-              for (final wal in phone.unacknowledgedDiskWals()) {
-                if (!MobileBatchBuffer.isBatchAudioPath(wal.filePath ?? '')) continue;
-                files++;
-                bytes += wal.storageTotalBytes;
-              }
-              return (files: files, bytes: bytes);
-            },
+            pendingPublishedUsage: () => phone.fleetInventoryReady ? phone.unacknowledgedBatchUsage : null,
             publish: (wal) async {
               await phone.addExternalWal(wal, admittedGeneration: phone.sessionGeneration);
               unawaited(world.coordinator.wake(WakeTrigger.mobileBatchReady));
@@ -267,6 +266,19 @@ Future<LockedMinuteRun> _run(
       return world.coordinator.wake(WakeTrigger.parkedUplinkBurst);
     };
 
+    // File, isolate and SQLite work runs in real time. Finish what this virtual second started before the
+    // next one begins, or a slow machine coalesces timers and saves that a fast one does not, and the two
+    // history sizes no longer do comparable work.
+    Future<void> finishRealIo() async {
+      for (var round = 0; round < 3; round++) {
+        await phone.testQueueWalIo(Future.value());
+        await batch.buffer.pending;
+        await batch.buffer.rescanIdle;
+        await WalFileManager.indexIdleForTesting();
+        await world.settle();
+      }
+    }
+
     var seq = 0;
     Future<void> stream(Duration span, void Function(int second) afterSecond) async {
       for (var second = 0; second < span.inSeconds; second++) {
@@ -276,11 +288,24 @@ Future<LockedMinuteRun> _run(
           // Packets arrive 20 ms apart: let the batch lane's VAD queue (32 deep) drain as it would.
           if (standardBatch && i % 8 == 7) await Future<void>.delayed(Duration.zero);
         }
+        if (standardBatch) {
+          // A seal publishes on a real worker and can wake the coordinator.
+          // Keep it and refusal rescans in the second that started them.
+          await batch.pendingInference;
+          await batch.buffer.pending;
+          await batch.buffer.rescanIdle;
+        }
         await world.elapse(const Duration(seconds: 1));
+        await finishRealIo();
         if (standardBatch) {
           grants.answer(world);
           await world.settle();
+          // Even the first state reply can start the journal's disk scan.
+          await batch.pendingInitialization;
         }
+        // The custody timer queues a SQLite write without returning its Future.
+        // Finish it before virtual time can reach the next pendant drain.
+        await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
         afterSecond(second + 1);
       }
     }
@@ -306,6 +331,9 @@ Future<LockedMinuteRun> _run(
     if (standardBatch) ListenClientState.instance.onLifecycle(AppLifecycleState.paused);
     world.coordinator.setForeground(false);
     visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
+    // Pause enqueues a tail seal outside the timer and coordinator queues.
+    await phone.testWalIoQuiescent;
+    await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
     final framesBefore = await _walFrames(world);
     int? parkedAt;
     await stream(locked, (second) {
@@ -329,7 +357,9 @@ Future<LockedMinuteRun> _run(
     if (standardBatch) counts.scenario['batch_frames_appended'] = counts.counters['batch_appends'] ?? 0;
     return LockedMinuteRun(
         syncedHistory, Map.of(counts.counters), Map.of(counts.timerSites), Map.of(counts.scenario), locked.inSeconds,
-        batchSyncSites: Map.of(counts.batchSyncSites), listingSites: Map.of(counts.listingSites));
+        batchSyncSites: Map.of(counts.batchSyncSites),
+        listingSites: Map.of(counts.listingSites),
+        preferenceKeys: Map.of(counts.preferenceKeys));
   } finally {
     detail.dispose();
     sync.dispose();
@@ -339,9 +369,9 @@ Future<LockedMinuteRun> _run(
     router.scheduler = null;
     // Finish the last batch publication while the WAL is still available.
     await batch.close();
-    await world.dispose();
-    // Disconnect queues a deferred SQLite checkpoint, even after the last frame.
+    // The disconnect checkpoint needs the path provider that dispose removes.
     await PendantRingCustody.shared.flush();
+    await world.dispose();
     await WalFileManager.resetIndexStoreForTesting();
     AnalyticsManager.resetForTesting();
   }
@@ -412,6 +442,7 @@ class _Counts implements IoCounter {
   final timerSites = <String, int>{};
   final batchSyncSites = <String, int>{};
   final listingSites = <String, int>{};
+  final preferenceKeys = <String, int>{};
   late int _offUiStart;
   late int _offUiFallbackStart;
   late int _spawnStart;
@@ -422,6 +453,9 @@ class _Counts implements IoCounter {
   late int _socketSendStart;
   late int _socketConnectStart;
   late int _batchScanStart;
+  late int _sliceBuildStart;
+  late int _drainScanStart;
+  late int _waitHashStart;
   bool _counting = false;
 
   @override
@@ -469,10 +503,14 @@ class _Counts implements IoCounter {
     timerSites.clear();
     batchSyncSites.clear();
     listingSites.clear();
+    preferenceKeys.clear();
     for (final name in names) {
       counters[name] = 0;
     }
     _batchScanStart = MobileBatchBuffer.usageScansForTesting;
+    _sliceBuildStart = walSliceBuildsForTesting;
+    _drainScanStart = LocalWalSyncImpl.drainPendingFullScansForTesting;
+    _waitHashStart = RecordingWaitDeferrals.keyHashesForTesting;
     _offUiStart = offUiIsolateWorkerCompletions;
     _offUiFallbackStart = offUiIsolateFallbacks;
     _spawnStart = _spawns;
@@ -487,6 +525,9 @@ class _Counts implements IoCounter {
     add('isolate_closure_fallbacks', offUiIsolateFallbacks - _offUiFallbackStart);
     add('coverage_key_hashes', WalCoverageWaits.keyHashesForTesting - _coverageHashStart);
     add('row_key_json_encodes', WalSqliteStore.rowKeysForTesting - _rowKeyStart);
+    add('ledger_slice_builds', walSliceBuildsForTesting - _sliceBuildStart);
+    add('drain_full_scans', LocalWalSyncImpl.drainPendingFullScansForTesting - _drainScanStart);
+    add('recording_wait_key_hashes', RecordingWaitDeferrals.keyHashesForTesting - _waitHashStart);
     add('analytics_events', _analytics - _queuedAnalyticsStart);
     add('http_requests', _worldHttp(world) - _worldHttpStart);
     add('socket_sends', _socketSends(world) - _socketSendStart);
@@ -512,6 +553,9 @@ const lockedMinuteCounters = [
   'sync_fs_calls',
   'coverage_key_hashes',
   'row_key_json_encodes',
+  'ledger_slice_builds',
+  'drain_full_scans',
+  'recording_wait_key_hashes',
   'preference_writes',
   'preference_write_bytes',
   'timer_fires',
@@ -654,20 +698,21 @@ class _CountingPreferences extends SharedPreferencesStorePlatform {
   final SharedPreferencesStorePlatform inner;
   final _Counts counts;
 
-  void _write(Object? value) {
+  void _write(String key, Object? value) {
+    if (counts._counting) counts.preferenceKeys[key] = (counts.preferenceKeys[key] ?? 0) + 1;
     counts.add('preference_writes');
     counts.add('preference_write_bytes', value.toString().length);
   }
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) {
-    _write(value);
+    _write(key, value);
     return inner.setValue(valueType, key, value);
   }
 
   @override
   Future<bool> remove(String key) {
-    _write(key);
+    _write(key, key);
     return inner.remove(key);
   }
 

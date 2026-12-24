@@ -60,13 +60,13 @@ type CallError struct {
 	// Code is the gRPC status code name, for example "Unavailable".
 	Code string
 	// cause lets errors.Is see a context sentinel when the SDK surfaces cancel
-	// as codes.Canceled. Error() never includes it.
+	// as codes.Canceled, or ErrFieldSize. Error() never includes it.
 	cause error
 }
 
 func (f *CallError) Error() string { return "docstore: " + f.Code }
 
-// Unwrap returns the context sentinel for a canceled or deadline status, or nil.
+// Unwrap returns the context sentinel for a canceled or deadline status, ErrFieldSize, or nil.
 func (f *CallError) Unwrap() error {
 	if f == nil {
 		return nil
@@ -421,6 +421,9 @@ func classify(err error) error {
 	case codes.InvalidArgument:
 		if limit := sizeRejection(state.Message()); limit != nil {
 			return limit
+		}
+		if fieldSizeRejection(state.Message()) {
+			return &CallError{Kind: KindRejected, Code: state.Code().String(), cause: ErrFieldSize}
 		}
 		return &CallError{Kind: KindRejected, Code: state.Code().String()}
 	case codes.OK, codes.PermissionDenied, codes.FailedPrecondition, codes.OutOfRange,

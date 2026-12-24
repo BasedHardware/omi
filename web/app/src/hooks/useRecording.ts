@@ -7,9 +7,14 @@ import {
   type AudioMode,
 } from '@/components/recording/RecordingContext';
 import { createAudioCapture, isAudioCaptureSupported } from '@/lib/audioCapture';
-import { createTranscriptionSocket } from '@/lib/transcriptionSocket';
+import { useToast } from '@/components/ui/Toast';
+import { PostHogManager } from '@/lib/analytics/posthog';
+import { createTranscriptionSocket, unsavedAudioNotice } from '@/lib/transcriptionSocket';
 import { finalizeConversationById, getTranscriptionPreferences } from '@/lib/api';
 import { applyLiveTranscriptSegment } from '@/lib/transcriptSegments';
+
+/** True restores three quick retries, then stop. */
+const killSwitchFlag = 'web-recorder-reconnect-disabled';
 
 interface RecordingAttempt {
   socket: ReturnType<typeof createTranscriptionSocket> | null;
@@ -26,6 +31,7 @@ interface RecordingAttempt {
  */
 export function useRecording() {
   const context = useRecordingContext();
+  const { showToast } = useToast();
   const {
     state,
     audioMode,
@@ -40,6 +46,7 @@ export function useRecording() {
     setState,
     setSegments,
     setBatchSession,
+    setReconnecting,
     setDuration,
     setMicLevel,
     setSystemLevel,
@@ -111,6 +118,7 @@ export function useRecording() {
         // If single_language_mode is true, we must send the specific language (not 'multi')
         // to avoid the backend falling back to English
         let language = 'multi';
+        const reconnectDisabled = PostHogManager.isFeatureEnabled(killSwitchFlag);
         try {
           const prefs = await getTranscriptionPreferences();
           // Use user's language if set, or 'multi' for multi-language detection
@@ -123,6 +131,7 @@ export function useRecording() {
           );
         }
 
+        const surviveOutages = !(await reconnectDisabled);
         if (!isCurrent()) return;
 
         // Create transcription socket
@@ -131,6 +140,25 @@ export function useRecording() {
         const socket = createTranscriptionSocket({
           language,
           clientConversationId,
+          surviveOutages,
+          onReconnecting: () => {
+            if (isCurrent()) setReconnecting(true);
+          },
+          onOutageEnd: (report) => {
+            setReconnecting(false);
+            PostHogManager.track('Recording Outage Ended', {
+              outcome: report.outcome,
+              outage_seconds: Math.round(report.outageSeconds),
+              delivered_seconds: Math.round(report.deliveredSeconds),
+              unsaved_seconds: Math.round(report.unsavedSeconds),
+            });
+            // A failed outage reports its loss through onError below.
+            const notice = unsavedAudioNotice(report.unsavedSeconds);
+            if (notice && report.outcome === 'recovered')
+              showToast(`Reconnected. ${notice}`, 'error', 0);
+            if (notice && report.outcome === 'stopped')
+              showToast(`Recording stopped while reconnecting. ${notice}`, 'error', 0);
+          },
           onSegment: (segment: TranscriptSegment) => {
             if (!isCurrent()) return;
             // Bound the live UI list so ~1h sessions do not freeze Chrome (#5399).
@@ -149,6 +177,8 @@ export function useRecording() {
             // Socket errors mean audio is no longer reaching transcription: stop and say so
             // instead of showing "recording" while the transcript silently drops.
             setError(err);
+            // The recording page hides `error` once idle, so the reason needs a toast.
+            if (surviveOutages) showToast(err, 'error', 0);
             attemptRef.current = null;
             release(attempt);
             setMicLevel(0);
@@ -241,6 +271,8 @@ export function useRecording() {
       setMicLevel,
       setSystemLevel,
       setWidgetExpanded,
+      setReconnecting,
+      showToast,
     ],
   );
 

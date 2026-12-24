@@ -317,6 +317,7 @@ def _spy_managed_effects(monkeypatch, pc) -> dict[str, MagicMock]:
 
 def _stub_completed_for_normal_path(monkeypatch, pc, conv_id: str = 'paid-conv') -> MagicMock:
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = conv_id
     completed.source = ConversationSource.desktop
     completed.dict.return_value = {'id': conv_id, 'status': 'completed'}

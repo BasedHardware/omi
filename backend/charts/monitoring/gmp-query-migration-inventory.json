@@ -28,6 +28,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(sum by (platform) (increase(omi_app_review_hidden_signups_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}[3h]))) >= bool 8",
+      "file": "alerts/app-review-config.json",
+      "issues": [],
+      "metrics": [
+        "omi_app_review_hidden_signups_total"
+      ],
+      "owner_title": "App review config - a released app version still hides the paywall",
+      "owner_uid": "omi-app-review-hidden-live-version",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
       "file": "alerts/backend-sync.json",
       "issues": [],
@@ -145,7 +158,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",provider=\"soniox\"}[24h])) / 3600) or vector(0)",
+      "expression": "((sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",provider=\"soniox\"}[24h])) or vector(0)) + (sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",job=\"prod-omi-workerd\",provider=\"soniox\"}[24h])) or vector(0))) / 3600",
       "file": "alerts/backend-sync.json",
       "issues": [],
       "metrics": [
@@ -158,7 +171,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",provider=\"soniox\"}[24h])) / 3600) or vector(0)",
+      "expression": "((sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",provider=\"soniox\"}[24h])) or vector(0)) + (sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",job=\"prod-omi-workerd\",provider=\"soniox\"}[24h])) or vector(0))) / 3600",
       "file": "alerts/backend-sync.json",
       "issues": [],
       "metrics": [
@@ -1300,7 +1313,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h])) / clamp_min((sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600), 1)",
+      "expression": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h])) / clamp_min((sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job=\"prod-omi-batch-pipeline-worker\"}[1h])) / 3600), 1)",
       "file": "alerts/firestore.json",
       "issues": [],
       "metrics": [
@@ -1314,7 +1327,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600) or vector(0)",
+      "expression": "(sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job=\"prod-omi-batch-pipeline-worker\"}[1h])) / 3600) or vector(0)",
       "file": "alerts/firestore.json",
       "issues": [],
       "metrics": [
@@ -1340,7 +1353,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600) or vector(0)",
+      "expression": "(sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job=\"prod-omi-batch-pipeline-worker\"}[1h])) / 3600) or vector(0)",
       "file": "alerts/firestore.json",
       "issues": [],
       "metrics": [
@@ -1350,6 +1363,59 @@
       "owner_uid": "omi-firestore-batch-reads-no-output",
       "panel": null,
       "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max by (route) (omi_go_batch_route_oldest_runnable_age_seconds{job=\"prod-omi-workerd\"}) > 1800 and on (route) ((sum by (route) (increase(omi_go_batch_route_chunks_total{job=\"prod-omi-workerd\",outcome=~\"settled|failed\"}[30m])) or max by (route) (omi_go_batch_route_oldest_runnable_age_seconds{job=\"prod-omi-workerd\"}) * 0) == 0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_route_chunks_total",
+        "omi_go_batch_route_oldest_runnable_age_seconds"
+      ],
+      "owner_title": "Go Batch route has old runnable audio and no progress for 30 min",
+      "owner_uid": "omi-go-batch-route-oldest-runnable-stuck",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(count(omi_go_batch_route_oldest_runnable_age_seconds{job=\"prod-omi-workerd\"}) or vector(0))",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_route_oldest_runnable_age_seconds"
+      ],
+      "owner_title": "Go Batch route age metric is missing for 15 min",
+      "owner_uid": "omi-go-batch-route-age-missing",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_batch_session_audio_tasks_total{job=\"prod-omi-workerd\",outcome=\"overdue\"}[1h])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_session_audio_tasks_total"
+      ],
+      "owner_title": "Go Batch recordings have gone a day without playable audio",
+      "owner_uid": "omi-go-session-audio-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_session_audio_purge_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_purge_passes_total"
+      ],
+      "owner_title": "Audio erasure owed by a playable-audio save is overdue",
+      "owner_uid": "omi-go-session-audio-purge-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -2399,6 +2465,19 @@
       ],
       "owner_title": "Audio custody - prevented drop or archive failure",
       "owner_uid": "omi-audio-custody-pressure",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_listen_session_audio_seconds_total{job=\"backend-listen-metrics\",outcome=\"discarded\",reason=~\"hold_expired|hold_expired_client_copy|merged_away|storage_refused|interrupted\"}[15m])) or vector(0)",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_listen_session_audio_seconds_total"
+      ],
+      "owner_title": "Live audio - received but never stored",
+      "owner_uid": "omi-live-audio-not-stored",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -4171,12 +4250,33 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_nonterminal_age_seconds) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_nonterminal_age_seconds))))), \"stock\", \"Finalization jobs (queued)\", \"\", \"\") or label_replace(max by (queue) (omi_queue_oldest_ready_age_seconds{queue=~\"conversation_finalization_jobs\"}), \"stock\", \"Queue / $1\", \"queue\", \"(.*)\"))",
+      "expression": "max by (stock) (label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d])))))), \"stock\", \" / \", \"machine\", \"state\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"conversation-finalization|audio-merge\"}), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\") or label_replace(max(listen_finalization_jobs{status=\"queued\"} and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"queued\"}) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"queued\"}))))), \"stock\", \"Finalization jobs (queued)\", \"\", \"\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
       ],
       "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_units"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 120,
+        "title": "Depth \u00b7 oldest \u00b7 24 h change"
+      },
+      "pointer": "/panels/21/panels/0/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max by (stock) (label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_oldest_age_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d])))))), \"stock\", \" / \", \"machine\", \"state\") or label_replace(max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_nonterminal_age_seconds) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_nonterminal_age_seconds))))), \"stock\", \"Finalization jobs (queued)\", \"\", \"\") or label_replace(max by (queue) (omi_queue_oldest_ready_age_seconds{queue=~\"conversation_finalization_jobs\"}), \"stock\", \"Queue / $1\", \"queue\", \"(.*)\"))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_oldest_age_seconds",
         "omi_queue_oldest_ready_age_seconds"
       ],
       "owner_title": "Pipeline queues",
@@ -4186,6 +4286,25 @@
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
       "pointer": "/panels/21/panels/0/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max by (stock) (label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]))))) - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d] offset 24h) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d] offset 24h) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d] offset 24h)))))), \"stock\", \" / \", \"machine\", \"state\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"conversation-finalization|audio-merge\"}) - max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"conversation-finalization|audio-merge\"} offset 24h), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\"))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_units"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 120,
+        "title": "Depth \u00b7 oldest \u00b7 24 h change"
+      },
+      "pointer": "/panels/21/panels/0/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4204,6 +4323,22 @@
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
       "pointer": "/panels/21/panels/0/targets/3/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max by (stock) (label_join((time() - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"record_projection_rebuild\"}[1d])))))), \"stock\", \" / \", \"machine\", \"state\"))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 120,
+        "title": "Depth \u00b7 oldest \u00b7 24 h change"
+      },
+      "pointer": "/panels/21/panels/0/targets/4/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4305,7 +4440,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d])))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"enrichment|enrichment-fresh|enrichment-first-week|conversations-v3|conversations-v3-backfill|conversations-v3-memory|conversations-v3-summary|conversations-v3-user\"}), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\") or label_replace(max(omi_summary_debt_overdue), \"stock\", \"Summary debt, overdue (100-row scan)\", \"\", \"\"))",
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d])))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"enrichment|enrichment-fresh|enrichment-first-week|conversations-v3|conversations-v3-backfill|conversations-v3-memory|conversations-v3-summary|conversations-v3-user\"}), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\") or label_replace(max(omi_summary_debt_overdue), \"stock\", \"Summary debt, overdue (100-row scan)\", \"\", \"\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -4325,7 +4460,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_oldest_age_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d])))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max(omi_summary_debt_oldest_age_seconds), \"stock\", \"Summary debt, overdue (100-row scan)\", \"\", \"\") or label_replace(max by (queue) (omi_queue_oldest_ready_age_seconds{queue=~\"memory_outbox|candidate_integration_outbox|task_recurrence_inbox|daily_summary_hour_groups|vector_repair_outbox\"}), \"stock\", \"Queue / $1\", \"queue\", \"(.*)\"))",
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_oldest_age_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d])))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max(omi_summary_debt_oldest_age_seconds), \"stock\", \"Summary debt, overdue (100-row scan)\", \"\", \"\") or label_replace(max by (queue) (omi_queue_oldest_ready_age_seconds{queue=~\"memory_outbox|candidate_integration_outbox|task_recurrence_inbox|daily_summary_hour_groups|vector_repair_outbox\"}), \"stock\", \"Queue / $1\", \"queue\", \"(.*)\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -4347,7 +4482,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]))))) - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d] offset 24h) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d] offset 24h) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d] offset 24h)))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"enrichment|enrichment-fresh|enrichment-first-week|conversations-v3|conversations-v3-backfill|conversations-v3-memory|conversations-v3-summary|conversations-v3-user\"}) - max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"enrichment|enrichment-fresh|enrichment-first-week|conversations-v3|conversations-v3-backfill|conversations-v3-memory|conversations-v3-summary|conversations-v3-user\"} offset 24h), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\") or label_replace(max(omi_summary_debt_overdue) - max(omi_summary_debt_overdue offset 24h), \"stock\", \"Summary debt, overdue (100-row scan)\", \"\", \"\"))",
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]))))) - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d] offset 24h) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d] offset 24h) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d] offset 24h)))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"enrichment|enrichment-fresh|enrichment-first-week|conversations-v3|conversations-v3-backfill|conversations-v3-memory|conversations-v3-summary|conversations-v3-user\"}) - max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"enrichment|enrichment-fresh|enrichment-first-week|conversations-v3|conversations-v3-backfill|conversations-v3-memory|conversations-v3-summary|conversations-v3-user\"} offset 24h), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\") or label_replace(max(omi_summary_debt_overdue) - max(omi_summary_debt_overdue offset 24h), \"stock\", \"Summary debt, overdue (100-row scan)\", \"\", \"\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
@@ -4388,7 +4523,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((time() - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox\"}[1d])))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\"))",
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((time() - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"enrichment_outbox|memory_outbox|dream_due|vector_repair_outbox\"}[1d])))))) unless on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
       "metrics": [
@@ -4461,12 +4596,33 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(max by (queue) (omi_queue_oldest_ready_age_seconds{queue=~\"frame_deletion_outbox\"}), \"stock\", \"Queue / $1\", \"queue\", \"(.*)\"))",
+      "expression": "max by (stock) (label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d])))))), \"stock\", \" / \", \"machine\", \"state\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"conversation-erasure|account-deletion\"}), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
       ],
       "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_units"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 140,
+        "title": "Depth \u00b7 oldest \u00b7 24 h change"
+      },
+      "pointer": "/panels/23/panels/0/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max by (stock) (label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_oldest_age_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d])))))), \"stock\", \" / \", \"machine\", \"state\") or label_replace(max by (queue) (omi_queue_oldest_ready_age_seconds{queue=~\"frame_deletion_outbox\"}), \"stock\", \"Queue / $1\", \"queue\", \"(.*)\"))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_oldest_age_seconds",
         "omi_queue_oldest_ready_age_seconds"
       ],
       "owner_title": "Pipeline queues",
@@ -4476,6 +4632,25 @@
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
       "pointer": "/panels/23/panels/0/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max by (stock) (label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]))))) - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d] offset 24h) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d] offset 24h) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d] offset 24h)))))), \"stock\", \" / \", \"machine\", \"state\") or label_replace(max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"conversation-erasure|account-deletion\"}) - max by (queue_id) (cloudtasks_googleapis_com:queue_depth{queue_id=~\"conversation-erasure|account-deletion\"} offset 24h), \"stock\", \"Cloud Tasks / $1\", \"queue_id\", \"(.*)\"))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_units"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 140,
+        "title": "Depth \u00b7 oldest \u00b7 24 h change"
+      },
+      "pointer": "/panels/23/panels/0/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4497,7 +4672,23 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d])))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"dead_letter\"}) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"dead_letter\"}))))), \"stock\", \"Finalization dead letters\", \"\", \"\"))",
+      "expression": "max by (stock) (label_join((time() - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"privacy_late_erasure|frame_deletion_outbox|conversation_batch_purge\"}[1d])))))), \"stock\", \" / \", \"machine\", \"state\"))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 140,
+        "title": "Depth \u00b7 oldest \u00b7 24 h change"
+      },
+      "pointer": "/panels/23/panels/0/targets/4/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d])))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max(listen_finalization_jobs{status=\"dead_letter\"} and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"dead_letter\"}) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_jobs{status=\"dead_letter\"}))))), \"stock\", \"Finalization dead letters\", \"\", \"\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
       "metrics": [
@@ -4514,7 +4705,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_oldest_age_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d])))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max(listen_finalization_oldest_dead_letter_age_seconds and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_dead_letter_age_seconds) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_dead_letter_age_seconds))))), \"stock\", \"Finalization dead letters\", \"\", \"\"))",
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_oldest_age_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d])))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\") or label_replace(max(listen_finalization_oldest_dead_letter_age_seconds and on(pod) ((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_dead_letter_age_seconds) == scalar(max((max by (pod) (listen_finalization_summary_last_success_timestamp_seconds) and on(pod) listen_finalization_oldest_dead_letter_age_seconds))))), \"stock\", \"Finalization dead letters\", \"\", \"\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
       "metrics": [
@@ -4532,7 +4723,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]))))) - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d] offset 24h) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d] offset 24h) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d] offset 24h)))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\"))",
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]))))) - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d] offset 24h) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d] offset 24h) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d] offset 24h)))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
       "metrics": [
@@ -4549,7 +4740,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((time() - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection\"}[1d])))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\"))",
+      "expression": "max by (stock) (label_replace(label_replace(label_replace(label_replace(label_join((time() - max by (machine, state) ((last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) and (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d]) == on(machine, state) group_left() max by (machine, state) (last_over_time(omi_batch_pipeline_census_state_observed_at_seconds{job=\"omi-cloud-run-application-metrics\",machine=~\"provider_outbox|memory_outbox|batch_projection|batch\"}[1d])))))) and on(machine, state) (last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"provider_outbox\",state=\"closed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"delivered\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch_projection\",state=\"completed\"}[1d]) or last_over_time(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"batch\",state=\"committed\"}[1d])), \"stock\", \" / \", \"machine\", \"state\"), \"stock\", \"enrichment_outbox / pending: collection size (mostly receipts)\", \"stock\", \"enrichment_outbox / pending\"), \"stock\", \"enrichment_outbox / sync_hold: collection size (mostly dormant)\", \"stock\", \"enrichment_outbox / sync_hold\"), \"stock\", \"batch / committed_hidden: derived, don't add\", \"stock\", \"batch / committed_hidden\"), \"stock\", \"batch / allowance_refused: derived, don't add\", \"stock\", \"batch / allowance_refused\"))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
       "metrics": [
@@ -7347,7 +7538,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 476
+    "query_consumers": 488
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

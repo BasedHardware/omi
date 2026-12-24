@@ -106,7 +106,7 @@ export function RewindTab(): React.JSX.Element {
       <SettingRow
         icon={Trash2}
         title="Auto-cleanup"
-        subtitle="Remove empty conversations and junk memories. Preview logs what it would delete; switch to Delete to apply."
+        subtitle="Remove local copies of synced recordings with fewer than 5 words and junk memories from your cloud account. Cloud recordings stay untouched. Preview logs what it would delete."
         keywords="retention cleanup delete conversations memories sweep"
       >
         <div className="flex gap-1">

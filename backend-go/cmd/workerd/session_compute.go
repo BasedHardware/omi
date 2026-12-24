@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -261,7 +262,7 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	if silent {
 		// The GPU worker rejects result_ready as the answer to a failure report.
 		receipt.Disposition = rules.ComputeDeadLetter
-		s.reportCleanup(s.objects.Delete(ctx, a, key, chunk.Object))
+		s.reportCleanup(s.releaseStaged(ctx, a, chunk))
 	}
 	return true, nil
 }
@@ -270,9 +271,25 @@ func (s sessionGPU) deadLetter(ctx context.Context, a queue.Admitting, key sessi
 	receipt.Disposition = rules.ComputeDeadLetter
 	chunk, err := s.store.Lookup(ctx, a, key)
 	if err == nil {
-		err = s.objects.Delete(ctx, a, key, chunk.Object)
+		err = s.releaseStaged(ctx, a, chunk)
 	}
 	s.reportCleanup(err)
+}
+
+// releaseStaged decides what happens to a settled chunk's source audio. It is the
+// only server copy, so it stays until the staging lifecycle or a privacy purge
+// removes it. A revoked journal still loses it at once.
+func (s sessionGPU) releaseStaged(ctx context.Context, a queue.Admitting, c session.Chunk) error {
+	if s.store.KeepStagedAudio {
+		var meta session.Metadata
+		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+			return session.ErrInvalid
+		}
+		if err := s.store.JournalOpen(ctx, a, meta.JournalGeneration); !errors.Is(err, session.ErrDeleted) {
+			return err
+		}
+	}
+	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }
 
 func (s sessionGPU) reportCleanup(err error) {
@@ -282,8 +299,17 @@ func (s sessionGPU) reportCleanup(err error) {
 	}
 }
 
+func validCompletion(wire *batch.ResultReceipt) bool {
+	return wire != nil && (wire.Outcome == rules.Success || wire.Outcome == rules.Silence || wire.Outcome == rules.NoRecoverableSpeech)
+}
+
 func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
-	settled, err := s.store.SettlementState(ctx, a, key, token)
+	wire := report.Result
+	if !validCompletion(wire) {
+		return session.ErrInvalid
+	}
+	transcript := wire.Outcome == rules.Success
+	settled, err := s.store.SettlementState(ctx, a, key, token, transcript)
 	if err != nil {
 		return err
 	}
@@ -305,10 +331,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		}
 		return err
 	}
-	wire := report.Result
 	unit := sessionUnit(chunk, report.Lease.Key, session.Metadata{})
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
-	if wire == nil || wire.Operation != queue.OperationID(report.Lease.JobKey, "session-transcribe") ||
+	if wire.Operation != queue.OperationID(report.Lease.JobKey, "session-transcribe") ||
 		rules.ValidateComputeResult(unit, wire, hash) != nil {
 		return session.ErrInvalid
 	}
@@ -316,12 +341,16 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	raw, err := s.objects.OpenResult(ctx, a, key, ref)
 	if err != nil {
 		// A concurrent completion might have committed and deleted the result.
-		if same, checkErr := s.store.SettlementState(ctx, a, key, token); checkErr == nil && same {
-			return nil
+		same, checkErr := s.store.SettlementState(ctx, a, key, token, transcript)
+		if same || errors.Is(checkErr, session.ErrLease) {
+			return checkErr
 		}
 		return err
 	}
 	result, err := speechResult(raw, chunk.CaptureEnd-chunk.CaptureStart, wire)
+	if err == nil {
+		err = publishable(chunk, result)
+	}
 	if err != nil {
 		return err
 	}
@@ -333,7 +362,19 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
 	}
-	s.reportCleanup(errors.Join(s.objects.Delete(ctx, a, key, chunk.Object), s.objects.DeleteResult(ctx, a, key, ref)))
+	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
+	return nil
+}
+
+// publishable refuses a transcript that publication could not read back.
+func publishable(c session.Chunk, result session.Result) error {
+	if result.Payload == nil {
+		return nil
+	}
+	c.Result, c.SpeechSeconds = result.Payload, result.SpeechSeconds
+	if batchconv.CheckResult(c) != nil {
+		return session.ErrInvalid
+	}
 	return nil
 }
 

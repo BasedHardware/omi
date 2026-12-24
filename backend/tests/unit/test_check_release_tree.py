@@ -134,14 +134,16 @@ def test_diarizer_workflow_promotes_worker_digests_through_the_tree_check():
     steps = {step.get('name'): step for step in workflow['jobs']['deploy']['steps']}
     assert steps['Build and Push Docker image']['if'] == (
         "inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' "
-        "&& needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true"
+        "&& inputs.worker_rollback_receipt == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true"
     )
     assert 'omi.release.tree=' in steps['Build and Push Docker image']['run']
     promote = steps['Verify promoted worker digest']
     assert promote['if'] == (
         "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' "
-        "&& github.event.inputs.image_digest != ''"
+        "&& (github.event.inputs.image_digest != '' || steps.validate.outputs.rollback_digest != '')"
     )
-    assert 'check_release_tree.py image' in promote['run']
+    assert '.github/firestore-workflow/backend/scripts/check_release_tree.py image' in promote['run']
+    assert promote['env']['SOURCE_SHA'] == '${{ steps.vars.outputs.source_sha }}'
+    assert '--sha "$SOURCE_SHA"' in promote['run']
     helm = steps['Deploy Diarizer to GKE cluster using Helm']['run']
     assert 'steps.build.outputs.image_digest || steps.promote.outputs.image_digest' in helm

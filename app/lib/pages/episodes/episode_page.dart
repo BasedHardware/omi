@@ -14,6 +14,7 @@ import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
+import 'package:omi/pages/conversations/conversation_action_analytics.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/episodes/episode_content.dart';
 import 'package:omi/pages/episodes/episode_sections.dart';
@@ -122,7 +123,7 @@ class EpisodePage extends StatelessWidget {
     final confirmed = await showOmiConfirm(
       context,
       title: l10n.deleteConversationsTitle(targets.length),
-      message: l10n.deleteConversationsMessage,
+      message: conversationDeleteMessage(context, targets),
       confirmLabel: l10n.delete,
       destructive: true,
     );
@@ -138,6 +139,7 @@ class EpisodePage extends StatelessWidget {
       // exactly these latest records, never the pre-confirmation snapshot.
       targets = current;
     }
+    trackConversationDeleteConfirmed(ConversationActionSurface.episode, targets.length);
     final listContext = Navigator.of(context).context;
     Navigator.pop(context);
     unawaited(deleteConversationsWithUndo(listContext, targets));

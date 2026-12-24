@@ -85,13 +85,13 @@ class Ref:
     def collection(self, name):
         return Ref(self.store, self.path + '/' + name)
 
-    def get(self, fields=None, transaction=None):
+    def get(self, field_paths=None, transaction=None):
         if transaction is not None and transaction.pending:
             raise RuntimeError('Firestore transactions must read before writing')
         self.store.reads.append(self.path)
         data = self.store.docs.get(self.path)
-        if fields is not None and data is not None:
-            data = {key: value for key, value in data.items() if key in fields}
+        if field_paths is not None and data is not None:
+            data = {key: value for key, value in data.items() if key in field_paths}
         return Snapshot(self.path, data)
 
     def where(self, *args, filter=None):
@@ -275,7 +275,8 @@ def test_byok_cache_invalidated_by_real_deactivation_writer(env, monkeypatch):
     assert len(env[0].reads) == 2
 
 
-@pytest.mark.parametrize('enabled,expected', [(False, 10), (True, 2)])
+# Each uncached total also reads the month document for the seconds Go published.
+@pytest.mark.parametrize('enabled,expected', [(False, 15), (True, 3)])
 def test_usage_month_counts_and_writer_never_undercounts(env, monkeypatch, enabled, expected):
     store, _ = env
     date = datetime(2026, 10, 16, tzinfo=timezone.utc)
@@ -649,7 +650,7 @@ def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkey
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('enabled,expected', [(False, 8), (True, 2)])
@@ -691,8 +692,9 @@ def test_serving_config_expires_and_does_not_serve_stale_after_error(env, monkey
         # +1 per request (this case issues two) for the trial-eligibility read of
         # stripe_customer_id; it joins the entitlement projection when request_read_dedupe
         # is on, so the deduped budget below is unchanged.
-        ('subscription', False, 14),
-        ('subscription', True, 5),
+        # +1 per uncached month total for the seconds Go published.
+        ('subscription', False, 16),
+        ('subscription', True, 6),
     ],
 )
 def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enabled, expected):
@@ -797,13 +799,21 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
     monkeypatch.setattr(cache, '_redis', lambda: real)
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert users.get_user_subscription('u').plan == PlanType.operator
-    assert len(env[0].reads) == 3
+    assert len(env[0].reads) == 4  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('dedupe', [False, True])
-@pytest.mark.parametrize('grace,reason', [(False, 'plan_allowance_exhausted'), (True, 'admitted')])
+@pytest.mark.parametrize(
+    'grace,paired_days_ago,reason',
+    [
+        (False, None, 'plan_allowance_exhausted'),
+        (True, None, 'admitted'),
+        (False, 6, 'admitted'),
+        (False, 8, 'plan_allowance_exhausted'),
+    ],
+)
 async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read(
-    env, monkeypatch, dedupe, grace, reason
+    env, monkeypatch, dedupe, grace, paired_days_ago, reason
 ):
     store, _ = env
     monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
@@ -820,6 +830,8 @@ async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read
             'expires_at': start + 172800,
             'consumed_at': None,
         }
+    if paired_days_ago is not None:
+        store.docs['users/u']['first_device_paired_at'] = time.time() - paired_days_ago * 86400
 
     def count():
         return REGISTRY.get_sample_value('omi_cloud_admission_shadow_total', {'reason': reason}) or 0
@@ -1016,7 +1028,7 @@ def test_fresh_entitlement_refresh_discards_auth_memo_but_dedupes(env, monkeypat
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('delay', [5, 31])

@@ -112,6 +112,20 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with a stamped stock age counter',
         'd68670ac38a68537de2504e3907f83edd4a3c6cfb41f721375c9cd409174f8ca',
     ),
+    'database.stuck_people.next_held_job': _legacy(
+        'Seeks one row past each owner to count people, never through an owner backlog',
+        1,
+        'hourly pass, at most 20,000 reads',
+        'Replace with a stamped per-owner held-since clock',
+        '043ff3fe40e942f2a1fe2846deeba9dc790ebf61f659bd5660c06296e2b43ba6',
+    ),
+    'database.stuck_people.oldest_owner_job': _legacy(
+        'One clock row for one owner of a small stock without a capture time',
+        1,
+        'hourly pass, at most 20,000 reads',
+        'Replace with a stamped per-owner held-since clock',
+        'ad4e80a58a424734140d0761cdcf180dbe039906fd6f746e14c6dd72cd1bc6ef',
+    ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
         100,
@@ -330,6 +344,13 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Migrate to durable projection wake and qualified due readers',
         'e811d9226d9c81815460dc77a77ea86e876fb8434c5e274db74faffdb08003e4',
     ),
+    'database.batch_pipeline_projection_followup_clock.random_open_commit': _legacy(
+        'Random start row of one follow-up discovery pass; the row itself is not worked',
+        1,
+        'once per serving process start, about 1,300 a day',
+        'Remove when follow-up discovery reads the durable follow-up due clock',
+        '6ebc9c4761a56362b4d78911e0d29b5bd00a386bf7cad1b701a2cb263fcac6fa',
+    ),
     'database.batch_pipeline_store.protected_capture_page': _legacy(
         'Capture window enforces service cohort while availability is checked locally',
         25,
@@ -414,7 +435,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         64,
         'cap-hold recovery pass',
         'Select only actionable due holds',
-        'c85ff7dbd8ed51bed8d8cb08021320807e3e19e11fa01c95fa0dcee13c5c8325',
+        '774dd98ce5b6ae8b2cffc8996d0165d6291c0bf455a3791ba018ab8d8cd8002f',
     ),
     'database.lifecycle_metrics_queries.blocked_byok': _legacy(
         'Bounded BYOK time-window audit is separate from action selection',

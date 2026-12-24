@@ -57,7 +57,13 @@ class PeopleProvider extends BaseProvider {
   /// Pull-to-refresh: reloads without the first-load spinner.
   Future<void> refresh() => setPeople();
 
+  int _sessionGeneration = 0;
+
   void clearUserData() {
+    _sessionGeneration++;
+    _pinOperations.clear();
+    loading = false;
+    loadFailed = false;
     _confidenceLoaded = false;
     statsTruncated = false;
     people = [];
@@ -74,7 +80,9 @@ class PeopleProvider extends BaseProvider {
   Future<void> setPeople() async {
     _confidenceLoaded = false;
     notifyListeners();
+    final generation = _sessionGeneration;
     final value = await _loadPeople();
+    if (generation != _sessionGeneration) return;
     loading = false;
     loadFailed = value == null;
     if (value != null) {
@@ -129,7 +137,9 @@ class PeopleProvider extends BaseProvider {
       notifyListeners();
     } else {
       _audioPlayer.stop();
+      final generation = _sessionGeneration;
       await _audioPlayer.setUrl(fileUrl);
+      if (generation != _sessionGeneration) return;
       currentPlayingPersonIndex = personIdx;
       currentPlayingIndex = sampleIdx;
       isPlaying = true; // setState?
@@ -143,7 +153,9 @@ class PeopleProvider extends BaseProvider {
     loading = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     Person? newPerson = await createPerson(name);
+    if (generation != _sessionGeneration) return null;
     if (newPerson == null) {
       loading = false;
       notifyListeners();
@@ -185,7 +197,9 @@ class PeopleProvider extends BaseProvider {
     loading = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     final updated = await _renamePerson(person.id, name);
+    if (generation != _sessionGeneration) return;
     final index = people.indexWhere((p) => p.id == person.id);
     if (updated && index != -1) {
       people[index] = person.copyWith(name: name, updatedAt: DateTime.now());
@@ -200,7 +214,9 @@ class PeopleProvider extends BaseProvider {
   Future<void> deletePersonSample(int personIdx, int sampleIdx) async {
     String personId = people[personIdx].id;
 
+    final generation = _sessionGeneration;
     bool success = await _deleteSample(personId, sampleIdx);
+    if (generation != _sessionGeneration) return;
     if (success) {
       people[personIdx].speechSamples!.removeAt(sampleIdx);
       if (people[personIdx].speechSamples!.isEmpty) {
@@ -222,11 +238,13 @@ class PeopleProvider extends BaseProvider {
     SharedPreferencesUtil().cachedPeople = people;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     try {
       if (await _deletePersonById(person.id)) return;
     } catch (e) {
       Logger.debug('Failed to delete person ${person.id}: $e');
     }
+    if (generation != _sessionGeneration) return;
     if (!people.any((p) => p.id == person.id)) {
       people.add(person);
       people.sort((a, b) => a.name.compareTo(b.name));
@@ -242,8 +260,13 @@ class PeopleProvider extends BaseProvider {
 
   Future<bool> setPinned(String personId, bool pinned) {
     final previous = _pinOperations[personId];
-    final operation =
-        previous == null ? _applyPinned(personId, pinned) : previous.then((_) => _applyPinned(personId, pinned));
+    final generation = _sessionGeneration;
+    final operation = previous == null
+        ? _applyPinned(personId, pinned)
+        : previous.then<bool>((_) {
+            if (generation != _sessionGeneration) return false;
+            return _applyPinned(personId, pinned);
+          });
     _pinOperations[personId] = operation;
     operation.whenComplete(() {
       if (identical(_pinOperations[personId], operation)) _pinOperations.remove(personId);
@@ -262,6 +285,7 @@ class PeopleProvider extends BaseProvider {
     );
     selectedIds.remove(personId);
     notifyListeners();
+    final generation = _sessionGeneration;
     bool ok;
     try {
       ok = await _setPinned(personId, pinned);
@@ -269,6 +293,7 @@ class PeopleProvider extends BaseProvider {
       Logger.debug('Failed to pin person $personId: $e');
       ok = false;
     }
+    if (generation != _sessionGeneration) return false;
     final current = people.indexWhere((p) => p.id == personId);
     if (!ok && current != -1) {
       people[current] = before;
@@ -346,6 +371,7 @@ class PeopleProvider extends BaseProvider {
           (id) => people.any((p) => p.id == id && (!p.pinned || allowPinned)),
         )
         .toList();
+    final generation = _sessionGeneration;
     final results = await Future.wait(
       personIds.map((id) async {
         try {
@@ -356,6 +382,7 @@ class PeopleProvider extends BaseProvider {
         }
       }),
     );
+    if (generation != _sessionGeneration) return 0;
     final deleted = <String>{
       for (final (i, ok) in results.indexed)
         if (ok) personIds[i],

@@ -112,6 +112,7 @@ def _row(minute, **extra):
 
 
 def test_offset_page_fills_past_hidden_rows_and_resumes_at_the_next_visible_row(monkeypatch):
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     client = _Client(
         [
             _row(8),
@@ -140,6 +141,7 @@ def test_offset_page_fills_past_hidden_rows_and_resumes_at_the_next_visible_row(
 
 
 def test_offset_read_past_hidden_rows_stops_at_the_scan_budget(monkeypatch):
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.setattr(mcp_conversation_pages, 'MCP_CARD_PAGE_SCAN_BUDGET', 4)
     client = _Client([_row(minute, deleted=True) for minute in range(2, 22)] + [_row(1)])
 

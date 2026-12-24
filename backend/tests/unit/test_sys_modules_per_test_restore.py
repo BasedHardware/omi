@@ -116,3 +116,110 @@ def test_restore_snapshot_handles_broken_namespace_path_keyerror():
         assert ns_name not in sys.modules
     finally:
         sys.modules.pop(ns_name, None)
+
+
+def test_restore_snapshot_sees_parent_rebound_while_sys_modules_is_unchanged():
+    """The places to read are reused between snapshots; the bindings found there never are."""
+    from testing.import_isolation import restore_sys_modules_snapshot
+
+    pkg_name = "_omi_rebound_pkg"
+    sub_name = f"{pkg_name}.child"
+    pkg = ModuleType(pkg_name)
+    sub = ModuleType(sub_name)
+    pkg.child = sub  # type: ignore[attr-defined]
+    sys.modules[pkg_name] = pkg
+    sys.modules[sub_name] = sub
+    try:
+        with restore_sys_modules_snapshot():
+            pass
+        rebound = object()
+        pkg.child = rebound  # type: ignore[attr-defined]
+        with restore_sys_modules_snapshot():
+            pkg.child = object()  # type: ignore[attr-defined]
+        assert pkg.child is rebound
+
+        with restore_sys_modules_snapshot():
+            del pkg.child
+        assert pkg.child is rebound
+
+        # An attribute that was absent at entry was never this fixture's to remove.
+        del pkg.child
+        added = object()
+        with restore_sys_modules_snapshot():
+            pkg.child = added  # type: ignore[attr-defined]
+        assert pkg.child is added
+    finally:
+        sys.modules.pop(sub_name, None)
+        sys.modules.pop(pkg_name, None)
+
+
+def test_restore_snapshot_covers_parents_whose_attributes_are_not_in_their_dict():
+    """Module subclasses and module ``__getattr__`` answer ``getattr`` without a ``__dict__`` entry."""
+    from testing.import_isolation import restore_sys_modules_snapshot
+
+    original = object()
+
+    class _ComputedPackage(ModuleType):
+        def __getattr__(self, name):
+            if name == "child":
+                return original
+            raise AttributeError(name)
+
+    lazy = ModuleType("_omi_lazy_pkg")
+    lazy.__getattr__ = lambda name: original  # type: ignore[attr-defined]
+    parents = [_ComputedPackage("_omi_computed_pkg"), lazy]
+    names = [name for parent in parents for name in (parent.__name__, f"{parent.__name__}.child")]
+    try:
+        for parent in parents:
+            sys.modules[parent.__name__] = parent
+            sys.modules[f"{parent.__name__}.child"] = ModuleType(f"{parent.__name__}.child")
+        with restore_sys_modules_snapshot():
+            for parent in parents:
+                parent.child = object()  # type: ignore[attr-defined]
+        assert [parent.child for parent in parents] == [original, original]
+    finally:
+        for name in names:
+            sys.modules.pop(name, None)
+
+
+def test_restore_snapshot_restores_replaced_and_deleted_modules_in_one_test():
+    from testing.import_isolation import restore_sys_modules_snapshot
+
+    names = ["_omi_restore_replaced", "_omi_restore_deleted"]
+    originals = [ModuleType(name) for name in names]
+    try:
+        for name, module in zip(names, originals):
+            sys.modules[name] = module
+        with restore_sys_modules_snapshot():
+            sys.modules[names[0]] = ModuleType(names[0])
+            del sys.modules[names[1]]
+            sys.modules["_omi_restore_added"] = ModuleType("_omi_restore_added")
+        assert [sys.modules[name] for name in names] == originals
+        assert "_omi_restore_added" not in sys.modules
+    finally:
+        for name in (*names, "_omi_restore_added"):
+            sys.modules.pop(name, None)
+
+
+def test_deletion_predicates_are_read_again_from_unchanged_modules():
+    """The cached list of namespaces must not hide a predicate bound after it was built."""
+    from tests import conftest as backend_conftest
+
+    name = "_omi_deletion_predicate_probe"
+    module = ModuleType(name)
+    sys.modules[name] = module
+    try:
+        backend_conftest._account_deletion_predicates()
+        predicate = object()
+        module.account_deletion_blocks_user_work = predicate  # type: ignore[attr-defined]
+        assert predicate in backend_conftest._account_deletion_predicates()
+
+        late = ModuleType(f"{name}_late")
+        late.account_deletion_blocks_user_work = late  # type: ignore[attr-defined]
+        sys.modules[late.__name__] = late
+        assert late in backend_conftest._account_deletion_predicates()
+        del module.account_deletion_blocks_user_work
+        assert predicate not in backend_conftest._account_deletion_predicates()
+    finally:
+        sys.modules.pop(name, None)
+        sys.modules.pop(f"{name}_late", None)

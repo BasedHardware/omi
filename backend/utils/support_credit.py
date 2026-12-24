@@ -102,6 +102,7 @@ def _months(first: tuple[int, int], last: tuple[int, int]) -> list[tuple[int, in
 def remaining_by_grant(
     grants: list[Grant],
     *,
+    uid: str,
     now: float,
     current_used: int,
     current_allowance: int,
@@ -118,7 +119,7 @@ def remaining_by_grant(
     if not grants:
         return remaining
     current = month_of(now)
-    cap_past_allowance = cloud_admission_enabled()
+    cap_past_allowance = cloud_admission_enabled(uid)
     for month in _months(month_of(grants[0].granted_at), current):
         start, end = month_bounds(month)
         live = [grant for grant in grants if grant.granted_at < end and grant.expires_at > start]
@@ -257,6 +258,7 @@ def after_plan(uid: str, raw: Any = UNREAD, *, used: int, allowance: int, now: f
     try:
         left = remaining_by_grant(
             grants,
+            uid=uid,
             now=at,
             current_used=used,
             current_allowance=allowance,
@@ -274,6 +276,7 @@ def after_plan(uid: str, raw: Any = UNREAD, *, used: int, allowance: int, now: f
 def balance(uid: str, grants: list[Grant], *, used: int, allowance: int, now: float) -> int:
     left = remaining_by_grant(
         grants,
+        uid=uid,
         now=now,
         current_used=used,
         current_allowance=allowance,
