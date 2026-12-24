@@ -111,7 +111,9 @@ export async function fetchAllMemoriesPaged(
   onResponse?: (res: MemoriesResponse) => void,
   options: FetchMemoriesOptions = {}
 ): Promise<Memory[]> {
+  const uid = auth.currentUser?.uid
   const isCurrent = captureMemorySession()
+  if (!uid?.trim() || !isCurrent()) throw new Error('Memory list requires a signed-in owner')
   const byId = new Map<string, Memory>()
   const path = options.path ?? '/v3/memories'
   let offset = 0
@@ -149,11 +151,10 @@ export async function fetchAllMemoriesPaged(
     for (const m of page) {
       if (typeof m?.id !== 'string' || !m.id.trim() || byId.has(m.id))
         throw new Error(MEMORY_TRUNCATED_MESSAGE)
+      if (m.uid !== uid) throw new Error('Memory owner mismatch')
       if (
         options.requireComplete &&
         (m.is_locked !== false ||
-          typeof m.uid !== 'string' ||
-          !m.uid.trim() ||
           typeof m.created_at !== 'string' ||
           !Number.isFinite(Date.parse(m.created_at)) ||
           typeof m.updated_at !== 'string' ||

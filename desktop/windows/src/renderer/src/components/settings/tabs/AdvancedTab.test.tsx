@@ -11,7 +11,7 @@ const omiApiGet = vi.fn()
 const omiApiPost = vi.fn()
 
 vi.mock('../../../lib/firebase', () => ({
-  auth: { currentUser: null, onAuthStateChanged: () => () => {} }
+  auth: { currentUser: { uid: 'u' }, onAuthStateChanged: () => () => {} }
 }))
 vi.mock('../../../lib/apiClient', () => ({
   omiApi: {

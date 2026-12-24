@@ -98,7 +98,7 @@ describe('purgeAppMemories', () => {
           return { status: 200, data: [] }
         })
       await purgeAppMemoriesOnce()
-      expect(omiApiGet).toHaveBeenCalledTimes(2)
+      expect(omiApiGet).toHaveBeenCalledTimes(reason === 'foreign row' ? 1 : 2)
       expect(omiApiDelete).not.toHaveBeenCalled()
       expect(localStorage.getItem(flag)).toBeNull()
     }

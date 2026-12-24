@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Memory } from '../hooks/useMemories'
 
-vi.mock('./firebase', () => ({ auth: { currentUser: null } }))
+const session = vi.hoisted(() => ({ currentUser: { uid: 'u' } as { uid: string } | null }))
+vi.mock('./firebase', () => ({ auth: session }))
 const omiApiGet = vi.fn()
 const omiApiDelete = vi.fn()
 vi.mock('./apiClient', () => ({
@@ -27,8 +28,24 @@ function page(ids: string[]): { status: number; data: Partial<Memory>[] } {
 }
 
 beforeEach(() => {
+  session.currentUser = { uid: 'u' }
   omiApiGet.mockReset()
   omiApiDelete.mockReset()
+})
+
+it('will not start a memory walk without a signed-in owner', async () => {
+  session.currentUser = null
+  omiApiGet.mockResolvedValueOnce(page([]))
+  await expect(fetchAllMemories()).rejects.toThrow()
+  expect(omiApiGet).not.toHaveBeenCalled()
+})
+
+it.each(['other', undefined])('rejects a memory with a mismatched owner %s', async (uid) => {
+  omiApiGet
+    .mockResolvedValueOnce({ status: 200, data: [{ ...page(['a']).data[0], uid }] })
+    .mockResolvedValueOnce(page([]))
+  await expect(fetchAllMemories()).rejects.toThrow()
+  expect(omiApiGet).toHaveBeenCalledTimes(1)
 })
 
 // Fakes GET /v3/memories: hard page cap 500, no first-page expansion.

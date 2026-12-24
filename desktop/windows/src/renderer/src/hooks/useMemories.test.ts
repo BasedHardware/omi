@@ -389,7 +389,7 @@ describe('useMemories snapshot validation', () => {
     }
   )
 
-  it.each(['failed', 'truncated', 'malformed'])(
+  it.each(['failed', 'truncated', 'malformed', 'foreign owner'])(
     'keeps the complete cache after a %s second page',
     async (reason) => {
       resetMemoriesCache()
@@ -417,6 +417,11 @@ describe('useMemories snapshot validation', () => {
           status: 200,
           data: [],
           headers: { 'x-omi-list-truncated': 'true' }
+        })
+      else if (reason === 'foreign owner')
+        omiApiGet.mockResolvedValueOnce({
+          status: 200,
+          data: [{ ...(memory('other', 'other owner') as Memory), uid: 'other' }]
         })
       else
         omiApiGet.mockResolvedValueOnce({
