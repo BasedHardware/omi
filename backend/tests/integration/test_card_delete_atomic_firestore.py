@@ -310,17 +310,25 @@ def test_a_card_reassigned_during_its_delete_is_cut_where_its_claim_went(monkeyp
     assert field not in _recording(cards).to_dict()
 
 
-def test_a_block_is_lifted_when_a_merge_took_the_claim_first(monkeypatch, cards, route):
-    """The merged card is live and holds the interval now, so its audio must reach vendors again."""
+@pytest.mark.parametrize('order', ['delete, transfer', 'transfer, delete'])
+def test_a_merge_that_takes_the_claim_takes_the_block_with_it(monkeypatch, cards, route, order):
+    """The merged card is live and holds the interval now. The merge erases its source row before any runner comes."""
     _busy(monkeypatch, route)
-    assert _delete(route).status_code == 204
-    _assert_blocked(cards)
     _rows(cards).document('merged').set(_card('merged', 0, 60))
-    v3.transfer_claims(cards.uid, [_card('gone', 0, 60)], {'id': 'merged'}, firestore_client=cards.client)
+    _rows(cards).document('rec').update({cuts.SEND_BLOCKED: [_claim('other', 170, 180)]})
+    steps = [
+        lambda: _delete(route),
+        lambda: v3.transfer_claims(
+            cards.uid, [_card('gone', 0, 60)], {'id': 'merged'}, firestore_client=cards.client
+        ),
+    ]
+    for step in steps if order == 'delete, transfer' else reversed(steps):
+        step()
+    _rows(cards).document('gone').delete()
 
     assert 'erased' in _drain_erasures(monkeypatch, route)
     row = _recording(cards).to_dict()
-    assert row[cuts.SEND_BLOCKED] == [] and 'deleted_spans' not in row
+    assert row[cuts.SEND_BLOCKED] == [_claim('other', 170, 180)] and 'deleted_spans' not in row
     assert _claim('merged', 0, 60) in row['claims']
 
 
@@ -383,12 +391,28 @@ def test_a_recording_erased_during_the_delete_does_not_fail_it(monkeypatch, card
     assert erased and _mark(cards).exists and not _recording(cards).exists
 
 
-def test_live_speech_never_waits_for_the_delete_of_its_earlier_card(cards):
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_a_delete_takes_no_lock_on_a_recording(monkeypatch, cards, path):
+    """A read inside its transaction would hold live speech up until the delete ends."""
+    api, seen = cards.client._firestore_api, []
+    read = api.batch_get_documents
+
+    def watched(request, *args, **kwargs):
+        seen.extend((name.rsplit('/', 1)[1], bool(request.get('transaction'))) for name in request['documents'])
+        return read(request, *args, **kwargs)
+
+    monkeypatch.setattr(api, 'batch_get_documents', watched)
+    path(cards.uid, 'gone')
+    assert ('rec', False) in seen and ('rec', True) not in seen
+    assert ('gone', True) in seen, 'the card itself is read in the transaction'
+
+
+def test_live_speech_and_the_delete_of_its_earlier_card_both_land(cards):
     """The recording's writer reads and rewrites the whole row, as a live append does, five times as often.
 
-    It holds the row for a production round trip. Nothing it adds is lost, and nothing it adds comes late.
+    It holds the row for a production round trip. Nothing it adds is lost.
     """
-    stop, waits, errors = threading.Event(), [], []
+    stop, landed, errors = threading.Event(), [], []
     ref = _rows(cards).document('rec')
 
     @firestore.transactional
@@ -401,13 +425,12 @@ def test_live_speech_never_waits_for_the_delete_of_its_earlier_card(cards):
     def speak():
         number = 0
         while not stop.is_set() or number < 40:
-            started = time.monotonic()
             try:
                 append(cards.client.transaction(), number)
             except Exception as error:  # surface a thread's failure
                 errors.append(repr(error))
                 return
-            waits.append(time.monotonic() - started)
+            landed.append(str(number))
             number += 1
             time.sleep(0.05)
 
@@ -423,9 +446,7 @@ def test_live_speech_never_waits_for_the_delete_of_its_earlier_card(cards):
     assert errors == [] and not writer.is_alive()
     _assert_cut(cards)
     lines = _recording(cards).to_dict()['transcript_segments']
-    assert [line['id'] for line in lines] == [str(number) for number in range(len(waits))]
-    # A lock held by the delete would cost the writer about two seconds here.
-    assert max(waits) < 1, max(waits)
+    assert [line['id'] for line in lines] == landed
     # The live part of the recording is in neither list, so its audio is sent as before.
     assert all(span['end'] <= _at(60) for span in _recording(cards).to_dict()['deleted_spans'])
 
@@ -438,18 +459,16 @@ def test_speech_that_lands_before_a_delete_commits_is_kept(monkeypatch, cards, p
 
     def speak_first(self):
         if not landed and any('deleted_conversations' in write.update.name for write in self._write_pbs):
-            started = time.monotonic()
+            landed.append(1)
             _rows(cards).document('rec').update(
                 {'claims': [_claim('gone', 0, 60), _claim('kept', 90, 150), _claim('new', 160, 170)]}
             )
-            landed.append(time.monotonic() - started)
         return commit(self)
 
     monkeypatch.setattr(firestore.Transaction, '_commit', speak_first)
     monkeypatch.setattr(tombstones, '_plan_recordings', lambda *a, **k: plans.append(1) or planned(*a, **k))
     path(cards.uid, 'gone')
-    # The write did not wait for the delete's transaction to end.
-    assert landed and landed[0] < 1
+    assert landed
     row = _recording(cards).to_dict()
     assert _claim('new', 160, 170) in row['claims'] and _claim('kept', 90, 150) in row['claims']
     assert _mark(cards).update_time == _recording(cards).update_time

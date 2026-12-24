@@ -74,7 +74,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, session_audio_purge_jobs
+from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -3828,7 +3828,9 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
                 if claim['conversation_id'] in source_ids
             )
             unique = {(c['conversation_id'], c['start'], c['end']): c for c in claims}
-            tx.update(coll.document(rid), {'claims': list(unique.values())})
+            # The merged card is live and holds these intervals now, even if a source was deleted meanwhile.
+            unblocked = recording_cuts.lift_blocks(row, source_ids)
+            tx.update(coll.document(rid), {'claims': list(unique.values()), **unblocked})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

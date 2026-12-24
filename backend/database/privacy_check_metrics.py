@@ -49,7 +49,7 @@ STATUS_SKIP = Counter(
 )
 DELETE_COMMITS = Counter(
     'omi_conversation_delete_commits_total',
-    'Conversation deletes by commit path and outcome; refused lost every retry, recording_full kept only the mark',
+    'Conversation deletes by commit path and outcome; refused lost every retry, recording_full left the cut owed',
     ['path', 'outcome'],
 )
 DELETE_CONFLICTS = Counter(

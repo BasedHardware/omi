@@ -13,7 +13,7 @@ the end of a legal hold, cut nothing until its erasure ran. In between, the reco
   `deleted_spans` do not change, because the builder may trim a neighbour around a cut and a hold can be placed
   right after the delete was accepted.
 - **Erasure**: the runner writes the cut and lifts the block in one transaction. If it stops before that, the
-  block stays. If a merge moved the claim to another card first, the runner only lifts the block.
+  block stays. A merge that moves the claim to another card lifts the block in the same transaction.
 - **A recording at the document size limit** has no room for either. The mark commits alone, so the card disappears,
   and the cut stays owed: the runner, or the repeated request, fails until it fits.
 

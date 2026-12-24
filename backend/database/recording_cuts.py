@@ -49,9 +49,9 @@ def _own_intervals(recording, conversation_id, row):
     return [{'conversation_id': conversation_id, 'start': start, 'end': end} for start, end in intervals]
 
 
-def _lift_patch(recording, conversation_id):
+def lift_blocks(recording, conversation_ids):
     blocked = recording.get(SEND_BLOCKED) or []
-    kept = [s for s in blocked if s.get('conversation_id') != conversation_id]
+    kept = [s for s in blocked if s.get('conversation_id') not in conversation_ids]
     return {SEND_BLOCKED: kept} if len(kept) < len(blocked) else {}
 
 
@@ -60,7 +60,7 @@ def _cut_patch(recording, conversation_id, row):
     spans = list(recording.get('deleted_spans') or [])
     if not any(s.get('conversation_id') == conversation_id for s in spans):
         spans.extend(_own_intervals(recording, conversation_id, row))
-    patch = {'claims': claims, 'deleted_spans': spans, **_lift_patch(recording, conversation_id)}
+    patch = {'claims': claims, 'deleted_spans': spans, **lift_blocks(recording, {conversation_id})}
     deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
     if recording.get('v3_backfill_run') and conversation_id not in deleted_copies:
         # Undo must see this deletion even when surviving claims cover the interval (no span).
@@ -94,6 +94,8 @@ def _block_patch(recording, conversation_id, row):
 
 def _recordings_of(client, uid, row):
     """The recordings a card was cut from, read without a lock: live speech rewrites them all the time."""
+    if row.get('v3_claims_transferred_to'):
+        return
     coll = client.collection('users').document(uid).collection('conversations')
     ids = set(row.get('v3_recording_ids') or []) | {p['recording_id'] for p in row.get('recording_pieces') or []}
     if not ids:
@@ -114,13 +116,11 @@ def plan_cut(client, uid, conversation_id, row):
     A cut may owe an audio purge, and the builder rewrites neighbours around it, so
     the caller must be allowed to erase now. Until then use ``plan_send_block``; the
     cut lifts that block in its own commit. A repeated delete writes neither twice.
-    A card whose claims moved to another card has nothing to cut, only a block to lift.
     """
-    moved = row.get('v3_claims_transferred_to')
     return [
         (snapshot.reference, patch, snapshot.update_time)
         for snapshot, recording in _recordings_of(client, uid, row)
-        if (patch := _lift_patch(recording, conversation_id) if moved else _cut_patch(recording, conversation_id, row))
+        if (patch := _cut_patch(recording, conversation_id, row))
         and any(recording.get(field) != value for field, value in patch.items())
     ]
 
@@ -131,8 +131,6 @@ def plan_send_block(client, uid, conversation_id, row):
     Commit them with the card's tombstone too. They only append, so they hold at any
     version of the recording. The caller's lock on the card's row keeps its claim in place.
     """
-    if row.get('v3_claims_transferred_to'):
-        return []
     return [
         (snapshot.reference, patch, None)
         for snapshot, recording in _recordings_of(client, uid, row)
