@@ -9,7 +9,7 @@ from database import users as users_db
 from models.users import PlanType, Subscription
 from routers import payment
 from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, _post_webhook, event, lane
-from utils import stripe_uid_heal
+from utils import stripe_uid_heal, subscription
 
 UID = 'fixture-user'
 OLD = 'sub-old'
@@ -26,6 +26,11 @@ def _paid():
     return Subscription(
         plan=PlanType.unlimited_v2, stripe_subscription_id=CURRENT, current_period_end=NOW + 365 * 86400
     )
+
+
+@pytest.fixture(autouse=True)
+def binding_guard(lane):
+    lane.checkout_store.rows['ops_kill_switches', 'stripe_binding_guard'] = {'enabled': True, 'percent': 100}
 
 
 @pytest.mark.parametrize('sequence', ['U', 'UU', 'UD', 'UUDD', 'DU', 'RD', 'CU'])
@@ -202,3 +207,32 @@ def test_unavailable_hit_does_not_hide_a_live_subscription(lane, monkeypatch):
     assert lane.current.stripe_subscription_id == OLD
     assert lane.current.plan == PlanType.unlimited_v2
     assert lane.calls[0] == ('customer', (UID, 'cus-other'))
+
+
+@pytest.mark.parametrize('candidate', ['valid', 'marketplace', 'wrong_customer', 'foreign'])
+def test_customer_list_cannot_mask_a_valid_replacement(lane, monkeypatch, candidate):
+    _end_current(lane)
+    local = _snapshot('sub-local', 'cus-current')
+    if candidate == 'marketplace':
+        local['metadata']['app_id'] = 'creator'
+    elif candidate == 'wrong_customer':
+        local['customer'] = 'cus-unrelated'
+    elif candidate == 'foreign':
+        local['metadata']['uid'] = 'other'
+    elsewhere = _snapshot('sub-valid', 'cus-other')
+
+    def listing(*, customer, status, limit):
+        assert customer == 'cus-current' and status == 'active'
+        return SimpleNamespace(data=[stripe.Subscription.construct_from(local, 'fixture')])
+
+    monkeypatch.setattr(
+        users_db,
+        'get_existing_user_subscription_and_fields',
+        lambda uid, fields: (lane.current, {'stripe_customer_id': 'cus-current'}),
+    )
+    monkeypatch.setattr(subscription, 'get_plan_type_from_price_id', payment.get_plan_type_from_price_id)
+    monkeypatch.setattr(stripe.Subscription, 'list', listing)
+    monkeypatch.setattr(stripe.Subscription, 'search', lambda **kwargs: SimpleNamespace(data=[elsewhere]))
+    lane.stripe_obj = elsewhere
+    assert _post_webhook().status_code == 200
+    assert lane.current.stripe_subscription_id == ('sub-local' if candidate == 'valid' else 'sub-valid')

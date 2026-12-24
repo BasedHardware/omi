@@ -3,7 +3,6 @@
 import asyncio
 
 import pytest
-import stripe
 
 from models.users import PlanType, Subscription
 from routers import payment
@@ -34,7 +33,7 @@ def webhook(monkeypatch):
     async def run_blocking(executor, function, *args, **kwargs):
         return function(*args, **kwargs)
 
-    def write(uid, data, *, stripe_write):
+    def write(uid, data):
         if state['write_error']:
             raise state['write_error']
         state['writes'].append((uid, data))
@@ -49,18 +48,10 @@ def webhook(monkeypatch):
     monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda payload, signature: event)
     monkeypatch.setattr(payment, 'record_subscription_event', lambda **kwargs: None)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
-    monkeypatch.setattr(
-        payment.users_db,
-        'get_existing_user_subscription_and_fields',
-        lambda uid, fields: (payment.users_db.get_existing_user_subscription(uid), {}),
-    )
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state['stored'])
     monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: None)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
-    monkeypatch.setattr(
-        payment.stripe.Subscription, 'search', lambda **kw: stripe.ListObject.construct_from({'data': []}, 'fixture')
-    )
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: state['replacement'])
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', lambda uid: None)

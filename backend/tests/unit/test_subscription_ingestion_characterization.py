@@ -90,6 +90,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment, 'get_basic_plan_limits', lambda: PlanLimits(transcription_seconds=7))
     state.checkout_store = StrictFirestore({('users', 'fixture-user'): {}})
     monkeypatch.setattr(stripe_checkout, 'get_firestore_client', lambda: state.checkout_store)
+    monkeypatch.setattr(stripe_checkout, 'get_data_plane_firestore_client', lambda: state.checkout_store)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid} if state.owner else None)
     monkeypatch.setattr(
         payment.users_db,
@@ -180,7 +181,7 @@ def test_every_lifecycle_status_and_paid_plan_preserves_bytes_and_effect_order(l
     # Includes every model field and default, especially current_price_id=None.
     assert wire(lane.current.model_dump()) == wire(expected.model_dump())
     assert [name for name, _ in lane.calls] == (
-        ['customer', 'write', 'conversations', 'memories', 'actions', 'telemetry', 'credits', 'fair_use']
+        ['customer', 'conversations', 'memories', 'actions', 'write', 'telemetry', 'credits', 'fair_use']
         if keeps_paid
         else ['write', 'telemetry', 'credits']
     )
@@ -208,10 +209,10 @@ def test_adoption_preserves_replacement_bytes_and_does_not_copy_stale_customer(l
     assert run(lane) == {'status': 'success'}
     assert lane.current.model_dump_json() == lane.replacement.model_dump_json()
     assert [name for name, _ in lane.calls] == [
-        'write',
         'conversations',
         'memories',
         'actions',
+        'write',
         'credits',
         'fair_use',
     ]
@@ -251,7 +252,7 @@ def test_late_downgrade_of_a_subscription_stripe_lists_active_keeps_the_live_sta
     lane.event = event(EVENTS[1], status, created=NOW - 50)
     assert run(lane) == {'status': 'success'}
     assert lane.current.model_dump_json() == _live_paid().model_dump_json()
-    assert [name for name, _ in lane.calls] == ['write', 'conversations', 'memories', 'actions', 'credits', 'fair_use']
+    assert [name for name, _ in lane.calls] == ['conversations', 'memories', 'actions', 'write', 'credits', 'fair_use']
     assert pushes == []
 
 
@@ -321,10 +322,10 @@ def test_paid_event_for_a_live_subscription_is_applied(lane, monkeypatch, live_s
     assert reads == ['sub-current']
     assert [name for name, _ in lane.calls] == [
         'customer',
-        'write',
         'conversations',
         'memories',
         'actions',
+        'write',
         'telemetry',
         'credits',
         'fair_use',
@@ -702,12 +703,12 @@ def test_unknown_price_keeps_current_state(lane, status):
     assert lane.calls == []
 
 
-def test_write_failure_leaves_customer_and_unlocks_untouched(lane):
+def test_write_failure_propagates_after_customer_and_unlock_partial_effects(lane):
     lane.event = event(EVENTS[1], 'active')
     lane.error = RuntimeError('fixture write failure')
     with pytest.raises(RuntimeError, match='fixture write failure'):
         run(lane)
-    assert lane.calls == []
+    assert [name for name, _ in lane.calls] == ['customer', 'conversations', 'memories', 'actions']
 
 
 @pytest.mark.parametrize('kind', ['invoice.payment_failed', 'charge.succeeded', 'charge.dispute.created', 'unknown'])
@@ -1352,7 +1353,7 @@ def test_active_or_expired_period_never_reads_the_invoice(lane, monkeypatch):
     lane.event['data']['object']['latest_invoice'] = 'in-renewal'
     run(lane)
     assert lane.current.plan == PlanType.unlimited_v2
-    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2, created=NOW - 301)
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
     lane.event['data']['object']['current_period_end'] = NOW - 1
     lane.event['data']['object']['latest_invoice'] = 'in-renewal'
     run(lane)
@@ -1441,7 +1442,7 @@ def test_voided_invoice_respects_pending_account_deletion(lane):
 
 def test_stored_paid_row_of_the_same_sub_loses_grace_when_renewal_unpaid(lane):
     lane.current = _stored_paid()
-    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2, created=NOW - 301)
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
     lane.event['data']['object']['latest_invoice'] = {'id': 'in-renewal', 'status': 'open'}
     run(lane)
     assert lane.current.plan == PlanType.basic

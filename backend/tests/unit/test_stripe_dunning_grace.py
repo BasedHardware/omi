@@ -109,7 +109,7 @@ def test_payable_past_due_keeps_the_paid_plan(lane, grace_on):
     (payload,) = _writes(lane)
     assert payload['_first_week_payment_status'] == 'past_due'
     assert '_first_week_paid_since' not in payload
-    assert [name for name, _ in lane.calls][:5] == ['customer', 'write', 'conversations', 'memories', 'actions']
+    assert [name for name, _ in lane.calls][:5] == ['customer', 'conversations', 'memories', 'actions', 'write']
 
 
 @pytest.mark.parametrize('source', ['all', 'percent', 'uid'])
@@ -242,7 +242,7 @@ def test_unknown_price_retries_instead_of_basic(lane, grace_on, monkeypatch):
 
 def test_unpaid_canceled_still_downgrades_with_flag_on(lane, grace_on):
     lane.current = _stored_paid()
-    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2, created=NOW - 301)
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
     lane.event['data']['object']['latest_invoice'] = _open_renewal()
     run(lane)
     assert lane.current.plan == PlanType.basic
@@ -332,7 +332,7 @@ def test_void_on_a_basic_row_stays_basic(lane, grace_on):
 def test_stale_past_due_after_a_cancel_does_not_restore_access(lane, grace_on):
     """F1: a late or re-delivered past_due event after customer.subscription.deleted wrote Basic grants no grace."""
     lane.current = _stored_paid()
-    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2, created=NOW - 301)
+    lane.event = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
     lane.event['data']['object']['latest_invoice'] = _open_renewal()
     canceled = lane.event['data']['object']
     run(lane)

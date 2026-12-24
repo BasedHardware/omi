@@ -408,11 +408,6 @@ async def test_stripe_terminal_delete_restores_unexpired_subscription_promo(monk
     monkeypatch.setattr(payment.cancel_grace_reads, 'with_discounts', lambda obj: obj)
     monkeypatch.setattr(payment.late_subscription_event, 'guard_enabled', lambda: False)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
-    monkeypatch.setattr(
-        payment.users_db,
-        'get_existing_user_subscription_and_fields',
-        lambda uid, fields: (payment.users_db.get_existing_user_subscription(uid), {}),
-    )
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: stored_pro)
     monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda uid, data, **kw: writes.append(data))
@@ -427,11 +422,10 @@ async def test_stripe_terminal_delete_restores_unexpired_subscription_promo(monk
         AsyncMock(side_effect=lambda *a, **kw: telemetry.append(kw)),
     )
 
-    monkeypatch.setattr(payment.stripe.Subscription, 'search', lambda **kw: SimpleNamespace(data=[]))
     event = {
         'id': 'evt_del_1',
         'type': 'customer.subscription.deleted',
-        'created': now_ts - 301,
+        'created': now_ts,
         'data': {
             'object': {
                 'id': 'sub_pro_1',
@@ -481,9 +475,6 @@ async def test_stripe_nonterminal_past_due_preserves_stripe_id_for_duplicate_che
     monkeypatch.setattr(payment.cancel_grace_reads, 'with_discounts', lambda obj: obj)
     monkeypatch.setattr(payment.late_subscription_event, 'guard_enabled', lambda: False)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
-    monkeypatch.setattr(
-        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (stored_pro, {})
-    )
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: stored_pro)
     monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda uid, data, **kw: writes.append(data))

@@ -14,7 +14,7 @@ from typing import Any, Iterator
 import stripe
 
 from config.refactor_modes import default_on
-from database import redis_db
+from database import redis_db, stripe_checkout
 from utils.billing_reads import stripe_read
 from utils.observability.fallback import record_fallback
 
@@ -22,6 +22,23 @@ logger = logging.getLogger(__name__)
 
 GUARD = 'BILLING_UID_SUBSCRIPTION_HEAL'
 INTERVAL_SECONDS = 86400
+
+
+def stripe_binding_guard(uid: str) -> bool:
+    """One fresh ops read on the DB executor, shared by webhook and app-open repair."""
+    try:
+        return stripe_checkout.rollout(uid, 'stripe_binding_guard') in ('qa', 'canary', 'all')
+    except Exception as error:
+        logger.warning('Stripe binding switch unavailable: %s', type(error).__name__)
+        record_fallback(
+            component='feature_flags',
+            from_mode='stripe_binding_guard',
+            to_mode='legacy',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return False
 
 
 def claim(uid: str) -> bool:
@@ -57,7 +74,7 @@ def query(uid: str) -> str:
     return f"metadata['uid']:'{escaped}'"
 
 
-def search_active(uid: str) -> list[Any]:
+def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
     """Filter marketplace and terminal hits. Charge every page to the caller's read budget."""
     result = []
     params: dict[str, Any] = {'query': query(uid), 'limit': SEARCH_LIMIT}
@@ -69,7 +86,7 @@ def search_active(uid: str) -> list[Any]:
             for sub in page.data
             if sub.get('status') in LIVE_STATUSES and not (sub.get('metadata') or {}).get('app_id')
         )
-        if not getattr(page, 'has_more', False):
+        if not all_pages or not getattr(page, 'has_more', False):
             return result
         token = getattr(page, 'next_page', None)
         if not isinstance(token, str) or not token or token in seen:
@@ -80,7 +97,7 @@ def search_active(uid: str) -> list[Any]:
 
 def verified_candidates(uid: str, old_id: str | None = None) -> Iterator[Any]:
     """Search may return canceled or transferred subscriptions. Verify again by ID."""
-    for hit in search_active(uid):
+    for hit in search_active(uid, all_pages=True):
         sid = hit.get('id')
         if not sid or sid == old_id or not hit.get('customer') or (hit.get('metadata') or {}).get('uid') != uid:
             continue

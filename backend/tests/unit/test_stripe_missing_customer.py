@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import stripe
 
-from database import users as users_db
+from database import stripe_checkout, users as users_db
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import PlanType, Subscription
@@ -16,6 +16,13 @@ from tests.unit.test_subscription_ingestion_characterization import NOW
 from utils import stripe_uid_heal, subscription as lookup
 
 USER = ('users', UID)
+
+
+@pytest.fixture(autouse=True)
+def binding_guard(monkeypatch):
+    db = StrictFirestore({('ops_kill_switches', 'stripe_binding_guard'): {'enabled': True, 'percent': 100}})
+    monkeypatch.setattr(stripe_checkout, 'get_data_plane_firestore_client', lambda: db)
+    return db
 
 
 @pytest.fixture
@@ -194,3 +201,10 @@ def test_missing_customer_can_find_a_plan_after_marketplace_page(monkeypatch, mi
     monkeypatch.setattr(stripe.Subscription, 'search', lambda **kwargs: next(pages))
     assert _heal(case).stripe_subscription_id == CURRENT
     assert case.reads == [OLD, CURRENT]
+
+
+def test_off_preserves_basic_without_a_new_customer_search(missing_customer, binding_guard):
+    binding_guard.rows.clear()
+    assert _heal(missing_customer) is missing_customer.prior
+    assert missing_customer.reads == [OLD]
+    assert not missing_customer.hits and not missing_customer.claimed

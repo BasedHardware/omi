@@ -6,13 +6,64 @@ from typing import Callable
 import stripe
 from fastapi import HTTPException
 
+from config import prepaid_code_redeem
 from config.plan_catalog import PAID_PLAN_TYPES
+from database import promotion_redemptions
 from models.users import Subscription
 from utils import stripe_uid_heal
+from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 SEARCH_SETTLE_SECONDS = 300
+
+
+async def redeems_trial(uid: str, previous: Subscription, customer: str | None, incoming: dict, now: int) -> bool:
+    """The no-card redemption creates its own prepaid subscription before stopping the trial."""
+    end = prepaid_code_redeem.prepaid_end(incoming)
+    metadata = incoming.get('metadata') or {}
+    promo_id = metadata.get('redeemed_promotion_code_id')
+    if (
+        not end
+        or end <= now
+        or previous.prepaid
+        or not customer
+        or incoming.get('customer') != customer
+        or metadata.get('uid') != uid
+        or metadata.get('app_id')
+        or incoming.get('status') != 'active'
+        or not incoming.get('id')
+        or not isinstance(promo_id, str)
+        or not promo_id
+        or '/' in promo_id
+    ):
+        return False
+    # The claim precedes Subscription.create. Its subscription_id can still be empty
+    # when Stripe delivers the event before the create call has returned.
+    receipt = await run_blocking(db_executor, promotion_redemptions.get, promo_id) or {}
+    trial = receipt.get('overlapping_trial') or {}
+    if (
+        receipt.get('kind') != 'prepaid_no_card'
+        or receipt.get('uid') != uid
+        or receipt.get('subscription_id') not in ('', incoming['id'])
+        or receipt.get('ends_at') != end
+        or trial.get('customer') != customer
+        or trial.get('id') != previous.stripe_subscription_id
+        or not previous.current_period_end
+        or trial.get('trial_end') != previous.current_period_end
+    ):
+        return False
+    live = await run_blocking(stripe_executor, stripe.Subscription.retrieve, incoming['id'])
+    tags = live.get('metadata') or {}
+    return (
+        live.get('id') == incoming['id']
+        and live.get('customer') == customer
+        and live.get('status') == 'active'
+        and tags.get('uid') == uid
+        and not tags.get('app_id')
+        and tags.get('redeemed_promotion_code_id') == promo_id
+        and prepaid_code_redeem.prepaid_end(live) == end
+    )
 
 
 def _search(uid: str, ended_id: str, now: int, project: Callable[[dict], Subscription | None]):
@@ -47,7 +98,10 @@ def replacement(
             if result:
                 return result
     if settling and losing_access:
+        logger.info('stripe_binding_guard result=retry reason=%s', 'unavailable' if unavailable else 'empty')
         raise HTTPException(status_code=503, detail='Checking replacement subscription')
+    if losing_access:
+        logger.info("stripe_binding_guard result=no_replacement reason=%s", "unavailable" if unavailable else "empty")
     if unavailable:
         record_fallback(
             component='other',

@@ -184,7 +184,7 @@ class TestWebhookBuilderPopulatesPeriodStart:
             "current_period_start=d.get('current_period_start')" in src
         ), "find_active_paid_subscription_for_user must set current_period_start"
         assert (
-            "direct = _first_active_paid(uid, [stripe_sub])" in src
+            "subscription.current_period_start = stripe_sub_dict.get('current_period_start')" in src
         ), "reconcile_basic_plan_with_stripe must set current_period_start"
 
 
