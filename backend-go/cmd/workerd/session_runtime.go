@@ -110,7 +110,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, logger, store)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},

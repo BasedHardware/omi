@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"strings"
@@ -56,7 +57,7 @@ func (v *deletingVendor) SendReserved(ctx context.Context, live queue.Admitting,
 }
 
 func TestVendorDeletion(t *testing.T) {
-	cases := []string{"before", "during", "merged", "card", "sql", "missing", "timeout", "reply_timeout", "post_timeout", "live", "chain", "chain_deleted", "chain_missing", "chain_cycle", "chain_A", "chain_B"}
+	cases := []string{"before", "during", "during_overlap", "merged", "card", "sql", "missing", "timeout", "reply_timeout", "post_timeout", "live", "chain", "chain_deleted", "span_inside", "span_chain", "span_touch", "span_overlap", "span_unknown", "span_untrusted", "bad_type", "chain_missing", "chain_cycle", "chain_A", "chain_B"}
 	for _, id := range []string{"A", "B", "C"} {
 		for _, flag := range []string{"v3_audio_purge_pending", "v3_audio_erased"} {
 			cases = append(cases, "chain_"+id+"_"+flag)
@@ -119,6 +120,30 @@ func TestVendorDeletion(t *testing.T) {
 				}
 			}
 			switch when {
+			case "span_inside", "span_chain", "span_touch", "span_overlap", "span_unknown", "span_untrusted":
+				// Capture [100,110) starts 40s into the underlying recording.
+				span := func(start, end int64) map[string]any {
+					return map[string]any{"start": time.Unix(start, 0), "end": time.Unix(end, 0)}
+				}
+				cuts := []any{span(105, 111), span(99, 105)}
+				id := "bound"
+				switch when {
+				case "span_chain":
+					put("conversations/bound", map[string]any{"deleted": true, "sync_merged_into": "mid"})
+					put("conversations/mid", map[string]any{"deleted": true, "sync_merged_into": "target"})
+					id = "target"
+				case "span_touch":
+					cuts = []any{span(94, 100), span(110, 120)}
+				case "span_overlap":
+					cuts = []any{span(104, 106)}
+				case "span_unknown":
+					cuts = []any{map[string]any{"start": time.Unix(104, 0)}}
+				case "span_untrusted":
+					f.exec(`UPDATE session_chunks SET metadata=metadata||'{"untrusted_capture":true}'`)
+				}
+				put("conversations/"+id, map[string]any{"started_at": time.Unix(60, 0), "deleted": false, "v3_audio_purge_pending": false, "deleted_spans": cuts})
+			case "bad_type":
+				put("conversations/bound", map[string]any{"deleted": "malformed"})
 			case "before":
 				mark()
 			case "merged":
@@ -135,19 +160,23 @@ func TestVendorDeletion(t *testing.T) {
 			if err := f.pool.QueryRow(t.Context(), "SELECT revision FROM sessions").Scan(&baseRev); err != nil {
 				t.Fatal(err)
 			}
-			reads, sends := 0, 0
+			reads, sends, blind := 0, 0, true
 			read := f.gpu.store.ReadDeletion
-			f.gpu.store.ReadDeletion = func(ctx context.Context, a docstore.Live, ids []string) (bool, error) {
+			f.gpu.store.ReadDeletion = func(ctx context.Context, a docstore.Live, ids []docstore.DeletionBinding) (bool, error) {
 				reads++
-				if when == "timeout" && reads == 1 || (when == "reply_timeout" || when == "post_timeout") && reads == 2 {
+				if when == "timeout" && blind || (when == "reply_timeout" || when == "post_timeout") && reads == 2 {
 					return false, context.DeadlineExceeded
 				}
 				return read(ctx, a, ids)
 			}
 			v := &deletingVendor{send: func() {
 				sends++
-				if when == "during" {
+				switch when {
+				case "during":
 					mark()
+				case "during_overlap":
+					put("conversations/bound", map[string]any{"deleted": false, "deleted_spans": []any{
+						map[string]any{"start": time.Unix(104, 0), "end": time.Unix(106, 0)}}})
 				}
 			}}
 			if route == session.Soniox {
@@ -164,15 +193,80 @@ func TestVendorDeletion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			began := time.Now()
 			run()
-			pending := when == "chain_missing" || when == "chain_cycle"
+			if when == "during_overlap" {
+				if time.Since(began) > 2*time.Second || sends != 1 {
+					t.Fatalf("a cut during the call held the slot for %v", time.Since(began))
+				}
+				f.exec("UPDATE session_chunks SET ready_at=now()")
+				run() // The next pass reads the cut before the grant.
+				f.want(session.Pending, route)
+			}
+			spanWait := when == "span_overlap" || when == "span_unknown" || when == "span_untrusted"
+			pending := spanWait || when == "bad_type" || when == "chain_missing" || when == "chain_cycle"
 			if when == "timeout" || when == "post_timeout" || pending {
 				f.want(session.Pending, route)
 				var attempts int
 				if err := f.pool.QueryRow(t.Context(), "SELECT attempts FROM session_chunks").Scan(&attempts); err != nil || attempts != 0 || sends != 0 {
 					t.Fatalf("attempts %d sends %d err %v", attempts, sends, err)
 				}
+				if pending || when == "timeout" {
+					outcome := "unavailable"
+					if pending {
+						outcome = "invalid_binding"
+					}
+					if spanWait {
+						outcome = "span_unknown"
+					}
+					if when == "span_overlap" {
+						outcome = "span_overlap"
+					}
+					if audioMeter(t, reg, "omi_session_vendor_deletion_checks_total")[outcome] != 1 {
+						t.Fatalf("missing outcome %s", outcome)
+					}
+					if pending {
+						f.exec("UPDATE session_chunks SET received_at=now()-interval '1 day',ready_at=now()")
+					} else {
+						f.exec("UPDATE session_chunks SET received_at=now()-interval '1 day'")
+					}
+					var first, second float64
+					delay := func() float64 {
+						t.Helper()
+						var d float64
+						if err := f.pool.QueryRow(t.Context(), "SELECT EXTRACT(EPOCH FROM ready_at-now()) FROM session_chunks WHERE attempts=0 AND state='pending'").Scan(&d); err != nil {
+							t.Fatal(err)
+						}
+						return d
+					}
+					if !pending {
+						if d := delay(); d <= 0 || d > 3 {
+							t.Fatalf("young retry delay %f", d)
+						}
+					}
+					for i := range 2 {
+						f.exec("UPDATE session_chunks SET ready_at=now()")
+						run()
+						d := delay()
+						low, high := 599.0, 900.0
+						if !pending {
+							low, high = 79, 120 // A missed read never parks live audio for long.
+						}
+						if d < low || d > high || sends != 0 {
+							t.Fatalf("old retry delay %f, sends %d", d, sends)
+						}
+						if i == 0 {
+							first = d
+						} else {
+							second = d
+						}
+					}
+					if first == second {
+						t.Fatal("missing jitter")
+					}
+				}
 				if !pending {
+					blind = false
 					f.exec("UPDATE session_chunks SET ready_at=now()")
 					run()
 				}
@@ -187,19 +281,44 @@ func TestVendorDeletion(t *testing.T) {
 			}
 			want, external := 0, 0
 			switch when {
-			case "live", "chain", "post_timeout", "missing", "timeout", "reply_timeout":
+			case "live", "span_touch", "chain", "post_timeout", "missing", "timeout", "reply_timeout":
 				want, external = 1, 1
-			case "during":
+			case "during", "during_overlap":
 				external = 1
 			}
 			billed := audioMeter(t, reg, "omi_batch_pipeline_vendor_attempt_audio_seconds_total")
-			if when == "during" && billed["modulate/abandoned"] != 10 || external == 0 && len(billed) > 0 {
+			if strings.HasPrefix(when, "during") && billed["modulate/abandoned"] != 10 || external == 0 && len(billed) > 0 {
 				t.Fatalf("vendor seconds: %v", billed)
 			}
 			if sends != external || paid != external || v.released != (external == 1) || calls != want || results != want || rev != baseRev+want || seconds != float64(want*6) {
 				t.Fatalf("sends=%d provider=%d release=%v calls=%d results=%d revision=%d seconds=%v", sends, paid, v.released, calls, results, rev, seconds)
 			}
-			if want == 0 && !pending {
+			if when == "span_overlap" {
+				upload := handoverKey().UploadID()
+				receipt := func() (err error) {
+					f.tenant(func(a queue.Admitting) error {
+						err = f.gpu.store.CheckVendorDeletion(t.Context(), a, "", upload)
+						return nil
+					})
+					return err
+				}
+				if err := receipt(); err != nil {
+					t.Fatalf("a cut inside a chunk refused the whole upload: %v", err)
+				}
+				next := session.Key("owner", 110, sha256.Sum256([]byte("next")))
+				if _, e := f.pool.Exec(t.Context(), `INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,metadata,object_uri,object_generation,upload_ids)
+ SELECT uid,$1,session_id,110,120,'pending',route,metadata,$2,7,upload_ids FROM session_chunks`, next, handoverURI("owner", next)); e != nil {
+					t.Fatal(e)
+				}
+				if err := receipt(); err != nil {
+					t.Fatalf("live neighbor blocked the upload: %v", err)
+				}
+				run()
+				if sends != 1 {
+					t.Fatal("live neighbor blocked")
+				}
+			}
+			if want == 0 && !pending && when != "during_overlap" {
 				f.tenant(func(a queue.Admitting) error {
 					if err := f.gpu.store.CheckVendorDeletion(t.Context(), a, handoverKey(), ""); !errors.Is(err, session.ErrDeleted) {
 						t.Fatalf("fence %v", err)
@@ -208,5 +327,95 @@ func TestVendorDeletion(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestDiscardedSonioxReplyDoesNotResumeDeletedJob(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admitVendor(session.Soniox)
+	ctx := t.Context()
+	held, err := f.gpu.claimVendor(ctx, session.Soniox)
+	if err != nil || len(held) != 1 {
+		t.Fatal("claim", err)
+	}
+	v := &deletingVendor{send: func() {
+		f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_job":"/transcriptions/old"}'`)
+		held[0].Until = time.Now()
+	}}
+	// Treat the reply check as out of time while the SQL grant is still valid.
+	f.gpu.store.ReadDeletion = func(ctx context.Context, _ docstore.Live, _ []docstore.DeletionBinding) (bool, error) {
+		return false, ctx.Err()
+	}
+	short, cancel := context.WithCancel(ctx)
+	defer cancel()
+	send := v.send
+	v.send = func() { send(); cancel() }
+	if err := f.gpu.executeVendor(ctx, short, ctx, held[0], v); err != nil {
+		t.Fatal(err)
+	}
+	row := f.want(session.Pending, session.Soniox)
+	if !v.released || strings.Contains(string(row.Metadata), "vendor_job") {
+		t.Fatal("stale Soniox pointer after release")
+	}
+	f.exec("UPDATE session_chunks SET ready_at=now()")
+	if !f.vendor(session.Soniox, &countingVendor{words: heardWords()}) {
+		t.Fatal("retry did not complete")
+	}
+	f.want(session.Complete, session.Soniox)
+}
+
+// A pause must not outlive the saved Soniox job: a later pass would find it
+// swept, and the chunk would fail or be paid for at the other vendor.
+func TestRefusedReadKeepsOnlyAResumableSonioxJob(t *testing.T) {
+	const job = "/transcriptions/9a1f7c1e-2f0b-4c57-9f0d-0c6f3b1a2d3e"
+	for name, test := range map[string]struct {
+		grace, age string
+		cause      error
+		kept       bool
+	}{
+		"fresh job, brief miss": {"15 minutes", "1 day", context.DeadlineExceeded, true},
+		"job about to go":       {"3 minutes", "1 day", context.DeadlineExceeded, false},
+		"long wait for a cut":   {"11 minutes", "1 day", docstore.ErrSpanOverlap, false},
+		"new audio, long wait":  {"11 minutes", "1 second", docstore.ErrSpanOverlap, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			f.admitVendor(session.Soniox)
+			f.exec(`INSERT INTO soniox_staging(path,retry_at) VALUES ('` + job + `',now()+interval '` + test.grace + `')`)
+			f.exec(`UPDATE session_chunks SET received_at=now()-interval '` + test.age + `',metadata=metadata||'{"vendor_job":"` + job + `"}'`)
+			f.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+				return false, test.cause
+			}
+			held, err := f.gpu.claimVendor(t.Context(), session.Soniox)
+			if err != nil || len(held) != 1 {
+				t.Fatal("claim", err)
+			}
+			v := &deletingVendor{send: func() { t.Error("sent before a clear read") }}
+			if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), held[0], v); err != nil {
+				t.Fatal(err)
+			}
+			if kept := strings.Contains(string(f.want(session.Pending, session.Soniox).Metadata), job); kept != test.kept {
+				t.Fatalf("job kept = %t", kept)
+			}
+		})
+	}
+}
+
+func TestUnrecordedRefusalKeepsTheRemoteJob(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admitVendor(session.Soniox)
+	held, err := f.gpu.claimVendor(t.Context(), session.Soniox)
+	if err != nil || len(held) != 1 {
+		t.Fatal("claim", err)
+	}
+	// Another pass took the lease while the reply was on its way.
+	v := &deletingVendor{send: func() {
+		f.exec("UPDATE session_chunks SET reservation='999'")
+		if _, err := f.db.Raw.Doc("users/owner/deleted_conversations/"+held[0].Chunk.SessionID).Set(t.Context(), map[string]any{"deleted": true}); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), held[0], v); !errors.Is(err, session.ErrLease) || v.released {
+		t.Fatalf("released = %t, err = %v", v.released, err)
 	}
 }

@@ -33,7 +33,7 @@ func (s sessionHTTP) receipt(w http.ResponseWriter, r *http.Request, uid string)
 	err := s.admitUpload(ctx, uid, nil, session.CaptureGap.Seconds(), func() error {
 		return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			a := sc.Admitting()
-			handle, err := s.store.ExternalUpload(ctx, a, request.Content, request.Epoch)
+			handle, err := s.store.ReplayUpload(ctx, a, request.Content, request.Epoch)
 			if err != nil || handle == "" {
 				return err
 			}

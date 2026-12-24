@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -153,14 +154,21 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err != nil {
 			return s.failSend(ctx, a, held, err)
 		}
-		if ok, checkErr := s.vendorAllowed(ctx, ctx, a, held, sessionstore.AfterReply); !ok {
-			if transcript.Release != nil {
-				transcript.Release()
-			}
+		if ok, checkErr := s.replyAllowed(ctx, a, held, transcript); !ok {
 			return checkErr
 		}
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
+}
+
+func (s sessionGPU) replyAllowed(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript) (bool, error) {
+	ok, err := s.vendorAllowed(ctx, ctx, a, held, sessionstore.AfterReply)
+	// Without the refusal on record the row still names this job. Leave the
+	// remote copy to its next pass or the staging sweep.
+	if !ok && err == nil && transcript.Release != nil {
+		transcript.Release()
+	}
+	return ok, err
 }
 
 func (s sessionGPU) authorizeVendor(serving, ctx, call context.Context, a queue.Admitting, held sessionstore.Lease) (bool, error) {
@@ -175,24 +183,36 @@ func (s sessionGPU) authorizeVendor(serving, ctx, call context.Context, a queue.
 }
 
 // Retry a failed post-send read with the reply in memory, never by issuing
-// another paid call. A pre-send failure gives the slot and attempt back.
+// another paid call. A cut made during the call frees the slot at once. A pre-send failure gives the slot and attempt back.
 func (s sessionGPU) vendorAllowed(ctx, check context.Context, a queue.Admitting, held sessionstore.Lease, stage sessionstore.VendorStage) (bool, error) {
+	if stage == sessionstore.AfterReply {
+		// Leave time to refund the grant before the lease expiry sweep.
+		if !held.Until.IsZero() {
+			bounded, cancel := context.WithDeadline(check, held.Until.Add(-5*time.Second))
+			defer cancel()
+			check = bounded
+		}
+	}
+	delay := 2 * time.Second
 	for {
 		err := s.store.CheckVendorSend(check, a, held.Chunk.Key, stage)
 		deleted := errors.Is(err, session.ErrDeleted)
 		if err == nil {
 			return true, nil
 		}
-		if stage == sessionstore.AfterReply && !deleted && check.Err() == nil {
+		if stage == sessionstore.AfterReply && !deleted && !sessionstore.UnsettledDeletion(err) && check.Err() == nil {
+			var jitter [1]byte
+			rand.Read(jitter[:])
 			select {
-			case <-time.After(time.Second):
+			case <-time.After(delay + delay*time.Duration(jitter[0])/512):
+				delay = min(2*delay, 30*time.Second)
 				continue
 			case <-check.Done():
 			}
 		}
 		write, cancel := pg.Cleanup(ctx, 5*time.Second)
 		defer cancel()
-		return false, s.store.RefuseVendor(write, a, held, deleted, stage)
+		return false, s.store.RefuseVendor(write, a, held, err, stage)
 	}
 }
 
@@ -213,7 +233,7 @@ func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessio
 	if errors.Is(sendErr, session.ErrPrivacyPending) || errors.Is(sendErr, session.ErrDeleted) {
 		write, cancel := pg.Cleanup(ctx, 5*time.Second)
 		defer cancel()
-		return s.store.RefuseVendor(write, a, held, errors.Is(sendErr, session.ErrDeleted), sessionstore.BeforeSonioxPost)
+		return s.store.RefuseVendor(write, a, held, sendErr, sessionstore.BeforeSonioxPost)
 	}
 	cause := sessionstore.VendorRefused
 	switch {

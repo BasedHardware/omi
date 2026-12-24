@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ type sessionHTTP struct {
 	observeCustody func(reason string)
 	// observeRelease counts paid-release calls by the state ReleasePaid returned.
 	observeRelease func(state string)
-	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	admitUpload    func(context.Context, string, sessionprivacy.PrepareCaptures, float64, func() error) error
 	// ownerPending asks the authority whether a refused owner's refusal can still lift.
 	ownerPending func(context.Context, string) (bool, error)
 	// byok admits uploads whose owner proof claims BYOK funding. When false
@@ -215,16 +216,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
-	var receipt session.UploadReceipt
-	upload := func() error {
-		if err := s.checkClaim(ctx, wire, proof); err != nil {
-			return err
-		}
-		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
-		return err
-	}
-	err := s.settleRefusal(ctx, uid, s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload))
+	receipt, skipped, err := s.admitReplay(ctx, uid, wire, proof, details, input, spans)
+	err = s.settleRefusal(ctx, uid, err)
 	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
@@ -236,7 +229,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	disposition := "cache_hit"
-	if len(receipt.Chunks) == 0 {
+	if len(receipt.Chunks) == 0 && !skipped {
 		disposition = "staged"
 	} else if receipt.Inserted {
 		disposition = "accepted"
@@ -495,4 +488,70 @@ func (s sessionHTTP) tenantHash(uid string) string {
 	mac := hmac.New(sha256.New, s.secret)
 	mac.Write([]byte("tenant-log:" + uid))
 	return hex.EncodeToString(mac.Sum(nil))[:16]
+}
+
+// Keep the original manifest and proof. Only existing live chunks may
+// be restaged after partial purge, under the usual capture privacy lock.
+func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAdmissionWire, proof sessionOwnerProof, details session.UploadDetails, input []session.Audio, spans []sessionprivacy.Capture) (session.UploadReceipt, bool, error) {
+	var receipt session.UploadReceipt
+	prepare := func() ([]sessionprivacy.Capture, error) {
+		if details.ContentID == "" || len(details.Keys) < 2 {
+			return spans, nil
+		}
+		var keys []session.IdempotencyKey
+		err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+			var e error
+			keys, e = s.store.ReplayKeys(ctx, sc.Admitting(), details)
+			return e
+		})
+		if err != nil || keys == nil {
+			return spans, err
+		}
+		var kept []sessionAudioWire
+		for _, chunk := range wire.Chunks {
+			key := session.Key(uid, chunk.Capture, sha256.Sum256(chunk.Bytes))
+			if !slices.Contains(details.Keys, key) {
+				return nil, session.ErrPrepareManifestKey
+			}
+			if slices.Contains(keys, key) {
+				kept = append(kept, chunk)
+			}
+		}
+		var reason string
+		input, spans, reason, _ = s.admissionChunks(uid, details.Kind, kept, proof.funding)
+		if reason != "" {
+			return nil, session.ErrInvalid
+		}
+		return spans, nil
+	}
+	upload := func() error {
+		if err := s.checkClaim(ctx, wire, proof); err != nil {
+			return err
+		}
+		if len(input) == 0 {
+			receipt.Handle = session.UploadHandle(details.Keys)
+			return s.confirmReplayPage(ctx, uid, details, receipt.Handle)
+		}
+		var err error
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
+		return err
+	}
+	err := s.admitUpload(ctx, uid, prepare, session.CaptureGap.Seconds(), upload)
+	return receipt, len(input) == 0, err
+}
+
+// A page containing only purged keys can be the final page. Acknowledge
+// it as a cache hit only while the surviving upload still owns the epoch.
+func (s sessionHTTP) confirmReplayPage(ctx context.Context, uid string, details session.UploadDetails, handle string) error {
+	return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		committed, err := s.store.ReplayUpload(ctx, a, details.ContentID, details.EngineEpoch)
+		if err != nil {
+			return err
+		}
+		if committed != handle {
+			return session.ErrPrivacyPending
+		}
+		return s.store.CheckVendorDeletion(ctx, a, "", handle)
+	})
 }
