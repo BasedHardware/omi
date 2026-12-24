@@ -534,6 +534,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       _services = services;
 
       // Native re-emits ready for a link that is already up, so keep live controllers.
+      final generation = _subscriptionGeneration;
       final controlSubscriptions = <Future<void>>[];
       for (final key in _activeSubscriptionKeys) {
         final parts = key.split(':');
@@ -549,6 +550,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       }
       unawaited(
         Future.wait(controlSubscriptions).then((_) {
+          if (generation != _subscriptionGeneration) return;
           for (final key in _activeSubscriptionKeys) {
             final parts = key.split(':');
             if (parts.length != 2 || !isBleAudioCharacteristicUuid(parts[1])) continue;

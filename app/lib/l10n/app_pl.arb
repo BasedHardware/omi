@@ -8,6 +8,7 @@
     "transcriptTab": "Transkrypcja",
     "actionItemsTab": "Zadania",
     "deleteConversationTitle": "Usunąć rozmowę?",
+    "conversationDeleteCloudWarning": "Kopie w chmurze zostaną usunięte z Twojego konta i wszystkich zsynchronizowanych urządzeń. Po upływie czasu na cofnięcie tej czynności usunięcie będzie trwałe.",
     "deleteConversationMessage": "Spowoduje to również usunięcie powiązanych wspomnień, zadań i plików audio.",
     "confirm": "Potwierdź",
     "cancel": "Anuluj",

@@ -39,8 +39,9 @@ type UploadResult struct {
 // every chunk of the owner by uid. queue_tenants.uid has the database
 // collation while session_chunks.uid has "C": compare it with the parameter
 // so queue_tenants_pkey stays usable.
-const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,result,metadata,result_revision,
-			upload_details,ready_at,allowance_deadline,settled_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,result,metadata,result_revision,
+			upload_details,ready_at,allowance_deadline,settled_at,authorized_at,object_uri,
+			staging_purge_at,staging_purge_if_refused_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
 		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
 		 THEN 'failed' ELSE c.state END,
@@ -49,13 +50,9 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
 		` + heldChunk + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
-		` + expiredChunk + `
+		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false)
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
-
-// expiredChunk marks a chunk the allowance expiry failed: it keeps the
-// deadline it was parked under, and settlement is at or after that deadline.
-const expiredChunk = "COALESCE(c.state='failed' AND c.allowance_deadline<=c.settled_at,false)"
 
 func count(b bool) int {
 	if b {

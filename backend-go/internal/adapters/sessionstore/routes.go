@@ -25,9 +25,10 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	handovers := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_gpu_handover_total",
 		Help: "Chunks the GPU could not transcribe, by next step: modulate, soniox after Modulate gave no transcript, " +
-			"no_speech (completed without a vendor call) or reopened by a new upload.",
+			"no_speech (completed without a vendor call) or reopened by a new upload. " +
+			"hold_expired counts chunks whose allowance hold ran out before a new upload started them again.",
 	}, []string{"outcome"})
-	for _, to := range []string{"modulate", "soniox", "no_speech", "reopened"} {
+	for _, to := range []string{"modulate", "soniox", "no_speech", "reopened", "hold_expired"} {
 		handovers.WithLabelValues(to)
 	}
 	interrupted := prometheus.NewCounterVec(prometheus.CounterOpts{

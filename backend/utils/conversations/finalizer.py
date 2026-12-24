@@ -12,14 +12,16 @@ from typing import Any
 from enum import Enum
 
 from fastapi import HTTPException
-from config import historical_tier
+from config import historical_tier, listen_reconnect
 from utils.llm import structure_flex
 from config.batch_pipeline import RecordOwnerContention
+from config.capture_retention import RETAINED_AT
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.enrichment.admission import ConversationAbsorbed
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
+from config.server_batch import has_retained_audio as server_batch_has_retained_audio
 from config.server_batch import live_audio_uncommitted as server_batch_live_audio_uncommitted
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
@@ -29,16 +31,16 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.sync.processing_hold import ProcessingDeferred
 from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
+from database import finalization_tasks
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
-from database.go_conversation_purge import go_bound
+from database.go_conversation_purge import GO_SESSION_BINDING, go_bound
 from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
 from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
-from utils.conversations.call_metadata import apply_call_metadata
 from utils.conversations.duplicate_capture import link_duplicate_captures
 from utils.conversations.location import async_resolve_geolocation
 from utils.conversations.processing_trigger import is_recovery_trigger
@@ -61,6 +63,7 @@ from utils.conversations.process_conversation import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     extract_memories,
     process_conversation,
+    replay_finalization_tasks,
     save_structured_vector,
 )
 from utils.conversations import lifecycle as lifecycle_service
@@ -147,12 +150,42 @@ class ConversationFinalizationDisposition(str, Enum):
     discarded = 'discarded'
 
 
+def _go_holds_only_audio(row: dict[str, Any]) -> bool:
+    """True when a Go upload holds this recording's only audio and no live audio can still be committed.
+
+    ``server_batch_audio_received`` alone is not proof: a refused first-frame mark leaves it false while the
+    listen session holds frames. The reconnect producer is: once its row leaves ``in_progress``, the archive
+    transactions refuse every later commit, and the phone keeps the frames it has no receipt for.
+    """
+    return bool(
+        row.get(GO_SESSION_BINDING)
+        and server_batch_owned(row)
+        and listen_reconnect.producer(row)
+        and row.get('status') in {'processing', 'completed'}
+        and row.get('record_audio_closed') is True
+        and not row.get('server_batch_audio_received')
+        and not server_batch_has_retained_audio(row)
+        and RETAINED_AT not in row
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_revision',  # Every accepted pusher or recovery upload advances it.
+                'record_wal_handoff_present',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_audio_partial',
+            )
+        )
+    )
+
+
 def _record_registration_required(row: dict[str, Any]) -> bool:
-    """Retain required audio obligations; discarded and proven-empty rows have none."""
+    """Retain required audio obligations; discarded, proven-empty and Go-only rows have none."""
     return (
         row.get('record_lane_owner') == 'batch_live_v1'
         and not row.get('discarded')
         and not server_batch_proven_empty(row)
+        and not _go_holds_only_audio(row)
     )
 
 
@@ -446,10 +479,6 @@ async def _finalize_admitted_conversation(
                 else:
                     logger.warning('Skipping malformed cached user geolocation for uid=%s', uid)
 
-        # The post-processing bulkhead preserves request context (including
-        # validated live BYOK keys) while isolating this expensive sync path
-        # from WebSocket and Cloud Tasks event loops.
-        conversation = await run_blocking(db_executor, apply_call_metadata, uid, conversation)
         resolved_language = language or getattr(conversation, 'language', None) or 'en'
         stage = 'processing'
         if conversation.status != ConversationStatus.completed:
@@ -637,8 +666,8 @@ async def _finalize_admitted_conversation(
         if fanout['status'] != 'claimed':
             raise ConversationFinalizationError('fanout_lease_conflict')
 
-        # Emit the processing bundle, or replay memory extraction, only behind
-        # the winning claim. Summary indexing is independent of intelligence.
+        # Run the processing bundle or replay memory and pending task capture
+        # only behind the winning claim. Summary indexing is independent of intelligence.
         # TERMINAL_NO_DERIVED_EFFECTS suppresses only that intelligence bundle,
         # the empty-bundle memory fallback, and third-party app webhooks. Capture
         # receipt, keyframes, and arrival intent are not derived intelligence
@@ -650,8 +679,16 @@ async def _finalize_admitted_conversation(
         stage = 'derived_effects'
         from utils.conversations.demand_processing import lazy_enrichment_enabled
 
+        # Keep this job on the eager path even after capture commits and a
+        # downstream failure forces another replay under a different rollout.
+        owns_capture = (
+            conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id
+            or conversation_data.get(finalization_tasks.CAPTURE_OWNER) == finalization_job_id
+            or getattr(conversation, '_pending_task_capture', None) == finalization_job_id
+        )
         lazy_effects = (
-            lazy_enrichment_enabled(uid)
+            not owns_capture
+            and lazy_enrichment_enabled(uid)
             and not skip_derived_effects
             and not conversation.discarded
             and not is_server_minimum(conversation)
@@ -717,6 +754,11 @@ async def _finalize_admitted_conversation(
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
+            if conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id:
+                stage = 'task_capture'
+                await run_blocking(
+                    lifecycle_executor(uid), replay_finalization_tasks, uid, conversation, trigger, finalization_job_id
+                )
         stage = 'integrations'
         if not skip_derived_effects:
             await trigger_external_integrations(

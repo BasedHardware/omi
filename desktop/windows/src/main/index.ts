@@ -1309,6 +1309,16 @@ app.whenReady().then(async () => {
   powerMonitor.on('resume', refreshHubOnWake)
   powerMonitor.on('unlock-screen', refreshHubOnWake)
 
+  // Always-on capture that stopped after a long outage tries again now instead of
+  // waiting for its next attempt.
+  const resumeCaptureOnWake = (): void => {
+    const wc = getCaptureWc()
+    if (wc && !wc.isDestroyed())
+      wc.send('omi-capture:cmd', { cmd: { type: 'system-wake' }, ownerId: wc.id })
+  }
+  powerMonitor.on('resume', resumeCaptureOnWake)
+  powerMonitor.on('unlock-screen', resumeCaptureOnWake)
+
   // Mic record chord (default Ctrl+Space, rebindable + persisted). Fires
   // 'recorder:hotkey' at the renderer (receiver already exists) and surfaces the
   // window if it was hidden, so a global hotkey both starts capture AND brings Omi

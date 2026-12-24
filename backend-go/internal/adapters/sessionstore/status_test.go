@@ -86,7 +86,7 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET upload_ids=ARRAY[$2::text],
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET upload_ids=ARRAY[$2::text],kind='external_upload',
 			allowance_deadline=now()-interval '1 hour' WHERE uid=$1`, name, "bp_go_"+name); err != nil {
 			t.Fatal(err)
 		}

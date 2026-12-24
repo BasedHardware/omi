@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before-month-reset.png",
+      "platform": "mobile-ios",
+      "description": "Before the fix, Back from monthly Stripe Checkout resets the iOS offer to yearly.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-monthly-kept.png",
+      "platform": "mobile-ios",
+      "description": "After the fix, Monthly remains selected after a second checkout and an edge swipe back.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-monthly-sheet.png",
+      "platform": "mobile-ios",
+      "description": "The reminder variant keeps its plan sheet open with Monthly selected.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-monthly-picker.png",
+      "platform": "mobile-ios",
+      "description": "The plan picker keeps Monthly selected after the second checkout.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

@@ -440,6 +440,7 @@ class DesktopCandidateSourceCheckTests(unittest.TestCase):
                 patch.object(planner, "latest_releasable_desktop_sha", return_value=SOURCE_SHA),
                 patch.object(planner, "latest_change_age_seconds", return_value=601),
                 patch.object(planner, "existing_source_candidate_reason", return_value=None),
+                patch.object(planner, "source_containing_latest_tag", side_effect=lambda sha, _tag: sha),
                 patch.object(planner, "evaluate_source_checks") as github_checks,
                 patch.object(planner, "active_release_reason", return_value=None),
                 patch.object(
@@ -457,6 +458,41 @@ class DesktopCandidateSourceCheckTests(unittest.TestCase):
         self.assertIn("Codemagic owns candidate compile", stdout.getvalue())
         self.assertIn(f"source_sha={SOURCE_SHA}", outputs)
         self.assertIn("should_release=true", outputs)
+
+    def test_source_merged_before_the_tagged_changelog_landed_moves_to_that_landing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            environment["GIT_CONFIG_GLOBAL"] = os.devnull
+
+            def git(*args: str) -> str:
+                identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+                command = ["git", "-C", directory, *identity, *args]
+                return subprocess.run(command, check=True, capture_output=True, text=True, env=environment).stdout.strip()
+
+            def commit(message: str) -> str:
+                git("commit", "-q", "--allow-empty", "-m", message)
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q", "-b", "main")
+            commit("released source")
+            git("checkout", "-q", "-b", "changelog")
+            commit("changelog")
+            git("tag", LATEST_TAG)
+            git("checkout", "-q", "main")
+            predates_landing = commit("desktop change during the queue wait")
+            git("merge", "-q", "--no-ff", "changelog", "-m", "land changelog")
+            landing = git("rev-parse", "HEAD")
+            follows_landing = commit("later desktop change")
+
+            original_directory = Path.cwd()
+            try:
+                os.chdir(directory)
+                with patch.dict(os.environ, environment, clear=True):
+                    self.assertEqual(planner.source_containing_latest_tag(predates_landing, LATEST_TAG), landing)
+                    self.assertEqual(planner.source_containing_latest_tag(follows_landing, LATEST_TAG), follows_landing)
+                    self.assertEqual(planner.source_containing_latest_tag(predates_landing, None), predates_landing)
+            finally:
+                os.chdir(original_directory)
 
     def test_planner_main_blocks_with_error_and_exit_one_when_no_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -642,10 +678,10 @@ class DesktopCandidateSourceCheckTests(unittest.TestCase):
         self.assertIn("ref: ${{ steps.plan.outputs.source_sha }}", workflow)
         self.assertLess(
             workflow.index("Wait for UI author approval on the exact changelog head"),
-            workflow.index("Merge the approved changelog PR at the exact head"),
+            workflow.index("Enqueue the approved changelog PR at the exact head"),
         )
         self.assertLess(
-            workflow.index("Merge the approved changelog PR at the exact head"),
+            workflow.index("Enqueue the approved changelog PR at the exact head"),
             workflow.index("Publish immutable tag from merged release source"),
         )
         self.assertNotIn("Replan release source after changelog sync", workflow)
