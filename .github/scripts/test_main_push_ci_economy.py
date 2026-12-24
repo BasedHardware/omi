@@ -123,7 +123,6 @@ PUSH_ONLY_JOBS = {
     "backend-go-checks.yml": {"port-tasks"},
     "backend-hermetic-e2e.yml": {"post-merge-failure-issues"},
     "desktop-swift-ci.yml": {"post-merge-failure-issue"},
-    "mobile-pr-checks.yml": {"route"},
     "runtime_image_contracts.yml": {"image-smoke"},
 }
 
@@ -206,7 +205,7 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 pull_request = doc["on"]["pull_request"]
                 self.assertIn("ready_for_review", pull_request.get("types", []))
                 jobs = doc["jobs"]
-                support_jobs = {"changes", "scope", "admit"} & set(jobs)
+                support_jobs = {"changes", "scope"} & set(jobs)
                 for job_name, job in jobs.items():
                     if job_name in support_jobs | PUSH_ONLY_JOBS.get(name, set()):
                         continue
