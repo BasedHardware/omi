@@ -19,10 +19,33 @@ void main() {
     calls = 0;
   });
 
-  Future<bool> request() => observeOnboardingNotificationRequest(() {
-        calls++;
-        return permission.future;
-      }, enabled: () => enabled, emit: events.add);
+  Future<bool> ask() {
+    calls++;
+    return permission.future;
+  }
+
+  OnboardingNotificationObserver? begin() =>
+      OnboardingNotificationObserver.begin(enabled: () => enabled, emit: events.add);
+  Future<bool> request() => begin()?.observe(ask) ?? ask();
+
+  test('an opt-in during setup cannot adopt an earlier request', () async {
+    enabled = false;
+    final observer = begin();
+    enabled = true;
+    permission.complete(true);
+    expect(await (observer?.observe(ask) ?? ask()), isTrue);
+    expect(events, isEmpty);
+    expect(calls, 1);
+  });
+
+  test('an account switch during setup suppresses both stages', () async {
+    final observer = begin()!;
+    AnalyticsManager.resetForTesting();
+    permission.complete(false);
+    expect(await observer.observe(ask), isFalse);
+    expect(events, isEmpty);
+    expect(calls, 1);
+  });
 
   for (final allowed in [true, false]) {
     test('the request precedes the result $allowed', () async {
@@ -74,8 +97,8 @@ void main() {
 
   test('a telemetry failure cannot prevent the permission request', () async {
     expect(
-        await observeOnboardingNotificationRequest(() async => true,
-            enabled: () => true, emit: (_) => throw StateError('offline')),
+        await OnboardingNotificationObserver.begin(enabled: () => true, emit: (_) => throw StateError('offline'))!
+            .observe(() async => true),
         isTrue);
   });
 }

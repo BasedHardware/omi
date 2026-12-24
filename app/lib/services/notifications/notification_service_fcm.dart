@@ -202,8 +202,22 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     }
   }
 
+  OnboardingNotificationObserver? _captureNotificationObserver() {
+    try {
+      if (!AnalyticsManager.trackingEnabled) return null;
+      final session = AuthService.instance.cachedAccountSession;
+      if (session == null) return null;
+      return OnboardingNotificationObserver.begin(
+        enabled: () => AnalyticsManager.trackingEnabled && AuthService.instance.isSessionSnapshotCurrent(session),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<bool> requestNotificationPermissions({bool onboarding = false}) async {
+    final observer = onboarding ? _captureNotificationObserver() : null;
     if (!_localReady) {
       // A first-launch ask can arrive before startup finished local setup; finish it rather than
       // report "not allowed" for a prompt that was never shown. A missing Android core only
@@ -220,14 +234,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     bool isAllowed = await _awesomeNotifications.isNotificationAllowed();
     if (!isAllowed) {
       Future<bool> request() => _awesomeNotifications.requestPermissionToSendNotifications();
-      isAllowed = onboarding && owner != null
-          ? await observeOnboardingNotificationRequest(
-              request,
-              enabled: () =>
-                  AuthService.instance.isSessionSnapshotCurrent(owner) &&
-                  AnalyticsManager().isBooleanFeatureEnabledCached('onboarding-notification-request'),
-            )
-          : await request();
+      isAllowed = await (observer?.observe(request) ?? request());
     }
     if (isAllowed && owner != null && AuthService.instance.isSessionSnapshotCurrent(owner)) {
       unawaited(register());
