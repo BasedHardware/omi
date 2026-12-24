@@ -304,6 +304,8 @@ export type CaptureCommand =
   // Rebuild the warm mic graph (silent-mic recovery escalation, A7b) — the capture
   // window tears down + reopens getUserMedia with a retry ladder. Fire-and-forget.
   | { type: 'ptt-rebuild' }
+  // Main → capture window: the PC resumed or was unlocked.
+  | { type: 'system-wake' }
   // A decorative desktop-video session (the screen-record mode's preview stream).
   // `sourceId` is the user-picked capture source; the capture window falls back to
   // the primary screen when it's absent.
@@ -718,6 +720,14 @@ export type OmiBridgeApi = {
    *  stale-snapshot second driver from re-POSTing. `resetAttempts` restarts the
    *  attempt counter (manual re-sync of a wedged row). */
   claimConversationForPosting: (id: string, resetAttempts?: boolean) => Promise<boolean>
+  /** The upload gate shared by every window (main/ipc/uploadGate.ts). A null ticket
+   *  means uploads are paused; each ticket needs one endUpload. */
+  beginUpload: () => Promise<number | null>
+  mayUpload: (ticket: number | null) => Promise<boolean>
+  endUpload: () => Promise<void>
+  /** Resolves once no upload can start and those already sent have finished (capped). */
+  pauseUploads: () => Promise<void>
+  resumeUploads: () => Promise<void>
   // --- Track 4: conversation folders / starred (local cache + mirror) ---
   /** Cached folders for instant paint (ordered), reconciled from /v1/folders. */
   listConversationFolders: () => Promise<ConversationFolder[]>

@@ -6,7 +6,8 @@ fixture_dir="$(mktemp -d "${TMPDIR:-/tmp}/omi-mobile-wrapper.XXXXXX")"
 trap 'rm -rf "$fixture_dir"' EXIT
 
 mkdir -p "$fixture_dir/scripts" "$fixture_dir/ios"
-cp "$ROOT_DIR/setup.sh" "$fixture_dir/setup.sh"
+cp "$ROOT_DIR/setup.sh" "$ROOT_DIR/.fvmrc" "$fixture_dir/"
+cp "$ROOT_DIR/scripts/use_flutter.sh" "$fixture_dir/scripts/"
 cp "$ROOT_DIR/scripts/validate_mobile_build_config.sh" "$fixture_dir/scripts/validate_mobile_build_config.sh"
 cp "$ROOT_DIR/scripts/build_provenance_dart_defines.sh" "$fixture_dir/scripts/build_provenance_dart_defines.sh"
 chmod +x "$fixture_dir/scripts/validate_mobile_build_config.sh" "$fixture_dir/scripts/build_provenance_dart_defines.sh"

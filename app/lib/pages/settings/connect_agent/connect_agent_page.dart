@@ -207,6 +207,8 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
         keyId: key.id,
         lastUsedAt: key.lastUsedAt,
         service: _service,
+        isLeadAgent: _connections?.leadAgent == agent,
+        voiceReady: key.voiceInbox?.ready ?? false,
       );
       // The key is gone whatever the reload says.
       if (action == ActiveAgentAction.revoked && mounted) {
@@ -376,7 +378,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
       key: ValueKey('connect_agent_${agent.listed?.name ?? 'custom_${agent.name.toLowerCase()}'}'),
       leading: AgentLogo.forAgent(agent),
       title: agent.name,
-      subtitle: agentRowSubtitle(context, agent, connections),
+      subtitle: agentRowSubtitle(context, agent, connections, leadAgentEnabled: _service.leadAgentEnabled),
       trailing: key == null ? _connectButton(() => _openAgent(agent)) : null,
       onTap: () => _openAgent(agent),
     );

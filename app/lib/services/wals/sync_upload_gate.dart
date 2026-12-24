@@ -11,6 +11,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+import 'package:omi/services/experiments/parked_recording_recheck.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/wals/checked_wal_file.dart';
@@ -53,6 +54,9 @@ typedef UploadTelemetryEmitter = void Function(String eventName, Map<String, dyn
 typedef UploadAttemptIdFactory = String Function();
 typedef UploadClock = DateTime Function();
 
+/// A stored file and the recording a permission check would name.
+typedef ParkedRecordingFile = ({String path, String conversationId, String recordingSessionId, bool askable});
+
 /// Raised before dispatch when this recording has an active custody wait.
 class SyncRecordingWaitException extends SyncUploadHttpException {
   const SyncRecordingWaitException() : super(503, 'Recording custody is pending', reasonCode: recordCapturePending);
@@ -82,10 +86,12 @@ class SyncUploadGate {
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
     Future<bool> Function(String, String, bool Function()) privacyCheck = checkSyncPrivacy,
+    Future<SyncPrivacyAnswer> Function(String, String, bool Function()) parkCheck = askUnexplainedPark,
     bool Function()? dispatchHeld,
   })  : _limiter = limiter,
         _dispatchHeld = dispatchHeld,
         _privacyCheck = privacyCheck,
+        _parkCheck = parkCheck,
         _uploader = uploader,
         _abortableUploader = abortableUploader,
         _fairUseStatusLoader = fairUseStatusLoader,
@@ -122,6 +128,7 @@ class SyncUploadGate {
   final ClientTelemetry? _clientTelemetry;
   final RecordingWaitDeferrals _recordingWaits;
   final Future<bool> Function(String, String, bool Function()) _privacyCheck;
+  final Future<SyncPrivacyAnswer> Function(String, String, bool Function()) _parkCheck;
 
   static void confirmAccountSync(String owner, bool enabled) {
     if (owner.isEmpty || owner != SharedPreferencesUtil().uid) return;
@@ -173,6 +180,83 @@ class SyncUploadGate {
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  }
+
+  /// Ask the server about recordings an earlier build parked without a reason. Sends two IDs per recording,
+  /// never audio. An allowed recording joins the daily retry; the normal upload still runs every check.
+  /// [candidates] is only read when a check may be sent now, and must be ordered by urgency.
+  Future<void> recheckParkedRecordings(Iterable<ParkedRecordingFile> Function() candidates,
+      {required bool Function() current}) async {
+    final allowance = ParkedRecordingRecheck.enabled ? _recordingWaits.parkCheckAllowance : 0;
+    if (allowance <= 0) return;
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    final session = prefs.accountSession;
+    final revision = _recordingWaits.accountRevision;
+    bool valid() =>
+        current() &&
+        session == prefs.accountSession &&
+        owner == prefs.uid &&
+        _recordingWaits.canResume(owner, revision) &&
+        ParkedRecordingRecheck.enabled &&
+        AccountCutoverRuntime.instance.allowsOfflineQueueUpload &&
+        _dispatchHeld?.call() != true;
+    if (!valid()) return;
+    final byRecording = <(String, String), List<ParkedRecordingFile>>{};
+    for (final file in candidates()) {
+      (byRecording[(file.conversationId, file.recordingSessionId)] ??= []).add(file);
+    }
+    final recordings = <(String, String), Set<String>>{};
+    for (final MapEntry(key: recording, value: files) in byRecording.entries) {
+      if (recordings.length >= allowance) break;
+      // The question says no reason is stored, so one file with a known refusal rules out the whole recording.
+      if (files.any((file) => _recordingWaits.isExplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))) {
+        continue;
+      }
+      final keys = {
+        for (final file in files)
+          if (file.askable)
+            if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
+      };
+      if (keys.any(_recordingWaits.isUnexplainedPark)) recordings[recording] = keys;
+    }
+    if (!await _recordingWaits.reserveParkChecks(recordings.length) || recordings.isEmpty) return;
+    var failed = false;
+    try {
+      for (final MapEntry(key: (conversation, recording), value: keys) in recordings.entries) {
+        if (!valid()) return;
+        await _uploadMutex.acquire();
+        try {
+          if (!valid()) return;
+          var answer = SyncPrivacyAnswer.none;
+          try {
+            answer = await _parkCheck(conversation, recording, valid);
+          } catch (_) {
+            // No answer: the file stays parked and is asked about later.
+          }
+          if (!valid()) return;
+          if (answer == SyncPrivacyAnswer.none) {
+            failed = true;
+            return;
+          }
+          final allowed = answer == SyncPrivacyAnswer.allowed;
+          final answered = _recordingWaits.answerParkCheck(keys, allowed: allowed);
+          if (answered > 0) {
+            _emitTelemetry(
+              RecordingUploadTelemetry.heldEvent,
+              RecordingUploadTelemetry.heldPayload(fileCount: answered, parked: !allowed, reason: 'recheck'),
+            );
+          }
+        } finally {
+          _uploadMutex.release();
+        }
+      }
+    } finally {
+      // Another account's ledger is loaded after a switch. Its own checks start from its own row.
+      if (session == prefs.accountSession && owner == prefs.uid) {
+        await _recordingWaits.finishParkChecks(failed: failed);
+      }
+    }
   }
 
   static String _defaultAttemptId() => const Uuid().v4();

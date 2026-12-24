@@ -20,10 +20,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import InvalidArgument
+from google.auth.transport import requests as google_requests
 from google.cloud.firestore import DELETE_FIELD
+from google.oauth2 import id_token
+from requests.exceptions import ReadTimeout
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import _client, conversation_tombstones, legal_holds
+from database import _client, conversation_tombstones, go_conversation_purge, legal_holds
 from routers import conversations
 from utils.conversations import deletion_batch_purge
 from routers import users as users_router
@@ -742,6 +745,65 @@ def test_reconciler_dispatches_new_generations_and_only_completion_clears(monkey
     assert purge_jobs.run_job(armed, 1) == 'missing'  # duplicate delivery after completion
 
 
+@pytest.mark.parametrize('first_delay', [3.5, 6])
+def test_task_waits_for_go_delete_ack_or_keeps_both_obligations(monkeypatch, tombstone_db, dispatch, first_delay):
+    tombstone_db.docs[f'users/{UID}/conversations/c1'][go_conversation_purge.GO_SESSION_BINDING] = 'session'
+    with conversation_tombstones.defer_batch_purges(UID):
+        conversation_tombstones.record_deletion(UID, 'c1')
+    [notice] = [path for path, row in tombstone_db.docs.items() if 'go_notice_due_at' in row]
+    _purge(monkeypatch)
+    scans = users_router.batch_pipeline_conversation_purge_scans
+    monkeypatch.setattr(scans, 'get_firestore_client', lambda: tombstone_db)
+    monkeypatch.setattr(scans, 'enabled', lambda: False)
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'fixture')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', UID)
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'true')
+    monkeypatch.setattr(id_token, 'fetch_id_token', lambda *_: 'fixture')
+    request = MagicMock()
+    monkeypatch.setattr(google_requests, 'Request', lambda: request)
+    post = request.session.__enter__.return_value.post
+
+    def workerd(url, *, timeout, **kwargs):
+        # Model response latency against the actual requests read timeout without sleeping.
+        if (first_delay if post.call_count == 1 else 3.5) > timeout[1]:
+            raise ReadTimeout()
+        response = MagicMock()
+        response.__enter__.return_value.status_code = 204
+        return response
+
+    post.side_effect = workerd
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.verify_conversation_batch_purge_cloud_tasks_oidc] = lambda: 0
+    with TestClient(app) as client:
+
+        def deliver():
+            deletion_batch_purge.reconcile_conversation_batch_purges()
+            job, generation = dispatch[-1]
+            return client.post(
+                '/v1/conversations/deletion-batch-purges/run', json={'job_id': job, 'generation': generation}
+            )
+
+        response = deliver()
+        if first_delay == 6:
+            assert response.status_code == 500 and response.json()['status'] == 'retry'
+            owed = _obligation(tombstone_db, 'c1')
+            assert owed['last_outcome'] == 'failed' and owed['lease_until'] is None and owed['due_at']
+            assert tombstone_db.docs[notice]['go_notice_due_at']
+            _advance(tombstone_db, dispatch[-1][0], purge_jobs.REDRIVE_SECONDS + 1)
+            response = deliver()
+            assert dispatch[-1][1] == 2
+        assert response.status_code == 200 and response.json()['outcome'] == 'purged'
+    assert _obligation(tombstone_db, 'c1') is None
+    assert tombstone_db.docs[notice]['go_notice_due_at']  # only the independent reconciler can clear it
+    assert post.call_count == len(dispatch)
+    for call in post.call_args_list:
+        assert call.args == ('https://fixture.invalid/internal/batch/privacy/conversation-delete',)
+        assert call.kwargs['json'] == {'version': 1, 'uid': UID, 'conversation_id': 'c1'}
+        assert call.kwargs['timeout'] == (1, 5)
+
+
 def test_lost_or_exhausted_task_is_redriven_under_a_fresh_name(monkeypatch, tombstone_db, armed, dispatch):
     _purge(monkeypatch)
     deletion_batch_purge.reconcile_conversation_batch_purges()  # generation 1 never runs (old consumer / lost)
@@ -1075,12 +1137,12 @@ def test_missing_erasure_queue_keeps_units_on_the_shared_queue(monkeypatch, purg
     fallback = MagicMock()
     monkeypatch.setattr(deletion_batch_purge, 'enqueue_conversation_batch_purge', enqueue)
     monkeypatch.setattr(deletion_batch_purge, 'record_fallback', fallback)
-    deletion_batch_purge._enqueue('j1', 1, True)
+    deletion_batch_purge._enqueue('j1', 1, {'erasure': True})
     assert sent == [('j1', 1, True, 'account-deletion')]
     assert fallback.call_args.kwargs['to_mode'] == 'account_deletion_queue'
     monkeypatch.delenv('CONVERSATION_ERASURE_TASKS_QUEUE')
     with pytest.raises(NotFound):
-        deletion_batch_purge._enqueue('j1', 1, True)  # no second queue to fall back to
+        deletion_batch_purge._enqueue('j1', 1, {'erasure': True})  # no second queue to fall back to
 
 
 def test_enqueue_sends_an_opaque_generation_task_with_its_own_audience(monkeypatch, purge_env):

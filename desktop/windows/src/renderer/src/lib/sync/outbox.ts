@@ -30,6 +30,44 @@ import type {
 
 export const FROM_SEGMENTS_PATH = '/v1/conversations/from-segments'
 
+/** The server refuses a request with more segments than this
+ * (CreateConversationFromTranscriptRequest.transcript_segments). */
+export const MAX_UPLOAD_SEGMENTS = 500
+
+/** Merge neighbouring segments until the recording fits one request, keeping all
+ * text in order. Port of macOS LegacySegmentCompaction.swift: a group with more
+ * than one speaker is labelled MIXED. Returns the input itself when it fits. */
+export function compactSegments(
+  segments: SyncSegment[],
+  maxSegments = MAX_UPLOAD_SEGMENTS
+): SyncSegment[] {
+  if (segments.length <= maxSegments) return segments
+  return Array.from({ length: maxSegments }, (_, i) => {
+    const group = segments.slice(
+      Math.floor((i * segments.length) / maxSegments),
+      Math.floor(((i + 1) * segments.length) / maxSegments)
+    )
+    const first = group[0]
+    const sameSpeaker = group.every(
+      (s) =>
+        s.speaker === first.speaker &&
+        s.speaker_id === first.speaker_id &&
+        s.is_user === first.is_user &&
+        s.person_id === first.person_id
+    )
+    return {
+      text: group.map((s) => s.text).join(' '),
+      speaker: sameSpeaker ? first.speaker : 'MIXED',
+      speaker_id: sameSpeaker ? first.speaker_id : null,
+      is_user: sameSpeaker && first.is_user,
+      person_id: sameSpeaker ? first.person_id : null,
+      start: first.start,
+      // Two merged lanes can overlap, so the last segment may not end last.
+      end: Math.max(...group.map((s) => s.end))
+    }
+  })
+}
+
 /**
  * The single place that decides whether a local row enters the sync pipeline:
  * with segments it's queued ('pending' — persisted BEFORE any POST); without,

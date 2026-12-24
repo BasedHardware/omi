@@ -1063,11 +1063,12 @@ def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
     assert query.marker_batches[:2] == [visible[:30], visible[30:PAGE]]
 
 
-def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
+@pytest.mark.parametrize('limit', [50, 51])
+def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit):
     from fastapi import HTTPException
     from types import SimpleNamespace
 
-    data, _ = owner(before=PAGE, hidden=0, after=0)
+    data, _ = owner(before=limit, hidden=0, after=0)
     query = CountingQuery(data)
     collection = query.collection
     probes = []
@@ -1085,9 +1086,42 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
     monkeypatch.setattr(query, 'collection', collections)
     monkeypatch.setattr(db, 'db', query)
     with pytest.raises(HTTPException) as error:
-        call_route(routes)
+        call_route(routes, limit=limit)
     assert error.value.status_code == 503
     assert len(probes) == 2
+
+
+@pytest.mark.parametrize('limit', [50, 51])
+def test_marker_refill_timeout_at_large_page_boundary(monkeypatch, routes, limit):
+    data, visible = owner(before=2 * limit, hidden=0, after=0)
+    query = CountingQuery(data)
+    query.markers = {visible[0]}
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    read = query.get_all
+    attempts = []
+
+    def timeout(refs, **kwargs):
+        if kwargs.get('field_paths') == ['id']:
+            attempts.append([ref.id for ref in refs])
+            raise DeadlineExceeded('marker refill')
+        return read(refs, **kwargs)
+
+    monkeypatch.setattr(query, 'get_all', timeout)
+    if limit == 51:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, limit=limit)
+        assert error.value.status_code == 503
+    else:
+        body, response = call_route(routes, limit=limit)
+        assert [row['id'] for row in body] == visible[1:limit]
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert response.headers['X-Omi-Has-More'] == 'true'
+        assert response.headers['X-Omi-Conversation-Page-Size'] == str(limit)
+        monkeypatch.setattr(query, 'get_all', read)
+        resumed, _ = call_route(routes, limit=limit, cursor=response.headers['X-Omi-Next-Cursor'])
+        assert [row['id'] for row in resumed] == visible[limit:]
+    assert attempts == [[visible[limit]], [visible[limit]]]
 
 
 @pytest.mark.parametrize('mode', ['legacy', 'indexed'])
@@ -1381,3 +1415,99 @@ def test_compact_tail_replay_preserves_indexed_prefix_once(monkeypatch, routes, 
         routes, request=home_request('indexed', compact=True), limit=4, cursor=response.headers['X-Omi-Next-Cursor']
     )
     assert [row['id'] for row in resumed] == visible[4:]
+
+
+@pytest.mark.parametrize('size,scan_seconds', [(100, 22.6), (200, 21.4)])
+def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, scan_seconds):
+    from utils.other.list_budget import ListReadBudget
+
+    from types import SimpleNamespace
+
+    data, visible = owner(before=size + 2, hidden=0, after=0)
+    query = CountingQuery(data)
+    query.markers.update({visible[2], visible[size - 2]})
+    elapsed = 0.0
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: elapsed)
+
+    def delay(_):
+        nonlocal elapsed
+        elapsed += scan_seconds / (size + 2)
+
+    # A delayed database call costs 253 ms, including the empty-history probe.
+    def latency(fn):
+        def timed(*args, **kwargs):
+            nonlocal elapsed
+            if kwargs['timeout'] < 0.253:
+                raise TimeoutError()
+            elapsed += 0.253
+            return fn(*args, **kwargs)
+
+        return timed
+
+    def collections(name):
+        ref = CountingQuery.collection(query, name)
+        if name == 'deleted_conversations':
+            original = ref.where
+
+            def where(*, filter):
+                result = original(filter=filter).select([])
+                result.stream = latency(result.stream)
+                return SimpleNamespace(select=lambda fields: result)
+
+            ref.where = where
+            probe = ref.select([]).limit(1)
+            probe.stream = latency(probe.stream)
+            ref.select = lambda fields: SimpleNamespace(limit=lambda count: probe)
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(query, 'get_all', latency(query.get_all))
+    monkeypatch.setattr(query, 'on_read', delay)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    page, response = call_route(routes, limit=size, statuses='')
+    assert [r['id'] for r in page] == [key for key in visible if key not in query.markers]
+    assert elapsed < 24
+    assert 'X-Omi-List-Truncated' not in response.headers
+
+
+@pytest.mark.parametrize('size', [100, 200])
+def test_large_page_never_publishes_a_timed_out_prefix(monkeypatch, routes, size):
+    from fastapi import HTTPException
+    from utils.other.list_budget import ListReadBudget
+
+    data, visible = owner(before=size, hidden=0, after=0)
+    query = CountingQuery(data)
+    elapsed = 0.0
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: elapsed)
+    prepare = db.prepare_conversation_for_read
+
+    def stall(row, *args, **kwargs):
+        nonlocal elapsed
+        if row['id'] == visible[2]:
+            elapsed = 24.1
+        return prepare(row, *args, **kwargs)
+
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setattr(db, 'prepare_conversation_for_read', stall)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, limit=size)
+    assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize('limit', [50, 100, 200])
+@pytest.mark.parametrize('more', [True, False])
+def test_large_page_requires_confirmed_end_for_short_success(monkeypatch, routes, limit, more):
+    from fastapi import HTTPException
+
+    data, visible = owner(before=limit - 1, hidden=db._HIDDEN_ROW_PAGE_SKIP_CAP if more else 0, after=2 if more else 0)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    if more and limit > 50:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, limit=limit)
+        assert error.value.status_code == 503
+    else:
+        result, response = call_route(routes, limit=limit)
+        assert [r['id'] for r in result] == visible[: limit - 1]
+        assert response.headers['X-Omi-Has-More'] == str(more).lower()

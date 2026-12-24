@@ -75,6 +75,17 @@ local_only ─▶ pending ─▶ posting ─▶ done
 - Auto-retries stop after `MAX_AUTO_SYNC_ATTEMPTS` (10); the row stays visible as
   **Sync failed** with a **Retry** action (`resyncConversation`, resets the
   attempt counter via `claimConversationForPosting(id, resetAttempts=true)`).
+- The server accepts at most 500 segments, so `compactSegments` merges neighbours
+  (all text kept, mixed groups labelled `MIXED`) for the request only; the stored row
+  keeps the originals. A row refused for its size before compaction existed gets one
+  fresh set of attempts; errors from a compacted upload start with `compacted: `.
+- Sign Out wipes this table. `requestSignOut` (`lib/signOut.ts`) first gives pending
+  rows up to 10s to upload, then asks before deleting any recording with no cloud copy,
+  including `local_only` rows. Before counting it closes the upload gate
+  (`src/main/ipc/uploadGate.ts`), which every window passes before each send, and waits
+  for requests already sent. The gate reopens when sign-out ends, fails or is declined.
+  A response lost after the server accepted an upload still leaves the row `unconfirmed`,
+  so it is counted as not uploaded. The kill switch is `windows_recording_recovery_kill`.
 - State lives in `local_conversation` (columns `sync_state`, `segments_json`,
   `cloud_id`, `sync_attempts`, `sync_error`) added by **versioned migration 1**
   (`src/main/ipc/dbMigrations.ts` — `PRAGMA user_version`, ordered, exactly-once,

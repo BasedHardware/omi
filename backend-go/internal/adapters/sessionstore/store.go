@@ -34,7 +34,8 @@ type Store struct {
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
-	// lets a new upload reopen such a chunk.
+	// lets a new upload reopen such a chunk, or one whose allowance hold ran
+	// out. apid leaves it off: its login may not write what reopening changes.
 	SecondTranscriber bool
 	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
 	// deletes it at settlement.
@@ -45,9 +46,18 @@ type Store struct {
 	observeHandover  func(string)
 	// observeInterrupted counts granted chunks that ended without a transcript.
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
+	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
+	observeAudioEvent func(AudioEvent)
+	custody           custodyBounds
+	// observeReleaseFailed counts a releaseSettled transaction that failed.
+	observeReleaseFailed func()
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)
+	// Audio is told after a published revision commits, while its owner and
+	// session are still held. A lost call is offered again by OverdueAudio. Nil
+	// leaves the audio unsaved and the session owed.
+	Audio AudioRequester
 	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
 	// admission passes its acceptance fence and before COMMIT. workerd sets it only
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev

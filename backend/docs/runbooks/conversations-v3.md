@@ -804,7 +804,11 @@ lease, revision-checks sources and targets, and writes conversation copies and
 recording claims together. A conflict retains pending work. The five-minute
 sweeper cursor-pages capture, processing and purge obligations. Purge errors
 retain pending state, attempts and a five-minute retry deadline per recording;
-one failed erase does not block other owners. Declare indexes
+one failed erase does not block other owners. A failed wake, unreadable row or failed
+scan does not stop later owners or phases; a wake phase ends early after three failed
+wakes in a row. The sweep then answers 500 once every phase has had its turn, and
+`omi_conversations_v3_sweep_steps_total{phase,outcome}` counts `finished`, `failed` and
+`stopped` ([change note](../listen_pusher_pipeline/changes/2026-12-23-v3-sweep-failures.md)). Declare indexes
 with `generate_firestore_indexes.py --write`; schema readiness is an operator
 gate before admission. Pending intake retains the oldest 32 obligations without a fixed 20-minute
 anchor; capture-time continuation uses a bounded lookahead of at most 33 rows

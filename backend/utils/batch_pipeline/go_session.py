@@ -27,8 +27,8 @@ from utils.batch_pipeline.go_transport import (
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
-    'owner_proof byok_disabled wire envelope manifest expired deleted privacy receipt_conflict invalid_input '
-    'epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
+    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -207,6 +207,10 @@ class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
     """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
 
 
+class AdmissionPrivacyPending(GoAdmissionUnavailable):
+    """Workerd refused the audio only until a running privacy cleanup settles. The same upload may retry."""
+
+
 class AdmissionEpochSealed(GoAdmissionUnavailable):
     """Workerd rejected this request before inserting chunks. Earlier requests may exist."""
 
@@ -262,6 +266,9 @@ def _submit_failure(status, phase, error, detail=None):
 # A workerd built before these facts ignores the header. Its body decoder would refuse them.
 CAPTURE_HEADER = 'X-Omi-Session-Capture'
 MAX_CAPTURE_BYTES = 4096
+AUDIO_PATH = '/internal/batch/session-audio'
+AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
+AUDIO_PIECES_PER_CALL = 5000
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 USAGE_PATH = '/internal/batch/session-usage'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
@@ -363,6 +370,8 @@ def _call(
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
+            if status == 503 and reason == 'privacy_pending':
+                raise AdmissionPrivacyPending('session admission waits for a privacy cleanup', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
@@ -453,6 +462,42 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, 
             failure = AdmissionFailure.STAGED
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
+
+
+def _session_call(path, uid, body):
+    """A missing route answers 404. Only a versioned 200 says the session itself is gone."""
+    reply = _call('POST', path, uid, _json_bytes(body), timeout=15)
+    if reply is None or reply.get('version') != 1:
+        raise GoAdmissionUnavailable('session route unavailable')
+    return reply
+
+
+def unsaved_audio(uid, session):
+    """``(conversation_id, pieces)``: a published session's pieces without saved audio, or None once it is gone."""
+    pieces, after = [], ''
+    while True:
+        reply = _session_call(AUDIO_PATH, uid, {'session': session, 'after': after})
+        if reply.get('gone') is True:
+            return None
+        page = reply['chunks']
+        pieces.extend(page)
+        if not reply['more']:
+            return reply['conversation_id'], pieces
+        if not page or page[-1]['key'] <= after:
+            raise GoAdmissionUnavailable('session audio page did not advance')
+        after = page[-1]['key']
+
+
+def settle_audio(uid, session, states, *, finished):
+    """Record ``{piece key: state}``. ``finished`` frees the session for its next save."""
+    keys = sorted(states)
+    batches = [keys[i : i + AUDIO_PIECES_PER_CALL] for i in range(0, len(keys), AUDIO_PIECES_PER_CALL)] or [[]]
+    for number, batch in enumerate(batches, 1):
+        pieces = {}
+        for key in batch:
+            pieces.setdefault(states[key], []).append(key)
+        done = finished and number == len(batches)
+        _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'pieces': pieces, 'finished': done})
 
 
 def backfill_receipt(uid, content_id):

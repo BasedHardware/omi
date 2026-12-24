@@ -97,10 +97,9 @@ jobs:
           # falsy in expressions.
           fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
           filter: ${{ github.event_name == 'merge_group' && 'blob:none' || '' }}
+          # Only the paths the scope reads; the proof job checks out the rest.
           sparse-checkout: |
             .github
-            backend
-            contracts
             scripts
 
       - name: Recover checkout after a truncated blob fetch
@@ -118,7 +117,7 @@ jobs:
         timeout-minutes: 10
         env:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
-          SPARSE_PATTERNS: .github backend contracts scripts
+          SPARSE_PATTERNS: .github scripts
         run: |
           hydrate() {
             if [ -n "${SPARSE_PATTERNS:-}" ]; then

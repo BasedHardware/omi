@@ -61,13 +61,25 @@ def projected_chunks(uid, cid, chunks, *, validate_raw=False, diagnostics=None, 
 
 
 def discover(
-    uid, cid, *, strict_raw=False, fallback=None, validate_raw=False, diagnostics=None, reuse_manifest_bodies=False
+    uid,
+    cid,
+    *,
+    strict_raw=False,
+    fallback=None,
+    validate_raw=False,
+    diagnostics=None,
+    reuse_manifest_bodies=False,
+    on_listing=None,
 ):
     """Snapshot before LIST; share the full rebuild with pusher's live cache."""
     owner = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=['audio_files', 'deleted'])
     if owner is None or owner.get('deleted'):
         return None
     expected = owner.get('audio_files') or []
+    if on_listing is not None:
+        on_listing()
+        if audio_archive.admitted(uid, 'READ'):
+            on_listing()  # The raw packs are a listing of their own.
     chunks = storage.list_audio_chunks(uid, cid, source_identity=True, include_archive=False)
     raw_complete = True
     try:
@@ -147,7 +159,7 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
     raise RuntimeError('audio projection refresh exhausted')
 
 
-def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
+def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=None) -> str:
     """Turn the chunks a batch sync upload stored into the row's ``audio_files``.
 
     Pusher does this for the live lane and the legacy sync finalizer did it for legacy sync; the batch
@@ -165,7 +177,7 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
         jobs.mark_due(uid, cid)
         return 'held'
     for _ in range(2):
-        discovery = discover(uid, cid)
+        discovery = discover(uid, cid, **({'on_listing': on_listing} if on_listing is not None else {}))
         if discovery is None:
             return 'gone'
         expected, _, files, raw_complete = discovery
@@ -210,12 +222,12 @@ def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
             time.sleep(0.2 * (2**attempt))
 
 
-def persist_sync_playback(uid: str, cid: str, row: dict) -> None:
+def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None) -> None:
     """Best effort once the chunks are durable: a failure leaves cold repair debt and never fails the unit."""
     if not sync_playback_audio_files.enabled() or row.get('v3_derived'):
         return
     try:
-        outcome = project_sync_playback(uid, cid, recording=row.get('recording') is True)
+        outcome = project_sync_playback(uid, cid, recording=row.get('recording') is True, on_listing=on_listing)
     except Exception as error:
         outcome = 'error'
         logger.warning('event=sync_playback_audio_files outcome=error exception_type=%s', type(error).__name__)

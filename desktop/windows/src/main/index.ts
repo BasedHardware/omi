@@ -463,6 +463,13 @@ import {
   initDatabase,
   wipeUserData
 } from './ipc/db'
+import {
+  beginUpload,
+  endUpload,
+  mayUpload,
+  pauseUploads,
+  resumeUploads
+} from './ipc/uploadGate'
 
 // The first time the user closes the window to the tray, tell them Omi is still
 // running (otherwise "it disappeared but didn't quit" is confusing). Shown once,
@@ -816,6 +823,11 @@ app.whenReady().then(async () => {
     async (_e, id: string, resetAttempts?: boolean) =>
       claimConversationForPosting(id, resetAttempts)
   )
+  ipcMain.handle('uploads:begin', async () => beginUpload())
+  ipcMain.handle('uploads:may', async (_e, ticket: number | null) => mayUpload(ticket))
+  ipcMain.handle('uploads:end', async () => endUpload())
+  ipcMain.handle('uploads:pause', async () => pauseUploads())
+  ipcMain.handle('uploads:resume', async () => resumeUploads())
   // PR8: LiveNotes — AI + manual notes during a live recording (local-only).
   ipcMain.handle(
     'db:createTranscriptionSession',
@@ -1308,6 +1320,16 @@ app.whenReady().then(async () => {
   const refreshHubOnWake = (): void => withMainWindow((w) => w.webContents.send('voiceHub:wake'))
   powerMonitor.on('resume', refreshHubOnWake)
   powerMonitor.on('unlock-screen', refreshHubOnWake)
+
+  // Always-on capture that stopped after a long outage tries again now instead of
+  // waiting for its next attempt.
+  const resumeCaptureOnWake = (): void => {
+    const wc = getCaptureWc()
+    if (wc && !wc.isDestroyed())
+      wc.send('omi-capture:cmd', { cmd: { type: 'system-wake' }, ownerId: wc.id })
+  }
+  powerMonitor.on('resume', resumeCaptureOnWake)
+  powerMonitor.on('unlock-screen', resumeCaptureOnWake)
 
   // Mic record chord (default Ctrl+Space, rebindable + persisted). Fires
   // 'recorder:hotkey' at the renderer (receiver already exists) and surfaces the
