@@ -90,7 +90,6 @@ class Repeats:
         self.covered = set()
         self.unfinished = False  # A piece on the receipt still needs its audio, and this decode has not made it.
         self.trimmed_seconds = 0.0
-        self.received_bytes = 0
         self.comparing = compare  # Off stops new trimming only.
         self._asked = False
         self._whole = False
@@ -109,7 +108,6 @@ class Repeats:
                 close()
 
     def trim(self, unit):
-        self.received_bytes += len(unit.wav)
         if self._whole:
             return [unit]
         compare = self.comparing and pcm_overlap.trimmable(unit, time.time())

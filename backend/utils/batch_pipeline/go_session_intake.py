@@ -692,7 +692,7 @@ async def admit_session_upload(
                 return sync_unavailable_response('go_receipt_unfinished')
             if not repeats.by_receipt and (
                 len(repeats.covered.union(upload.keys())) > go_session.MAX_UPLOAD_CHUNKS
-                or repeats.received_bytes * 4 // 3 + len(upload.keys()) * 4096 > go_session.MAX_ADMISSION_BYTES
+                or not upload.fits_one_request()
             ):
                 # One request or none: staged parts could not be withdrawn if a covered chunk went away.
                 return await resend_whole(repeats)

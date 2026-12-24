@@ -549,3 +549,28 @@ def test_too_many_new_pieces_send_the_upload_whole(edge, monkeypatch):
     edge.admit()
     [wire] = edge.workerd.posts
     assert 'covered_keys' not in wire and wire['captures'] == [NOW - 598]
+
+
+def test_trimmed_upload_that_needs_two_requests_goes_whole(edge, monkeypatch):
+    # Its first part would fix the trimmed receipt before the second part is known to be accepted.
+    b = samples(3, 2)
+    edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    others = [audio_unit(NOW - 400 + 100 * i, samples(4, 10 + i)) for i in range(2)]
+    edge.units.extend([audio_unit(NOW - 598, b + samples(1, 3)), *others])
+    monkeypatch.setattr(go_session, 'ENVELOPE_BYTES', 2048)
+    monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', 200_000)  # One 4 s unit fits.
+    assert edge.admit().status_code == 202
+    assert all('covered_keys' not in wire for wire in edge.workerd.posts)
+    assert [wire['captures'] for wire in edge.workerd.posts] == [[NOW - 598], [NOW - 400], [NOW - 300]]
+
+
+def test_one_request_limit_counts_the_metadata_too(monkeypatch):
+    wav = b'x' * 3000
+    monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', go_session.ENVELOPE_BYTES + 4500)
+    for spans, fits in ((1, True), (100, False)):
+        upload = go_session.Upload(OWNER)
+        try:
+            upload.add(wav, NOW, 'gpu', {'vendor_spans': [{'start': 0.0, 'end': 1.0}] * spans})
+            assert upload.fits_one_request() is fits
+        finally:
+            upload.close()

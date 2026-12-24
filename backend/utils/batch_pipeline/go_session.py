@@ -40,6 +40,7 @@ ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
 MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
 MAX_UPLOAD_CHUNKS = 128
+ENVELOPE_BYTES = 64 << 10  # More than an upload's keys and fields can take beside its chunks.
 # Per-operation workerd timeout (connect is 3 s). A record admission also has a
 # wall-clock send deadline, so its whole request is bounded; see go_native_record.
 HTTP_TIMEOUT_SECONDS = 30
@@ -102,6 +103,9 @@ class Upload:
 
     def __len__(self):
         return len(self._chunks)
+
+    def fits_one_request(self):
+        return sum(length + 1 for _, length in self._chunks) + ENVELOPE_BYTES <= MAX_ADMISSION_BYTES
 
     def close(self):
         self._file.close()
