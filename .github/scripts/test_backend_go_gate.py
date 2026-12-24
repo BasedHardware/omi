@@ -20,6 +20,74 @@ WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "backend-go-check
 DOC = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 GATE = DOC["jobs"]["gate"]
 
+PORT_TASKS_RECOVERY_DEADLINE_SECONDS = 480
+
+
+def port_tasks_checkout_recovery_gaps(text):
+    """Reasons the port-tasks full-history checkout can red a clean main push during an outage."""
+    gaps = []
+    document = yaml.safe_load(text)
+    jobs = document.get("jobs", {}) if isinstance(document, dict) else {}
+    job = jobs.get("port-tasks")
+    if not isinstance(job, dict):
+        return ["port-tasks has no port-tasks job"]
+    ceiling = job.get("timeout-minutes")
+    if not isinstance(ceiling, int) or ceiling < 30:
+        gaps.append("port-tasks job ceiling cannot admit checkout, recovery and work")
+    steps = job.get("steps", [])
+    checkouts = [index for index, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/checkout@")]
+    if len(checkouts) != 1:
+        return gaps + ["port-tasks must have exactly one checkout"]
+    index = checkouts[0]
+    checkout = steps[index]
+    options = checkout.get("with", {})
+    if str(options.get("fetch-depth")) != "0":
+        gaps.append("checkout no longer fetches the full history the first-parent range needs")
+    if checkout.get("id") != "checkout":
+        gaps.append("checkout has no id for the recovery to test")
+    if checkout.get("continue-on-error") is not True:
+        gaps.append("checkout aborts the job before the recovery can run")
+    if checkout.get("timeout-minutes") != 10:
+        gaps.append("checkout lacks the bounded 10-minute ceiling")
+    recovery = steps[index + 1] if index + 1 < len(steps) else {}
+    if not isinstance(recovery, dict) or recovery.get("name") != "Recover checkout after a truncated fetch":
+        return gaps + ["checkout is not followed by a recovery step"]
+    if recovery.get("if") != "steps.checkout.outcome == 'failure'":
+        gaps.append("recovery is not gated on the failed checkout")
+    if recovery.get("shell") != "bash":
+        gaps.append("recovery must run in bash")
+    if recovery.get("timeout-minutes") != 10:
+        gaps.append("recovery lacks its bounded 10-minute ceiling")
+    env = recovery.get("env", {})
+    expected_ref = options.get("ref", "${{ github.sha }}")
+    if env.get("TARGET_SHA") != expected_ref:
+        gaps.append("recovery fetches a different commit than the checkout")
+    script = str(recovery.get("run", ""))
+    for needed, reason in (
+        (
+            f"retry_deadline=$(( SECONDS + {PORT_TASKS_RECOVERY_DEADLINE_SECONDS} ))",
+            "has no wall-clock retry deadline",
+        ),
+        ("while :; do", "does not loop until the deadline"),
+        ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline"),
+        ("sleep_for=$(( remaining / 2 ))", "can sleep its remaining budget away"),
+        (
+            "'+refs/heads/*:refs/remotes/origin/*'",
+            "does not restore the branch heads the first-parent range needs",
+        ),
+        ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
+        ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
+    ):
+        if needed not in script:
+            gaps.append(f"recovery {reason}")
+    if "--depth=1" in script:
+        gaps.append("full-history recovery re-fetches at depth 1")
+    if "--filter=blob:none" in script:
+        gaps.append("full-history recovery uses the blobless filter")
+    if not script.strip() or script.strip().splitlines()[-1].strip() != "exit 1":
+        gaps.append("recovery does not fail the job when exhausted")
+    return gaps
+
 
 def run_gate(scope_result, go_changed, check_result):
     env = {
@@ -79,6 +147,25 @@ class NightlyRunsMakeCheck(unittest.TestCase):
         self.assertEqual("false", setup["with"]["cache"])
 
 
+class CheckoutsReadOnlyWhatTheyOpen(unittest.TestCase):
+    # Both jobs run on every in-scope change and the scope job on every change;
+    # the full tree was about 50 s of each (SCA-9202).
+    CONES = {
+        "port-task-tests": [".github", "backend-go/docs", "backend-go/tools/replay", "scripts"],
+        "check": [".github", "backend", "backend-go", "contracts", "scripts"],
+    }
+
+    def test_both_checkouts_are_sparse_and_recover_the_same_cone(self):
+        for job_id, cone in self.CONES.items():
+            with self.subTest(job_id=job_id):
+                steps = DOC["jobs"][job_id]["steps"]
+                checkout = next(step for step in steps if step.get("id") == "checkout")
+                self.assertEqual(cone, checkout["with"]["sparse-checkout"].split())
+                self.assertEqual("0", checkout["with"]["fetch-depth"])  # both diff from the merge base
+                recovery = steps[steps.index(checkout) + 1]
+                self.assertEqual(" ".join(cone), recovery["env"]["SPARSE_PATTERNS"])
+
+
 class GateReportsEverywhere(unittest.TestCase):
     def test_pull_requests_and_merge_groups_start_the_workflow_unfiltered(self):
         triggers = DOC["on"]
@@ -117,6 +204,40 @@ class GateReportsEverywhere(unittest.TestCase):
         self.assertIn(
             "github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false'", condition
         )
+
+
+class PortTasksCheckoutRecovery(unittest.TestCase):
+    def test_port_tasks_full_history_checkout_retries_through_a_github_outage(self):
+        """SCA-10773: a brief github.com outage must not red a main-push port-tasks run.
+
+        Backend Go Checks run 50374238184 attempt 1 (port-tasks job
+        155408839926, push on main) failed inside actions/checkout's
+        full-history ref fetch with `fatal: unable to access
+        'https://github.com/BasedHardware/omi/': Failed to connect to
+        github.com port 443 after 16 ms: Could not connect to server` across
+        all three built-in retries; attempt 2 of the same commit passed.
+        actions/checkout's retries span only ~40s, and the fetch-depth 0
+        checkout had no recovery step, so a brief outage redded the job. The
+        recovery must restore full branch history for the first-parent range
+        instead of retrying at a shallow depth.
+        """
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(port_tasks_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("fetch-depth: 0", "fetch-depth: 1"),
+            ("TARGET_SHA: ${{ github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 60 ))"),
+            ("while :; do", "for attempt in 1 2 3; do"),
+            ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
+            ("git checkout --progress --force", "git checkout"),
+            ("git diff --quiet HEAD --", "true"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            with self.subTest(tamper=tamper):
+                self.assertTrue(port_tasks_checkout_recovery_gaps(text.replace(tamper, replacement)), tamper)
 
 
 if __name__ == "__main__":

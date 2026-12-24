@@ -17769,6 +17769,49 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
 
   @override
+  String get leadAgentTitle => 'Pääagentti';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Napauta riipustasi ja puhu. $name kuulee, mitä sanot, ja vastaa omassa keskustelussaan.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ei ole vielä ottanut ääntä käyttöön. Kopioi tämä kehote ja liitä se agentille $name. Kaikki ennen sitä sanomasi jää odottamaan.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopioi äänen käyttöönoton kehote';
+
+  @override
+  String get leadAgentStatusListening => 'Pääagentti · Kuuntelee';
+
+  @override
+  String get leadAgentStatusWebhook => 'Pääagentti · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Pääagentti · Jonossa yhteydettömänä';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Ääni valmis';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Lähetetty: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Lähetetty: $name · Toimitettu';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Lähetetty: $name · Jonossa';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

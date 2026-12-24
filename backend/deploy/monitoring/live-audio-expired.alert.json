@@ -5,7 +5,7 @@
   "notificationChannels": [],
   "documentation": {
     "mimeType": "text/markdown",
-    "content": "Listen held audio that storage refused and gave up at the end of its bound or at process shutdown. `reason=hold_expired` means the audio is lost; `hold_expired_client_copy` means the client got no receipt and still keeps its copy. See backend/docs/runbooks/audio-durable-outbox.md. Bind the environment's notification channels before applying. This declaration does not create resources."
+    "content": "Listen held audio that storage refused and gave up at the end of its bound or at process shutdown. `reason=hold_expired` means the audio is lost; `hold_expired_client_copy` means the client got no receipt and still keeps its copy; `merged_away` means a merge deleted the recording before its held audio was stored. See backend/docs/runbooks/audio-durable-outbox.md. Bind the environment's notification channels before applying. This declaration does not create resources."
   },
   "conditions": [
     {

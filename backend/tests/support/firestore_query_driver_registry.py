@@ -1424,6 +1424,14 @@ _add(
         },
     )
 )
+_add(
+    DriverEntry(
+        'database.voice_inbox.list_routed_messages',
+        base={'uid': UID, 'key_id': 'key-1'},
+        domains={'status': ['pending', 'delivered', 'all'], 'created_after': [None, T0]},
+        neutrals={'limit': _LIMIT},
+    )
+)
 _add(DriverEntry('database.chat.update_message_rating', base={'uid': UID, 'message_id': 'msg-1', 'rating': 1}))
 
 _add(
@@ -5436,6 +5444,10 @@ for _entry in (
             'limit': (64, 'inventory cap with one overflow sentinel'),
             'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
         },
+    ),
+    DriverEntry(
+        'database.conversation_merge_jobs.merged_away',
+        base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

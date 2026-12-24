@@ -17614,6 +17614,49 @@ class AppLocalizationsHe extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
 
   @override
+  String get leadAgentTitle => 'סוכן ראשי';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'הקש על התליון ודבר. $name מקבל את מה שאתה אומר ועונה בצ\'אט משלו.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל $name. כל מה שתגיד לפני כן ימתין לו.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'העתק פרומפט הגדרת קול';
+
+  @override
+  String get leadAgentStatusListening => 'ראשי · מאזין';
+
+  @override
+  String get leadAgentStatusWebhook => 'ראשי · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'ראשי · בתור אופליין';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'הקול מוכן';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'נשלח אל $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'נשלח אל $name · נמסר';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'נשלח אל $name · בתור';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

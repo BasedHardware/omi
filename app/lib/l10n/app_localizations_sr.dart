@@ -17763,6 +17763,49 @@ class AppLocalizationsSr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Обнављање није завршено';
 
   @override
+  String get leadAgentTitle => 'Главни агент';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Додирните привесак и говорите. $name добија оно што кажете и одговара у свом разговору.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Глас за $name још није подешен. Копирајте ово упутство и налепите га у разговор са $name. Све што кажете до тада сачекаће.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Копирај упутство за подешавање гласа';
+
+  @override
+  String get leadAgentStatusListening => 'Главни агент · Слуша';
+
+  @override
+  String get leadAgentStatusWebhook => 'Главни агент · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Главни агент · У реду ван мреже';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Спреман за пријем гласа';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Послато агенту $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Послато агенту $name · Достављено';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Послато агенту $name · У реду';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

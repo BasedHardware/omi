@@ -17771,6 +17771,49 @@ class AppLocalizationsSv extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Återställningen slutfördes inte';
 
   @override
+  String get leadAgentTitle => 'Huvudagent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tryck på ditt hängsmycke och prata. $name får det du säger och svarar i sin egen chatt.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name har inte konfigurerat rösten än. Kopiera den här prompten och klistra in den till $name. Allt du säger innan dess väntar.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopiera prompt för röstkonfiguration';
+
+  @override
+  String get leadAgentStatusListening => 'Huvudagent · Lyssnar';
+
+  @override
+  String get leadAgentStatusWebhook => 'Huvudagent · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Huvudagent · Köar offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Redo att ta emot röst';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Skickat till $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Skickat till $name · Levererat';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Skickat till $name · I kö';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

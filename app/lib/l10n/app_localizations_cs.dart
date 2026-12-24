@@ -17748,6 +17748,49 @@ class AppLocalizationsCs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
 
   @override
+  String get leadAgentTitle => 'Hlavní agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Klepněte na přívěsek a mluvte. $name dostává to, co říkáte, a odpovídá ve vlastním chatu.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ještě nemá nastavený hlas. Zkopírujte tuto výzvu a vložte ji do chatu s $name. Vše, co řeknete předtím, bude čekat.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopírovat výzvu pro nastavení hlasu';
+
+  @override
+  String get leadAgentStatusListening => 'Hlavní · Poslouchá';
+
+  @override
+  String get leadAgentStatusWebhook => 'Hlavní · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Hlavní · Čeká offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Hlas je připraven';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Odesláno agentovi $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Odesláno agentovi $name · Doručeno';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Odesláno agentovi $name · Ve frontě';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

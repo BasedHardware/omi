@@ -17903,6 +17903,49 @@ class AppLocalizationsTl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Hindi natapos ang pag-restore';
 
   @override
+  String get leadAgentTitle => 'Pangunahing Agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'I-tap ang iyong pendant at magsalita. Makukuha ng $name ang sinabi mo at sasagot sa sarili nitong chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Hindi pa na-set up ng $name ang voice. Kopyahin ang prompt na ito at i-paste kay $name. Anumang sabihin mo bago noon ay maghihintay muna.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopyahin ang Voice Setup Prompt';
+
+  @override
+  String get leadAgentStatusListening => 'Pangunahing · Nakikinig';
+
+  @override
+  String get leadAgentStatusWebhook => 'Pangunahing · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Pangunahing · Nagpapila habang offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Handa na ang voice';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Naipadala kay $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Naipadala kay $name · Naiparating';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Naipadala kay $name · Nakapila';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

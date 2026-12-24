@@ -17810,6 +17810,49 @@ class AppLocalizationsKn extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'ಮರುಸ್ಥಾಪನೆ ಪೂರ್ಣಗೊಂಡಿಲ್ಲ';
 
   @override
+  String get leadAgentTitle => 'ಮುಖ್ಯ ಏಜೆಂಟ್';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಟ್ಯಾಪ್ ಮಾಡಿ ಮಾತನಾಡಿ. ನೀವು ಹೇಳುವುದನ್ನು $name ಪಡೆಯುತ್ತದೆ ಮತ್ತು ತನ್ನದೇ ಆದ ಚಾಟ್‌ನಲ್ಲಿ ಉತ್ತರಿಸುತ್ತದೆ.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ಇನ್ನೂ ಧ್ವನಿಯನ್ನು ಹೊಂದಿಸಿಲ್ಲ. ಈ ನಿರ್ದೇಶನವನ್ನು ನಕಲಿಸಿ $nameಗೆ ಅಂಟಿಸಿ. ಅದರ ಮೊದಲು ನೀವು ಹೇಳುವ ಎಲ್ಲವೂ ಸರದಿಗಾಗಿ ಕಾಯುತ್ತದೆ.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'ಧ್ವನಿ ಸೆಟಪ್ ನಿರ್ದೇಶನ ನಕಲಿಸಿ';
+
+  @override
+  String get leadAgentStatusListening => 'ಮುಖ್ಯ · ಆಲಿಸುತ್ತಿದೆ';
+
+  @override
+  String get leadAgentStatusWebhook => 'ಮುಖ್ಯ · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'ಮುಖ್ಯ · ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'ಧ್ವನಿ ಸಿದ್ಧವಿದೆ';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'ಕಳುಹಿಸಲಾಗಿದೆ: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'ಕಳುಹಿಸಲಾಗಿದೆ: $name · ತಲುಪಿಸಲಾಗಿದೆ';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'ಕಳುಹಿಸಲಾಗಿದೆ: $name · ಸರದಿಯಲ್ಲಿ';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

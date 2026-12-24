@@ -17815,6 +17815,49 @@ class AppLocalizationsBg extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Възстановяването не завърши';
 
   @override
+  String get leadAgentTitle => 'Водещ агент';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Докоснете медальона си и говорете. $name получава това, което казвате, и отговаря в собствения си чат.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name все още няма настроен глас. Копирайте тази инструкция и я поставете в чата с $name. Всичко, което кажете преди това, ще чака.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Копирай инструкцията за гласова настройка';
+
+  @override
+  String get leadAgentStatusListening => 'Водещ · Слуша';
+
+  @override
+  String get leadAgentStatusWebhook => 'Водещ · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Водещ · Изчаква офлайн';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Гласът е готов';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Изпратено до $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Изпратено до $name · Доставено';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Изпратено до $name · В опашка';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

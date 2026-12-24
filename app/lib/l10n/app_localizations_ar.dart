@@ -17645,6 +17645,49 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
 
   @override
+  String get leadAgentTitle => 'الوكيل الرئيسي';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'انقر على قلادتك وتحدث. يتلقى $name ما تقوله ويرد في محادثته الخاصة.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name لم يقم بإعداد الصوت بعد. انسخ هذا الأمر والصقه إلى $name. أي شيء تقوله قبل ذلك سيبقى في الانتظار.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'نسخ أمر إعداد الصوت';
+
+  @override
+  String get leadAgentStatusListening => 'رئيسي · يستمع';
+
+  @override
+  String get leadAgentStatusWebhook => 'رئيسي · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'رئيسي · قيد الانتظار دون اتصال';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'الصوت جاهز';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'أُرسل إلى $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'أُرسل إلى $name · تم التسليم';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'أُرسل إلى $name · في قائمة الانتظار';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

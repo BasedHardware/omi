@@ -17752,6 +17752,49 @@ class AppLocalizationsNo extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Gjenopprettingen ble ikke fullført';
 
   @override
+  String get leadAgentTitle => 'Hovedagent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Trykk på anhenget ditt og snakk. $name mottar det du sier og svarer i sin egen chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name har ikke satt opp stemme ennå. Kopier denne prompten og lim den inn til $name. Alt du sier inntil da, settes på vent.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopier prompt for stemmeoppsett';
+
+  @override
+  String get leadAgentStatusListening => 'Hovedagent · Lytter';
+
+  @override
+  String get leadAgentStatusWebhook => 'Hovedagent · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Hovedagent · Offline, meldinger i kø';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Klar til å ta imot stemme';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Sendt til $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Sendt til $name · Levert';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Sendt til $name · I kø';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

@@ -17667,6 +17667,49 @@ class AppLocalizationsTh extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'คืนค่าไม่สำเร็จ';
 
   @override
+  String get leadAgentTitle => 'เอเจนต์หลัก';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'แตะจี้แล้วพูดได้เลย $name จะรับสิ่งที่คุณพูดและตอบกลับในแชทของตัวเอง';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ยังไม่ได้ตั้งค่าเสียง ให้คัดลอกคำสั่งนี้แล้ววางให้ $name สิ่งที่คุณพูดก่อนหน้านั้นจะรออยู่';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'คัดลอกคำสั่งตั้งค่าเสียง';
+
+  @override
+  String get leadAgentStatusListening => 'หลัก · กำลังฟัง';
+
+  @override
+  String get leadAgentStatusWebhook => 'หลัก · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'หลัก · จัดคิวขณะออฟไลน์';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'เสียงพร้อมแล้ว';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'ส่งถึง $name แล้ว';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'ส่งถึง $name แล้ว · ส่งสำเร็จ';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'ส่งถึง $name แล้ว · อยู่ในคิว';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

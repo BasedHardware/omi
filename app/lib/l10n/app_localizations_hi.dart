@@ -17737,6 +17737,49 @@ class AppLocalizationsHi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'रीस्टोर पूरा नहीं हुआ';
 
   @override
+  String get leadAgentTitle => 'लीड एजेंट';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'अपने पेंडेंट को टैप करें और बोलें। $name आपकी बात सुनता है और अपनी अलग चैट में जवाब देता है।';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ने अभी तक वॉइस सेटअप नहीं किया है। यह प्रॉम्प्ट कॉपी करें और इसे $name की चैट में पेस्ट करें। उससे पहले आप जो भी कहेंगे, वह इंतज़ार करेगा।';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'वॉइस सेटअप प्रॉम्प्ट कॉपी करें';
+
+  @override
+  String get leadAgentStatusListening => 'लीड · सुन रहा है';
+
+  @override
+  String get leadAgentStatusWebhook => 'लीड · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'लीड · ऑफ़लाइन कतार में';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'वॉइस तैयार है';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '$name को भेजा गया';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '$name को भेजा गया · पहुँच गया';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '$name को भेजा गया · कतार में';
+  }
+
+  @override
   String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
 
   @override

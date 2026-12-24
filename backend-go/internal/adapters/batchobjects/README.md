@@ -6,3 +6,7 @@ The authenticated owner scopes every read and delete. Account purge operates on
 the owner prefix and conversation purge uses only the chunk keys selected by
 session privacy. `TestStagingRemovesOnlyExactVersionInChunkPrefix` exercises
 generation-specific cleanup with a local storage fixture.
+
+`Restage` is the one write that replaces a copy. A new upload that reopens a
+failed chunk puts its audio over the generation the failed attempt left, and
+only that one. `TestRestageReplacesOnlyTheEndedCopy` covers the races.
