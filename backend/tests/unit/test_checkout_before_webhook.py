@@ -66,8 +66,6 @@ def test_two_2999_checkouts_before_webhook(buyer, trial, second_trial):
     assert buyer.create.call_args.kwargs['subscription_data'].get('trial_period_days') == (7 if trial else None)
     pending = buyer.store.rows['users', UID][checkout_intents.CHECKOUT_INTENT_FIELD]
     assert pending['session'] == first.json()['session_id']
-    session(buyer)
-    assert buy(buyer, trial).json() == first.json()
     session(
         buyer,
         'complete',
@@ -108,6 +106,7 @@ def test_never_reuse_foreign_or_expired_url(buyer, change):
     session(buyer, url='https://unrelated.test', **change)
     assert buy(buyer).json()['url'] != 'https://unrelated.test'
     assert buyer.create.call_count == 2
+    buyer.expire.assert_not_called()
 
 
 def test_find_completed_subscription_even_after_change_of_offer(buyer):
@@ -248,17 +247,6 @@ def test_race_when_customer_published_after_concurrent_session(buyer):
     session(buyer)
     late = checkout_intents.intent(UID, None, previous=original, customer='cus_pending')
     assert late['session'] == 'cs_test'
-    assert buy(buyer).status_code == 200
-    buyer.create.assert_called_once()
-
-
-def test_unavailable_session_lookups_keep_same_checkout_key(buyer):
-    assert buy(buyer).status_code == 200
-    stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
-    buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
-    assert buy(buyer).status_code == 200
-    assert buyer.create.call_count == 2
-    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
 
 
 @pytest.mark.parametrize('current_customer', ['cus_existing', 'cus_pending'])
@@ -292,17 +280,6 @@ def test_legacy_subscription_on_other_customer_blocks_even_with_billing_link(buy
     assert buy(buyer).status_code == 200
 
 
-def test_probe_failure_does_not_publish_an_unexpected_replacement(buyer):
-    assert buy(buyer).status_code == 200
-    stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
-    buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
-    buyer.create.return_value = stripe.checkout.Session.construct_from(
-        {'id': 'cs_changed', 'url': 'https://unexpected.test'}, 'fake'
-    )
-    assert buy(buyer).status_code == 409
-    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
-
-
 @pytest.mark.parametrize('different_offer', [True, False])
 def test_contending_offers_or_customer_timeout_cannot_open_two_attempts(buyer, monkeypatch, different_offer):
     meet = Barrier(2)
@@ -333,56 +310,169 @@ def test_contending_offers_or_customer_timeout_cannot_open_two_attempts(buyer, m
     assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
 
 
-def test_sequential_change_of_offer_preserves_the_existing_checkout(buyer, monkeypatch):
-    expire = MagicMock()
-    monkeypatch.setattr(stripe.checkout.Session, 'expire', expire)
-    assert buy(buyer, True).status_code == 200
+@pytest.mark.parametrize('trial,second_trial', [(False, False), (True, True), (True, False), (False, True)])
+def test_new_post_expires_prior_checkout_before_returning_fresh_url(buyer, trial, second_trial):
+    assert buy(buyer, trial).status_code == 200
     session(buyer)
-    assert buy(buyer, False).status_code == 200
+
+    def new_checkout(**kwargs):
+        buyer.expire.assert_called_once_with('cs_test')
+        assert kwargs['subscription_data'].get('trial_period_days') == (7 if second_trial else None)
+        return stripe.checkout.Session.construct_from(
+            {'id': 'cs_next', 'url': 'https://checkout.stripe.test/new'}, 'fake'
+        )
+
+    buyer.create.side_effect = new_checkout
+    response = buy(buyer, second_trial)
+    assert response.status_code == 200 and response.json()['session_id'] == 'cs_next'
     assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2
-    expire.assert_not_called()
 
 
-@pytest.mark.parametrize('trial', [True, False])
-def test_lost_response_recovered_from_list_retains_operation_on_later_outage(buyer, trial):
-    buyer.create.side_effect = stripe.APIConnectionError('lost response')
-    assert buy(buyer, trial).status_code == 500
-    buyer.create.side_effect = None
-    buyer.sessions.return_value.data = [session(buyer)]
-    first = buy(buyer, trial)
-    assert first.status_code == 200
-    stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
-    buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
-    assert buy(buyer, trial).json() == first.json()
-    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
+@pytest.mark.parametrize('status', ['active', 'trialing'])
+def test_payment_wins_the_race_with_expiry(buyer, status):
+    assert buy(buyer).status_code == 200
+    session(buyer)
+
+    def paid(sid):
+        session(
+            buyer,
+            'complete',
+            payment_status='paid' if status == 'active' else 'no_payment_required',
+            subscription={'status': status, 'metadata': {'uid': UID}},
+        )
+        raise stripe.InvalidRequestError('already complete', param='session')
+
+    buyer.expire.side_effect = paid
+    assert buy(buyer).status_code == 400
+    assert stripe.checkout.Session.retrieve.call_count == 2
+    buyer.create.assert_called_once()
+
+
+@pytest.mark.parametrize('second_read', ['expired', 'open', 'unavailable'])
+def test_uncertain_expiry_preserves_checkout_and_counts_risk(buyer, second_read):
+    assert buy(buyer).status_code == 200
+    session(buyer)
+    risk = checkout_guard.metrics.UNCERTAIN.labels('qa')
+    before = risk._value.get()
+
+    def uncertain(sid):
+        if second_read == 'unavailable':
+            stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('down')
+        else:
+            session(buyer, second_read)
+        raise stripe.APIConnectionError('timeout')
+
+    buyer.expire.side_effect = uncertain
+    assert buy(buyer).status_code == 200
+    assert buyer.create.call_count == 2
+    assert stripe.checkout.Session.retrieve.call_count == 2
+    assert risk._value.get() - before == int(second_read != 'expired')
 
 
 @pytest.mark.parametrize('offline', [True, False])
-def test_relink_keeps_an_unexpired_attempt_until_it_can_be_resolved(buyer, monkeypatch, offline):
+def test_changed_billing_link_never_transfers_the_original_url(buyer, monkeypatch, offline):
     assert buy(buyer).status_code == 200
     session(buyer)
-    if offline:
-        stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
-        buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
     buyer.store.rows['users', UID]['stripe_customer_id'] = 'cus_linked'
     monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_linked')
-    assert buy(buyer).status_code == 409
-    buyer.create.assert_called_once()
-    stripe.checkout.Session.retrieve.side_effect = None
-    buyer.sessions.side_effect = None
-    session(buyer, 'expired')
+    if offline:
+        stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('down')
+        buyer.sessions.side_effect = stripe.APIConnectionError('down')
     assert buy(buyer).status_code == 200
     assert buyer.create.call_args.kwargs['customer'] == 'cus_linked'
+    assert buyer.expire.call_count == int(not offline)
 
 
-@pytest.mark.parametrize('trial', [True, False])
-def test_superwall_attribution_change_keeps_the_same_charge(buyer, trial):
-    first = buy(buyer, trial)
+def test_attribution_follows_the_new_showing(buyer):
+    assert buy(buyer).status_code == 200
     session(buyer)
-    response = buyer.client.post(
-        '/v1/payments/checkout-session',
-        json={'price_id': PRICE, 'superwall_paywall': not trial, **({'trial_days': 7} if trial else {})},
-        headers={'X-App-Platform': 'ios'},
+    assert 'superwall' not in buyer.create.call_args.kwargs['metadata']
+    assert (
+        buyer.client.post(
+            '/v1/payments/checkout-session',
+            json={'price_id': PRICE, 'superwall_paywall': True},
+            headers={'X-App-Platform': 'ios'},
+        ).status_code
+        == 200
     )
-    assert response.status_code == 200 and response.json() == first.json()
+    buyer.expire.assert_called_once_with('cs_test')
+    args = buyer.create.call_args.kwargs
+    assert args['metadata']['superwall'] == args['subscription_data']['metadata']['superwall'] == '1'
+
+
+@pytest.mark.parametrize('outage', [True, False])
+def test_switch_off_is_legacy_checkout_with_no_intent_or_probes(buyer, monkeypatch, outage):
+    switch = MagicMock(return_value='legacy')
+    if outage:
+        switch.side_effect = RuntimeError('flag unavailable')
+    monkeypatch.setattr(checkout_intents, 'rollout', switch)
+    for _ in range(2):
+        assert buy(buyer).status_code == 200
+        assert 'customer' not in buyer.create.call_args.kwargs
+        assert 'omi_attempt' not in buyer.create.call_args.kwargs['metadata']
+    assert buyer.store.rows['users', UID] == {}
+    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2
+    buyer.sessions.assert_not_called()
+    buyer.expire.assert_not_called()
+    buyer.customer.assert_not_called()
+    buyer.search.assert_not_called()
+
+
+def test_rollout_defaults_off_and_kill_wins_over_qa_and_canary(monkeypatch):
+    db = MagicMock()
+    monkeypatch.setattr(checkout_intents, 'get_data_plane_firestore_client', lambda: db)
+    read = db.collection.return_value.document.return_value.get
+    rule = {}
+    read.return_value.to_dict.side_effect = lambda: rule
+    assert checkout_intents.rollout(UID) == 'legacy'
+    rule.update(enabled=True, percent=0, qa_uid_sha256s=[checkout_intents.uid_digest(UID)])
+    assert checkout_intents.rollout(UID) == 'qa'
+    assert checkout_intents.rollout('other') == 'legacy'
+    rule['percent'] = 10
+    monkeypatch.setattr(checkout_intents, 'cohort_bucket', lambda uid, salt: 9.99 if uid == 'inside' else 10)
+    assert checkout_intents.rollout('inside') == 'canary'
+    assert checkout_intents.rollout('outside') == 'legacy'
+    rule['percent'] = 100
+    assert checkout_intents.rollout('other') == 'all'
+    rule['disabled'] = True
+    assert checkout_intents.rollout('other') == checkout_intents.rollout(UID) == 'legacy'
+    rule.update(percent='100', disabled=False)
+    assert checkout_intents.rollout('other') == 'legacy'
+    read.assert_called_with(retry=None, timeout=0.25)
+
+
+def test_latency_and_outcome_counts_cover_both_guard_refusals(buyer):
+    counter = checkout_guard.metrics.ATTEMPTS
+    counters = [counter.labels('qa', state) for state in ('created', 'guard_400', 'guard_409')]
+    elapsed = checkout_guard.metrics.DURATION.labels('qa')._sum.get()
+    before = [item._value.get() for item in counters]
+    assert buy(buyer).status_code == 200
+    session(buyer, 'complete', payment_status='paid')
+    assert buy(buyer).status_code == 400
+    buyer.store.rows['account_deletions', UID] = {'wipe_status': 'pending'}
+    assert buy(buyer).status_code == 409
+    assert [item._value.get() - start for item, start in zip(counters, before)] == [1, 1, 1]
+    assert checkout_guard.metrics.DURATION.labels('qa')._sum.get() > elapsed
+
+
+def test_stale_request_does_not_expire_a_later_published_checkout(buyer):
+    assert buy(buyer).status_code == 200
+    session(buyer)
+
+    def competitor(**kwargs):
+        buyer.store.rows['users', UID][checkout_intents.CHECKOUT_INTENT_FIELD]['session'] = 'cs_later'
+        return buyer.sessions.return_value
+
+    buyer.sessions.side_effect = competitor
+    assert buy(buyer).status_code == 409
+    buyer.expire.assert_not_called()
     buyer.create.assert_called_once()
+
+
+def test_lost_response_with_expired_session_rotates_before_retry(buyer):
+    buyer.create.side_effect = stripe.APIConnectionError('lost')
+    assert buy(buyer).status_code == 500
+    buyer.create.side_effect = None
+    buyer.sessions.return_value.data = [session(buyer, 'expired')]
+    assert buy(buyer).status_code == 200
+    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2

@@ -13,6 +13,7 @@ from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from database import stripe_checkout
 from utils import new_owner_offer, play_stripe_guard
+from utils.observability import checkout as checkout_metrics
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
@@ -1101,6 +1102,7 @@ def play_client_refusal(http_request: Optional[Request], uid: str) -> Optional[J
     response_model_exclude_none=True,
 )
 @fresh_reader
+@checkout_metrics.measure
 def create_checkout_session_endpoint(
     request: CreateCheckoutRequest,
     uid: str = Depends(auth.get_current_user_uid),

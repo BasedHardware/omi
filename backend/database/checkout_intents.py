@@ -5,6 +5,8 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
+from config.refactor_modes import cohort_bucket, uid_digest
+
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
 
@@ -15,15 +17,38 @@ class AccountChanged(Exception):
     pass
 
 
+def rollout(uid: str) -> str:
+    """Fresh ops kill read per purchase. Missing, disabled and malformed rules select legacy."""
+    snapshot = (
+        get_data_plane_firestore_client()
+        .collection('ops_kill_switches')
+        .document('stripe_checkout_guard')
+        .get(retry=None, timeout=0.25)
+    )
+    rule = snapshot.to_dict() or {}
+    percent = rule.get('percent', 0)
+    qa = rule.get('qa_uid_sha256s', [])
+    if rule.get('enabled') is not True or rule.get('disabled', False) is not False:
+        return 'legacy'
+    if not isinstance(qa, list) or type(percent) is not int or percent not in (0, 10, 100):
+        return 'legacy'
+    if uid_digest(uid) in qa:
+        return 'qa'
+    if percent == 100:
+        return 'all'
+    if percent == 10 and cohort_bucket(uid, 'stripe_checkout_guard') < 10:
+        return 'canary'
+    return 'legacy'
+
+
 def intent(
     uid: str,
     billing_customer: str | None,
     *,
     previous: dict[str, Any] | None = None,
+    validate_only: bool = False,
     customer: str | None = None,
     session: str | None = None,
-    offer: str | None = None,
-    key: str | None = None,
     expires_at: int | None = None,
     firestore_client: Any = None,
 ) -> dict[str, Any]:
@@ -42,6 +67,10 @@ def intent(
         if not snap.exists or data.get('stripe_customer_id') != billing_customer:
             raise AccountChanged
         state = data.get(CHECKOUT_INTENT_FIELD) or {}
+        if validate_only:
+            if not state or state != previous:
+                raise AccountChanged
+            return state
         if previous is None and state:
             # The previous customer's purchase may be complete even if a different
             # billing link has arrived. The caller must inspect it before rebinding.
@@ -68,7 +97,7 @@ def intent(
                 raise AccountChanged
             if session and state.get('session') == session:
                 return state
-            state.update(customer=customer, session=session, offer=offer, key=key, expires_at=expires_at)
+            state.update(customer=customer, session=session, expires_at=expires_at)
         transaction.update(ref, {CHECKOUT_INTENT_FIELD: state})
         return state
 

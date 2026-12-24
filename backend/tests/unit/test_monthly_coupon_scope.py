@@ -100,6 +100,7 @@ def case(subscription_locks, monkeypatch):
         lambda **kw: SimpleNamespace(data=[stripe.PromotionCode.construct_from(promo, 'fake')]),
     )
     monkeypatch.setattr(stripe.Coupon, 'retrieve', lambda *a, **kw: stripe.Coupon.construct_from(coupon, 'fake'))
+    stub(checkout_intents, 'rollout', 'qa')
     stub(checkout_intents, 'intent', {'seed': 'fixture', 'customer': 'cus_fixture'})
     stub(stripe.Subscription, 'search', SimpleNamespace(data=[]))
     stub(stripe.checkout.Session, 'list', SimpleNamespace(data=[]))

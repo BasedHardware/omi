@@ -5,11 +5,13 @@ import json
 import logging
 import time
 from typing import Any, Callable, TypeVar
+from uuid import uuid4
 
 import stripe
 
 from database import checkout_intents
 from utils.observability.fallback import record_fallback
+from utils.observability import checkout as metrics
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
@@ -66,7 +68,54 @@ def _check_legacy(uid: str) -> None:
                 raise AlreadySubscribed
 
 
-def _existing(uid: str, pending: dict[str, Any], offer: str) -> tuple[stripe.checkout.Session | None, bool]:
+def _owned(session: Any, uid: str, customer: str | None) -> bool:
+    meta = session.get('metadata') or {}
+    return (
+        session.get('mode') == 'subscription'
+        and session.get('client_reference_id') == uid
+        and meta.get('uid') == uid
+        and not meta.get('app_id')
+        and (not customer or session.get('customer') == customer)
+    )
+
+
+def _check_completed(session: Any) -> None:
+    if session.get('status') != 'complete' and session.get('payment_status') != 'paid':
+        return
+    subscription = session.get('subscription')
+    if (
+        subscription
+        and not isinstance(subscription, str)
+        and subscription.get('status') in ('canceled', 'incomplete_expired')
+    ):
+        return
+    raise AlreadySubscribed
+
+
+def _expire(session_id: str, uid: str, customer: str | None, lane: str) -> None:
+    try:
+        expired = stripe.checkout.Session.expire(session_id)
+        _check_completed(expired)
+        if expired.get('status') == 'expired':
+            return
+    except stripe.StripeError as error:
+        logger.warning('Checkout expiry requires verification: %s', type(error).__name__)
+    # Payment may have won the race, or Stripe may have applied the expiry and lost its response.
+    try:
+        current = stripe.checkout.Session.retrieve(session_id, expand=['subscription'])
+        if not _owned(current, uid, customer):
+            raise checkout_intents.AccountChanged
+        _check_completed(current)
+        if current.get('status') == 'expired':
+            return
+    except stripe.StripeError as error:
+        _degraded(error)
+    metrics.UNCERTAIN.labels(lane).inc()
+
+
+def _replace(
+    uid: str, pending: dict[str, Any], lane: str, attempt: str | None, offer: str, billing_customer: str | None
+) -> stripe.checkout.Session | None:
     customer = pending.get('customer')
     sessions: dict[str, stripe.checkout.Session] = {}
     if pending.get('session'):
@@ -77,71 +126,67 @@ def _existing(uid: str, pending: dict[str, Any], offer: str) -> tuple[stripe.che
             _degraded(error)
     if customer:
         try:
-            # A different offer may have completed while this tab was open.
             recent = stripe.checkout.Session.list(
                 customer=customer, created={'gte': int(time.time()) - 86400}, limit=100, expand=['data.subscription']
             )
             for item in recent.data:
-                # Never replace a direct completion with a stale open listing.
                 if item.id not in sessions or item.get('status') != 'open':
                     sessions[item.id] = item
         except stripe.StripeError as error:
             _degraded(error)
 
-    reusable = None
+    opened = []
+    current = None
     for session in sessions.values():
-        meta = session.get('metadata') or {}
-        if (
-            session.get('mode') != 'subscription'
-            or session.get('client_reference_id') != uid
-            or meta.get('uid') != uid
-            or meta.get('app_id')
-            or (customer and session.get('customer') != customer)
-        ):
+        if not _owned(session, uid, customer):
             continue
-        if session.get('status') == 'complete':
-            sub = session.get('subscription')
-            # Both lookup requests expand subscription. Never treat an unexpanded
-            # successful completion as evidence that the subscription was canceled.
-            if (isinstance(sub, str) or not sub) and session.get('payment_status') in ('paid', 'no_payment_required'):
-                raise AlreadySubscribed
-            if sub and not isinstance(sub, str) and _live(sub, uid):
-                raise AlreadySubscribed
-        if (
-            session.get('status') == 'open'
-            and session.get('expires_at', 0) > time.time()
-            and session.get('url')
-            and session.get('customer') == customer
-            and meta.get('omi_offer') == offer
-        ):
-            reusable = session
-    return reusable, pending.get('session') in sessions
+        _check_completed(session)
+        meta = session.get('metadata') or {}
+        if session.get('status') != 'open' or session.get('expires_at', 0) <= time.time():
+            if attempt and meta.get('omi_attempt') == attempt:
+                current = session
+            continue
+        # A sibling request (or lost response) may have just created this very
+        # attempt. It has not yet been published, so it isn't a previous showing.
+        if attempt and meta.get('omi_attempt') == attempt:
+            if meta.get('omi_offer') != offer or not session.get('url'):
+                raise checkout_intents.AccountChanged
+            current = session
+        else:
+            opened.append(session.id)
+    if pending.get('session') and pending['session'] not in sessions and (pending.get('expires_at') or 0) > time.time():
+        # Nothing confirms ownership at Stripe during this outage. Do not expire
+        # an unverified session. Count the same residual risk as a failed expiry.
+        metrics.UNCERTAIN.labels(lane).inc()
+    if opened:
+        # A slow request must not close a newer showing it discovered in a
+        # stale list after another request already published its successor.
+        checkout_intents.intent(uid, billing_customer, previous=pending, validate_only=True)
+    for session_id in opened:
+        _expire(session_id, uid, customer, lane)
+    return current
 
 
-def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
+def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checkout.Session, str]:
     billing_customer = params.get('customer')
     pending = checkout_intents.intent(uid, billing_customer)
-    # Attribution and localized copy may change between retries without
-    # changing the subscription. Leave the first session's attribution intact.
+    # Check across billing identities before expiring or replacing any link.
+    try:
+        _check_legacy(uid)
+    except stripe.StripeError as error:
+        _degraded(error)
     terms = {k: params.get(k) for k in ('line_items', 'currency', 'discounts', 'allow_promotion_codes')}
     terms['subscription_data'] = {k: v for k, v in params['subscription_data'].items() if k != 'metadata'}
     offer = hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()
     if pending.get('billing_customer') != billing_customer:
         if pending.get('customer') != billing_customer:
-            previous, observed = _existing(uid, pending, offer)
-            if previous or (
-                not observed and pending.get('offer') == offer and (pending.get('expires_at') or 0) > time.time()
-            ):
-                # Neither transfer an open URL to another customer nor open
-                # a second one while the previous purchase may still complete.
-                raise checkout_intents.AccountChanged
+            _replace(uid, pending, lane, None, offer, billing_customer)
         pending = checkout_intents.intent(uid, billing_customer, previous=pending)
+    # Every completed POST advances the receipt. Concurrent requests reading
+    # its predecessor share a key regardless of attribution or customer timeout.
+    predecessor = pending.get('session') or ''
+    attempt = hashlib.sha256(f"{pending['seed']}:{predecessor}".encode()).hexdigest()
     customer = pending.get('customer')
-    # Older releases could assign a second customer despite an existing link.
-    try:
-        _check_legacy(uid)
-    except stripe.StripeError as error:
-        _degraded(error)
     if not customer and not pending.get('session') and not pending.get('customer_reserved'):
         try:
             customer = _create_once(
@@ -149,43 +194,58 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
             ).id
         except stripe.StripeError as error:
             _degraded(error)
-        # A lost Session.create response can be resolved by listing this customer.
         pending = checkout_intents.intent(uid, billing_customer, previous=pending, customer=customer)
         customer = pending.get('customer')
 
-    reusable, saw_previous = _existing(uid, pending, offer)
-    key = pending.get('key') if pending.get('offer') == offer else None
-    predecessor = pending.get('session') or ''
-    attempt = hashlib.sha256(f"{pending['seed']}:{predecessor}".encode()).hexdigest()
-    if reusable is not None:
-        # Session.create may have committed without returning a response.
-        # Preserve the original operation through recovery and later outages.
-        key = (reusable.get('metadata') or {}).get('omi_attempt') or key or attempt
-    else:
+    session = _replace(uid, pending, lane, attempt, offer, billing_customer)
+    if session is not None and (session.get('status') != 'open' or session.get('expires_at', 0) <= time.time()):
+        # A lost create response can outlive its session. Do not replay
+        # Stripe's cached original open response after expiry or cancellation.
+        attempt = hashlib.sha256(f"{pending['seed']}:{session.id}".encode()).hexdigest()
+        session = None
+    outcome = 'recovered'
+    if session is None:
         if customer:
             params.update(customer=customer, customer_update={'name': 'auto', 'address': 'auto'})
-        params['metadata']['omi_offer'] = offer
-        # A terminal checkout must rotate the key: Stripe replays the original
-        # create response (including its now-stale open URL) for the same key.
-        # Failure to read the last receipt is not proof it expired. Retry the
-        # original Stripe operation in that case, never mint another same-offer key.
-        replay = key and not saw_previous and pending.get('expires_at', 0) > time.time()
-        if not replay:
-            # Identity belongs to this attempt, not the terms or availability
-            # of Customer.create. A subsequent offer uses the previous receipt.
-            key = attempt
-        params['metadata']['omi_attempt'] = key
-        reusable = _create_once(stripe.checkout.Session.create, idempotency_key=f'omi-checkout-{key}', **params)
-        if replay and reusable.id != pending.get('session'):
-            raise checkout_intents.AccountChanged
+        params['metadata'].update(omi_offer=offer, omi_attempt=attempt, omi_guard_lane=lane)
+        session = _create_once(stripe.checkout.Session.create, idempotency_key=f'omi-checkout-{attempt}', **params)
+        outcome = 'created'
     checkout_intents.intent(
         uid,
         billing_customer,
         previous=pending,
         customer=customer,
-        session=reusable.id,
-        offer=offer,
-        key=key,
-        expires_at=getattr(reusable, 'expires_at', None) or int(time.time()) + 86400,
+        session=session.id,
+        expires_at=getattr(session, 'expires_at', None) or int(time.time()) + 86400,
     )
-    return reusable
+    return session, outcome
+
+
+def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
+    try:
+        lane = checkout_intents.rollout(uid)
+    except Exception as error:
+        logger.warning('Checkout switch unavailable: %s', type(error).__name__)
+        record_fallback(
+            component='feature_flags',
+            from_mode='checkout_guard',
+            to_mode='legacy',
+            reason='unavailable',
+            outcome='degraded',
+        )
+        lane = 'legacy'
+    metrics.mark(lane, 'error')
+    if lane == 'legacy':
+        session = stripe.checkout.Session.create(idempotency_key=str(uuid4()), **params)
+        metrics.mark(lane, 'created')
+        return session
+    try:
+        session, outcome = _guarded(uid, params, lane)
+    except AlreadySubscribed:
+        metrics.mark(lane, 'guard_400')
+        raise
+    except checkout_intents.AccountChanged:
+        metrics.mark(lane, 'guard_409')
+        raise
+    metrics.mark(lane, outcome)
+    return session
