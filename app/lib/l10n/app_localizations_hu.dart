@@ -9107,7 +9107,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncStatusRetrying => 'A feldolgozás sikertelen — újrapróbálkozás';
 
   @override
-  String get syncStatusFailed => 'Sikertelen — koppintson az Újra gombra';
+  String get syncStatusFailed => 'A feltöltés sikertelen';
 
   @override
   String get syncStatusFileUnavailable => 'A fájl nem érhető el';
@@ -14489,7 +14489,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncRejectionTooLarge => 'Túl nagy';
 
   @override
-  String get syncCardUploadsPaused => 'A feltöltések rövid szünetben vannak — automatikusan folytatódnak';
+  String get syncCardUploadsPaused => 'A feltöltések rövid szünetben vannak. Automatikusan folytatódnak.';
 
   @override
   String episodeContinues(Object title) {
@@ -15396,7 +15396,7 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Az Omi továbbra is rögzít.';
+  String get freeCapBody => 'Az ingyenes felhőalapú átírás szünetel.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15411,10 +15411,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freeCapProWaiting => 'Átírja a várakozó felvételeidet';
 
   @override
-  String get planChoiceRowTitle => 'Az Omi továbbra is rögzít';
+  String get planChoiceRowTitle => 'Válaszd ki, hogyan folytatódjon az átírás';
 
   @override
-  String get planChoiceRowSubtitle => 'Válaszd ki, hogyan folytatódjon az átírás';
+  String get planChoiceRowSubtitle => 'Omi Pro vagy ezen a telefonon';
 
   @override
   String get freeCapPhoneSubtitle => 'Ingyenes. Bekapcsolva marad, amíg vissza nem váltasz.';
@@ -16132,7 +16132,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeLockedSubtitle => 'Biztonságban tárolva · olvasáshoz oldd fel';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz';
+  String get homeLockedSubtitleNoPlans => 'Biztonságban · a feldolgozás szünetel';
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';
@@ -17884,4 +17884,65 @@ class AppLocalizationsHu extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Elküldve: $name · Sorban áll';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

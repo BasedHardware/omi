@@ -154,7 +154,6 @@ def _staging_store(manifest: Manifest) -> FirestoreStore:
         lever_percent(name)
         for name in (
             'bpp_tokenless_write_cache',
-            'bpp_late_erasure_execute',
             'bpp_shared_owner_shadow',
             'bpp_shared_owner_cache',
             'bpp_generation_memo',

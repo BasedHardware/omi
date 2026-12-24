@@ -587,6 +587,30 @@
       "correlation": null
     },
     {
+      "id": "onboardingNotificationRequest",
+      "wire_name": "Onboarding Notification Request",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "stage": {
+          "type": "enum",
+          "wire_name": "stage",
+          "values": [
+            "requested",
+            "allowed",
+            "not_allowed",
+            "error"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "onboardingPermissionResult",
       "wire_name": "Onboarding Permission Result",
       "status": "active",
@@ -6210,7 +6234,8 @@
       },
       "consumers": [
         "pendant-ring-read-disconnects",
-        "device-link-build-health"
+        "device-link-build-health",
+        "device-link-readiness"
       ],
       "correlation": null
     },

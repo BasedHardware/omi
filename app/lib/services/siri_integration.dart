@@ -1061,7 +1061,7 @@ class SiriIntegration extends SiriEventsApi {
             start: () async {
               if (provider.liveCaptureSource == null) {
                 if (device.isConnected) {
-                  await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice);
+                  await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice, userInitiated: true);
                 } else {
                   // The record button's own start. Where the button is hidden, the pill asks for a device.
                   if (!provider.canStartPhoneMic) {

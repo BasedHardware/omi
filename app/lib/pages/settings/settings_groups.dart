@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/pages/apps/widgets/persona_sources_sheet.dart';
 import 'package:omi/pages/settings/data_export.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
@@ -276,7 +277,9 @@ class _NotificationsDisplayGroupPageState extends State<NotificationsDisplayGrou
 
 /// Privacy & Data: data protection, and exporting or importing data.
 class PrivacyDataGroupPage extends StatefulWidget {
-  const PrivacyDataGroupPage({super.key});
+  const PrivacyDataGroupPage({super.key, this.personaSources = const PersonaSourcesGroup()});
+
+  final PersonaSourcesGroup personaSources;
 
   @override
   State<PrivacyDataGroupPage> createState() => _PrivacyDataGroupPageState();
@@ -341,6 +344,7 @@ class _PrivacyDataGroupPageState extends State<PrivacyDataGroupPage> with _Group
             ),
           ],
         ),
+        widget.personaSources,
       ],
     );
   }

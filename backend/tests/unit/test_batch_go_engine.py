@@ -303,7 +303,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
     assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]
     trusted, recovered = [metadata['meta'] for _, metadata in posts]
     assert not trusted['untrusted_capture'] and 'recovery_id' not in trusted
-    assert recovered['untrusted_capture'] and recovered['recovery_id'] == 'receipt-file'
+    assert recovered['untrusted_capture'] and 'recovery_id' not in recovered
     assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
 
 

@@ -34,7 +34,9 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 import database.folders as folders_db
 import database.conversations as conversations_db
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 import database.action_items as action_items_db
+from utils.action_item_visibility import visible_action_items
 import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
@@ -922,7 +924,13 @@ def get_action_items(
             conversation_id is not None, start_date is not None or end_date is not None, completed, cached is not None
         )
         if cached is not None:
-            return cached
+            rows = json.loads(bytes(cached.body))
+            # Older cached projections without a source field require an origin read.
+            if all(isinstance(row, dict) and 'conversation_id' in row for row in rows):
+                visible = visible_action_items(uid, rows, budget=budget)
+                if len(visible) == len(rows):
+                    return cached
+                return visible
         action_items = action_items_db.get_action_items(
             uid=uid,
             conversation_id=conversation_id,
@@ -934,6 +942,7 @@ def get_action_items(
             budget=budget,
             probe_filtered_legacy=external_lists.lever_enabled('OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'),
         )
+        action_items = visible_action_items(uid, action_items, budget=budget)
 
     valid_action_items = external_lists.validate_developer_action_items(action_items, ActionItemResponse, uid, logger)
     observe_action_items_rows('returned', len(valid_action_items))
@@ -1597,9 +1606,12 @@ def get_conversations(
             else None
         )
         if cached is not None:
-            status = 200
-            returned_count = len(json.loads(bytes(cached.body)))
-            return cached
+            rows = json.loads(bytes(cached.body))
+            # A hidden row invalidates the cached body and its pagination headers.
+            if not deleted_ids(uid, [row.get('id') for row in rows], budget=budget):
+                status = 200
+                returned_count = len(rows)
+                return cached
         budget_kwargs = {'budget': budget} if budget is not None else {}
 
         next_cursor = None
@@ -1707,6 +1719,9 @@ def get_conversations(
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
+    except ConversationMarkersUnavailable as exc:
+        status = 503
+        raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
     except HTTPException as e:
         status = e.status_code
         returned_count = 0 if returned_count is None else returned_count

@@ -703,12 +703,12 @@ class OfflineMuteToggled extends CaptureEvent {
   const OfflineMuteToggled();
 }
 
-/// `streamDeviceRecording(device:)` — a pendant start or a check-only entry.
-/// The [BtDevice] is carried for the stage body; the reducer stores only its
-/// identity in state.
+/// A device may reconnect automatically. Only an explicit recording action
+/// sets [userInitiated]. The reducer retains just the device identity.
 class DeviceStartRequested extends CaptureEvent {
-  const DeviceStartRequested({this.device});
+  const DeviceStartRequested({this.device, this.userInitiated = false});
   final BtDevice? device;
+  final bool userInitiated;
 }
 
 /// `stopStreamDeviceRecording`.
@@ -988,8 +988,7 @@ class DeviceMuteResolved {
 }
 
 /// `streamDeviceRecording` after mute resolution: session roll, location,
-/// reset and streaming init. [promptLocation] mirrors the old
-/// `promptIfDenied: device != null`.
+/// reset and streaming init. Automatic starts only check existing grants.
 class StartDeviceSessionStage extends CaptureStage {
   const StartDeviceSessionStage(
       {required this.deviceRequested, this.promptLocation = false, this.deferForCall = false});
@@ -2815,7 +2814,8 @@ CaptureTransition _reduceDeviceStart(
     MintRecording(sessionKey: key, telemetrySource: mode == CaptureTransport.batch ? 'pendant_batch' : 'pendant_live'),
   );
   effects.add(const RunStage(ResolveDeviceMuteStage()));
-  effects.add(RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: device != null)));
+  effects.add(
+      RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: event.userInitiated && device != null)));
 
   return CaptureTransition(
     state.copyWith(

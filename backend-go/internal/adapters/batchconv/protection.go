@@ -46,7 +46,7 @@ func (r *encoder) protect(fields, current map[string]any) ([]string, error) {
 		return nil, err
 	}
 	if segments, ok := fields[transcriptField].([]any); ok {
-		if err := prepareSegments(r.codec, r.owner, segments, r.now, truthy(current["has_transcript_corrections"])); err != nil {
+		if err := prepareSegments(r.codec, r.owner, segments, r.now, truthy(current["has_transcript_corrections"]), !r.sidecarsPerPart); err != nil {
 			return nil, err
 		}
 	}

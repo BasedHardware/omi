@@ -50,7 +50,7 @@ from database.audio_timeline import get_extension_for_path
 from database.support_actions import ActionContext, ActionRecord
 from services.users.export_audio import AUDIO_REASONS, ExportAudio
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
-from utils.support import dsar_export_audio, dsar_parts
+from utils.support import dsar_coverage, dsar_export_audio, dsar_parts
 
 EXPORT_BUCKET = "based-hardware-privacy-exports"
 # Keep in sync with the production backend and plugins target in prod.overlay.yaml.
@@ -547,7 +547,6 @@ def _readme(
     audio_raw: int,
     audio_undecryptable: list[str],
     include_staging_audio: bool = False,
-    include_speech_profile: bool = False,
     held_deferred_deletes_count: int = 0,
     account_time_zone: str | None = None,
     readme_note: str | None = None,
@@ -560,7 +559,7 @@ def _readme(
         f"Generated at (UTC): {generated_at.strftime('%Y-%m-%dT%H:%M:%SZ')}",
         "",
         "Included:",
-        "- export.json: the same content as the in-app \"Export All Data\" download:",
+        "- export.json: account data from the in-app export:",
         "  profile, conversations (including discarded ones and recordings metadata),",
         "  memories (including archived), people, action items, tasks, chat messages,",
         "  conversation photo manifests, frame requests and related product history.",
@@ -589,19 +588,14 @@ def _readme(
         ]
         if custody_included:
             lines += [
-                "  audio/raw-live/ and audio/audio-outbox/: live-capture audio as captured, including",
-                "  captures not linked to a conversation. It can overlap audio/chunks/ for the same",
-                "  conversation. *.bin is raw 16-bit little-endian mono PCM.",
+                "  audio/raw-live/ and audio/audio-outbox/: audio linked to eligible conversations.",
+                "  It can overlap audio/chunks/ for the same conversation. *.bin is raw 16-bit",
+                "  little-endian mono PCM.",
             ]
         if include_staging_audio:
             lines += [
                 "  audio/staging/: decrypted original audio retained in batch processing staging",
                 "  that is not already represented in audio/chunks/ (deduplicated against chunks).",
-            ]
-        if include_speech_profile:
-            lines += [
-                "  audio/speech_profile.wav (or audio/speech_profile/): stored voiceprint speech",
-                "  profile audio for this account, if present.",
             ]
         lines.append(f"  Decrypted objects: {audio_decrypted}; objects stored unencrypted: {audio_raw}.")
         if omitted:
@@ -615,22 +609,12 @@ def _readme(
             lines += [f"    {name}" for name in audio_undecryptable]
     else:
         lines.append("- Audio was not requested for this copy and is not included.")
-    lines += [
-        "- MANIFEST.sha256: SHA-256 of every other file in this archive (sha256sum format).",
-        "",
-        "Not included:",
-        "- Operational records that are not part of the in-app export (logs, billing",
-        "  records held by our payment processor, support conversations).",
-        "- Data held by third-party integrations you connected; request it from them.",
-        "- Redundant or derived pipeline audio copies not duplicated here: redundant device",
-        "  upload copies (syncing-local), regional playback copies and derived audio (for",
-        "  example cleaned or enhanced versions) where the underlying original audio is",
-        "  already provided in audio/. Ask support if you need these; they are provided on request.",
-    ]
+    lines.append("- MANIFEST.sha256: SHA-256 of every other file in this archive (sha256sum format).")
     if held_deferred_deletes_count > 0:
         lines += [
-            "- Conversations you deleted that we are keeping under a legal preservation",
-            "  obligation remain hidden. This export excludes those conversations and their audio.",
+            "",
+            "Conversations you deleted that we are keeping under a legal preservation",
+            "obligation remain hidden. This export excludes those conversations and their audio.",
         ]
     if readme_note:
         lines += ["", "Notes:", readme_note]
@@ -762,6 +746,7 @@ def _build_zip(
     staging_objects = staging_deduped = staging_manifests_skipped = 0
     custody_blobs: list[Any] = []
     session_staging_objects = speech_profile_objects = 0
+    profile_notice = dsar_parts.PROFILE_EXCLUDED
     undecryptable: list[str] = []
 
     account_meta = _account_metadata(firestore_client, uid)
@@ -777,13 +762,20 @@ def _build_zip(
         with archive.open("export.json", "w", force_zip64=True) as member:
             counter, export_sha, _ = _spool_export(uid, member, streaming=True) if parts else _spool_export(uid, member)
         manifest.append((export_sha, "export.json"))
+        exclusions = dsar_coverage.exclusions(counter.counts, audio=include_audio, staging=include_staging_audio)
+        if parts:
+            parts.exclusions = exclusions
 
         if include_audio:
             assert client is not None
             _require_audio_clearance(firestore_client, uid, counter.counts)
             base_blobs, custody_blobs = _eligible_blobs(client, uid, counter.audio)
+            profiles = _eligible_profiles(client, uid, counter.audio) if include_speech_profile else []
+            if include_speech_profile and counter.audio.owner_allowed and not profiles:
+                profile_notice = dsar_parts.PROFILE_NOT_FOUND
             if parts:
                 parts.cards = counter.audio.index_cards()
+                parts.profile_notice = profile_notice
 
             def write_audio(
                 name: str,
@@ -961,7 +953,7 @@ def _build_zip(
                     audio_bytes += writer.size
 
             if include_speech_profile:
-                for blob in _eligible_profiles(client, uid, counter.audio):
+                for blob in profiles:
                     encrypted = blob.name.endswith(".enc")
                     if encrypted:
                         stored = dsar_parts.read_sealed(blob) if parts else blob.download_as_bytes()
@@ -981,6 +973,10 @@ def _build_zip(
                         name = dsar_export_audio.speech_profile_member_name(blob.name, uid, decrypted=False)
                         audio_raw += 1
                     writer = write_audio(name, payload, blob, "speech_profile", decrypted)
+                    # Writing the profile can close the preceding ZIP. Only its own part includes it.
+                    profile_notice = dsar_parts.PROFILE_INCLUDED
+                    if parts:
+                        parts.profile_notice = profile_notice
                     del payload
                     speech_profile_objects += 1
                     audio_objects += 1
@@ -1007,7 +1003,6 @@ def _build_zip(
             audio_raw=audio_raw,
             audio_undecryptable=undecryptable,
             include_staging_audio=include_staging_audio,
-            include_speech_profile=include_speech_profile,
             held_deferred_deletes_count=held_deferred_deletes_count,
             account_time_zone=account_time_zone,
             readme_note=readme_note,
@@ -1015,7 +1010,11 @@ def _build_zip(
             omitted=counter.audio.omitted,
             reasons=counter.audio.reasons,
         )
-        readme_bytes = parts.readme(readme) if parts else readme.encode("utf-8")
+        readme_bytes = (
+            parts.readme(readme)
+            if parts
+            else f"{profile_notice}\n{dsar_parts.PEOPLE_EXCLUDED}\n\n{readme}\n{exclusions}\n".encode("utf-8")
+        )
         archive.writestr("README.txt", readme_bytes)
         manifest.append((hashlib.sha256(readme_bytes).hexdigest(), "README.txt"))
         if parts:
@@ -1381,6 +1380,8 @@ def prepare_parts(approval: dsar_parts.Approval) -> dict[str, int]:
         approval.check(_now().timestamp())
         receipt = dict(
             parts=parts.parts,
+            speech_profile=parts.profile_notice,
+            people_profiles=dsar_parts.PEOPLE_EXCLUDED,
             checklist=parts.write_checklist(),
             scope=token,
             action=record.action_id,

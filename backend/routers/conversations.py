@@ -38,6 +38,7 @@ from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
+from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -343,6 +344,8 @@ def _get_valid_conversation_by_id(
         if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
+    if not follow_sync_bridge:
+        _require_shareable_conversation(uid, conversation_id)
     visible = (
         media_disclosure.is_visible(uid, conversation.get('id'), conversation)
         if follow_sync_bridge
@@ -3136,6 +3139,14 @@ class SendShareEmailResponse(BaseModel):
     sent_to: List[str]
 
 
+def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
+    try:
+        if deleted_ids(uid, [conversation_id]):
+            raise HTTPException(status_code=404, detail='Conversation not found')
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3144,6 +3155,7 @@ class SendShareEmailResponse(BaseModel):
 def get_conversation_share_recipients(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Who the meeting summary could be sent to: calendar-detected participants minus the owner."""
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    _require_shareable_conversation(uid, conversation_id)
     recipients = share_email.get_share_recipients(uid, conversation)
     return {'recipients': recipients}
 
@@ -3169,6 +3181,7 @@ def send_conversation_share_email(
     share link) so the emailed link resolves.
     """
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    _require_shareable_conversation(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3241,6 +3254,7 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
+        _require_shareable_conversation(uid, conversation_id)
         share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
@@ -3292,6 +3306,7 @@ def send_conversation_share_email(
         _release_reservation_and_quota()
         raise HTTPException(status_code=502, detail="Email delivery service temporarily unavailable.")
     except HTTPException:
+        _release_reservation_and_quota()
         raise
     except Exception:
         # Any other pre-delivery failure (e.g. Redis raising inside the publish
@@ -3477,7 +3492,12 @@ async def _browse_speaker_conversations(
             db_executor,
             lambda: browse_conversations_by_speaker(
                 conversation_scan_db.speaker_browse_scan(
-                    uid, include_discarded=include_discarded, start_date=start_dt, end_date=end_dt, budget=budget
+                    uid,
+                    include_discarded=include_discarded,
+                    start_date=start_dt,
+                    end_date=end_dt,
+                    budget=budget,
+                    matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
                 ),
                 search_request.speaker_id,
                 page=browse_page,
@@ -3487,6 +3507,8 @@ async def _browse_speaker_conversations(
                 can_recover_locked=recovery.can_recover,
             ),
         )
+        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
+            raise ListReadBudgetExhausted('deadline')
         await run_blocking(db_executor, recovery.heal, browse_results['items'])
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise HTTPException(
@@ -3526,9 +3548,13 @@ async def search_conversations_endpoint(
     try:
         async with asyncio.timeout(timeout_seconds):
             return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}
+        ) from exc
     except (TimeoutError, ListReadBudgetExhausted) as exc:
         error = tag_raise_site(
-            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            HTTPException(status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}),
             CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
         )
         _log_conversation_search_503(error, started)
