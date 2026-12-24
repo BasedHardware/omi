@@ -22,7 +22,22 @@ describe('list CORS headers', () => {
     ])
   })
 
+  it('exposes only truncation on a conversation status poll', () => {
+    const headers = {}
+    exposeListHeaders('GET', 'https://api.omi.me/v1/conversations/abc-123?status_poll=1', headers)
+    expect(headers).toEqual({ 'access-control-expose-headers': ['x-omi-list-truncated'] })
+  })
+
   it.each([
+    ['POST', 'https://api.omi.me/v1/conversations/id?status_poll=1'],
+    ['GET', 'https://api.omi.me/v1/conversations/id?status_poll=0'],
+    ['GET', 'https://api.omi.me/v1/conversations/id?status_poll=1&status_poll=0'],
+    ['GET', 'https://api.omi.me/v1/conversations/id/sub?status_poll=1'],
+    ['GET', 'https://api.omi.me/v1/conversations/id%2Fsub?status_poll=1'],
+    ['GET', 'https://api.omi.me/v1/conversations/count?status_poll=1'],
+    ['GET', 'https://api.omi.me/v1/conversations/live?status_poll=1'],
+    ['GET', 'https://api.omi.me/v1/conversations/hidden-noise-counts?status_poll=1'],
+    ['GET', 'https://us.i.posthog.com/v1/conversations/id?status_poll=1'],
     ['POST', 'https://api.omi.me/v3/memories'],
     ['OPTIONS', 'https://api.omi.me/v1/conversations'],
     ['GET', 'https://api.omi.me/v3/memories/id'],
