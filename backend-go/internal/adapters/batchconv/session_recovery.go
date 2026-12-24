@@ -191,10 +191,10 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 		})
 		s.count(path, "read", max(1, read))
 		if err != nil {
-			return waiting
+			return err // A failed read also creates nothing, and the transaction retries contention.
 		}
 		if err := s.checkLegacyDonors(tx, path, user, legacy); err != nil {
-			return waiting
+			return err
 		}
 		if read < query.Limit {
 			return nil

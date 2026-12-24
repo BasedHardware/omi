@@ -123,8 +123,11 @@ func TestLostMatchPages(t *testing.T) {
 				if err != nil || readErr != nil {
 					t.Fatalf("missing placeholder: initialize=%v read=%v", err, readErr)
 				}
-			} else if !errors.Is(err, session.ErrMissingBinding) || !errors.Is(err, session.ErrInitializeRefused) || status.Code(readErr) != codes.NotFound {
-				t.Fatalf("expected waiting and no placeholder: initialize=%v read=%v", err, status.Code(readErr))
+				return
+			}
+			waiting := errors.Is(err, session.ErrMissingBinding) && errors.Is(err, session.ErrInitializeRefused)
+			if err == nil || waiting == tc.cancel || status.Code(readErr) != codes.NotFound {
+				t.Fatalf("expected no placeholder: initialize=%v read=%v", err, status.Code(readErr))
 			}
 		})
 	}
