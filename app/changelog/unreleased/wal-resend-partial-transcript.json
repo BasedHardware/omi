@@ -1,0 +1,3 @@
+{
+  "change": "Recordings keep retrying after a temporary upload failure even when part of the transcript appears"
+}
