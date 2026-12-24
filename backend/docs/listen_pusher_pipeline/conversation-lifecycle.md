@@ -1452,14 +1452,4 @@ When Firestore rejects the speaker-retraction source update of a delete for docu
 
 ## Lost device matches
 
-Go Batch checks deletion records inside the transaction that would publish a
-reopened upload. New conversation tombstones include `started_at` and mark
-`has_merged_sources` when the survivor may hide an earlier donor. A null start
-keeps the text hidden. Only a legacy record without that field can use
-`created_at` more than one hour after capture end. An exact start must be
-strictly later than capture end. Both paths require a valid creation time.
-For older records the same transaction also checks for a conversation with
-`sync_merged_into` pointing to the deleted ID. Such a redirect blocks recovery
-until cleanup writes the donor's own deletion record and removes the redirect.
-See the [timing sample and retry tests](changes/2026-12-23-lost-device-match.md)
-for the basis of the legacy margin.
+When a deletion hides a reopened upload, and when it does not: [deletion rule and timing sample](changes/2026-12-23-lost-device-match.md).

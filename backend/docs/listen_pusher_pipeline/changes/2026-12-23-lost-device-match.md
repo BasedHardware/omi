@@ -6,6 +6,16 @@ clock allowance and 25-day retention cutoff still apply. An undated deletion
 or more than 64 retained markers keeps the upload hidden. There is no new flag
 or backfill. Older workers ignore the added timestamps.
 
+Go Batch checks deletion records inside the transaction that would publish a
+reopened upload. New conversation tombstones include `started_at` and mark
+`has_merged_sources` when the survivor may hide an earlier donor. A null start
+keeps the text hidden. Only a legacy record without that field can use
+`created_at` more than one hour after capture end. An exact start must be
+strictly later than capture end. Both paths require a valid creation time.
+For older records the same transaction also checks for a conversation with
+`sync_merged_into` pointing to the deleted ID. Such a redirect blocks recovery
+until cleanup writes the donor's own deletion record and removes the redirect.
+
 `TestLostMatchDeletionWindow` exercises publication and refusal on retries.
 `TestLostMatchRequiresCompleteDeletionPage` checks the read limit.
 
