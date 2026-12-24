@@ -144,12 +144,14 @@ int t5838_aad_init(void)
         LOG_ERR("PDM_EN configure failed: %d", ret);
         return ret;
     }
-    ret = gpio_pin_configure_dt(&thsel, GPIO_OUTPUT_INACTIVE);
+    /* THSEL is unused during PDM capture. Release it to U4's pull-ups
+     * instead of sinking current through both sides of the TXS0104E. */
+    ret = gpio_pin_configure_dt(&thsel, GPIO_DISCONNECTED);
     if (ret) {
         LOG_ERR("THSEL configure failed: %d", ret);
         return ret;
     }
-    LOG_INF("t5838 ll init: PDM_EN driven high, THSEL out low");
+    LOG_INF("t5838 ll init: PDM_EN driven high, THSEL released");
     return 0;
 }
 
@@ -166,17 +168,22 @@ void t5838_aad_power(bool on)
 
 void t5838_aad_release_clk(void)
 {
-    /* Undo the AAD-sleep line parking: THSEL back low, and hand PDMCLK back to
-     * the PDM peripheral (input so pinctrl/PSEL reclaims it on the next START). */
-    gpio_pin_set_dt(&thsel, 0);
+    /* Restore the same idle control line as at boot before restarting PDM. */
+    gpio_pin_configure_dt(&thsel, GPIO_DISCONNECTED);
     gpio_pin_configure(clk_port, PDMCLK_PIN, GPIO_INPUT);
 }
 
 int t5838_aad_enter(void)
 {
     /* Take THSEL + PDMCLK as GPIO outputs for bit-banging. */
-    gpio_pin_configure_dt(&thsel, GPIO_OUTPUT_INACTIVE);
-    gpio_pin_configure(clk_port, PDMCLK_PIN, GPIO_OUTPUT_INACTIVE);
+    int ret = gpio_pin_configure_dt(&thsel, GPIO_OUTPUT_INACTIVE);
+    if (ret) {
+        return ret;
+    }
+    ret = gpio_pin_configure(clk_port, PDMCLK_PIN, GPIO_OUTPUT_INACTIVE);
+    if (ret) {
+        return ret;
+    }
 
     LOG_INF("t5838 AAD: unlock + mode-A config");
     aad_unlock_sequence();
