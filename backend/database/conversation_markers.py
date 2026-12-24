@@ -29,7 +29,7 @@ def has_markers(uid: str, *, client=None, budget=None) -> bool:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
-def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) -> set[str]:
+def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None, batch_get: bool = False) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
 
@@ -48,10 +48,10 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
     markers = client.collection('users').document(uid).collection('deleted_conversations')
     # For larger batches a fresh, empty collection
     # proves absence for the whole batch without billing every missing key.
-    probe = len(keys) >= 10 and (budget is None or budget.remaining_documents > len(keys))
+    probe = not batch_get and len(keys) >= 10 and (budget is None or budget.remaining_documents > len(keys))
     # For a full Home page with historical deletions, point misses would
     # double billed reads. Query document IDs in groups of at most 30.
-    grouped = budget is not None and len(keys) >= 10
+    grouped = not batch_get and budget is not None and len(keys) >= 10
     size = 30 if grouped else 100
     deleted = set()
     for start in range(0, len(keys), size):

@@ -3470,7 +3470,12 @@ async def _browse_speaker_conversations(
             db_executor,
             lambda: browse_conversations_by_speaker(
                 conversation_scan_db.speaker_browse_scan(
-                    uid, include_discarded=include_discarded, start_date=start_dt, end_date=end_dt, budget=budget
+                    uid,
+                    include_discarded=include_discarded,
+                    start_date=start_dt,
+                    end_date=end_dt,
+                    budget=budget,
+                    matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
                 ),
                 search_request.speaker_id,
                 page=browse_page,
@@ -3480,6 +3485,8 @@ async def _browse_speaker_conversations(
                 can_recover_locked=recovery.can_recover,
             ),
         )
+        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
+            raise ListReadBudgetExhausted('deadline')
         await run_blocking(db_executor, recovery.heal, browse_results['items'])
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise HTTPException(
@@ -3520,10 +3527,12 @@ async def search_conversations_endpoint(
         async with asyncio.timeout(timeout_seconds):
             return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
     except ConversationMarkersUnavailable as exc:
-        raise HTTPException(status_code=503, detail='Search temporarily unavailable') from exc
+        raise HTTPException(
+            status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}
+        ) from exc
     except (TimeoutError, ListReadBudgetExhausted) as exc:
         error = tag_raise_site(
-            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            HTTPException(status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}),
             CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
         )
         _log_conversation_search_503(error, started)

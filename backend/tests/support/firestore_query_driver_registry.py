@@ -1686,6 +1686,7 @@ _add(
         base={'uid': UID},
         profiles=(RECIPE_PROFILES[1],),
         neutrals={
+            'matches': (None, 'in-memory speaker predicate after hydration'),
             'budget': (
                 ListReadBudget(
                     deadline_monotonic=12.0,
@@ -1715,6 +1716,7 @@ _add(
         'database.conversation_markers.deleted_ids',
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
         neutrals={
+            'batch_get': (False, 'point reads need no query index'),
             'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
         },

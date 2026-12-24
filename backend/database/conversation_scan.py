@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from itertools import islice
-from typing import Any, Dict, Iterator, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, Optional, Sequence
 
 from google.api_core import exceptions as api_exceptions
 from google.api_core import retry as api_retry
@@ -35,6 +35,7 @@ from . import transcript_multipart
 from utils.observability.fallback import record_fallback
 from utils.people_stats import PEOPLE_STATS_SCAN_CAP
 from utils.other.list_budget import (
+    LIST_READ_MIN_PAGE_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
     budgeted_stream_iter,
@@ -240,8 +241,10 @@ def speaker_browse_scan(
     end_date: Optional[datetime] = None,
     budget: ListReadBudget,
     firestore_client: Any = None,
+    matches: Optional[Callable[[Dict[str, Any]], bool]] = None,
 ) -> Iterator[Dict[str, Any]]:
     """The speaker-browse recipe over the shared reader at its fixed cap/page shape."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
     rows = iter_conversations(
         uid,
         limit=SPEAKER_BROWSE_SCAN_CAP,
@@ -250,23 +253,39 @@ def speaker_browse_scan(
         start_date=start_date,
         end_date=end_date,
         budget=budget,
-        firestore_client=firestore_client,
+        firestore_client=client,
     )
-    return _visible_speaker_rows(uid, rows, budget, firestore_client)
+    return _visible_speaker_rows(uid, rows, budget, client, matches)
 
 
-def _visible_speaker_rows(uid, rows, budget, firestore_client):
+def _visible_speaker_rows(uid, rows, budget, firestore_client, matches=None):
     while True:
-        # Reserve one lookup per candidate even when the owner has older markers.
-        count = min(SPEAKER_BROWSE_BATCH, budget.remaining_documents // 2)
+        # Keep room for one BatchGet of the matching sources, even on a slow stream.
+        count = min(100, budget.remaining_documents // 2)
         if count <= 0:
             budget.mark_exhausted('documents')
             return
-        page = list(islice(rows, count))
-        if not page:
+        page = []
+        scanned = 0
+        for row in islice(rows, count):
+            scanned += 1
+            if matches is None or matches(row):
+                page.append(row)
+            if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS:
+                break
+        if budget.exhaustion_reason:
             return
-        if budget.exhaustion_reason or budget.remaining_documents < len(page):
+        if budget.remaining_documents < len(page):
             budget.mark_exhausted('documents')
             return
-        removed = deleted_ids(uid, [row['id'] for row in page], client=firestore_client, budget=budget)
-        yield from (row for row in page if row['id'] not in removed)
+        if page:
+            removed = deleted_ids(
+                uid, [row['id'] for row in page], client=firestore_client, budget=budget, batch_get=True
+            )
+            budget.check()
+            yield from (row for row in page if row['id'] not in removed)
+        if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS:
+            budget.mark_exhausted('deadline')
+            return
+        if scanned < count:
+            return
