@@ -10,6 +10,10 @@ The [retention log](changes/2026-12-18-record-read-cost.md) reports
 `RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
 Neither mode deletes audio.
 
+Empty-row cleanup never deletes a row that carries `sync_batch_session_id`. Go sets that field
+before an upload's first words land and clears it when the upload held none, so the
+[row waits](changes/2026-12-23-go-bound-empty-row.md) for one or the other.
+
 
 ## Conversation ownership after End
 
@@ -52,6 +56,21 @@ runs in the normal conversation processing pass and does not mutate processing
 receipts.
 A persistence loss or losing fanout claim emits no vector or other canonical
 side effect. Completed fanout replays do not repeat the write.
+
+## First task capture
+
+The Python finalizer persists `task_capture_pending_job_id` with eligible first-time notes
+that contain action items. The matching job runs capture after winning the fanout
+claim, before integrations. An exception leaves capture retryable from the saved notes.
+The companion `task_capture_owner_job_id` keeps that job on the eager path even if
+lazy enrichment turns on before a retry, including after the task commit.
+Direct task creation clears the marker in the same transaction, so even deleting every
+task before a later retry cannot cause recreation. Desktop capture reuses each proposal's
+idempotency key and clears the marker after the proposals succeed. Unmarked notes have
+no capture obligation. Reprocessing a marked conversation consumes the same pending
+capture transaction. A stale writer cannot replace the winner's tasks.
+The [change note](changes/2026-12-22-finalization-task-capture.md) covers the rollout
+and regression cases.
 
 ## Duplicate captures across devices
 
@@ -843,6 +862,11 @@ or raw exception text. `blocked_byok` is an explicit recovery state: durable
 offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
 
+An app webhook failure is retryable (`ExternalIntegrationFanoutError`) only for a
+retryable HTTP response, a request transport error or an open circuit. Local transport
+configuration and unexpected processing errors stay deterministic, so the terminal
+attempt never drops them as undeliverable.
+
 #### Keyed managed notes
 
 `LISTEN_FINALIZATION_NOTES_V2_ADMISSION` defaults off. Setting it to `on`
@@ -869,6 +893,10 @@ Interrupted Go handback keeps the submitted source revision and key, advances
 the owner epoch, and creates a Python continuation in the same transaction.
 The continuation GETs the committed result in the original caller scope.
 A newer source revision has a separate key.
+
+New notes, one-shot and agentic, follow one normalized output-language instruction
+(packet v2 keeps its account-preference authority); names and exact quotations are preserved. Reprocessing identical inputs reuses a
+validated checkpoint as saved, language included, and buys no new model call.
 
 #### Replay without changing listen admission
 
@@ -1320,7 +1348,8 @@ lineage remain evidence work under ANX step `fbreview-p4-task-integrity-1028`.
   canonical and excludes every other processed row from donor selection, then
   replans without those rows extending the interval. This closes the hole after
   the maximum hold: completed identities survive even when late audio connects
-  them. Explicit live targets remain canonical and the incoming content is still
+  them. That canonical is a processed retry anchor, else the earliest processed row
+  the incoming audio's own interval touches, else the earliest connected one. Explicit live targets remain canonical and the incoming content is still
   appended; protected processed captures retain their own notes.
   Redirected `sync_merged_into` donors transfer outbox
   custody through the existing cycle/depth-bounded resolver, including deep chains.
@@ -1380,6 +1409,26 @@ floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
 
+### Abandoned conversation audio purges
+
+A running `audio_conversation_deletion` gate refuses the account's audio writes and legal holds. Purges of
+replayable GCS prefixes set `audio_recover_at` on the gate, 90 seconds after acquisition, handoff or the last
+delete mark or clear. The conversation erasure reconciler checks four due accounts per tick (60 seconds by
+default), so an abandoned purge clears within about 150 seconds plus settlement when there is no backlog. The
+due time only schedules recovery. It never permits a write past a live gate.
+
+Non-cascade and developer deletes hand the running gate to a recoverable token for the prefix sweep, then take
+it back before deleting frames. Neither handoff admits writes or holds.
+
+Each delete records its bucket, path, generation and metageneration first, then runs with a 10-second timeout.
+Transient storage errors retry that exact version in place, within 30 seconds shared by the whole sweep. A
+timeout does not prove the server stopped, so recovery rotates the token and repeats that exact version.
+Success, absence or a failed precondition settles it. Otherwise the gate stays closed and a later tick retries.
+A late worker cannot clear the mark, delete another object or commit a route deletion.
+
+Unmarked gates, broader outer operations and canonical pack rewrites keep the six-hour bound. Before rolling
+back past the last recovery-capable worker, drain marked requests: older workers cannot settle a remote mark.
+
 ### Live conversation transcript and recap
 
 The authenticated live conversation row may include `v3_recording_ids`. The phone matches those source IDs against its active capture before showing on-device transcript lines in the detail. When the server transcript covers a line's time interval, it replaces that local line.
@@ -1391,6 +1440,8 @@ A `GET /v1/conversations/{conversation_id}/summary/live-catchup/stream` requests
 Live flushes on a v3 recording row skip the search-index sync: [change note](changes/2026-12-17-recording-flush-skips-search-sync.md).
 
 ## Oversized conversations
+
+When Firestore rejects the speaker-retraction source update of a delete for document size, retraction retries in a fresh transaction that requires the existing deletion tombstone and leaves the source for the hard-delete cascade. The tombstone already fences speaker publication.
 
 `CONVERSATION_HEADROOM_WRITES` defaults off. Roll out the readers first. With the switch on, the integration create-if-absent and summary claim transactions, v3 builder source patches and v3 on-open Notes patches target 32 KiB of parent headroom. Preexisting rows migrate only on a qualifying write. Indexed fields, exact claims, lease and delivery state remain inline. Conditional claims reread the stored revision to avoid publishing a hydrated client projection.
 

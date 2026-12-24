@@ -10,6 +10,13 @@ from fastapi import Request, Response
 from database import batch_pipeline_purge, user_data_deletion
 from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION
 from routers import conversations as conversation_routes
+from database import owner_data_registry
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing(monkeypatch):

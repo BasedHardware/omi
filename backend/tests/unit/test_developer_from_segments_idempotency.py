@@ -1447,7 +1447,6 @@ async def test_saturated_macos_executor_answers_503_without_claim_and_does_not_b
     release = Event()
     claims: list[str] = []
     monkeypatch.setenv(developer.FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, 'off')
-    monkeypatch.setattr(request_deadline, 'FROM_SEGMENTS_REQUEST_BUDGET_SECONDS', 0.6)
     monkeypatch.setattr(conversations_db, 'get_conversation', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         developer.lifecycle_service,
@@ -1479,6 +1478,8 @@ async def test_saturated_macos_executor_answers_503_without_claim_and_does_not_b
             )
             try:
                 assert await asyncio.to_thread(entered.wait, 5)
+                # Only the probes need a short deadline once the macOS worker is occupied.
+                monkeypatch.setattr(request_deadline, 'FROM_SEGMENTS_REQUEST_BUDGET_SECONDS', 0.6)
                 ios_resp = await client.post(
                     '/v1/conversations/from-segments',
                     headers={'X-App-Platform': 'ios'},

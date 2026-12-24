@@ -199,6 +199,7 @@ Future<ApiResult<T>> executeApi<T>({
 /// classification while returning raw response bytes on 2xx.
 Future<ApiResult<Uint8List>> executeApiBytes({
   required ApiRequest request,
+  Duration? timeout,
   ApiSend? send,
   ApiExecutionSeams? execution,
   DateTime Function()? now,
@@ -219,6 +220,7 @@ Future<ApiResult<Uint8List>> executeApiBytes({
         headers: request.headers,
         body: request.body,
         method: request.method,
+        timeout: timeout,
         execution: execution,
         canSend: canSend,
         onAuthRefresh: (result) => observedRefresh = result,

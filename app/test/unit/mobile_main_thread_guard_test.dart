@@ -70,7 +70,7 @@ void main() {
   test('Settings totals do not request ordered WAL lists', () {
     final provider = File('lib/providers/sync_provider.dart').readAsStringSync();
     final getter = _block(provider, 'int get missingWalsInSeconds');
-    expect(getter, contains('missingNonConversationSeconds'));
+    expect(getter, contains('pendingNonConversationSeconds'));
     expect(getter, isNot(contains(RegExp(r'\bmissingWals\b|\.sort\(|\.fold\('))));
     final settings = File('lib/pages/settings/device_settings.dart').readAsStringSync();
     expect(settings, contains('derivedWals.pendingMembers'));

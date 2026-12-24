@@ -11,6 +11,7 @@ from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import conversation_quiet_checks as checks_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.go_conversation_purge import go_bound
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
@@ -176,9 +177,14 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
             return 'deferred'
         if deleted:
             checks_db.stop_quiet_check(job_id, check['dispatch_generation'], firestore_client=firestore_client)
-        elif quiet_empty_exit_enabled() and not closed_empty:
+        elif (
+            quiet_empty_exit_enabled()
+            and not closed_empty
+            and not go_bound(check['uid'], check['conversation_id'], firestore_client=firestore_client)
+        ):
             # A failed empty admission has no attempt budget. Keep custody and
             # hand it to repair rather than repeatedly dispatching a refusal.
+            # A row Go still transcribes keeps its check: words or silence end the wait.
             checks_db.stop_quiet_check(
                 job_id,
                 check['dispatch_generation'],

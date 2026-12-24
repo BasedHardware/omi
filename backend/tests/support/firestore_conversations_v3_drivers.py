@@ -211,7 +211,7 @@ def entries():
         DriverEntry(
             'database.conversations_v3._head_check',
             base={'uid': SHAPE_UID, 'head': 'source'},
-            domains={'strict': [False, True]},
+            domains={'strict': [False, True], 'extend': [False, True]},
             neutrals={
                 'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
             },

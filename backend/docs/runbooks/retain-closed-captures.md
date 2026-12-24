@@ -9,8 +9,9 @@ finish clocks remain separate (SCA-9678, SCA-6701).
 
 1. Obtain independent review and merge through Release. Reconcile the generated
    manifest on **based-hardware / omi-uc1**. Require all three new ascending
-   collection-group composites below READY there. Check the named database
-   even if a default-database check passes. The emulator cannot prove readiness.
+   collection-group composites and the [marker index](#guard-rollback) READY
+   there even if a default-database check passes. The emulator cannot prove
+   readiness.
 2. Deploy the guards to all Python recovery, quiet-task, sweep, metrics and
    repair runners. Verify actual 100% serving revisions and worker image digests,
    drain older consumers, use the same reviewed source for manual repair.
@@ -62,6 +63,68 @@ a provider request. The workerd fence below covers a separate authority.
    and any authorized rollback. Recheck exclusion and serving before
    resuming a writer. Resume guarded consumers only after reconciliation.
    Never roll back a guard while any marker remains. Keep SCA-9808 off.
+
+## Guard rollback
+
+Release must prove **zero markers across the entire conversations group**
+before relying on an inverse that would remove either guard. All three stock
+composites require `status` and miss statusless rows. The migration readback
+also covers only a subset. Neither can establish this precondition.
+
+1. Follow the [index workflow](../../../.github/agent-docs/firestore-queries-and-indexes.md)
+   for cumulative reconciliation and source-pinned readiness. From a fresh
+   read-only Release shell, verify the named database directly.
+
+   ```bash
+   source ~/.local/bin/gcp-agent-env.sh ro-prod
+   gcloud firestore indexes fields describe retained_without_transcription_at \
+     --collection-group=conversations --project=based-hardware --database=omi-uc1 --format=json
+   ```
+
+   Require the exact field resource under
+   `projects/based-hardware/databases/omi-uc1/collectionGroups/conversations`.
+   In `indexConfig.indexes` verify a unique `READY` single-field
+   `COLLECTION_GROUP` entry ordering `retained_without_transcription_at`
+   `ASCENDING`. Confirm all existing collection modes remain intact. A green
+   default-database gate or pending build is insufficient.
+2. Exclude **all** marker writers, including in-flight operations, retries and
+   manual runs. Keep them excluded through the inverse and serving verification,
+   and keep tagging disabled while any unguarded code can run. Immediately
+   before relying on the inverse, recheck exclusion and READY, then send this
+   fresh read-only POST to
+   `https://firestore.googleapis.com/v1/projects/based-hardware/databases/omi-uc1/documents:runAggregationQuery`.
+   Use no status, clock, value or path filters, limits or stale read time.
+   Never fetch documents.
+
+```json
+{
+  "structuredAggregationQuery": {
+    "structuredQuery": {
+      "from": [{"collectionId": "conversations", "allDescendants": true}],
+      "orderBy": [{"field": {"fieldPath": "retained_without_transcription_at"}, "direction": "ASCENDING"}]
+    },
+    "aggregations": [{"alias": "markers", "count": {}}]
+  }
+}
+```
+
+The [ordering](https://firebase.google.com/docs/firestore/query-data/aggregation-queries)
+counts field presence, including explicit null and missing status.
+Require a complete successful response with a fresh `readTime` and exactly
+one result with `aggregateFields.markers.integerValue` equal to `"0"`. Record
+the source SHA, target, READY, writer exclusion, count and UTC read time.
+Repeat the checks and count immediately before executing any inverse.
+**Stop** on a positive
+count, missing or ambiguous evidence, an error (including HTTP 400), loss
+of exclusion or any drift. Keep both guards serving and the inverse disabled.
+Zero alone grants no rollout approval. If rolling back this index change,
+leave the additive index in place and keep the inverse disabled.
+
+Budget one extra index entry per marked timestamp and none for an absent
+field. At 410k markers, a 102-byte document name yields about 75 MiB
+(192 bytes per [entry](https://firebase.google.com/docs/firestore/storage-size)).
+Budget about 410 [billed reads](https://firebase.google.com/docs/firestore/pricing#aggregation_queries)
+per full count at that size, one at zero. This is an operator check only.
 
 ## Required writer coordination
 
