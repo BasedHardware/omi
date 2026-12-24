@@ -129,7 +129,7 @@ markers across send pauses. The 60 s / 16 MiB and 4096-frame bounds still
 apply. Raw/PCM discovery exposes frame spans with decoded sample offsets;
 receipt-based WAL release remains per part, with both immutable generations
 and plaintext digests. Readers continue walking old framed objects at percent 0.
-See [custody, recovery, metrics and acceptance](../runbooks/audio-durable-outbox.md).
+See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and [regional rollback](changes/2026-12-23-regional-raw-live.md).
 
 ## 5. Private Cloud Sync (Audio Upload)
 

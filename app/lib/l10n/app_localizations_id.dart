@@ -34,6 +34,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get deleteConversationTitle => 'Hapus Percakapan?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Salinan di cloud akan dihapus dari akun Anda dan semua perangkat yang disinkronkan. Penghapusan bersifat permanen setelah waktu untuk membatalkan habis.';
+
+  @override
   String get deleteConversationMessage => 'Ini juga akan menghapus kenangan, tugas, dan file audio terkait.';
 
   @override

@@ -34,6 +34,10 @@ class AppLocalizationsPl extends AppLocalizations {
   String get deleteConversationTitle => 'Usunąć rozmowę?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopie w chmurze zostaną usunięte z Twojego konta i wszystkich zsynchronizowanych urządzeń. Po upływie czasu na cofnięcie tej czynności usunięcie będzie trwałe.';
+
+  @override
   String get deleteConversationMessage => 'Spowoduje to również usunięcie powiązanych wspomnień, zadań i plików audio.';
 
   @override

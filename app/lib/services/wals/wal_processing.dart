@@ -28,6 +28,11 @@ enum WalProcessing {
 }
 
 extension WalProcessingPolicy on Wal {
+  static const conversationDeleted = 'conversation_deleted';
+
+  /// The runner is finished with this recording: it has a conversation, or the user deleted it.
+  bool get onDeviceSettled => onDeviceConversation != null || onDeviceUploadFailure == conversationDeleted;
+
   // The index writes the reviewed decision. Readers retain the privacy
   // barrier until the durable write succeeds, including manual Sync.
   void stageCloudRelease() {

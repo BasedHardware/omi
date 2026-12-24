@@ -77,7 +77,7 @@ func moveChunks(ctx context.Context, tx pgx.Tx, uid, from, to string, keys []ses
 				last_result_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$3 RETURNING revision
 		)
-		UPDATE session_chunks SET session_id=$3,result_revision=(SELECT revision FROM advanced),
+		UPDATE session_chunks SET session_id=$3,audio_state=NULL,result_revision=(SELECT revision FROM advanced),
 			backfill_revision=CASE WHEN backfill_revision>0 THEN (SELECT revision FROM advanced) ELSE backfill_revision END
 		WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)`, uid, from, to, keys)
 	if err != nil {

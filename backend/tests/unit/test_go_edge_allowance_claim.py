@@ -30,6 +30,7 @@ def managed(seconds, reason='plan_within_allowance'):
         (managed(None, 'marketplace_reviewer'), ('funded', PERIOD)),
         (managed(None, 'trial_charge_declined'), ('funded', PERIOD)),
         (managed(None, 'plan_unlimited_promo'), ('funded', PERIOD)),
+        (managed(None, 'first_pairing_window'), ('funded', PERIOD)),
         (managed(0), (0, PERIOD)),
         (managed(None, 'byok'), None),
         (TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', limit_seconds=18000), (0, PERIOD)),

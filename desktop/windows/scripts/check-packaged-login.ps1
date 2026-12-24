@@ -1,6 +1,6 @@
 # Run only on the disposable Windows build runner. Exercise the shipped main,
 # preload and renderer together, without clicking an identity provider.
-param([switch]$Installed)
+param([switch]$Installed, [switch]$Upgrade)
 
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
@@ -9,7 +9,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
-function Test-LoginWindow([int]$ProcessId) {
+function Test-LoginWindow([int]$ProcessId, [bool]$Legacy) {
     $owned = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
     $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
@@ -24,6 +24,10 @@ function Test-LoginWindow([int]$ProcessId) {
                 $state = $button.Current
                 if ($state.IsEnabled -and !$state.IsOffscreen) { $state.Name }
             }
+            if ($Legacy) {
+                if ($names -contains 'Sign in with Google') { return $true }
+                continue
+            }
             if ($names -contains 'Continue with Apple' -and $names -contains 'Continue with Google') {
                 return $true
             }
@@ -35,9 +39,54 @@ function Test-LoginWindow([int]$ProcessId) {
     return $false
 }
 
+function Assert-Login([string]$appDir, [string]$profileDir, [bool]$Legacy) {
+    $exe = (Resolve-Path "$appDir/omi-windows.exe").Path
+    $start = [System.Diagnostics.ProcessStartInfo]::new($exe)
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $appDir
+    $start.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')
+    $start.Arguments = "--user-data-dir=`"$profileDir`" --force-renderer-accessibility"
+    $app = [System.Diagnostics.Process]::Start($start)
+    try {
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $visibleSince = $null
+        while ($clock.Elapsed.TotalSeconds -lt 60) {
+            if ($app.HasExited) { throw "Omi exited before login (code $($app.ExitCode))." }
+            if (Test-LoginWindow $app.Id $Legacy) {
+                if ($null -eq $visibleSince) { $visibleSince = $clock.Elapsed }
+                if (($clock.Elapsed - $visibleSince).TotalSeconds -ge 2 -and !$app.HasExited) {
+                    if ($Legacy) { Write-Host 'Omi 1.0.0 displayed Google sign-in for two seconds.' }
+                    else { Write-Host 'Packaged Omi displayed both enabled sign-in buttons for two seconds.' }
+                    return
+                }
+            } else {
+                $visibleSince = $null
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        throw 'Packaged Omi did not reach the sign-in screen within 60 seconds.'
+    } finally {
+        # Close-to-tray would leave the app and its helpers running during artifact upload.
+        if (!$app.HasExited) {
+            taskkill.exe /PID $app.Id /T /F
+            if (!$app.WaitForExit(5000)) { throw 'Could not stop the packaged app.' }
+        }
+        $app.Dispose()
+    }
+}
+
+function Install-Omi([string]$Setup, [string]$Destination) {
+    # The upgrade must discover the existing per-user path without /D.
+    $arguments = '/S /currentuser'
+    if ($Destination) { $arguments += " /D=$Destination" }
+    $installer = Start-Process -FilePath $Setup -ArgumentList $arguments -Wait -PassThru
+    if ($installer.ExitCode -ne 0) { throw "NSIS failed (code $($installer.ExitCode))." }
+}
+
 $dist = (Resolve-Path "$PSScriptRoot/../dist").Path
 $appDir = Join-Path $dist 'win-unpacked'
-if ($Installed) {
+$profileDir = Join-Path $env:RUNNER_TEMP ("omi-login-" + [guid]::NewGuid())
+if ($Installed -or $Upgrade) {
     if ($env:OMI_RUNNER_ENVIRONMENT -ne 'github-hosted') {
         throw 'Only install on a disposable GitHub-hosted Windows runner.'
     }
@@ -45,9 +94,28 @@ if ($Installed) {
     $setup = (Resolve-Path "$dist/Omi-for-Windows-Setup-$version.exe").Path
     $target = Join-Path $env:RUNNER_TEMP ("Omi install " + [guid]::NewGuid())
     if (Test-Path -LiteralPath $target) { throw 'Expected a fresh install path.' }
-    # NSIS consumes the entire unquoted remainder of the command line after /D=.
-    $installer = Start-Process -FilePath $setup -ArgumentList "/S /currentuser /D=$target" -Wait -PassThru
-    if ($installer.ExitCode -ne 0) { throw "NSIS failed (code $($installer.ExitCode))." }
+    if ($Upgrade) {
+        if ($env:OMI_DB_PATH -or (Test-Path -LiteralPath $profileDir)) { throw 'Expected a disposable profile.' }
+        # The public alias under this tag contains the working 1.0.0 fallback.
+        # The versioned installer in that release cannot start (#10738).
+        $old = Join-Path $env:RUNNER_TEMP ("stable-" + [guid]::NewGuid() + ".exe")
+        $url = 'https://github.com/BasedHardware/omi/releases/download/v1.0.1-windows/omi-setup.exe'
+        curl.exe --fail --silent --show-error --location --proto '=https' --retry 2 --retry-max-time 180 --max-time 120 --output $old $url
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $old).Hash -ne '22d93727f5150e89a41425b9a77549c9b9d6125ac1c13ac585a8b7d635c72658') {
+            throw 'Could not verify the public Windows 1.0.0 installer.'
+        }
+        Install-Omi $old $target
+        if ((Get-FileHash -LiteralPath "$target/resources/app.asar").Hash -ne '782efbe9b705cc1ad16c319fd3b59ff66828fc17597dd0966869c0af30abf438') {
+            throw 'The installed baseline is not the inspected 1.0.0 package.'
+        }
+        Assert-Login $target $profileDir $true
+        python -I "$PSScriptRoot/check-upgrade-profile.py" seed $profileDir
+        if ($LASTEXITCODE -ne 0) { throw 'Could not seed the legacy profile.' }
+        Install-Omi $setup ''
+    } else {
+        # NSIS consumes the entire unquoted remainder of the command line after /D=.
+        Install-Omi $setup $target
+    }
     foreach ($file in 'omi-windows.exe', 'resources/app.asar') {
         $expected = Get-FileHash -LiteralPath (Join-Path $appDir $file)
         $actual = Get-FileHash -LiteralPath (Join-Path $target $file)
@@ -55,36 +123,8 @@ if ($Installed) {
     }
     $appDir = $target
 }
-$exe = (Resolve-Path "$appDir/omi-windows.exe").Path
-$profileDir = Join-Path $env:RUNNER_TEMP ("omi-login-" + [guid]::NewGuid())
-$start = [System.Diagnostics.ProcessStartInfo]::new($exe)
-$start.UseShellExecute = $false
-$start.WorkingDirectory = $appDir
-$start.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')
-$start.Arguments = "--user-data-dir=`"$profileDir`" --force-renderer-accessibility"
-$app = [System.Diagnostics.Process]::Start($start)
-try {
-    $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $visibleSince = $null
-    while ($clock.Elapsed.TotalSeconds -lt 60) {
-        if ($app.HasExited) { throw "Omi exited before login (code $($app.ExitCode))." }
-        if (Test-LoginWindow $app.Id) {
-            if ($null -eq $visibleSince) { $visibleSince = $clock.Elapsed }
-            if (($clock.Elapsed - $visibleSince).TotalSeconds -ge 2 -and !$app.HasExited) {
-                Write-Host 'Packaged Omi displayed both enabled sign-in buttons for two seconds.'
-                return
-            }
-        } else {
-            $visibleSince = $null
-        }
-        Start-Sleep -Milliseconds 500
-    }
-    throw 'Packaged Omi did not reach the sign-in screen within 60 seconds.'
-} finally {
-    # Close-to-tray would leave the app and its helpers running during artifact upload.
-    if (!$app.HasExited) {
-        taskkill.exe /PID $app.Id /T /F
-        if (!$app.WaitForExit(5000)) { throw 'Could not stop the packaged app.' }
-    }
-    $app.Dispose()
+Assert-Login $appDir $profileDir $false
+if ($Upgrade) {
+    python -I "$PSScriptRoot/check-upgrade-profile.py" verify $profileDir
+    if ($LASTEXITCODE -ne 0) { throw 'The upgraded profile did not preserve the local recording.' }
 }
