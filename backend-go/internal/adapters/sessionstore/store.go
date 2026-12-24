@@ -100,8 +100,8 @@ func (s *Store) Ready(ctx context.Context) error {
 	if err := s.checkSchema(ctx, s.pool, nil); err != nil {
 		return err
 	}
-	if _, err := s.pool.Exec(ctx, "SELECT uid, session_id FROM session_publication_targets(clock_timestamp(), 0) LIMIT 0"); err != nil {
-		return fmt.Errorf("session_publication_targets unavailable (run sessionprivacy.Migrate): %w", err)
+	if _, err := s.pool.Exec(ctx, "SELECT t.uid, t.session_id, s.capture_wait_revision FROM session_publication_targets(clock_timestamp(), 0) t, sessions s LIMIT 0"); err != nil {
+		return fmt.Errorf("publication schema unavailable (run sessionprivacy.Migrate): %w", err)
 	}
 	return nil
 }
