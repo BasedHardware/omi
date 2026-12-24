@@ -1,5 +1,4 @@
-/// Every conversation action records one `Conversation Action` event with only its action and the
-/// surface it came from (David, 2026-09-24: learn which actions earn their place).
+/// Conversation Action taps carry action and surface. Confirmed group deletes add a count.
 library;
 
 import 'package:flutter/foundation.dart';
@@ -16,14 +15,16 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
+import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
-import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+
+import '../helpers/conversation_analytics_adapter.dart';
 
 ServerConversation _conversation(String id) => ServerConversation(
       id: id,
@@ -33,13 +34,13 @@ ServerConversation _conversation(String id) => ServerConversation(
     );
 
 void main() {
-  late _RecordingAdapter adapter;
+  late ConversationAnalyticsAdapter adapter;
 
   setUp(() async {
     AnalyticsManager.resetForTesting();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
-    adapter = _RecordingAdapter();
+    adapter = ConversationAnalyticsAdapter();
     AnalyticsManager.configure(adapter);
     await AnalyticsManager.init();
   });
@@ -243,6 +244,31 @@ void main() {
       ]);
     });
 
+    for (final confirmed in [false, true]) {
+      testWidgets('the selection toolbar records one confirmation only on Delete: $confirmed', (tester) async {
+        await pumpRow(tester, _conversation('a'));
+        provider.conversations.add(_conversation('b'));
+        provider.selectedConversationIds.addAll(['a', 'b']);
+        final result = confirmAndDeleteSelectedConversations(tester.element(find.byType(ConversationListItem)));
+        await tester.pumpAndSettle();
+        expect(await tester.runAsync(adapter.deleteConfirmations), isEmpty);
+        await tester.tap(find.text(confirmed ? 'Delete' : 'Cancel'));
+        await tester.pumpAndSettle();
+        if (confirmed) {
+          await tester.tap(find.text('Undo'));
+          await tester.pumpAndSettle();
+        }
+        await result;
+        expect(
+            await tester.runAsync(adapter.deleteConfirmations),
+            confirmed
+                ? [
+                    {'action': 'delete', 'surface': 'selection_toolbar', 'count': 2}
+                  ]
+                : isEmpty);
+      });
+    }
+
     testWidgets('a swipe to delete records row_swipe', (tester) async {
       await pumpRow(tester, _conversation('b'));
       await tester.fling(find.byKey(const ValueKey('conversation_card')), const Offset(-600, 0), 2000);
@@ -256,40 +282,4 @@ void main() {
       ]);
     });
   });
-}
-
-class _RecordingAdapter implements AnalyticsAdapter {
-  final events = <(String, Map<String, Object>)>[];
-  bool initialized = false;
-
-  @override
-  bool get isInitialized => initialized;
-
-  @override
-  Future<void> init() async => initialized = true;
-
-  @override
-  void identify({required String userId, Map<String, Object>? userProperties}) {}
-
-  @override
-  void alias({required String newUserId}) {}
-
-  @override
-  void track({required String eventName, Map<String, Object>? properties}) =>
-      events.add((eventName, properties ?? const {}));
-
-  @override
-  void setInteractionContext({String? screenName, required String target}) {}
-
-  @override
-  void registerSuperProperties(Map<String, Object> properties) {}
-
-  @override
-  void enable() {}
-
-  @override
-  void disable() {}
-
-  @override
-  void reset() {}
 }

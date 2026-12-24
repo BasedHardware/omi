@@ -185,6 +185,17 @@
       "reviewed": "2026-11-13"
     },
     {
+      "collection": "session_audio_purge_jobs",
+      "owner": "Go Batch playable audio (SCA-7612)",
+      "unit": "delete of a conversation or recording, a source or rolled-back target a manual merge removes, or a playable-audio save that died, failed or lost its target",
+      "reads_per_unit_budget": 40,
+      "reads_per_day_budget": 1200000,
+      "basis": "planning-bound",
+      "source": "Read path in database/session_audio_purge_jobs.py: due scan and overdue check, one row each at most when idle, every minute (2,880/day). A v3 delete ends with one row for the card and its recording, which costs its claim 2 reads, or 1 more for each further deleted card (20 at most). Every row runs twice, 1 and 24 hours after it was written. A run reads 4 here (scan, dispatch claim, row, finish), 3 for the hold and the account gate, 1 for a removed card and 2 for a recording: 10, so 22 a delete before retries. A merged source adds 4. A save that finishes writes and deletes its row without a read. Volume: omi_listen_epoch_bump_total{writer=\"user_delete\",phase=\"pre\"} read 5,158 to 26,524 a day over the 11 days to 2026-12-23, an upper bound because it counts other writes too, among them every row a manual merge removes. 26,524 deletes read 583,528 a day, 586,408 with the idle polls; the budget is twice that. The dispatcher sends at most 120 runs a minute, 172,800 a day. Re-measure once it serves.",
+      "retention": "No TTL: a row is an erasure still owed. The save that wrote it deletes it when it finishes; otherwise the runner deletes it on its last run, 24 hours after it was written. A legal hold keeps it until release. Rows outlive an account wipe until drained.",
+      "reviewed": "2026-12-23"
+    },
+    {
       "collection": "batch_pipeline_prod_backlog_release",
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
@@ -713,6 +724,19 @@
       "reviewed": "2026-11-15"
     },
     {
+      "site": "backend/database/batch_pipeline_projection_followup_clock.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Batch pipeline projection",
+      "unit": "one serving process choosing its follow-up start point",
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 20000,
+      "basis": "planning-bound",
+      "source": "SCA-6158: random_open_commit runs once per process start and returns at most 1 row; allow one more read unit per query. Production logged 1,282 process starts in 24 h on 2026-12-22, and this read replaces an earlier 1-row read. 10,000 starts a day across prod and dev => 20,000. Not a runtime cap; revisit if process starts exceed this envelope.",
+      "retention": "Read-only here: existing result rows, no new documents. They are removed by the existing batch pipeline retention and account purge paths.",
+      "reviewed": "2026-12-22"
+    },
+    {
       "site": "backend/database/batch_pipeline_projection_followup_backfill.py",
       "expression": "f'{store.namespace}_results'",
       "collection_pattern": "batch_pipeline_*_results",
@@ -1042,9 +1066,42 @@
       "source": "detach_job moved unchanged from backend/database/batch_pipeline_purge.py (_detach_job) to this leaf module (SCA-9622) so the batch worker can reuse the unlink without importing the purge. One point read per unlink. Callers: the batch purge (bounded by its batch_pipeline_*_jobs purge budget, 57,600 reads/day) and the deleted-conversation head retirement (≤300,000 attempts/day: ro-prod increase(omi_batch_pipeline_head_parked_total{reason=\"privacy\"}[24h]) = 274,740 at 2026-12-17T23:20Z, and an unlink runs only after a successful retirement precheck). Total ≤ 360,000/day.",
       "reviewed": "2026-12-18",
       "retention": "Read-only here on existing per-owner documents; no new documents. The unlink deletes an emptied queue document and rewrites the shard control document, as batch_pipeline_purge did before this move."
+    },
+    {
+      "site": "backend/scripts/go_handback_release_hold.py",
+      "expression": "f'{NAMESPACE}_{name}'",
+      "collection_pattern": "batch_pipeline_prod_*",
+      "owner": "Goal: Margin",
+      "unit": "one operator run on one named upload",
+      "reads_per_unit_budget": 8,
+      "reads_per_day_budget": 100,
+      "basis": "planning-bound",
+      "source": "Manual one-time operator script. Each custody check makes four point reads through this site (owners, intakes, coalesce_groups, artifacts). A dry run checks once and an apply or undo twice. No queries, no schedule.",
+      "reviewed": "2026-12-22",
+      "retention": "Read-only here on existing documents. The script writes only the named sync_content_ledger row."
     }
   ],
   "exempt": [
+    {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "args['path']",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
+    {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "namespace + '_intakes'",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
+    {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "namespace + '_jobs'",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
+    {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "os.environ['BATCH_PIPELINE_NAMESPACE'] + '_owners'",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
     {
       "site": "backend/database/memories.py",
       "expression": "canonical.memory_items",
@@ -1091,6 +1148,11 @@
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_results'",
       "reason": "The loopback-only push-chain harness reads the existing synthetic result row to learn when the held head's follower has committed. This read cannot reach production Firestore."
+    },
+    {
+      "site": "backend/testing/replay_harness/stages/batch_unit.py",
+      "expression": "f'{self.store.namespace}_{table}'",
+      "reason": "Emulator-only replay harness (tests/integration/test_replay_harness_firestore.py). emulator_endpoint refuses any Firestore host that is not loopback, so it never reads a production collection. It counts the batch rows its own synthetic unit wrote and adds no collection."
     }
   ]
 }

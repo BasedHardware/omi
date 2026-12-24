@@ -98,10 +98,67 @@ jobs:
     if: >-
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    # Admits the 10-minute checkout, its 10-minute recovery and the E2E self-check.
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+
+      - name: Recover checkout after a truncated fetch
+        # A shallow checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-shallow-checkout-fetch-outage-terminal).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
 
       - uses: actions/setup-python@v6
         with:
@@ -121,6 +178,8 @@ jobs:
     if: >-
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    # Admits the 10-minute checkout, its 10-minute recovery and the contract checks.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: ${{ github.workspace }}
@@ -129,9 +188,64 @@ jobs:
       FIRESTORE_EMULATOR_HOST: localhost:8787
       GOOGLE_CLOUD_PROJECT: omi-contract-tests
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+
+      - name: Recover checkout after a truncated fetch
+        # A shallow checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-shallow-checkout-fetch-outage-terminal).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
 
       - uses: actions/setup-python@v6
         with:

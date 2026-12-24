@@ -34,6 +34,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deleteConversationTitle => 'Διαγραφή Συνομιλίας;';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Τα αντίγραφα στο cloud διαγράφονται από τον λογαριασμό σου και όλες τις συγχρονισμένες συσκευές. Η διαγραφή είναι οριστική όταν λήξει ο χρόνος αναίρεσης.';
+
+  @override
   String get deleteConversationMessage => 'Αυτό θα διαγράψει επίσης τις σχετικές αναμνήσεις, εργασίες και αρχεία ήχου.';
 
   @override
@@ -9416,6 +9420,29 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Απενεργοποίηση…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Μετά τη ρύθμιση, πατήστε δύο φορές το κουμπί του Omi για εγγραφή.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Πάντα ενεργό';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Το Omi ηχογραφεί αυτόματα.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Δεν ήταν δυνατή η επιβεβαίωση της κατάστασης ηχογράφησης. Έλεγξε τη σύνδεση και δοκίμασε ξανά.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Πότε να ηχογραφεί το Omi;';
+
+  @override
+  String get deviceRecordingOnDemand => 'Όποτε θέλεις';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Με το κινητό συνδεδεμένο, πάτησε δύο φορές το κουμπί του Omi για έναρξη ή παύση της ηχογράφησης.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Προσαρμογή Διπλού Πατήματος';
 
   @override
@@ -17886,4 +17913,47 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
+
+  @override
+  String get leadAgentTitle => 'Κύριος πράκτορας';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Πατήστε το περιδέραιό σας και μιλήστε. $name λαμβάνει όσα λέτε και απαντά στη δική του συνομιλία.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name δεν έχει ρυθμίσει ακόμη τη φωνή. Αντιγράψτε αυτή την εντολή και επικολλήστε τη σε $name. Ό,τι πείτε μέχρι τότε περιμένει.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Αντιγραφή εντολής ρύθμισης φωνής';
+
+  @override
+  String get leadAgentStatusListening => 'Κύριος πράκτορας · Ακούει';
+
+  @override
+  String get leadAgentStatusWebhook => 'Κύριος πράκτορας · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Κύριος πράκτορας · Αναμονή εκτός σύνδεσης';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Φωνή έτοιμη';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Στάλθηκε στο $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Στάλθηκε στο $name · Παραδόθηκε';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Στάλθηκε στο $name · Σε αναμονή';
+  }
 }

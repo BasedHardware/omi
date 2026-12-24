@@ -87,6 +87,7 @@ def admit(
     fresh_unit_priority: int | None = None,
     tail_capture_received_at: float | None = None,
     wal_overlap_commit: Callable | None = None,
+    mobile_wal_ids: tuple[str, ...] = (),
 ) -> dict:
     """Admit one content upload atomically.
 
@@ -327,6 +328,10 @@ def admit(
             and allowance_hold.intake_enabled()
             and intake_refusal.current(tx.get(allowance_hold.OWNERS, owner_key(binding.owner_id)), time.time())
         )
+        if mobile_wal_ids:
+            from database.mobile_late_identity import reserve_standard
+
+            reserve_standard(tx, binding, mobile_wal_ids)
         if live_receipt_proof is not None:
             live_receipt_proof.commit(tx, record_row=row)
         parked = 0

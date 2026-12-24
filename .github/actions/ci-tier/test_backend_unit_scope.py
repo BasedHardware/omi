@@ -233,6 +233,15 @@ class Workflow(unittest.TestCase):
         self.assertIn('scripts/changed-files "$base" "$head"', planner)
         self.assertIn('git rev-parse HEAD', planner)
 
+    def test_a_main_push_plans_its_shards_over_the_rotation_each_shard_runs(self):
+        planner = SHARD_PLANNER.read_text(encoding="utf-8")
+        main = planner[planner.index("\n  main)"):planner.index("\n  all)")]
+        self.assertIn('--rotation "${UNIT_ROTATION:?', main)
+        self.assertIn('plan_shards "$selected_tests" true', main)
+        self.assertIn("UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}", TEXT)
+        self.assertIn('BACKEND_UNIT_FORCE_TYPECHECK=1 bash scripts/run-unit-ci.sh '
+                      '--changed-files "$UNIT_CHANGED_FILES" --rotation "$UNIT_ROTATION"', TEXT)
+
     def test_the_scope_step_may_read_pull_request_files(self):
         permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]
         self.assertIn("  pull-requests: read\n", permissions)
@@ -393,6 +402,8 @@ class EmulatorWorkflow(unittest.TestCase):
         proofs = self.JOBS["emulator-proofs"]
         self.assertEqual([step.get("id") for step in self.steps("merge_group")],
                          ["checkout", "merge-group-diff", "scope"])
+        # The scope reads the diff and two scripts; the whole backend tree is not an input.
+        self.assertEqual(self.steps("merge_group")[0]["with"]["sparse-checkout"].split(), [".github", "scripts"])
         # The nightly caller is scheduled or dispatched and has no diff: no answer means the proofs apply.
         for event in ("schedule", "workflow_dispatch"):
             self.assertEqual([step.get("id") for step in self.steps(event)], ["checkout"])

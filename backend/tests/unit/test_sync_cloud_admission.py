@@ -2,6 +2,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from types import SimpleNamespace
+
 from fastapi.responses import JSONResponse
 from routers import sync
 from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filename  # noqa: F401
@@ -23,6 +25,9 @@ from utils.transcription_allowance import TranscriptionAllowance
 )
 def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, phone, reason, status):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     resolve = Mock(return_value=TranscriptionAllowance('on_device', 0, reason))
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
     begin, stage, archive = AsyncMock(), Mock(), Mock()
@@ -71,6 +76,9 @@ def test_batch_handoff_preserves_lock_and_lookup_policy(client, monkeypatch, gat
         monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
     else:
         monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+        from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+        enroll_everyone_named(monkeypatch)
     wrapper = Mock(return_value=first)
     managed = reason == 'plan_within_allowance'
     resolve = Mock(
@@ -91,3 +99,280 @@ def test_batch_handoff_preserves_lock_and_lookup_policy(client, monkeypatch, gat
     assert accept.await_args.kwargs['should_lock'] is lock
     assert wrapper.call_count == int(gate != 'true' and not single)
     assert resolve.call_count == int(gate == 'true' or single or not first)
+
+
+def test_enrolled_free_user_with_failed_receipt_is_refused_not_replayed(client, monkeypatch):
+    """The gate runs before the receipt lookup, so a FAILED earlier receipt never reaches an enrolled
+    free user; the phone gets kept_on_device and stops looping on the old failure."""
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
+    monkeypatch.setattr(
+        sync,
+        'resolve_transcription_allowance',
+        Mock(return_value=TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted')),
+    )
+    ledger = Mock(return_value={'status': 'failed', 'engine': 'go'})
+    monkeypatch.setattr(sync.legacy_dark, 'read_ledger_row', ledger)
+    monkeypatch.setattr(sync, '_retrieve_file_paths_v2', Mock())
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202 and response.json()['status'] == 'kept_on_device'
+    ledger.assert_not_called()
+
+
+def _answer(managed, reason):
+    return TranscriptionAllowance('managed' if managed else 'on_device', 1 if managed else 0, reason)
+
+
+@pytest.mark.parametrize(
+    'header,plan,enforced,today,refused,lock',
+    [
+        # free + header + nothing left: refused before any custody call
+        (
+            '1',
+            'basic',
+            _answer(False, 'plan_allowance_exhausted'),
+            _answer(False, 'plan_allowance_exhausted'),
+            True,
+            None,
+        ),
+        # no header: the path is today's, lock decision included
+        (
+            None,
+            'basic',
+            _answer(False, 'plan_allowance_exhausted'),
+            _answer(False, 'plan_allowance_exhausted'),
+            False,
+            True,
+        ),
+        (None, 'basic', _answer(True, 'plan_within_allowance'), _answer(True, 'plan_within_allowance'), False, False),
+        # paid over its limit, trial, support credit, BYOK, reviewer: enforced answer ignored, today's decides
+        (
+            '1',
+            'unlimited',
+            _answer(False, 'plan_allowance_exhausted'),
+            _answer(False, 'plan_allowance_exhausted'),
+            False,
+            True,
+        ),
+        (
+            '1',
+            'unlimited',
+            _answer(True, 'plan_within_allowance'),
+            _answer(True, 'plan_within_allowance'),
+            False,
+            False,
+        ),
+        ('1', 'basic', _answer(True, 'support_credit'), _answer(False, 'plan_allowance_exhausted'), False, True),
+        ('1', 'basic', _answer(True, 'byok'), _answer(True, 'byok'), False, False),
+        # unknown plan or transient enforced answer: today's behaviour, never a new 503
+        ('1', None, _answer(False, 'allowance_unavailable'), _answer(True, 'plan_within_allowance'), False, False),
+        ('1', 'basic', _answer(False, 'allowance_unavailable'), _answer(False, 'allowance_unavailable'), False, False),
+    ],
+)
+def test_percentage_user_is_refused_only_when_free_with_header(
+    client, monkeypatch, header, plan, enforced, today, refused, lock
+):
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    enroll_percent(monkeypatch, 100)
+
+    def resolve(uid, *args, enforce=None, **kwargs):
+        return enforced if enforce is True else today
+
+    seen = Mock(side_effect=resolve)
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', seen)
+    subscription = None if plan is None else SimpleNamespace(plan=plan)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=subscription))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
+    monkeypatch.setattr(sync, 'lever_enabled', lambda *args: True)
+    begin = AsyncMock()
+    stage = Mock(wraps=sync._retrieve_file_paths_v2)
+    monkeypatch.setattr(sync.custody_lease, 'begin_upload', begin)
+    monkeypatch.setattr(sync, '_retrieve_file_paths_v2', stage)
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'batch'}))
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(sync, 'accept_batch_upload', accept)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={} if header is None else {'X-Omi-Phone-First': header},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202
+    if refused:
+        assert response.json() == {'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
+        begin.assert_not_called()
+        stage.assert_not_called()
+        accept.assert_not_called()
+    else:
+        assert response.json() == {'job_id': 'batch'}
+        assert accept.await_args.kwargs['should_lock'] is lock
+        if header is None:
+            assert all('enforce' not in call.kwargs for call in seen.call_args_list)  # exactly today's call
+
+
+@pytest.mark.parametrize('request_keys,active', [(True, False), (False, True)])
+def test_percentage_user_with_byok_keeps_todays_answer(monkeypatch, request_keys, active):
+    """Real helper, real resolver module: a basic percentage user with BYOK is never enforced."""
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=active))
+    resolver = Mock(side_effect=AssertionError('enforced resolver must not run'))
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolver)
+    assert sync._enrolled_upload_allowance('u', 'percent', request_keys) is None
+    resolver.assert_not_called()
+
+
+@pytest.mark.parametrize('scope', ['named', 'percent'])
+@pytest.mark.parametrize('refused', [True, False])
+def test_a_gated_upload_never_reaches_go_batch_admission(client, monkeypatch, scope, refused):
+    """The account is pinned to Go. The refusal answers before the pin is even read; the same upload,
+    funded, is handed to Go, so the test cannot pass because the Go path was unreachable."""
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named, enroll_percent
+    from utils.batch_pipeline import go_session
+    from database.batch_engine_pin import EnginePin
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    enroll_everyone_named(monkeypatch) if scope == 'named' else enroll_percent(monkeypatch, 100)
+    answer = _answer(False, 'plan_allowance_exhausted') if refused else _answer(True, 'support_credit')
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', Mock(return_value=answer))
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
+    monkeypatch.setattr(sync, 'lever_enabled', lambda *args: True)
+    monkeypatch.setattr(sync, 'byok_held_on_python', lambda *args: False)
+    monkeypatch.setattr(sync, 'session_log_configured', lambda: True)
+    pin = AsyncMock(return_value=EnginePin('go', 1))
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'go'}))
+    wire = Mock(side_effect=AssertionError('no request may leave for workerd'))
+    monkeypatch.setattr(sync.go_session_intake, 'admission_pin', pin)
+    monkeypatch.setattr(sync, 'accept_batch_upload', accept)
+    monkeypatch.setattr(go_session, '_call', wire)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202, response.text
+    if refused:
+        assert response.json() == {'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
+        pin.assert_not_called()
+        accept.assert_not_called()
+    else:
+        assert response.json() == {'job_id': 'go'}
+        pin.assert_awaited_once()
+        assert accept.await_args.kwargs['routing_pin'].engine == 'go'
+    wire.assert_not_called()
+
+
+def test_percentage_user_inside_the_pairing_window_is_funded_and_unlocked(client, monkeypatch):
+    """The gate's window answer is the edge's decision: Go is told funded, and nothing is locked."""
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    enroll_percent(monkeypatch, 100)
+    resolve = Mock(return_value=TranscriptionAllowance('managed', None, 'first_pairing_window', limit_seconds=18000))
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'batch'}))
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(sync, 'accept_batch_upload', accept)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.json() == {'job_id': 'batch'}
+    assert accept.await_args.kwargs['should_lock'] is False
+    assert accept.await_args.kwargs['allowance_claim']()[0] == 'funded'
+    resolve.assert_called_once()
+
+
+@pytest.mark.parametrize('phone,header', [('1', 'present'), (None, 'absent'), ('0', 'absent')])
+@pytest.mark.parametrize(
+    'limit,single,plan',
+    [
+        (18000, True, 'basic'),
+        (None, True, 'other'),
+        (90000, True, 'other'),
+        (0, True, 'unknown'),
+        (18000, False, 'unknown'),
+    ],
+)
+def test_phone_first_adoption_is_counted_with_the_gate_off(client, monkeypatch, phone, header, limit, single, plan):
+    """One count per upload from the allowance today's path already resolved: no lookup is added."""
+    from prometheus_client import REGISTRY
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'false')
+    resolve = Mock(return_value=TranscriptionAllowance('managed', 5, 'plan_within_allowance', limit_seconds=limit))
+    wrapper = Mock(return_value=True)
+    subscription_read = Mock(side_effect=AssertionError('telemetry must not read the plan'))
+    monkeypatch.setattr(sync, 'lever_enabled', lambda *args: single)
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
+    monkeypatch.setattr(sync, 'has_transcription_credits', wrapper)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', subscription_read)
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(
+        sync, 'accept_batch_upload', AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'batch'}))
+    )
+    labels = {'plan': plan, 'header': header}
+
+    def count():
+        return REGISTRY.get_sample_value('omi_sync_phone_first_uploads_total', labels) or 0
+
+    before = count()
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={} if phone is None else {'X-Omi-Phone-First': phone},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202
+    assert count() == before + 1
+    assert (resolve.call_count, wrapper.call_count) == ((1, 0) if single else (0, 1))
+
+
+def _off_loop(answer, seen):
+    """A rule read that fails the request if it runs on the event loop, where a flag refresh would block."""
+    import asyncio
+
+    def read(*args):
+        with pytest.raises(RuntimeError, match='no running event loop'):
+            asyncio.get_running_loop()
+        seen.append(args)
+        return answer
+
+    return read
+
+
+def test_the_upload_scope_is_read_off_the_event_loop(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sync, 'cloud_admission_upload_scope', _off_loop('named', seen))
+    monkeypatch.setattr(
+        sync, 'resolve_transcription_allowance', Mock(return_value=_answer(False, 'plan_allowance_exhausted'))
+    )
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.json()['status'] == 'kept_on_device'
+    assert seen == [('synthetic-uid', True)]
+
+
+async def test_the_listen_rule_is_read_off_the_event_loop(monkeypatch):
+    from utils import listen_session_bootstrap as bootstrap
+
+    seen = []
+    monkeypatch.setattr(bootstrap, 'cloud_admission_enabled', _off_loop(True, seen))
+    monkeypatch.setattr(bootstrap, 'has_transcription_credits', lambda uid, source=None: False)
+    monkeypatch.setattr(bootstrap.user_db, 'is_exists_user', lambda uid: True)
+    monkeypatch.setattr(bootstrap, 'get_user_transcription_preferences', lambda uid: {})
+    monkeypatch.setattr(bootstrap, 'FAIR_USE_ENABLED', False)
+    base = await bootstrap.load_listen_connect_base('uid', source='omi', use_custom_stt=False)
+    assert base.user_has_credits is False
+    assert seen == [('uid',)]

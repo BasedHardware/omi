@@ -222,6 +222,9 @@ _stub_package("utils.retrieval")
 _stub_package("utils.retrieval.tools")
 _stub_package("utils.retrieval.tool_services")
 direct_transcript_svc = _stub_module("utils.retrieval.tool_services.transcript_search")
+lexical_recall_stub = _stub_module("utils.retrieval.lexical_recall")
+lexical_recall_stub.conversation_missing_words = MagicMock(return_value=[])
+lexical_recall_stub.keyword_result_header = lambda query, count, missing: f"{count} keyword matches"
 direct_transcript_svc.search_saved_transcripts_text = MagicMock(return_value="Direct transcript search result")
 _stub_package("utils.other")
 _stub_package("utils.memory")
@@ -794,7 +797,7 @@ class TestSearchConversationsText:
             {'id': 'conv-1', 'transcript_segments': []},
         ]
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
-        assert "1 nearest conversations" in result
+        assert "1 keyword matches" in result  # no vector index here, so it must not claim semantic search
         assert "1 conversations formatted" in result
 
     def test_exact_reference_bypasses_keyword_and_vector_search(self):
@@ -883,6 +886,14 @@ class TestSearchMemoriesText:
         memories_db.get_memories_by_ids.reset_mock()
         memories_db.get_memories_by_ids.return_value = []
 
+    def test_search_query_stays_out_of_logs(self, caplog):
+        query = "a note for Alex Example"
+        with caplog.at_level("INFO", logger=memories_svc.logger.name):
+            result = memories_svc.search_memories_text(uid="test-uid", query=query)
+        assert query in result
+        assert "search_memories_text" in caplog.text
+        assert query not in caplog.text
+
     def test_no_results(self):
         result = memories_svc.search_memories_text(uid="test-uid", query="cooking")
         assert "No memories found" in result
@@ -958,6 +969,14 @@ class TestCreateActionItemText:
         }
         notif_mod.send_action_item_data_message.reset_mock()
         notif_mod.send_action_item_created_notification.reset_mock()
+
+    def test_creation_logs_only_the_created_id(self, caplog):
+        description = "Private task fixture"
+        with caplog.at_level("INFO", logger=action_items_svc.logger.name):
+            result = action_items_svc.create_action_item_text(uid="test-uid", description=description)
+        assert "Added" in result
+        assert description not in caplog.text
+        assert "test-item-id" in caplog.text
 
     def test_empty_description_rejected(self):
         result = action_items_svc.create_action_item_text(uid="test-uid", description="")

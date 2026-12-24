@@ -219,7 +219,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
         assert max_seconds == 3600
         unit = audio_unit(100, bytes(2 * RATE))
         for offset in range(0, 7200, int(max_seconds)):
-            yield replace(unit, capture_at=100 + offset)
+            yield replace(unit, capture_at=100 + offset, recovery_id='receipt-file' if offset else None)
 
     funding = byok
     cached = False
@@ -301,6 +301,9 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
     assert len(posts) == 2 and posts[0][0] == posts[1][0]
     assert len(posts[0][0]['chunk_keys']) == 2
     assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]
+    trusted, recovered = [metadata['meta'] for _, metadata in posts]
+    assert not trusted['untrusted_capture'] and 'recovery_id' not in trusted
+    assert recovered['untrusted_capture'] and recovered['recovery_id'] == 'receipt-file'
     assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
 
 
@@ -895,6 +898,7 @@ def test_serving_never_parks_an_owner(monkeypatch, step0, engine):
     assert not hasattr(go_session_intake, 'park_external_go_owner')
     finish = MagicMock()
     monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    monkeypatch.setattr(go_session_intake, 'settle_parked_go_owner', finish)
     with pytest.raises(go_session.GoAdmissionUnavailable):
         asyncio.run(go_session_intake.resume_external_handback(OWNER, None, EnginePin(engine, 4)))
     finish.assert_not_called()
@@ -911,6 +915,8 @@ def test_serving_never_parks_an_owner(monkeypatch, step0, engine):
         (403, 'byok_disabled', go_session.GoAdmissionRefused, 'byok_disabled'),
         (422, 'vendor_spans', go_session.GoAdmissionRefused, 'vendor_spans'),
         (503, 'store', go_session.GoAdmissionUnavailable, 'store'),
+        (503, 'privacy_pending', go_session.AdmissionPrivacyPending, 'privacy_pending'),
+        (410, 'privacy_pending', go_session.GoAdmissionUnavailable, 'privacy_pending'),
         (200, 'untrusted-detail', go_session.GoAdmissionUnavailable, 'receipt_mismatch'),
     ],
 )
@@ -952,6 +958,34 @@ def test_session_privacy_fence_is_not_an_intake_outage(monkeypatch):
     with pytest.raises(go_session_intake.BatchPrivacyBlocked, match='recording_privacy_changed'):
         admit_one_unit(monkeypatch, close_before_send=False)
     assert (batch_rollout.go_intake_error('gone')._value.get(), batch_rollout.go_intake_ok._value.get()) == before
+
+
+@pytest.mark.parametrize('tag,branch', [('privacy_pending', 'go_privacy_pending'), ('future_tag', None)])
+def test_session_privacy_wait_is_a_retryable_answer(monkeypatch, tag, branch):
+    """The real transport: a pending cleanup answers a retryable 503. An edge that does not know a 503 tag also retries."""
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *args: 'synthetic-oidc')
+    marked = MagicMock()
+    monkeypatch.setattr(go_session_intake.designed_refusal, 'mark_designed_refusal', marked)
+    counters = (batch_rollout.go_intake_error('http'), batch_rollout.go_intake_ok)
+    before = [c._value.get() for c in counters]
+    respond = MagicMock(side_effect=lambda request: httpx.Response(503, headers={'X-Omi-Session-Rejection': tag}))
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        if branch is None:
+            with pytest.raises(go_session.GoAdmissionUnavailable) as caught:
+                admit_one_unit(monkeypatch, close_before_send=False, real_transport=True)
+            # accept_upload turns this into its retryable 503, never the final privacy answer.
+            assert type(caught.value) is go_session.GoAdmissionUnavailable
+        else:
+            response, _ = admit_one_unit(monkeypatch, close_before_send=False, real_transport=True)
+            assert response.status_code == 503 and response.headers['Retry-After'] == '30'
+            assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
+            assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('sync_batch_unavailable', branch)
+            marked.assert_called_once_with(branch)
+    respond.assert_called_once()
+    assert [c._value.get() for c in counters] == [before[0] + int(branch is None), before[1]]
 
 
 @pytest.mark.parametrize('tag', ['deleted', 'privacy', 'untrusted-detail', None])

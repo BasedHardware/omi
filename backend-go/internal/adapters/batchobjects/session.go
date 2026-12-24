@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/googleapi"
 	gcs "google.golang.org/api/storage/v1"
 
@@ -43,6 +44,32 @@ func (s SessionObjects) Stage(ctx context.Context, a queue.Admitting, key sessio
 // StageCreated distinguishes generations this admission created from those
 // recovered on retry. Only fresh generations are eligible for rollback.
 func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, bool, error) {
+	return s.stage(ctx, a, key, audio, 0)
+}
+
+// Restage puts a new attempt's audio in place of the copy an ended attempt left.
+// The bucket deletes a copy by its age, so reusing that one would leave the new
+// attempt less time than a first upload has. Any other copy belongs to another
+// upload of the same audio and is reused.
+func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ended session.ObjectRef, audio []byte) (session.ObjectRef, error) {
+	if a.Err() != nil || !validSessionKey(key) || s.Objects == nil {
+		return session.ObjectRef{}, ErrObjectRef
+	}
+	var replace int64
+	current, err := s.Objects.Get(s.Bucket, s.prefix(a.Tenant(), key)+"audio").Context(ctx).Do()
+	if failure, ok := errors.AsType[*googleapi.Error](err); err != nil && (!ok || failure.Code != http.StatusNotFound) {
+		return session.ObjectRef{}, ErrStorageCall
+	}
+	if err == nil && current.Generation == ended.Generation {
+		replace = ended.Generation
+	}
+	ref, _, err := s.stage(ctx, a, key, audio, replace)
+	return ref, err
+}
+
+// stage writes the audio only while the name still holds generation replace, zero
+// for no copy, and otherwise returns the copy that is there.
+func (s SessionObjects) stage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte, replace int64) (session.ObjectRef, bool, error) {
 	if err := a.Err(); err != nil {
 		return session.ObjectRef{}, false, err
 	}
@@ -56,7 +83,7 @@ func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key
 		return session.ObjectRef{}, false, err
 	}
 	object := &gcs.Object{Name: name, ContentType: "application/octet-stream"}
-	created, err := s.Objects.Insert(s.Bucket, object).IfGenerationMatch(0).
+	created, err := s.Objects.Insert(s.Bucket, object).IfGenerationMatch(replace).
 		Media(strings.NewReader(sealed), googleapi.ChunkSize(0)).Context(ctx).Do()
 	fresh := err == nil
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusPreconditionFailed {
@@ -75,6 +102,40 @@ func validSessionKey(key session.IdempotencyKey) bool {
 // Open reads the staged audio for a chunk.
 func (s SessionObjects) Open(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef) ([]byte, error) {
 	return s.readSessionObject(ctx, a, key, ref, false)
+}
+
+// storedLookups bounds the parallel metadata reads of one Stored call.
+const storedLookups = 64
+
+// Stored reports, for each chunk, whether its staged audio still exists at exactly
+// the generation it names. Any failure but the bucket's own "not found" is an
+// error for the whole call, not an absence.
+func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]bool, error) {
+	stored := make([]bool, len(chunks))
+	group, lookup := errgroup.WithContext(ctx)
+	group.SetLimit(storedLookups)
+	for i, c := range chunks {
+		loc, err := s.reference(a, c.Key, c.Object, false)
+		if err != nil {
+			return nil, errors.Join(err, group.Wait())
+		}
+		group.Go(func() (err error) {
+			stored[i], err = s.exists(lookup, loc, c.Object.Generation)
+			return err
+		})
+	}
+	return stored, group.Wait()
+}
+
+func (s SessionObjects) exists(ctx context.Context, loc address, generation int64) (bool, error) {
+	_, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation").Context(ctx).Do()
+	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, ErrStorageCall
+	}
+	return true, nil
 }
 
 // OpenResult reads the result object for a chunk.

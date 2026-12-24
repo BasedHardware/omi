@@ -13,6 +13,7 @@ from urllib.request import urlopen
 
 import pytest
 
+from config.batch_pipeline_refused_speech import refused_speech_dir
 from config.backend_sync_workers import opted_in, staging_telemetry_enabled, worker_budget
 from utils.executors import MonitoredThreadPoolExecutor
 
@@ -233,11 +234,16 @@ def test_metrics_and_maintenance_across_worker_replacement_and_term(tmp_path):
             assert _sample(scrape_port, 'fixture_events_total') == completed
             assert _sample(scrape_port, 'fixture_duration_seconds_count') == completed
 
+            left_by_killed, left_at_exit = (tmp_path / refused_speech_dir(pid) for pid in (leader, follower))
+            for left in (left_by_killed, left_at_exit):
+                left.mkdir(parents=True)
+                (left / 'audio.bin').touch()
             os.kill(leader, signal.SIGKILL)
             _until(lambda: _sample(scrape_port, 'fixture_owner') not in (0, leader))
             _until(lambda: _sample(scrape_port, 'omi_pinecone_mutations_inflight') == 2)
             assert _sample(scrape_port, 'fixture_events_total') == completed
             assert _sample(scrape_port, 'fixture_duration_seconds_count') == completed
+            assert not left_by_killed.exists() and left_at_exit.exists()
             _read(port)
             assert _sample(scrape_port, 'fixture_events_total') == completed + 1
 
@@ -249,6 +255,7 @@ def test_metrics_and_maintenance_across_worker_replacement_and_term(tmp_path):
                 assert inflight.result(timeout=5) == '"drained"'
                 assert parent.wait(timeout=9) == 0
                 assert time.monotonic() - started < 9
+            assert not left_at_exit.exists()
         finally:
             if parent.poll() is None:
                 parent.terminate()

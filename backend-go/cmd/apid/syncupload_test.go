@@ -52,6 +52,10 @@ func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k sessio
 	return ref, err
 }
 
+func (o *originalObjects) Restage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, _ session.ObjectRef, b []byte) (session.ObjectRef, error) {
+	return o.Stage(ctx, a, k, b)
+}
+
 func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, bool, error) {
 	if bytes.HasPrefix(b, []byte("WAL1")) && o.beforeOriginal != nil {
 		o.beforeOriginal()
@@ -302,7 +306,7 @@ func TestSyncUploadRecorded(t *testing.T) {
 
 func TestSyncUploadRefusals(t *testing.T) {
 	item := recordedUploads(t)[0]
-	for _, name := range []string{"deleting", "delete-during-stage", "rollback", "record", "repair", "prior", "disabled", "byok", "privacy", "sealed"} {
+	for _, name := range []string{"deleting", "delete-during-stage", "rollback", "record", "repair", "prior", "disabled", "byok", "privacy", "privacy-pending", "sealed"} {
 		t.Run(name, func(t *testing.T) {
 			f := openUpload(t)
 			query := ""
@@ -329,13 +333,18 @@ func TestSyncUploadRefusals(t *testing.T) {
 				if err := sessionprivacy.New(f.b.audioPool).Apply(t.Context(), sessionprivacy.Notice{UID: uploadOwner, Revision: time.Unix(1800000100, 0), Refused: true}); err != nil {
 					t.Fatal(err)
 				}
+			case "privacy-pending":
+				if err := sessionprivacy.New(f.b.audioPool).EnqueueConversation(t.Context(), uploadOwner, "gone"); err != nil {
+					t.Fatal(err)
+				}
 			case "sealed":
 				if _, err := sessionstore.New(f.b.audioPool, f.b.jobs).SealEpoch(t.Context(), uploadOwner, 2); err != nil {
 					t.Fatal(err)
 				}
 			}
 			out := f.post(t, item, query)
-			if out.Code != 503 && out.Code != 409 || len(f.objects.staged) != 0 {
+			final := map[string]int{"privacy": 409, "privacy-pending": 503}[name]
+			if out.Code != 503 && out.Code != 409 || final != 0 && out.Code != final || len(f.objects.staged) != 0 {
 				t.Fatalf("refusal %d %s objects %d", out.Code, out.Body, len(f.objects.staged))
 			}
 			f.counts(t, 0, 0)

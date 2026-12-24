@@ -16,13 +16,14 @@ use backend and Flutter backend client paths. Other callers can use the workflow
     backend_unit_scope.py --workflow .github/workflows/backend-emulator-proofs.yml --event merge_group \
         --paths-preset emulator-proofs --changed-files-file /tmp/merge-group-paths
 """
+
 import argparse
 import os
 import re
 import subprocess
 import sys
 
-FILE_LIMIT = 3000      # the pull-request files API stops here; at or past it the list is not trusted
+FILE_LIMIT = 3000  # the pull-request files API stops here; at or past it the list is not trusted
 FLUTTER_BACKEND_CLIENT_PATH = "app/lib/backend/**"
 
 # The emulator proofs' path policy. It lives here, not in the workflow's
@@ -116,6 +117,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_firestore_read_budget_conversation_page.py",
     "backend/tests/integration/test_firestore_read_budget_idle.py",
     "backend/tests/integration/test_firestore_read_budget_sync.py",
+    "backend/tests/integration/test_go_handback_release_hold_firestore.py",
     "backend/tests/integration/test_held_custody_conformance.py",
     "backend/tests/integration/test_held_partial_cursor_emulator.py",
     "backend/tests/integration/test_parity_outbox_durability.py",
@@ -127,6 +129,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_recovery_custody_conformance.py",
     "backend/tests/integration/test_replay_harness_privacy_firestore.py",
     "backend/tests/integration/test_screen_sync_frame_queue_emulator.py",
+    "backend/tests/integration/test_session_audio_purge_emulator.py",
     "backend/tests/integration/test_store_conformance.py",
     "backend/tests/integration/test_summary_debt_repair_firestore.py",
     "backend/tests/integration/test_sync_reprocess_emulator.py",
@@ -182,7 +185,7 @@ def workflow_paths(text, event):
         if re.fullmatch(rf"  {event}:\s*", line):
             state = "event"
         elif state and re.fullmatch(r"  \S.*", line):
-            break                                   # the next trigger
+            break  # the next trigger
         elif state == "event" and re.fullmatch(r"    paths:\s*", line):
             state = "paths"
         elif state == "paths":
@@ -218,16 +221,35 @@ def covers(patterns, files):
 
 
 def changed_files(repo, pr, runner=subprocess.run):
-    done = runner(["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr}/files?per_page=100",
-                   "--jq", ".[] | .filename, (.previous_filename // empty)"],
-                  capture_output=True, text=True, timeout=120)
+    done = runner(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{repo}/pulls/{pr}/files?per_page=100",
+            "--jq",
+            ".[] | .filename, (.previous_filename // empty)",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     if done.returncode:
         raise RuntimeError(f"gh api exited {done.returncode}: {(done.stderr or '').strip()[:200]}")
     return [line for line in done.stdout.splitlines() if line]
 
 
-def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_files=None,
-           merge_group_filter="backend", path_patterns=None, pull_request_files=None):
+def decide(
+    event,
+    workflow_text,
+    repo,
+    pr,
+    runner=subprocess.run,
+    merge_group_files=None,
+    merge_group_filter="backend",
+    path_patterns=None,
+    pull_request_files=None,
+):
     """(applies, reason). Anything unexpected applies."""
     if event == "merge_group":
         try:
@@ -302,7 +324,10 @@ def main(argv=None):
             pass
     patterns = PATH_PRESETS[args.paths_preset] if args.paths_preset else None
     applies, reason = decide(
-        args.event, text, args.repo, args.pr,
+        args.event,
+        text,
+        args.repo,
+        args.pr,
         merge_group_files=changed if args.event == "merge_group" else None,
         merge_group_filter=args.merge_group_filter,
         path_patterns=patterns,

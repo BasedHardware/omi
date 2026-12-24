@@ -53,7 +53,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
 | pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
-| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
+| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. One linked to a conversation (`isLinkedAudioKept`) is never transcribed here, because that could make a duplicate; only an upgrade sends it (`releaseLinkedAudioForUpgrade`: all of it on a plan without a monthly limit; newest first, those whose recorded length fits, on the first read after a free account that was out moved to a limited plan, and the rest stays). A new month releases nothing, and a copy with `serverAudio` proof is never sent. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -124,8 +124,8 @@ Native batch directory and WAL documents directory must match. A mismatch (for e
 absolute path after an iOS update moves the app container) emits `Native Custody Observed /
 directory_mismatch`, repoints `batchAudioDir` at the documents directory, and scans there.
 
-On-device transcript exports send one from-segments request of at most 500 segments; a longer
-transcript keeps its audio and is not uploaded. The chunked continuation export (flag
+On-device transcript exports send one from-segments request of at most 500 segments. A longer group
+splits between recordings; one recording over the limit keeps its audio and waits. The chunked continuation export (flag
 `clients_from_segments_chunks`, never served) is retired. A WAL that still carries its prepared
 snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disabled`: the snapshot is
 dropped, the audio file stays, and no speech model or upload runs. Guard:
@@ -447,16 +447,36 @@ on repeated refusals up to 24 hours. The signed-in account's waits survive
 restart. A typed 409 privacy or BYOK refusal parks the file immediately. A new
 409 `record_capture_conflict` instead allows one retry of the submitted file
 after 24 hours. The server checks ownership and coverage again on every attempt.
-A fresh 503 at least 72 hours after the first refusal parks only the submitted
-file, except for `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`,
-which also allows one retry after 24 hours. Any subsequent 503 keeps that
+Only those explicit 409 refusals park a file. A 503 is temporary: at least 72 hours
+after the first refusal it moves the submitted file to one retry every 24 hours.
+Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend
 the recording-wide wait for unsent files. Within a pass, files on a daily
 probe go after all other pending audio and never share its requests, so a pass
-that is cut short sends unseen audio before asking about refused files again. Earlier parks have no stored
-reason and remain parked. The phone keeps the audio on disk.
+that is cut short sends unseen audio before asking about refused files again.
+
+A job that fails after the server held its file for the monthly allowance (`failedHold`) puts the file on
+the same daily delay, because the answer does not say whether the hold only expired.
+
+Only a file with a known capture time, in the last 3 days before
+`serverSyncLookbackSeconds`, keeps its oldest-first place. Earlier parks have no stored
+reason: a privacy refusal that followed a 503 wait left the same row as a park
+made by a 503, so the app never uploads them on its own judgment. Once cloud sync
+is confirmed on, a full sync pass asks the privacy check below about each such
+recording once, oldest first: at most 10 every 15 minutes and 100 in 24 hours per
+signed-in session, saved before the first request. A phone clock moved ahead can free that limit early. Allowed files join the daily
+retry. Refused files stay parked and are not asked about again. No answer ends the
+batch and waits at least an hour. These requests say the park has no stored reason, so the
+server reads a cloud sync setting the account never chose as on. A park with a known privacy reason
+never sends that, and neither does a recording with any such file. Files without a conversation and session, or past
+the server's 60-day limit, are not asked about. `mobile-parked-recording-recheck-off=true`
+stops the checks. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
+The switch `mobile-wal-temporary-503-retry-off=true` restores the earlier rule,
+where a 503 after 72 hours parked the file unless it was `record_capture_pending`
+with `X-Omi-Record-Retry: missing-jobs-v1`. `Recording Upload Held` counts files by
+`hold` (`parked` or `daily_retry`) and `reason`.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
 or `sync_batch_privacy_blocked` and `X-Omi-Sync-Disabled: account` can mark an account
 opt-out. The phone retains the park plus a separate fingerprint of the owner, file
@@ -742,7 +762,12 @@ production admission window (`serverSyncLookbackSeconds`, mirroring
 `SYNC_BACKFILL_MAX_AGE_SECONDS` since #25677). A dev build against a 30-day dev
 server adopts 30–58-day orphans that the server then refuses; the row stays held
 as `outsideRecoveryWindow` and its audio is retained, so that mismatch only costs
-a refused request. Older audio
+a refused request. One such refusal also retires every waiting row with an equal or
+earlier real start time. Rows dated before 2024 (0 = unknown) only look old (VP-04): the
+server refuses 0 as `invalid_capture_time` and reads the other times as now. A refused request that holds one is sent
+again file by file. If the server refuses such a file on its own, it refused the clock:
+the file goes on the `invalid_capture_time` retry (daily for a week, then weekly) and
+sorts behind all dated audio. Older audio
 stays on disk. A different account's owner in any custody source prevents
 single-owner proof; at least one index/memory row must prove the current owner.
 Rows with no recorded account (unstamped or the anonymous `legacy` marker,
@@ -1016,6 +1041,20 @@ later mode switch never rewrites custody.
 - A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes) waits
   30 min, doubling to a day, and never blocks other groups; its audio stays untouched. A chunk with
   an unknown device clock (`timerStart` 0) is always its own conversation.
+- The same wait applies when repeating an upload cannot succeed: a 422, a 404 when an accepted
+  conversation is read back, or one recording over 500 segments. Other server and network errors end
+  the run, and a Retry-After on a 429 or 503 pauses the runner.
+- The decoded transcript is saved in the recording's index row (`on_device_transcript`) before the
+  upload and reused by every retry. It leaves with the row, at sign-out, when the conversation is
+  saved, or when the recording returns to the cloud path. A refused recording, and an accepted upload that could
+  not be read back, also pin their `client_session_id` there, so audio drained later starts its own
+  conversation.
+- `from-segments` answers `deleted` when the user deleted that conversation. The recording is then
+  finished (`synced`, `on_device_upload_failure: conversation_deleted`): nothing is fetched, shown or
+  uploaded again, and server-held audio for it is cancelled. The file stays until the user removes it,
+  because the server never confirmed its audio.
+- `mobile-on-device-queue-isolation-disabled` restores the older queue (every upload failure ends the
+  run, each try decodes again). Guard: `unit/on_device_queue_isolation_test.dart`.
 - The runner kill switch (`mobile-on-device-runner-disabled`) is checked on every run, in the app
   and in the Android background worker. Killed, nothing is transcribed, the controller and native
   overflow configuration turn off, and custody is unchanged.

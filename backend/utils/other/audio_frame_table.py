@@ -76,6 +76,10 @@ def monotonic_frame_start(start: float, previous_end: float | None) -> float:
     return start
 
 
+class CaptureFrameOverlap(ValueError):
+    """An immutable frame table violates capture order."""
+
+
 def validate_frames(frames: list[dict], sample_rate: int, *, allow_empty: bool = False) -> int:
     """Validate a frame table; ``allow_empty`` admits retained zero-sample frames.
 
@@ -107,7 +111,7 @@ def validate_frames(frames: list[dict], sample_rate: int, *, allow_empty: bool =
         ):
             raise ValueError('invalid capture frame')
         if previous_end is not None and start - previous_end < -AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
-            raise ValueError('capture frames overlap')
+            raise CaptureFrameOverlap('capture frames overlap')
         if previous_end is not None and frame['gap_before'] != (abs(start - previous_end) > 0.002):
             raise ValueError('capture gap marker differs from frame positions')
         previous_sequence = sequence
@@ -668,7 +672,18 @@ def projection_entries(bucket, blob, uid: str, source: dict, *, deadline=None, m
     return entries(frames, rate, source)
 
 
-def append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, strict, *, memo=None):
+def _projection_bounds(blob) -> dict[str, float]:
+    """A projection's name holds its first and last frame starts; its size gives the length without gaps."""
+    try:
+        first, last = map(float, blob.name.rsplit('/', 1)[-1].split('.batch.')[0].split('-'))
+        return {'start': first, 'end': max(last, first + blob.size / 2 / int(blob.metadata['record_sample_rate']))}
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return {}
+
+
+def append_projection_entries(
+    chunks, bucket, blob, uid, entry, deadline, max_count, strict, *, memo=None, skipped=None
+):
     try:
         chunks.extend(
             projection_entries(bucket, blob, uid, entry, deadline=deadline, memo=memo)
@@ -678,6 +693,8 @@ def append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_co
     except ValueError:
         if strict:
             raise
+        if skipped is not None:
+            skipped.append({'reason': 'projection', **_projection_bounds(blob)})
         return
     if max_count is not None and len(chunks) > max_count:
         raise TimeoutError('speaker audio listing budget exhausted')

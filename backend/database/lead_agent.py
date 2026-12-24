@@ -1,0 +1,133 @@
+"""The user's Lead Agent and each MCP API key's voice inbox configuration.
+
+``users/{uid}.lead_agent_key_id`` names the MCP API key that receives pendant prompts.
+``mcp_api_keys/{key_id}.voice_inbox`` holds how that agent listens. The webhook signing
+secret is encrypted with the owner's key and never leaves this module through a summary.
+"""
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
+
+from google.api_core.exceptions import NotFound
+
+from database._client import get_firestore_client
+from utils import encryption
+
+logger = logging.getLogger(__name__)
+
+LISTENING_WINDOW = timedelta(seconds=90)
+
+
+def _key_ref(key_id: str, firestore_client: Any) -> Any:
+    return (firestore_client or get_firestore_client()).collection('mcp_api_keys').document(key_id)
+
+
+def _user_ref(uid: str, firestore_client: Any) -> Any:
+    return (firestore_client or get_firestore_client()).collection('users').document(uid)
+
+
+def voice_inbox_config(key_data: Dict[str, Any]) -> Dict[str, Any]:
+    config = key_data.get('voice_inbox')
+    return config if isinstance(config, dict) else {}
+
+
+def voice_inbox_summary(key_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Client-safe status of a key's voice inbox; None when the agent never set one up."""
+    config = voice_inbox_config(key_data)
+    if not config:
+        return None
+    mode = config.get('mode') if config.get('mode') in ('webhook', 'long_poll') else None
+    last_seen_at = config.get('last_seen_at')
+    if not isinstance(last_seen_at, datetime):
+        last_seen_at = None
+    has_webhook = mode == 'webhook' and bool(config.get('webhook_url'))
+    seen_recently = last_seen_at is not None and datetime.now(timezone.utc) - last_seen_at <= LISTENING_WINDOW
+    return {
+        'mode': mode,
+        'ready': has_webhook or (mode == 'long_poll' and last_seen_at is not None),
+        'listening': has_webhook or seen_recently,
+        'last_seen_at': last_seen_at,
+    }
+
+
+def get_owned_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """The MCP API key document, or None when it is missing or belongs to someone else."""
+    snapshot = _key_ref(key_id, firestore_client).get()
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return data if data.get('user_id') == uid else None
+
+
+def get_lead_agent_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """The Lead Agent's key document with its ``id``; None when unset or since deleted."""
+    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id'])
+    key_id = (snapshot.to_dict() or {}).get('lead_agent_key_id') if snapshot.exists else None
+    if not isinstance(key_id, str) or not key_id:
+        return None
+    key_data = get_owned_key(uid, key_id, firestore_client=firestore_client)
+    return {**key_data, 'id': key_id} if key_data is not None else None
+
+
+def set_lead_agent_key_id(uid: str, key_id: Optional[str], *, firestore_client: Any = None) -> None:
+    _user_ref(uid, firestore_client).set({'lead_agent_key_id': key_id}, merge=True)
+
+
+def clear_lead_agent_for_deleted_key(uid: str, key_id: str, *, firestore_client: Any = None) -> None:
+    """Best effort: readers already treat a pointer to a deleted key as unset."""
+    try:
+        user_ref = _user_ref(uid, firestore_client)
+        snapshot = user_ref.get()
+        if snapshot.exists and (snapshot.to_dict() or {}).get('lead_agent_key_id') == key_id:
+            user_ref.update({'lead_agent_key_id': None})
+    except Exception as e:
+        logger.warning('Failed to clear lead agent uid=%s key_id=%s: %s', uid, key_id, type(e).__name__)
+
+
+def save_voice_inbox_config(
+    uid: str,
+    key_id: str,
+    mode: str,
+    *,
+    webhook_url: Optional[str] = None,
+    webhook_secret: Optional[str] = None,
+    firestore_client: Any = None,
+) -> None:
+    _key_ref(key_id, firestore_client).update(
+        {
+            'voice_inbox.mode': mode,
+            'voice_inbox.webhook_url': webhook_url,
+            'voice_inbox.webhook_secret': encryption.encrypt(webhook_secret, uid) if webhook_secret else None,
+            'voice_inbox.last_delivery_error': None,
+            'voice_inbox.updated_at': datetime.now(timezone.utc),
+        }
+    )
+
+
+def webhook_secret(uid: str, key_data: Dict[str, Any]) -> Optional[str]:
+    stored = voice_inbox_config(key_data).get('webhook_secret')
+    secret = encryption.decrypt(stored, uid) if isinstance(stored, str) else None
+    # decrypt() hands back its input when it fails; never sign with ciphertext.
+    return secret if secret and secret.startswith('whsec_') else None
+
+
+def record_agent_seen(key_id: str, *, adopt_long_poll: bool = False, firestore_client: Any = None) -> None:
+    """Stamp a pull request from the agent; a first wait also selects long-poll mode."""
+    ref = _key_ref(key_id, firestore_client)
+    patch: Dict[str, Any] = {'voice_inbox.last_seen_at': datetime.now(timezone.utc)}
+    if adopt_long_poll:
+        snapshot = ref.get()
+        if snapshot.exists and not voice_inbox_config(snapshot.to_dict() or {}).get('mode'):
+            patch['voice_inbox.mode'] = 'long_poll'
+    _update_if_present(ref, patch)
+
+
+def record_delivery_error(key_id: str, error: Optional[str], *, firestore_client: Any = None) -> None:
+    _update_if_present(_key_ref(key_id, firestore_client), {'voice_inbox.last_delivery_error': error})
+
+
+def _update_if_present(ref: Any, patch: Dict[str, Any]) -> None:
+    try:
+        ref.update(patch)
+    except NotFound:
+        # The key was revoked after this request authenticated.
+        logger.info('voice inbox key no longer exists')

@@ -39,6 +39,17 @@ def test_confirmations_are_capped_and_base_survives():
     assert row['speaker_embedding_base'] == [1.0, 0.0]
 
 
+@pytest.mark.parametrize('enrolled', [None, 'wespeaker-voxceleb-resnet34-LM:v2'])
+def test_a_pool_names_its_model_only_when_the_enrollment_does(enrolled):
+    owner = {'speaker_embedding': [1.0, 0.0], 'speaker_embedding_model_version': enrolled}
+    store = StrictFirestore({USER: owner})
+    for conversation in ('c1', 'c2'):
+        voice_profiles.add_owner_voice_confirmation(
+            'u', [0.0, 1.0], _pool, conversation_id=conversation, firestore_client=store
+        )
+        assert store.rows[USER]['speaker_embedding_model_version'] == enrolled
+
+
 def test_a_newer_enrollment_replaces_the_base():
     store = StrictFirestore({USER: {'speaker_embedding': [1.0, 0.0]}})
     voice_profiles.add_owner_voice_confirmation('u', [0.0, 1.0], _pool, conversation_id='c1', firestore_client=store)

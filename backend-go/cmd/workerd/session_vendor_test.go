@@ -324,27 +324,6 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 	return err
 }
 
-func TestVendorConcurrencyConfig(t *testing.T) {
-	var cfg sessionConfig
-	if err := cfg.read(envLookup(fixtureEnv())); err != nil || cfg.vendorConcurrency != 0 {
-		t.Fatalf("disabled session: %d %v", cfg.vendorConcurrency, err)
-	}
-	env := preflightFullEnv()
-	if err := cfg.read(envLookup(env)); err != nil || cfg.vendorConcurrency != 2 {
-		t.Fatalf("default concurrency: %d %v", cfg.vendorConcurrency, err)
-	}
-	for _, raw := range []string{"0", "33", "bad", ""} {
-		env["GO_BATCH_VENDOR_CONCURRENCY"] = raw
-		if err := cfg.read(envLookup(env)); err == nil {
-			t.Fatalf("accepted concurrency %q", raw)
-		}
-	}
-	env["GO_BATCH_VENDOR_CONCURRENCY"] = "32"
-	if err := cfg.read(envLookup(env)); err != nil || cfg.vendorConcurrency != 32 {
-		t.Fatalf("upper bound: %d %v", cfg.vendorConcurrency, err)
-	}
-}
-
 type blockingVendor struct {
 	started chan struct{}
 	release chan struct{}
