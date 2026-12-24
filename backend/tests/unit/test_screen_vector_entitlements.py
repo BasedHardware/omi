@@ -1,5 +1,6 @@
 """The three screen-vector consumers share billed identity, never a stored-price guess."""
 
+import json
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -133,6 +134,58 @@ async def test_early_exits_do_not_read_any_authority(state, monkeypatch, header,
     await desktop_proxy._enforce_managed_plan_gate('synthetic', 'models/gemini-embedding-001:embedContent', header)
     state.db.assert_not_called()
     state.provider.assert_not_called()
+
+
+def _document_batch(task_type='RETRIEVAL_DOCUMENT'):
+    return json.dumps({'requests': [{'content': {'parts': [{'text': 'frame'}]}, 'taskType': task_type}]}).encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'stored,billed_price,allowed',
+    [(None, None, False), ('plus', 'price_ladder_0', False), ('plus', LEGACY, True)],
+)
+async def test_document_embedding_needs_the_capability_without_any_client_header(state, stored, billed_price, allowed):
+    if stored is None:
+        state.stored = None
+    else:
+        state.billed = billed(billed_price)
+    if allowed:
+        await desktop_proxy._refuse_unentitled_document_embedding('synthetic', 'batchEmbedContents', _document_batch())
+        return
+    with pytest.raises(HTTPException) as error:
+        await desktop_proxy._refuse_unentitled_document_embedding('synthetic', 'batchEmbedContents', _document_batch())
+    assert error.value.status_code == 402
+    assert error.value.detail['reason'] == 'ladder_pro_required'
+
+
+@pytest.mark.asyncio
+async def test_document_embedding_with_an_unreadable_plan_is_not_sent(state):
+    state.db.side_effect = RuntimeError('unavailable')
+    with pytest.raises(HTTPException) as error:
+        await desktop_proxy._refuse_unentitled_document_embedding('synthetic', 'batchEmbedContents', _document_batch())
+    assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'uid,task_type,byok,kill',
+    [
+        ('synthetic', 'RETRIEVAL_QUERY', False, None),
+        ('synthetic', 'RETRIEVAL_DOCUMENT', True, None),
+        ('synthetic', 'RETRIEVAL_DOCUMENT', False, 'false'),
+        (desktop_proxy.RELEASE_PROBE_UID, 'RETRIEVAL_DOCUMENT', False, None),
+    ],
+)
+async def test_search_own_key_probe_and_kill_switch_read_no_plan(state, monkeypatch, uid, task_type, byok, kill):
+    state.stored = None
+    monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda _: 'key' if byok else None)
+    monkeypatch.setattr(desktop_proxy, 'get_byok_uid', lambda: 'synthetic')
+    monkeypatch.setattr(desktop_proxy, 'has_validated_byok_keys', lambda: byok)
+    if kill:
+        monkeypatch.setenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', kill)
+    await desktop_proxy._refuse_unentitled_document_embedding(uid, 'batchEmbedContents', _document_batch(task_type))
+    state.db.assert_not_called()
 
 
 def test_cache_freshness_scope_invalidation_and_force_refresh(state):

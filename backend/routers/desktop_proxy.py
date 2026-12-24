@@ -1138,6 +1138,7 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         telemetry.action = action
         telemetry.payer = 'omi' if model == LUNA_MODEL else ('byok' if get_byok_key('gemini') else 'omi')
         desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body, request.headers)
+        await _refuse_unentitled_document_embedding(uid, action, body)
         if llm_stub_enabled():
             body_text = body.decode('utf-8', errors='replace')
             telemetry.provider = 'offline_stub'
@@ -1395,8 +1396,9 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
 
 
 # Existing generate/stream gates retain their managed-compute authority.
-# Embedding refusal instead uses the catalog capability and exact client opt-in:
-# old clients retain proxy access, and validated Gemini BYOK stays exempt.
+# Embedding refusal instead uses the catalog capability: every embedding from a
+# client that opted in, and document embeddings from any client. Search queries
+# from old clients retain proxy access, and validated Gemini BYOK stays exempt.
 _PLAN_GATED_PROXY_GENERATE_ACTIONS = frozenset({'generateContent', 'streamGenerateContent'})
 _PLAN_GATED_PROXY_EMBED_ACTIONS = frozenset({'embedContent', 'batchEmbedContents'})
 # generate/stream stay gated unconditionally (S14, already live in prod).
@@ -1414,6 +1416,36 @@ def _plan_gate_detail(decision: Decision) -> dict[str, str]:
     elif decision.reason == 'cloud_admission_refused':
         detail.update(trigger='usage_budget')
     return detail
+
+
+async def _require_cloud_screen_vectors(uid: str) -> None:
+    try:
+        entitlement = await _cloud_screen_entitlements(uid)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='plan authorization is temporarily unavailable') from error
+    if entitlement['capabilities']['cloud_screen_vectors']:
+        return
+    raise HTTPException(
+        status_code=402,
+        detail={
+            'error': 'plan_gated',
+            'plan_type': entitlement['plan_id'],
+            'reason': 'ladder_pro_required',
+            'trigger': 'screen_context',
+            'upgrade_plan': 'operator',
+        },
+    )
+
+
+async def _refuse_unentitled_document_embedding(uid: str, action: str, body: bytes) -> None:
+    """Keep document embeddings from plans without cloud screen vectors, whatever headers the client sent."""
+    if os.getenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', 'true') == 'false' or uid == RELEASE_PROBE_UID:
+        return
+    if not desktop_ocr_embedding.ocr_document_embedding(action, body):
+        return
+    if get_byok_key('gemini') and has_validated_byok_keys() and get_byok_uid() == uid:
+        return
+    await _require_cloud_screen_vectors(uid)
 
 
 async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str | None = None) -> None:
@@ -1436,22 +1468,8 @@ async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str 
     if action in _PLAN_GATED_PROXY_EMBED_ACTIONS:
         if funding_owner == 'byok' and has_validated_byok_keys() and get_byok_uid() == uid:
             return
-        try:
-            entitlement = await _cloud_screen_entitlements(uid)
-        except Exception as error:
-            raise HTTPException(status_code=503, detail='plan authorization is temporarily unavailable') from error
-        if entitlement['capabilities']['cloud_screen_vectors']:
-            return
-        raise HTTPException(
-            status_code=402,
-            detail={
-                'error': 'plan_gated',
-                'plan_type': entitlement['plan_id'],
-                'reason': 'ladder_pro_required',
-                'trigger': 'screen_context',
-                'upgrade_plan': 'operator',
-            },
-        )
+        await _require_cloud_screen_vectors(uid)
+        return
     decision = await run_blocking(
         db_executor,
         authorize_managed_compute,
