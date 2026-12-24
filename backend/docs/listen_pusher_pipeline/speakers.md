@@ -22,40 +22,18 @@ See [quality, privacy and release contract](../runbooks/speaker-auto-enroll.md).
 
 ## Recurring voice privacy scrub
 
-A privacy opt-out commits consent, revokes indexed recurring profiles and records
-pending transcript cleanup in the same transaction. The toggle skips empty indexes. Removing the last profile outside opt-out sets `speaker_recurring_revoked_links`
-so the next opt-out can consume that marker and scrub remaining links once. Read and processing-write filters enforce revocation immediately.
+A privacy opt-out atomically commits consent, revokes indexed profiles and records pending cleanup.
+Read and processing-write filters enforce revocation immediately. Removing the last profile outside
+opt-out sets `speaker_recurring_revoked_links` for the next opt-out. Empty indexes alone never trigger a scan.
 
-Earlier writers stored an empty map both after successful cleanup and after
-revocations that left transcript links. New writers store null when clearing
-the last profile. Each scheduled tick spends up to five seconds of its 45-second
-budget retiring up to 20 legacy maps under the account write fence. For owners
-who still allow retention it sets the revoked-links marker for a future opt-out.
-For withdrawn consent it queues one resumable scrub unless work is already
-pending. A previously cleaned legacy account can therefore get one redundant
-scan. A retry preserves the current cursor. The zero-budget switch also stops
-legacy discovery.
-Synchronous voice profile settings still attempt cleanup inline. If that cleanup
-fails after the commit, a retry or scheduled sweep can pick up the persisted job.
+`POST /v1/users/private-cloud-sync` returns after commit by default. The transaction has 20 seconds
+from request start. Unavailable or expired writes return `503 privacy_write_unavailable` with
+`Retry-After: 1`. Phase logs include a trace ID, elapsed time and page and document counts without content.
 
-`POST /v1/users/private-cloud-sync` gives the consent transaction up to 20 seconds
-from request start. An unavailable or expired write returns
-`503 privacy_write_unavailable` with `Retry-After: 1`. With cleanup deferral
-enabled the success response follows the consent commit without waiting for a
-transcript scan. Content-free phase logs carry a request trace ID, elapsed time
-and page and document counts.
-
-The production `recurring-voice-privacy-scrub` Scheduler job invokes the
-OIDC-protected sweep on `backend-sync-backfill` once a minute. A tick has a 45-second
-budget. It pages past fenced owners, advances only through confirmed conversation
-writes and saves the cursor only for the job it read. The Firestore deletion
-fence still governs every transcript write and cursor update.
-
-`PRIVACY_SCRUB_BUDGET_SECONDS` defaults to 15 seconds per owner's scheduled
-transcript scan, excluding checkpoint time, and is capped at 41 seconds.
-Only after legacy migration, set `0` on both services to restore inline cleanup
-and pause scheduled scans. Pending jobs remain retryable.
-See [rollout and rollback](changes/2026-12-15-recurring-voice-privacy-scrub.md).
+The scheduled scrub resumes from confirmed writes under the deletion fence. Synchronous profile
+settings still attempt cleanup inline. Retries or the scheduled job can resume unfinished work.
+Use `PRIVACY_SCRUB_BUDGET_SECONDS=0` only after legacy migration finishes.
+See [migration, scheduling and rollback](changes/2026-12-15-recurring-voice-privacy-scrub.md).
 
 ## Same-provider speaker scope preservation and successor replay deduplication
 
