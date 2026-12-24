@@ -255,37 +255,37 @@ async def _registration_window(
     uid, conversation_id, row, job_id, generation, epoch
 ) -> Literal['ready', 'wait', 'expired']:
     """Wait before processing words. Audio-only captures keep their separate recovery path."""
-
-    async def wait_over():
-        return _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id))
-
-    if (
-        not row.get('record_audio_closed')
-        and row.get('transcript_segments')
-        and _record_registration_required(row)
-        and not _record_registration_required({**row, 'record_audio_closed': True})
-    ):
-        # Only the close is missing. The listen session writes it about a second after it asks for this finish.
-        return 'ready' if await wait_over() else 'wait'
+    # Go holds the words, and only the close or the reconnect record is missing. The listen session writes the close
+    # about a second after it asks for this finish; one that died, or never had a record, writes neither.
+    unproven = row.get('transcript_segments') and not _record_registration_required(
+        {**row, 'record_audio_closed': True, listen_reconnect.FIELD: listen_reconnect.producer(row) or {'version': 1}}
+    )
     if not (
         _record_registration_required(row)
         and server_batch_owned(row)
-        and row.get('server_batch_audio_received') is True
-        and not server_batch_has_retained_audio(row)
-        and (not row.get('server_batch_audio_closed') or row.get('transcript_segments'))
+        and (
+            unproven
+            or (
+                row.get('server_batch_audio_received') is True
+                and not server_batch_has_retained_audio(row)
+                and (not row.get('server_batch_audio_closed') or row.get('transcript_segments'))
+            )
+        )
         and row.get('private_cloud_sync_enabled')
         and not row.get('deleted')
         and not row.get('is_locked')
     ):
         return 'ready'
-    if not await wait_over():
+    if not _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id)):
         return 'wait'
     from database.server_batch_audio import close_missing_window
 
     if not await run_blocking(db_executor, close_missing_window, uid, conversation_id, job_id, generation, epoch):
         return 'wait'
     RECORD_LIVE_AUDIO_MISSING.inc()
-    logger.warning('event=server_batch_finalization outcome=missing_first_window')
+    logger.warning(
+        'event=server_batch_finalization outcome=%s', 'unproven_live_audio' if unproven else 'missing_first_window'
+    )
     return 'expired'
 
 

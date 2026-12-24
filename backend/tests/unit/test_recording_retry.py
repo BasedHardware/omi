@@ -169,6 +169,13 @@ def test_a_missing_reconnect_record_stops_mattering_after_a_day(client, record, 
     assert recording_retry.can_release(row) is released
 
 
+@pytest.mark.parametrize('days, received, released', [(2, False, True), (0, False, False), (2, True, False)])
+def test_a_missing_close_stops_mattering_after_a_day(client, days, received, released):
+    row = client.rows[ROW]
+    row.update(record_audio_closed=None, server_batch_audio_received=received, finished_at=NOW - timedelta(days=days))
+    assert recording_retry.can_release(row) is released
+
+
 @pytest.mark.parametrize('record', [True, False])
 @pytest.mark.parametrize(
     'stored',

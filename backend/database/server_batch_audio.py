@@ -46,7 +46,6 @@ def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, fir
         if (
             row.get('finalization_job_id') != job_id
             or not server_batch_owned(row)
-            or row.get('server_batch_audio_received') is not True
             or has_retained_audio(row)
             or any(row.get(k) for k in ('deleted', 'discarded', 'is_locked', 'uses_custom_stt'))
             or not row.get('private_cloud_sync_enabled')

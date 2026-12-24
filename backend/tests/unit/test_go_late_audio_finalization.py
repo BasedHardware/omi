@@ -33,7 +33,6 @@ GO_ONLY = {
     [
         ({}, True),
         ({GO_SESSION_BINDING: None}, False),
-        ({listen_reconnect.FIELD: None}, False),
         ({'uses_custom_stt': True, 'record_upload_revision': 1}, True),
         ({'server_batch_audio_start': 1.0, 'server_batch_audio_end': 9.0, 'has_content': False}, False),
         ({'record_upload_revision': 1}, False),
@@ -46,7 +45,6 @@ GO_ONLY = {
     ids=[
         'go only',
         'no go session',
-        'no reconnect producer',
         'custom speech',
         'live audio bounds',
         'accepted pusher upload',
@@ -72,10 +70,20 @@ async def test_go_only_row_owes_no_live_registration(harness, monkeypatch, initi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('initial', [ConversationStatus.processing, ConversationStatus.completed])
-@pytest.mark.parametrize('closes', [True, False])
-async def test_go_words_wait_for_the_recording_to_close(harness, monkeypatch, initial, closes):  # noqa: F811
+@pytest.mark.parametrize(
+    'missing, closes',
+    [
+        ({'record_audio_closed': None}, True),
+        ({'record_audio_closed': None}, False),
+        ({listen_reconnect.FIELD: None}, False),
+        ({'record_audio_closed': None, listen_reconnect.FIELD: None}, False),
+    ],
+    ids=['closes in time', 'never closes', 'no reconnect record', 'neither'],
+)
+async def test_go_words_wait_for_the_recording_to_close(harness, monkeypatch, initial, missing, closes):  # noqa: F811
     """The finish can arrive a second before the close. Four tries in that second used to fail the recording for good."""
-    store, paid, _, waits = _worker(harness, monkeypatch, initial, {'record_audio_closed': None}, record=True)
+    store, paid, registrations, waits = _worker(harness, monkeypatch, initial, missing, record=True)
+    count = finalizer.RECORD_LIVE_AUDIO_MISSING._value.get()
     _, row = harness
     assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
     assert waits == [True] and not paid
@@ -83,16 +91,31 @@ async def test_go_words_wait_for_the_recording_to_close(harness, monkeypatch, in
         row['record_audio_closed'] = True
         for _ in range(2):  # A repeated delivery must not pay again.
             assert await _finalize() is finalizer.ConversationFinalizationDisposition.completed
-        assert waits == [True]
-        assert paid == [True] * (initial is ConversationStatus.processing)  # A finished row has its notes already.
-        return
+    else:
+        store.rows[JOB]['live_archive_wait_started_at'] = datetime.now(timezone.utc) - timedelta(minutes=11)
+        assert await _finalize() is finalizer.ConversationFinalizationDisposition.completed
+        token = (row.get(listen_reconnect.FIELD) or {}).get('token')
+        late = server_batch_audio.note_server_batch_audio('u', 'n', 1, 58, producer_token=token, firestore_client=store)
+        assert late is False and 'server_batch_audio_start' not in store.rows[ROW]
+    assert waits == [True] and not registrations
+    assert paid == [True] * (initial is ConversationStatus.processing)  # A finished row has its notes already.
+    assert finalizer.RECORD_LIVE_AUDIO_MISSING._value.get() == count + (not closes)
+
+
+@pytest.mark.asyncio
+async def test_live_audio_that_lands_during_the_wait_is_registered(harness, monkeypatch):  # noqa: F811
+    missing = {listen_reconnect.FIELD: None}
+    store, paid, registrations, _ = _worker(harness, monkeypatch, ConversationStatus.processing, missing, record=True)
+    _, row = harness
+    assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
     store.rows[JOB]['live_archive_wait_started_at'] = datetime.now(timezone.utc) - timedelta(minutes=11)
-    refused = finalizer.RECORD_REGISTER_REFUSED._value.get()
-    monkeypatch.setattr(finalizer, 'register_recording', lambda *_a, **_kw: False)
-    with pytest.raises(finalizer.ConversationFinalizationError):
-        await _finalize()
-    assert finalizer.RECORD_REGISTER_REFUSED._value.get() == refused + 1
-    assert waits == [True]  # No second wait: past ten minutes it fails as an open recording always did.
+    assert server_batch_audio.note_server_batch_audio('u', 'n', 1, 58, firestore_client=store) is True
+    # The admission snapshot is older than the commit. The close must see it and leave the audio owed.
+    assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
+    assert not paid and not store.rows[ROW].get('server_batch_audio_closed')
+    row.update(store.rows[ROW])
+    assert await _finalize() is finalizer.ConversationFinalizationDisposition.completed
+    assert [r['server_batch_audio_end'] for r in registrations] == [58]
 
 
 LATE = {'server_batch_audio_received': True, 'record_upload_revision': 1}

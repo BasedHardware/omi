@@ -51,16 +51,13 @@ def card_patch(card):
 def _owes_audio(row):
     """Audio the server still has to transcribe. Clearing the failure would drop that debt.
 
-    The finalizer accepts "Go holds it all" only with a reconnect record, which some recordings never got. A day
-    after the end no listen session can still hold frames, so then the missing record proves nothing either way.
+    The finalizer accepts "Go holds it all" only with a reconnect record and a close, which some recordings never got.
+    A day after the end no listen session can still hold frames, so then a missing one proves nothing either way.
     """
     end = row.get('finished_at')
-    if (
-        isinstance(end, datetime)
-        and end < datetime.now(timezone.utc) - timedelta(days=1)
-        and not listen_reconnect.producer(row)
-    ):
-        row = {**row, listen_reconnect.FIELD: {'version': 1, 'phase': 'ended'}}
+    if isinstance(end, datetime) and end < datetime.now(timezone.utc) - timedelta(days=1):
+        ended = listen_reconnect.producer(row) or {'version': 1, 'phase': 'ended'}
+        row = {**row, 'record_audio_closed': True, listen_reconnect.FIELD: ended}
     return _record_registration_required(row)
 
 
