@@ -374,6 +374,19 @@
   ],
   "dynamic": [
     {
+      "site": "backend/database/stuck_people.py",
+      "expression": "COLLECTIONS['jobs'][0]",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "SCA-6004",
+      "unit": "one hourly stuck-people measurement pass",
+      "reads_per_unit_budget": 20000,
+      "reads_per_day_budget": 480000,
+      "basis": "planning-bound",
+      "source": "SCA-6004. One job read per person and held state, plus one where the state has no capture time, on the existing hourly census request. About 11,500 reads a pass at the 2026-12-22 stock (276,000 a day). MAX_READS_PER_PASS caps a pass at 20,000; an over-budget pass publishes nothing. BATCH_CENSUS_EXPORT_ENABLED=false stops it.",
+      "retention": "Read-only: the pass writes and deletes no job row. Rows keep the batch pipeline's existing lifecycle.",
+      "reviewed": "2026-12-23"
+    },
+    {
       "site": "backend/utils/batch_pipeline/retention.py",
       "expression": "f'{store.namespace}_artifacts'",
       "collection_pattern": "batch_pipeline_*_artifacts",
