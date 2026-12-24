@@ -19,7 +19,14 @@ from prometheus_client import Counter
 from config.batch_conversation_speakers import batch_unit_scope
 from config.refactor_modes import default_on
 from database import conversations as conversations_db
-from database import audio_purge, conversation_tombstones, legal_holds, session_audio_purge_jobs, transcript_pointer
+from database import (
+    audio_purge,
+    conversation_tombstones,
+    legal_holds,
+    record_projection_rebuild,
+    session_audio_purge_jobs,
+    transcript_pointer,
+)
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
@@ -380,11 +387,20 @@ class _Save:
                         audio_purge.delete_generation(blob)
                     except NotFound:
                         pass  # Another erasure was first.
+            self._relist()
             for key in {key for key, _ in self.unchecked}:
                 if self.states.pop(key, None) == 'saved':
                     self.counts['stored'] -= 1
         self.unchecked = []
         return refusal, level
+
+    def _relist(self) -> None:
+        """A save running beside this one may have listed what was just erased, and one listed object that is gone
+        keeps the whole recording from playing. The repair waits until the owner's sync is on again."""
+        try:
+            record_projection_rebuild.mark_due(self.uid, self.target)
+        except Exception as error:  # The erasure stands: a repeated save would find nothing left to erase.
+            logger.warning('event=go_session_audio outcome=relist_failed exception_type=%s', type(error).__name__)
 
     def _moved(self) -> str | None:
         """Only a target that is still the same live conversation after a write may be recorded."""

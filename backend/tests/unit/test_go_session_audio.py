@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.api_core.exceptions import NotFound, PreconditionFailed, ServiceUnavailable
 import pytest
 
-from database import _client
+from database import _client, record_projection_rebuild as record_projection_jobs
 from routers import enrichment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import go_session, go_session_audio, piece_audio, record_projection_rebuild
@@ -132,7 +132,7 @@ class _World:
                 },
             }
         )
-        self.staged, self.bucket, self.projected = {}, Bucket(), []
+        self.staged, self.bucket, self.projected, self.relisted = {}, Bucket(), [], []
         self.states, self.finished, self.gone, self.routed = {}, 0, False, True
         self.fetches, self.fetch_error, self.on_fetch, self.on_settle = [], None, None, None
         self.chunks, self.asked, self.old_workerd = [], [], False
@@ -235,6 +235,7 @@ def world(monkeypatch):
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: b'opus' + pcm)
     project = lambda uid, cid, _row, on_listing: (on_listing(), world.projected.append((uid, cid)))
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', project)
+    monkeypatch.setattr(record_projection_jobs, 'mark_due', lambda uid, cid: world.relisted.append((uid, cid)))
     return world
 
 
@@ -658,6 +659,15 @@ def test_tail_uses_only_the_suffix_and_sync_off_erases_only_that_generation(worl
     assert save() == {'stored': 0, 'sync_off': 1}
     assert world.bucket.names == {name}
     assert world.states == dict.fromkeys(KEYS, 'sync_off')
+    # Another save may have listed what this one erased: the list is rebuilt once sync is on again.
+    assert world.relisted == [(UID, CID)]
+
+
+def test_an_erased_piece_stays_erased_when_the_list_repair_cannot_be_queued(world, monkeypatch):
+    monkeypatch.setattr(record_projection_jobs, 'mark_due', Mock(side_effect=ServiceUnavailable('busy')))
+    world.bucket.after = lambda *_: world.user.update(private_cloud_sync_enabled=False)
+    assert save() == {'stored': 0, 'sync_off': 1}
+    assert not world.bucket.names
 
 
 @pytest.fixture
