@@ -352,6 +352,7 @@ def test_the_language_probe_of_the_old_route_is_checked_and_paid_once(
     assert recover(recovery) == outcome
     assert world.posts == posts and blocked == ([MARKS[mark][2]] if mark else [])
     fallback.assert_not_called()
+    assert refused_for_good(row(client)) is (mark == 'covered')
     if mark is None:
         return
     # A paid probe ends the attempt. An attempt that sent nothing runs once the marks allow it.
