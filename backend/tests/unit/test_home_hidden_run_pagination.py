@@ -1123,13 +1123,16 @@ def test_later_marker_group_retries_before_any_page_is_returned(monkeypatch, rou
     assert len(attempts) == 2
 
 
-@pytest.mark.parametrize('size,scan_seconds', [(100, 22.6), (200, 21.4)])
-def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, scan_seconds):
+@pytest.mark.parametrize(
+    'size,scan_seconds,hidden,upper_bound',
+    [(100, 22.6, 0, 24), (200, 21.4, 0, 24), (50, 18.8, 315, 21), (50, 22.6, 300, 24)],
+)
+def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, scan_seconds, hidden, upper_bound):
     from utils.other.list_budget import ListReadBudget
 
     from types import SimpleNamespace
 
-    data, visible = owner(before=size + 2, hidden=0, after=0)
+    data, visible = owner(before=0, hidden=hidden, after=size + 2)
     query = CountingQuery(data)
     query.markers.update({visible[2], visible[size - 2]})
     elapsed = 0.0
@@ -1137,7 +1140,7 @@ def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, sca
 
     def delay(_):
         nonlocal elapsed
-        elapsed += scan_seconds / (size + 2)
+        elapsed += scan_seconds / (size + 2 + hidden)
 
     # A delayed database call costs 253 ms, including the empty-history probe.
     def latency(fn):
@@ -1171,9 +1174,9 @@ def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, sca
     monkeypatch.setattr(query, 'on_read', delay)
     monkeypatch.setattr(db, 'db', query)
     monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
-    page, response = call_route(routes, limit=size, statuses='')
+    page, response = call_route(routes, limit=size, statuses='processing,completed' if hidden else '')
     assert [r['id'] for r in page] == [key for key in visible if key not in query.markers]
-    assert elapsed < 24
+    assert elapsed < upper_bound
     assert 'X-Omi-List-Truncated' not in response.headers
 
 
