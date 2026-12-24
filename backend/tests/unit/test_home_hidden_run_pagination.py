@@ -1253,6 +1253,59 @@ def test_marker_refill_resumes_after_last_verified_row(monkeypatch, routes, hybr
     assert [row['id'] for row in resumed] == visible[5:9]
 
 
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+@pytest.mark.parametrize('compact', [True, False])
+def test_standard_home_marker_deadline_after_leading_gap(monkeypatch, routes, hybrid, mode, compact):
+    data, hybrid['cutoff'], visible = recent_owner(recent_visible=60, recent_hidden=0, tail_visible=0, tail_hidden=0)
+    stamp_compact_rows(monkeypatch, data)
+    data[0].pop(list_transcript.FIELD)
+    data[0]['updated_at'] = data[0]['created_at']
+    query = CountingQuery(data)
+    query.markers = {visible[1], visible[50]}
+    monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: 22.5)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    collection = query.collection
+    attempts = []
+
+    def collections(name):
+        ref = collection(name)
+        if name == 'deleted_conversations':
+            where = ref.where
+
+            def interrupted(*, filter):
+                if filter.value[0].id == visible[50]:
+                    attempts.append(1)
+                    raise DeadlineExceeded('marker refill')
+                return where(filter=filter)
+
+            ref.where = interrupted
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    request = home_request(mode, compact=compact)
+    if not compact:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, request=request, limit=50)
+        assert error.value.status_code == 503
+    else:
+        body, response = call_route(routes, request=request, limit=50)
+        assert [row['id'] for row in body] == visible[:1] + visible[2:50]
+        assert 'home_list_transcript_evidence' not in body[0]
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert response.headers['X-Omi-Has-More'] == 'true'
+        assert response.headers['X-Omi-Conversation-Page-Size'] == '50'
+        monkeypatch.setattr(query, 'collection', collection)
+        monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: budget())
+        resumed, _ = call_route(routes, request=request, limit=50, cursor=response.headers['X-Omi-Next-Cursor'])
+        assert [row['id'] for row in resumed] == visible[51:]
+    assert len(attempts) == 2
+    assert meter.used_deadline_queries and meter.truncated
+
+
 def test_incomplete_marker_response_in_indexed_tail_still_fails_closed(monkeypatch, routes, hybrid):
     data, cutoff, visible = recent_owner(recent_visible=2, recent_hidden=0, tail_visible=4, tail_hidden=0)
     hybrid['cutoff'] = cutoff
