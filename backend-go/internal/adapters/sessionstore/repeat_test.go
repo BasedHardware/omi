@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -310,9 +311,64 @@ func TestRepeatCandidatesKeepTheirScope(t *testing.T) {
 	if got := f.candidates(1061, 1100, repeatContent("z"), nil); len(got) != 0 {
 		t.Fatalf("audio outside the capture was offered: %v", got)
 	}
-	// An upload's own earlier attempt is not a repeat of itself.
-	if got := f.candidates(1010, 1050, repeatContent("a"), nil); len(got) != 0 {
-		t.Fatalf("own content offered: %v", got)
+}
+
+// B+C covers B and its new audio C fails. The retry must cut B+C the same way, or its receipt refuses it for good.
+func TestRetryOfAFailedUploadIsCutByItsOwnReceipt(t *testing.T) {
+	f := newRepeatFixture(t)
+	f.s.SecondTranscriber = true
+	raw, err := os.ReadFile("../sessionprivacy/migrations/005_refused_staging.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.s.pool.Exec(t.Context(), string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	held := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
+	if _, err = f.admit(repeatContent("A+B"), []session.Chunk{held}); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(held.Key)
+	tail := repeatChunk(t, repeatOwner, 1120, 1180, "C", nil)
+	first, err := f.admit(repeatContent("B+C"), []session.Chunk{tail}, held.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another upload holds C too by the time of the retry, and the owner's settings have changed.
+	later := repeatChunk(t, repeatOwner, 1120, 1240, "C+D", nil)
+	if _, err = f.admit(repeatContent("C+D"), []session.Chunk{later}); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(later.Key)
+	if _, err = f.s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='failed',settled_at=NULL WHERE chunk_key=$1`, tail.Key); err != nil {
+		t.Fatal(err)
+	}
+	changed := func(q *RepeatQuery) { q.Generation = 7 }
+	if got := f.candidates(1060, 1180, repeatContent("B+C"), changed); len(got) != 1 || got[0] != held.Key {
+		t.Fatalf("the retry was offered %v, not its receipt's own %s", got, held.Key)
+	}
+	if again, err := f.admit(repeatContent("B+C"), []session.Chunk{tail}, held.Key); err != nil || again != first {
+		t.Fatalf("retry = %s %v, first %s", again, err, first)
+	}
+	if n := f.count(`SELECT count(*) FROM session_chunks WHERE state='pending'`); n != 1 {
+		t.Fatalf("%d chunks pending after the retry; C must be transcribed", n)
+	}
+}
+
+// An upload sent whole stays whole on a retry, whatever Go has transcribed since.
+func TestRetryOfAWholeUploadIsNeverTrimmed(t *testing.T) {
+	f := newRepeatFixture(t)
+	whole := repeatChunk(t, repeatOwner, 1060, 1180, "B+C", nil)
+	if _, err := f.admit(repeatContent("B+C"), []session.Chunk{whole}); err != nil {
+		t.Fatal(err)
+	}
+	held := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
+	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{held}); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(held.Key)
+	if got := f.candidates(1060, 1180, repeatContent("B+C"), nil); len(got) != 0 {
+		t.Fatalf("offered %v to an upload whose receipt names the whole piece", got)
 	}
 }
 

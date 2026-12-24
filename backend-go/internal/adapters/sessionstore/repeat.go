@@ -30,7 +30,7 @@ type RepeatQuery struct {
 	Source, Device    string
 	Locked            bool
 	Start, End        float64
-	// ContentID excludes the chunks of this upload's own earlier attempt.
+	// ContentID names the upload, so that a retry finds its own receipt.
 	ContentID string
 }
 
@@ -50,19 +50,27 @@ const maxRepeatCandidates = 16
 // and privacy generation whose capture meets the query's. Only unbound uploads
 // with a trusted clock qualify, on both sides. Overlap in time is never proof
 // here: the edge compares the audio itself.
+//
+// A retry whose receipt exists is offered only that receipt's own chunks. Its
+// manifest is fixed, so any other cut would conflict with it on every retry and
+// its failed audio would never be transcribed. They passed the scope when it was
+// written, and a merge or a privacy change since does not alter what it holds,
+// so neither is asked again and no conversation is named for the edge to check.
 func (s *Store) RepeatCandidates(ctx context.Context, a queue.Admitting, q RepeatQuery) ([]RepeatChunk, error) {
 	if err := a.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,
-		c.object_uri||'#'||c.object_generation,c.session_id,COALESCE(s.conversation_id,'')
+	rows, err := s.pool.Query(ctx, `WITH own AS (SELECT keys FROM session_external_receipts
+		WHERE uid=$1 AND content_id=$9 AND epoch=$2::bigint)
+		SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,c.object_uri||'#'||c.object_generation,c.session_id,
+		CASE WHEN EXISTS (SELECT FROM own) THEN '' ELSE COALESCE(s.conversation_id,'') END
 		FROM sessions s JOIN session_chunks c ON c.uid=s.uid AND c.session_id=s.session_id
 		WHERE s.uid=$1 AND s.capture_start_s<$4 AND s.capture_end_s>$3
 		AND c.capture_start_s<$4 AND c.capture_start_s>$3-7200 AND c.capture_end_s>$3 AND `+repeatHeld+`
-		AND c.metadata->>'source'=$5 AND c.metadata->>'client_device_id'=$6
+		AND CASE WHEN EXISTS (SELECT FROM own) THEN EXISTS (SELECT FROM own WHERE c.chunk_key=ANY(own.keys)) ELSE
+		c.metadata->>'source'=$5 AND c.metadata->>'client_device_id'=$6
 		AND c.metadata->'is_locked'=to_jsonb($7::boolean) AND c.metadata->>'privacy_generation'=$8::bigint::text
-		AND c.metadata->>'conversation_id'='' AND c.metadata->'untrusted_capture'='false'::jsonb
-		AND NOT c.upload_ids && ARRAY(SELECT handle FROM session_external_receipts WHERE uid=$1 AND content_id=$9)
+		AND c.metadata->>'conversation_id'='' AND c.metadata->'untrusted_capture'='false'::jsonb END
 		ORDER BY c.capture_start_s,c.chunk_key LIMIT $10`,
 		a.Tenant(), q.Epoch, q.Start, q.End, q.Source, q.Device, q.Locked, q.Generation, q.ContentID, maxRepeatCandidates)
 	if err != nil {
