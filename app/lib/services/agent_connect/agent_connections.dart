@@ -5,7 +5,10 @@ import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/agent_connect/agent_prompts.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/agent_connect/zkr_share.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/utils/app_channel.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Product name; never translated.
@@ -205,9 +208,18 @@ class AgentConnections {
     this.chatGptMissingScopes = const {},
     this.claudeGrantIds = const [],
     this.museGrantIds = const [],
+    this.leadAgentKeyId,
+    this.leadAgent,
   });
 
   final List<String> chatGptGrantIds;
+
+  /// The key pendant voice questions go to, or null when Omi answers them. May belong to a key made
+  /// on the web or desktop, which has no row here.
+  final String? leadAgentKeyId;
+
+  /// The agent on this screen that holds [leadAgentKeyId], through any of its keys.
+  final KeyAgent? leadAgent;
 
   /// Live grants Claude holds (a custom connector the person approved).
   final List<String> claudeGrantIds;
@@ -251,6 +263,8 @@ class AgentConnections {
         claudeGrantIds: claudeGrantIds ?? this.claudeGrantIds,
         museGrantIds: museGrantIds ?? this.museGrantIds,
         agentKeys: agentKeys ?? this.agentKeys,
+        leadAgentKeyId: leadAgentKeyId,
+        leadAgent: leadAgent,
       );
 
   AgentConnections withoutChatGpt() => _copy(chatGptGrantIds: const [], chatGptMissingScopes: const {});
@@ -267,6 +281,7 @@ class AgentConnections {
     ConnectorAccess? chatGptAccess,
     ConnectorAccess? claudeAccess,
     ConnectorAccess? museAccess,
+    String? leadAgentKeyId,
   }) {
     final clientIds = chatGptAccess?.clientIds ?? chatGptClientIds;
     final claudeIds = claudeAccess?.clientIds ?? claudeClientIds;
@@ -301,6 +316,11 @@ class AgentConnections {
         for (final grant in live)
           if (museIds.contains(grant['client_id'])) grant['id'] as String,
       ],
+      leadAgentKeyId: leadAgentKeyId,
+      leadAgent: [
+        for (final entry in byAgent.entries)
+          if (entry.value.any((key) => key.id == leadAgentKeyId)) entry.key,
+      ].firstOrNull,
     );
   }
 }
@@ -314,6 +334,9 @@ class AgentConnectService {
     Future<McpApiKeyCreated> Function(String name)? createKey,
     Future<void> Function(String keyId)? deleteKey,
     Future<ZkrShare> Function(String secret)? share,
+    Future<String?> Function()? loadLeadAgent,
+    Future<String?> Function(String? keyId)? saveLeadAgent,
+    AppChannel Function() channel = currentAppChannel,
     String? apiBase,
   })  : _loadGrants = loadGrants ?? McpApi.getOauthGrants,
         _revokeGrant = revokeGrant ?? McpApi.revokeOauthGrant,
@@ -321,6 +344,9 @@ class AgentConnectService {
         _createKey = createKey ?? McpApi.createMcpApiKey,
         _deleteKey = deleteKey ?? McpApi.deleteMcpApiKey,
         _share = share ?? ((secret) => createZkrShare(secret, name: 'omi-mcp-key.txt')),
+        _loadLeadAgent = loadLeadAgent ?? McpApi.getLeadAgentKeyId,
+        _saveLeadAgent = saveLeadAgent ?? McpApi.setLeadAgentKeyId,
+        _channel = channel,
         _apiBase = apiBase;
 
   final Future<McpOauthGrants> Function() _loadGrants;
@@ -329,16 +355,54 @@ class AgentConnectService {
   final Future<McpApiKeyCreated> Function(String name) _createKey;
   final Future<void> Function(String keyId) _deleteKey;
   final Future<ZkrShare> Function(String secret) _share;
+  final Future<String?> Function() _loadLeadAgent;
+  final Future<String?> Function(String? keyId) _saveLeadAgent;
+  final AppChannel Function() _channel;
   final String? _apiBase;
+
+  /// Pendant voice for agents is on TestFlight only; the App Store build shows none of it.
+  bool get leadAgentEnabled => _channel() == AppChannel.beta;
 
   /// Loads what is connected. Keys an agent has replaced by using a newer one
   /// ([supersededAgentKeys]) are revoked on the way, best effort: the list already describes each
   /// agent by its newest used key, and the next load retries a delete that failed.
   Future<AgentConnections> load() async {
-    final results = await Future.wait([_loadGrants(), _loadKeys()]);
+    final uid = leadAgentEnabled ? SharedPreferencesUtil().uid : '';
+    final results = await Future.wait([_loadGrants(), _loadKeys(), _readLeadAgent()]);
     final grants = results[0] as McpOauthGrants;
     final keys = results[1] as List<McpApiKey>;
-    final superseded = supersededAgentKeys(keys);
+    final lead = results[2] as ({bool known, String? keyId});
+    var leadKeyId = keys.any((key) => key.id == lead.keyId) ? lead.keyId : null;
+    var superseded = supersededAgentKeys(keys);
+    final replacedLead = superseded.where((key) => key.id == leadKeyId).firstOrNull;
+    if (replacedLead != null) {
+      // The Lead Agent moved to a newer key: it stays the Lead Agent. Until that is saved, its old
+      // key stays too, and the next load tries again.
+      final agent = KeyAgent.fromKeyName(replacedLead.name);
+      final current = currentAgentKey([
+        for (final key in keys)
+          if (KeyAgent.fromKeyName(key.name) == agent) key,
+      ]);
+      try {
+        leadKeyId = await _saveLeadAgent(current.id);
+      } catch (e) {
+        Logger.debug('Moving the Lead Agent to its new key failed: $e');
+        superseded = [
+          for (final key in superseded)
+            if (key.id != replacedLead.id) key,
+        ];
+      }
+    }
+    if (lead.known) {
+      LeadAgentState.instance.record(leadKeyId, uid: uid);
+    } else if (leadAgentEnabled) {
+      // Never revoke what was last known to be the Lead Agent's key without moving it first.
+      final lastKnown = LeadAgentState.instance.keyIdFor(uid);
+      superseded = [
+        for (final key in superseded)
+          if (key.id != lastKnown) key,
+      ];
+    }
     if (superseded.isNotEmpty) {
       await Future.wait(superseded.map((key) => _deleteKey(key.id).catchError((Object e) {
             Logger.debug('Revoking a replaced agent key failed: $e');
@@ -354,8 +418,31 @@ class AgentConnectService {
         for (final key in keys)
           if (!gone.contains(key.id)) key
       ],
+      leadAgentKeyId: leadKeyId,
     );
   }
+
+  /// The server's Lead Agent. Unknown (App Store build, or the request failed) reads as none on
+  /// screen and leaves the phone's last answer alone; it never costs the list of connections.
+  Future<({bool known, String? keyId})> _readLeadAgent() async {
+    if (!leadAgentEnabled) return (known: false, keyId: null);
+    try {
+      return (known: true, keyId: await _loadLeadAgent());
+    } catch (e) {
+      Logger.debug('Loading the Lead Agent failed: $e');
+      return (known: false, keyId: null);
+    }
+  }
+
+  /// Sends pendant voice questions to the agent holding [keyId]; null gives them back to Omi.
+  Future<void> setLeadAgent(String? keyId) async {
+    if (!leadAgentEnabled) return;
+    final uid = SharedPreferencesUtil().uid;
+    LeadAgentState.instance.record(await _saveLeadAgent(keyId), uid: uid);
+  }
+
+  /// For an agent that already has a key but has not set up voice.
+  String voiceSetupPrompt(KeyAgent agent) => buildVoiceControlAddonPrompt(mcpServerUrl, agentName: agent.name);
 
   /// Whether anything at all reaches Omi over MCP: a live OAuth grant from any app, or any MCP key
   /// (including keys made on the web or desktop). Throws when either list cannot load, so a caller
@@ -380,7 +467,8 @@ class AgentConnectService {
 
   /// The prompt an agent receives, with a placeholder where the one-time link goes. Shown before
   /// any key exists, so opening the sheet never creates one.
-  String previewPrompt() => buildMcpKeyPrompt(_base, '<one-time secure link — made when you copy>');
+  String previewPrompt() =>
+      buildMcpKeyPrompt(_base, '<one-time secure link — made when you copy>', includeVoiceControl: leadAgentEnabled);
 
   /// Creates a key named for [agent], seals it in a one-time link, and returns the prompt that
   /// carries the link. If the link cannot be made, the new key is deleted again. Older keys stay:
@@ -389,7 +477,10 @@ class AgentConnectService {
     final created = await _createKey(agent.keyName);
     try {
       final share = await _share(created.key);
-      return PreparedAgentPrompt(prompt: buildMcpKeyPrompt(_base, share.agentLink), keyId: created.id);
+      return PreparedAgentPrompt(
+        prompt: buildMcpKeyPrompt(_base, share.agentLink, includeVoiceControl: leadAgentEnabled),
+        keyId: created.id,
+      );
     } catch (_) {
       await _deleteKey(created.id).catchError((_) {});
       rethrow;

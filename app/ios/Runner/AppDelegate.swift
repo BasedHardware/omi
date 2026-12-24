@@ -237,6 +237,12 @@ final class QuickActionsIconPatcher: NSObject {
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/bee_clipboard", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "copy", let key = call.arguments as? String else { return result(FlutterMethodNotImplemented) }
+      UIPasteboard.general.setItems([["public.utf8-plain-text": key]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+      result(nil)
+    }
     FlutterMethodChannel(name: "com.omi/disk_space", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "getFreeDiskSpaceForPath" else { return result(FlutterMethodNotImplemented) }
       guard let args = call.arguments as? [String: Any], let path = args["path"] as? String else { return result(nil) }
@@ -989,7 +995,14 @@ final class QuickActionsIconPatcher: NSObject {
     OmiBluetoothLaunchDiagnostics.record("memory_warning")
   }
 
+  func detachBleFromFlutter() {
+    guard watchRecoveryFlutterAPI != nil else { return }
+    OmiBleManager.shared.detachFlutterApi()
+    watchRecoveryFlutterAPI = nil
+  }
+
   override func applicationWillTerminate(_ application: UIApplication) {
+    detachBleFromFlutter()
     OmiBluetoothLaunchDiagnostics.record("terminate")
     QuickActionsIconPatcher.shared.stopObserving()
     OmiBleManager.shared.disconnectAllPeripherals()

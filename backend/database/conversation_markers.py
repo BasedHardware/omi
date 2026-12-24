@@ -4,6 +4,8 @@ from collections.abc import Iterable
 
 from google.cloud.firestore_v1 import FieldFilter
 
+BATCH_READ_SECONDS = 2.0
+
 
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
@@ -29,7 +31,9 @@ def has_markers(uid: str, *, client=None, budget=None) -> bool:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
-def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None, batch_get: bool = False) -> set[str]:
+def deleted_ids(
+    uid: str, ids: Iterable[object], *, client=None, budget=None, batch_get: bool = False, read_deadline=None
+) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
 
@@ -52,14 +56,20 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None, ba
     # For a full Home page with historical deletions, point misses would
     # double billed reads. Query document IDs in groups of at most 30.
     grouped = not batch_get and budget is not None and len(keys) >= 10
+    if budget is not None and budget.large_conversation_page and budget.remaining_seconds <= BATCH_READ_SECONDS:
+        # Near the deadline use one BatchGet for up to 100 keys. Charge every
+        # point read and require an explicit result even for missing keys.
+        probe = grouped = False
     size = 30 if grouped else 100
     deleted = set()
     for start in range(0, len(keys), size):
         batch = keys[start : start + size]
         refs = [markers.document(key) for key in batch]
         for attempt in range(2):
+            # An expired transcript parent cannot authorize even a retry.
+            limit = min(2.0, read_deadline.remaining()) if read_deadline is not None else 2.0
             try:
-                timeout = 2.0 if budget is None else min(2.0, budget.remaining_seconds / 2)
+                timeout = limit if budget is None else min(limit, budget.remaining_seconds / 2)
                 if timeout <= 0:
                     raise ConversationMarkersUnavailable()
                 if probe:

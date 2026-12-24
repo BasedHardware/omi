@@ -25,6 +25,13 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
    Only distribution evidence advances the baseline. A failed build can
    retry on the next batch. Manual runs remain independent.
+   During an upload key change, set the repository variable
+   `ANDROID_INTERNAL_BUILD_PAUSED=true` to omit Android from scheduled, push
+   and manual dispatches through this workflow. iOS and production continue.
+   For signer verification, dispatch only Codemagic `android-internal-auto`
+   with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
+   the AAB without uploading or issuing a distribution receipt. Verify its
+   public certificate fingerprint before restoring the previous variable state.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -99,12 +106,12 @@ Set these secrets in the GitHub `release` environment before enabling the route.
 | `APP_STORE_CONNECT_ISSUER_ID` | ASC integration issuer ID |
 | `APP_STORE_CONNECT_KEY_ID` | ASC integration key ID |
 | `APP_STORE_CONNECT_PRIVATE_KEY` | ASC integration private key, as multiline `.p8` PEM |
-| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Android also requires BigQuery job creation and read access to the Android Firebase export tables. |
+| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Android also requires BigQuery job creation and read access to the Android and iOS Firebase export tables. |
 | `POSTHOG_PERSONAL_API_KEY` | Release-health queries and updates to the three release sampling functions |
 | `APP_REVIEW_CONFIG_SUBMISSION_TOKEN` (optional) | Authenticates store-submission receipts sent by the daily production train |
 
-Optional variables are `CRASHLYTICS_BQ_PROJECT` for the iOS Crashlytics BigQuery
-export and `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
+Set `CRASHLYTICS_BQ_PROJECT=based-hardware` for the iOS realtime Firebase exports.
+Optionally set `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
 `https://api.omi.me`. An unset endpoint uses the app-review hook's default.
 The receipt sender rejects redirects. Set `TRAIN_ANDROID_AUTO_SUBMIT`
 to `false` to restore Play held mode on the direct route.
@@ -452,7 +459,11 @@ time window. A watch that starts within 30 seconds of its next window waits
 until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` on the active route to restore held mode.
-Play Console halt remains the emergency brake for live rollouts.
+A failed Play lifecycle read raises an alert and blocks observation stamps
+and increases. The train still checks health and can submit a confirmed halt
+at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
+stays parked. If Play rejects the halt, check the exact release in Play
+Console under Production → Releases → Manage release → Halt rollout.
 
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
@@ -464,7 +475,7 @@ existing releases:
 
 - On iOS, complete only an active phase after six hours. Pause immediately
   for a confirmed crash regression versus the nearest sampled older build.
-  A thin sample alone never delays the jump. A failed Crashlytics read holds.
+  A small nonzero sample alone never delays the jump. A failed Crashlytics read holds.
 - Android: the staged rollout hops one ladder step
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
@@ -519,7 +530,10 @@ before a session arrives. Compare distinct affected installs against the higher
 of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
 the reference for 1776 and 1783. Below 20 installs a rate breach holds.
 Initial admission may have zero non-test sessions. A hop requires non-test
-sessions. Stale or unreadable exports hold both stages. These checks cannot
+sessions. Both tables must have a Firebase receipt (`received_timestamp`)
+within 120 minutes. A delayed report counts for feed freshness. Its original
+`event_timestamp` determines whether it contributes to the 24-hour rates.
+Missing, stale or unreadable receipts hold both stages. These checks cannot
 expire or be bypassed with a train override.
 
 ### Ladder liveness and automatic brakes (SCA-6956)
@@ -557,8 +571,9 @@ default) from the iOS phase start or Android stage publication receipt.
 This clock runs alongside the six-hour iOS minimum. Once the deadline passes,
 the train can expand on store health alone and prints `CAPTURE HEALTH UNREADABLE`
 in the run summary. Store read failures and confirmed breaches do not expire.
-Without `CRASHLYTICS_BQ_PROJECT`, the iOS crash check reports disabled and
-cannot auto-pause a rollout.
+iOS holds admission and expansion if the project is unset, either realtime
+feed has no events across all builds in two hours, or the candidate has no
+sessions. Admission requires at least 20 distinct installations.
 
 The Android watch reconciles the observed staged version code into PostHog
 `canaryBuilds` before evaluating advancement, including when health holds the

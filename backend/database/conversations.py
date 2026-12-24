@@ -1307,6 +1307,9 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         candidates = 0
         # Leave room for marker verification and preparation even on a slow stream.
         reserve = budget.remaining_seconds / 2 if budget is not None else None
+        if budget is not None and budget.large_conversation_page:
+            # Avoid repeated half-page splits as a slow scan approaches its deadline.
+            reserve = min(reserve, conversation_markers.BATCH_READ_SECONDS)
         for _ in range(100 if uid is not None else 1):
             try:
                 doc = next(stream, None)
@@ -2516,6 +2519,13 @@ def persist_processing_result_with_lifecycle(
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
         if not multipart:
             conversation_headroom.make_space(transaction, conversation_ref, uid, existing, write_data)
+        # Processing materializes the model's False default here too, or a snapshot from before a playable-audio save
+        # set the flag. It never owns this one, so it neither adds a False nor replaces a True.
+        if existing.get('private_cloud_sync_enabled') is not False and not write_data.get('private_cloud_sync_enabled'):
+            write_data.pop('private_cloud_sync_enabled', None)
+        # Nor does it list audio. Its snapshot may predate files that a save has listed since.
+        if existing.get('audio_files'):
+            write_data.pop('audio_files', None)
         if masked_writes_enabled() or family_enabled:
             # Processing materializes the model's False default. Preserve an
             # absent STT marker when that default carries no authority change.
@@ -3672,7 +3682,21 @@ def get_mcp_conversations_by_id(
             data.pop('transcript_segments', None)
         data['id'] = doc.id
         conversations_by_id[doc.id] = data
-    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=client, budget=budget)
+    try:
+        removed = conversation_markers.deleted_ids(
+            uid,
+            list(conversations_by_id),
+            client=client,
+            budget=budget,
+            read_deadline=deadline if include_transcript else None,
+        )
+        if include_transcript and conversations_by_id:
+            deadline.remaining()
+    except transcript_multipart.MultipartReadExpired as exc:
+        if budget is None:
+            raise
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
@@ -4223,10 +4247,10 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
 
 
-def delete_conversation(uid, conversation_id, *, merged_into=None):
+def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False):
     """Delete a conversation and every subcollection underneath it.
 
-    ``merged_into`` names the row a merge moved the words to; see ``delete_document``.
+    ``merged_into`` names the row a merge moved the words to. For it and ``erase_later`` see ``delete_document``.
 
     Firestore does not cascade, and a conversation owns more than ``photos``: the per-provider
     post-processing transcripts (verbatim segment text), the Hume emotion predictions, and the
@@ -4247,7 +4271,7 @@ def delete_conversation(uid, conversation_id, *, merged_into=None):
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        delete_document(db, conversation_ref, uid, conversation_id, merged_into)
+        delete_document(db, conversation_ref, uid, conversation_id, merged_into, erase_later=erase_later)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

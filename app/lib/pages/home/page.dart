@@ -6,6 +6,7 @@
 // permission), and the static FGS call here stays an App UI handoff -- capture
 // ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
@@ -139,6 +140,7 @@ class _HomePageProductState extends State<_HomePageProduct> {
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      unawaited(LeadAgentState.instance.refresh());
       // Throttled and fail-soft: never blocks capture or the home surface.
       unawaited(DeviceCalendarService().syncIfDue());
       // Check actual system permission state — the SharedPreferences flag may
@@ -399,6 +401,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       unawaited(_maybeOfferHomePrompts());
       unawaited(_syncNotificationsTurnedOnElsewhere());
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      unawaited(LeadAgentState.instance.refresh());
       // Throttled and fail-soft: never blocks capture or the home surface.
       unawaited(DeviceCalendarService().syncIfDue());
 

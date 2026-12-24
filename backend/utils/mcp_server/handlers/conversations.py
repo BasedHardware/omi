@@ -308,16 +308,21 @@ def fetch_conversation_for_detail(
         else {}
     )
     budget_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
-    with transcript_multipart.use_document_budget(budget):
-        conversations = conversations_db.get_mcp_conversations_by_id(
-            uid,
-            [str(conversation_id)],
-            include_transcript=True,
-            include_discarded=False,
-            extra_field_paths=extra_field_paths,
-            **revision_options,
-            **budget_options,
-        )
+    try:
+        with transcript_multipart.use_document_budget(budget):
+            conversations = conversations_db.get_mcp_conversations_by_id(
+                uid,
+                [str(conversation_id)],
+                include_transcript=True,
+                include_discarded=False,
+                extra_field_paths=extra_field_paths,
+                **revision_options,
+                **budget_options,
+            )
+    except transcript_multipart.MultipartReadExpired as exc:
+        raise ToolExecutionError(
+            'Transcript revision is temporarily unavailable.', code=-32603, http_status=503
+        ) from exc
     return transcribing_hold.project(conversations[0]) if conversations else None
 
 

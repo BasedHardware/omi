@@ -40,7 +40,12 @@ from database.canonical_apply_errors import (
     CanonicalApplyAccountDeletionBlocked,
     CanonicalApplyStateUnavailable,
 )
-from database.privacy_check_metrics import POST_WINDOW_SWEEPS, PURGE_COMPLETED, observe_post_window_pending
+from database.privacy_check_metrics import (
+    POST_WINDOW_SWEEPS,
+    PURGE_COMPLETED,
+    observe_post_window_pending,
+    observe_session_audio_overdue,
+)
 from database._client import get_firestore_client
 from database import rpc_deadline
 from database import legal_holds
@@ -51,6 +56,8 @@ logger = logging.getLogger(__name__)
 COLLECTION = 'conversation_batch_purge_jobs'
 # Accepted deletes owing their cascade erasure (a collection older code never reads).
 ERASURE_COLLECTION = 'conversation_erasure_jobs'
+# Audio-only obligations of deletes and playable-audio saves (``session_audio_purge_jobs``).
+SESSION_AUDIO_COLLECTION = 'session_audio_purge_jobs'
 SEGMENTS = 'segments'
 TOMBSTONES = 'deleted_conversations'
 # Renewed by every checkpoint/unit; a dead or wedged worker loses ownership after this.
@@ -193,6 +200,8 @@ def due_jobs(
     rows = list(query.stream())
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
+    if collection == SESSION_AUDIO_COLLECTION:
+        observe_session_audio_overdue(queue, now or _now())
     return rows
 
 
@@ -759,6 +768,7 @@ def run_erasure_job(
 __all__ = [
     'COLLECTION',
     'ERASURE_COLLECTION',
+    'SESSION_AUDIO_COLLECTION',
     'RunProgress',
     'RunSuperseded',
     'accept_fields',

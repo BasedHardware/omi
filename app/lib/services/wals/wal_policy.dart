@@ -515,6 +515,11 @@ String uploadRejectionReasonForHttpException(SyncUploadHttpException error) {
   return token == WalUploadRejection.audioDecodeFailed ? WalUploadRejection.serverRefused : token;
 }
 
+/// Whether [Wal.timerStart] can be a real date. The server refuses 0 as
+/// `invalid_capture_time` (400) and reads any other time before 2024 as "now"
+/// (`is_early_capture_time`), so it never means such a file by "too old".
+bool walCaptureTimeKnown(Wal wal) => wal.timerStart >= walMinPlausibleTimerStartSeconds;
+
 /// Capture-time refusals keep their original bytes and clocks for a later
 /// server correction. Recovery needs no install migration or receipt.
 extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
@@ -543,6 +548,31 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
     await applyInvalidCaptureTimeRefusal(batchWals, generation, e);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
+  }
+
+  /// A too-old answer to a request with a file of unknown capture time (VP-04).
+  /// Such a file only looks old, so the server refused its clock: it goes on the
+  /// daily retry of refused clocks, which sorts behind all dated audio. A batch is
+  /// sent again file by file first. Returns false when every file is dated, or when the
+  /// one file still waits for a coverage answer and stays pending.
+  Future<bool> refuseUnknownCaptureTime(
+    List<Wal> batchWals,
+    int generation, {
+    Set<String>? isolateAfterRefusal,
+    Set<String>? attemptedWalIds,
+    String Function(Wal wal)? walAttemptKey,
+  }) async {
+    if (!_isCurrent(generation) || batchWals.every(walCaptureTimeKnown)) return false;
+    if (batchWals.length == 1 && syncWalHasUnresolvedCoverage(batchWals.single.filePath)) return false;
+    await handleBatchInvalidCaptureTime(
+      batchWals,
+      generation,
+      const SyncInvalidCaptureTimeException(serverReason: 'backfill_lookback_exceeded'),
+      isolateAfterRefusal: isolateAfterRefusal ?? {},
+      attemptedWalIds: attemptedWalIds ?? {},
+      walAttemptKey: walAttemptKey ?? (wal) => wal.id,
+    );
+    return true;
   }
 
   /// The single-recording retry path's share of the same verdict.

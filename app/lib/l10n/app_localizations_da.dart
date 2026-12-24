@@ -17746,4 +17746,47 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
+
+  @override
+  String get leadAgentTitle => 'Primær agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tryk på dit vedhæng og tal. $name modtager, hvad du siger, og svarer i sin egen chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name har endnu ikke gennemført stemmeopsætning. Kopier denne prompt og indsæt den i chatten med $name. Alt, hvad du siger inden da, venter.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopier prompt til stemmeopsætning';
+
+  @override
+  String get leadAgentStatusListening => 'Primær · Lytter';
+
+  @override
+  String get leadAgentStatusWebhook => 'Primær · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Primær · Sætter i kø offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Stemme klar';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Sendt til $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Sendt til $name · Leveret';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Sendt til $name · I kø';
+  }
 }

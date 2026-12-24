@@ -79,6 +79,7 @@ from utils.sync.source_reuse_decode import decode_for_intake, eligible as source
 from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult
+from utils.batch_pipeline.erased_receipt import batch_receipt_response
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
@@ -586,8 +587,7 @@ async def _probe_upload_allowance(
 ) -> allowance_hold.IntakeRefusal | None:
     """Recognize the funded gate's monthly refusal using a verified usage total."""
     if not (
-        not cloud_admission_enabled()
-        and policy.stt_route == 'parakeet'
+        policy.stt_route == 'parakeet'
         and policy.provider_reason != 'byok'
         and lane in {'fresh', 'backfill'}
         and any(item.requires_compute_admission and item.segment_id not in source_aliases for item in items)
@@ -599,7 +599,7 @@ async def _probe_upload_allowance(
     deadline = time.monotonic() + INTAKE_PROBE_SECONDS
 
     def probe():
-        if time.monotonic() >= deadline or not allowance_hold.intake_enabled():
+        if time.monotonic() >= deadline or not allowance_hold.intake_enabled() or cloud_admission_enabled(uid):
             return None
         from utils import funded_processing
         from utils.stt_cap_dispatch import funded_allowance
@@ -1741,7 +1741,7 @@ async def accept_upload(
                 batch_rollout.observe_byok_intake('python', byok_enabled, user)
             phase = 'status_read'
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
-            return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])
+            return await batch_receipt_response(store, uid, content_id, outcome['job_id'], status)
         return sync_content_in_progress_response(outcome.get('job_id'))
     except BatchPrivacyBlocked as error:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1793,7 +1793,7 @@ async def _existing_upload_response(
     if previous.get('dispatch_protocol') == 'batch_v1':
         status = await run_blocking(db_executor, durable_status, store, uid, previous['job_id'])
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return start_response(status) if status else sync_content_in_progress_response(previous['job_id'])
+        return await batch_receipt_response(store, uid, content_id, previous['job_id'], status)
     if previous.get('status') == 'completed':
         completed = await _completed_legacy_upload_response(
             store,
