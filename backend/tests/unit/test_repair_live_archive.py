@@ -775,10 +775,8 @@ def test_plain_quiet_finish(plain, prior):
         dict(discarded=True),
         dict(home_hidden=True),
         dict(home_list_visible=False),
-        dict(home_visible=False),
         dict(recording=True, claims=[]),
         dict(v3_derived=True),
-        dict(finalization_status='dead_letter'),
         dict(structured={}, transcript_segments=[word('existing', 12, 18)]),
     ],
 )
@@ -791,6 +789,24 @@ def test_unlisted_before_payment(plain, change):
     assert plain.db.rows == before
     plain.model.assert_not_called()
     plain.paid.assert_not_called()
+
+
+@pytest.mark.parametrize('structured', [{'title': 'Original', 'overview': 'Original notes'}, {'title': 'Original'}, {}])
+def test_failed_plain_row_stays_out_of_home(plain, structured):
+    # Home hides a failed plain row, but the conversation list shows it. A repair fills it in and keeps both.
+    row = plain.db.rows[ROW]
+    row.update(finalization_status='dead_letter', structured=structured)
+    row['transcript_segments'] = [word('existing', 12, 18)]
+    before = deepcopy(row)
+    assert tool.shown(row) == (True, False)
+    assert plain.run() == 'words'
+    now = plain.db.rows[ROW]
+    assert tool.shown(now) == (True, False)
+    assert now['finalization_status'] == 'dead_letter'
+    assert now['structured'].get('overview') == structured.get('overview', 'Meeting notes')
+    assert plain.item().finish(False, False) == 'notes_landed'
+    assert plain.item().finish(True, True) == 'undone'
+    assert {k: v for k, v in plain.db.rows[ROW].items() if k != tool.MARK} == before
 
 
 def test_recording_is_not_a_list_item(plain):

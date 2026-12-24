@@ -400,18 +400,26 @@ def inside_claims(row, card, cid, words, *, forecast):
             yield {**word, 'start': a, 'end': b}
 
 
-def require_visible_plain(row):
+def shown(row):
     from database import conversations, home_feed
 
     # The feed reads a projection without transcript blobs. Passing the full row
     # here can turn an expired, untitled capture into an apparently visible one.
     projected = {k: row[k] for k in home_feed.CONVERSATION_FIELDS if k in row}
+    return conversations.is_visible_conversation(row, hide_home=True), home_feed.is_home_visible(projected)
+
+
+def require_visible_plain(row):
+    filled = {
+        **row,
+        'has_content': True,
+        'structured': {'title': 'x', 'overview': 'x', **(row.get('structured') or {})},
+    }
     require(
         not any(row.get(k) for k in ('recording', 'v3_derived', 'v3_recording_ids', 'discarded'))
         and row.get('home_list_visible') is not False
-        and row.get('home_visible') is not False
-        and conversations.is_visible_conversation(row, hide_home=True)
-        and home_feed.is_home_visible(projected),
+        and shown(row)[0]
+        and shown(filled) == shown(row),
         'would_add_item',
     )
 
@@ -641,14 +649,9 @@ class Recording:
                     home_visibility_index.stamp(patch, row)
         if not patch.get('discarded', row.get('discarded')):
             patch[MARK]['state'] = 'completed'
-            patch.update(
-                {
-                    'status': 'completed',
-                    'finalization_status': 'completed',
-                    'summary_retryable': False,
-                    'v3_quiet_repair': True,
-                }
-            )
+            patch['v3_quiet_repair'] = True
+            if self.actions:
+                patch.update(status='completed', finalization_status='completed', summary_retryable=False)
             if old and not row.get('has_content'):
                 patch['has_content'] = True
             if not self.actions and (old or extra) and not has_notes(row):
@@ -658,6 +661,9 @@ class Recording:
 
                     display = projection.stamp(uid, {**row, **patch}, 'conversation')
                     patch.update({key: display[key] for key in (projection.DISPLAY, projection.VERSION)})
+            if not self.actions:
+                # Clearing a plain row's failure would put it in the Home feed, where its owner never saw it.
+                require(shown({**row, **patch}) == shown(row), 'would_add_item')
             patches.update(self.cards(mod, row, extra))
         self.commit('write', patches)
         if outcome == 'words' and len(patches) == 1 and 'structured' not in patch:
