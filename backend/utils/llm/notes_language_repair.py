@@ -58,141 +58,74 @@ def _unwrap_notes(raw: str) -> str:
     return raw
 
 
+_PROSE_KEYS = frozenset(
+    {
+        'title',
+        'overview',
+        'gist',
+        'heading',
+        'body_markdown',
+        'description',
+        'context',
+        'role',
+        'evidence',
+        'text',
+        'what',
+        'statement',
+    }
+)
+
+
+def _collect_prose(value: Any, parts: list[str], *, key: str | None = None) -> None:
+    if isinstance(value, dict):
+        for child_key, child_value in value.items():
+            _collect_prose(child_value, parts, key=child_key)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_prose(item, parts, key=key)
+    elif key in _PROSE_KEYS and isinstance(value, str) and value.strip():
+        parts.append(value)
+
+
 def _visible_text(notes: Any) -> str:
-    parts = [getattr(notes, 'title', ''), getattr(notes, 'overview', ''), getattr(notes, 'gist', '')]
-    for section in getattr(notes, 'sections', None) or ():
-        parts.extend((getattr(section, 'heading', ''), getattr(section, 'body_markdown', '')))
-    for item in getattr(notes, 'action_items', None) or ():
-        parts.append(getattr(item, 'description', ''))
-    for event in getattr(notes, 'events', None) or ():
-        parts.extend((getattr(event, 'title', ''), getattr(event, 'description', '')))
-    for insight in getattr(notes, 'insights', None) or ():
-        parts.append(getattr(insight, 'text', ''))
-    return '\n'.join(part for part in parts if isinstance(part, str) and part.strip())
+    parts: list[str] = []
+    _collect_prose(notes.model_dump(mode='json'), parts)
+    return '\n'.join(parts)
 
 
 def _mismatch(notes: Any, language: str) -> bool:
     return script_mismatch(_visible_text(notes), language)
 
 
-def _has_text(obj: Any, field: str) -> bool:
-    value = getattr(obj, field, None)
-    return isinstance(value, str) and bool(value.strip())
-
-
-def _text_kept(orig: Any, rew: Any, fields: tuple[str, ...]) -> bool:
-    return all(not _has_text(orig, field) or _has_text(rew, field) for field in fields)
-
-
-def _list_preserved(
-    orig_items: Any, rew_items: Any, *, exact: tuple[str, ...] = (), text: tuple[str, ...] = ()
-) -> bool:
-    orig_list, rew_list = list(orig_items or ()), list(rew_items or ())
-    if len(orig_list) != len(rew_list):
-        return False
-    for orig, rew in zip(orig_list, rew_list):
-        if any(getattr(orig, f, None) != getattr(rew, f, None) for f in exact):
+def _dump_preserved(orig: Any, rew: Any, *, key: str | None = None) -> bool:
+    """Every non-prose value must match verbatim and every non-empty prose field must stay non-empty."""
+    if isinstance(orig, dict):
+        if not isinstance(rew, dict) or orig.keys() != rew.keys():
             return False
-        if not _text_kept(orig, rew, text):
+        return all(_dump_preserved(orig[k], rew[k], key=k) for k in orig)
+    if isinstance(orig, list):
+        if not isinstance(rew, list) or len(orig) != len(rew):
             return False
-    return True
+        return all(_dump_preserved(o, r, key=key) for o, r in zip(orig, rew))
+    if key in _PROSE_KEYS and isinstance(orig, str):
+        if not isinstance(rew, str):
+            return False
+        return bool(rew.strip()) if orig.strip() else not rew.strip()
+    return type(orig) is type(rew) and orig == rew
 
 
 def _structure_preserved(orig: Any, rew: Any) -> bool:
-    """Every non-prose field, list count, source id, timestamp and non-empty text field must survive the rewrite."""
-    if any(getattr(orig, f, None) != getattr(rew, f, None) for f in ('category', 'emoji', 'salience', 'meeting_type')):
-        return False
-    if not _text_kept(orig, rew, ('title', 'overview', 'gist')):
-        return False
-    if not _list_preserved(
-        getattr(orig, 'sections', None),
-        getattr(rew, 'sections', None),
-        exact=('source_segment_ids', 'kind'),
-        text=('heading', 'body_markdown'),
-    ):
-        return False
-    if not _list_preserved(
-        getattr(orig, 'action_items', None),
-        getattr(rew, 'action_items', None),
-        exact=(
-            'source_segment_ids',
-            'due_at',
-            'capture_kind',
-            'capture_owner',
-            'due_certainty',
-            'concrete_deliverable',
-            'candidate_action',
-            'target_task_id',
-            'reminder_intent',
-        ),
-        text=('description',),
-    ):
-        return False
-    if not _list_preserved(
-        getattr(orig, 'events', None),
-        getattr(rew, 'events', None),
-        exact=('start', 'duration'),
-        text=('title', 'description'),
-    ):
-        return False
-    if not _list_preserved(
-        getattr(orig, 'participants', None),
-        getattr(rew, 'participants', None),
-        exact=(
-            'name',
-            'email',
-            'organization',
-            'is_ai_agent',
-            'alias',
-            'speaker_bindings',
-            'speaker',
-            'source',
-            'evidence_kind',
-        ),
-        text=('role', 'evidence'),
-    ):
-        return False
-    if not _list_preserved(
-        getattr(orig, 'insights', None),
-        getattr(rew, 'insights', None),
-        exact=('kind',),
-        text=('text',),
-    ):
-        return False
-    if not _list_preserved(
-        getattr(orig, 'quality_flags', None),
-        getattr(rew, 'quality_flags', None),
-        exact=('field', 'kind'),
-        text=('statement',),
-    ):
-        return False
-    for loop_field in ('delegated_by_user', 'commitments_by_others'):
-        if not _list_preserved(
-            getattr(orig, loop_field, None),
-            getattr(rew, loop_field, None),
-            exact=('who', 'by_when', 'work_related'),
-            text=('what', 'evidence'),
-        ):
-            return False
-    orig_issue = getattr(orig, 'observed_issue_or_blocker', None)
-    rew_issue = getattr(rew, 'observed_issue_or_blocker', None)
-    if (orig_issue is None) != (rew_issue is None):
-        return False
-    if orig_issue is not None and (
-        any(getattr(orig_issue, f, None) != getattr(rew_issue, f, None) for f in ('kind', 'by_when', 'work_related'))
-        or not _text_kept(orig_issue, rew_issue, ('what', 'evidence'))
-    ):
-        return False
-    return True
+    """Every non-prose key/field and non-empty prose field in ``orig`` must survive in ``rew``."""
+    return _dump_preserved(orig.model_dump(mode='json'), rew.model_dump(mode='json'))
 
 
 def _rewrite_accepted(orig: Any, rew: Any, language: str) -> bool:
-    """Accept only when every structural field survived and the rewrite has enough target-script letters."""
+    """Accept only when every structural field survived and the rewrite has at least as many target-script letters."""
     if not _structure_preserved(orig, rew) or _mismatch(rew, language):
         return False
     orig_letters, _ = script_counts(_visible_text(orig))
     rew_letters, rew_foreign = script_counts(_visible_text(rew))
-    if rew_letters < max(MIN_SCRIPT_LETTERS, orig_letters // 2):
+    if rew_letters < max(MIN_SCRIPT_LETTERS, orig_letters):
         return False
     return rew_foreign <= MAX_FOREIGN_SCRIPT_SHARE * rew_letters
 

@@ -209,6 +209,57 @@ def test_empty_json_reply_cannot_wipe_sectionless_notes(monkeypatch):
     assert len(model.asked) == 2 and count('accepted_with_problems') == before + 1
 
 
+@pytest.mark.parametrize('dropped', ['capture_confidence', 'ownership_confidence', 'owner_name', 'context'])
+def test_dropped_action_item_metadata_rejects_rewrite(monkeypatch, dropped):
+    before = count('accepted_with_problems')
+    item = {
+        'description': CHINESE,
+        'capture_confidence': 0.9,
+        'ownership_confidence': 0.8,
+        'owner_name': 'Alice',
+        'context': 'Q4 planning sync',
+        'source_segment_ids': ['s1'],
+    }
+    first = json.dumps(
+        {
+            'title': '计划',
+            'overview': CHINESE,
+            'category': 'work',
+            'sections': [],
+            'action_items': [item],
+            'events': [],
+        },
+        ensure_ascii=False,
+    )
+    rew_item = {**item, 'description': ENGLISH}
+    rew_item.pop(dropped)
+    second = json.dumps(
+        {
+            'title': 'Plan',
+            'overview': ENGLISH,
+            'category': 'work',
+            'sections': [],
+            'action_items': [rew_item],
+            'events': [],
+        },
+        ensure_ascii=False,
+    )
+    model = Model(first, second)
+    result = write(monkeypatch, model)
+    assert result.overview == CHINESE and getattr(result.action_items[0], dropped) == item[dropped]
+    assert len(model.asked) == 2 and count('accepted_with_problems') == before + 1
+
+
+def test_shorter_than_original_rewrite_is_rejected(monkeypatch):
+    before = count('accepted_with_problems')
+    long_chinese = CHINESE * 2
+    short_english = 'Short English summary text.'  # >=20 letters, but shorter than original
+    model = Model(notes(long_chinese), notes(short_english))
+    result = write(monkeypatch, model)
+    assert long_chinese in result.overview
+    assert len(model.asked) == 2 and count('accepted_with_problems') == before + 1
+
+
 def test_off_keeps_the_first_notes(monkeypatch):
     monkeypatch.setenv(SWITCH, 'off')
     model = Model(notes(CHINESE))
