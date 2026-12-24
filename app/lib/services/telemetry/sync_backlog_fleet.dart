@@ -14,12 +14,15 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
+import 'package:omi/services/telemetry/daily_recording_waits.dart';
 import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
 import 'package:omi/utils/app_channel.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -45,6 +48,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   FleetInstallationHour? _installationHour;
   FleetInstallationHour? _resourcePeriod;
   FleetInstallationHour? _storageObservation;
+  FleetInstallationHour? _waitDay;
 
   void start() {
     if (_poll.active || !(Platform.isIOS || Platform.isAndroid)) return;
@@ -242,6 +246,23 @@ class SyncBacklogFleet with WidgetsBindingObserver {
         // Keep the eligible backlog and any resource families already reserved.
       }
       if (!current() || !SyncBacklogFleetGate.cached) return;
+      try {
+        final day = _waitDay ??= FleetInstallationHour(await getApplicationSupportDirectory(), name: 'fleet_wait_day');
+        if (await day.available(hour ~/ 24) && current() && SyncBacklogFleetGate.cached) {
+          final waits =
+              await dailyRecordingWaits(session.ownerUid, SyncUploadGate.instance.parkReasons(session.ownerUid));
+          if (waits != null && current() && SyncBacklogFleetGate.cached && await day.reserve(hour ~/ 24)) {
+            values['daily_waits'] = waits;
+          }
+        }
+      } catch (_) {
+        // A missing ledger observation must not suppress the hourly snapshot.
+      }
+      if (!current() || !SyncBacklogFleetGate.cached) return;
+      if (Platform.isIOS) {
+        final exits = PhoneBatterySampleTelemetry.takeFleetExits();
+        if (exits != null) values['ios_exits'] = exits;
+      }
       request.body = jsonEncode({
         'schema_version': 1,
         'platform': Platform.isIOS ? 'ios' : 'android',

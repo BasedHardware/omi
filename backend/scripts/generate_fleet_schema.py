@@ -85,6 +85,8 @@ def schema(registry):
         **obj(
             {
                 **amounts,
+                'daily_waits': obj(dict.fromkeys(snapshot['daily_waits'], dict(count, maximum=1))),
+                'ios_exits': obj(dict.fromkeys(snapshot['ios_exits'], dict(count, maximum=10_000))),
                 'ring': {**obj(ring_fields), 'required': ['drain_cohort', 'fw_band', 'fill_ratio', 'full_observed']},
             }
         ),

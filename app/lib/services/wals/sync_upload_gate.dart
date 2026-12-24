@@ -12,6 +12,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/experiments/parked_recording_recheck.dart';
+import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/wals/checked_wal_file.dart';
@@ -112,7 +113,15 @@ class SyncUploadGate {
     abortableUploader: uploadLocalFilesV2,
     fairUseStatusLoader: getFairUseStatus,
     telemetryEmitter: _emitProductionTelemetry,
-    recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true),
+    recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true)
+      ..observationEpoch = () {
+        try {
+          if (AnalyticsManager.trackingEnabled && SyncBacklogFleetGate.cached) return AnalyticsManager.identityEpoch;
+        } catch (_) {
+          // Admission for telemetry must not interfere with recording waits.
+        }
+        return null;
+      },
     dispatchHeld: () => RecordingTransferCoordinator.instance.holdActiveDispatch(),
   );
 
@@ -179,6 +188,7 @@ class SyncUploadGate {
       _recordingWaits.settleFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
 
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
+  Map<String, String> parkReasons(String owner) => _recordingWaits.parkReasons(owner);
 
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
@@ -620,7 +630,14 @@ class SyncUploadGate {
               final proofs = error.accountSyncDisabled
                   ? checked ?? await _fingerprints(outgoing, owner, conversationId, recordingSessionId)
                   : null;
-              await _recordingWaits.parkRefusal(owner, fileKeys, fingerprints: proofs);
+              await _recordingWaits.parkRefusal(
+                owner,
+                fileKeys,
+                fingerprints: proofs,
+                reason: error.accountSyncDisabled
+                    ? 'account_disabled'
+                    : RecordingUploadTelemetry.parkReason(error.serverCode),
+              );
             }
           }
         }

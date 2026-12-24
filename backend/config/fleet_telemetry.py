@@ -63,6 +63,9 @@ def max_series() -> int:
     build_bands = len(snapshot['builds']) + 2  # older and unknown
     amounts = mobile_axes * build_bands * sum(len(edges) + 1 for edges in snapshot['amounts'].values())
     accepted = 2 * mobile_axes * build_bands  # total + created
+    # One denominator per optional group, plus fixed reasons. Exit payloads are iOS only.
+    accepted += 2 * mobile_axes * build_bands * (1 + len(snapshot['daily_waits']))
+    accepted += 2 * len(snapshot['build_channels']) * build_bands * (1 + len(snapshot['ios_exits']))
     ring = snapshot['ring']
     ring_axes = mobile_axes * len(ring['drain_cohorts']) * len(ring['firmware_bands'])
     ring_samples = sum(len(edges) + 1 for edges in ring['observations'].values()) + 2 * len(ring['pass_outcomes'])
@@ -108,6 +111,16 @@ def validate_summary(payload: Any, *, now: datetime | None = None) -> tuple[dict
         if start_utc != start_utc.replace(minute=0, second=0, microsecond=0):
             raise FleetValidationError('invalid_window')
         snapshot = payload['sync_backlog']
+        if 'ios_exits' in snapshot and payload['platform'] != 'ios':
+            raise FleetValidationError('invalid_schema')
+        for group in ('daily_waits', 'ios_exits'):
+            if any(type(value) is not int for value in snapshot.get(group, {}).values()):
+                raise FleetValidationError('invalid_schema')
+        waits = snapshot.get('daily_waits')
+        if waits is not None and bool(waits['parked']) != any(
+            v for k, v in waits.items() if k not in ('parked', 'daily')
+        ):
+            raise FleetValidationError('invalid_schema')
         ring = snapshot.get('ring', {})
         observations = [snapshot[key] for key in spec['sync_backlog']['amounts'] if key in snapshot]
         observations.extend(ring[key] for key in spec['sync_backlog']['ring']['observations'] if key in ring)
