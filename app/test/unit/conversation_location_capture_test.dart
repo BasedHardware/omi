@@ -100,6 +100,31 @@ void main() {
     expect(grants, 1);
   });
 
+  test('an unanswered permission dialog times out without blocking later asks', () async {
+    var requests = 0;
+    final unanswered = Completer<LocationPermission>();
+    ConversationLocationCapture create() => ConversationLocationCapture(
+          isLocationServiceEnabled: () async => true,
+          checkPermission: () async => LocationPermission.denied,
+          requestPermission: () {
+            if (++requests == 1) return unanswered.future;
+            return Future.value(LocationPermission.whileInUse);
+          },
+          getLastKnownPosition: () async => _position(latitude: 3, longitude: 4, timestamp: DateTime.now()),
+          permissionRequestTimeout: const Duration(milliseconds: 50),
+        );
+
+    final first = create();
+    final second = create();
+    final timedOut = await Future.wait([first.capture(), second.capture()]);
+    expect(timedOut, [isNull, isNull]);
+    expect(requests, 1);
+
+    final recovered = await create().capture();
+    expect(recovered?.latitude, 3);
+    expect(requests, 2);
+  });
+
   test('capture without upload defers the compatibility write', () async {
     var uploads = 0;
     final capture = ConversationLocationCapture(

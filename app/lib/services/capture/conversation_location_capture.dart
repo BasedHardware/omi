@@ -37,6 +37,7 @@ class ConversationLocationCapture {
     this.currentPositionTimeout = const Duration(seconds: 2),
     this.totalTimeout = const Duration(seconds: 3),
     this.lastKnownMaxAge = const Duration(minutes: 5),
+    this.permissionRequestTimeout = const Duration(minutes: 2),
   })  : _isLocationServiceEnabled = isLocationServiceEnabled ?? Geolocator.isLocationServiceEnabled,
         _checkPermission = checkPermission ?? Geolocator.checkPermission,
         _requestPermission = requestPermission ?? Geolocator.requestPermission,
@@ -59,6 +60,7 @@ class ConversationLocationCapture {
   final Duration currentPositionTimeout;
   final Duration totalTimeout;
   final Duration lastKnownMaxAge;
+  final Duration permissionRequestTimeout;
 
   // Future.timeout does not cancel the underlying HTTP request. Keep
   // compatibility writes ordered so an older timed-out request cannot finish
@@ -90,7 +92,7 @@ class ConversationLocationCapture {
       permission == LocationPermission.whileInUse || permission == LocationPermission.always;
 
   Future<bool> _requestOnce() async {
-    final permission = await _requestPermission();
+    final permission = await _requestPermission().timeout(permissionRequestTimeout);
     if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
       await SharedPreferencesUtil().saveBool(_refusalKey, true);
     }
@@ -119,7 +121,14 @@ class ConversationLocationCapture {
         if (refused) await SharedPreferencesUtil().saveBool(_refusalKey, false);
       } else {
         if (permission != LocationPermission.denied || !promptIfDenied || refused) return null;
-        final request = _pendingRequest ??= _requestOnce().whenComplete(() => _pendingRequest = null);
+        var request = _pendingRequest;
+        if (request == null) {
+          late final Future<bool> created;
+          created = _requestOnce().whenComplete(() {
+            if (identical(_pendingRequest, created)) _pendingRequest = null;
+          });
+          _pendingRequest = request = created;
+        }
         if (!await request) return null;
       }
 
