@@ -129,6 +129,7 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 		Session  string              `json:"session"`
 		Pieces   map[string][]string `json:"pieces"`
 		Finished bool                `json:"finished"`
+		HandBack bool                `json:"hand_back"`
 	}
 	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
@@ -137,6 +138,9 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		if request.HandBack {
+			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now())
+		}
 		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, s.clock.Now())
 	})
 	switch {
@@ -174,13 +178,13 @@ func newAudioTasks(registry *prometheus.Registry, send func(context.Context, doc
 	return t
 }
 
-func openAudioTasks(on bool, registry *prometheus.Registry, outbox batchfollow.SessionOutbox, store *sessionstore.Store) *audioTasks {
+func openAudioTasks(on, pull bool, registry *prometheus.Registry, outbox batchfollow.SessionOutbox, store *sessionstore.Store) *audioTasks {
 	tasks := newAudioTasks(registry, func(ctx context.Context, g docstore.Live, t sessionstore.AudioTarget) error {
 		return outbox.SendAudio(ctx, g, t.UID, t.ID, t.Revision, t.Retry)
 	})
 	// Without a dispatcher the audio stays in staging and the sessions stay owed.
 	if tasks.on = on && outbox.Tasks != nil; tasks.on {
-		store.Audio = tasks
+		store.Audio, store.AudioPull = tasks, pull
 	}
 	return tasks
 }

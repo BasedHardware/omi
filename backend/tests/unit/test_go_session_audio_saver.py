@@ -54,12 +54,30 @@ def test_saver_only_lists_go_chunks(world, monkeypatch, merged):
         'apply_projection',
         lambda u, c, payload, **kw: world.row.update(payload) or True,
     )
+    handed_back = []
+    monkeypatch.setattr(go_session_audio.go_session, 'hand_back_audio', lambda *owner: handed_back.append(owner))
+    if merged:
+        # Its conversation may hold raw audio. The repair queue is not drained, so nothing may be left to it.
+        assert save() == {'handed_back': 1}
+        assert (requests, world.finished, world.relisted, handed_back) == ([], 0, [], [(UID, SESSION)])
+        return
     assert save()['saved'] == 1
-    assert world.finished == 1
+    assert (world.finished, world.relisted, handed_back) == (1, [], [])
     assert all(name.startswith(f'chunks/{UID}/') for name in requests)
-    assert requests.count(f'chunks/{UID}/{CID}/') == int(not merged)
-    assert world.relisted == ([(UID, CID)] if merged else [])
-    assert bool(world.row.get('audio_files')) == (not merged)
+    assert requests.count(f'chunks/{UID}/{CID}/') == 1
+    assert world.row['audio_files']
+
+
+@pytest.mark.parametrize('outcome', ['deferred', 'error'])
+def test_a_list_the_saver_could_not_write_is_handed_back(world, monkeypatch, outcome):
+    monkeypatch.setenv('GO_BATCH_AUDIO_SAVER_CHUNKS_ONLY', 'true')
+    monkeypatch.setattr(go_session_audio, '_go_only', lambda *_: True)
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_, **__: outcome)
+    handed_back = []
+    monkeypatch.setattr(go_session_audio.go_session, 'hand_back_audio', lambda *owner: handed_back.append(owner))
+    assert save() == {'stored': 2, 'handed_back': 1}
+    # The pieces are recorded, and the session stays owed until Cloud Run has listed them.
+    assert (len(world.states), world.finished, handed_back) == (2, 0, [(UID, SESSION)])
 
 
 def test_merge_during_listing_defers_projection(world):

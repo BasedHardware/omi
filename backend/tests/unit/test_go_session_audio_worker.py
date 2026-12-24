@@ -69,7 +69,7 @@ def test_retry_idle_and_shutdown(monkeypatch, capsys):
 
     monkeypatch.setattr(api, 'claim_audio', claim)
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
-    metrics = [worker.ERRORS, worker.FAILURES, worker.SAVES]
+    metrics = [worker.ERRORS.labels('ValueError'), worker.FAILURES.labels('ValueError'), worker.SAVES]
     before = [list(m.collect())[0].samples[0].value for m in metrics]
     worker.run(stop)
     assert len(sleeps) == 5 and all(60 <= delay <= 70 for delay in sleeps)
@@ -102,3 +102,22 @@ def test_full_batch_then_expired_claim(monkeypatch):
     monkeypatch.setattr(stop, 'wait', lambda delay: stop.set())
     worker.run(stop)
     assert events == ['claim', *map(str, range(64)), 'claim', 'slow']
+
+
+def test_full_batch_that_only_raises_waits(monkeypatch):
+    stop = Event()
+    waits, claims = [], []
+
+    def claim():
+        claims.append(1)
+        assert len(claims) < 3, 'claimed again without waiting'
+        return [('u', str(i)) for i in range(64)]
+
+    def save(uid, session):
+        raise ConnectionError
+
+    monkeypatch.setattr(api, 'claim_audio', claim)
+    monkeypatch.setattr(worker.go_session_audio, 'save', save)
+    monkeypatch.setattr(stop, 'wait', lambda delay: (waits.append(delay), stop.set()))
+    worker.run(stop)
+    assert len(claims) == len(waits) == 1

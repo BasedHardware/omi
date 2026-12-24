@@ -237,10 +237,10 @@ def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
             time.sleep(0.2 * (2**attempt))
 
 
-def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None, chunks_only=False) -> None:
+def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None, chunks_only=False) -> str | None:
     """Best effort once the chunks are durable: a failure leaves cold repair debt and never fails the unit."""
     if not sync_playback_audio_files.enabled() or row.get('v3_derived'):
-        return
+        return None
     try:
         outcome = project_sync_playback(
             uid, cid, recording=row.get('recording') is True, on_listing=on_listing, chunks_only=chunks_only
@@ -255,3 +255,4 @@ def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None, chu
     SYNC_PLAYBACK_AUDIO_FILES.labels(
         outcome=reason_label(ReasonFamily.SYNC_PLAYBACK_AUDIO_FILES, outcome, SyncPlaybackAudioFilesOutcome)
     ).inc()
+    return outcome

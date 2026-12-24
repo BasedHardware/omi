@@ -153,8 +153,8 @@ Release must verify the dedicated saver identity, key and bucket permissions bef
 Keep the existing Python purge dispatcher running. Deploy workerd with `intake.audioSaverSecret`
 pointing to the saver key and leave dispatch on. Deploy the Batch image containing
 `scripts/go_session_audio_worker.py`. Enable `audioSaver.enabled` with `audioSaver.replicas=1`,
-then set `intake.saveSessionAudio=pull`. Only pull leases sessions. Already queued Cloud Tasks
-can overlap. Check the running image digests and verify fresh samples from both jobs.
+then set `intake.saveSessionAudio=pull`. Only pull leases sessions. Live recordings, about half of
+all pieces on 2026-12-24, stay on Cloud Tasks. Already queued Cloud Tasks can overlap. Check the running image digests and verify fresh samples from both jobs.
 
 For the two-hour cost and wait comparison, track the following in GMP.
 
@@ -180,11 +180,12 @@ on sessions(audio_retry_at) if `sum(rate(omi_go_audio_saver_claims_total[15m])) 
 above 10 (the idle polling ceiling, equivalent to 640 saves/minute with full batches).
 Claim attempts include transport failures. Check database scan time before proposing the index.
 
-Only unmerged Go-created recordings are listed locally. Other rows require the
-`record-projection-consume` CronJob from the projection jobs overlay. Verify it is active
-before switching. It runs every minute, with no completion SLA. Check repair backlog and v3
-pending age. Without task dispatch from the saver the v3 sweep picks up pending recordings
-after ten minutes, except size-quarantined work.
+The saver lists only recordings Go created and nothing was merged into. It hands any other back
+to workerd, which sends its Cloud Task (`omi_go_session_audio_sessions_total{outcome="handed_back"}`).
+It never leaves a list to `record_projection_rebuild_jobs`: on 2026-12-24 that queue held 3.3 million
+requests and nothing drained it in production. The saver cannot create tasks, so the v3 sweep, every
+five minutes, picks up its recordings once they have waited ten. Expect the player 10 to 15 minutes
+after the save, and later for size-quarantined work.
 
 Before any Python rollback, scale the saver to zero and confirm its pods have exited. Restore
 `on` for Cloud Tasks or `off` to leave saves owed. Abandoned leases expire after 15 minutes.

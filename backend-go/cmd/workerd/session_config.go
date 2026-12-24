@@ -128,7 +128,7 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 		if s.saverKey == "" {
 			return errors.New("pull requires GO_BATCH_AUDIO_SAVER_KEY")
 		}
-		s.saveAudio = false
+		s.saveAudio = true // Live recordings are still asked for.
 	} else if s.saveAudio, err = sessionSwitch(lookup, mode); err != nil {
 		return err
 	}

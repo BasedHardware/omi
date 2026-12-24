@@ -70,7 +70,8 @@ FINAL = ('stored', 'present', 'no_words', 'staged_missing')
 SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'staged_missing')
 # The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
 # ``target_changed``: the target was merged away or deleted while the audio was written.
-OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed')
+# ``handed_back``: Cloud Run is asked for the save, because the saver may list only what Go Batch stored.
+OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played.
 # ``unlisted_card``: a manual merge made the target a v3 card without a recording, and nothing lists audio saved there
@@ -459,22 +460,21 @@ class _Save:
             return refusal
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
-        self._publish()
+        if self._publish() == 'handed_back':
+            return 'handed_back'
         return 'failed' if self.counts['failed'] else 'saved'
 
-    def _publish(self) -> None:
+    def _publish(self) -> str | None:
         if self.row.get(GO_SESSION_BINDING) == self.session and self.row.get('private_cloud_sync_enabled') is None:
             # Before the wake below rebuilds a v3 card from the row.
             _mark_synced(self.client, self.uid, self.session, self.target)
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
         if saver_chunks_only():
-            if not _go_only(self.target, self.row):
-                # Only the repair job can account for raw packs. Never settle on a lost handoff.
-                record_projection_rebuild.mark_due(self.uid, self.target)
-                return
-            persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=True)
-        else:
-            persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
+            outcome = persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=True)
+            # A merge while this save ran brings audio it cannot list. The repair queue alone may take weeks.
+            return 'handed_back' if outcome in ('deferred', 'error') else None
+        persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
+        return None
 
 
 def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tuple[str | None, dict[str, int]]:
@@ -515,6 +515,8 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
         outcome, level = _policy(client, uid, row)
         if outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
+        if outcome is None and saver_chunks_only() and not _go_only(target, row):
+            outcome = 'handed_back'
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,), live=True)
@@ -550,6 +552,8 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
         go_session.settle_audio(uid, session, states, finished=True)
     elif states:
         go_session.settle_audio(uid, session, states, finished=False)
+    if outcome == 'handed_back':
+        go_session.hand_back_audio(uid, session)
     SESSIONS.labels(f'row_sync_off_{kept}' if kept else outcome).inc()
     details = {**counts, **notes}
     logger.info(
