@@ -11,6 +11,15 @@ class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
 
 
+class PartialMarkerCheck(ConversationMarkersUnavailable):
+    """Only IDs in fully checked batches have a known deletion status."""
+
+    def __init__(self, checked: set[str], deleted: set[str]):
+        super().__init__('Conversation visibility unavailable')
+        self.checked = checked
+        self.deleted = deleted
+
+
 def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:
     """Probe before reusing responses that no longer carry source references."""
     from database._client import db
@@ -70,7 +79,7 @@ def deleted_ids(
         probe = False
         grouped = True
     size = 30 if grouped else 100
-    deleted = set()
+    deleted: set[str] = set()
     for start in range(0, len(keys), size):
         batch = keys[start : start + size]
         refs = [markers.document(key) for key in batch]
@@ -120,6 +129,8 @@ def deleted_ids(
                 if read_deadline is not None:
                     read_deadline.remaining()
                 if attempt:
+                    if start and budget is not None:
+                        raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
                     raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     if budget is not None:
         budget.visibility_pending = False
