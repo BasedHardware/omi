@@ -355,7 +355,8 @@ class _PendingWork {
         final held = block.wals.any((w) => w.allowanceHeldByServer);
         item = _PendingItem.block(block,
             start: start,
-            label: held ? l.heldAudioWaitingStatus : l.syncDetailsTranscribing,
+            // The phone knows only that the upload was received, not that it is being transcribed.
+            label: held ? l.heldAudioWaitingStatus : l.syncSectionUploaded,
             step: 2,
             allowanceHeld: held);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
@@ -493,7 +494,7 @@ class _PendingItem {
   /// On the phone with automatic upload off: only the user's Sync sends it.
   final bool waitsForManualSync;
 
-  /// 1: still syncing, 2: transcribing, 3: writing the conversation, 0: failed or refused.
+  /// 1: still syncing, 2: with the server, 3: writing the conversation, 0: failed or refused.
   final int step;
 
   /// An uploaded recording the server holds for the monthly allowance.

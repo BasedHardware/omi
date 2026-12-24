@@ -2830,7 +2830,8 @@ enum PaywallOpenedSource {
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
-  heldAudio("held_audio");
+  heldAudio("held_audio"),
+  homeNextLaunch("home_next_launch");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -3569,7 +3570,8 @@ enum PaywallVariantShownSource {
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
-  heldAudio("held_audio");
+  heldAudio("held_audio"),
+  homeNextLaunch("home_next_launch");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }

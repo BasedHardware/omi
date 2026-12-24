@@ -15,7 +15,9 @@ from utils.speakers.person_pool import (
     retract_profile,
     remove_sample,
     PersonVoiceQualityError,
+    SPEAKER_EMBEDDING_MODEL,
     shadow_profile,
+    voiceprint_fields,
 )
 from config.firestore_read_levers import lever_enabled
 import uuid
@@ -339,11 +341,26 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     return account_cloud_sync_setting(user_data) is True
 
 
-def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):
+def set_user_private_cloud_sync_enabled(
+    uid: str,
+    value: bool,
+    *,
+    operation_id: str | None = None,
+    request_deadline: float | None = None,
+    trace_id: str = '-',
+):
     """Enable or disable private cloud sync for a user."""
-    client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
+    # Let update_privacy pin and time the HTTP write on the scrub worker's data plane.
+    client = None
+    if request_deadline is None:
+        client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
     auto_enroll_db.update_privacy(
-        uid, {'private_cloud_sync_enabled': value}, firestore_client=client, operation_id=operation_id
+        uid,
+        {'private_cloud_sync_enabled': value},
+        firestore_client=client,
+        operation_id=operation_id,
+        request_deadline=request_deadline,
+        trace_id=trace_id,
     )
 
 
@@ -1480,7 +1497,7 @@ def replace_person_speech_profile(
         'speech_samples': [sample_path],
         'speech_sample_transcripts': [transcript],
         'speech_samples_version': 3,
-        'speaker_embedding': embedding,
+        **voiceprint_fields(embedding),
         'speech_sample_source': speech_sample_source(conversation_id, segment_ids, expected_receipt_generation),
         **voice_learning_fields('learned', 'stored', speech_seconds),
     }
@@ -1576,6 +1593,7 @@ def set_user_speaker_embedding(uid: str, embedding: list) -> bool:
     user_ref.update(
         {
             'speaker_embedding': embedding,
+            'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL,
             'speaker_embedding_updated_at': datetime.now(timezone.utc),
         }
     )
@@ -1598,7 +1616,7 @@ def set_person_speaker_embedding(uid: str, person_id: str, embedding: list, *, e
     ref = user_ref.collection('people').document(person_id)
     return (
         _replace_speech_profile_transaction(
-            db.transaction(), ref, expected_updated_at, {'speaker_embedding': embedding}, user_ref=user_ref
+            db.transaction(), ref, expected_updated_at, voiceprint_fields(embedding), user_ref=user_ref
         )
         is not None
     )
@@ -1663,7 +1681,7 @@ def update_person_speech_samples_after_migration(
 
     # Set or clear speaker embedding
     if speaker_embedding is not None:
-        update_data['speaker_embedding'] = speaker_embedding
+        update_data.update(voiceprint_fields(speaker_embedding))
     else:
         update_data['speaker_embedding'] = firestore.DELETE_FIELD
 

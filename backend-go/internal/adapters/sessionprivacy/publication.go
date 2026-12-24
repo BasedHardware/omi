@@ -16,6 +16,8 @@ type PublicationCandidate struct {
 	Fresh bool
 	Walk  bool
 	Since time.Time
+	// Revision is the session's text revision when it was selected.
+	Revision int64
 }
 
 // PublicationCursor advances through the full key space and the smaller
@@ -73,13 +75,13 @@ const publicationPageSQL = `WITH walk AS MATERIALIZED (
 		ORDER BY dirty_since,last_result_at LIMIT 128)
 ), eligible AS (
 	SELECT s.uid,s.session_id,EXTRACT(EPOCH FROM s.last_chunk_at)-s.capture_end_s BETWEEN 0 AND 600 AS fresh,
-		COALESCE(s.dirty_since,s.last_chunk_at) AS since
+		COALESCE(s.dirty_since,s.last_chunk_at) AS since,s.revision
 	FROM candidates s JOIN queue_tenants q ON q.uid=s.uid COLLATE "default" CROSS JOIN (SELECT $1::timestamptz AS as_of) t
 	` + publicationEligibility + `
 )
-SELECT uid,session_id,fresh,since,false FROM eligible
-UNION ALL (SELECT uid,session_id,false,$1::timestamptz,true FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
-UNION ALL (SELECT '','',false,last_chunk_at,true FROM idle ORDER BY last_chunk_at DESC LIMIT 1)`
+SELECT uid,session_id,fresh,since,revision,false FROM eligible
+UNION ALL (SELECT uid,session_id,false,$1::timestamptz,0,true FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
+UNION ALL (SELECT '','',false,last_chunk_at,0,true FROM idle ORDER BY last_chunk_at DESC LIMIT 1)`
 
 // PublicationPage returns a bounded eligible set and both next positions.
 // Exhausted walks wrap independently.
@@ -98,7 +100,7 @@ func (s Store) PublicationPage(ctx context.Context, now time.Time, after Publica
 	var page []PublicationCandidate
 	var row PublicationCandidate
 	var cursor bool
-	_, err = pgx.ForEachRow(rows, []any{&row.UID, &row.ID, &row.Fresh, &row.Since, &cursor}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&row.UID, &row.ID, &row.Fresh, &row.Since, &row.Revision, &cursor}, func() error {
 		switch {
 		case !cursor:
 			page = append(page, row)

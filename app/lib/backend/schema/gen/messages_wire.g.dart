@@ -426,6 +426,8 @@ class GeneratedMessage {
   final List<Map<String, dynamic>>? contentBlocks;
   final DateTime createdAt;
   final String? dataProtectionLevel;
+  final DateTime? deliveredAt;
+  final String? deliveryStatus;
   final GeneratedChatEvidenceEnvelope? evidence;
   final List<GeneratedFileChat> files;
   final List<String> filesId;
@@ -443,6 +445,8 @@ class GeneratedMessage {
   final int? rating;
   final String? reportReason;
   final bool reported;
+  final String? routedToAgentKeyId;
+  final String? routedToAgentName;
   final String sender;
   final String? sessionId;
   final String text;
@@ -456,6 +460,8 @@ class GeneratedMessage {
     this.contentBlocks,
     required this.createdAt,
     this.dataProtectionLevel,
+    this.deliveredAt,
+    this.deliveryStatus,
     this.evidence,
     this.files = const [],
     this.filesId = const [],
@@ -473,6 +479,8 @@ class GeneratedMessage {
     this.rating,
     this.reportReason,
     this.reported = false,
+    this.routedToAgentKeyId,
+    this.routedToAgentName,
     required this.sender,
     this.sessionId,
     required this.text,
@@ -488,6 +496,8 @@ class GeneratedMessage {
       contentBlocks: _readFieldValue<List<Map<String, dynamic>>>(_readField(json, const ["content_blocks"]), "content_blocks", _readMapList, requiredField: false, nullable: true),
       createdAt: _required(_readFieldValue<DateTime>(_readField(json, const ["created_at"]), "created_at", _readDateTime, requiredField: true, nullable: false), "created_at"),
       dataProtectionLevel: _readFieldValue<String>(_readField(json, const ["data_protection_level"]), "data_protection_level", _readString, requiredField: false, nullable: true),
+      deliveredAt: _readFieldValue<DateTime>(_readField(json, const ["delivered_at"]), "delivered_at", _readDateTime, requiredField: false, nullable: true),
+      deliveryStatus: _readFieldValue<String>(_readField(json, const ["delivery_status"]), "delivery_status", _readString, requiredField: false, nullable: true),
       evidence: _readFieldValue<GeneratedChatEvidenceEnvelope>(_readField(json, const ["evidence"]), "evidence", (value) => _readObject(value, GeneratedChatEvidenceEnvelope.fromJson), requiredField: false, nullable: true),
       files: _required(_readFieldValue<List<GeneratedFileChat>>(_readField(json, const ["files"]), "files", (value) => _readObjectList(value, GeneratedFileChat.fromJson), requiredField: false, nullable: false, defaultValue: const []), "files"),
       filesId: _required(_readFieldValue<List<String>>(_readField(json, const ["files_id"]), "files_id", _readStringList, requiredField: false, nullable: false, defaultValue: const []), "files_id"),
@@ -505,6 +515,8 @@ class GeneratedMessage {
       rating: _readFieldValue<int>(_readField(json, const ["rating"]), "rating", _readInt, requiredField: false, nullable: true),
       reportReason: _readFieldValue<String>(_readField(json, const ["report_reason"]), "report_reason", _readString, requiredField: false, nullable: true),
       reported: _required(_readFieldValue<bool>(_readField(json, const ["reported"]), "reported", _readBool, requiredField: false, nullable: false, defaultValue: false), "reported"),
+      routedToAgentKeyId: _readFieldValue<String>(_readField(json, const ["routed_to_agent_key_id"]), "routed_to_agent_key_id", _readString, requiredField: false, nullable: true),
+      routedToAgentName: _readFieldValue<String>(_readField(json, const ["routed_to_agent_name"]), "routed_to_agent_name", _readString, requiredField: false, nullable: true),
       sender: _required(_readFieldValue<String>(_readField(json, const ["sender"]), "sender", _readString, requiredField: true, nullable: false), "sender"),
       sessionId: _readFieldValue<String>(_readField(json, const ["session_id"]), "session_id", _readString, requiredField: false, nullable: true),
       text: _required(_readFieldValue<String>(_readField(json, const ["text"]), "text", _readString, requiredField: true, nullable: false), "text"),
@@ -521,6 +533,8 @@ class GeneratedMessage {
       'content_blocks': contentBlocks,
       'created_at': createdAt.toUtc().toIso8601String(),
       'data_protection_level': dataProtectionLevel,
+      'delivered_at': deliveredAt?.toUtc().toIso8601String(),
+      'delivery_status': deliveryStatus,
       'evidence': evidence?.toJson(),
       'files': files.map((value) => value.toJson()).toList(),
       'files_id': filesId,
@@ -538,6 +552,8 @@ class GeneratedMessage {
       'rating': rating,
       'report_reason': reportReason,
       'reported': reported,
+      'routed_to_agent_key_id': routedToAgentKeyId,
+      'routed_to_agent_name': routedToAgentName,
       'sender': sender,
       'session_id': sessionId,
       'text': text,
@@ -555,6 +571,8 @@ class GeneratedResponseMessage {
   final List<Map<String, dynamic>>? contentBlocks;
   final DateTime createdAt;
   final String? dataProtectionLevel;
+  final DateTime? deliveredAt;
+  final String? deliveryStatus;
   final GeneratedChatEvidenceEnvelope? evidence;
   final List<GeneratedFileChat> files;
   final List<String> filesId;
@@ -572,6 +590,8 @@ class GeneratedResponseMessage {
   final int? rating;
   final String? reportReason;
   final bool reported;
+  final String? routedToAgentKeyId;
+  final String? routedToAgentName;
   final String sender;
   final String? sessionId;
   final String text;
@@ -586,6 +606,8 @@ class GeneratedResponseMessage {
     this.contentBlocks,
     required this.createdAt,
     this.dataProtectionLevel,
+    this.deliveredAt,
+    this.deliveryStatus,
     this.evidence,
     this.files = const [],
     this.filesId = const [],
@@ -603,6 +625,8 @@ class GeneratedResponseMessage {
     this.rating,
     this.reportReason,
     this.reported = false,
+    this.routedToAgentKeyId,
+    this.routedToAgentName,
     required this.sender,
     this.sessionId,
     required this.text,
@@ -619,6 +643,8 @@ class GeneratedResponseMessage {
       contentBlocks: _readFieldValue<List<Map<String, dynamic>>>(_readField(json, const ["content_blocks"]), "content_blocks", _readMapList, requiredField: false, nullable: true),
       createdAt: _required(_readFieldValue<DateTime>(_readField(json, const ["created_at"]), "created_at", _readDateTime, requiredField: true, nullable: false), "created_at"),
       dataProtectionLevel: _readFieldValue<String>(_readField(json, const ["data_protection_level"]), "data_protection_level", _readString, requiredField: false, nullable: true),
+      deliveredAt: _readFieldValue<DateTime>(_readField(json, const ["delivered_at"]), "delivered_at", _readDateTime, requiredField: false, nullable: true),
+      deliveryStatus: _readFieldValue<String>(_readField(json, const ["delivery_status"]), "delivery_status", _readString, requiredField: false, nullable: true),
       evidence: _readFieldValue<GeneratedChatEvidenceEnvelope>(_readField(json, const ["evidence"]), "evidence", (value) => _readObject(value, GeneratedChatEvidenceEnvelope.fromJson), requiredField: false, nullable: true),
       files: _required(_readFieldValue<List<GeneratedFileChat>>(_readField(json, const ["files"]), "files", (value) => _readObjectList(value, GeneratedFileChat.fromJson), requiredField: false, nullable: false, defaultValue: const []), "files"),
       filesId: _required(_readFieldValue<List<String>>(_readField(json, const ["files_id"]), "files_id", _readStringList, requiredField: false, nullable: false, defaultValue: const []), "files_id"),
@@ -636,6 +662,8 @@ class GeneratedResponseMessage {
       rating: _readFieldValue<int>(_readField(json, const ["rating"]), "rating", _readInt, requiredField: false, nullable: true),
       reportReason: _readFieldValue<String>(_readField(json, const ["report_reason"]), "report_reason", _readString, requiredField: false, nullable: true),
       reported: _required(_readFieldValue<bool>(_readField(json, const ["reported"]), "reported", _readBool, requiredField: false, nullable: false, defaultValue: false), "reported"),
+      routedToAgentKeyId: _readFieldValue<String>(_readField(json, const ["routed_to_agent_key_id"]), "routed_to_agent_key_id", _readString, requiredField: false, nullable: true),
+      routedToAgentName: _readFieldValue<String>(_readField(json, const ["routed_to_agent_name"]), "routed_to_agent_name", _readString, requiredField: false, nullable: true),
       sender: _required(_readFieldValue<String>(_readField(json, const ["sender"]), "sender", _readString, requiredField: true, nullable: false), "sender"),
       sessionId: _readFieldValue<String>(_readField(json, const ["session_id"]), "session_id", _readString, requiredField: false, nullable: true),
       text: _required(_readFieldValue<String>(_readField(json, const ["text"]), "text", _readString, requiredField: true, nullable: false), "text"),
@@ -653,6 +681,8 @@ class GeneratedResponseMessage {
       'content_blocks': contentBlocks,
       'created_at': createdAt.toUtc().toIso8601String(),
       'data_protection_level': dataProtectionLevel,
+      'delivered_at': deliveredAt?.toUtc().toIso8601String(),
+      'delivery_status': deliveryStatus,
       'evidence': evidence?.toJson(),
       'files': files.map((value) => value.toJson()).toList(),
       'files_id': filesId,
@@ -670,6 +700,8 @@ class GeneratedResponseMessage {
       'rating': rating,
       'report_reason': reportReason,
       'reported': reported,
+      'routed_to_agent_key_id': routedToAgentKeyId,
+      'routed_to_agent_name': routedToAgentName,
       'sender': sender,
       'session_id': sessionId,
       'text': text,
