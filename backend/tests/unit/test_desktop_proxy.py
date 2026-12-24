@@ -1986,7 +1986,7 @@ async def test_company_paid_legacy_alias_uses_reserved_gateway_lane_even_when_fl
 
 def _grant_cloud_screen_vectors(monkeypatch):
     entitled = AsyncMock(return_value={"plan_id": "operator", "capabilities": {"cloud_screen_vectors": True}})
-    monkeypatch.setattr(desktop_proxy, "_cloud_screen_entitlements", entitled)
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "resolve_for_uid", entitled)
 
 
 @pytest.mark.asyncio
@@ -2501,6 +2501,7 @@ async def test_free_plan_document_embedding_never_reaches_the_provider(
     if ocr_switch:
         monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", ocr_switch)
     monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "get_byok_key", lambda _provider: None)
     monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
     monkeypatch.setattr(screen_authority.users_db, "get_user_valid_subscription", lambda *a, **k: None)
     monkeypatch.setattr(screen_authority, "get_customer_firestore_client", lambda: object())
@@ -2528,7 +2529,10 @@ async def test_free_plan_document_embedding_never_reaches_the_provider(
 @pytest.mark.asyncio
 async def test_unreadable_plan_is_reported_as_unavailable_and_nothing_is_sent(monkeypatch):
     monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
-    monkeypatch.setattr(desktop_proxy, "_cloud_screen_entitlements", AsyncMock(side_effect=RuntimeError("down")))
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(
+        desktop_proxy.screen_vector_gate, "resolve_for_uid", AsyncMock(side_effect=RuntimeError("down"))
+    )
     provider = AsyncMock()
     monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
 

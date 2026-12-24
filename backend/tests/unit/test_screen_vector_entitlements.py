@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from config.plan_catalog import LADDER_V1_PRICE_BINDINGS, RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
 from routers import desktop_proxy
 from utils import screen_vector_entitlements as authority, subscription
+from utils.llm import screen_vector_gate
 
 LEGACY = next(price for price, plan in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items() if plan.value == 'plus')
 PERIOD_END = int(datetime.now(timezone.utc).timestamp()) + 3600
@@ -151,10 +152,14 @@ async def test_document_embedding_needs_the_capability_without_any_client_header
     else:
         state.billed = billed(billed_price)
     if allowed:
-        await desktop_proxy._refuse_unentitled_document_embedding('synthetic', 'batchEmbedContents', _document_batch())
+        await screen_vector_gate.refuse_unentitled_document_embedding(
+            'synthetic', 'batchEmbedContents', _document_batch()
+        )
         return
     with pytest.raises(HTTPException) as error:
-        await desktop_proxy._refuse_unentitled_document_embedding('synthetic', 'batchEmbedContents', _document_batch())
+        await screen_vector_gate.refuse_unentitled_document_embedding(
+            'synthetic', 'batchEmbedContents', _document_batch()
+        )
     assert error.value.status_code == 402
     assert error.value.detail['reason'] == 'ladder_pro_required'
 
@@ -163,7 +168,9 @@ async def test_document_embedding_needs_the_capability_without_any_client_header
 async def test_document_embedding_with_an_unreadable_plan_is_not_sent(state):
     state.db.side_effect = RuntimeError('unavailable')
     with pytest.raises(HTTPException) as error:
-        await desktop_proxy._refuse_unentitled_document_embedding('synthetic', 'batchEmbedContents', _document_batch())
+        await screen_vector_gate.refuse_unentitled_document_embedding(
+            'synthetic', 'batchEmbedContents', _document_batch()
+        )
     assert error.value.status_code == 503
 
 
@@ -179,12 +186,12 @@ async def test_document_embedding_with_an_unreadable_plan_is_not_sent(state):
 )
 async def test_search_own_key_probe_and_kill_switch_read_no_plan(state, monkeypatch, uid, task_type, byok, kill):
     state.stored = None
-    monkeypatch.setattr(desktop_proxy, 'get_byok_key', lambda _: 'key' if byok else None)
-    monkeypatch.setattr(desktop_proxy, 'get_byok_uid', lambda: 'synthetic')
-    monkeypatch.setattr(desktop_proxy, 'has_validated_byok_keys', lambda: byok)
+    monkeypatch.setattr(screen_vector_gate, 'get_byok_key', lambda _: 'key' if byok else None)
+    monkeypatch.setattr(screen_vector_gate, 'get_byok_uid', lambda: 'synthetic')
+    monkeypatch.setattr(screen_vector_gate, 'has_validated_byok_keys', lambda: byok)
     if kill:
         monkeypatch.setenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', kill)
-    await desktop_proxy._refuse_unentitled_document_embedding(uid, 'batchEmbedContents', _document_batch(task_type))
+    await screen_vector_gate.refuse_unentitled_document_embedding(uid, 'batchEmbedContents', _document_batch(task_type))
     state.db.assert_not_called()
 
 

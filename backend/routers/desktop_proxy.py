@@ -56,10 +56,9 @@ from utils.llm.desktop_llm_stub import (
 )
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind_from_headers
 from utils.observability.journeys import ClientJourneyAttempt
-from utils.screen_vector_entitlements import resolve_for_uid as _cloud_screen_entitlements
 from utils.metrics import SCREEN_TASK_CLIENT_BYPASS_TOTAL
 from utils.managed_compute import Decision, authorize_managed_compute
-from utils.llm import desktop_ocr_embedding, screen_task_eligibility
+from utils.llm import desktop_ocr_embedding, screen_task_eligibility, screen_vector_gate
 from utils.llm.screen_task_admission import enforce_flagged_screen_task_proxy
 from utils.other.endpoints import get_current_user_uid
 from utils.subscription import RELEASE_PROBE_UID
@@ -131,13 +130,6 @@ class RoutingFailure(Exception):
         self.code = code
         self.message = message
         self.phase = phase
-
-
-class _PlanUnavailable(HTTPException):
-    """The account's plan could not be read, so nothing was sent."""
-
-    def __init__(self) -> None:
-        super().__init__(status_code=503, detail='plan authorization is temporarily unavailable')
 
 
 class _GeminiRateLimitExceeded(HTTPException):
@@ -1145,7 +1137,7 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         telemetry.action = action
         telemetry.payer = 'omi' if model == LUNA_MODEL else ('byok' if get_byok_key('gemini') else 'omi')
         desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body, request.headers)
-        await _refuse_unentitled_document_embedding(uid, action, body)
+        await screen_vector_gate.refuse_unentitled_document_embedding(uid, action, body)
         if llm_stub_enabled():
             body_text = body.decode('utf-8', errors='replace')
             telemetry.provider = 'offline_stub'
@@ -1212,10 +1204,9 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         body = _sanitize(body, action, max_output_tokens=_output_token_cap(model))
         telemetry.shape = _payload_shape(body)
     except HTTPException as exc:
-        plan_unavailable = isinstance(exc, _PlanUnavailable)
+        plan_unavailable = isinstance(exc, screen_vector_gate.PlanUnavailable)
         outcome = 'rate_limited' if exc.status_code == 429 else 'validation_rejected'
-        if plan_unavailable:
-            outcome = 'plan_unavailable'
+        outcome = 'plan_unavailable' if plan_unavailable else outcome
         phase = telemetry.phase if telemetry.phase == 'metering' else 'validation'
         retryable = (
             exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else plan_unavailable or exc.status_code == 429
@@ -1430,43 +1421,13 @@ def _plan_gate_detail(decision: Decision) -> dict[str, str]:
     return detail
 
 
-async def _require_cloud_screen_vectors(uid: str) -> None:
-    try:
-        entitlement = await _cloud_screen_entitlements(uid)
-    except Exception as error:
-        raise _PlanUnavailable() from error
-    if entitlement['capabilities']['cloud_screen_vectors']:
-        return
-    raise HTTPException(
-        status_code=402,
-        detail={
-            'error': 'plan_gated',
-            'plan_type': entitlement['plan_id'],
-            'reason': 'ladder_pro_required',
-            'trigger': 'screen_context',
-            'upgrade_plan': 'operator',
-        },
-    )
-
-
-async def _refuse_unentitled_document_embedding(uid: str, action: str, body: bytes) -> None:
-    """Keep document embeddings from plans without cloud screen vectors, whatever headers the client sent."""
-    if os.getenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', 'true') == 'false' or uid == RELEASE_PROBE_UID:
-        return
-    if not desktop_ocr_embedding.contains_document_embedding(action, body):
-        return
-    if get_byok_key('gemini') and has_validated_byok_keys() and get_byok_uid() == uid:
-        return
-    await _require_cloud_screen_vectors(uid)
-
-
 async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str | None = None) -> None:
     try:
         _, model, action = _path_parts(path)
     except HTTPException:
         return
     if action in _PLAN_GATED_PROXY_EMBED_ACTIONS:
-        if local_embeddings != '1' or os.getenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', 'true') == 'false':
+        if local_embeddings != '1' or not screen_vector_gate.refusal_enabled():
             return
     elif action not in _PLAN_GATED_PROXY_GENERATE_ACTIONS:
         return
@@ -1480,7 +1441,7 @@ async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str 
     if action in _PLAN_GATED_PROXY_EMBED_ACTIONS:
         if funding_owner == 'byok' and has_validated_byok_keys() and get_byok_uid() == uid:
             return
-        await _require_cloud_screen_vectors(uid)
+        await screen_vector_gate.require_cloud_screen_vectors(uid)
         return
     decision = await run_blocking(
         db_executor,
