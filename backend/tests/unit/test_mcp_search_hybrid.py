@@ -1,6 +1,7 @@
 """Hybrid conversation search and literal transcript search over hosted MCP (synthetic data)."""
 
 import os
+import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -8,9 +9,14 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 import jsonschema
 import pytest
+from fastapi import HTTPException
+from requests.exceptions import ReadTimeout
+from typesense.api_call import session
 from google.api_core.exceptions import FailedPrecondition
 
 from database.transcript_search import InvalidTranscriptCursor, TranscriptScanPage, TranscriptScanRow
+from routers import mcp
+from utils.conversations import search as conversation_search
 from utils.mcp_server import search_views
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.constants import MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
@@ -157,6 +163,42 @@ def test_unreadable_records_make_coverage_partial_even_at_the_end(scan):
     scan['rows'], scan['unreadable'] = [conversation('ok', words={0: 'series a'})], 1
     result = find()
     assert result['complete'] is True and result['search_coverage'] == 'literal_transcript_scan_partial'
+
+
+@pytest.mark.parametrize('ranked, method', [(True, 'POST'), (False, 'GET')])
+def test_mcp_keyword_timeout_is_one_attempt_and_attributed(indexes, monkeypatch, caplog, ranked, method):
+    monkeypatch.setenv('TYPESENSE_HOST', 'localhost')
+    monkeypatch.setenv('TYPESENSE_HOST_PORT', '8108')
+    monkeypatch.setenv('TYPESENSE_API_KEY', 'test-key')
+    monkeypatch.setenv('TYPESENSE_CONNECTION_TIMEOUT_SECONDS', '30')
+    monkeypatch.setattr(conversation_search, 'lexical_recall_enabled', lambda: ranked)
+    monkeypatch.setattr(
+        conversations, 'keyword_search_conversation_ids', conversation_search.keyword_search_conversation_ids
+    )
+    monkeypatch.setattr(mcp, 'local_date_window', conversations.local_date_window)
+    attempts = []
+
+    def stall(verb, url, **kwargs):
+        attempts.append((verb, kwargs['timeout']))
+        raise ReadTimeout('index stalled')
+
+    monkeypatch.setattr(session, 'request', stall)
+    started = time.monotonic()
+    with pytest.raises(HTTPException) as error:
+        mcp.search_conversations(query='meeting notes', uid=OWNER, limit=5)
+    assert time.monotonic() - started < 1
+    assert len(attempts) == 1 and attempts[0][0] == method
+    assert 0 < attempts[0][1] <= 5
+    assert error.value.status_code == 503
+    assert error.value.headers == {'Retry-After': '60'}
+    assert error.value.detail == (
+        'No hydrated semantic matches and keyword search is unavailable. '
+        'Use get_conversations with a date window; this does not establish that the topic is absent.'
+    )
+    [record] = [r for r in caplog.records if getattr(r, 'event', None) == 'mcp_conversation_search_503']
+    assert record.raise_site == 'search_conversation_hits.keyword_unavailable'
+    assert record.error_type == 'ReadTimeout'
+    assert 0 <= record.elapsed_ms < 1000
 
 
 def test_no_hits_with_the_keyword_index_down_is_an_actionable_503(indexes):
