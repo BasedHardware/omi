@@ -2318,6 +2318,7 @@ def _write_action_items(
     trigger: Optional[ProcessingTrigger] = None,
     *,
     finalization_job_id: str | None = None,
+    automatic_retry: bool = False,
 ):
     """First capture, automatic refresh and replacement share the same extraction guards."""
     now = datetime.now(timezone.utc)
@@ -2325,7 +2326,7 @@ def _write_action_items(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
     # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
-    if skip_old_creation(conversation, trigger, action_items_data):
+    if skip_old_creation(conversation, trigger, action_items_data, automatic_retry=automatic_retry):
         if finalization_job_id is None:
             return
         action_items_data = []
@@ -2485,6 +2486,7 @@ def _save_action_items(
     trigger: Optional[ProcessingTrigger] = None,
     *,
     finalization_job_id: str | None = None,
+    automatic_retry: bool = False,
 ):
     """Persist admitted tasks directly except on desktop, which only proposes Candidates."""
     # A reprocess can win the race with finalization replay. Both must use
@@ -2493,7 +2495,9 @@ def _save_action_items(
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
         if not _proposes_task_candidates(conversation):
-            _write_action_items(uid, conversation, trigger, finalization_job_id=finalization_job_id)
+            _write_action_items(
+                uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
+            )
             return
         # Proposals have per-item idempotency keys, so partial attempts can repeat.
         _propose_action_items(uid, conversation, people, retryable=finalization_job_id is not None)
@@ -3000,6 +3004,7 @@ def _process_conversation_steps(
     prior_relevance_decision: Mapping[str, Any] | None = None,
     created_webhook_observer: Callable[[Callable[[], None]], None] | None = None,
     first_party_only: bool = False,
+    automatic_retry: bool = False,
     derived_effects_transcript_sha256: str | None = None,
     finalization_fence: tuple[str, int, int] | None = None,
     recovery_final_attempt: bool = True,
@@ -3010,6 +3015,7 @@ def _process_conversation_steps(
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
+    ``automatic_retry`` marks a USER_REPROCESS nobody asked for: only the task age rule reads it.
     ``first_party_only`` requests Omi notes; the derived-effects digest identifies
     the transcript last used for memories, tasks and goal progress.
     """
@@ -3661,7 +3667,7 @@ def _process_conversation_steps(
                 # Same fail-closed idea as memory source replacement: a transient
                 # destructive-op fence must be observable on the sync reprocess
                 # path instead of disappearing into postprocess_executor.
-                _save_action_items(uid, conversation, people, trigger)
+                _save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)
                 if memories_ran and effects_transcript is not None:
                     # Both sources were re-derived from this transcript: a later
                     # template-only reprocess can keep them.

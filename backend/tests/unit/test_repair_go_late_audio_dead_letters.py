@@ -355,8 +355,8 @@ def test_dry_run_forecast(change, expected):
     report = go(store(card_row=card(**change)), apply=False)
     assert {key: report.get(key, 0) for key in expected} == expected
     assert report['cards_appearing_on_home'] == report['cards_leaving_home'] == 0
-    paid = report.get('cards_full_notes_to_write') or report.get('cards_short_task_call')
-    assert bool(report['estimated_usd']) == bool(paid)
+    # A pass without a model can still fail, and the automatic retry then writes full notes.
+    assert bool(report['estimated_usd']) == ('v3_notes_written' not in change)
     assert report['outside_messages'] == dict.fromkeys(repair.OUTSIDE, 0)
 
 
@@ -391,6 +391,37 @@ def test_log_undoes_only_untouched_documents(tmp_path):
     (tmp_path / '.git').mkdir()
     with pytest.raises(ValueError):
         repair.open_log(tmp_path / 'other.jsonl')
+
+
+@pytest.mark.parametrize('how', ['tombstone', 'deleted', 'discarded', 'erased'])
+@pytest.mark.parametrize('gone', [ROW, CARD])
+def test_undo_leaves_a_conversation_deleted_since_and_its_attention_item(monkeypatch, tmp_path, gone, how):
+    client, epochs, path = store(), [], tmp_path / 'writes.jsonl'
+    original = {key: dict(value) for key, value in client.rows.items()}
+    with repair.open_log(path) as log:
+        go(client, record=repair.recorder(log))
+    if how == 'tombstone':
+        client.rows[('users', 'u', 'deleted_conversations', gone[-1])] = {}
+    elif how == 'erased':
+        del client.rows[gone]
+    else:
+        client.rows[gone][how] = True
+    before = {key: dict(value) for key, value in client.rows.items()}
+    bump = repair.bump_conversation_epochs
+    monkeypatch.setattr(
+        repair, 'bump_conversation_epochs', lambda uid, ids, **k: epochs.append(list(ids)) or bump(uid, ids, **k)
+    )
+    report = repair.undo(client, path.read_text().splitlines(), apply=True)
+    assert epochs == [['card', 'rec']]
+    assert client.rows.get(gone) == before.get(gone)
+    item = next(key for key in client.rows if 'processing_attention_items' in key)
+    assert client.rows[item] == before[item] and client.rows[item]['active'] is False
+    other = CARD if gone == ROW else ROW
+    if how in {'tombstone', 'deleted'}:  # The batch lane's own fence refuses the whole entry.
+        assert client.rows == before and report['documents_left'] == 3
+    else:
+        assert client.rows[other].items() >= original[other].items()
+        assert (report['documents_restored'], report['documents_left']) == (1, 2)
 
 
 def test_log_line_precedes_the_write():
@@ -568,16 +599,66 @@ def test_the_cost_limit_stops_before_the_recording_that_would_pass_it(settings):
     assert report['recordings'] == {'skipped_outside_message': 3} and report['stopped_by'] is None
 
 
-def test_a_commit_without_an_answer_counts_as_spent(settings):
+def test_the_cost_covers_two_passes_and_a_full_automatic_retry():
+    def tenths(count):
+        client = store(card_row=card(transcript_segments=words(count)))
+        return round(go(client, apply=False)['estimated_usd'] * 1e4)
+
+    notes = lambda count: repair.full_notes_usd(count) * 1e4
+    short = repair.backfill.SHORT_TASKS_TOKENS
+    short_call = repair.tokens_usd(short['in'] + 60 * repair.backfill.TOKENS_PER_WORD, short['out']) * 1e4
+    assert tenths(200) == round(3 * notes(200))
+    assert tenths(60) == round(2 * short_call + notes(60))
+    assert tenths(5) == round(notes(5))
+
+
+def test_a_commit_without_an_answer_ends_the_run_and_counts_as_spent(settings, monkeypatch):
     client = store()
     one = go(client, apply=False)['estimated_usd']
     settings.jobs = 3
+    begin = client.transaction
 
-    def lost(uid, changes):
-        raise ConnectionError
+    def lost(*args, **kwargs):
+        transaction = begin(*args, **kwargs)
+        commit = transaction._commit
 
-    report = go(client, max_usd=1.5 * one, record=lost)
-    assert report['recordings'] == {'error_ConnectionError': 1} and report['stopped_by'] == 'max_usd'
+        def committed_unheard():
+            commit()
+            raise ConnectionError
+
+        transaction._commit = committed_unheard
+        return transaction
+
+    monkeypatch.setattr(client, 'transaction', lost)
+    lines = []
+    report = go(client, limit=2, record=lambda *line: lines.append(line))
+    assert client.rows[ROW]['finalization_status'] == 'completed' and len(lines) == 1
+    assert report['recordings'] == {'error_ConnectionError': 1}
+    assert report['stopped_by'] == 'unknown_outcome' and report['estimated_usd'] == one
+
+
+def test_a_failed_check_after_the_commit_ends_the_run(settings, monkeypatch):
+    client = store()
+    settings.jobs = 3
+    check, asked = repair.outside, []
+
+    def fails_after_the_commit(*args):
+        asked.append(args)
+        if len(asked) == 2:
+            raise ConnectionError
+        return check(*args)
+
+    monkeypatch.setattr(repair, 'outside', fails_after_the_commit)
+    report = go(client, limit=2)
+    assert client.rows[ROW]['finalization_status'] == 'completed' and len(asked) == 2
+    assert report['recordings'] == {'error_ConnectionError': 1} and report['stopped_by'] == 'unknown_outcome'
+
+
+def test_an_error_before_the_log_line_does_not_end_the_run(settings, monkeypatch):
+    settings.jobs = 2
+    monkeypatch.setattr(repair, 'outside', lambda *args: (_ for _ in ()).throw(ConnectionError()))
+    report = go(store())
+    assert report['recordings'] == {'error_ConnectionError': 2} and report['stopped_by'] is None
 
 
 def test_a_message_that_became_possible_after_the_commit_stops_the_run(settings):

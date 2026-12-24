@@ -19,9 +19,9 @@ Firestore cannot prove that Go finished an upload, so ``--go-done`` lists the se
 
 Dry run by default; prints totals only, and reads transcripts just to count words. The Home counts are what this write
 changes at once: relevance can still hide a card when its notes are written. ``--max-usd`` stops before the recording
-whose estimate would pass it; the estimate pays for every pass a card may take. ``--apply`` needs it, and a private log
+whose estimate would pass it; the estimate pays for every pass a card may take, the automatic retry included. ``--apply`` needs it, and a private log
 outside any repository, written before each commit; ``--undo LOG`` puts back every field that nothing changed
-since. Create the ``--stop-file`` to stop a run before its next recording. Repaired rows no longer match, so a
+since, and nothing on a conversation deleted since. Create the ``--stop-file`` to stop a run before its next recording. Repaired rows no longer match, so a
 run can be repeated.
 """
 
@@ -68,7 +68,8 @@ PAGE = 200
 MAX_CARDS = 200
 # Planning size of the calls beside full notes (memories, goals, folder, a chosen summary app), on the same price card.
 SIDE_CALL_TOKENS = {'in': 13000, 'out': 2500}
-# begin_processing fails a card for good at its third pass, and every pass is paid for.
+# begin_processing fails a card for good at its third pass, and every pass is paid for. The automatic summary retry
+# may then write full notes once, whatever the card's length.
 MAX_PASSES = 2
 # What finishing a card could send outside Home and the notes. The first three pass with time.
 TOO_RECENT = ('task_reminder', 'task_export', 'daily_recap')
@@ -145,7 +146,7 @@ def go_done(proof, uid, rid, row):
 
 def card_patch(card):
     cleared = {'v3_process_failed': False, 'v3_process_failure_reason': None, 'summary_retryable': False}
-    if card.get('v3_notes_written') or card.get('v3_unopened'):
+    if card.get('v3_notes_written'):
         return {**cleared, 'tile_state': 'done'}
     return {
         **cleared,
@@ -164,7 +165,8 @@ def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=No
     """Returns ``(outcome, totals, cards)``, the cards being the ones to release, by id.
 
     Every check of a stored row is made on this transaction's own reads. ``record`` durably logs the planned change
-    first. ``budget`` is what is left in micro-dollars, and ``plan`` receives what this recording is about to use.
+    first. ``budget`` is what is left in micro-dollars. ``plan`` receives the estimate once the change is logged: from
+    then on it may be committed.
     """
     job = _data(job_ref.get(transaction=tx))
     uid, rid = job.get('uid'), job.get('conversation_id')
@@ -241,10 +243,10 @@ def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=No
     if budget is not None and micro_usd > budget:
         return 'over_budget', Counter(), {}
     if apply:
-        if plan is not None:
-            plan['micro_usd'] = micro_usd
         if record is not None:
             record(uid, changes)
+        if plan is not None:
+            plan['micro_usd'] = micro_usd
         for path, _, patch in changes:
             tx.update(client.document(path), patch)
     return 'repaired' if apply else 'would_repair', totals, {cid: snapshots[cid] for cid in patches}
@@ -328,26 +330,30 @@ def forecast(uid, snapshot):
     card = decode_row(uid, snapshot) or raw
     words = sum(text_word_count(s.get('text') or '') for s in card.get('transcript_segments') or [])
     manual = policy.manual_intent(card)
+    notes_usd = full_notes_usd(words)
     if card.get('kind') in {'media', 'background'} or (words < MIN_TASK_WORDS and not manual):
-        return Counter(cards_finished_without_model=1)
+        return Counter(cards_finished_without_model=1, estimated_micro_usd=round(notes_usd * 1_000_000))
     full = manual or words >= MIN_HOME_WORDS
     shown = home_feed.is_home_visible(card)
-    if not full:
-        size, extra = backfill.SHORT_TASKS_TOKENS, 0.0
-    else:
-        # Memories and a chosen summary app each read the transcript again.
-        reread = SIDE_CALL_TOKENS['in'] + 2 * words * backfill.TOKENS_PER_WORD
-        size, extra = backfill.NOTES_TOKENS, tokens_usd(reread, SIDE_CALL_TOKENS['out'])
-    usd = tokens_usd(size['in'] + words * backfill.TOKENS_PER_WORD, size['out'])
-    if full and words >= backfill.AGENT_MIN_WORDS:
-        usd = backfill.AGENT_MAX_USD
+    short = backfill.SHORT_TASKS_TOKENS
+    usd = notes_usd if full else tokens_usd(short['in'] + words * backfill.TOKENS_PER_WORD, short['out'])
     return Counter(
         cards_full_notes_to_write=full,
         cards_short_task_call=not full,
         home_cards_failed_to_notes=shown and full,
         cards_may_write_memories=full,
-        estimated_micro_usd=round((usd + extra) * MAX_PASSES * 1_000_000),
+        estimated_micro_usd=round((usd * MAX_PASSES + notes_usd) * 1_000_000),
     )
+
+
+def full_notes_usd(words):
+    # Memories and a chosen summary app each read the transcript again.
+    reread = SIDE_CALL_TOKENS['in'] + 2 * words * backfill.TOKENS_PER_WORD
+    size = backfill.NOTES_TOKENS
+    usd = tokens_usd(size['in'] + words * backfill.TOKENS_PER_WORD, size['out'])
+    if words >= backfill.AGENT_MIN_WORDS:
+        usd = backfill.AGENT_MAX_USD
+    return usd + tokens_usd(reread, SIDE_CALL_TOKENS['out'])
 
 
 def tokens_usd(tokens_in, tokens_out):
@@ -414,7 +420,9 @@ def run(client, *, since, until, limit, apply, max_usd=None, proof=None, record=
         if outcome == 'over_budget':
             stopped = 'max_usd'
             break
-        # A commit whose answer was lost may still have released its cards, so its plan counts as spent.
+        # An error after the log line may follow a commit, so its plan counts as spent and the run ends: going on
+        # could pass --limit.
+        unknown = outcome.startswith('error_') and bool(plan)
         spent += plan.get('micro_usd', counts['estimated_micro_usd'])
         outcomes[outcome] += 1
         totals.update(counts)
@@ -422,6 +430,9 @@ def run(client, *, since, until, limit, apply, max_usd=None, proof=None, record=
             people.add((snapshot.to_dict() or {}).get('uid'))
         if any(counts['outside_' + reason] for reason in OUTSIDE):
             stopped = 'outside_message'
+            break
+        if unknown:
+            stopped = 'unknown_outcome'
             break
     totals.pop('estimated_micro_usd', 0)
     messages = {reason: totals.pop('outside_' + reason, 0) for reason in OUTSIDE}
@@ -471,15 +482,28 @@ def recorder(log):
     return record
 
 
+def logged_conversations(uid, docs):
+    """The recording and its cards by document path; the attention item is the recording's."""
+    prefix = f'users/{uid}/conversations/'
+    return {doc['path']: doc['path'].removeprefix(prefix) for doc in docs if doc['path'].startswith(prefix)}
+
+
 def undo_in_transaction(tx, client, uid, docs):
-    """Put back each document whose repaired fields all still hold what the repair wrote."""
-    if privacy_refusal(tx, client, uid):
+    """Put back each document whose repaired fields all still hold what the repair wrote.
+
+    A deletion tombstone on any of the conversations leaves the whole entry. A conversation that is gone or protected
+    is left, and the attention item with it.
+    """
+    conversations = logged_conversations(uid, docs)
+    if privacy_refusal(tx, client, uid, sorted(conversations.values())):
         return Counter(documents_left=len(docs))
     refs = [client.document(doc['path']) for doc in docs]
     current = [_data(ref.get(transaction=tx)) for ref in refs]
+    refused = {doc['path'] for row, doc in zip(current, docs) if doc['path'] in conversations and protected(row)}
     totals = Counter()
     for ref, row, doc in zip(refs, current, docs):
-        if any(field not in row or row[field] != _loaded(entry) for field, entry in doc['after'].items()):
+        left = doc['path'] in refused if doc['path'] in conversations else bool(refused)
+        if left or any(field not in row or row[field] != _loaded(entry) for field, entry in doc['after'].items()):
             totals['documents_left'] += 1
             continue
         before = {f: firestore.DELETE_FIELD if entry is None else _loaded(entry) for f, entry in doc['before'].items()}
@@ -495,7 +519,7 @@ def undo(client, lines, *, apply):
         if not apply:
             totals['documents_logged'] += len(entry['docs'])
             continue
-        ids = [doc['path'].rsplit('/', 1)[-1] for doc in entry['docs']]
+        ids = sorted(logged_conversations(entry['uid'], entry['docs']).values())
 
         @firestore.transactional
         def commit(tx, entry=entry):
