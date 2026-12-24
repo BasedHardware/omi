@@ -3436,6 +3436,8 @@ def _process_conversation_steps(
 
     if quiet_tasks:
         action_items_db.create_action_items_batch(uid, quiet_tasks, quiet_card=conversation.id)
+    if quiet and not (historical or content_excluded):
+        submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)  # Search and chat find it.
     if quiet or historical or content_excluded:
         # Historical and repaired summaries must never enter the ordinary delivery path.
         if derived_effects_disposition_observer is not None:

@@ -447,9 +447,6 @@ def perform_merge_async(
         # dumped None would become an explicit Firestore key.
         checkpoint()
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
-        quiet = any(c.get('v3_quiet_repair') for c in sorted_convs)
-        if quiet:
-            new_conversation.v3_quiet_repair = merged_stub['v3_quiet_repair'] = True
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
         lifecycle_service.create_processing_conversation(uid, merged_stub)
@@ -510,7 +507,7 @@ def perform_merge_async(
 
         # transfer() returns only once committed, so failure handling now keeps the merged
         # record; had it raised, the rollback would have deleted it. Announce it only now.
-        for send_created_webhook in ([] if quiet else created_webhook_sends):
+        for send_created_webhook in created_webhook_sends:
             try:
                 send_created_webhook()
             except Exception as e:
@@ -543,12 +540,10 @@ def perform_merge_async(
                 on_authoritative_retraction=mark_source_deletion_started,
                 historical_source_ids=historical_source_ids,
                 merged_into=new_conversation_id,
-                **({'quiet_repair': True} if conv.get('v3_quiet_repair') else {}),
             )
 
         # 10. Send FCM notification
-        if not quiet:
-            dispatch_merge_completed(uid, new_conversation_id, conversation_ids)
+        dispatch_merge_completed(uid, new_conversation_id, conversation_ids)
 
         logger.info(
             f"Merge completed: uid={uid}, new_id={new_conversation_id}, merged={len(conversation_ids)} conversations"
@@ -1169,7 +1164,6 @@ def _delete_conversation_and_related_data(
     on_authoritative_retraction: Optional[Callable[[], None]] = None,
     historical_source_ids: Optional[Set[str]] = None,
     retain_capture: bool = False,
-    quiet_repair: bool = False,
     purge_sync_sources: bool = True,
     merged_into: Optional[str] = None,
 ) -> None:
@@ -1238,8 +1232,7 @@ def _delete_conversation_and_related_data(
             raise
     else:
         try:
-            if not quiet_repair:
-                _cancel_open_dated_task_reminders(uid, source_items)
+            _cancel_open_dated_task_reminders(uid, source_items)
         except Exception as e:
             logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
         # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:

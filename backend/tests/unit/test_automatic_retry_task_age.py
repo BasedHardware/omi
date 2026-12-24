@@ -70,8 +70,11 @@ def test_quiet_retry_writes_tasks_without_push_export_or_app_then_user_retry_sen
     create = pc.action_items_db.create_action_items_batch
     commit = MagicMock()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', commit)
+    monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args: fn(*args))
+    monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
     assert retry(RECENT, True, quiet=True) == (0, 0, 0)
     commit.assert_called_once()
+    pc.save_structured_vector.assert_called_once()
     pc.trigger_conversation_apps.assert_not_called()
     pc.sync_action_item_reminder.assert_not_called()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', create)
