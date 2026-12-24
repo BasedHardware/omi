@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
+from google.cloud.firestore_v1.base_query import And, FieldFilter, Or
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
@@ -420,6 +421,8 @@ class StrictFirestoreCollection:
     def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
         if args or filter is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if isinstance(filter, Or):
+            return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
         if filter.field_path == '__name__':
             return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
         return StrictFirestoreIdQuery(self._database, self._path).where(filter=filter)
@@ -519,9 +522,11 @@ class StrictFirestoreIdQuery:
         self._filters: tuple[tuple[str, str, Any], ...] = ()
         self._projection: tuple[str, ...] | None = None
         self._limit: int | None = None
+        self._any: Or | None = None
 
     def _copy(self) -> StrictFirestoreIdQuery:
         result = StrictFirestoreIdQuery(self._database, self._path)
+        result._any = self._any
         result._filters = self._filters
         result._projection = self._projection
         result._limit = self._limit
@@ -534,6 +539,29 @@ class StrictFirestoreIdQuery:
         result = self._copy()
         result._filters += ((filter.field_path, filter.op_string, filter.value),)
         return result
+
+    def where_any(self, filter: Or) -> StrictFirestoreIdQuery:
+        """Equality-only disjunction, one level of And; test_early_session_conflict_emulator.py proves the shape."""
+        for part in filter.filters:
+            for leaf in part.filters if isinstance(part, And) else [part]:
+                if not isinstance(leaf, FieldFilter) or leaf.op_string != '==':
+                    raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+                if leaf.field_path == '__name__' and not isinstance(leaf.value, StrictFirestoreDocument):
+                    raise InvalidFirestoreValueError('__key__ filter value must be a Key')
+        result = self._copy()
+        result._any = filter
+        return result
+
+    def _matches_any(self, path: tuple[str, ...], value: dict[str, Any]) -> bool:
+        def leaf(item: Any) -> bool:
+            if item.field_path == '__name__':
+                return path == item.value.path
+            return item.field_path in value and value[item.field_path] == item.value
+
+        return self._any is None or any(
+            all(leaf(item) for item in part.filters) if isinstance(part, And) else leaf(part)
+            for part in self._any.filters
+        )
 
     def select(self, fields: tuple[str, ...]) -> StrictFirestoreIdQuery:
         if fields and not (self._path[-1] == 'action_items' and fields == ('conversation_id',)):
@@ -550,7 +578,7 @@ class StrictFirestoreIdQuery:
         return result
 
     def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
-        if not self._filters or self._projection is None or self._limit is None:
+        if not (self._filters or self._any) or self._projection is None or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
             if transaction._database is not self._database:
@@ -560,9 +588,13 @@ class StrictFirestoreIdQuery:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         rows = []
         for path, value in sorted(self._database.rows.items()):
-            if path[:-1] == self._path and all(
-                field in value and (value[field] == expected if op == '==' else value[field] in expected)
-                for field, op, expected in self._filters
+            if (
+                path[:-1] == self._path
+                and self._matches_any(path, value)
+                and all(
+                    field in value and (value[field] == expected if op == '==' else value[field] in expected)
+                    for field, op, expected in self._filters
+                )
             ):
                 snapshot = StrictFirestoreSnapshot(
                     {field: value[field] for field in self._projection if field in value}

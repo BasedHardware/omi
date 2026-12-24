@@ -1866,6 +1866,14 @@ _add(
         body_digest=BODY_DIGEST['database.conversations.assign_sync_conversation'],
     )
 )
+_add(DriverEntry('database.sync_capture_clock.has_anchor', base={'uid': UID}))
+_add(
+    DriverEntry(
+        'database.sync_content_documents.has_deciding_receipt',
+        base={'uid': UID, 'record_content_id': 'a' * 64},
+        neutrals={'transaction': (None, 'transaction binding only')},
+    )
+)
 _add(
     DriverEntry(
         'database.sync_capture_clock.retained_offsets',

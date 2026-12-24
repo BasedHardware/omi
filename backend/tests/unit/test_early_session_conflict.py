@@ -1,0 +1,526 @@
+"""The early session-mismatch 409 answers exactly as the full upload route does, without staging or hashing.
+
+Every case runs the same request twice over the same stored state through the real router, intake and Record
+upload code: once with the switch on, once off. Only edges outside the decision are faked (Firestore, workerd,
+allowance, coverage decode).
+"""
+
+# pyright: reportPrivateUsage=false
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+import hashlib
+import shutil
+import time
+import uuid
+
+from fastapi.responses import JSONResponse
+import pytest
+
+from config import go_batch
+from config.policy import BatchUnitPolicy
+from config.record_audio import record_identity
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SETTLED_FIELD
+from database import _client, record_wal_duplicate, sync_capture_clock
+from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_store import FirestoreStore, FirestoreTransaction
+from routers import sync as router
+from tests.unit.fixtures import strict_firestore_transaction as fake
+from tests.unit.test_go_intake_pause import (  # noqa: F401  (pytest fixture)
+    OPEN,
+    clock,  # pyright: ignore[reportUnusedImport]
+    serving,
+)
+from tests.unit.test_sync_capture_time_skew import (  # noqa: F401  (pytest fixtures)
+    _default_skew,  # pyright: ignore[reportUnusedImport]
+    client,  # pyright: ignore[reportUnusedImport]
+)
+from utils.batch_pipeline import early_session_conflict as early, go_session, go_session_intake, intake, live_upload
+from utils.sync import content_id, receipt_clock
+from utils.sync.capture_manifest import issue_capture_manifest
+from utils.sync.content_id import sync_content_id_from_claims
+from utils.sync.upload_response_attribution import attribute
+
+UID, CID, FIRST, SESSION, DEVICE = 'synthetic-uid', 'later', 'first', 'session', 'ios_0123abcd'
+RECORD, _ = record_identity(UID, CID)
+BODY = b'\x03\x00\x00\x00abc'
+NOW = datetime.now(timezone.utc).timestamp()
+HANDLE = 'bp_go_' + 'a' * 64
+
+USER_KEY = ('users', UID)
+ROW_KEY = (*USER_KEY, 'conversations', CID)
+BINDING_KEY = (*USER_KEY, 'recording_sessions', SESSION)
+PIN_KEY = ('batch_pipeline_prod_owners', privacy_owner_key(UID))
+CONFLICT = {'code': 'record_capture_conflict', 'detail': 'Retain local audio', 'retryable': False}
+
+
+def _name(age: float = 7200, prefix: str = 'audio_omi_opus_16000_1_fs160') -> str:
+    return f'{prefix}_{NOW - age:.0f}.bin'
+
+
+def _ledger(content: str) -> tuple[str, ...]:
+    return (*USER_KEY, 'sync_content_ledger', content)
+
+
+CONTENT_NAME = _name()
+
+
+@pytest.fixture(autouse=True)
+def secret(monkeypatch):
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
+
+
+def _content(name: str = CONTENT_NAME) -> str:
+    return sync_content_id_from_claims(UID, [(name, hashlib.sha256(BODY).hexdigest())])
+
+
+ANCHOR = {'version': 1, 'offset': 0.0, 'raw_end': NOW, 'received_at': NOW}
+
+
+def _anchor() -> tuple[str, ...]:
+    return (*USER_KEY, 'sync_assignment', 'capture-clock-' + hashlib.sha256(f'file:{_content()}'.encode()).hexdigest())
+
+
+def _rows() -> dict[tuple[str, ...], dict[str, Any]]:
+    return {
+        USER_KEY: {'private_cloud_sync_enabled': True, 'data_protection_level': 'standard'},
+        ROW_KEY: {
+            'record_lane_owner': 'batch_live_v1',
+            'client_device_id': DEVICE,
+            'private_cloud_sync_enabled': True,
+            'source': 'omi',
+            'status': 'completed',
+            'language': 'en',
+            'record_audio_closed': True,
+            'record_upload_revision': 2,
+        },
+        BINDING_KEY: {'uid': UID, 'recording_session_id': SESSION, 'conversation_id': FIRST},
+        PIN_KEY: {'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True},
+    }
+
+
+@dataclass
+class Case:
+    status: int
+    outcome: str
+    code: str | None = None
+    rows: Callable[[dict[tuple[str, ...], dict[str, Any]]], Any] = lambda rows: None
+    names: tuple[str, ...] = (CONTENT_NAME,)
+    params: dict[str, Any] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict)
+    intake_open: bool = True
+    # Runs the real wait/coverage answer instead of a fixed 202.
+    real_answer: bool = False
+    retry_mark: bool = False
+
+
+HIT = 'early_409_hit'
+GO_RECEIPT = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': HANDLE, 'engine_epoch': 3}
+
+
+LIVE = {
+    'status': 'in_progress',
+    'created_at': datetime.fromtimestamp(NOW - 9000, timezone.utc),
+    'record_audio_closed': False,
+    'server_batch_only': True,
+    'external_data': {'recording_session_id': SESSION},
+}
+OLD_NAME = _name(4 * 86400)
+
+
+def _open_recording(bound_to):
+    def rows(state):
+        state[ROW_KEY].update(LIVE)
+        state[BINDING_KEY]['conversation_id'] = bound_to
+
+    return rows
+
+
+def _settled_here(rows):
+    """These exact bytes were settled as a duplicate of this recording: the full route replays that receipt."""
+    finished = datetime.fromtimestamp(NOW - 3000, timezone.utc)
+    rows[ROW_KEY].update(
+        {
+            SETTLED_FIELD: True,
+            'finished_at': finished,
+            'external_data': {'recording_session_id': SESSION},
+        }
+    )
+    job, scope, file_id = 'bp_' + RECORD, 'd' * 64, 'e' * 64
+    expires = datetime.fromtimestamp(NOW + 86400, timezone.utc)
+    binding = record_wal_duplicate.handoff.identity([2, finished.isoformat(), 'omi', DEVICE, SESSION, 'standard'])
+    owned = {'owner_id': UID, 'conversation_id': CID, 'privacy_generation': 0, 'scope': scope, 'expires_at': expires}
+    reply = {
+        'job_id': job,
+        'status': 'completed',
+        'total_files': 1,
+        'total_segments': 1,
+        'poll_after_ms': 0,
+        'lane': 'fresh',
+    }
+    intakes = 'batch_pipeline_prod_intakes'
+    rows[intakes, 'wal_duplicate_terminal_' + job] = {
+        **owned,
+        'kind': record_wal_duplicate.TERMINAL_KIND,
+        'binding': binding,
+        'reply': reply,
+    }
+    rows[intakes, 'wal_duplicate_' + file_id] = {**owned, 'kind': RECEIPT_FIELD}
+    rows[_ledger(_content())] = {
+        'dispatch_protocol': 'batch_v1',
+        'record_content_id': RECORD,
+        'job_id': job,
+        'expires_at': expires,
+        RECEIPT_FIELD: {'scope': scope, 'privacy_generation': 0, 'file_ids': [file_id], 'claim_digest': None},
+    }
+
+
+def _put(content, row):
+    return lambda rows: rows.__setitem__(_ledger(content()), row)
+
+
+def _patch(key, **fields):
+    return lambda rows: rows[key].update(fields)
+
+
+CASES = {
+    # Certain refusals: answered early.
+    'session_mismatch': Case(409, HIT, 'record_capture_conflict'),
+    'binding_missing': Case(409, HIT, 'record_capture_conflict', lambda rows: rows.pop(BINDING_KEY)),
+    'two_files_of_one_recording': Case(409, HIT, 'record_capture_conflict', names=(_name(), _name(7100))),
+    'claimed_end_in_the_future': Case(
+        409, HIT, 'record_capture_conflict', params={'audio_start_seconds': NOW - 7200, 'audio_end_seconds': NOW + 9999}
+    ),
+    'same_bytes_accepted_as_an_ordinary_go_file': Case(
+        409, HIT, 'record_capture_conflict', _put(_content, dict(GO_RECEIPT))
+    ),
+    'same_bytes_in_a_python_batch_receipt': Case(
+        409, HIT, 'record_capture_conflict', _put(_content, {'dispatch_protocol': 'batch_v1', 'job_id': 'bp_other'})
+    ),
+    'same_bytes_settled_for_another_recording': Case(
+        409,
+        HIT,
+        'record_capture_conflict',
+        _put(_content, {'dispatch_protocol': 'batch_v1', 'record_content_id': 'other', RECEIPT_FIELD: {'scope': 's'}}),
+    ),
+    'a_sibling_file_covered_by_this_recording': Case(
+        409,
+        HIT,
+        'record_capture_conflict',
+        _put(lambda: 'sibling', {'dispatch_protocol': 'batch_v1', 'record_content_id': RECORD}),
+    ),
+    'same_bytes_covered_by_this_recording': Case(
+        409,
+        HIT,
+        'record_capture_conflict',
+        _put(_content, {'dispatch_protocol': 'batch_v1', 'record_content_id': RECORD}),
+    ),
+    'four_days_old': Case(409, HIT, 'record_capture_conflict', names=(OLD_NAME,)),
+    'open_recording_bound_elsewhere': Case(
+        409, HIT, 'record_capture_conflict', _open_recording(FIRST), real_answer=True
+    ),
+    # SCA-10615: a live recording that is still open has no jobs yet. The phone must keep retrying.
+    'open_recording': Case(
+        503, 'binding', 'record_capture_pending', _open_recording(CID), real_answer=True, retry_mark=True
+    ),
+    'open_recording_four_days_old': Case(
+        503,
+        'binding',
+        'record_capture_pending',
+        _open_recording(CID),
+        names=(OLD_NAME,),
+        real_answer=True,
+        retry_mark=True,
+    ),
+    # Everything else is the full route's decision.
+    'same_bytes_settled_as_a_duplicate_here': Case(202, 'record', rows=_settled_here),
+    'valid_upload': Case(202, 'binding', rows=_patch(BINDING_KEY, conversation_id=CID)),
+    'invalid_binding': Case(409, 'binding', 'record_capture_conflict', _patch(BINDING_KEY, uid='someone-else')),
+    'account_deleted': Case(
+        409, 'error', 'sync_batch_privacy_blocked', lambda rows: rows.update({('account_deletions', UID): {}})
+    ),
+    'account_privacy_off': Case(
+        409, 'error', 'sync_batch_privacy_blocked', _patch(USER_KEY, private_cloud_sync_enabled=False)
+    ),
+    'recording_privacy_off': Case(
+        409, 'error', 'sync_batch_privacy_blocked', _patch(ROW_KEY, private_cloud_sync_enabled=False)
+    ),
+    'conversation_deleted': Case(409, 'error', 'sync_batch_privacy_blocked', _patch(ROW_KEY, deleted=True)),
+    'owner_cancelled_these_bytes': Case(
+        202, 'receipt', rows=_put(_content, {'status': 'owner_cancelled', 'job_id': 'bp_cancelled'})
+    ),
+    'prior_go_receipt_for_this_recording': Case(
+        202,
+        'receipt',
+        rows=_put(_content, {**GO_RECEIPT, 'record_content_id': RECORD, 'privacy_generation': 0}),
+    ),
+    'go_owns_this_recording': Case(
+        409, 'receipt', 'record_capture_conflict', _put(lambda: RECORD, {**GO_RECEIPT, 'kind': 'native_record'})
+    ),
+    'retained_merge': Case(
+        409, 'record', 'record_capture_privacy_blocked', _patch(ROW_KEY, **{MERGE_TARGET_FIELD: 'survivor'})
+    ),
+    'ordinary_sync_conversation': Case(
+        409, 'record', 'record_capture_conflict', _patch(ROW_KEY, record_lane_owner='batch_sync_v1')
+    ),
+    'unowned_conversation': Case(202, 'record', rows=_patch(ROW_KEY, record_lane_owner=None)),
+    'other_device': Case(409, 'record', 'record_capture_conflict', _patch(ROW_KEY, client_device_id='other')),
+    'other_source': Case(409, 'record', 'record_capture_conflict', _patch(ROW_KEY, source='phone')),
+    'python_owner': Case(409, 'owner', 'record_capture_conflict', lambda rows: rows.pop(PIN_KEY)),
+    'python_owner_prior_batch_receipt': Case(
+        409,
+        'owner',
+        'sync_content_in_progress',
+        lambda rows: (
+            rows.pop(PIN_KEY),
+            rows.__setitem__(_ledger(_content()), {'dispatch_protocol': 'batch_v1', 'job_id': 'bp_other'}),
+        ),
+    ),
+    'go_intake_paused': Case(409, 'request', 'record_capture_conflict', intake_open=False),
+    'user_byok': Case(503, 'owner', 'sync_batch_unavailable', _patch(USER_KEY, byok={'active': True})),
+    'these_bytes_have_a_repaired_clock': Case(202, 'clock_anchor', rows=lambda rows: rows.update({_anchor(): ANCHOR})),
+    'another_file_has_a_repaired_clock': Case(
+        409,
+        'clock_anchor',
+        'record_capture_conflict',
+        lambda rows: rows.update({(*USER_KEY, 'sync_assignment', 'capture-clock-other'): ANCHOR}),
+    ),
+    'manifest_for_other_bytes': Case(
+        422, 'request', 'capture_manifest_mismatch', headers={'X-Omi-Sync-Capture-Manifest': 'signed'}
+    ),
+    'repair_bundle': Case(409, 'request', 'sync_repair_bundle_changed', params={'repair_job_id': 'bp_original'}),
+    'mixed_recordings': Case(
+        409,
+        'request',
+        'record_capture_conflict',
+        names=(_name(), _name(7100, 'audio_omi_opus_16000_1_fs320')),
+    ),
+    'recent_upload': Case(202, 'request', names=(_name(600),)),
+    'recovery_grant': Case(
+        409,
+        'request',
+        'record_capture_conflict',
+        headers={'X-Omi-Wal-Coverage-Recovery': 'not-a-grant'},
+    ),
+    'malformed_timestamp': Case(400, 'error', 'invalid_capture_time', names=('audio_omi_opus_16000_1_fs160_x.bin',)),
+    'future_timestamp': Case(400, 'request', 'invalid_capture_time', names=(_name(-86400),)),
+    'repeated_name': Case(400, 'request', 'invalid_file', names=(_name(), _name())),
+}
+
+
+class World(FirestoreStore):
+    def run_read_only(self, body, *, deadline=None):
+        view = FirestoreTransaction(
+            self.client,
+            self.namespace,
+            self.client.transaction(),
+            read_budget=SimpleNamespace(timeout=lambda ceiling: min(ceiling, 3)),  # the fake's point-read ceiling
+        )
+        return body(view)
+
+
+@dataclass
+class Answer:
+    status: int
+    headers: dict[str, str]
+    body: bytes
+    attribution: tuple[Any, ...]
+    outcome: str
+    reads: int
+    staged: int
+    hashed: int
+
+
+def _replay_snapshot(store, body, reads, **_):
+    # The SDK begins this read-only transaction by RPC. Its reads and budget checks are unchanged.
+    reads.work.deadline = min(reads.work.deadline, time.monotonic() + 3)
+    return body(FirestoreTransaction(store.client, store.namespace, store.client.transaction(), read_budget=reads))
+
+
+def _outcomes() -> dict[str, float]:
+    return {
+        sample.labels['outcome'] if sample.labels['outcome'] == HIT else sample.labels['reason']: sample.value
+        for metric in early.OUTCOMES.collect()
+        for sample in metric.samples
+        if sample.name.endswith('_total')
+    }
+
+
+@pytest.fixture
+def send(client, monkeypatch, clock):
+    retained_offsets = receipt_clock.retained_source_offsets
+    stage = router._retrieve_file_paths_v2
+
+    def run(case: Case, *, switch: bool) -> Answer:
+        with monkeypatch.context() as patch:
+            serving(patch, clock, percent=100.0, intake={**OPEN, 'open': case.intake_open})
+            rows = _rows()
+            case.rows(rows)
+            database = fake.StrictFirestore(rows)
+            for name in ('_firestore_client', '_data_plane_firestore_client'):
+                patch.setattr(_client, name, database)
+            patch.setattr(sync_capture_clock, 'get_firestore_client', lambda: database)
+
+            def store(namespace, **_):
+                return World(namespace, firestore_client=database)
+
+            for module in (early, live_upload, intake):
+                patch.setattr(module, 'FirestoreStore', store)
+            patch.setattr(intake, 'shadow_from_env', lambda primary: primary)
+            patch.setattr(go_session_intake, '_default_pin_store', lambda: store('batch_pipeline_prod'))
+            patch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+            policy = BatchUnitPolicy(batch_enabled=True)
+            for module in (router, early):
+                patch.setattr(module, 'resolve_batch_policy', lambda uid: policy)
+            patch.setattr(router, 'ramp_admission_policy', lambda uid, policy, **_: policy)
+            patch.setattr(router, 'resolve_transcription_allowance', lambda *_, **__: Mock(managed=True, reason='paid'))
+            patch.setattr(router, 'has_transcription_credits', lambda *_, **__: True)
+            patch.setattr(router, 'cloud_admission_upload_scope', lambda *_: None)
+            patch.setattr(router, 'memoized_record_wait', AsyncMock(return_value=None))
+            patch.setenv('SYNC_EARLY_SESSION_CONFLICT_ENABLED', 'true' if switch else 'false')
+            patch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
+            patch.setenv('GO_BATCH_RECORD_WAL_ROUTE', 'on')
+            patch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
+            patch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+            patch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'test')
+            assert go_batch.session_log_configured()
+            patch.setattr(
+                go_session,
+                'status',
+                lambda uid, handle, **_: {
+                    'job_id': handle,
+                    'status': 'completed',
+                    'total_files': 1,
+                    'total_segments': 1,
+                    'poll_after_ms': 0,
+                    'lane': 'fresh',
+                },
+            )
+            # A matching binding leaves the decision under test; its decode and coverage proof are not.
+            if not case.real_answer:
+                queued = JSONResponse(status_code=202, content={'job_id': 'bp_x', 'status': 'queued'})
+                patch.setattr(live_upload, '_answer_registered_upload', AsyncMock(return_value=queued))
+            patch.setattr(
+                intake,
+                'admit_session_upload',
+                AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': HANDLE, 'status': 'queued'})),
+            )
+            patch.setattr(record_wal_duplicate, 'read_snapshot', _replay_snapshot)
+            if 'X-Omi-Sync-Capture-Manifest' in case.headers:
+                signed = issue_capture_manifest(UID, DEVICE, CID, [{'name': CONTENT_NAME, 'sha256': '0' * 64}])
+                case.headers['X-Omi-Sync-Capture-Manifest'] = signed
+            patch.setattr(live_upload.record_wal_sample, 'observe', AsyncMock())
+            # Clock and random identity differ between two requests by design.
+            patch.setattr(live_upload, 'format_datetime', lambda *_, **__: 'fixed')
+            patch.setattr(router, '_uuid', SimpleNamespace(uuid4=lambda: uuid.UUID(int=7)))
+            staging, hashing, reads, answers = (
+                Mock(side_effect=stage),
+                Mock(side_effect=content_id._file_digests),
+                [],
+                [],
+            )
+            patch.setattr(router, '_retrieve_file_paths_v2', staging)
+            patch.setattr(router, 'compute_sync_content_id', content_id.compute_sync_content_id)
+            patch.setattr(router, 'compute_sync_content_ids', content_id.compute_sync_content_ids)
+            patch.setattr(content_id, '_file_digests', hashing)
+            patch.setattr(router, 'retained_source_offsets', retained_offsets)
+            for kind, method in (
+                (fake.StrictFirestoreDocument, 'get'),
+                (fake.StrictFirestoreIdQuery, 'stream'),
+                (fake.StrictFirestoreKeyRangeProbe, 'get'),
+            ):
+                original = getattr(kind, method)
+
+                def counted(self, *args, _original=original, **kwargs):
+                    reads.append(self._path if hasattr(self, '_path') else self.path)
+                    return _original(self, *args, **kwargs)
+
+                patch.setattr(kind, method, counted)
+            conflict = live_upload._custody_conflict
+
+            def observed(branch):
+                answers.append(conflict(branch))
+                return answers[-1]
+
+            patch.setattr(live_upload, '_custody_conflict', observed)
+            shutil.rmtree('syncing', ignore_errors=True)
+            before = _outcomes()
+            response = client.post(
+                '/v2/sync-local-files',
+                params={'conversation_id': CID, 'recording_session_id': SESSION, **case.params},
+                headers={
+                    'X-App-Platform': 'ios',
+                    'X-App-Build': '1901',
+                    'X-Device-Id-Hash': '0123abcd',
+                    **case.headers,
+                },
+                files=[('files', (name, BODY, 'application/octet-stream')) for name in case.names],
+            )
+            after = _outcomes()
+            [outcome] = [name for name in after if after[name] != before[name]]
+            return Answer(
+                response.status_code,
+                dict(response.headers),
+                response.content,
+                (*attribute(answers[-1]), *getattr(answers[-1], '_closed_rollover', ())) if answers else (),
+                outcome,
+                len(reads),
+                staging.call_count,
+                hashing.call_count,
+            )
+
+    return run
+
+
+@pytest.mark.parametrize('name', CASES)
+def test_every_answer_is_byte_identical_with_the_switch_on_and_off(send, name):
+    case = CASES[name]
+    on, off = send(case, switch=True), send(case, switch=False)
+    assert (on.status, on.headers, on.body) == (off.status, off.headers, off.body)
+    assert off.outcome == 'disabled'
+    assert (on.status, on.outcome) == (case.status, case.outcome), on.body
+    if case.code is not None:
+        assert f'"{case.code}"'.encode() in on.body
+    if case.retry_mark:
+        assert on.headers['x-omi-record-retry'] == 'missing-jobs-v1'
+        assert on.headers['retry-after']
+
+
+@pytest.mark.parametrize('jobs', [1, 4])
+def test_a_session_mismatch_costs_nine_reads_and_no_staging_or_hashing(send, jobs):
+    def recorded(rows):
+        segments = [f'segment-{n}' for n in range(jobs)]
+        rows['batch_pipeline_prod_intakes', 'bp_' + RECORD] = {'segment_ids': segments}
+        rows.update({('batch_pipeline_prod_jobs', name): {'state': 'committed'} for name in segments})
+
+    case = Case(409, HIT, rows=recorded)
+    on, off = send(case, switch=True), send(case, switch=False)
+    assert (on.status, on.headers, on.body) == (off.status, off.headers, off.body)
+    assert (off.staged, off.hashed) == (1, 2)  # content id and clock-anchor key
+    assert (on.staged, on.hashed) == (0, 0)
+    # Billed reads after the admission gates both routes share, the early check's own included.
+    assert (on.reads, off.reads) == (9, 19 + jobs)
+
+
+@pytest.mark.parametrize('name', [name for name, case in CASES.items() if case.outcome == HIT])
+def test_no_early_answer_stages_or_hashes(send, name):
+    answer = send(CASES[name], switch=True)
+    assert (answer.outcome, answer.staged, answer.hashed) == (HIT, 0, 0)
+
+
+@pytest.mark.parametrize('name', ['session_mismatch', 'binding_missing'])
+def test_the_refusal_keeps_its_existing_attribution(send, name):
+    assert send(CASES[name], switch=True).attribution == send(CASES[name], switch=False).attribution
+
+
+def test_a_failed_read_takes_the_full_route(send, monkeypatch):
+    expected = send(CASES['session_mismatch'], switch=False)
+    monkeypatch.setattr(early, '_snapshot_verdict', Mock(side_effect=ConnectionError('synthetic')))
+    answer = send(CASES['session_mismatch'], switch=True)
+    assert answer.outcome == 'error'
+    assert answer.staged == 1
+    assert (answer.status, answer.headers, answer.body) == (expected.status, expected.headers, expected.body)
