@@ -854,7 +854,7 @@ def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
 
 def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
     lines = source.splitlines()
-    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    helpers: dict[str, ast.AST] = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     found = {}
     for name, unit in _units(tree):
         start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])
