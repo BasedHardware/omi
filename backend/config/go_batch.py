@@ -26,6 +26,10 @@ def session_edge_key() -> str:
     return os.getenv('GO_BATCH_SESSION_EDGE_KEY', '')
 
 
+def audio_saver_key() -> str:
+    return os.getenv('GO_BATCH_AUDIO_SAVER_KEY', '')
+
+
 def session_receipt_lookup_enabled() -> bool:
     """Enable only after workerd serves the authenticated receipt endpoint."""
     return os.getenv('GO_BATCH_SESSION_RECEIPT_LOOKUP') == 'on'
@@ -203,3 +207,7 @@ def record_wal_route_enabled() -> bool:
 def declared_server_batch_native_record_enabled() -> bool:
     """Opt in to new declared Record claims. Existing claims settle independently."""
     return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED') == 'true'
+
+
+def saver_chunks_only() -> bool:
+    return os.getenv('GO_BATCH_AUDIO_SAVER_CHUNKS_ONLY') == 'true'

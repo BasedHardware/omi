@@ -19,6 +19,7 @@ COPY backend/scripts/record_seal_sweep.py ./scripts/record_seal_sweep.py
 COPY backend/scripts/record_seal_repair_job.py ./scripts/record_seal_repair_job.py
 COPY backend/scripts/record_projection_rebuild_job.py ./scripts/record_projection_rebuild_job.py
 COPY backend/scripts/record_seal_worker.py ./scripts/record_seal_worker.py
+COPY backend/scripts/go_session_audio_worker.py ./scripts/go_session_audio_worker.py
 # Precompile bytecode so the per-row repair subprocess loads .pyc instead of
 # re-parsing ~2.8k source files. The repair CronJob runs with a read-only root
 # filesystem, so this must happen at build time. Keep this after every COPY.

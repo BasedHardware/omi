@@ -17,6 +17,7 @@ from google.cloud import firestore
 from prometheus_client import Counter
 
 from config.batch_conversation_speakers import batch_unit_scope
+from config.go_batch import saver_chunks_only
 from config.refactor_modes import default_on
 from database import conversations as conversations_db
 from database import (
@@ -32,11 +33,12 @@ from database.batch_account_authority_schema import account_recording_policy_den
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreStore
 from database.go_conversation_purge import GO_SESSION_BINDING
+from database.record_projection_rebuild import go_only as _go_only
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
-from utils.batch_pipeline.projection import projection_exception_transient
+from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 from utils.batch_pipeline.session_objects import fetch_session_audio
 from utils.conversations.final_pass_split import derived_piece_ids
@@ -173,16 +175,6 @@ def _policy(client, uid, row) -> tuple[str | None, str]:
     if not levels <= {'standard', 'enhanced'}:
         return 'unsupported_protection', ''
     return None, 'standard' if levels == {'standard'} else 'enhanced'
-
-
-def _go_only(conversation_id, row) -> bool:
-    """Whether Go created the row and nothing was merged or assigned into it.
-
-    Go names a row it creates after its session, and no Python path creates one under such a name: a live recording's
-    is a UUID and sync and merges make their own. Python and Go assignments and every merge store ``sync_merged_from``,
-    an assignment that merged nothing an empty one.
-    """
-    return row.get(GO_SESSION_BINDING) == conversation_id and row.get('sync_merged_from') is None
 
 
 def _merged(row) -> bool:
@@ -475,7 +467,14 @@ class _Save:
             # Before the wake below rebuilds a v3 card from the row.
             _mark_synced(self.client, self.uid, self.session, self.target)
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
-        persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
+        if saver_chunks_only():
+            if not _go_only(self.target, self.row):
+                # Only the repair job can account for raw packs. Never settle on a lost handoff.
+                record_projection_rebuild.mark_due(self.uid, self.target)
+                return
+            persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=True)
+        else:
+            persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
 
 
 def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tuple[str | None, dict[str, int]]:
