@@ -61,32 +61,17 @@ breakers, and `omi_stt_provider_retired{provider}` exporting the deployment's
 `STT_RETIRED_PROVIDERS` (default `deepgram`). See
 `backend/docs/operational/windowed-live-stt.md` for the alerts.
 
-The new live-STT recovery behavior described below — enlarged replay retention,
-paced prefix replay, the recovery controller, and its metrics — is gated by
-`STT_FAILOVER_RECOVERY_ENABLED`, which defaults to `false` in code and remains
-`false` for dev listen; prod listen chart/runtime values set it to `true`.
-The mode is pinned once at session start; in-flight sessions
-and successor legs keep it even if the environment changes, so toggling the
-variable only affects new sessions (or replacement pods). When off, sessions
-run the pre-recovery paths: the 135-second capture cap and legacy reconnect
-budgets, plain `asyncio.Queue` provider send queues without writer pacing, the
-legacy finalize/EOS order, and legacy circuit rejection semantics; the new
-recovery metrics register but stay at zero. When on, including prod listen
-after the stable Helm rollout, the recovery paths below apply. See the rollout
-gate in
-`backend/docs/operational/windowed-live-stt.md`.
+The recovery behavior below (enlarged replay retention, paced prefix replay, the recovery controller and its metrics) is gated by
+`STT_FAILOVER_RECOVERY_ENABLED`: `false` in code and dev listen, `true` in prod listen chart/runtime values. The mode is pinned once at
+session start, so toggling affects only new sessions. When off, sessions run the 135-second capture cap, legacy reconnect budgets, plain
+`asyncio.Queue` send queues, legacy finalize/EOS order and circuit rejection; the recovery metrics stay at zero.
 
-Recovery-armed initial paid legs and recovered successors use the independent
-paced tail, including when the replay prefix is empty. Its supervised pump
-waits for bounded send-queue headroom; capture and disconnect observation
-continue while wire delivery waits. A stalled writer still times out within
-the adapter's two-second queue bound. On later failover without a window replay
-ring, the old wrapper transfers its unwritten tail to the next successor before
-abort, preserving capture timestamps and debiting confirmed writes. This path
-retains the 26-second tail admission cap and 28-second packet residence bound;
-overload/expired backlog keeps the existing failure/skipped-audio accounting. A synchronous enqueue that latches a typed
-capacity failure retains that cause; it does not open a provider-outage circuit
-as `send_failed`. Flag-off sends retain their original behavior.
+Recovery-armed initial paid legs and recovered successors use the independent paced tail, including when the replay prefix is empty. Its
+pump waits for bounded send-queue headroom while capture and disconnect observation continue; a stalled writer times out within the
+adapter's two-second queue bound. On later failover without a window replay ring, the old wrapper transfers its unwritten tail to the next
+successor before abort, preserving capture timestamps and debiting confirmed writes, under the 26-second tail admission cap and 28-second
+packet residence bound; overload/expired backlog keeps skipped-audio accounting. An enqueue that latches a typed capacity failure retains
+that cause; it does not open a provider-outage circuit as `send_failed`.
 
 A client disconnect with code 1006 is a cancellation unless separate terminal
 STT or runtime failure evidence exists. Recovery's graceful drain eligibility
@@ -94,135 +79,49 @@ is separate from that label. Any-text attempt success is irreversible, so later
 STT loss needs a session-close gate; see the comparison notes in
 `backend/docs/runbooks/listen-stt-careful-rollout.md`.
 
-For an allocated windowed-TDT session, listen retains a bounded 90-second
-capture-positioned PCM ring. Delivered window segments advance its finalized
-sample boundary. If the socket dies after accepting audio, the receiver starts
-the replacement provider epoch at the first unfinished sample and replays that
-audio before sending the current unsent chunk. Replay uses 1x audio-time pacing,
-a 20-second prefix budget, and a 5-second setup bound. Its armed audio slot
-absorbs sub-frame timer oversleep without accumulating drift; a slip of one
-frame or longer discards missed-slot credit instead of bursting. A longer unanswered ring
-is cut to its newest 20 seconds with a bounded skipped-seconds metric; this
-explicit cut is not an emitted-text safe trim. Live ingestion continues into a
-bounded 26-second ordered PCM tail, which drains before EOS on departure;
-undelivered teardown cuts are metered. A replacement adopted while the
-client is closing inherits the drain before its tail pump starts, still
-inside the original shutdown deadline. On recovery-armed sessions an ordinary
-client disconnect owns one absolute shutdown deadline: the receiver keeps
-already-connected prefix and tail delivery, queued wire writes, EOS, and final
-provider callbacks inside a 28-second delivery budget, then allows up to 2
-seconds of bounded cancellation/abort cleanup, while the transcript consumer
-stays alive until the bounded STT drain completes so last provider callbacks
-persist before finalization. That overall ~30-second bound is shared by the
-monitored persistence drain and the cancellation-acknowledgement wait on the
-session supervisor, and teardown plus conversation finalization always run
-afterwards; flag-off sessions keep the legacy supervision order unchanged. See
-the replay pacing and latency contract in
-`backend/docs/operational/windowed-live-stt.md`. A full ring triggers failover
-before an unfinished sample can be evicted. The replacement epoch stitches
-provider-local transcript times onto the original capture sample axis.
-Parakeet's `/batch/metrics` exports total and live-lane pending count and oldest
-queue wait. Listen resolves every ready GPU pod through the chart's headless
-Service and polls them off the session-start path. A replica is busy at four
-live requests pending or 0.75 seconds of oldest live wait; admission uses the
-busy-plus-unknown share of the ready pool. Per-replica last-good live samples
-survive a failed poll for at most 15 seconds.
-Admission requires the configured minimum and a strict majority of ready replicas
-to report fresh telemetry; busy plus unknown replicas reaching half the pool
-stands down. A single hot pod in a larger healthy pool does not deny the fleet.
-DNS failure and lost quorum still stand down; admission performs no I/O. The
-window POST explicitly marks its live lane; unmarked requests remain backfill.
-Each live POST also carries `X-Omi-STT-Timeout-Seconds`, the caller's remaining
-POST budget sampled at local STT-semaphore admission. The service converts it
-into a monotonic queue deadline — request start plus the lesser of the supplied
-budget and an 8-second cap, defaulting to 8 when the header is absent; a
-malformed, non-finite, or non-positive budget is rejected 400 before the upload
-is written. Queued live requests are pruned when the caller cancels or the
-deadline expires; owned uploads are unlinked only while still pending, since a
-dispatched batch owns its files until GPU completion. An expired queued request
-fails with a bounded 503 counted as a `queue_timeout` lane refusal. That expiry
-is signalled on the wire with `error: 'queue_timeout'` in the JSON body and an
-`X-Omi-STT-Error: queue_timeout` response header. Listen classifies only that
-exact signal — a 503 carrying the header — as a `capacity_full` window death
-with the bounded `queue_timeout` capacity subtype, so queue expiry fails over
-without recording a serve circuit strike or inspecting the body. An unmarked
-503 keeps the existing `provider_5xx` behavior. Old listen ignores the new
-signal and records one serve failure for the 503, immediately opening its
-process-local Parakeet serve-error circuit and failing over; it retains the
-false-provider-failure risk until upgraded. New listen against old Parakeet
-sees no marker and preserves that existing behavior. Deploy listen first, then
-the Parakeet image through the existing `gcp_parakeet.yml` workflow, to avoid
-introducing signalled queue expiry while old listeners remain. Backfill
-requests ignore the header and never carry a deadline.
-Within the 20-second replay audio budget, a partial replay retains un-emitted audio, including bytes accepted by
-a replacement that dies before returning text, for the next vendor leg. The
-ring continues across downstream providers; emitted capture positions trim it.
-A failed replacement is excluded by its actual provider, including a rejection
-at the final health check, and the receiver tries the remaining eligible chain.
-Callbacks from an epoch retired for replay are fenced, including callbacks
-queued on the listen loop, so the failed epoch cannot duplicate replayed words.
-The retained window span bypasses downstream VAD gating and finalize signals
-during replay: speech admitted with window gain cannot be discarded by a
-different downstream VAD decision. Ordinary sends keep their existing gate.
-Each adopted replacement gets 15 seconds of new capture headroom while it
-processes a potentially full source backlog. The bounded target-and-time
-recovery controller (unique targets within the shared episode) bounds
-retention at 150 seconds; stalled un-emitted audio still fails over
-before eviction. This ceiling grows from the original 90-second ring only
-while a replacement is handling its replay obligation. As soon as transcript
-progress leaves at most 75 seconds of capture, the cap returns to 90 seconds
-without evicting pending audio, leaving the full 15-second headroom free.
-A later replacement can reserve headroom again.
-The ring survives until session teardown, but emitted text continuously settles
-its contents; healthy continuous speech normally retains only its current tail.
-150 seconds of mono PCM16 is 2.4 MB at 8 kHz, 4.8 MB at 16 kHz, or 14.4 MB
-at 48 kHz. With the ordinary 30ms flush floor, owned Python ring objects add
-about 0.565 MB per ring. At 60 sessions/pod and three post-failover sessions,
-the conservative 16 kHz planning allowance for these changes is about 16 MiB of added
-RSS (14 MiB of measured owned ring objects, plus shadow VAD and allocator margin). This is additional
-to the old post-adoption path, which cleared the ring; it is not merely the
-45-second increase. Provider queues and model memory are separate allocations.
-Replacements with ordinary VAD disabled use a shadow gate
-for replay accounting only: every byte is still forwarded, and it introduces
-no finalize signals. Settled silence retains the same recent 15-second tail
-instead of filling the ring on an otherwise healthy idle replacement.
-Downstream capture-progress bookkeeping activates when each window-origin
-replacement is created, even if the preceding epoch has fully settled the ring
-and its replay snapshot is empty. New speech still remains pending until that
-replacement emits text; silence trimming cannot discard it. A session that
-never fails over does not track that extra progress.
-`testing/bench_live_leg_send.py` compares real class implementations against a
-pinned pre-PR Git revision using identical synthetic PCM and deterministic
-dependencies; vendor I/O and ONNX inference are excluded. Its `--ring-memory`
-mode measures retained ring objects at the normal 30ms flush floor.
-Window POSTs mark their
-request so `parakeet_prerecorded_requests_total` excludes live canary errors
-while covering the batch path used by sync backfill.
+[Windowed live STT](../operational/windowed-live-stt.md) owns the replay pacing, latency, capacity and memory contract. The rules that
+observability depends on:
 
-Previously `stt_live_session ... outcome=exhausted` meant an individual
-replacement hop died before producing text, even when selection continued.
-These failed hops now emit `degraded` when another candidate is being tried;
-`exhausted` is reserved for no remaining replacement path. Budget/auth deaths
-map to `quota`/`auth`; other typed deaths (and untyped closes) map to `other`,
-with a bounded log-only `subtype` (`modulate_serve_error`, `connection_lost`,
-etc., or `untyped`). The shared fallback metric dimensions remain unchanged.
-Only an actual failure to find a serving replacement terminates live STT,
-emitting `stt_failed` and closing the client WebSocket with 1011; recovery then
-requires a client reconnect. Configured and circuit-open candidate skipping
-continues to be enforced by the connector.
-A typed chain exhaustion on a mid-session rebuild
-(`LiveChainExhausted` from the managed dial) is classified evidence, not a
-crash: the rebuild arms log one
-`STT failover chain exhausted` ERROR line (FC-typed-failure-collapsed-to-generic)
-while the `omi_fallback_event ... outcome=exhausted` WARNING and the typed
-`stt_failed` client status carry the operational signal. Untyped dial faults
-keep the `STT failover connect raised` traceback for diagnosis.
-A process-local full window and its five-second capacity cooldown are skipped
-in static/shadow serving as well. A refused or circuit-open Parakeet primary
-cannot block the remaining non-account rescue leg. Terminal rebuild failure
-is latched under the receiver lock; replay-ring pressure uses the same
-idempotent client-close path as an ordinary send failure. Queued audio and
-monitor observations therefore cannot repeat an exhausted chain.
+- **Ring and replay.** An allocated windowed-TDT session retains a bounded 90-second capture-positioned PCM ring whose finalized boundary
+  advances with delivered segments. A replacement epoch starts at the first unfinished sample and replays at 1x audio-time pacing, with a
+  20-second prefix budget and a 5-second setup bound; a longer unanswered ring is cut to its newest 20 seconds with a bounded
+  skipped-seconds metric. Live ingestion continues into a bounded 26-second ordered PCM tail, which drains before EOS on departure;
+  undelivered teardown cuts are metered. A full ring triggers failover before an unfinished sample can be evicted.
+- **Shutdown.** On recovery-armed sessions an ordinary client disconnect owns one absolute deadline: a 28-second delivery budget, then up to
+  2 seconds of cancellation/abort cleanup, while the transcript consumer stays alive. Teardown plus conversation finalization always run
+  afterwards.
+- **Headroom.** Each adopted replacement gets 15 seconds of new capture headroom, bounded at 150 seconds of retention. Once at most 75
+  seconds of capture remain, the cap returns to 90 seconds without evicting pending audio.
+- **Continuity.** Un-emitted audio, including bytes accepted by a replacement that dies before returning text, is retained for the next
+  vendor leg. A failed replacement is excluded by its actual provider. Callbacks from an epoch retired for replay are fenced, so replayed
+  words cannot duplicate. The retained span bypasses downstream VAD gating and finalize signals during replay. Replacements with ordinary
+  VAD disabled use a shadow gate for accounting only: every byte is still forwarded.
+
+Admission reads Parakeet's `/batch/metrics` (total and live-lane pending count, oldest queue wait) from every ready GPU pod through the
+chart's headless Service, off the session-start path. A replica is busy at four live requests pending or 0.75 seconds of oldest live wait;
+last-good samples survive a failed poll for at most 15 seconds. Admission requires the configured minimum and a strict majority of ready
+replicas with fresh telemetry; busy plus unknown replicas reaching half the pool stands down, as do DNS failure and lost quorum. Admission
+performs no I/O.
+
+Each live window POST marks its live lane (unmarked requests remain backfill, so `parakeet_prerecorded_requests_total` excludes live canary
+errors) and carries `X-Omi-STT-Timeout-Seconds`, the caller's remaining budget. The service sets a queue deadline of the lesser of that
+budget and 8 seconds (8 when absent); a malformed, non-finite, or non-positive budget is rejected 400. Queued live requests are pruned on
+cancel or expiry; owned uploads are unlinked only while still pending. Expiry answers a bounded 503 with `error: 'queue_timeout'` and an
+`X-Omi-STT-Error: queue_timeout` header. Listen classifies only that exact signal as a `capacity_full` window death with the `queue_timeout`
+subtype, without a serve circuit strike; an unmarked 503 keeps the `provider_5xx` behavior. Deploy listen before the Parakeet image
+(`gcp_parakeet.yml`). `testing/bench_live_leg_send.py` benchmarks the send path (`--ring-memory` for retained ring objects).
+
+In `stt_live_session` logs, a failed replacement hop emits `degraded` when another candidate is being tried; `outcome=exhausted` is reserved
+for no remaining replacement path. Budget/auth deaths map to `quota`/`auth`; other typed deaths (and untyped closes) map to `other`, with a
+bounded log-only `subtype` (`modulate_serve_error`, `connection_lost`, etc., or `untyped`). Only an actual failure to find a serving
+replacement terminates live STT, emitting `stt_failed` and closing the client WebSocket with 1011; recovery then requires a client
+reconnect. A typed chain exhaustion on a mid-session rebuild (`LiveChainExhausted`) is classified evidence, not a crash: the rebuild arms
+log one `STT failover chain exhausted` ERROR line (FC-typed-failure-collapsed-to-generic) while the
+`omi_fallback_event ... outcome=exhausted` WARNING and the typed `stt_failed` client status carry the operational signal. Untyped dial
+faults keep the `STT failover connect raised` traceback. A process-local full window and its five-second capacity cooldown are skipped in
+static/shadow serving as well. A refused or circuit-open Parakeet primary cannot block the remaining non-account rescue leg. Terminal
+rebuild failure is latched under the receiver lock, so queued audio and monitor observations cannot repeat an exhausted chain; replay-ring
+pressure uses the same idempotent client-close path.
 A managed session may make one additional Soniox connection after that leg's
 previous transport loss (`connection_lost` or `send_failed`), only when its
 local circuit is closed and no untried configured Deepgram rescue is available.
@@ -254,13 +153,8 @@ liveness grace, 35 otherwise healthy serialized handshakes take about 10.5s,
 excluding provider connection latency. Actual completed text still determines
 recovery. Exhausted STT fallback children are exposed at zero on process start,
 so a first burst after the first scrape is visible to Prometheus `increase()`.
-Late upgrade rejection recovery also applies to control sessions that started
-on Soniox or Modulate: an eligible next provider is attempted before terminal
-closure. These sessions do not have the window replay ring, so preserving their
-un-emitted cross-provider tail remains outside this change. A follow-up would
-need a replay ring and emitted capture accounting for all managed sessions;
-60 filled 90-second PCM16 rings at 16 kHz require about 165 MiB of payload
-(about 186 MiB including normal ring objects), before allocator and VAD costs.
+Late upgrade rejection recovery also applies to control sessions that started on Soniox or Modulate: an eligible next provider is attempted
+before terminal closure. These sessions have no window replay ring, so their un-emitted cross-provider tail is not preserved.
 Before the first window transcript, 12 seconds after the active speech episode
 starts or four consecutive empty speech-containing POSTs ends the Parakeet leg.
 A fully answered-empty episode with less than one admitted second and at least
