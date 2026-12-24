@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 import re
 
+from config.record_wal_identity import MAX_FILES
 from config import listen_reconnect, mobile_late_upload, server_batch
 from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
@@ -32,8 +33,6 @@ def python_epoch(owner: dict) -> int | None:
 
 def pending_matches(session: dict, *, pending: bool) -> bool:
     # One coordinator must cover the entire pending set in a single upload.
-    from utils.batch_pipeline.record_wal_handoff import MAX_FILES
-
     if 'capture_end' not in session:
         return not pending
     capture = session['capture_end']

@@ -3,8 +3,9 @@
 import os
 from datetime import datetime, timedelta, timezone
 
+from config.record_wal_identity import MAX_FILES
 from config import mobile_late_upload
-from database import record_retry_partial as fence
+from config import record_wal_identity as fence
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_store import Transaction
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
@@ -15,8 +16,6 @@ _KIND = 'mobile_late_wal_v1'
 
 
 def _keys(content_id: str, files: object) -> list[str]:
-    from utils.batch_pipeline.record_wal_handoff import MAX_FILES
-
     if not (
         fence.valid_digest(content_id)
         and isinstance(files, (list, tuple))
