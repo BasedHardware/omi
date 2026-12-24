@@ -255,10 +255,6 @@ void main() {
         await _openActivity(tester, _Sync(phoneFirst ? [phone, pendant] : [pendant, phone]), multi: multi);
         await _tapRow(tester);
         _expectOpened(multi);
-        if (multi) {
-          await tester.scrollUntilVisible(find.text(_l.tryAgain), 200,
-              scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first);
-        }
         expect(find.text(_l.tryAgain), findsWidgets);
       });
     }

@@ -603,7 +603,7 @@ void main() {
         final l = await pumpHeld(tester, [heldUpload(), attention]);
         String dur(int s) => OmiDuration.compact(s, l);
         expect(find.textContaining('${l.activityNeedsAttention} · '), findsOneWidget);
-        if (!legacy) expect(find.text('Try Again'), findsOneWidget);
+        if (!legacy) expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsOneWidget);
         expect(find.text('${l.heldAudioWaitingStatus} · ${dur(60)}'), findsNothing);
       });
 
@@ -730,7 +730,7 @@ void main() {
         retryCount: walMaxAutoRetries);
     await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: [stale, failed]);
     final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
-    expect(find.text('Try Again'), findsOneWidget);
+    expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsOneWidget);
     expect(find.text(l.deviceUploadsWaitingOnServer), findsNothing);
   });
 
@@ -1216,7 +1216,7 @@ void main() {
         storage: WalStorage.disk,
         retryCount: walMaxAutoRetries);
     await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: [stale, failed]);
-    expect(find.text('Try Again'), findsOneWidget);
+    expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsOneWidget);
   });
 
   testWidgets('Auto Sync keeps idle work in preparation until a transfer phase starts', (tester) async {
