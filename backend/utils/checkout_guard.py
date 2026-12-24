@@ -121,11 +121,20 @@ def _existing(uid: str, pending: dict[str, Any], offer: str) -> tuple[stripe.che
 def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
     billing_customer = params.get('customer')
     pending = checkout_intents.intent(uid, billing_customer)
-    terms = {k: v for k, v in params.items() if k not in ('customer', 'customer_update')}
+    # Attribution and localized copy may change between retries without
+    # changing the subscription. Leave the first session's attribution intact.
+    terms = {k: params.get(k) for k in ('line_items', 'currency', 'discounts', 'allow_promotion_codes')}
+    terms['subscription_data'] = {k: v for k, v in params['subscription_data'].items() if k != 'metadata'}
     offer = hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()
     if pending.get('billing_customer') != billing_customer:
         if pending.get('customer') != billing_customer:
-            _existing(uid, pending, offer)
+            previous, observed = _existing(uid, pending, offer)
+            if previous or (
+                not observed and pending.get('offer') == offer and (pending.get('expires_at') or 0) > time.time()
+            ):
+                # Neither transfer an open URL to another customer nor open
+                # a second one while the previous purchase may still complete.
+                raise checkout_intents.AccountChanged
         pending = checkout_intents.intent(uid, billing_customer, previous=pending)
     customer = pending.get('customer')
     # Older releases could assign a second customer despite an existing link.
@@ -146,7 +155,13 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
 
     reusable, saw_previous = _existing(uid, pending, offer)
     key = pending.get('key') if pending.get('offer') == offer else None
-    if reusable is None:
+    predecessor = pending.get('session') or ''
+    attempt = hashlib.sha256(f"{pending['seed']}:{predecessor}".encode()).hexdigest()
+    if reusable is not None:
+        # Session.create may have committed without returning a response.
+        # Preserve the original operation through recovery and later outages.
+        key = (reusable.get('metadata') or {}).get('omi_attempt') or key or attempt
+    else:
         if customer:
             params.update(customer=customer, customer_update={'name': 'auto', 'address': 'auto'})
         params['metadata']['omi_offer'] = offer
@@ -158,8 +173,8 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
         if not replay:
             # Identity belongs to this attempt, not the terms or availability
             # of Customer.create. A subsequent offer uses the previous receipt.
-            predecessor = pending.get('session') or ''
-            key = hashlib.sha256(f"{pending['seed']}:{predecessor}".encode()).hexdigest()
+            key = attempt
+        params['metadata']['omi_attempt'] = key
         reusable = _create_once(stripe.checkout.Session.create, idempotency_key=f'omi-checkout-{key}', **params)
         if replay and reusable.id != pending.get('session'):
             raise checkout_intents.AccountChanged

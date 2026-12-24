@@ -341,3 +341,48 @@ def test_sequential_change_of_offer_preserves_the_existing_checkout(buyer, monke
     assert buy(buyer, False).status_code == 200
     assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2
     expire.assert_not_called()
+
+
+@pytest.mark.parametrize('trial', [True, False])
+def test_lost_response_recovered_from_list_retains_operation_on_later_outage(buyer, trial):
+    buyer.create.side_effect = stripe.APIConnectionError('lost response')
+    assert buy(buyer, trial).status_code == 500
+    buyer.create.side_effect = None
+    buyer.sessions.return_value.data = [session(buyer)]
+    first = buy(buyer, trial)
+    assert first.status_code == 200
+    stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
+    buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
+    assert buy(buyer, trial).json() == first.json()
+    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
+
+
+@pytest.mark.parametrize('offline', [True, False])
+def test_relink_keeps_an_unexpired_attempt_until_it_can_be_resolved(buyer, monkeypatch, offline):
+    assert buy(buyer).status_code == 200
+    session(buyer)
+    if offline:
+        stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
+        buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
+    buyer.store.rows['users', UID]['stripe_customer_id'] = 'cus_linked'
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_linked')
+    assert buy(buyer).status_code == 409
+    buyer.create.assert_called_once()
+    stripe.checkout.Session.retrieve.side_effect = None
+    buyer.sessions.side_effect = None
+    session(buyer, 'expired')
+    assert buy(buyer).status_code == 200
+    assert buyer.create.call_args.kwargs['customer'] == 'cus_linked'
+
+
+@pytest.mark.parametrize('trial', [True, False])
+def test_superwall_attribution_change_keeps_the_same_charge(buyer, trial):
+    first = buy(buyer, trial)
+    session(buyer)
+    response = buyer.client.post(
+        '/v1/payments/checkout-session',
+        json={'price_id': PRICE, 'superwall_paywall': not trial, **({'trial_days': 7} if trial else {})},
+        headers={'X-App-Platform': 'ios'},
+    )
+    assert response.status_code == 200 and response.json() == first.json()
+    buyer.create.assert_called_once()
