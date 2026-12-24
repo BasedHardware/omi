@@ -81,7 +81,16 @@ void main() {
           active = inventory.track(active.toList()..shuffle(random));
           previous.clear();
         case 14 when wal != null:
-          wal.keptForAllowance = !wal.keptForAllowance;
+          // What the server's kept_on_device answer sets on a linked recording. Later edits undo parts of it.
+          wal
+            ..status = WalStatus.miss
+            ..storage = WalStorage.disk
+            ..holdForUser = false
+            ..conversationId = 'conversation'
+            ..audioEvidence = null
+            ..onDeviceOnly = true
+            ..capturedOnDeviceOnly = false
+            ..keptForAllowance = true;
         case 15 when wal != null:
           wal.capturedOnDeviceOnly = random.nextInt(4) == 0;
         case 16 when wal != null:
@@ -89,7 +98,7 @@ void main() {
         case 17 when wal != null:
           wal.audioEvidence = random.nextInt(3) == 0 ? WalAudioEvidence.serverAudio : null;
         case 18 when wal != null:
-          wal.keptForTranscriptRecovery = !wal.keptForTranscriptRecovery;
+          wal.keptForAllowance = !wal.keptForAllowance;
         default:
       }
       if (wal != null && wal.isLinkedAudioKept) linkedSeen++;
