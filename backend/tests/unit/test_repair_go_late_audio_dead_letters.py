@@ -682,11 +682,11 @@ def test_apply_needs_a_cost_limit(amount):
         go(store(), max_usd=None)
 
 
-@pytest.mark.parametrize('covered', [None, NOW - timedelta(days=5)])
-def test_outline_and_stale_notes_are_rewritten(covered):
+@pytest.mark.parametrize('written, covered', [(True, None), (True, NOW - timedelta(days=5)), (False, NOW)])
+def test_outline_and_stale_notes_are_rewritten(written, covered):
     client = store(
         card_row=card(
-            v3_notes_written=True,
+            v3_notes_written=written,
             summary_output_present=True,
             v3_rewrites=2,
             summary_covers_through=covered,
@@ -695,6 +695,7 @@ def test_outline_and_stale_notes_are_rewritten(covered):
     )
     assert go(client)['cards_full_notes_to_write'] == 1
     assert client.rows[CARD]['v3_process_pending'] and not client.rows[CARD]['v3_notes_written']
+    assert client.rows[CARD]['summary_covers_through'] is None
 
 
 def test_card_cap_skips_oversized_and_stops_before_crossing(settings):

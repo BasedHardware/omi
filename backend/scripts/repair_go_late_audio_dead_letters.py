@@ -150,6 +150,8 @@ def card_patch(card):
     return {
         **cleared,
         **({'v3_notes_written': False} if card.get('v3_notes_written') else {}),
+        # The ordinary pass writes no notes for a card it reads as covered.
+        **({'summary_covers_through': None} if covered else {}),
         'tile_state': 'writing',
         'v3_process_pending': True,
         'v3_process_attempts': 0,
