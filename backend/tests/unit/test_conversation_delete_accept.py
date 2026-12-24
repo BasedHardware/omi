@@ -70,12 +70,12 @@ def _hold(client, active=True):
     }
 
 
-def _due(client, now=None, collection=purge_jobs.COLLECTION, limit=None):
+def _due(client, now=None, collection=purge_jobs.COLLECTION, limit=None, field='due_at'):
     now = now or purge_jobs._now()
     rows = sorted(
-        (row['due_at'], path)
+        (row[field], path)
         for path, row in client.docs.items()
-        if path.startswith(f'{collection}/') and path.count('/') == 1 and row.get('due_at') and row['due_at'] <= now
+        if path.startswith(f'{collection}/') and path.count('/') == 1 and row.get(field) and row[field] <= now
     )
     return [_RefSnapshot(client, path) for _due_at, path in rows][:limit]
 
@@ -169,8 +169,8 @@ def cascade(monkeypatch, plane):
     monkeypatch.setattr(
         purge_jobs,
         'due_jobs',
-        lambda **kwargs: _due(
-            plane, kwargs.get('now'), kwargs.get('collection', purge_jobs.COLLECTION), kwargs.get('limit')
+        lambda *, now=None, collection=purge_jobs.COLLECTION, limit=None, post_window=False: _due(
+            plane, now, collection, limit, 'post_window_due_at' if post_window else 'due_at'
         ),
     )
     app = FastAPI()
