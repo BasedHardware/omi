@@ -38,20 +38,53 @@ func sessionCover(spans []SessionSpan) []assignmentRange {
 	return cover
 }
 
-// sessionReplaces reports whether span owns an existing segment. A chunk always
-// owns its own earlier output. Any other line must share time with the span and
-// lie wholly inside the merged cover: outside it, a line holds words that no
-// result carries. The seam only picks the owner of a line centered on a join.
-func sessionReplaces(segment AssignmentRow, span SessionSpan, cover []assignmentRange, origin float64) bool {
-	source := assignText(segment, "speaker_id_scope")
-	if source == span.Scope {
-		return true
+// sessionLines is the transcript being rebuilt, in order. It indexes each line by scope and
+// time once, because a long recording has thousands of spans and of lines.
+type sessionLines struct {
+	rows   []AssignmentRow // nil once replaced
+	owned  map[string][]int
+	other  []sessionLineTime // lines no upload wrote
+	origin float64
+}
+
+type sessionLineTime struct {
+	at         int
+	start, end float64
+}
+
+func (l *sessionLines) add(rows []AssignmentRow) {
+	for _, row := range rows {
+		at, source := len(l.rows), assignText(row, "speaker_id_scope")
+		l.rows = append(l.rows, row)
+		l.owned[source] = append(l.owned[source], at)
+		if !strings.HasPrefix(source, "final:batch:") {
+			l.other = append(l.other, sessionLineTime{at, assignNumber(row, "start") + l.origin, assignNumber(row, "end") + l.origin})
+		}
 	}
-	start, end := assignNumber(segment, "start")+origin, assignNumber(segment, "end")+origin
-	mid := (start + end) / 2
-	return !strings.HasPrefix(source, "final:batch:") && start < span.End && end > span.Start &&
-		mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
-		slices.ContainsFunc(cover, func(c assignmentRange) bool { return start >= c.start && end <= c.end })
+}
+
+// take removes and returns the lines span owns. A chunk always owns its own
+// earlier output. Any other line must share time with the span and lie wholly
+// inside the merged cover: outside it, a line holds words that no result
+// carries. The seam only picks the owner of a line centered on a join.
+func (l *sessionLines) take(span SessionSpan, cover []assignmentRange) []AssignmentRow {
+	owned := l.owned[span.Scope]
+	delete(l.owned, span.Scope)
+	for _, line := range l.other {
+		mid := (line.start + line.end) / 2
+		if line.start < span.End && line.end > span.Start && mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
+			slices.ContainsFunc(cover, func(c assignmentRange) bool { return line.start >= c.start && line.end <= c.end }) {
+			owned = append(owned, line.at)
+		}
+	}
+	slices.Sort(owned)
+	var taken []AssignmentRow
+	for _, at := range owned {
+		if l.rows[at] != nil {
+			taken, l.rows[at] = append(taken, l.rows[at]), nil
+		}
+	}
+	return taken
 }
 
 // sessionKeepAnnotated keeps lines that notes, translations or names refer to,
@@ -127,22 +160,17 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 		receipt = AssignmentRow{}
 	}
 	cover := sessionCover(spans)
+	lines := sessionLines{owned: make(map[string][]int), origin: newOrigin}
+	lines.add(segments)
 	for _, span := range spans {
-		var retained, covered []AssignmentRow
-		for _, segment := range segments {
-			if sessionReplaces(segment, span, cover, newOrigin) {
-				covered = append(covered, segment)
-			} else {
-				retained = append(retained, segment)
-			}
-		}
-		replacement := assignPlaceRecord(span.Incoming, segments, false, newOrigin, allocator)
+		covered := lines.take(span, cover)
+		replacement := assignPlaceRecord(span.Incoming, nil, false, newOrigin, allocator)
 		if len(covered) != 0 && assignProtectedRecord(current, covered, receipt) {
 			replacement = sessionKeepAnnotated(span.Incoming, covered, replacement, receipt, allocator)
 		}
-		retained = append(retained, replacement...)
-		segments = retained
+		lines.add(replacement)
 	}
+	segments = slices.DeleteFunc(lines.rows, func(row AssignmentRow) bool { return row == nil })
 	slices.SortStableFunc(segments, assignRecordOrder)
 	if assignTruthy(current["has_transcript_corrections"]) {
 		sessionKeepOrder(stored, segments)

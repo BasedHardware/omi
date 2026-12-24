@@ -2,13 +2,33 @@
 
 from collections.abc import Iterable
 
+from google.api_core.exceptions import DeadlineExceeded
 from google.cloud.firestore_v1 import FieldFilter
+
+from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 BATCH_READ_SECONDS = 2.0
 
 
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
+
+    @property
+    def budget_or_timeout(self) -> bool:
+        return isinstance(self.__cause__, (ListReadBudgetExhausted, DeadlineExceeded, TimeoutError))
+
+
+def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = False) -> float:
+    if budget is None:
+        return 2.0
+    # Recompute before each RPC, including after a nonempty probe. Allow
+    # slow reads past 2 s while leaving time for a retry and row preparation.
+    # Standard deadline queries skip the probe and can use the remaining time.
+    remaining = budget.remaining_seconds
+    timeout = min(BATCH_READ_SECONDS, remaining) if standard_tail else remaining / 2
+    if timeout < LIST_READ_MIN_RPC_SECONDS:
+        raise ListReadBudgetExhausted('deadline')
+    return timeout
 
 
 def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:
@@ -39,6 +59,7 @@ def deleted_ids(
     budget=None,
     batch_get: bool = False,
     read_deadline=None,
+    timeout_limit: float = 2.0,
     export_context=None,
 ) -> set[str]:
     from database._client import db
@@ -90,27 +111,22 @@ def deleted_ids(
                 read_deadline = ReadDeadline.start(export_context.marker_seconds_remaining)
                 limit = min(5.0, read_deadline.remaining())
             else:
-                limit = BATCH_READ_SECONDS
-                if read_deadline is not None:
-                    limit = min(limit, read_deadline.remaining())
+                limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
-                timeout = limit if budget is None else min(limit, budget.remaining_seconds / 2)
-                if budget is not None and standard_tail:
-                    timeout = min(limit, BATCH_READ_SECONDS, budget.remaining_seconds)
-                if timeout <= 0:
-                    raise ConversationMarkersUnavailable()
                 if probe:
-                    if not has_markers(uid, client=client, budget=budget, timeout_limit=limit):
+                    timeout = limit if export_context is not None else min(limit, _marker_timeout(budget))
+                    if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()
                     probe = False
                     if read_deadline is not None:
-                        timeout = min(timeout, read_deadline.remaining())
-                    if budget is not None:
-                        timeout = min(timeout, budget.remaining_seconds / 2)
-                        if timeout <= 0:
-                            raise ConversationMarkersUnavailable()
+                        limit = min(limit, read_deadline.remaining())
+                timeout = (
+                    limit
+                    if export_context is not None
+                    else min(limit, _marker_timeout(budget, standard_tail=standard_tail))
+                )
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
@@ -137,7 +153,10 @@ def deleted_ids(
                     export_context.marker_seconds_remaining = read_deadline.remaining()
                 elif read_deadline is not None:
                     read_deadline.remaining()
-                if attempt:
+                if attempt and isinstance(exc, ConversationMarkersUnavailable):
+                    # Preserve the probe's timeout cause for verified-prefix recovery.
+                    raise
+                if attempt or isinstance(exc, ListReadBudgetExhausted):
                     raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     if budget is not None:
         budget.visibility_pending = False

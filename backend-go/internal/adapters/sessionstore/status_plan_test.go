@@ -139,6 +139,7 @@ func TestUploadStatusPlans(t *testing.T) {
 	status := uploadPlans(t, s, statusSQL, "u1", "hp7")
 	checkUploadLookup(t, "status", status)
 	checkTenantKey(t, "status", status)
+	checkUploadLookup(t, "deletion", uploadPlans(t, s, uploadBindingSQL, "u1", "hp7"))
 	batch := uploadPlans(t, s, finishedSQL, []string{"u1", "u5", "u9"}, []string{"hp7", "hs4", "hs4"})
 	checkUploadLookup(t, "finished", batch)
 	checkTenantKey(t, "finished", batch)

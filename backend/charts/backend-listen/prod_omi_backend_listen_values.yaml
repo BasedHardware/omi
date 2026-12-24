@@ -454,6 +454,11 @@ env:
       configMapKeyRef:
         name: prod-omi-backend-config
         key: BATCH_FINAL_PASS_ENABLED
+  - name: LIVE_AUDIO_HOLD_ENABLED
+    valueFrom:
+      configMapKeyRef:
+        name: prod-omi-backend-config
+        key: LIVE_AUDIO_HOLD_ENABLED
   - name: CONVERSATION_SMART_MERGE_FLATTEN_ENABLED
     value: "true"
   - name: SYNC_FINALIZE_TARGET_RECOVERY_ENABLED
@@ -991,6 +996,9 @@ env:
   # seals at the deadline. Rollback: 'false' here and on backend-sync in one config train.
   - name: LISTEN_BATCH_RECONNECT_ENABLED
     value: 'true'
+  # SCA-10916. Keep the capability disabled pending pre-live approval.
+  - name: LISTEN_IDLE_HEARTBEAT_ENABLED
+    value: 'false'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
   # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): listen

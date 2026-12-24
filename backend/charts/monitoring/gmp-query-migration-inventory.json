@@ -2536,6 +2536,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_live_audio_unreceipted_sessions_total[5m]))",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_live_audio_unreceipted_sessions_total"
+      ],
+      "owner_title": "Audio custody - live session ended with unreceipted audio",
+      "owner_uid": "omi-live-audio-unreceipted",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_record_token_late_append_total[5m])) > 0 or vector(0)",
       "file": "alerts/record-token-lease.json",
       "issues": [],
@@ -7538,7 +7551,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 488
+    "query_consumers": 489
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

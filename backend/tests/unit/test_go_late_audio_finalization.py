@@ -34,7 +34,6 @@ GO_ONLY = {
         ({}, True),
         ({GO_SESSION_BINDING: None}, False),
         ({listen_reconnect.FIELD: None}, False),
-        ({'record_audio_closed': False}, False),
         ({'uses_custom_stt': True, 'record_upload_revision': 1}, True),
         ({'server_batch_audio_start': 1.0, 'server_batch_audio_end': 9.0, 'has_content': False}, False),
         ({'record_upload_revision': 1}, False),
@@ -48,7 +47,6 @@ GO_ONLY = {
         'go only',
         'no go session',
         'no reconnect producer',
-        'pusher upload still open',
         'custom speech',
         'live audio bounds',
         'accepted pusher upload',
@@ -70,6 +68,31 @@ async def test_go_only_row_owes_no_live_registration(harness, monkeypatch, initi
         with pytest.raises(finalizer.ConversationFinalizationError):
             await _finalize()
     assert finalizer.RECORD_REGISTER_REFUSED._value.get() == refused + (not finishes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('initial', [ConversationStatus.processing, ConversationStatus.completed])
+@pytest.mark.parametrize('closes', [True, False])
+async def test_go_words_wait_for_the_recording_to_close(harness, monkeypatch, initial, closes):  # noqa: F811
+    """The finish can arrive a second before the close. Four tries in that second used to fail the recording for good."""
+    store, paid, _, waits = _worker(harness, monkeypatch, initial, {'record_audio_closed': None}, record=True)
+    _, row = harness
+    assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
+    assert waits == [True] and not paid
+    if closes:
+        row['record_audio_closed'] = True
+        for _ in range(2):  # A repeated delivery must not pay again.
+            assert await _finalize() is finalizer.ConversationFinalizationDisposition.completed
+        assert waits == [True]
+        assert paid == [True] * (initial is ConversationStatus.processing)  # A finished row has its notes already.
+        return
+    store.rows[JOB]['live_archive_wait_started_at'] = datetime.now(timezone.utc) - timedelta(minutes=11)
+    refused = finalizer.RECORD_REGISTER_REFUSED._value.get()
+    monkeypatch.setattr(finalizer, 'register_recording', lambda *_a, **_kw: False)
+    with pytest.raises(finalizer.ConversationFinalizationError):
+        await _finalize()
+    assert finalizer.RECORD_REGISTER_REFUSED._value.get() == refused + 1
+    assert waits == [True]  # No second wait: past ten minutes it fails as an open recording always did.
 
 
 LATE = {'server_batch_audio_received': True, 'record_upload_revision': 1}

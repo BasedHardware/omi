@@ -787,6 +787,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'clientSecret',
     'close',
     'cloudHeldAudioBody',
+    'cloudHeldAudioBodyFree',
     'cloudHeldAudioProcessing',
     'cloudProvider',
     'cloudStorage',
@@ -795,6 +796,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cloudStorageDisabled',
     'cloudStorageEnabled',
     'cloudTranscription',
+    'cloudWindowPaywallBody',
     'cmdRequired',
     'collapseAction',
     'collectingData',
@@ -929,6 +931,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'continueAnyway',
     'continueButton',
     'continueDeletingButton',
+    'continueOnThisPhone',
     'continueRecording',
     'continueText',
     'continueWithApple',
@@ -1806,6 +1809,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freeCapProWaiting',
     'freeForEveryone',
     'freePlan',
+    'freePlanPhoneOnlyDesc',
     'freemiumLimitsIntro',
     'frequencyBalanced',
     'frequencyDescBalanced',
@@ -3004,7 +3008,20 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneEnterNumber',
     'phoneFreeCallLimitReached',
     'phoneGetStarted',
+    'phoneHelpAndroid17Body',
+    'phoneHelpChargingBody',
+    'phoneHelpChargingTitle',
+    'phoneHelpHowTitle',
+    'phoneHelpLinkedBody',
+    'phoneHelpLinkedTitle',
+    'phoneHelpOnDemandTitle',
+    'phoneHelpProBody',
+    'phoneHelpProTitle',
+    'phoneHelpProcessorBody',
+    'phoneHelpUnavailableBody',
+    'phoneHelpUnsupportedTitle',
     'phoneHideKeypad',
+    'phoneKeptAudioLinkedSubtitle',
     'phoneKeptAudioSettingUp',
     'phoneKeptAudioSubtitle',
     'phoneKeptAudioTranscribing',
@@ -4649,6 +4666,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cloudHeldAudioTitle': ['duration'],
     'cloudMinutesAvailable': ['minutes'],
     'cloudMinutesLeft': ['left', 'limit', 'date'],
+    'cloudTranscriptionEndsOn': ['date'],
+    'cloudTranscriptionThrough': ['date'],
+    'cloudWindowPaywallUnsupportedBody': ['date'],
     'confidenceIsConfirmed': ['name'],
     'confidenceMeterLabel': ['level'],
     'confidenceNextVoice': ['name'],
@@ -4944,6 +4964,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personaSourcesPublishBody': ['name'],
     'phoneFreeCallsRemaining': ['remaining', 'limit'],
     'phoneFreeCallsRemainingWithMax': ['remaining', 'limit', 'minutes'],
+    'phoneHelpOnDemandBody': ['button'],
+    'phoneKeptAudioMixedSubtitle': ['freeAmount', 'linkedAmount'],
     'phoneKeptAudioTitle': ['duration'],
     'phoneOnlySendBefore': ['date'],
     'phoneRecordingsSendDuration': ['duration'],
@@ -8362,6 +8384,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('cloudHeldAudioBody', localeName) ?? super.cloudHeldAudioBody;
 
   @override
+  String get cloudHeldAudioBodyFree =>
+      RemoteCopy.active?.text('cloudHeldAudioBodyFree', localeName) ?? super.cloudHeldAudioBodyFree;
+
+  @override
   String get cloudHeldAudioProcessing =>
       RemoteCopy.active?.text('cloudHeldAudioProcessing', localeName) ?? super.cloudHeldAudioProcessing;
 
@@ -8402,6 +8428,24 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get cloudTranscription =>
       RemoteCopy.active?.text('cloudTranscription', localeName) ?? super.cloudTranscription;
+
+  @override
+  String cloudTranscriptionEndsOn(String date) =>
+      RemoteCopy.active?.format('cloudTranscriptionEndsOn', localeName, [date]) ?? super.cloudTranscriptionEndsOn(date);
+
+  @override
+  String cloudTranscriptionThrough(String date) =>
+      RemoteCopy.active?.format('cloudTranscriptionThrough', localeName, [date]) ??
+      super.cloudTranscriptionThrough(date);
+
+  @override
+  String get cloudWindowPaywallBody =>
+      RemoteCopy.active?.text('cloudWindowPaywallBody', localeName) ?? super.cloudWindowPaywallBody;
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) =>
+      RemoteCopy.active?.format('cloudWindowPaywallUnsupportedBody', localeName, [date]) ??
+      super.cloudWindowPaywallUnsupportedBody(date);
 
   @override
   String get cmdRequired => RemoteCopy.active?.text('cmdRequired', localeName) ?? super.cmdRequired;
@@ -8990,6 +9034,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get continueDeletingButton =>
       RemoteCopy.active?.text('continueDeletingButton', localeName) ?? super.continueDeletingButton;
+
+  @override
+  String get continueOnThisPhone =>
+      RemoteCopy.active?.text('continueOnThisPhone', localeName) ?? super.continueOnThisPhone;
 
   @override
   String get continueRecording => RemoteCopy.active?.text('continueRecording', localeName) ?? super.continueRecording;
@@ -12776,6 +12824,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get freePlan => RemoteCopy.active?.text('freePlan', localeName) ?? super.freePlan;
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      RemoteCopy.active?.text('freePlanPhoneOnlyDesc', localeName) ?? super.freePlanPhoneOnlyDesc;
 
   @override
   String get freemiumLimitsIntro =>
@@ -17747,7 +17799,65 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get phoneGetStarted => RemoteCopy.active?.text('phoneGetStarted', localeName) ?? super.phoneGetStarted;
 
   @override
+  String get phoneHelpAndroid17Body =>
+      RemoteCopy.active?.text('phoneHelpAndroid17Body', localeName) ?? super.phoneHelpAndroid17Body;
+
+  @override
+  String get phoneHelpChargingBody =>
+      RemoteCopy.active?.text('phoneHelpChargingBody', localeName) ?? super.phoneHelpChargingBody;
+
+  @override
+  String get phoneHelpChargingTitle =>
+      RemoteCopy.active?.text('phoneHelpChargingTitle', localeName) ?? super.phoneHelpChargingTitle;
+
+  @override
+  String get phoneHelpHowTitle => RemoteCopy.active?.text('phoneHelpHowTitle', localeName) ?? super.phoneHelpHowTitle;
+
+  @override
+  String get phoneHelpLinkedBody =>
+      RemoteCopy.active?.text('phoneHelpLinkedBody', localeName) ?? super.phoneHelpLinkedBody;
+
+  @override
+  String get phoneHelpLinkedTitle =>
+      RemoteCopy.active?.text('phoneHelpLinkedTitle', localeName) ?? super.phoneHelpLinkedTitle;
+
+  @override
+  String phoneHelpOnDemandBody(String button) =>
+      RemoteCopy.active?.format('phoneHelpOnDemandBody', localeName, [button]) ?? super.phoneHelpOnDemandBody(button);
+
+  @override
+  String get phoneHelpOnDemandTitle =>
+      RemoteCopy.active?.text('phoneHelpOnDemandTitle', localeName) ?? super.phoneHelpOnDemandTitle;
+
+  @override
+  String get phoneHelpProBody => RemoteCopy.active?.text('phoneHelpProBody', localeName) ?? super.phoneHelpProBody;
+
+  @override
+  String get phoneHelpProTitle => RemoteCopy.active?.text('phoneHelpProTitle', localeName) ?? super.phoneHelpProTitle;
+
+  @override
+  String get phoneHelpProcessorBody =>
+      RemoteCopy.active?.text('phoneHelpProcessorBody', localeName) ?? super.phoneHelpProcessorBody;
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      RemoteCopy.active?.text('phoneHelpUnavailableBody', localeName) ?? super.phoneHelpUnavailableBody;
+
+  @override
+  String get phoneHelpUnsupportedTitle =>
+      RemoteCopy.active?.text('phoneHelpUnsupportedTitle', localeName) ?? super.phoneHelpUnsupportedTitle;
+
+  @override
   String get phoneHideKeypad => RemoteCopy.active?.text('phoneHideKeypad', localeName) ?? super.phoneHideKeypad;
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      RemoteCopy.active?.text('phoneKeptAudioLinkedSubtitle', localeName) ?? super.phoneKeptAudioLinkedSubtitle;
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) =>
+      RemoteCopy.active?.format('phoneKeptAudioMixedSubtitle', localeName, [freeAmount, linkedAmount]) ??
+      super.phoneKeptAudioMixedSubtitle(freeAmount, linkedAmount);
 
   @override
   String get phoneKeptAudioSettingUp =>

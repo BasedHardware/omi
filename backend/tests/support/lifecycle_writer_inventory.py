@@ -3800,7 +3800,9 @@ FIELD_SITES = {
         ),
     ],
     'utils/conversations/finalizer.py': [
-        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',))
+        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',)),
+        # A copy that asks what the recording would owe once closed. Nothing is stored.
+        ('_registration_window', 'record_audio_closed', 'True', ('record_audio_closed',)),
     ],
     'utils/conversations/finalization_status.py': [
         ('project', 'status', "projection['status']", ('attempt_count', 'status', 'terminal_outcome')),
