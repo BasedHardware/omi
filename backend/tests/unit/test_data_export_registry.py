@@ -1,10 +1,14 @@
 """Every subcollection the backend opens is declared as exported or left out of the data export."""
 
 import ast
+import json
 import re
 from pathlib import Path
 
 from database import review_store
+from database.review_changes import AgentEdit
+from database.review_exact_undo import journal_fences
+from database.review_field_states import read_field_state
 from services.users import data_export_registry as registry
 from utils import encryption
 from utils.other.portability_read import PortabilityReadContext, portability_read_scope
@@ -102,6 +106,44 @@ def test_encrypted_entity_summaries_and_video_transcripts_are_readable():
         entry = registry.USER_COLLECTIONS[path]
         assert isinstance(entry, registry.Export)
         assert registry.decode_row('uid', entry, stored) == readable
+
+
+def test_edit_history_is_readable_and_repeats_no_stored_transcript():
+    patch = review_store.encode_doc('uid', {'summary': 'about Ada'})
+    raw = review_store.encode_doc('uid', {'summary': 'about Bob'})
+    edit = AgentEdit(collection='entity_pages', document_id='ada', patch=patch)
+    states = {
+        'before': {'summary': read_field_state(raw, 'summary')},
+        'after': {'summary': {'present': True, 'value': patch['summary']}},
+    }
+    transcript = {'transcript_segments': {'present': True, 'value': encryption.encrypt('stored words', 'uid')}}
+    corrections = [{'segment_index': 0, 'before': 'Ada', 'after': 'Aida'}]
+    stored = review_store.encode_doc(
+        'uid',
+        {
+            'edits': [{'collection': 'entity_pages', 'document_id': 'ada', **states}],
+            'transcript_overlay': {'corrections': corrections, 'before': transcript, 'after': transcript},
+            **journal_fences([edit], [(edit, None, raw)], None),
+        },
+    )
+    entry = registry.USER_COLLECTIONS['review_changes']
+    assert isinstance(entry, registry.Export)
+
+    row = registry.decode_row('uid', entry, stored)
+
+    for journaled in (row['edits'][0], row['reversal_fences'][0]):
+        assert journaled['before'] == {'summary': {'present': True, 'value': 'about Bob'}}
+        assert journaled['after'] == {'summary': {'present': True, 'value': 'about Ada'}}
+    assert row['transcript_overlay'] == {'corrections': corrections, 'before': {}, 'after': {}}
+    assert 'review_encrypted_v1' not in json.dumps(row)
+
+
+def test_a_damaged_nested_value_leaves_no_ciphertext():
+    damaged = {'summary': {'present': True, 'value': {'review_encrypted_v1': 'not-decryptable'}}}
+    entry = registry.USER_COLLECTIONS['review_changes']
+    assert isinstance(entry, registry.Export)
+    stored = {'id': 'c', **review_store.encode_doc('uid', {'edits': [{'before': damaged}]})}
+    assert registry.decode_row('uid', entry, stored) == {'id': 'c', '$undecodable': True}
 
 
 def test_a_damaged_video_transcript_leaves_no_ciphertext():

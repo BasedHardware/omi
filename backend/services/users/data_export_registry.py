@@ -37,8 +37,22 @@ class Export:
     speech: str = ''
 
 
+# Undo snapshots of a transcript, as storage bytes. The transcript has its own place in the file, and a
+# correction's own before and after text stays in the row.
+_TRANSCRIPT_COPIES = ('transcript_segments', 'manual_speaker_assignments', 'transcript_correction_overlay')
+
+
+def _revealed(uid: str, value: Any) -> Any:
+    """Review content with every encrypted value opened: an edit journal nests stored fields inside its own."""
+    if isinstance(value, dict):
+        if set(value) == {'review_encrypted_v1'}:
+            return _revealed(uid, (decode_doc(uid, {'summary': value}) or {})['summary'])
+        return {k: _revealed(uid, v) for k, v in value.items() if k not in _TRANSCRIPT_COPIES}
+    return [_revealed(uid, item) for item in value] if isinstance(value, list) else value
+
+
 def _review(uid: str, row: Row) -> Row:
-    return decode_doc(uid, row) or {}
+    return _revealed(uid, row)
 
 
 def _loop(uid: str, row: Row) -> Row:
