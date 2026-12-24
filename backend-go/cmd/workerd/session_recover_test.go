@@ -363,9 +363,9 @@ func TestRecoveryReadOnlyAndRestart(t *testing.T) {
 	}
 	var walk sessionstore.RecoveryWalk
 	for i := range 2 {
-		done, err := f.gpu.store.ReopenInterrupted(ctx, conn.Conn(), &walk, 3, 0)
-		if err != nil || done != (i == 1) {
-			t.Fatalf("page %d: done %t, %v", i, done, err)
+		done, walkErr := f.gpu.store.ReopenInterrupted(ctx, conn.Conn(), &walk, 3, 0)
+		if walkErr != nil || done != (i == 1) {
+			t.Fatalf("page %d: done %t, %v", i, done, walkErr)
 		}
 	}
 	if walk.Pieces != 1 || walk.People() != 1 || walk.Recordings() != 1 || walk.Seconds["modulate"] <= 0 || walk.Oldest == "" {

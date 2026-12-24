@@ -18,7 +18,7 @@ type RecoveryWalk struct {
 	recordings map[[2]string]bool
 	Skipped    bool // eligible during the walk, but unavailable under lock
 	Pieces     int
-	LeftOut    int  // recoverable, but their owner would see something new
+	LeftOut    int // recoverable, but their owner would see something new
 	Seconds    map[string]float64
 	Oldest     string
 }
