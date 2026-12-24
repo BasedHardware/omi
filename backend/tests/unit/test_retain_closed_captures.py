@@ -8,6 +8,7 @@ from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 import pytest
 
 from scripts import retain_closed_captures as migration
+from scripts import retention_control as control
 
 
 def test_strict_finish_and_only_explicit_closed_in_progress():
@@ -108,3 +109,26 @@ def test_retention_requires_existing_privacy_channel_and_positive_ack(monkeypatc
     with pytest.raises(RuntimeError):
         migration.fence(path, migration.CUTOFF, 'after', action='undo')
     assert send.call_args.args[1]['action'] == 'undo'
+
+
+@pytest.mark.parametrize('mode', ['--apply', '--rollback'])
+def test_prod_operator_cannot_write_even_with_matching_count(mode, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    client = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(migration, 'get_firestore_client', client)
+    path = tmp_path / 'private'
+    with migration.checkpoint(path, True) as db:
+        db.execute('UPDATE run SET complete=1')
+    db.close()
+    assert migration.main(['--checkpoint', str(path), mode, '--expected-eligible', '0']) == 1
+    client.assert_not_called()
+    assert json.loads(capsys.readouterr().out) == {'paused': 1}
+
+
+@pytest.mark.parametrize('project,host', [('based-hardware', '127.0.0.1:9999'), ('demo-test', None)])
+def test_controller_refuses_non_fixture_clients(project, host):
+    client = Mock(project=project, _emulator_host=host)
+    with pytest.raises(PermissionError):
+        control.initialize(client)
+    client.document.assert_not_called()
