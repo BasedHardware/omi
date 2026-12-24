@@ -1365,6 +1365,8 @@ def test_mobile_archive_marks_only_an_existing_bound_recording(store, monkeypatc
 def test_preview_finish_before_or_after_journal(store, monkeypatch, late):
     from database import mobile_batch_guard
 
+    metrics = MagicMock()
+    monkeypatch.setattr(checks, 'EMPTY_OUTCOMES', metrics)
     row = store.rows[ROW]
     _closed_v3_capture(row, audio=False)
     row['server_batch_audio_closed'] = True
@@ -1401,6 +1403,7 @@ def test_preview_finish_before_or_after_journal(store, monkeypatch, late):
     result = quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store)
     if late == 'silence':
         assert result == 'empty_deleted'
+        assert not any('mobile_' in str(c) for c in metrics.labels.call_args_list)
         assert ROW not in store.rows
     else:
         assert result == 'done'
@@ -1408,6 +1411,9 @@ def test_preview_finish_before_or_after_journal(store, monkeypatch, late):
         assert _job(store)['status'] != 'waiting_quiet'
         assert quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store) == 'stale'
         assert not quiet.arm('synthetic', 'old', 120, firestore_client=store)
+        disposition = 'mobile_pending_review' if late == 'pending' else 'mobile_archive_review'
+        metrics.labels.assert_called_once_with(disposition=disposition, mode='serve')
+        metrics.labels.return_value.inc.assert_called_once_with()
         quiet._empty_storage_proof.assert_not_called()
         assert not store.rows[ROW]['has_content']
         if late == 'pending':

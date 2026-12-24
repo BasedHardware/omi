@@ -50,6 +50,11 @@ EMPTY_OUTCOMES = Counter(
 )
 
 
+# Seed both rare series so a first event can be measured from zero.
+for _review in ('mobile_archive_review', 'mobile_pending_review'):
+    EMPTY_OUTCOMES.labels(disposition=_review, mode='serve')
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -307,7 +312,7 @@ def _evaluate_quiet_check(
             and empty_storage_proof is not None
             and empty_storage_proof(transaction, job['uid'], job['conversation_id'])
         )
-        if refusal == 'no_content':
+        if refusal == 'no_content' and not mobile_review:
             try:
                 EMPTY_OUTCOMES.labels(
                     disposition='delete_empty' if quiet_empty_candidate(row) else 'orphan_repair',
@@ -352,7 +357,12 @@ def _evaluate_quiet_check(
                     'last_failure_code': reason,
                 },
             )
-            return {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
+            result = {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
+            if mobile_review:
+                result['mobile_review'] = (
+                    'mobile_archive_review' if row.get('mobile_batch_archived') else 'mobile_pending_review'
+                )
+            return result
         empty = empty or empty_exit
         if deadline is None:
             stage_quiet_retirement(transaction, job)
@@ -393,6 +403,13 @@ def _evaluate_quiet_check(
         result = evaluate(client.transaction())
         bump.bind_uid(closed_row.get('uid'))
         bump.add(closed_row.get('conversation_id'))
+    # Only the committed transition counts. Firestore can rerun the callback.
+    disposition = result.pop('mobile_review', None)
+    if disposition:
+        try:
+            EMPTY_OUTCOMES.labels(disposition=disposition, mode='serve').inc()
+        except Exception:
+            pass  # Telemetry must not retry a committed transition.
     return result
 
 
