@@ -5,6 +5,7 @@ from config.refactor_switches import default_on as rollout_default_on
 
 import os
 import math
+import time
 from dataclasses import dataclass
 
 
@@ -79,6 +80,14 @@ class ProviderConfig:
             raise ValueError('flight batch budget must be in (0, 7200] audio seconds')
 
 
+def phrase_canary_expired() -> bool:
+    """A fixed Release timestamp follows the canary through process and pod restarts."""
+    start = os.getenv('BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT')
+    if start is None:
+        return False
+    return not (len(start) == 10 and start.isascii() and start.isdigit() and 0 <= time.time() - int(start) < 14400)
+
+
 def provider_config() -> ProviderConfig:
     pool_kind = os.getenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
     return ProviderConfig(
@@ -129,7 +138,8 @@ def provider_config() -> ProviderConfig:
             os.getenv('BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED', 'true').strip().lower() != 'false',
         ),
         # Dark until vocabularies flow and a canary qualifies it: only an explicit 'true' enables it.
-        parakeet_phrase_boosting=rollout_default_off(
+        parakeet_phrase_boosting=not phrase_canary_expired()
+        and rollout_default_off(
             'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED',
             os.getenv('BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED', 'false').strip().lower() == 'true',
         ),
