@@ -1308,7 +1308,7 @@
       "budget_p50_minutes": 5,
       "display_name": "build-and-publish",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 0.15,
       "if": "needs.plan-and-tag.outputs.should_release == 'true'",
       "matrix": {},
       "matrix_size": 1,
@@ -1316,7 +1316,7 @@
         "plan-and-tag"
       ],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget one manual Windows Beta draft per week. The new draft_beta option uses the existing job and runner without another build for publication.",
       "reusable": null,
       "runner": "windows",
       "runner_counts": {
@@ -1328,13 +1328,13 @@
       "budget_p50_minutes": 5,
       "display_name": "plan-and-tag",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 0.15,
       "if": "github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(windows): release v')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget one manual Windows Beta draft per week. The new draft_beta option uses the existing job and runner without another build for publication.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3459,24 +3459,6 @@
       },
       "runs_on": null
     },
-    "mobile-app-checks.yml/admit": {
-      "budget_p50_minutes": 0.75,
-      "display_name": "Verify priority runner admission",
-      "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 150,
-      "if": "github.event_name == 'pull_request' && !inputs.standard_runner && inputs.nightly_main_sha == '' && vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.workflow_ref == format('BasedHardware/omi/.github/workflows/mobile-pr-checks.yml@{0}', github.ref) && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Verify the caller and classifier trees on slim before admitting up to 150 priority PRs per day.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-slim"
-    },
     "mobile-app-checks.yml/analyze-and-test": {
       "budget_p50_minutes": 17,
       "display_name": "Dart Analyze & Tests",
@@ -3630,19 +3612,19 @@
       "display_name": "Detect Changes",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 318.1,
+      "expected_runs_per_day": 319.1,
       "if": "${{ !cancelled() && github.event_name != 'merge_group' }}",
       "matrix": {},
       "matrix_size": 1,
-      "needs": "admit",
+      "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. SCA-9202 (2026-12-18, David-approved merge-queue plan): main pushes trigger the workflow again for exact-SHA mobile release evidence: +100 runs/day at the existing p50 (the 100 daily main push ranges SCA-7254 forecasts); the merge-group runs end.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. SCA-9202: use ubuntu-latest for all authors and reserve one extra run per day for a retry on the shared pool. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. SCA-9202 (2026-12-18, David-approved merge-queue plan): main pushes trigger the workflow again for exact-SHA mobile release evidence: +100 runs/day at the existing p50 (the 100 daily main push ranges SCA-7254 forecasts); the merge-group runs end.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
+      "runs_on": "ubuntu-latest"
     },
     "mobile-app-checks.yml/dart-tests-kiritimati": {
       "budget_p50_minutes": 35,
@@ -3816,12 +3798,11 @@
       "display_name": "Mobile Release Eligibility",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 318.1,
+      "expected_runs_per_day": 319.1,
       "if": "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
-        "admit",
         "changes",
         "generated-files",
         "analyze-and-test",
@@ -3842,13 +3823,13 @@
         "ios-compile-check-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-04: aggregate now requires the separate local-scope merge-group variants while retaining the existing release evidence path. 2026-12-15 (SCA-9202): the gate also needs merge-group-scope and accepts a skipped lane only when that job excluded it; runner use is unchanged. SCA-9202 (2026-12-18, David-approved merge-queue plan): main pushes trigger the workflow again for exact-SHA mobile release evidence: +100 runs/day at the existing p50 (the 100 daily main push ranges SCA-7254 forecasts); the merge-group runs end.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. SCA-9202: use ubuntu-latest for all authors and reserve one extra run per day for a retry on the shared pool. 2026-12-04: aggregate now requires the separate local-scope merge-group variants while retaining the existing release evidence path. 2026-12-15 (SCA-9202): the gate also needs merge-group-scope and accepts a skipped lane only when that job excluded it; runner use is unchanged. SCA-9202 (2026-12-18, David-approved merge-queue plan): main pushes trigger the workflow again for exact-SHA mobile release evidence: +100 runs/day at the existing p50 (the 100 daily main push ranges SCA-7254 forecasts); the merge-group runs end.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
+      "runs_on": "ubuntu-latest"
     },
     "mobile-app-checks.yml/post-merge-failure-issues": {
       "budget_p50_minutes": 5,
@@ -3899,53 +3880,14 @@
     "mobile-pr-checks.yml/eligibility": {
       "budget_p50_minutes": 0.25,
       "display_name": "Mobile Release Eligibility",
-      "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 3,
-      "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() && !(\n  (needs.priority.result == 'success' && needs.priority.outputs.eligibility == 'success' && needs.standard.result == 'skipped')\n  || (needs.standard.result == 'success' && needs.standard.outputs.eligibility == 'success' && needs.priority.result == 'skipped'))",
+      "expected_runs_class": "pr-dispatch-forecast",
+      "expected_runs_per_day": 4,
+      "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() && !(needs.standard.result == 'success' && needs.standard.outputs.eligibility == 'success')",
       "matrix": {},
       "matrix_size": 1,
-      "needs": [
-        "priority",
-        "standard"
-      ],
+      "needs": "standard",
       "owner": "CI maintainers",
-      "rationale": "Failure-only required status, healthy worker completion allocates no runner.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-slim"
-    },
-    "mobile-pr-checks.yml/priority": {
-      "budget_p50_minutes": 0.25,
-      "display_name": "Priority",
-      "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 150,
-      "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.route.outputs.matches_main == 'true'",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "route",
-      "owner": "CI maintainers",
-      "rationale": "Reusable call, no VM allocation in the dispatcher.",
-      "reusable": "BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main",
-      "runner": "reusable",
-      "runner_counts": {
-        "reusable": 1
-      },
-      "runs_on": null
-    },
-    "mobile-pr-checks.yml/route": {
-      "budget_p50_minutes": 0.25,
-      "display_name": "Select mobile workflow revision",
-      "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 150,
-      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034 && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Read the run attempt and candidate blob in parallel on slim, then compare the protected revision's blob for priority authors.",
+      "rationale": "Failure-only status for the single reusable call. Allow one additional failure per day for a missing aggregate output.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3956,14 +3898,14 @@
     "mobile-pr-checks.yml/standard": {
       "budget_p50_minutes": 0.25,
       "display_name": "Standard",
-      "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 67,
-      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    (!cancelled() && needs.route.outputs.matches_main != 'true')\n}}",
+      "expected_runs_class": "pr-dispatch-forecast",
+      "expected_runs_per_day": 217,
+      "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled()",
       "matrix": {},
       "matrix_size": 1,
-      "needs": "route",
+      "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Local reusable call for remaining authors and changed workflows.",
+      "rationale": "All non-draft PRs call the local workflow (combined forecasts of 150 and 67 calls/day). The dispatcher allocates no VM for this call.",
       "reusable": "./.github/workflows/mobile-app-checks.yml",
       "runner": "reusable",
       "runner_counts": {
@@ -4681,43 +4623,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "ui-author-approval.yml/priority": {
-      "budget_p50_minutes": 0.25,
-      "display_name": "Select UI approval runner",
-      "expected_merge_group_runs_per_day": 0,
-      "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 125,
-      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1' && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main' && github.repository_id == '776121034' && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)\n    || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252 || github.event.comment.user.id == 106255197) && github.event.comment.user.type != 'Bot'\n       && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))\n&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve. 2026-12-15: Aryan's (106255197) approval comments also select the priority runner on priority authors' PRs (+5/day); the priority-author policy stays the one shared with the mobile workflows.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-slim"
-    },
     "ui-author-approval.yml/resolve": {
       "budget_p50_minutes": 0.5,
       "display_name": "Request UI approval evaluation",
       "expected_merge_group_runs_per_day": 60,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
-      "expected_runs_per_day": 155,
+      "expected_runs_per_day": 156,
       "if": "!cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request\n    && contains(fromJSON('[43514161,9387252,106255197]'), github.event.comment.user.id)\n    && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui '))))",
       "matrix": {},
       "matrix_size": 1,
-      "needs": "priority",
+      "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): Aryan (106255197) joins the approver IDs, so his /approve-ui and /reject-ui comments request an evaluation; forecast raised by 5/day for them. GitHub reviews are read at each evaluation and trigger nothing (pull_request_review would run the PR merge ref's workflow definition with write access). The job reads PR evidence inline (one Compare call, one GraphQL query per 50 commits, bounded parallel source reads; 1-4 s in a replay of 83 December PRs) and stops at 40 s, so the 30-second p50 budget is kept; timeout raised from 2 to 3 minutes for that bound.",
+      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. SCA-9202: use ubuntu-latest for all authors and reserve one extra run per day for a retry on the shared pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): Aryan (106255197) joins the approver IDs, so his /approve-ui and /reject-ui comments request an evaluation; forecast raised by 5/day for them. GitHub reviews are read at each evaluation and trigger nothing (pull_request_review would run the PR merge ref's workflow definition with write access). The job reads PR evidence inline (one Compare call, one GraphQL query per 50 commits, bounded parallel source reads; 1-4 s in a replay of 83 December PRs) and stops at 40 s, so the 30-second p50 budget is kept; timeout raised from 2 to 3 minutes for that bound.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "${{ needs.priority.outputs.eligible == 'true' && github.run_attempt == '1' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
+      "runs_on": "ubuntu-latest"
     },
     "web-checks.yml/build": {
       "budget_p50_minutes": 1,
@@ -5733,7 +5656,7 @@
     "desktop_windows_release.yml": {
       "name": "Auto Release Desktop (Windows) on Main",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Manual draft_beta builds use the existing two jobs. Budget one draft per week with no new workflow trigger or runner.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5752,7 +5675,8 @@
               "description": "Release behavior",
               "options": [
                 "release_now",
-                "force_release"
+                "force_release",
+                "draft_beta"
               ],
               "required": "false",
               "type": "choice"
@@ -7590,7 +7514,7 @@
     "mobile-app-checks.yml": {
       "name": "Mobile App Checks",
       "owner": "CI maintainers",
-      "rationale": "PR entry delegates to this workflow via Mobile PR Checks. Merge-group, manual and nightly runs use standard runners. 2026-12-02 merge-queue release admission: a successful first-attempt Mobile Release Eligibility check on the exact main merge-group SHA replaces the redundant main-push run; push and workflow_dispatch evidence remain supported for rollback and manual re-minting. Merge-group job conditions cover the former main-push app-path selection, while workflow_dispatch re-mint now has the same selected coverage. Applying the queue selector rates to 0.1 manual dispatch/day adds about 0.47 Linux runner-minutes/day for journeys, Android compile/JVM, and the two timezone suites. The nightly schedule keeps post-merge failure issue reconciliation. Merge-group forecast is 60 groups/day for the required aggregate and 8.32 app-Dart groups/day as the conservative per-job path forecast. SCA-9202 (2026-12-18): the merge_group trigger is removed (no active ruleset requires a check from this workflow once Mobile Release Eligibility left classic protection), so queue groups no longer hold mobile runners; the main push trigger returns, SHA-keyed and never cancelled, so verify_mobile_release_admission.py keeps exact-SHA push evidence. The *-merge-group jobs stay inert for a two-line rollback.",
+      "rationale": "PR entry delegates to this workflow via Mobile PR Checks. PR, main, manual and nightly runs share the same standard runners. 2026-12-02 merge-queue release admission: a successful first-attempt Mobile Release Eligibility check on the exact main merge-group SHA replaces the redundant main-push run; push and workflow_dispatch evidence remain supported for rollback and manual re-minting. Merge-group job conditions cover the former main-push app-path selection, while workflow_dispatch re-mint now has the same selected coverage. Applying the queue selector rates to 0.1 manual dispatch/day adds about 0.47 Linux runner-minutes/day for journeys, Android compile/JVM, and the two timezone suites. The nightly schedule keeps post-merge failure issue reconciliation. Merge-group forecast is 60 groups/day for the required aggregate and 8.32 app-Dart groups/day as the conservative per-job path forecast. SCA-9202 (2026-12-18): the merge_group trigger is removed (no active ruleset requires a check from this workflow once Mobile Release Eligibility left classic protection), so queue groups no longer hold mobile runners; the main push trigger returns, SHA-keyed and never cancelled, so verify_mobile_release_admission.py keeps exact-SHA push evidence. The *-merge-group jobs stay inert for a two-line rollback.",
       "triggers": {
         "push": {
           "branches": "main"
@@ -7607,11 +7531,6 @@
               "description": "Main SHA pinned by the unfiltered nightly caller",
               "required": "false",
               "type": "string"
-            },
-            "standard_runner": {
-              "default": "false",
-              "description": "Use standard runners for candidate workflow definitions",
-              "type": "boolean"
             }
           },
           "outputs": {
@@ -7645,7 +7564,7 @@
     "mobile-pr-checks.yml": {
       "name": "Mobile PR Checks",
       "owner": "CI maintainers",
-      "rationale": "Select the protected workflow or the candidate revision and preserve the existing required status. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "Run the read-only candidate workflow for all PR authors and require explicit aggregate success. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
       "triggers": {
         "pull_request": {
           "types": [

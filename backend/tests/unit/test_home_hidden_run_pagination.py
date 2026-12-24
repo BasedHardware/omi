@@ -1088,6 +1088,7 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit
     with pytest.raises(HTTPException) as error:
         call_route(routes, limit=limit)
     assert error.value.status_code == 503
+    assert error.value.__cause__.budget_or_timeout
     assert len(probes) == 2
 
 
@@ -1280,8 +1281,10 @@ def test_slow_first_window_checks_candidates_before_stream_stalls(monkeypatch, r
     assert response.headers['X-Omi-Conversation-Page-Size'] == '1'
 
 
-def test_marker_timeout_recomputed_after_probe_and_retry(monkeypatch):
+@pytest.mark.parametrize('transcript_seconds', [None, 1.5])
+def test_marker_timeout_recomputed_after_probe_and_retry(monkeypatch, transcript_seconds):
     now = [0.0]
+    deadline = SimpleNamespace(remaining=lambda: transcript_seconds - now[0]) if transcript_seconds else None
     page_budget = ListReadBudget(deadline_monotonic=6, clock=lambda: now[0])
     query = CountingQuery([])
     markers = query.collection('deleted_conversations')
@@ -1293,21 +1296,27 @@ def test_marker_timeout_recomputed_after_probe_and_retry(monkeypatch):
 
     def probe(**kwargs):
         timeouts.append(kwargs['timeout'])
-        now[0] += 2.5
+        now[0] += 1.0 if deadline else 2.5
         return [object()]
 
     def check(**kwargs):
         timeouts.append(kwargs['timeout'])
         if len(timeouts) == 2:
-            now[0] += kwargs['timeout']
+            now[0] += 0.25 if deadline else kwargs['timeout']
             raise DeadlineExceeded('first attempt')
         return [SimpleNamespace(id='4')]
 
     markers.select = lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=probe))
     markers.where = lambda **kwargs: SimpleNamespace(select=lambda fields: SimpleNamespace(stream=check))
-    assert db.conversation_markers.deleted_ids('u', map(str, range(10)), client=query, budget=page_budget) == {'4'}
-    assert 2 < timeouts[0] < 6
-    assert 0 < timeouts[2] < timeouts[1] <= 3.5 / 2
+    deleted = db.conversation_markers.deleted_ids(
+        'u', map(str, range(10)), client=query, budget=page_budget, read_deadline=deadline
+    )
+    assert deleted == {'4'}
+    if deadline:
+        assert timeouts == [1.5, 0.5, 0.25]
+    else:
+        assert 2 < timeouts[0] < 6
+        assert 0 < timeouts[2] < timeouts[1] <= 3.5 / 2
     assert not page_budget.visibility_pending
 
 

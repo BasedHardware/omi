@@ -112,6 +112,20 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with a stamped stock age counter',
         'd68670ac38a68537de2504e3907f83edd4a3c6cfb41f721375c9cd409174f8ca',
     ),
+    'database.stuck_people.next_held_job': _legacy(
+        'Seeks one row past each owner to count people, never through an owner backlog',
+        1,
+        'hourly pass, at most 20,000 reads',
+        'Replace with a stamped per-owner held-since clock',
+        '043ff3fe40e942f2a1fe2846deeba9dc790ebf61f659bd5660c06296e2b43ba6',
+    ),
+    'database.stuck_people.oldest_owner_job': _legacy(
+        'One clock row for one owner of a small stock without a capture time',
+        1,
+        'hourly pass, at most 20,000 reads',
+        'Replace with a stamped per-owner held-since clock',
+        'ad4e80a58a424734140d0761cdcf180dbe039906fd6f746e14c6dd72cd1bc6ef',
+    ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
         100,
