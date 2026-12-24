@@ -8,11 +8,15 @@ from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition, NotFound
 
 from database._client import get_firestore_client, run_transactional
+from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 
 COLLECTION = 'record_projection_rebuild_jobs'
 KIND = 'record_projection_rebuild_due'
 MAX_MARKERS_PER_BATCH = 256
+# The transcript shares this row's 1 MiB, and text comes first: a list may not grow past either size.
+MAX_AUDIO_LIST_BYTES = 128 * 1024
+MAX_ROW_BYTES = 900 * 1024
 
 
 def marker_id(uid, cid):
@@ -153,7 +157,8 @@ def retire_stale(uid, cid, *, observed_update_time, raw_invalid=False, allow_leg
 
 
 def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False):
-    """Cold repair only: deletion intent and projection CAS share the commit."""
+    """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
+    has, and pieces past it stay stored but unlisted."""
     from database.conversations import AudioFilesChanged, audio_files_revision, retain_aliases
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -187,6 +192,12 @@ def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_clien
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') else 'unchanged'
+        size = estimate_firestore_value_bytes(projected)
+        if size > estimate_firestore_value_bytes(current) and (
+            size > MAX_AUDIO_LIST_BYTES
+            or estimate_firestore_document_bytes({**row, 'audio_files': projected}, None) > MAX_ROW_BYTES
+        ):
+            return 'too_large'
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.
