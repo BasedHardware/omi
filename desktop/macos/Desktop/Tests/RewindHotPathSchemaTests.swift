@@ -27,6 +27,8 @@ final class RewindHotPathSchemaTests: XCTestCase {
     return try statements.flatMap { sql in
       try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(sql)").compactMap { $0["detail"] as String? }
     }
+    // GRDB reads the schema the first time it meets a table.
+    .filter { !$0.contains("sqlite_") }
   }
 
   @discardableResult
@@ -35,8 +37,9 @@ final class RewindHotPathSchemaTests: XCTestCase {
   ) throws -> Int64 {
     try db.execute(
       sql: """
-        INSERT INTO screenshots (timestamp, appName, windowTitle, ocrText, embedding, screenActivitySyncState)
-        VALUES (?, 'SyntheticApp', ?, ?, ?, ?)
+        INSERT INTO screenshots
+          (timestamp, appName, windowTitle, imagePath, ocrText, embedding, screenActivitySyncState)
+        VALUES (?, 'SyntheticApp', ?, '', ?, ?, ?)
         """,
       arguments: [
         Self.now.addingTimeInterval(-secondsAgo), title, ocr, embedded ? Data(repeating: 1, count: 8) : nil, state,
@@ -80,6 +83,57 @@ final class RewindHotPathSchemaTests: XCTestCase {
       XCTAssertEqual(try ids(limit: 100), [first, second, lateVector])
       XCTAssertEqual(try ids(limit: 2), [first, second])
       XCTAssertEqual(try ids(limit: 100, cloudAllowed: false), [first, second])
+    }
+  }
+
+  // MARK: - Full-text index writes
+
+  /// Rows written by `sql`, counting the text index. Each write commits first, because FTS5 holds an
+  /// index write back until the next statement of the same transaction.
+  private func rowsWritten(_ queue: DatabaseQueue, _ sql: String) throws -> Int {
+    let before = try queue.write { $0.totalChangesCount }
+    try queue.write { try $0.execute(sql: sql) }
+    return try queue.write { $0.totalChangesCount } - before
+  }
+
+  private func hits(_ queue: DatabaseQueue, _ index: String, _ word: String) throws -> Int {
+    try queue.read { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(index) WHERE \(index) MATCH ?", arguments: [word]) ?? 0
+    }
+  }
+
+  func testFrameTextIndexIsRewrittenOnlyWhenIndexedTextChanges() throws {
+    let queue = try makeMigratedQueue()
+    try queue.write { _ = try insertFrame($0, secondsAgo: 60, ocr: "alpha words") }
+
+    XCTAssertEqual(try rowsWritten(queue, "UPDATE screenshots SET screenActivitySyncState = 2"), 1)
+    XCTAssertEqual(try rowsWritten(queue, "UPDATE screenshots SET embedding = x'00', isIndexed = 1"), 1)
+    XCTAssertEqual(try hits(queue, "screenshots_fts", "alpha"), 1)
+
+    XCTAssertGreaterThan(try rowsWritten(queue, "UPDATE screenshots SET ocrText = 'beta words'"), 1)
+    XCTAssertEqual(try hits(queue, "screenshots_fts", "alpha"), 0)
+    XCTAssertEqual(try hits(queue, "screenshots_fts", "beta"), 1)
+    XCTAssertGreaterThan(try rowsWritten(queue, "UPDATE screenshots SET windowTitle = 'gamma'"), 1)
+    XCTAssertEqual(try hits(queue, "screenshots_fts", "gamma"), 1)
+    try queue.write {
+      try $0.execute(sql: "INSERT INTO screenshots_fts(screenshots_fts, rank) VALUES ('integrity-check', 1)")
+    }
+  }
+
+  func testTaskTextIndexIsRewrittenOnlyWhenTheDescriptionChanges() throws {
+    let queue = try makeMigratedQueue()
+    try queue.write { db in
+      try db.execute(
+        sql: "INSERT INTO action_items (description, createdAt, updatedAt) VALUES ('alpha task', ?, ?)",
+        arguments: [Self.now, Self.now])
+    }
+    XCTAssertEqual(try rowsWritten(queue, "UPDATE action_items SET completed = 1, relevanceScore = 4"), 1)
+
+    XCTAssertGreaterThan(try rowsWritten(queue, "UPDATE action_items SET description = 'beta task'"), 1)
+    XCTAssertEqual(try hits(queue, "action_items_fts", "alpha"), 0)
+    XCTAssertEqual(try hits(queue, "action_items_fts", "beta"), 1)
+    try queue.write {
+      try $0.execute(sql: "INSERT INTO action_items_fts(action_items_fts, rank) VALUES ('integrity-check', 1)")
     }
   }
 }

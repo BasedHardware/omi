@@ -10,6 +10,10 @@ enum RewindHotPathSchema {
     migrator.registerMigration("narrowScreenActivitySyncIndex") { db in
       try installScreenActivityDeliveryIndexes(db)
     }
+    migrator.registerMigration("scopeFTSUpdateTriggers") { db in
+      try scopeScreenshotFTSUpdateTrigger(db)
+      try RewindFTSDefinition.actionItems.installUpdateTrigger(in: db)
+    }
   }
 
   /// The delivery sweep runs once a minute. Two of every three frames never get OCR and so stay
@@ -26,6 +30,22 @@ enum RewindHotPathSchema {
         CREATE INDEX idx_screenshots_vector_delivery ON screenshots(id)
         WHERE screenActivitySyncState = 1 AND embedding IS NOT NULL;
         DROP INDEX IF EXISTS idx_screenshots_screen_activity_sync;
+        """)
+  }
+
+  /// A frame is written several more times after OCR: its vector, its battery flag and each delivery
+  /// state. The old trigger re-tokenized the whole OCR text on every one of those writes.
+  static func scopeScreenshotFTSUpdateTrigger(_ db: Database) throws {
+    try db.execute(
+      sql: """
+        DROP TRIGGER IF EXISTS screenshots_au;
+        CREATE TRIGGER screenshots_au
+        AFTER UPDATE OF ocrText, windowTitle, appName ON screenshots BEGIN
+            INSERT INTO screenshots_fts(screenshots_fts, rowid, ocrText, windowTitle, appName)
+            VALUES ('delete', old.id, old.ocrText, old.windowTitle, old.appName);
+            INSERT INTO screenshots_fts(rowid, ocrText, windowTitle, appName)
+            VALUES (new.id, new.ocrText, new.windowTitle, new.appName);
+        END;
         """)
   }
 }
