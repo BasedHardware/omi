@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"log/slog"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,56 +42,84 @@ func (f *handoverFixture) failLeasedAsOldWorker() {
 	f.exec("UPDATE sessions SET conversation_id='shown',revision=1,flushed=1,summary_at=now()")
 }
 
-func (f *handoverFixture) reopen(limit int) {
+// recoverable connects the stores a rescue reads and shows the conversation to its owner.
+func (f *handoverFixture) recoverable() {
 	f.t.Helper()
-	conn, err := f.pool.Acquire(f.t.Context())
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer conn.Release()
 	if f.gpu.store.Copies == nil {
 		f.gpu.store.Copies = everyCopy{}
 	}
-	if _, err := f.gpu.store.ReopenInterrupted(f.t.Context(), conn.Conn(), &sessionstore.RecoveryWalk{}, sessionstore.DefaultMaxAttempts, limit); err != nil {
+	if f.gpu.store.Plans == nil {
+		f.gpu.store.Plans = &sessionstore.PlanReader{Docs: f.db.Store, Clock: clock.System{}}
+		f.card("shown", map[string]any{"deleted": false, "discarded": false})
+	}
+}
+
+func (f *handoverFixture) card(id string, fields map[string]any) {
+	f.t.Helper()
+	if _, err := f.db.Raw.Doc("users/owner/conversations/"+id).Set(f.t.Context(), fields); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
-func TestVendorRecoverySendsOnceMore(t *testing.T) {
-	for _, order := range [][2]session.Route{{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}} {
-		first, second := order[0], order[1]
-		t.Run(string(first), func(t *testing.T) {
-			f := newHandoverFixture(t)
-			f.failAsOldWorker(first)
-			f.reopen(0)
-			f.want(session.Failed, first)
-			f.reopen(1)
-			f.want(session.Pending, second)
-			f.fail(second, refusingVendor{})
-			f.reopen(1)
-			f.wantExhausted(second, "unresolved")
-		})
+// rescue runs one tenure of the recovery and returns the totals it logged.
+func (f *handoverFixture) rescue(setting chunkRecovery) map[string]any {
+	f.t.Helper()
+	f.recoverable()
+	l := &leader{dsn: f.pool.Config().ConnString(), recovery: true}
+	defer l.Close(f.t.Context())
+	if !l.Acquire(f.t.Context()) {
+		f.t.Fatal("no recovery lock")
+	}
+	var out bytes.Buffer
+	if err := recoverListed(f.t.Context(), slog.New(slog.NewJSONHandler(&out, nil)), f.gpu.store, l, setting, 0); err != nil {
+		f.t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "owner") || strings.Contains(out.String(), "shown") && !strings.Contains(out.String(), "not_shown") {
+		f.t.Fatalf("the log names an owner or a conversation: %s", out.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var totals map[string]any
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &totals); err != nil {
+		f.t.Fatal(err)
+	}
+	return totals
+}
+
+func (f *handoverFixture) reopen(limit int) {
+	f.t.Helper()
+	f.rescue(chunkRecovery{count: limit == 0, limit: limit})
+}
+
+func wantOutcomes(t *testing.T, totals map[string]any, want map[string]any) {
+	t.Helper()
+	got, ok := totals["outcomes"].(map[string]any)
+	if !ok || !maps.Equal(got, want) {
+		t.Fatalf("outcomes %v, want %v", totals["outcomes"], want)
 	}
 }
 
-func TestGPURecoveryKeepsTheAttemptLimit(t *testing.T) {
-	f := newHandoverFixture(t)
-	f.failAsOldWorker(session.GPU)
-	for range 2 {
-		f.reopen(1)
-		f.want(session.Pending, session.GPU)
-		f.exec("UPDATE session_chunks SET ready_at=now()")
-		f.claimGPU(nil)
-		f.failLeasedAsOldWorker()
+// Whatever failed first, a rescued piece has one more vendor send. A second failure, a
+// restart or a higher limit never sends it again.
+func TestRecoverySendsOnceMore(t *testing.T) {
+	for first, second := range map[session.Route]session.Route{
+		session.Modulate: session.Soniox, session.Soniox: session.Modulate, session.GPU: session.Modulate,
+	} {
+		t.Run(string(first), func(t *testing.T) {
+			f := newHandoverFixture(t)
+			f.failAsOldWorker(first)
+			wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"sendable": 1.0})
+			f.want(session.Failed, first)
+			wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"sent": 1.0})
+			f.want(session.Pending, second)
+			f.fail(second, refusingVendor{})
+			totals := f.rescue(chunkRecovery{limit: 100})
+			wantOutcomes(t, totals, map[string]any{})
+			if totals["sent_ever"] != 1.0 {
+				t.Fatalf("a restart forgot the send: %v", totals)
+			}
+			f.wantExhausted(second, "unresolved")
+		})
 	}
-	f.gpu.store.SecondTranscriber = false
-	f.reopen(1)
-	f.want(session.Failed, session.GPU)
-	f.gpu.store.SecondTranscriber = true
-	f.reopen(1)
-	f.want(session.Pending, session.Modulate)
-	f.vendor(session.Modulate, &countingVendor{words: heardWords()})
-	f.want(session.Complete, session.Modulate)
 }
 
 // The old worker counted a send that may have been billed, but not a refusal.
@@ -151,6 +183,31 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 				f.want(session.Failed, route)
 			})
 		}
+	}
+	for name, c := range map[string]struct {
+		row     map[string]any
+		outcome string
+	}{
+		"shown":          {row: map[string]any{"deleted": false}, outcome: "sent"},
+		"discarded":      {row: map[string]any{"discarded": true}, outcome: "not_shown"},
+		"merged away":    {row: map[string]any{"sync_merged_into": "gone"}, outcome: "unknown"},
+		"deleted":        {row: map[string]any{"deleted": true}, outcome: "refused"},
+		"deleted part":   {row: map[string]any{"deleted_spans": []any{map[string]any{"start": time.Unix(int64(handoverKeyStart), 0), "end": time.Unix(int64(handoverKeyStart)+60, 0)}}}, outcome: "refused"},
+		"partly deleted": {row: map[string]any{"deleted_spans": []any{map[string]any{"start": time.Unix(int64(handoverKeyStart)+1, 0), "end": time.Unix(int64(handoverKeyStart)+2, 0)}}}, outcome: "refused"},
+		"live recording": {row: map[string]any{"recording": true}, outcome: "recording"},
+	} {
+		t.Run("conversation/"+name, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			f.failAsOldWorker(session.Modulate)
+			f.recoverable()
+			f.card("shown", c.row)
+			checked := c.outcome
+			if checked == "sent" {
+				checked = "sendable"
+			}
+			wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{checked: 1.0})
+			wantOutcomes(t, f.rescue(chunkRecovery{limit: 9}), map[string]any{c.outcome: 1.0})
+		})
 	}
 	t.Run("already sent twice", func(t *testing.T) {
 		f := newHandoverFixture(t)
@@ -321,17 +378,19 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 
 func TestChunkRecoverySetting(t *testing.T) {
 	settings := preflightFullEnv()
-	for raw, want := range map[string]string{"": "off", "off": "off", "count": "count", "on": "on"} {
+	for raw, want := range map[string]chunkRecovery{"": {}, "off": {}, "count": {count: true}, "50": {limit: 50}, "5000": {limit: 5000}} {
 		settings["GO_BATCH_CHUNK_RECOVERY"] = raw
 		var cfg sessionConfig
 		if err := cfg.readAll(envLookup(settings)); err != nil || cfg.chunkRecovery != want {
-			t.Fatalf("%q: %s %v", raw, cfg.chunkRecovery, err)
+			t.Fatalf("%q: %+v %v", raw, cfg.chunkRecovery, err)
 		}
 	}
-	settings["GO_BATCH_CHUNK_RECOVERY"] = "true"
-	var cfg sessionConfig
-	if cfg.readAll(envLookup(settings)) == nil {
-		t.Fatal("accepted an unknown value")
+	for _, raw := range []string{"on", "true", "0", "-1", "5001", "50 "} {
+		settings["GO_BATCH_CHUNK_RECOVERY"] = raw
+		var cfg sessionConfig
+		if cfg.readAll(envLookup(settings)) == nil {
+			t.Fatalf("accepted %q", raw)
+		}
 	}
 }
 
@@ -345,96 +404,48 @@ func TestRecoveryMissingCopy(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
 	f.gpu.store.Copies = goneCopy{}
-	f.reopen(1)
-	f.wantExhausted(session.Modulate, "staged_missing")
-}
-
-func TestRecoveryReadOnlyAndRestart(t *testing.T) {
-	f := newHandoverFixture(t)
-	f.failAsOldWorker(session.Modulate)
-	ctx := t.Context()
-	conn, err := f.pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Release()
-	if _, err = conn.Exec(ctx, "SET default_transaction_read_only=on"); err != nil {
-		t.Fatal(err)
-	}
-	var walk sessionstore.RecoveryWalk
-	for i := range 2 {
-		done, walkErr := f.gpu.store.ReopenInterrupted(ctx, conn.Conn(), &walk, 3, 0)
-		if walkErr != nil || done != (i == 1) {
-			t.Fatalf("page %d: done %t, %v", i, done, walkErr)
-		}
-	}
-	if walk.Pieces != 1 || walk.People() != 1 || walk.Recordings() != 1 || walk.Seconds["modulate"] <= 0 || walk.Oldest == "" {
-		t.Fatal("incorrect totals")
-	}
+	wantOutcomes(t, f.rescue(chunkRecovery{count: true}), map[string]any{"copy_gone": 1.0})
+	wantOutcomes(t, f.rescue(chunkRecovery{limit: 1}), map[string]any{"copy_gone": 1.0})
 	f.want(session.Failed, session.Modulate)
-	f.exec("UPDATE sessions SET summary_at=NULL")
-	var other sessionstore.RecoveryWalk
-	if _, err = f.gpu.store.ReopenInterrupted(ctx, conn.Conn(), &other, 3, 0); err != nil || other.Pieces != 0 || other.LeftOut != 1 {
-		t.Fatalf("left out: %+v, %v", other, err)
-	}
-	f.exec("UPDATE sessions SET summary_at=now()")
-	f.gpu.store.Copies = everyCopy{}
-	type outcome struct {
-		pieces int
-		err    error
-	}
-	results := make(chan outcome, 2)
-	for range 2 {
-		go func() {
-			c, e := f.pool.Acquire(ctx)
-			if e != nil {
-				results <- outcome{0, e}
-				return
-			}
-			defer c.Release()
-			var w sessionstore.RecoveryWalk
-			_, e = f.gpu.store.ReopenInterrupted(ctx, c.Conn(), &w, 3, 1)
-			results <- outcome{w.Pieces, e}
-		}()
-	}
-	a, b := <-results, <-results
-	if a.err != nil || b.err != nil || a.pieces+b.pieces != 1 {
-		t.Fatalf("replicas: %v %v", a, b)
-	}
-	f.reopen(1)
-	f.want(session.Pending, session.Soniox)
 }
 
-func TestRecoveryLeadershipAndBudget(t *testing.T) {
+// The limit is how many pieces are ever sent, so a restart can't add a batch. The audio
+// that expires first goes first, and only one replica holds the recovery.
+func TestRecoveryLimitSurvivesRestarts(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
-	f.gpu.store.Copies = everyCopy{}
 	ctx := t.Context()
 	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,
  metadata,reservation,reserved_at,authorized_at,settled_at)
- SELECT uid,'copy-'||n,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,
- metadata,reservation,reserved_at,authorized_at,settled_at FROM session_chunks CROSS JOIN generate_series(1,200)n`)
+ SELECT uid,'copy-'||n,session_id,capture_start_s,capture_end_s,state,route,object_uri,(extract(epoch FROM now()-n*interval '1 day')*1000000)::bigint,
+ metadata,reservation,reserved_at,authorized_at,settled_at FROM session_chunks CROSS JOIN generate_series(1,6)n`)
+	totals := f.rescue(chunkRecovery{count: true})
+	wantOutcomes(t, totals, map[string]any{"sendable": 7.0})
+	days, ok := totals["copy_expires"].(map[string]any)
+	if !ok || len(days) != 7 || totals["people"] != 1.0 || totals["recordings"] != 1.0 || totals["audio_seconds"] == 0.0 {
+		t.Fatalf("totals %v", totals)
+	}
+	sent := func() (keys string) {
+		if err := f.pool.QueryRow(ctx, "SELECT COALESCE(string_agg(chunk_key,',' ORDER BY chunk_key),'') FROM session_chunks WHERE state='pending'").Scan(&keys); err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+	for range 2 {
+		f.rescue(chunkRecovery{limit: 2})
+		if got := sent(); got != "copy-5,copy-6" {
+			t.Fatalf("sent %q", got)
+		}
+	}
+	f.rescue(chunkRecovery{limit: 3})
+	if got := sent(); got != "copy-4,copy-5,copy-6" {
+		t.Fatalf("sent %q", got)
+	}
 	dsn := f.pool.Config().ConnString()
 	a, b := &leader{dsn: dsn, recovery: true}, &leader{dsn: dsn, recovery: true}
 	defer a.Close(ctx)
 	defer b.Close(ctx)
 	if !a.Acquire(ctx) || b.Acquire(ctx) {
 		t.Fatal("expected a single recovery leader")
-	}
-	var walk sessionstore.RecoveryWalk
-	done, err := f.gpu.store.ReopenInterrupted(ctx, a.conn, &walk, 3, 200)
-	if err != nil || done || walk.Pieces != 200 {
-		t.Fatalf("first page: %d %t %v", walk.Pieces, done, err)
-	}
-	a.Close(ctx)
-	if !b.Acquire(ctx) {
-		t.Fatal("no failover")
-	}
-	walk = sessionstore.RecoveryWalk{}
-	if _, err = b.conn.Exec(ctx, "SET default_transaction_read_only=on"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.gpu.store.ReopenInterrupted(ctx, b.conn, &walk, 3, 0); err != nil || walk.Pieces != 1 {
-		t.Fatalf("restart: %d %v", walk.Pieces, err)
 	}
 }

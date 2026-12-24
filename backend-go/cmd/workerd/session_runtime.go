@@ -41,7 +41,7 @@ type sessionRuntime struct {
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 
-	chunkRecovery string
+	chunkRecovery chunkRecovery
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
 	nativeSummary *batchEnrichment
@@ -359,7 +359,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	var group sync.WaitGroup
 	s.startVendors(ctx, &group)
-	if s.chunkRecovery == "count" || s.chunkRecovery == "on" {
+	if s.chunkRecovery.on() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })

@@ -3,40 +3,67 @@ package sessionstore
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// RecoveryWalk lives only on the replica holding the recovery lock. A restart
-// walks from the start. The chunk itself records every committed transition.
-type RecoveryWalk struct {
-	uid, key   string
-	people     map[string]bool
-	recordings map[[2]string]bool
-	Skipped    bool // eligible during the walk, but unavailable under lock
-	Pieces     int
-	LeftOut    int // recoverable, but their owner would see something new
-	Seconds    map[string]float64
-	Oldest     string
+// Recovery is the list of pieces that may get one more vendor send. It is collected once
+// per tenure of the recovery lock and lives in memory. What was sent is on the pieces.
+type Recovery struct {
+	Pieces []RecoveryPiece
+	Sent   int // pieces this or an earlier tenure already sent
+	next   int64
+	blocks int64
 }
 
-// People counts distinct owners in the walk.
-func (w *RecoveryWalk) People() int { return len(w.people) }
+// RecoveryPiece is one failed piece whose audio is still staged.
+type RecoveryPiece struct {
+	UID, Key, SessionID string
+	Route               session.Route
+	Seconds             float64
+	Copied              time.Time // the bucket deletes the copy 14 days later
+	conversation        string
+	object              session.ObjectRef
+}
 
-// Recordings counts distinct owner and session pairs.
-func (w *RecoveryWalk) Recordings() int { return len(w.recordings) }
+// RecoveryOutcome says what a check or a send did with one piece.
+type RecoveryOutcome string
 
-// Limit BEFORE filtering. Return the high water mark even for an empty page.
-const recoveryPage = `WITH page AS MATERIALIZED (
- SELECT uid,chunk_key,state='failed' AND authorized_at IS NOT NULL AND settled_at IS NOT NULL
- AND result IS NULL AND kind='external_upload' AND object_uri IS NOT NULL AND staging_purge_at IS NULL
- AND NOT COALESCE(metadata ? 'failure_reason',false) AS candidate
- FROM session_chunks WHERE (uid,chunk_key)>($1,$2) ORDER BY uid,chunk_key LIMIT 2048)
- SELECT uid,chunk_key,candidate FROM page WHERE candidate OR (uid,chunk_key)=(SELECT uid,chunk_key FROM page ORDER BY uid DESC,chunk_key DESC LIMIT 1)
- ORDER BY uid,chunk_key`
+const (
+	// RecoverySendable passed every check. Nothing was changed.
+	RecoverySendable RecoveryOutcome = "sendable"
+	// RecoverySent was reopened for its one more send.
+	RecoverySent RecoveryOutcome = "sent"
+	// RecoveryRefused is deleted, private, held, handed back, or already settled.
+	RecoveryRefused RecoveryOutcome = "refused"
+	// RecoveryNotShown has no conversation its owner sees now, so its words could add one.
+	RecoveryNotShown RecoveryOutcome = "not_shown"
+	// RecoveryRecording is a live recording, whose late words can change its notes.
+	RecoveryRecording RecoveryOutcome = "recording"
+	// RecoveryCopyGone has lost its audio.
+	RecoveryCopyGone RecoveryOutcome = "copy_gone"
+	// RecoveryUnknown had a check that could not answer, or a row someone else holds.
+	RecoveryUnknown RecoveryOutcome = "unknown"
+)
+
+const recoveryBlocks = 1000
+
+const recoveredMark = `{"vendor_resend":"recovered"}`
+
+// Reads the table once in storage order: about 0.2 s for a range, where reading
+// 7 million rows by key would be one random read each.
+const recoveryRange = `SELECT uid,chunk_key,COALESCE(metadata @> '` + recoveredMark + `',false) FROM session_chunks
+ WHERE ctid>=$1::text::tid AND ctid<$2::text::tid AND (metadata @> '` + recoveredMark + `'
+ OR state='failed' AND authorized_at IS NOT NULL AND settled_at IS NOT NULL AND result IS NULL
+ AND kind='external_upload' AND object_uri IS NOT NULL AND staging_purge_at IS NULL
+ AND NOT COALESCE(metadata ? 'failure_reason',false))`
 
 // Unlike paid release, even a partially drained sealed epoch stays closed.
 const interrupted = ` FROM session_chunks c JOIN sessions s USING(uid,session_id)
@@ -52,138 +79,184 @@ const interrupted = ` FROM session_chunks c JOIN sessions s USING(uid,session_id
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1))
  AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
  AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))
- AND (c.route='gpu' AND (c.attempts<$3 OR $4) OR ` + mayResend + `)`
+ AND (c.route='gpu' AND NOT ` + resent + ` OR ` + mayResend + `)`
 
-// addsNothingNew is a conversation its owner already sees, with its one summary done.
-// Words for anything else could add a conversation, notes, tasks or a notification.
+// addsNothingNew is a published conversation with its one summary done. Words for
+// anything else could add a conversation, notes, tasks or a notification.
 const addsNothingNew = `(s.conversation_id IS NOT NULL AND s.empty_at IS NULL AND s.closed_at IS NULL AND s.revision>0
  AND (s.live OR s.summary_at IS NOT NULL))`
 
-// A recovered chunk is marked phone_retry: if its owner edits the conversation before the
-// words arrive, they stay with this session and start no new conversation.
+const recoveryPiece = `SELECT c.session_id,c.route,c.object_uri,c.object_generation,c.capture_end_s-c.capture_start_s,
+ CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END,
+ COALESCE(s.conversation_id,''),` + addsNothingNew + interrupted
+
+// The mark allows exactly one more vendor send, whichever worker failed before: resent
+// ends mayResend, so a restart or a second failure cannot send it again. phone_retry keeps
+// the words with this session if the owner edits the conversation first.
 const recoverSQL = `WITH due AS (
- SELECT c.uid,c.chunk_key,c.route,CASE WHEN c.route='gpu' AND c.attempts<$3 THEN 'gpu'
- WHEN c.route='gpu' THEN 'modulate' ELSE ` + otherVendor + ` END AS next` + interrupted + `
- AND ` + addsNothingNew + ` AND c.object_generation=$5 AND c.object_uri=$6 FOR UPDATE OF c SKIP LOCKED
- ), missing AS (
- UPDATE session_chunks c SET metadata=COALESCE(c.metadata,'{}'::jsonb)||'{"failure_reason":"staged_missing"}'::jsonb
- FROM due d WHERE NOT $7 AND c.uid=d.uid AND c.chunk_key=d.chunk_key
+ SELECT c.uid,c.chunk_key,CASE WHEN c.route='gpu' THEN 'modulate' ELSE ` + otherVendor + ` END AS next` + interrupted + `
+ AND ` + addsNothingNew + ` AND c.object_generation=$3 AND c.object_uri=$4 FOR UPDATE OF c SKIP LOCKED
  ), reopened AS (
  UPDATE session_chunks c SET state='pending',route=d.next,reservation=NULL,reserved_at=NULL,lease_until=NULL,
- authorized_at=NULL,settled_at=NULL,paid=false,ready_at=statement_timestamp(),
- attempts=CASE WHEN d.next=d.route THEN c.attempts ELSE 0 END,
- metadata=(CASE WHEN d.next=d.route THEN COALESCE(c.metadata,'{}'::jsonb)
- WHEN d.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
- jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
- ELSE COALESCE(c.metadata,'{}'::jsonb)||'{"vendor_resend":"recovered"}'::jsonb END)
- ||'{"phone_retry":true}'::jsonb||CASE WHEN c.paid AND NOT ` + byokChunk + ` THEN '{"recovery_metered":true}'::jsonb ELSE '{}'::jsonb END
- FROM due d WHERE $7 AND c.uid=d.uid AND c.chunk_key=d.chunk_key RETURNING c.uid,c.session_id)
+ authorized_at=NULL,settled_at=NULL,paid=false,ready_at=statement_timestamp(),attempts=0,
+ metadata=CASE WHEN c.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
+ jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s))) ELSE COALESCE(c.metadata,'{}'::jsonb) END
+ ||'` + recoveredMark + `'::jsonb||'{"phone_retry":true}'::jsonb
+ ||CASE WHEN c.paid AND NOT ` + byokChunk + ` THEN '{"recovery_metered":true}'::jsonb ELSE '{}'::jsonb END
+ FROM due d WHERE c.uid=d.uid AND c.chunk_key=d.chunk_key RETURNING c.uid,c.session_id)
  UPDATE sessions SET last_chunk_at=clock_timestamp()
  WHERE (uid,session_id) IN (SELECT uid,session_id FROM reopened)`
 
-// ReopenInterrupted advances one bounded page on the advisory-lock connection.
-// A zero budget is a read-only count. No storage calls run under row locks.
-func (s *Store) ReopenInterrupted(ctx context.Context, conn *pgx.Conn, w *RecoveryWalk, attempts, budget int) (bool, error) {
-	if _, err := conn.Exec(ctx, "SET statement_timeout='5s'"); err != nil {
-		return false, err
+// CollectRecovery reads the next range of the table into the list and reports whether it
+// was the last. A piece rewritten by another worker during the walk may be missed.
+func (s *Store) CollectRecovery(ctx context.Context, conn *pgx.Conn, r *Recovery) (bool, error) {
+	if r.blocks == 0 {
+		if _, err := conn.Exec(ctx, "SET statement_timeout='5s'"); err != nil {
+			return false, err
+		}
+		if err := conn.QueryRow(ctx, "SELECT pg_relation_size('session_chunks')/current_setting('block_size')::bigint").Scan(&r.blocks); err != nil {
+			return false, err
+		}
 	}
-	rows, err := conn.Query(ctx, recoveryPage, w.uid, w.key)
+	if r.next >= r.blocks {
+		return true, nil
+	}
+	rows, err := conn.Query(ctx, recoveryRange, tid(r.next), tid(r.next+recoveryBlocks))
 	if err != nil {
 		return false, err
 	}
 	type entry struct {
-		UID, Key  string
-		Candidate bool
+		UID, Key string
+		Sent     bool
 	}
-	page, err := pgx.CollectRows(rows, pgx.RowToStructByPos[entry])
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[entry])
 	if err != nil {
 		return false, err
 	}
-	for _, r := range page {
-		if r.Candidate {
-			changed, err := s.recoverOne(ctx, conn, w, r.UID, r.Key, attempts, budget > 0)
-			if err != nil {
-				return false, err
-			}
-			if changed && budget > 0 {
-				budget--
-				if budget == 0 {
-					w.uid, w.key = r.UID, r.Key
-					return false, nil
-				}
-			}
+	for _, f := range found {
+		if f.Sent {
+			r.Sent++
+			continue
 		}
-		w.uid, w.key = r.UID, r.Key
-	}
-	return len(page) == 0, nil
-}
-
-func (s *Store) recoverOne(ctx context.Context, conn *pgx.Conn, w *RecoveryWalk, uid, key string, attempts int, apply bool) (bool, error) {
-	c := session.Chunk{UID: uid, Key: session.IdempotencyKey(key)}
-	var seconds float64
-	var day string
-	var quiet bool
-	err := conn.QueryRow(ctx, `SELECT c.session_id,c.route,c.object_uri,c.object_generation,c.capture_end_s-c.capture_start_s,
- to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM-DD'),`+addsNothingNew+interrupted, uid, key, attempts, s.SecondTranscriber).Scan(&c.SessionID, &c.Route, &c.Object.URI, &c.Object.Generation, &seconds, &day, &quiet)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !quiet {
-		w.LeftOut++
-		return false, nil
-	}
-	if apply {
-		changed, applyErr := s.applyRecovery(ctx, conn, w, c, attempts)
-		if applyErr != nil || !changed {
-			return false, applyErr
+		p := RecoveryPiece{UID: f.UID, Key: f.Key}
+		if ok, _, readErr := readRecovery(ctx, conn, &p); readErr != nil {
+			return false, readErr
+		} else if ok {
+			r.Pieces = append(r.Pieces, p)
 		}
 	}
-	if w.people == nil {
-		w.people = map[string]bool{}
-		w.recordings = map[[2]string]bool{}
-		w.Seconds = map[string]float64{}
+	r.next += recoveryBlocks
+	if r.next < r.blocks {
+		return false, nil
 	}
-	w.people[uid] = true
-	w.recordings[[2]string{uid, c.SessionID}] = true
-	w.Pieces++
-	w.Seconds[string(c.Route)] += seconds
-	if w.Oldest == "" || day < w.Oldest {
-		w.Oldest = day
-	}
+	// The audio that is deleted first goes first.
+	slices.SortFunc(r.Pieces, func(a, b RecoveryPiece) int { return a.Copied.Compare(b.Copied) })
 	return true, nil
 }
 
-// Lock the tenant before rechecking eligibility so a concurrent handback's
-// engine seal is visible to the statement taking the chunk lock.
-func (s *Store) applyRecovery(ctx context.Context, conn *pgx.Conn, w *RecoveryWalk, c session.Chunk, attempts int) (bool, error) {
-	var changed bool
-	err := s.queue.Tenant(ctx, c.UID, func(scope *queue.Scope) error {
-		found, lookupErr := s.Copies.Stored(ctx, scope.Admitting(), []session.Chunk{c})
-		if lookupErr != nil {
-			return lookupErr
-		}
-		return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-			var locked string
-			if lockErr := tx.QueryRow(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE SKIP LOCKED", c.UID).Scan(&locked); lockErr != nil {
-				return lockErr
-			}
-			tag, updateErr := tx.Exec(ctx, recoverSQL, c.UID, c.Key, attempts, s.SecondTranscriber, c.Object.Generation, c.Object.URI, found[0])
-			changed = tag.RowsAffected() > 0
-			if !changed && found[0] {
-				w.Skipped = true
-			}
-			return updateErr
-		})
-	})
+func tid(block int64) string { return "(" + strconv.FormatInt(block, 10) + ",0)" }
+
+// readRecovery fills p from its current rows. It reports whether every SQL check allows a
+// send, and whether the words would then join a conversation already published.
+func readRecovery(ctx context.Context, conn *pgx.Conn, p *RecoveryPiece) (allowed, joins bool, err error) {
+	err = conn.QueryRow(ctx, recoveryPiece, p.UID, p.Key).Scan(&p.SessionID, &p.Route, &p.object.URI, &p.object.Generation, &p.Seconds, &p.Copied, &p.conversation, &joins)
 	if errors.Is(err, pgx.ErrNoRows) {
-		w.Skipped = true
-		return false, nil
+		return false, false, nil
 	}
+	return err == nil, joins, err
+}
+
+// Recover checks one listed piece again and, with send, reopens it for one more vendor send.
+// The vendor worker repeats its own allowance, privacy and deletion checks before that send.
+func (s *Store) Recover(ctx context.Context, conn *pgx.Conn, p *RecoveryPiece, send bool) (RecoveryOutcome, error) {
+	allowed, joins, err := readRecovery(ctx, conn, p)
+	if err != nil || !allowed {
+		return RecoveryRefused, err
+	}
+	if !joins {
+		return RecoveryNotShown, nil
+	}
+	outcome := RecoveryUnknown
+	err = s.queue.Tenant(ctx, p.UID, func(scope *queue.Scope) error {
+		var scopeErr error
+		outcome, scopeErr = s.recoverPiece(ctx, conn, scope.Admitting(), p, send)
+		return scopeErr
+	})
 	if errors.Is(err, queue.ErrErased) {
-		return false, nil
+		return RecoveryRefused, nil
 	}
-	return changed, err
+	return outcome, err
+}
+
+func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitting, p *RecoveryPiece, send bool) (RecoveryOutcome, error) {
+	switch err := s.CheckVendorDeletion(ctx, a, session.IdempotencyKey(p.Key), ""); {
+	case errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrSpanOverlap), errors.Is(err, docstore.ErrSpanUnknown):
+		return RecoveryRefused, nil
+	case err != nil:
+		return RecoveryUnknown, ctx.Err()
+	}
+	switch seen, err := s.ownerSees(ctx, a, p); {
+	case errors.Is(err, docstore.ErrOwnerDeleting):
+		return RecoveryRefused, nil
+	case err != nil:
+		return RecoveryUnknown, ctx.Err()
+	case seen != RecoverySendable:
+		return seen, nil
+	}
+	copies, err := s.Copies.Stored(ctx, a, []session.Chunk{{UID: p.UID, Key: session.IdempotencyKey(p.Key), SessionID: p.SessionID, Object: p.object}})
+	if err != nil {
+		return RecoveryUnknown, ctx.Err()
+	}
+	if !copies[0] {
+		return RecoveryCopyGone, nil
+	}
+	if !send {
+		return RecoverySendable, nil
+	}
+	outcome := RecoveryUnknown
+	// Lock the tenant first, so a concurrent handback's engine seal is visible to the
+	// statement that takes the chunk.
+	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		var locked string
+		if lockErr := tx.QueryRow(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE SKIP LOCKED", p.UID).Scan(&locked); errors.Is(lockErr, pgx.ErrNoRows) {
+			return nil
+		} else if lockErr != nil {
+			return lockErr
+		}
+		tag, updateErr := tx.Exec(ctx, recoverSQL, p.UID, p.Key, p.object.Generation, p.object.URI)
+		if tag.RowsAffected() > 0 {
+			outcome = RecoverySent
+		}
+		return updateErr
+	})
+	if err != nil {
+		return RecoveryUnknown, err
+	}
+	return outcome, nil
+}
+
+// ownerSees reads the conversation the words would join. A recording is only the source of
+// its conversations: the builder places late words there and may rewrite notes or start a
+// conversation, so a rescue leaves it alone.
+func (s *Store) ownerSees(ctx context.Context, a queue.Admitting, p *RecoveryPiece) (RecoveryOutcome, error) {
+	var row struct {
+		Deleted   bool `firestore:"deleted"`
+		Discarded bool `firestore:"discarded"`
+		Merged    any  `firestore:"sync_merged_into"`
+		Recording bool `firestore:"recording"`
+	}
+	var found bool
+	err := s.Plans.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) (readErr error) {
+		found, readErr = tx.Get([]string{"conversations", p.conversation}, &row)
+		return readErr
+	})
+	switch {
+	case err != nil:
+		return RecoveryUnknown, err
+	case !found, row.Deleted, row.Discarded, row.Merged != nil && row.Merged != "":
+		return RecoveryNotShown, nil
+	case row.Recording:
+		return RecoveryRecording, nil
+	}
+	return RecoverySendable, nil
 }

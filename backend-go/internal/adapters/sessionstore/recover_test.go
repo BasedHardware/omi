@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-func TestRecoveryPagePlan(t *testing.T) {
+// The walk reads the table in storage order, a bounded range at a time.
+func TestRecoveryRangePlan(t *testing.T) {
 	s, _ := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
@@ -14,7 +15,7 @@ func TestRecoveryPagePlan(t *testing.T) {
  ANALYZE session_chunks`); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF) "+recoveryPage, "owner", "123")
+	rows, err := s.pool.Query(ctx, "EXPLAIN (COSTS OFF) "+recoveryRange, tid(100), tid(200))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +28,7 @@ func TestRecoveryPagePlan(t *testing.T) {
 		}
 		plan += line + "\n"
 	}
-	t.Log(plan)
-	if rows.Err() != nil || !strings.Contains(plan, "Index Scan using session_chunks_pkey") || strings.Contains(plan, "Seq Scan on session_chunks") {
-		t.Fatal("unbounded page", rows.Err())
+	if rows.Err() != nil || !strings.Contains(plan, "Tid Range Scan on session_chunks") {
+		t.Fatalf("unbounded range: %v\n%s", rows.Err(), plan)
 	}
 }

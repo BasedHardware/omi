@@ -12,7 +12,7 @@ import (
 var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
 
 type sessionConfig struct {
-	chunkRecovery                     string
+	chunkRecovery                     chunkRecovery
 	receipts                          receiptConfig
 	edgeKey, bucket, namespace        string
 	audience, subject, privacySubject string
@@ -69,13 +69,9 @@ func parseVendorConcurrency(raw string) (total, soniox int, err error) {
 }
 
 func (s *sessionConfig) readAll(lookup lookupEnv) error {
-	s.chunkRecovery, _ = lookup("GO_BATCH_CHUNK_RECOVERY")
-	switch s.chunkRecovery {
-	case "":
-		s.chunkRecovery = "off"
-	case "off", "count", "on":
-	default:
-		return errors.New("invalid GO_BATCH_CHUNK_RECOVERY")
+	var err error
+	if s.chunkRecovery, err = readChunkRecovery(lookup); err != nil {
+		return err
 	}
 	return s.read(lookup)
 }
