@@ -23,7 +23,8 @@ audio and again inside each `POST` that carries audio or starts a paid job, retr
   So a piece whose declared time is deleted right up to its end is decoded before it is answered: live audio
   after the cut makes it `span_overlap`. The Go sender uses the same outcome names.
 - Audio from a recorder whose clock was reset is placed at its receipt time, so where it was recorded is
-  unknown. Such a unit now carries `capture_clock_reset` and is `span_unknown` as soon as any time was deleted.
+  unknown. Every unit now stores `capture_clock_reset`. A true one is `span_unknown` as soon as any time was
+  deleted. A unit queued before this change has no mark, so deleted time can hold it but never end it.
 - A broken merge chain never ends a vendor unit, also when it breaks between the check and the revoke.
 
 An attempt starts with `sent_at: null`, and the last step before the billable request writes the time in the

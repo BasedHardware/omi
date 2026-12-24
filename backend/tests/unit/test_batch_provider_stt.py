@@ -2317,6 +2317,7 @@ def test_dispatch_resolves_the_whole_merge_chain(world, change, expected):
         'capture_at': work.capture_at,
         'conversation_ids': ['job'],
         'projection_binding': {'target_conversation_id': 'conv-1', 'native_record': True},
+        'capture_clock_reset': False,
     }
     (chunk,) = unit_privacy_ids(started) - {'job', 'conv-1'}
     cards = {
@@ -2370,7 +2371,7 @@ def test_a_card_being_deleted_holds_the_audio_it_claims(world, claims, spans, ma
 
 def dispatch(client, work=item('p1', 10), **kwargs):
     try:
-        batch_provider_dispatch.check_dispatch(client, work, {'owner_id': OWNER, 'capture_at': 10}, **kwargs)
+        batch_provider_dispatch.check_dispatch(client, work, {'owner_id': OWNER, **work.to_dict()}, **kwargs)
     except batch_provider_dispatch.DispatchBlocked as refused:
         return refused.outcome
     return None
@@ -2424,11 +2425,24 @@ def test_a_link_that_moves_between_reads_cannot_retire_live_audio(world):
 def test_a_receipt_clock_cannot_place_audio_against_deleted_time(world, clock):
     rows = world[0].client.rows
     work = replace(item('p1', 10), **clock)
-    batch_provider_dispatch.check_dispatch(world[0].client, work, {'owner_id': OWNER, 'capture_at': 10})
+    batch_provider_dispatch.check_dispatch(world[0].client, work, work.to_dict())
     rows[CARDS + ('conv-1',)]['deleted_spans'] = [cut(0, 60)]
     with pytest.raises(batch_provider_dispatch.DispatchBlocked) as refused:
-        batch_provider_dispatch.check_dispatch(world[0].client, work, {'owner_id': OWNER, 'capture_at': 10})
+        batch_provider_dispatch.check_dispatch(world[0].client, work, work.to_dict())
     assert refused.value.outcome == 'span_unknown'
+
+
+@pytest.mark.parametrize('end,outcome', [(60, 'span_unknown'), (12, 'span_overlap'), (10, None)])
+def test_a_unit_from_before_the_clock_mark_is_never_ended_by_deleted_time(world, monkeypatch, end, outcome):
+    customer, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    row = job(store, 'p1')
+    del row['capture_clock_reset']
+    store.apply(('jobs', 'p1'), row)
+    customer.client.rows[CARDS + ('conv-1',)].update(deleted_spans=[cut(0, end)])
+    result = stage(store, Artifacts(), Vendor()).run('p1')
+    assert result.defer_cause == (outcome and f'dispatch_{outcome}_1')
+    assert job(store, 'p1')['state'] == (PENDING if outcome else 'result_ready')
 
 
 BLOCKS = {

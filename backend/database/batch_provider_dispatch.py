@@ -59,6 +59,9 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
             outcome = span_outcome(bounds, spans + pending)
             if outcome == DispatchRefusalReason.DELETED:
                 outcome = DispatchRefusalReason.SPAN_OVERLAP
+        if outcome == DispatchRefusalReason.DELETED and 'capture_clock_reset' not in job:
+            # Queued before units said whether their time is only a receipt time: deleted time cannot end it.
+            outcome = DispatchRefusalReason.SPAN_UNKNOWN
     except DispatchBlocked:
         raise
     except Exception as error:
