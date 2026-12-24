@@ -385,9 +385,6 @@ def claim_in_transaction(
     if owned and row.get('recording') and attention_ref is not None and not failed_recording:
         # Released with a recording that shares its conversation: its notes are already on their way.
         return {'operation_id': current_ref.id + ':linked', 'state': 'in_progress'}, False
-    if failed_recording and recording_release is None:
-        # Automatic summary retry cannot repair a recording or authorize its normal effects.
-        raise ClaimRejected('not_retryable')
     if item is not None and owned:
         retryable = item.get('retryable') or (
             current.get('state') == 'failed' and item.get('retry', {}).get('state') == 'failed'

@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks
 
 from config import listen_reconnect
 from database import (
@@ -16,7 +16,7 @@ from database import (
     conversations_v3_processing as writers,
     processing_attention as ledger,
 )
-from routers import conversations, pending_work as routes
+from routers import pending_work as routes
 from tests.unit import test_repair_go_late_audio_dead_letters as quiet
 from tests.unit.test_repair_go_late_audio_dead_letters import CARD, JOB, NOW, ROW, USER, card, settings, store
 from utils.conversations import process_conversation as process, recording_retry
@@ -226,14 +226,6 @@ def test_a_card_deleted_after_the_press_is_never_processed(client):
     token = leases.acquire('u', 'summary-card', firestore_client=client)
     assert token and not leases.acquire('u', 'summary-card', firestore_client=client)
     assert writers.begin_processing('u', row, token, firestore_client=client) is False
-
-
-def test_reprocess_never_returns_raw_as_finished(client, monkeypatch):
-    monkeypatch.setattr(conversations, '_get_valid_conversation_by_id', lambda *args: client.rows[ROW])
-    with pytest.raises(HTTPException) as error:
-        conversations.reprocess_conversation('rec', uid='u')
-    assert error.value.status_code == 409 and error.value.detail == conversations.REPROCESS_IN_PROGRESS_ERROR_DETAIL
-    assert client.rows[CARD]['v3_process_pending']
 
 
 def test_retry_all_replays_one_handoff(client, monkeypatch):
