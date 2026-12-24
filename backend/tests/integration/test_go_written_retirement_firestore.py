@@ -11,6 +11,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -23,7 +24,7 @@ VECTOR = (
 )
 
 
-def _unwire(value):
+def _unwire(value: Any) -> Any:
     if isinstance(value, dict):
         if set(value) == {'bytes_b64'}:
             return base64.b64decode(value['bytes_b64'])

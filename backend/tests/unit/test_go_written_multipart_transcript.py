@@ -9,6 +9,7 @@ encrypted codec, decoded size, and the retirement lineage fingerprint.
 import base64
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,7 +22,7 @@ VECTORS = (
 )
 
 
-def _unwire(value):
+def _unwire(value: Any) -> Any:
     if isinstance(value, dict):
         if set(value) == {'bytes_b64'}:
             return base64.b64decode(value['bytes_b64'])
