@@ -2454,15 +2454,15 @@ class CaptureController extends ChangeNotifier
     if (buttonState == 2) {
       Logger.debug("Double tap detected");
 
-      // Guard: ignore if already processing a button event
       if (_isProcessingButtonEvent) {
         Logger.debug("Double tap: already processing, ignoring");
         return;
       }
 
       final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
-      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
+      // Acknowledge the gesture immediately even if Finish is still cooling down.
       unawaited(_acknowledgeButton(deviceId, link));
+      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
 
       if (doubleTapAction == 1) {
         // Pause/resume recording
