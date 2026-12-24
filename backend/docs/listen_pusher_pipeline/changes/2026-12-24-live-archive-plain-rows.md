@@ -17,4 +17,5 @@ intent without a result requires investigation (`notes_uncertain`).
 Resume reuses staged words and notes. Settle and undo check the whole document.
 
 Operator only, no flag or ordinary traffic change. Local coverage lives in
-`tests/unit/test_repair_live_archive.py`.
+`tests/unit/test_repair_live_archive.py` and
+`tests/unit/test_repair_live_archive_notes.py`.
