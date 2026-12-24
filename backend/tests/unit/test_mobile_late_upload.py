@@ -6,7 +6,7 @@ import pytest
 from tests.unit.test_record_retry_audio import bucket as bucket
 
 from config import listen_reconnect
-from database import mobile_late_admission as late
+from database import mobile_late_admission as late, mobile_late_metrics
 from tests.unit.test_record_retry_partial import (
     CID,
     END,
@@ -65,7 +65,9 @@ def closed(store, monkeypatch, request):
     return store
 
 
-def test_only_one_coordinator(closed):
+def test_only_one_coordinator(closed, monkeypatch):
+    seen = []
+    monkeypatch.setattr(mobile_late_metrics, 'observe', seen.append)
     rows = closed.client.rows
     c = late.prepare(closed, **REQ)
     assert c and retry.check_authority(closed, c)
@@ -77,12 +79,16 @@ def test_only_one_coordinator(closed):
     assert not late.prepare(closed, **REQ)
     assert not retry.check_authority(closed, c)
     assert rows[SESSION]['lifecycle_phase'] == 'completed'
+    assert not retry.commit(closed, c, **PROOF)
+    assert seen == ['coordinator_registered']
 
 
 @pytest.mark.parametrize(
     'change', ['account', 'deleted', 'device', 'session', 'job', 'source', 'disabled', 'consent', 'lease']
 )
 def test_fence_wins_before_commit(closed, monkeypatch, change):
+    seen = []
+    monkeypatch.setattr(mobile_late_metrics, 'observe', seen.append)
     rows = closed.client.rows
     c = late.prepare(closed, **REQ)
     assert c
@@ -108,6 +114,7 @@ def test_fence_wins_before_commit(closed, monkeypatch, change):
     assert not retry.commit(closed, c, **PROOF)
     assert rows.get(ROW, {}).get('status') != 'completed'
     assert not rows.get(JOB, {}).get('partial_coordinator')
+    assert not seen
 
 
 @pytest.mark.parametrize(

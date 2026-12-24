@@ -8,7 +8,13 @@ import pytest
 
 from config.record_audio import record_identity
 from tests.unit.test_record_retry_audio import bucket as bucket
-from database import listen_batch_reconnect, mobile_late_marker, recording_sessions, server_batch_audio
+from database import (
+    listen_batch_reconnect,
+    mobile_late_marker,
+    mobile_late_metrics,
+    recording_sessions,
+    server_batch_audio,
+)
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.go_conversation_purge import GO_SESSION_BINDING
 from tests.unit.test_conversation_quiet_finalization import (
@@ -101,8 +107,11 @@ def finish(db, pending):
 
 
 @pytest.mark.parametrize('pending', [True, False])
-def test_marker_matches_committed_close(closed, pending):
+def test_marker_matches_committed_close(closed, pending, monkeypatch):
+    seen = []
+    monkeypatch.setattr(mobile_late_metrics, 'observe', seen.append)
     assert finish(closed, pending) == ('done' if pending else 'empty_deleted')
+    assert seen == ['empty_marked']
     session = closed.rows[SESSION]
     assert (ROW in closed.rows) is pending
     if pending:

@@ -220,14 +220,16 @@ def empty_patch(client, tx, ref, row, sid, session, now):
     return {FIELD: marker} if marker else {}
 
 
-def mark_pending(client, tx, ref, row, now):
+def mark_pending(client, tx, ref, row, now) -> bool:
     if not mobile_late_upload.enabled() or not empty_preview(row, now):
-        return
+        return False
     sid = (row.get('external_data') or {}).get('recording_session_id')
     if not isinstance(sid, str) or not sid or '/' in sid:
-        return
+        return False
     session_ref = ref.parent.parent.collection('recording_sessions').document(sid)
     session = session_ref.get(transaction=tx).to_dict() or {}
     marker = _marker(client, tx, ref, row, sid, session, now, pending=True)
-    if marker:
-        tx.update(session_ref, {FIELD: marker})
+    if not marker:
+        return False
+    tx.update(session_ref, {FIELD: marker})
+    return True

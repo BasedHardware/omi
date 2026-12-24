@@ -6,7 +6,7 @@ import math
 from google.cloud import firestore
 
 from config.record_audio import record_identity
-from database import record_retry_partial as fence
+from database import mobile_late_metrics, record_retry_partial as fence
 from utils.batch_pipeline import record_retry_spans as spans
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -208,6 +208,9 @@ def commit(
 
     try:
         with bump_conversation_epoch(uid, cid, writer=EpochWriter.TERMINAL_REPAIR):
-            return run_transactional(store.client, register, transient=True)
+            committed = run_transactional(store.client, register, transient=True)
+        if committed and candidate.late_reason:
+            mobile_late_metrics.observe('coordinator_registered')
+        return committed
     except BatchPrivacyBlocked:
         return False

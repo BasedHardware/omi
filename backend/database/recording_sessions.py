@@ -22,6 +22,7 @@ from database import (
     conversations as conversations_db,
     mobile_batch_guard,
     mobile_late_marker,
+    mobile_late_metrics,
     record_projection_rebuild,
     transcript_pointer,
 )
@@ -332,8 +333,12 @@ def tombstone_and_delete_empty_conversation(
     observed_marker = marker.get() if marker is not None else None
     marker_version = observed_marker.update_time if observed_marker is not None and observed_marker.exists else None
 
+    marked_empty = False
+
     @firestore.transactional
     def _delete_empty(transaction: Any) -> bool:
+        nonlocal marked_empty
+        marked_empty = False
         # The guard authorizes the owner before even reading the row. It may
         # enroll its own row/job reads in the same transaction conflict set.
         if transaction_guard is not None:
@@ -427,6 +432,7 @@ def tombstone_and_delete_empty_conversation(
                                 session,
                                 updated_at,
                             )
+                            marked_empty = bool(late)
                         transaction.update(
                             session_ref,
                             {
@@ -449,6 +455,8 @@ def tombstone_and_delete_empty_conversation(
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.EMPTY_DELETE):
         deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
     if deleted:
+        if marked_empty:
+            mobile_late_metrics.observe('empty_marked')
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
         invalidate_people_stats_cache(uid)
     return deleted
