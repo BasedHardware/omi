@@ -1182,12 +1182,12 @@ def assign_in_transaction(
         custody_donors = {
             row['id']: row
             for row in records
-            if row['id'] in donor_updates and (row.get('claims') or row.get('deleted_spans'))
+            if row['id'] in donor_updates and (row.get('claims') or sync_custody.shows_deletion(row))
         }
         custody_updates = {}
         if custody_donors:
             try:
-                if any(row.get('deleted_spans') for row in custody_donors.values()):
+                if any(sync_custody.shows_deletion(row) for row in custody_donors.values()):
                     raise sync_custody.CustodyBlocked('deletion_custody')
                 custody_updates = sync_custody.transfer(result, custody_donors, custody_card)
                 if any(

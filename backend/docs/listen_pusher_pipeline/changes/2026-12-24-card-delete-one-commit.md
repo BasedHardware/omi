@@ -13,13 +13,17 @@ the end of a legal hold, cut nothing until its erasure ran. In between, the reco
   `deleted_spans` do not change, because the builder may trim a neighbour around a cut and a hold can be placed
   right after the delete was accepted.
 - **Erasure**: the runner writes the cut and lifts the block in one transaction. If it stops before that, the
-  block stays.
+  block stays. If a merge moved the claim to another card first, the runner only lifts the block.
+- **A recording at the document size limit** has no room for either. The mark commits alone, so the card disappears,
+  and the cut stays owed: the runner, or the repeated request, fails until it fits.
 
-Only the vendor send check may read `send_blocked_spans`. Python sends already refuse a claim whose conversation
+Only the vendor send check may read `send_blocked_spans`, and sync custody refuses to move claims or redirect a
+recording that has one, as it does for `deleted_spans`. Python sends already refuse a claim whose conversation
 has a delete mark. User exports leave the field out.
 
 A delete that keeps losing to other writers stops after about 5 seconds, writes nothing and answers
 409 `account_gate_busy`, which released apps retry. `omi_conversation_delete_commits_total{path,outcome}` and
-`omi_conversation_delete_conflicts_total{path}` count this.
+`omi_conversation_delete_conflicts_total{path}` count this. The erasure runner is on `backend-sync`, so the Cloud Run
+scrape lists keep both.
 
 Not covered: a held delete without cascade has no runner, so its block stays until Support finishes the erasure.

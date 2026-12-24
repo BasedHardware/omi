@@ -8,7 +8,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from typing import Any, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
-from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, NotFound
+from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, InvalidArgument, NotFound
 
 from config.parked_conversations import parked_terminal_status_enabled
 from database._client import db
@@ -158,7 +158,7 @@ def accept_deletion(
     tombstone_ref = user.collection(COLLECTION).document(conversation_id)
     obligation_ref = erasure_job_ref(client, uid, conversation_id)
 
-    def body(transaction):
+    def body(transaction, write_recordings):
         row_snapshot = conversation_ref.get(
             field_paths=[
                 'external_data',
@@ -192,7 +192,7 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         # A hold can still land after this commit, so the cut waits for the erasure's own gate.
-        blocked = _plan_recordings(client, uid, conversation_id, row, cut=False)
+        blocked = _plan_recordings(client, uid, conversation_id, row, cut=False) if write_recordings else []
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row)
             if legal_hold_deferred:
@@ -371,7 +371,29 @@ def _held(transaction: Any, client: Any, uid: str) -> bool:
     return hold is not None and hold['active'] is True
 
 
-def _commit_delete(client: Any, body: Any, *, path: str) -> Any:
+def _is_full(error: Exception) -> bool:
+    from database._client import is_document_size_limit_error
+
+    return is_document_size_limit_error(error)
+
+
+def _commit_delete(client: Any, body: Any, *, path: str) -> Optional[Exception]:
+    """Commit ``body(transaction, write_recordings)``. Returns why the recordings could not be written, if so.
+
+    A recording at the document size limit has no room for its part. The card must still
+    disappear for the person, so the rest commits without it.
+    """
+    try:
+        _commit_bounded(client, lambda transaction: body(transaction, True), path=path)
+    except InvalidArgument as error:
+        if not _is_full(error):
+            raise
+        _commit_bounded(client, lambda transaction: body(transaction, False), path=path)
+        return error
+    return None
+
+
+def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
     """Commit a delete whole or not at all, within a bounded share of its request.
 
     The recordings it cuts can be live. Their writer never waits for the delete: when
@@ -392,12 +414,13 @@ def _commit_delete(client: Any, body: Any, *, path: str) -> Any:
     def attempt(_):
         try:
             return _in_transaction(client, counted)
-        except FailedPrecondition as error:
+        except (FailedPrecondition, NotFound) as error:
+            # The recording changed, or was erased, after this delete read it.
             raise Aborted('recording_changed') from error
 
     outcome = 'failed'
     try:
-        result = run_with_transaction_contention_retry(
+        run_with_transaction_contention_retry(
             lambda: None,
             attempt,
             operation_name='conversation_delete',
@@ -406,9 +429,12 @@ def _commit_delete(client: Any, body: Any, *, path: str) -> Any:
             reserve_retry_time=False,
         )
         outcome = 'committed'
-        return result
     except FirestoreContentionExhausted:
         outcome = 'refused'
+        raise
+    except InvalidArgument as error:
+        if _is_full(error):
+            outcome = 'recording_full'
         raise
     finally:
         metrics.DELETE_COMMITS.labels(path, outcome).inc()
@@ -436,10 +462,11 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             post_window_job(db, uid, conversation_id),
         )
 
+    uncut = None
     row = {} if expected_exists or deferred is not None else conversation_ref.get().to_dict() or {}
     if expected_exists or deferred is not None or _is_card(row):
 
-        def body(transaction):
+        def body(transaction, write_recordings):
             row_snapshot = conversation_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
             if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
@@ -454,7 +481,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             # The caller's gate keeps a hold out. A caller without one must not cut a held account.
             held = _is_card(row) and _held(transaction, db, uid)
-            recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held)
+            recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
             # A retried delete preserves the original tombstone and re-arms both passes.
@@ -465,7 +492,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 schedule(transaction, db, uid, row.get('sync_merged_from') or [], conversation_id, covered)
             _write_recordings(transaction, db, recordings)
 
-        _commit_delete(db, body, path='delete')
+        uncut = _commit_delete(db, body, path='delete')
     else:
         tombstone_payload = _tombstone_payload(conversation_id, row)
         if row.get(GO_SESSION_BINDING):
@@ -492,6 +519,9 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
     from database.from_segments_chunks import purge_chunks
 
     purge_chunks(uid, conversation_id, firestore_client=db)
+    if uncut is not None:
+        # Hidden but not cut: the caller, or the erasure it armed, must come back.
+        raise uncut
     if deferred is not None:
         return
     # Intent remains durable if storage cleanup fails, and retry runs the purge

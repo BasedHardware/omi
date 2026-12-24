@@ -118,6 +118,46 @@ def test_stale_reconcile_cannot_put_claims_back_after_sync_redirect(owner):
     assert bridge['deleted_spans'] == claims
 
 
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+@pytest.mark.parametrize('holder', ['late', 'early'])
+def test_a_recording_that_shows_a_deletion_keeps_its_claims(owner, field, holder):
+    """A redirect would carry the deleted speech away from the mark that keeps it back."""
+    client, user, coll = owner
+    _, claims = seed(owner)
+    coll.document('late').update({'deleted': True, 'discarded': True, 'sync_merged_into': 'early'})
+    coll.document('early').update({'sync_merged_from': ['late']})
+    coll.document(holder).update({field: [{**claims[0], 'conversation_id': 'gone'}]})
+    result = repair(client, user.id, 'late', mode='preview')
+    assert result['outcome'] == 'skipped' and result['reason'] in ('deletion_custody', 'audio_or_deletion_custody')
+    assert coll.document('late').get().to_dict()['claims'] == claims
+
+
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+def test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion(owner, field):
+    client, user, coll = owner
+    begin, claims = seed(owner)
+    # The deleted card listed this recording but held no claim on it.
+    coll.document('late').update({'claims': [], field: [{**claims[0], 'conversation_id': 'gone'}]})
+    coll.document('bridge').set(source('bridge', begin, 'Unrelated synthetic speech about the weather.'))
+
+    @firestore.transactional
+    def merge(tx):
+        return assign_in_transaction(
+            tx,
+            user,
+            source('bridge', begin + timedelta(seconds=90), 'Unrelated synthetic speech about the weather.'),
+            candidate_id='late',
+            decode=deepcopy,
+            encode=deepcopy,
+            invalidate=lambda payload: None,
+        )
+
+    result, _, _ = merge(client.transaction())
+    assert result['id'] == 'bridge'
+    assert 'navigation' not in ' '.join(line['text'] for line in result['transcript_segments'])
+    assert not coll.document('late').get().to_dict().get('sync_merged_into')
+
+
 def test_historical_repair_preview_retry_rollback_and_races(owner):
     client, user, coll = owner
     _, claims = seed(owner)

@@ -8,12 +8,13 @@ import threading
 import time
 
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, InvalidArgument
 from google.cloud import firestore
 import pytest
 
 from database import conversation_batch_purge_jobs as jobs
 from database import conversation_tombstones as tombstones
+from database import conversations_v3 as v3
 from database import legal_holds
 from database import privacy_check_metrics as metrics
 from database import recording_cuts as cuts
@@ -307,6 +308,79 @@ def test_a_card_reassigned_during_its_delete_is_cut_where_its_claim_went(monkeyp
     field = 'deleted_spans' if path is tombstones.record_deletion else cuts.SEND_BLOCKED
     assert _recording(cards, 'next').to_dict()[field] == [_claim('gone', 0, 60)]
     assert field not in _recording(cards).to_dict()
+
+
+def test_a_block_is_lifted_when_a_merge_took_the_claim_first(monkeypatch, cards, route):
+    """The merged card is live and holds the interval now, so its audio must reach vendors again."""
+    _busy(monkeypatch, route)
+    assert _delete(route).status_code == 204
+    _assert_blocked(cards)
+    _rows(cards).document('merged').set(_card('merged', 0, 60))
+    v3.transfer_claims(cards.uid, [_card('gone', 0, 60)], {'id': 'merged'}, firestore_client=cards.client)
+
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    row = _recording(cards).to_dict()
+    assert row[cuts.SEND_BLOCKED] == [] and 'deleted_spans' not in row
+    assert _claim('merged', 0, 60) in row['claims']
+
+
+@pytest.mark.parametrize('accepted', [True, False])
+def test_a_card_of_a_full_recording_still_disappears_and_its_cut_stays_owed(monkeypatch, cards, route, accepted):
+    ref, room = _rows(cards).document('rec'), 1_048_576
+    while room > 1:
+        room //= 2
+        try:
+            ref.update({'transcript': 'x' * (len(ref.get().to_dict().get('transcript', '')) + room)})
+        except InvalidArgument:
+            pass
+    commit = firestore.Transaction._commit
+
+    def refuse_as_production_does(self):
+        try:
+            return commit(self)
+        except InvalidArgument as error:
+            assert 'maximum entity size' in str(error)
+            raise InvalidArgument('cannot be written because its size exceeds the maximum allowed size') from error
+
+    monkeypatch.setattr(firestore.Transaction, '_commit', refuse_as_production_does)
+    path = 'accept' if accepted else 'delete'
+    full = metrics.DELETE_COMMITS.labels(path, 'recording_full')
+    before = full._value.get()
+    if accepted:
+        _busy(monkeypatch, route)
+    assert _delete(route).status_code == (204 if accepted else 500)
+    assert full._value.get() == before + 1
+    assert _mark(cards).exists
+    row = _recording(cards).to_dict()
+    assert cuts.SEND_BLOCKED not in row and 'deleted_spans' not in row and len(row['claims']) == 2
+    if accepted:
+        with pytest.raises(InvalidArgument):
+            _drain_erasures(monkeypatch, route)
+        assert jobs.erasure_job_ref(cards.client, cards.uid, 'gone').get().get('last_outcome') == 'failed'
+        assert _rows(cards).document('gone').get().exists
+
+    ref.update({'transcript': ''})
+    if accepted:
+        assert 'erased' in _drain_erasures(monkeypatch, route)
+    else:
+        assert _delete(route).status_code == 204
+    _assert_cut(cards)
+    assert not _rows(cards).document('gone').get().exists
+
+
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_a_recording_erased_during_the_delete_does_not_fail_it(monkeypatch, cards, path):
+    erased = []
+    commit = firestore.Transaction._commit
+
+    def erase_first(self):
+        if not erased and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            erased.append(_rows(cards).document('rec').delete())
+        return commit(self)
+
+    monkeypatch.setattr(firestore.Transaction, '_commit', erase_first)
+    path(cards.uid, 'gone')
+    assert erased and _mark(cards).exists and not _recording(cards).exists
 
 
 def test_live_speech_never_waits_for_the_delete_of_its_earlier_card(cards):
