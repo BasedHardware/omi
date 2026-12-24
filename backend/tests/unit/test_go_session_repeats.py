@@ -254,7 +254,9 @@ class Workerd:
         end = body.index(b',"chunks":[')
         wire = json.loads(body[:end] + b'}')
         chunks = body[end + len(b',"chunks":[') : -2]
-        wire['captures'] = [chunk['capture_at'] for chunk in json.loads(b'[' + chunks + b']')]
+        chunks = json.loads(b'[' + chunks + b']')
+        wire['captures'] = [chunk['capture_at'] for chunk in chunks]
+        wire['skipped'] = [chunk['meta'].get('vendor_skip') for chunk in chunks]
         self.posts.append(wire)
         if self.refuse and wire.get('covered_keys'):
             raise go_session.GoAdmissionRefused('covered', reason=go_session.AdmissionFailure.INVALID_COVERED_CHANGED)
@@ -472,15 +474,75 @@ def test_resend_decodes_the_upload_again_and_leaves_no_file(edge):
     assert response.status_code == 202 and list(edge.directory.iterdir()) == []
 
 
-def test_upload_whose_files_cannot_be_kept_is_sent_whole(edge, monkeypatch):
-    b = samples(3, 2)
-    edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+def test_upload_whose_files_cannot_be_kept_is_sent_whole_but_its_retry_is_still_cut(edge, monkeypatch):
+    b, c = samples(3, 2), samples(1, 3)
+    whole = edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
 
     def refused(*args):
         raise OSError('no links here')
 
     monkeypatch.setattr(go_session_repeats.os, 'link', refused)
-    assert edge.admit(audio=b).status_code == 202
+    assert edge.admit(audio=b + c).status_code == 202
+    edge.held.admitted(
+        (whole, NOW - 600, NOW - 595, True), (key_of(audio_unit(NOW - 595, c)), NOW - 595, NOW - 594, False)
+    )
+    assert edge.admit(audio=b + c).status_code == 202
+    first, retry = edge.workerd.posts
+    assert 'covered_keys' not in first and first['captures'] == [NOW - 598]
+    assert retry['covered_keys'] == [whole] and retry['captures'] == [NOW - 595]
+    assert list(edge.directory.iterdir()) == []
+
+
+def test_retry_with_an_early_clock_keeps_its_first_time(held):
+    # The decoder places it by the time of receipt, which differs on each attempt.
+    unit = replace(audio_unit(1_000.0, samples(3, 2)), stored_capture_at=NOW)
+    first = go_session.chunk_key(OWNER.encode(), unit.wav, NOW - 86_400)
+    held.admitted((key('same length'), NOW - 90_000, NOW - 89_997, False), (first, NOW - 86_400, NOW - 86_397, False))
+    held.receipt['chunks'][0]['complete'] = True
+    plan = repeats(held)
+    assert list(plan.prepare(iter([unit]))) == [replace(unit, stored_capture_at=NOW - 86_400)]
+    assert plan.covered == {key('same length')} and not plan.unfinished
+
+
+@pytest.mark.parametrize('trimmed', [True, False])
+def test_short_new_speech_left_by_trimming_is_still_transcribed(edge, monkeypatch, trimmed):
+    from utils.batch_pipeline import recovery_disposition
+
+    b, c = samples(5, 2), samples(1, 3)
+    if trimmed:
+        edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+        edge.units.append(audio_unit(NOW - 598, b + c))
+    else:  # A short piece the phone sent by itself is skipped, as before.
+        edge.units.append(audio_unit(NOW - 593, c))
+    route = (SimpleNamespace(provider_service='soniox'), True, None)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: route)
+    monkeypatch.setattr(
+        recovery_disposition,
+        'inspect_audio',
+        lambda item, wav: (None, None, [{'start': 0.0, 'end': item.duration_seconds}]),
+    )
+    edge.admit()
+    [wire] = edge.workerd.posts
+    assert wire['captures'] == [NOW - 593] and wire['skipped'] == [not trimmed]
+
+
+def test_too_many_covered_chunks_send_the_upload_whole(edge, monkeypatch):
+    monkeypatch.setattr(go_session, 'MAX_UPLOAD_CHUNKS', 3)
+    for i in range(4):  # Four held chunks inside two units: four covered keys, one more than an upload may name.
+        edge.held.add(f'held-{i}', NOW - 600 + i, samples(1, 50 + i))
+    pairs = [samples(1, 50) + samples(1, 51), samples(1, 52) + samples(1, 53)]
+    edge.units.extend([audio_unit(NOW - 600, pairs[0]), audio_unit(NOW - 598, pairs[1])])
+    edge.admit()
+    [wire] = edge.workerd.posts
+    assert 'covered_keys' not in wire and wire['captures'] == [NOW - 600, NOW - 598]
+
+
+def test_too_many_new_pieces_send_the_upload_whole(edge, monkeypatch):
+    monkeypatch.setattr(go_session, 'MAX_UPLOAD_CHUNKS', 1)
+    middle = samples(1, 2)
+    edge.held.add('middle', NOW - 597, middle)
+    unit = audio_unit(NOW - 598, samples(1, 1) + middle + samples(1, 3))  # Two new pieces around the held one.
+    edge.units.append(unit)
+    edge.admit()
     [wire] = edge.workerd.posts
     assert 'covered_keys' not in wire and wire['captures'] == [NOW - 598]
-    assert list(edge.directory.iterdir()) == []

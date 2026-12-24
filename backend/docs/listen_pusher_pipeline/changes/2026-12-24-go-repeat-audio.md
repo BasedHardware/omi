@@ -10,6 +10,8 @@ sample by sample, and leaves out only what it proves identical. The upload names
 - **Only finished audio counts.** Pending, reserved and held pieces are sent again whole.
 - **Any doubt sends the audio whole:** a failed lookup, read or comparison, a deleted or merged recording, or a
   covered chunk that changed before the commit (`covered_changed`).
+- **A short new part is still transcribed.** On a vendor route a piece with under 2 s of speech is skipped; what is
+  left after trimming is exempt, because it would have been transcribed inside the longer piece.
 - **A retry is cut by its own receipt.** Its list of pieces is fixed, and any other cut is refused. `workerd` returns
   the keys and times on the receipt, and the edge sends exactly those pieces. It needs no stored audio, which expires.
 

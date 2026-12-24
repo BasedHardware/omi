@@ -607,12 +607,19 @@ async def admit_session_upload(
                 spare_directory, spares = await run_blocking(sync_executor, go_session_repeats.spare_inputs, paths)
             except OSError as error:
                 logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
-                repeats = None
+                repeats.stop_comparing()
         iterator = decoder(maximum)
         if repeats is not None:
             iterator = repeats.prepare(iterator)
         try:
             while unit := await run_blocking(sync_executor, next_unit, iterator):
+                if (
+                    repeats is not None
+                    and repeats.covered
+                    and not repeats.by_receipt
+                    and len(upload) >= go_session.MAX_UPLOAD_CHUNKS
+                ):
+                    return await resend_whole(repeats)  # Trimming cut it into more pieces than one upload may have.
                 capture = getattr(unit, 'stored_capture_at', None)
                 if capture is None:
                     capture = unit.capture_at
@@ -631,7 +638,9 @@ async def admit_session_upload(
                     seconds = sum(span['end'] - span['start'] for span in spans)
                     evidence_fields = {
                         'vendor_spans': spans,
-                        'vendor_skip': not spans or seconds < min_speech_seconds(),
+                        # What trimming left of a longer unit is sent even when short: whole, it would have been.
+                        'vendor_skip': not spans
+                        or (seconds < min_speech_seconds() and not (repeats is not None and repeats.fragment)),
                     }
                 await run_blocking(
                     sync_executor,
@@ -678,8 +687,8 @@ async def admit_session_upload(
         if repeats is not None and repeats.covered:
             if repeats.unfinished:
                 return sync_unavailable_response('go_receipt_unfinished')
-            if (
-                len(upload.keys()) > go_session.MAX_UPLOAD_CHUNKS
+            if not repeats.by_receipt and (
+                len(repeats.covered.union(upload.keys())) > go_session.MAX_UPLOAD_CHUNKS
                 or repeats.received_bytes * 4 // 3 + len(upload.keys()) * 4096 > go_session.MAX_ADMISSION_BYTES
             ):
                 # One request or none: staged parts could not be withdrawn if a covered chunk went away.

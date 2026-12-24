@@ -10,7 +10,7 @@ A retry is different: its receipt fixes the list of pieces, and any other list i
 keys and times on that receipt alone, with no stored audio, whether or not new uploads are being trimmed.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 import os
 import shutil
@@ -81,6 +81,7 @@ class Repeats:
         self._artifacts = artifacts  # callable returning the staging ArtifactStore, built on first use
         self.conversations = conversations  # callable(uid, conversation_id) -> row or None
         self.covered = set()
+        self.fragment = False  # The unit last handed out is what trimming left of a longer one.
         self.unfinished = False  # A piece on the receipt still needs its audio, and this decode has not made it.
         self.trimmed_seconds = 0.0
         self.received_bytes = 0
@@ -94,7 +95,9 @@ class Repeats:
     def prepare(self, iterator):
         try:
             for unit in iterator:
-                yield from self.trim(unit)
+                for piece in self.trim(unit):
+                    self.fragment = piece.duration_seconds < unit.duration_seconds
+                    yield piece
             self.unfinished = any(not self._receipt[key]['complete'] for key in self.covered & self._receipt.keys())
         finally:
             close = getattr(iterator, 'close', None)
@@ -118,6 +121,14 @@ class Repeats:
             logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
             return [unit]
 
+    def stop_comparing(self):
+        """Trim nothing new. A retry is still cut by its receipt."""
+        self._compare = False
+
+    @property
+    def by_receipt(self):
+        return bool(self._receipt)
+
     def _held(self, unit):
         """Chunks this unit may repeat. The first answer also says whether the upload has a receipt already."""
         start, slop = unit.capture_at, pcm_overlap.CLOCK_SLOP / RATE
@@ -138,6 +149,16 @@ class Repeats:
         capture = unit.capture_at if unit.stored_capture_at is None else unit.stored_capture_at
         if self._claim(unit.wav, capture):
             return [unit]
+        if unit.stored_capture_at is not None:
+            # An early clock is replaced by the time of receipt, which differs on every attempt. Keep the first one.
+            for piece in self._receipt.values():
+                start = piece['capture_start']
+                if (
+                    start is not None
+                    and abs(piece['capture_end'] - start - unit.duration_seconds) < 1 / RATE
+                    and self._claim(unit.wav, start)
+                ):
+                    return [replace(unit, stored_capture_at=start)]
         count = len(pcm_overlap.pcm(unit.wav)) // 2
         pieces, sent = [], 0
         for piece in self._receipt.values():
