@@ -74,6 +74,16 @@ def terminal_receipts(row: dict) -> dict:
     return {'version': 1, 'pieces': pieces, 'conversation_ids': sorted(destinations)}
 
 
+def cleanup_due(row: dict) -> bool:
+    return (
+        row.get('state') == 'completed'
+        and row.get('cleanup_pending') is True
+        and row.get('settled') is True
+        and not row.get('retain_audio')
+        and not row.get('failed_reconciliation')
+    )
+
+
 def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     try:
         # Owner cancellation already holds this gate. Recovery must acquire it independently.
@@ -85,7 +95,12 @@ def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
 
 
 def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
-    if row.get('live_custody_version') == 4:
+    if row.get('cleanup_pending'):
+        # A rotating sweep can hold a stale snapshot. Never act on a replaced or retained manifest.
+        row = snapshot.reference.get().to_dict() or {}
+        if not cleanup_due(row):
+            raise RuntimeError('cleanup manifest changed')
+    elif row.get('live_custody_version') == 4:
         # Ingest proofs are written in a separate conversation transaction and
         # may be newer than the coordinator's in-memory completion checkpoint.
         row = {**row, **(snapshot.reference.get().to_dict() or {})}
@@ -144,7 +159,10 @@ def _delete_every_generation(uid: str, bucket: Any, path: str) -> None:
             _check_authority(uid)
         try:
             audio_purge.delete_generation(blob)
-        except NotFound as error:
-            # A failed authority lookup is not proof that a storage generation disappeared.
-            if error.response is None:
+        except NotFound:
+            # Firestore authority checks can also raise NotFound. Confirm the version is gone.
+            if any(
+                b.name == path and b.generation == blob.generation
+                for b in bucket.list_blobs(prefix=path, versions=True)
+            ):
                 raise

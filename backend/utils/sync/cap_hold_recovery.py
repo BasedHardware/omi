@@ -25,7 +25,7 @@ from utils.stt.pre_recorded import get_prerecorded_service
 from utils import funded_processing
 from utils.batch_pipeline import cap_hold_admission, go_backfill
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
-from utils.sync.cap_hold_erasure import erase as _erase
+from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
 from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
 from utils.observability.reasons import HeldRecoverySkipOutcome
 from utils.observability.stt_cap_dispatch import record_reconciliation
@@ -456,7 +456,8 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
                 len(row.get('piece_receipts') or {}),
             ):
                 raise RuntimeError('hold content ledger ownership changed')
-        snapshot.reference.update({'settled': True})
+        # Commit the cleanup obligation with settlement, before the first erase attempt.
+        snapshot.reference.update({'settled': True, 'cleanup_pending': not row.get('retain_audio')})
     if row.get('retain_audio'):
         snapshot.reference.update({'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT})
     else:
@@ -538,6 +539,8 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     """
 
     current: dict[str, Any] = row if row is not None else (snapshot.to_dict() or {})
+    if cleanup_due(current):
+        return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     job_id = current.get('batch_job_id')
     if current.get('state') != 'batch_admitted' or not job_id:
         return False

@@ -11,7 +11,7 @@ from database import batch_pipeline_purge, legal_holds, user_data_deletion
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.observability import held_content
 from utils.other import storage
-from utils.sync import cap_hold_recovery as recovery
+from utils.sync import cap_hold_recovery as recovery, cap_hold_redrive as redrive
 from utils.sync.cap_hold_erasure import terminal_receipts
 from database import owner_data_registry
 
@@ -302,7 +302,9 @@ def test_recovery_keeps_source_and_manifest_when_deletion_is_blocked(artifacts, 
                 'issuer': 'admin',
             }
         if condition == 'late_error':
-            monkeypatch.setattr(legal_holds, 'mark_remote_erasure', Mock(side_effect=NotFound('authority missing')))
+            monkeypatch.setattr(
+                legal_holds, 'mark_remote_erasure', Mock(side_effect=NotFound('authority missing', response=Mock()))
+            )
         if condition == 'temporary':
             versions[0].temporary_hold = True
         return versions
@@ -355,3 +357,51 @@ def test_deferred_cleanup_counter_and_rolling_threshold(artifacts, authority, mo
     assert not recovery._erase_after_processing('synthetic', snapshot, row)
     assert caplog.text.count('deferred_threshold') == 1
     assert count._value.get() == before + 11
+
+
+async def test_settled_cleanup_resumes_through_sweep_after_release(artifacts, authority, monkeypatch):
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='completed', finalized=True)
+    snapshot.reference.path = 'users/synthetic/stt_cap_holds/hold'
+    snapshot.reference.update.side_effect = row.update
+    snapshot.to_dict = lambda: dict(row)
+    monkeypatch.setattr(recovery.cap_hold, 'metadata', lambda *_: {})
+    monkeypatch.setattr(redrive, 'enabled', lambda: True)
+    monkeypatch.setattr(redrive, 'execution_admission_configured', lambda: False)
+    monkeypatch.setattr(redrive, '_schedule_fleet_snapshot', lambda: None)
+    monkeypatch.setattr(redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(
+        redrive.store,
+        'discover',
+        lambda kind, **kw: [snapshot] if kind == 'handoff' and row['state'] in redrive.store.KINDS[kind][1] else [],
+    )
+    monkeypatch.setattr(recovery, '_recover_row', Mock(side_effect=AssertionError('STT repeated')))
+    legal_holds.place_legal_hold('synthetic', issuer='admin')
+    recovery._settle_and_erase('synthetic', snapshot, row)
+    assert row.get('cleanup_pending') and row.get('settled')
+    assert not (await redrive.sweep()).get('handoffs_erased')
+    assert objects == paths
+    legal_holds.place_legal_hold('synthetic', issuer='admin', active=False)
+    assert (await redrive.sweep())['handoffs_erased'] == 1
+    assert not objects
+    snapshot.reference.delete.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'retain_audio': True},
+        {'settled': False},
+        {'cleanup_pending': False},
+        {'state': 'purged'},
+        {'failed_reconciliation': True},
+    ],
+)
+async def test_stale_cleanup_discovery_cannot_erase_retained_audio(artifacts, change):
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='completed', settled=True, cleanup_pending=True)
+    stale = dict(row)
+    row.update(change)
+    assert not await recovery.finish_handoff('synthetic', snapshot, stale)
+    assert objects == paths
+    snapshot.reference.delete.assert_not_called()
