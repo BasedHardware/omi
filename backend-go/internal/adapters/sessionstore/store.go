@@ -27,10 +27,12 @@ func MigrationFiles() embed.FS { return migrations }
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	NativeDocs *docstore.Store
-	pool       *pgxpool.Pool
-	queue      *queue.Store
-	Plans      *PlanReader
+	CaptureFence pg.CaptureFence
+	captureDocs  *docstore.Store
+	NativeDocs   *docstore.Store
+	pool         *pgxpool.Pool
+	queue        *queue.Store
+	Plans        *PlanReader
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
@@ -98,8 +100,8 @@ func (s *Store) Ready(ctx context.Context) error {
 	if err := s.checkSchema(ctx, s.pool, nil); err != nil {
 		return err
 	}
-	if _, err := s.pool.Exec(ctx, "SELECT uid, session_id FROM session_publication_targets(clock_timestamp(), 0) LIMIT 0"); err != nil {
-		return fmt.Errorf("session_publication_targets unavailable (run sessionprivacy.Migrate): %w", err)
+	if _, err := s.pool.Exec(ctx, "SELECT t.uid, t.session_id, s.capture_wait_revision FROM session_publication_targets(clock_timestamp(), 0) t, sessions s LIMIT 0"); err != nil {
+		return fmt.Errorf("publication schema unavailable (run sessionprivacy.Migrate): %w", err)
 	}
 	return nil
 }

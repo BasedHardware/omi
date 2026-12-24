@@ -2,6 +2,7 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
@@ -497,6 +498,17 @@ def test_quarantine_poll_distinguishes_recoverable_and_terminal(cohort, recovery
     assert 'reason_code' not in status
 
 
+def test_capture_deletion_hold_poll_never_acknowledges_the_upload(cohort):
+    store = MemoryStore()
+    submit(store, *proposal())
+    store.rows['jobs', 'segment'].update(state='committed', recovery_state='held')
+    before = deepcopy(store.rows)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert status['status'] == 'processing' and status['poll_after_ms'] > 0
+    assert status['successful_segments'] == 0 and status['result'] is None
+    assert store.rows == before
+
+
 def held_upload(store, sibling_state='committed'):
     """One terminally held unit beside one sibling in ``sibling_state``."""
     works, binding = proposal()
@@ -847,6 +859,53 @@ def silence_drops():
         for sample in metric.samples
         if sample.name == 'omi_batch_pipeline_intake_silence_drops_total'
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('strict', [False, True])
+async def test_cold_control_preserves_default_upload_and_only_waits_in_strict_mode(
+    vad_intake, cold_capture_control, monkeypatch, strict
+):
+    store, _, _, _ = vad_intake
+    if strict:
+        monkeypatch.setenv('CAPTURE_DELETION_REQUIRE_CONTROL', 'true')
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    if strict:
+        assert response.status_code == 503 and json.loads(response.body)['code'] == 'sync_capture_deletion_pending'
+        assert not any(table in {'jobs', 'content', 'queues', 'artifacts'} for table, _ in store.rows)
+    else:
+        assert response.status_code == 202 and json.loads(response.body)['status'] == 'processing'
+        assert len([table for table, _ in store.rows if table == 'jobs']) == 1
+    cold_capture_control.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lane', ['fresh', 'backfill'])
+async def test_untargeted_deleted_capture_waits_before_staging_or_receipt(vad_intake, monkeypatch, lane):
+    store, _, classify, probe = vad_intake
+    client = StrictFirestore()
+    start = datetime.fromtimestamp(989.5, timezone.utc)
+    client.rows['users', 'synthetic-owner', 'sync_assignment', '1970-01-01'] = {
+        'entries': [{'id': 'old', 'started_at': start, 'finished_at': start + timedelta(seconds=1)}]
+    }
+    client.rows['users', 'synthetic-owner', 'deleted_conversations', 'old'] = {}
+    monkeypatch.setattr(intake.capture_deletion_fence, 'mode', lambda: 'on')
+    monkeypatch.setattr(intake.capture_deletion_fence, 'get_data_plane_firestore_client', lambda: client)
+
+    def two_units(max_seconds):
+        yield audio_unit(950.0, bytes(32000))
+        yield from one_unit(max_seconds)
+
+    monkeypatch.setattr(intake.wal_overlap, 'eligible', lambda *a, **k: True)
+    trim = Mock(side_effect=AssertionError('trimmed before verifying second unit'))
+    monkeypatch.setattr(intake.wal_overlap.IntakeOverlap, 'trim', trim)
+    response = await intake.accept_upload(**{**upload_arguments(), 'lane': lane}, decode=two_units)
+    trim.assert_not_called()
+    assert response.status_code == 503 and response.headers['Retry-After'] == '60'
+    assert json.loads(response.body)['code'] == 'sync_capture_deletion_pending'
+    assert not any(table in {'jobs', 'content', 'queues', 'artifacts'} for table, _ in store.rows)
+    classify.assert_not_called()
+    probe.assert_not_called()
 
 
 @pytest.mark.asyncio

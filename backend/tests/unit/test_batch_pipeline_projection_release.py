@@ -93,6 +93,21 @@ def test_release_refuses_still_discarded_target():
     assert job['recovery_state'] == 'held'
 
 
+@pytest.mark.parametrize('multipart', [False, True])
+def test_live_target_cannot_auto_release_a_deleted_capture(multipart):
+    seeded = rows()
+    entry = seeded['batch_pipeline_prod_results', 'held']
+    receipt = entry['projection']
+    if multipart:
+        entry['projection_parts'] = {'0': dict(receipt)}
+        receipt = entry['projection_parts']['0']
+    receipt['hold_conflict_subtype'] = 'capture_deletion_pending'
+    client, store = store_for(seeded)
+    before = deepcopy(client.rows)
+    assert not ProjectionReleaseStore(store).release('held', 500.0)
+    assert client.rows == before
+
+
 def test_release_resets_held_unit_when_target_restored():
     client, store = store_for(rows(projection_blocked_since=100.0, projection_block_type='ValueError'))
     assert ProjectionReleaseStore(store).release('held', 500.0) is True

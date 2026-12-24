@@ -114,6 +114,8 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	// CaptureSources are overlapping sessions to recheck in the write transaction only.
+	CaptureSources      []string
 	UID                 string
 	ID                  string
 	ConversationID      string

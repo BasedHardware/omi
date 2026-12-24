@@ -17,6 +17,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.legal_holds import DestructiveOperationInProgress, LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
 from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from tests.unit.test_sync_cap_hold_recovery import state as legacy_state  # noqa: F401
 from utils import processing_backlog_worker as worker
 from utils.batch_pipeline import cap_hold_admission, intake
 from utils.sync.upload_response_attribution import attribute
@@ -318,6 +319,97 @@ def worker_reservation(reservation, monkeypatch):
         return h
 
     return build
+
+
+@pytest.mark.parametrize('piece_target,spent', [('other', False), (None, False), ('other', True)])
+async def test_retargeted_saved_piece_keeps_audio_and_allows_the_next_hold(
+    legacy_state, worker_reservation, monkeypatch, piece_target, spent
+):
+    recovery = worker.cap_hold_recovery
+    h = worker_reservation()
+    monkeypatch.setattr(worker.time, 'time', lambda: NOW)
+    h.choice['cursor_audio'] = {'at': 20, 'id': 'excluded'}
+    plan = {'b.wav': {'target': piece_target, 'seconds': 1}}
+    if spent:
+        plan['a.wav'] = {'target': 'parent', 'seconds': 1}
+    h.source.update(lease_token='held', piece_plan=plan, audio_path='synthetic-held.wav')
+
+    def metadata(uid, row):
+        return {'origin': 'live', 'source': 'omi', 'target_conversation_id': row.get('target', 'parent')}
+
+    def pending(uid, row, meta, context=None):
+        return context is not None and context['target_conversation_id'] != meta['target_conversation_id']
+
+    async def recover(uid, snap):
+        if snap.to_dict()['name'] == 'live':
+            return True
+        return await recovery._recover_row(uid, legacy_state.snapshot, h.source)
+
+    h.provider.side_effect = recover
+    monkeypatch.setattr(recovery.cap_hold, 'metadata', metadata)
+    monkeypatch.setattr(recovery.capture_deletion_fence, 'pending', pending)
+    admitted = Mock(return_value=False)
+    monkeypatch.setattr(worker.cap_hold_reservations, 'admission_exists', admitted)
+    await worker.run(UID, continuation=True)
+    assert [c.args[1].to_dict()['name'] for c in h.provider.await_args_list] == ['excluded', 'live']
+    assert h.choice['reserved'] == {} and h.choice['remaining'] == (5 if spent else 8)
+    assert h.source['state'] == 'held' and h.source['audio_path'] == 'synthetic-held.wav'
+    assert 'finalized' not in h.source and 'b.wav' not in h.source.get('piece_receipts', {})
+    assert recovery.process_segment.call_count == int(spent)
+    if spent:
+        admitted.assert_not_called()
+        assert h.source['finalized_paths'] == ['a.wav']
+        recovery.finalize_recovered_sync_segment.assert_called_once()
+        recovery.record_usage.assert_called_once()
+    else:
+        admitted.assert_called_once_with(UID, 'excluded')
+
+
+@pytest.mark.parametrize('prior', ['none', 'python', 'intake', 'reservation', 'go', 'go_absent', 'unavailable'])
+async def test_deletion_wait_preserves_source_and_skips_only_its_own_hold(
+    worker_reservation, monkeypatch, caplog, prior
+):
+    from config import go_batch
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from database.sync_content_documents import sync_content_document
+    from utils.batch_pipeline import go_backfill
+
+    h = worker_reservation('audio', 7)
+    h.source.update(metadata='encrypted-live', audio_path='synthetic-held.wav')
+    h.choice.update(cursor_audio={'at': 20, 'id': 'excluded'})
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    reservations = worker.cap_hold_reservations
+    monkeypatch.setattr(reservations, 'get_firestore_client', lambda: h.client)
+    monkeypatch.setattr(go_batch, 'session_log_configured', lambda: True)
+    content = cap_hold_admission.held_content_id(UID, 'excluded')
+    receipt = Mock(return_value={'found': prior == 'go'})
+    monkeypatch.setattr(go_backfill, 'receipt', receipt)
+    if prior == 'python':
+        h.client.rows[sync_content_document(h.client, UID, content).path] = {'status': 'processing'}
+    elif prior == 'intake':
+        h.client.rows['batch_pipeline_dev_intakes', intake.JOB_PREFIX + content[:32]] = {'content_id': content}
+    elif prior == 'reservation':
+        h.client.rows[reservations._ref(UID, h.client).path] = {'entries': {'excluded': {'units': 3}}}
+    elif prior in {'go', 'go_absent', 'unavailable'}:
+        h.client.rows['batch_pipeline_dev_owners', privacy_owner_key(UID)] = {
+            'batch_engine': 'python',
+            'batch_engine_epoch': 2,
+        }
+        if prior == 'unavailable':
+            receipt.side_effect = TimeoutError
+    h.provider.side_effect = [worker.cap_hold_recovery.HeldAdmissionDeferred('capture_deletion_pending'), True]
+    await worker.run(UID, continuation=True)
+    assert h.source['state'] == 'held' and h.source['audio_path'] == 'synthetic-held.wav'
+    assert 'hold_skipped' not in caplog.text
+    if prior in {'go', 'go_absent', 'unavailable'}:
+        receipt.assert_called_once_with(UID, content)
+    if prior == 'unavailable':
+        h.provider.assert_awaited_once()
+        assert h.choice['reserved'] == h.reserved and h.choice['remaining'] == 7
+        return
+    assert [call.args[1].to_dict()['name'] for call in h.provider.await_args_list] == ['excluded', 'live']
+    assert h.choice['reserved'] == {}
+    assert h.choice['remaining'] == (8 if prior in {'none', 'go_absent'} else 5)
 
 
 @pytest.mark.parametrize('kind', ['audio', 'text'])

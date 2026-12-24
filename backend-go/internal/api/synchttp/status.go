@@ -60,7 +60,7 @@ func (p Ports) lookup(ctx context.Context, c apix.Call, q Probe) output {
 const heldPollMS = 300000
 
 func held(reason string) bool {
-	return slices.Contains([]string{"allowance_held", "batch_unit_held", "batch_artifact_missing", "source_alignment_pending"}, reason)
+	return slices.Contains([]string{"allowance_held", "batch_unit_held", "batch_artifact_missing", "source_alignment_pending", "capture_deletion_pending"}, reason)
 }
 
 func (p Ports) current(ctx context.Context, c apix.Call, id string, repair bool) (Status, bool, error) {

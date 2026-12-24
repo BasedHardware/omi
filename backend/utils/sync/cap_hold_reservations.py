@@ -77,6 +77,33 @@ def _entries(data: Any) -> dict[str, dict[str, Any]]:
     return dict(entries) if isinstance(entries, dict) else {}
 
 
+def admission_exists(uid: str, hold_id: str) -> bool:
+    """Check durable ownership after a lost handoff checkpoint. Errors never authorize a refund."""
+    from config.go_batch import session_log_configured
+    from database.batch_engine_pin import owner_reference, read_pin
+    from database.batch_pipeline_store import FirestoreTransaction
+    from database.sync_content_documents import sync_content_document
+    from utils.batch_pipeline import go_backfill, intake
+
+    client = get_firestore_client()
+    store = FirestoreStore(f'batch_pipeline_{current_stage()}', firestore_client=client)
+    content = held_content_id(uid, hold_id)
+    if sync_content_document(client, uid, content).get(field_paths=['status']).exists:
+        return True
+    prior = FirestoreTransaction.intake_reference(client, store.namespace, intake.JOB_PREFIX + content[:32])
+    if prior.get(field_paths=['content_id']).exists:
+        return True
+    if hold_id in _entries(_ref(uid, client).get(field_paths=['entries']).to_dict()):
+        return True
+    # A rollback can leave Go manifests after the Python pin is restored.
+    pin = owner_reference(store, uid).get(field_paths=['batch_engine', 'batch_engine_epoch'])
+    if not read_pin(pin.to_dict() or {}).epoch:
+        return False
+    if not session_log_configured():
+        raise RuntimeError('backfill receipt unavailable')
+    return go_backfill.receipt(uid, content)['found']
+
+
 def _valid_units(units: object) -> float:
     if isinstance(units, bool) or not isinstance(units, (int, float)) or not math.isfinite(units) or units < 0:
         raise ValueError('reservation units must be a finite non-negative number')

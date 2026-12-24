@@ -182,12 +182,8 @@ func TestSyncMigrationBatch(t *testing.T) {
 	}
 }
 
-func TestSyncUploadCompatibility(t *testing.T) {
-	f := openUpload(t)
-	f.b.redis = redistest.Open(t, os.Getenv)
-	f.python(t)
-	f.bind(t)
-	item := recordedUploads(t)[0]
+func receiptProbe(t *testing.T, f *uploads, item uploadFixture) func(string, string, string, int) *httptest.ResponseRecorder {
+	t.Helper()
 	var claims []synchttp.Claim
 	for name, raw := range item.Files {
 		claims = append(claims, synchttp.Claim{Name: name, SHA256: fmt.Sprintf("%x", sha256.Sum256(raw))})
@@ -196,7 +192,7 @@ func TestSyncUploadCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	probe := func(method, path, header string, want int) *httptest.ResponseRecorder {
+	return func(method, path, header string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(string(payload)))
 		r.Header.Set("Authorization", apitest.Bearer(uploadOwner))
@@ -211,6 +207,15 @@ func TestSyncUploadCompatibility(t *testing.T) {
 		}
 		return w
 	}
+}
+
+func TestSyncUploadCompatibility(t *testing.T) {
+	f := openUpload(t)
+	f.b.redis = redistest.Open(t, os.Getenv)
+	f.python(t)
+	f.bind(t)
+	item := recordedUploads(t)[0]
+	probe := receiptProbe(t, &f, item)
 	old := probe(http.MethodPost, "/v1/sync-local-files", "", 410)
 	if old.Header().Get("Deprecation") != "true" || !strings.Contains(old.Header().Get("Link"), "/v2/sync-local-files") ||
 		!strings.Contains(old.Body.String(), "sync_v1_retired") {
@@ -246,6 +251,39 @@ func TestSyncOrdinaryWAL(t *testing.T) {
 			"X-Omi-Upload-Journal-Recovery": {tc.journal}, "X-Omi-Upload-Recovered": {tc.recovered}}}
 		if b.OrdinaryWAL() != tc.ordinary {
 			t.Errorf("wrong classification for %v", tc)
+		}
+	}
+}
+
+func TestCaptureDeletionWALReceipt(t *testing.T) {
+	f := openUpload(t)
+	f.b.redis = redistest.Open(t, os.Getenv)
+	f.put(t, "rollout_cohorts/_ramp_capture_deletion_fence", map[string]any{"mode": "on", "schema_version": 1})
+	f.bind(t)
+	item := recordedUploads(t)[0]
+	if got := f.post(t, item, ""); got.Code != 202 {
+		t.Fatal(got.Code, got.Body)
+	}
+	// Simulate the committed revision, before any SQL deletion notice.
+	if _, err := f.b.audioPool.Exec(t.Context(), `UPDATE sessions SET conversation_id=session_id,revision=1,flushed=1,dirty_since=NULL;
+ UPDATE session_chunks SET state='complete',result='{}',result_revision=1 WHERE state='pending'`); err != nil {
+		t.Fatal(err)
+	}
+	var sid string
+	if err := f.b.audioPool.QueryRow(t.Context(), "SELECT session_id FROM sessions LIMIT 1").Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	probe := receiptProbe(t, &f, item)
+	const path = "/v2/sync-local-files"
+	const receipt = "X-Omi-Wal-Receipt"
+
+	if got := probe(http.MethodPut, path, receipt, 202); !strings.Contains(got.Body.String(), "completed") {
+		t.Fatal(got.Body)
+	}
+	f.put(t, "users/"+uploadOwner+"/deleted_conversations/"+sid, map[string]any{"deleted": true})
+	for _, w := range []*httptest.ResponseRecorder{probe(http.MethodPut, path, receipt, 503), f.post(t, item, "")} {
+		if w.Code != 503 || w.Header().Get(receipt) != "" || !strings.Contains(w.Body.String(), "sync_capture_deletion_pending") || strings.Contains(w.Body.String(), "job_id") {
+			t.Fatalf("stale receipt: %d %s", w.Code, w.Body)
 		}
 	}
 }

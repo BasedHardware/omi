@@ -382,13 +382,30 @@ def _restore_runtime_stage():
 
 
 @pytest.fixture(autouse=True)
-def isolated_dream_dynamic_control(monkeypatch):
+def isolated_dynamic_controls(monkeypatch):
     """Unit tests inject flag state instead of reading remote operator config."""
-    from config import dream_control
+    from config import capture_deletion_control, dream_control
+
+    monkeypatch.setattr(capture_deletion_control, '_until', float('inf'))
+    monkeypatch.setattr(capture_deletion_control, '_mode', 'off')
 
     monkeypatch.setattr(dream_control, '_until', float('inf'))
     monkeypatch.setattr(dream_control, '_allowed', True)
     monkeypatch.setattr(dream_control, '_refreshing', False)
+
+
+@pytest.fixture
+def cold_capture_control(monkeypatch):
+    from unittest.mock import Mock
+    from utils.sync import capture_deletion_fence as fence
+
+    control = fence.capture_deletion_control
+    client = Mock(side_effect=TimeoutError)
+    monkeypatch.delenv('CAPTURE_DELETION_REQUIRE_CONTROL', raising=False)
+    monkeypatch.setattr(control, '_until', 0)
+    monkeypatch.setattr(control, '_mode', None)
+    monkeypatch.setattr(fence, 'get_data_plane_firestore_client', client)
+    return client
 
 
 @pytest.fixture(autouse=True)

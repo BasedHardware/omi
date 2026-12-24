@@ -217,6 +217,8 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 		case errors.Is(result, queue.ErrDeferred):
 			// Another replica is publishing it. That says nothing about the session.
 			continue
+		case errors.Is(result, session.ErrCapturePending):
+			s.records.set(targets[i], publicationHold{until: time.Now().Add(time.Minute), revision: targets[i].Revision})
 		case errors.Is(result, batchconv.ErrRecordRollover):
 			s.records.park(targets[i], time.Now())
 			s.observeHandoff()

@@ -100,6 +100,9 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
 		attempts++
 		target = session.Conversation{}
+		if checkErr := checkCaptureSources(tx, row); checkErr != nil {
+			return errors.Join(checkErr, session.ErrInitializeRefused)
+		}
 		if fenceErr := s.journal(tx, row, path); fenceErr != nil {
 			return fenceErr
 		}
@@ -312,6 +315,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	v3 := false
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
 		v3 = false
+
 		if fenceErr := s.journal(tx, row, "flush"); fenceErr != nil {
 			return fenceErr
 		}
@@ -355,6 +359,9 @@ func (s SessionWriter) newScopes(row session.Session) map[string]bool {
 }
 
 func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row session.Session) (map[string]any, error) {
+	if checkErr := checkCaptureSources(tx, row); checkErr != nil {
+		return nil, checkErr
+	}
 	var stored map[string]any
 	found, err := s.read(tx, "flush", ref, &stored)
 	if err != nil {
@@ -387,7 +394,7 @@ func (s SessionWriter) observeFlush(chunks []session.Chunk, added map[string]boo
 
 func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
-	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
+	if len(row.CaptureSources) > 0 || row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
 	}
 	// The processing placeholder has an empty transcript. Publish the first

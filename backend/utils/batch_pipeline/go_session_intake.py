@@ -662,6 +662,9 @@ async def admit_session_upload(
             )
         except BatchPrivacyBlocked:
             raise
+        except go_session.AdmissionCaptureDeletionPending:
+            designed_refusal.mark_designed_refusal('go_capture_deletion_pending')
+            return sync_unavailable_response('go_capture_deletion_pending')
         except go_session.AdmissionPrivacyPending:
             # A designed wait: neither an intake failure nor the final answer a settled deletion gets.
             designed_refusal.mark_designed_refusal('go_privacy_pending')

@@ -4,7 +4,7 @@ Index holds interval metadata only; Firestore retries on contention with no expi
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from utils.sync import processing_hold, bridge_pending
+from utils.sync import processing_hold, bridge_pending, capture_deletion_fence
 from config import batch_pipeline_ambient as ambient
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
@@ -397,6 +397,11 @@ def assign_in_transaction(
             'enhanced',
         }:
             raise SyncAssignmentConflict('record privacy changed', subtype=Reason.RECORD_PRIVACY_CHANGED)
+    # A client target can be dropped by provenance checks, rerouting or size rollover.
+    # Fence the original recorded interval once, before any plan can publish.
+    capture_deletion_fence.check_assignment(
+        user_ref, transaction, incoming, recording=incoming.pop('_batch_capture_span', None)
+    )
     replacement = None
     if record_span is not None:
         if not target or not target_id:

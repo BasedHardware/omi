@@ -84,6 +84,7 @@ BODY_CODES = frozenset(
         'record_capture_privacy_blocked',
         'sync_batch_privacy_blocked',
         'sync_batch_unavailable',
+        'sync_capture_deletion_pending',
         'sync_content_in_progress',
         'sync_content_retry_later',
         'sync_dispatch_unavailable',
@@ -279,7 +280,7 @@ _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     result_lease_lost owner_cancelled privacy_epoch_frozen privacy_epoch_unavailable recording_policy_changed
     shadow_artifact_owner shadow_artifact_state pending_open pending_closed
     intake_error go_router_ineligible go_status_missing repaired_clock_batch_declined go_intake_ineligible go_byok
-    go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
+    capture_deletion_pending go_capture_deletion_pending go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
     go_handback_unavailable go_pin_unavailable go_record_target go_unsupported_target go_session_closed
     go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot go_intake_paused
     """.split())

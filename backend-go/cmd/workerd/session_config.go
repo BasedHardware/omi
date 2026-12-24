@@ -12,6 +12,7 @@ import (
 var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
 
 type sessionConfig struct {
+	requireCaptureControl             bool
 	receipts                          receiptConfig
 	edgeKey, bucket, namespace        string
 	audience, subject, privacySubject string
@@ -51,16 +52,22 @@ func parseVendorConcurrency(raw string) (total, soniox int, err error) {
 	return total, soniox, nil
 }
 
+func (s *sessionConfig) readSwitches(lookup lookupEnv) {
+	strictControl, _ := lookup("CAPTURE_DELETION_REQUIRE_CONTROL")
+	s.requireCaptureControl = strings.EqualFold(strings.TrimSpace(strictControl), "true")
+	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
+	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
+	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")
+	s.routeMetrics = metrics == "true"
+}
+
 func (s *sessionConfig) read(lookup lookupEnv) error {
 	var err error
 	s.nativeRecord, err = parseNativeRecord(lookup(nativeRecordEnv))
 	if err != nil {
 		return err
 	}
-	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
-	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
-	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")
-	s.routeMetrics = metrics == "true"
+	s.readSwitches(lookup)
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil

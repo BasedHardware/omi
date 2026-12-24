@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -26,3 +27,7 @@ func PrivacyRefusal(owner, final bool) error {
 		return ErrPrivacyPending
 	}
 }
+
+// ErrCapturePending keeps the original with its current custodian. It is
+// never a terminal deletion receipt, even for a partially overlapping file.
+var ErrCapturePending = errors.New("session: capture deletion pending")

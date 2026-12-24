@@ -44,7 +44,7 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state
 		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
 		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
 		 THEN 'failed' ELSE c.state END,
-		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
+		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),COALESCE(s.capture_wait_revision=s.revision AND s.deleted_at IS NULL AND (s.revision>s.flushed OR s.conversation_id IS NULL),false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
@@ -68,11 +68,15 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	speechSeconds := 0.0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held, byok bool
+		var deleted, dirty, waiting, hasResult, noText, creates, held, byok bool
 		var cid string
 		var chunkSpeech float64
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &chunkSpeech, &byok); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &waiting, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &chunkSpeech, &byok); err != nil {
 			return UploadStatus{}, err
+		}
+		if waiting {
+			status.Reason = "capture_deletion_pending"
+			status.PollAfter = 60000
 		}
 		if noText && !deleted && state == session.Complete {
 			result.SpeechDetectedNoText = true

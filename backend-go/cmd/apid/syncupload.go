@@ -124,6 +124,8 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	owners := sessionstore.ExternalOwners{Docs: b.docs, Sessions: store, Clock: clock.System{}, Stage: stage,
 		ProtectedUID: protected, AccountWriterEnabled: os.Getenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED") == "true"}
 	batchEnabled := os.Getenv("BATCH_PIPELINE_ENABLED") == "true"
+	privacy := sessionprivacy.New(b.uploadPool)
+	privacy.CaptureFence = store.ConfigureCaptureFence(clock.System{}, b.docs, b.metrics, strings.EqualFold(strings.TrimSpace(os.Getenv("CAPTURE_DELETION_REQUIRE_CONTROL")), "true"))
 	intake := &syncintake.Store{OrdinaryOnly: b.mode == ModeRoutes,
 		DiscardRetry: sessionprivacy.New(b.uploadPool).DiscardRetry,
 		AllowRetry:   missingRetryGate(time.Now),
@@ -137,7 +139,7 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		Stage: stage, Docs: b.docs, Clock: clock.System{}, Receipts: uploadReceipts{store},
 		Discard: sessionprivacy.New(b.uploadPool).DiscardUncommitted,
 		Intake:  session.Intake{Queue: b.jobs, Store: store, Objects: b.uploadObjects},
-		Fence:   sessionprivacy.New(b.uploadPool).Admit,
+		Fence:   privacy.Admit,
 		Opus:    func() (syncintake.PacketDecoder, error) { return opusdec.NewOpus(16000) },
 		Usage:   b.syncSpeech,
 	}
@@ -277,5 +279,8 @@ type uploadReceipts struct{ *sessionstore.Store }
 
 func (r uploadReceipts) Projection(ctx context.Context, a queue.Admitting, id string) (synchttp.Status, error) {
 	u, err := r.Status(ctx, a, id)
+	if err == nil {
+		err = r.CheckReceipt(ctx, a, id)
+	}
 	return uploadStatus(u), err
 }

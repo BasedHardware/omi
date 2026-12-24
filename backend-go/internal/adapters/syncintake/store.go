@@ -141,6 +141,8 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 		return api.Status{}, s.resume(ctx, c, h)
 	case errors.As(err, &refused):
 		return api.Status{}, refused
+	case errors.Is(err, session.ErrCapturePending):
+		return api.Status{}, api.ErrCapturePending
 	case errors.Is(err, session.ErrPrivacyPending):
 		return api.Status{}, api.ErrUnavailable
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, api.ErrPrivacyBlocked):
@@ -172,6 +174,9 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 	if handle != "" {
 		// The claim read held these barriers before this lookup.
 		status, e := s.Receipts.Projection(ctx, a, handle)
+		if errors.Is(e, session.ErrCapturePending) {
+			return api.Status{}, e
+		}
 		if e != nil || status.JobID != handle {
 			return api.Status{}, api.ErrUnavailable
 		}
@@ -331,12 +336,18 @@ func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (
 			return err
 		}
 		status, err = s.Receipts.Projection(ctx, a, id)
+		if errors.Is(err, session.ErrCapturePending) {
+			return api.ErrCapturePending
+		}
 		if err != nil || status.JobID != id {
 			return api.ErrUnavailable
 		}
 		_, err = s.recheck(ctx, a, b, auth)
 		return err
 	})
+	if errors.Is(err, api.ErrCapturePending) {
+		return api.Status{}, err
+	}
 	if errors.Is(err, api.ErrPrivacyBlocked) || errors.Is(err, queue.ErrErased) || errors.Is(err, session.ErrDeleted) {
 		return api.Status{}, api.ErrPrivacyBlocked
 	}

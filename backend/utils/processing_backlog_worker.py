@@ -218,7 +218,8 @@ async def _process(uid, item) -> AttemptOutcome:
         if not funded_processing.enabled(uid, 'batch'):
             return AttemptOutcome.RETRY
         return await run_blocking(postprocess_executor, _process_text, uid, item['id'])
-    snap = await run_blocking(db_executor, cap_hold.holds(uid).document(item['id']).get)
+    hold_ref = cap_hold.holds(uid).document(item['id'])
+    snap = await run_blocking(db_executor, hold_ref.get)
     if not snap.exists or (snap.to_dict() or {}).get('state') == 'purged':
         return AttemptOutcome.COMPLETE
     if backlog_release.source.get() is not None and _legacy_started(snap.to_dict() or {}):
@@ -229,12 +230,24 @@ async def _process(uid, item) -> AttemptOutcome:
     try:
         recovered = await cap_hold_recovery.recover_selected(uid, snap)
     except cap_hold_recovery.HeldAdmissionDeferred as error:
-        logger.warning(
-            'event=processing_backlog outcome=hold_skipped uid=%s hold_id=%s reason=%s',
-            uid,
-            item['id'],
-            error.reason,
-        )
+        if error.reason == 'capture_deletion_pending':
+            # A prior handoff can commit before the hold checkpoint. Keep its debit,
+            # but never let an unowned hold starve the rest of the owner's choice.
+            try:
+                # Earlier pieces may have spent their reservation since the claim.
+                fresh = (await run_blocking(db_executor, hold_ref.get)).to_dict() or {}
+                if fresh.get('state') != 'held':
+                    return AttemptOutcome.RETRY
+                if _legacy_started(fresh) or fresh.get('piece_ingests'):
+                    return AttemptOutcome.DEFERRED
+                admitted = await run_blocking(db_executor, cap_hold_reservations.admission_exists, uid, item['id'])
+            except Exception as exc:
+                logger.warning(
+                    'event=processing_backlog outcome=receipt_unavailable exception_type=%s', type(exc).__name__
+                )
+                return AttemptOutcome.RETRY
+            return AttemptOutcome.DEFERRED if admitted else AttemptOutcome.SKIPPED
+        logger.warning('event=processing_backlog outcome=hold_skipped reason=%s', error.reason)
         return AttemptOutcome.SKIPPED
     return AttemptOutcome.COMPLETE if recovered else AttemptOutcome.RETRY
 
@@ -329,7 +342,7 @@ async def run(
             backlog_release.source.reset(token_source)
             backlog_release.normal_priority.reset(token_priority)
         if outcome is AttemptOutcome.SKIPPED:
-            # Never admitted (privacy fence or unsupported Go missing target): keep the hold intact,
+            # Proven unadmitted: keep the hold intact,
             # clear the reservation, and refund the units reserved for it in one fenced checkpoint.
             return await save(_skip_refund_updates(job, item))
         if outcome in (AttemptOutcome.COMPLETE, AttemptOutcome.DEFERRED):

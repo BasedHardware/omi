@@ -210,6 +210,9 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 	}
 	var target session.Conversation
 	err = s.tx(ctx, a, recoveryPath, func(tx *docstore.Tx) error {
+		if checkErr := checkCaptureSources(tx, row); checkErr != nil {
+			return checkErr
+		}
 		if fenceErr := s.journal(tx, row, recoveryPath); fenceErr != nil {
 			return fenceErr
 		}
@@ -343,4 +346,19 @@ func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Sessio
 	}
 	s.count(path, "write", 1)
 	return tx.Update(ref, map[string]any{sessionBinding: row.ID})
+}
+
+// A marker can arrive before the Postgres notice. A temporal match does
+// not authorize erasing this session or acknowledging the local copy.
+func checkCaptureSources(tx *docstore.Tx, row session.Session) error {
+	for _, id := range row.CaptureSources {
+		gone, err := tx.CaptureDeleted(row.UID, id)
+		if gone {
+			return session.ErrCapturePending
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

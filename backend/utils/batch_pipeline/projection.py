@@ -1212,6 +1212,8 @@ class Projector:
                         incoming['private_cloud_sync_enabled'] = owner_cloud_sync.owner_cloud_sync(
                             self.store.client, binding
                         )
+                    # Last speech may end before a deleted overlap in the same original input.
+                    incoming['_batch_capture_span'] = (item.capture_at, item.duration_seconds)
                     if historical_tier.batch_historical_only(entry, item, self.clock()):
                         incoming['_batch_historical_only'] = True
                     else:

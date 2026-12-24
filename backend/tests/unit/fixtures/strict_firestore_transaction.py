@@ -169,6 +169,11 @@ class StrictFirestoreDocument:
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
                 ['sync_merged_into'],
+                ['deleted', 'sync_merged_into', 'smart_merge.role'],
+                ['batch_engine', 'batch_engine_epoch'],
+                ['status'],
+                ['content_id'],
+                ['entries'],
                 [
                     'deleted',
                     'sync_merged_into',

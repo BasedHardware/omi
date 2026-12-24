@@ -245,6 +245,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 
 func admissionFailure(err error) (int, string) {
 	switch {
+	case errors.Is(err, session.ErrCapturePending):
+		return http.StatusServiceUnavailable, "capture_deletion_pending"
 	case errors.Is(err, session.ErrPrivacyPending):
 		return http.StatusServiceUnavailable, "privacy_pending"
 	case errors.Is(err, session.ErrDeleted):
