@@ -1023,6 +1023,29 @@ def workflow_config_map_projection_fingerprints(
     )
 
 
+def last_applied_config_map_keys(config_map: Any) -> tuple[str, ...]:
+    """Keys the previous kubectl apply managed, from the ConfigMap's last-applied annotation."""
+    if not isinstance(config_map, dict):
+        return ()
+    metadata = config_map.get("metadata") if isinstance(config_map.get("metadata"), dict) else {}
+    annotations = metadata.get("annotations") if isinstance(metadata.get("annotations"), dict) else {}
+    raw = annotations.get("kubectl.kubernetes.io/last-applied-configuration")
+    if not isinstance(raw, str) or not raw.strip():
+        return ()
+    try:
+        document = json.loads(raw)
+    except (TypeError, ValueError):
+        return ()
+    if not isinstance(document, dict):
+        return ()
+    keys: set[str] = set()
+    for field in ("data", "binaryData"):
+        values = document.get(field)
+        if isinstance(values, dict):
+            keys.update(str(key) for key in values)
+    return tuple(sorted(keys))
+
+
 def _receipt_projection(holder: Any, label: str) -> tuple[dict[str, str] | None, list[str]]:
     if not isinstance(holder, dict):
         return None, []
@@ -1212,9 +1235,12 @@ def build_preroll_receipt(
     if not isinstance(configmap.get("data"), dict):
         raise SourceAdmissionError("pre-roll shared ConfigMap data is missing")
     try:
-        fingerprints = workflow_config_map_projection_fingerprints(
-            configmap, environment="prod", manifest_path=manifest_path
-        )
+        target_keys = workflow_rendered_config_map_keys(manifest_path, "prod")
+        # Keys managed by the previous apply are not preserved out-of-band state even
+        # when the target manifest adds or removes them. The last-applied annotation
+        # records that prior rendered key set; union it with the target manifest.
+        rendered_keys = tuple(sorted(set(target_keys) | set(last_applied_config_map_keys(configmap))))
+        fingerprints = config_map_projection_fingerprints(configmap, rendered_keys=rendered_keys)
     except (OSError, ValueError) as exc:
         raise SourceAdmissionError(f"could not compute pre-roll ConfigMap projections: {exc}") from exc
     receipt = {
@@ -1525,10 +1551,20 @@ def verify_forward_receipt(
         preroll_projection, preroll_projection_errors = _preroll_projection(preroll_receipt)
         errors.extend(preroll_projection_errors)
         legacy_forward_receipt = isinstance(receipt, dict) and forward_projection is None
+        legacy_forward_evidence = isinstance(forward_evidence, dict) and forward_projection is None
         if live_projection is not None:
             if legacy_forward_receipt:
                 # A pre-projection forward deployment receipt records the whole-map digest.
                 if config_hash != receipt.get("config_sha256"):
+                    errors.append("live ConfigMap drifted from the forward deployment evidence")
+            elif legacy_forward_evidence:
+                # A pre-projection canary receipt may be either the rendered-only map
+                # (ordinary deploy) or a copy of the live whole map (canary-only path).
+                legacy_forward_sha = (forward_evidence or {}).get("config_sha256")
+                if (
+                    config_hash != legacy_forward_sha
+                    and live_projection["rendered_config_sha256"] != legacy_forward_sha
+                ):
                     errors.append("live ConfigMap drifted from the forward deployment evidence")
             else:
                 forward_rendered = (

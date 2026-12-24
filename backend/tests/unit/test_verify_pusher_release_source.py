@@ -960,6 +960,37 @@ def test_rollback_evidence_compares_rendered_config_keys_and_preserves_out_of_ba
     )
 
 
+def test_pre_roll_receipt_excludes_previously_applied_removed_key_from_preserved(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    rendered_key = "BATCH_FINAL_PASS_ENABLED"
+    removed_key = "REMOVED_RENDERED_KEY"
+    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    last_applied = json.dumps(
+        {"data": {rendered_key: "false", removed_key: "old", out_of_band: "true"}}, sort_keys=True
+    )
+    config_map = {
+        "metadata": {
+            "name": "prod-omi-backend-config",
+            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": last_applied},
+        },
+        "data": {rendered_key: "false", removed_key: "old", out_of_band: "true"},
+    }
+    receipt = f.verifier.build_preroll_receipt(
+        f.prior_dep,
+        config_map,
+        run_id=f.packet["forward_run_id"],
+        run_attempt=1,
+        workflow_sha="c" * 40,
+        forward_source_sha=f.packet["forward_source_sha"],
+        forward_digest=f.packet["forward_digest"],
+        forward_repository=f.packet["forward_repository"],
+    )
+    expected = f.verifier.config_map_projection_fingerprints({"data": {out_of_band: "true"}}, rendered_keys=())[
+        "config_sha256"
+    ]
+    assert receipt["prior_preserved_config_sha256"] == expected
+
+
 def test_legacy_forward_artifacts_accept_out_of_band_key_with_unchanged_whole_map(tmp_path):
     f = _rollback_fixture(tmp_path)
     rendered_key = "BATCH_FINAL_PASS_ENABLED"
@@ -996,6 +1027,23 @@ def test_legacy_forward_artifacts_accept_out_of_band_key_with_unchanged_whole_ma
             dep,
             svc,
             canary_receipt=legacy_canary,
+            preroll_receipt=legacy_preroll,
+        )
+        == []
+    )
+    # A legacy canary-only receipt can carry the whole live-map digest (copied live ConfigMap).
+    whole_map_canary = {**legacy_canary, "config_sha256": live_fp["config_sha256"]}
+    assert (
+        _check_forward(
+            f.verifier,
+            packet,
+            run,
+            jobs,
+            None,
+            live,
+            dep,
+            svc,
+            canary_receipt=whole_map_canary,
             preroll_receipt=legacy_preroll,
         )
         == []
