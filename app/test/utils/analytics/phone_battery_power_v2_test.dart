@@ -388,6 +388,7 @@ void main() {
       expect(metricKitEvents().single.containsKey('ios_exits'), isFalse);
       expect(PhoneBatterySampleTelemetry.takeFleetExits(), exits);
       expect(PhoneBatterySampleTelemetry.takeFleetExits(), isNull);
+      sampler.dispose();
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     for (final mode in ['identity', 'opt-out', 'fleet disabled', 'bad field', 'invalid count', 'missing count']) {
@@ -405,6 +406,7 @@ void main() {
         if (mode == 'fleet disabled') fleetEnabled = false;
         expect(PhoneBatterySampleTelemetry.takeFleetExits(), isNull);
         await settle(tester);
+        sampler.dispose();
       }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
     }
 
