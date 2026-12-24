@@ -204,6 +204,9 @@ def test_actual_writer_rotates_token_in_source_commit_and_revalidates(world, mon
             denial = 'data_protection_changed'
         elif writer.startswith('lifecycle_'):
             payload = {'id': 'source', 'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': False}
+            if writer == 'lifecycle_result':
+                # A processing result does not own the cloud sync flag: it never turns a True off.
+                payload = {'id': 'source', 'record_lane_owner': 'batch_live_v1', 'uses_custom_stt': True}
             if writer == 'lifecycle_create_waiting':
                 payload['processing_deferred'] = True
             function = {
@@ -384,6 +387,21 @@ def test_versioned_metadata_update_preserves_privacy_memo(world):
             {'summary_first_pending_at': 75}, option=w.client.write_option(last_update_time=source.update_time)
         )
         assert w.source.get().to_dict()['summary_first_pending_at'] == 75
+        assert w.token.get().to_dict() == before
+        assert w.check() == 7
+
+
+def test_a_processing_result_cannot_turn_cloud_sync_off(world):
+    from database.batch_privacy_attempt import batch_privacy_attempt
+
+    w = world
+    with batch_privacy_attempt():
+        assert w.check() == 7
+        before = w.token.get().to_dict()
+        result = {'id': 'source', 'private_cloud_sync_enabled': False, 'status': 'completed'}
+        inspect.unwrap(w.conversations.persist_processing_result_with_lifecycle)(w.uid, result)
+        row = w.source.get().to_dict()
+        assert row['status'] == 'completed' and row['private_cloud_sync_enabled'] is True
         assert w.token.get().to_dict() == before
         assert w.check() == 7
 

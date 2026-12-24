@@ -2,12 +2,15 @@
 
 import hashlib
 import io
+from typing import Any, Callable
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from pydub import AudioSegment
 
+from database.audio_timeline import parse_span_blob_metadata
 from utils import encryption
 from utils.other import storage
+from utils.sync.merge_audio import pcm16_16k_slice
 
 TOLERANCE = 0.001
 
@@ -41,16 +44,16 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     pcm = sound.raw_data
     if parts is None:
         return [(start, pcm)] if pcm else []
-    from utils.sync.merge_audio import pcm16_16k_slice
-
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 
-def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str] | None) -> str | None:
-    """None when no object has this name, else ``present`` or ``conflict``, from its stored metadata alone.
+def compare(
+    bucket, name: str, timestamp: float, samples: int, pcm: bytes | None = None, opus: bytes = b''
+) -> str | int | None:
+    """A match, a conflict, the number of samples to skip, or None for a free name.
 
-    Only the same start, length and content is ``present``. An object without the length or a digest proves
-    nothing, so it is a conflict. ``digests`` None (a dry run) compares start and length only.
+    Audio is skipped only when its hash is the stored object's. A stored object that is longer, or has
+    no hash of its samples, proves nothing. A dry run has no audio and estimates from start and length.
     """
     blob = bucket.blob(name)
     try:
@@ -58,15 +61,19 @@ def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str]
     except NotFound:
         return None
     stored = blob.metadata or {}
-    try:
-        same = abs(float(stored['v2_start']) - timestamp) <= TOLERANCE and (
-            abs(int(stored['v2_samples']) - samples) <= (0 if digests is not None else 1600)
-            and int(stored['v2_sample_rate']) == 16000
-        )
-    except (KeyError, TypeError, ValueError):
+    span = parse_span_blob_metadata(stored)
+    if not span or span['sample_rate'] != 16000:
         return 'conflict'
+    delta, held = abs(span['start'] - timestamp), span['samples']
+    if pcm is None:
+        return 'present' if delta <= TOLERANCE and abs(held - samples) <= 1600 else 'conflict'
+    if held < samples:
+        # A name is rounded to a millisecond, so audio on another clock can share it.
+        same = delta < 0.5 / 16000 and stored.get('pcm_sha256') == hashlib.sha256(pcm[: 2 * held]).hexdigest()
+        return held if same else 'conflict'
+    digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
     known = {stored.get('pcm_sha256'), stored.get('sha256')} - {None}
-    return 'present' if same and (digests is None or known & digests) else 'conflict'
+    return 'present' if delta <= TOLERANCE and held == samples and known & digests else 'conflict'
 
 
 def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple[str, str]:
@@ -75,14 +82,32 @@ def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple
     return (f'{base}.enc', base) if level == 'enhanced' else (base, f'{base}.enc')
 
 
-def store(uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str) -> str:
-    """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted."""
+def store(
+    uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
+) -> str:
+    """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted.
+
+    ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
+    """
     bucket = storage.get_private_cloud_sync_bucket()
+    offset = 0
+    while True:
+        at = timestamp + offset / 16000
+        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], level, on_created)
+        if not isinstance(result, int):
+            return result
+        offset += result
+        if f'{timestamp + offset / 16000:.3f}' == f'{at:.3f}':
+            return 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
+
+
+def _store_at(
+    bucket, uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
+) -> str | int:
     opus = storage.encode_pcm_to_opus(pcm)
-    digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
-    if (found := compare(bucket, other, timestamp, samples, digests)) is not None:
+    if (found := compare(bucket, other, timestamp, samples, pcm, opus)) is not None:
         return found
     blob = bucket.blob(name)
     blob.metadata = {
@@ -97,11 +122,12 @@ def store(uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: s
     with storage.owner_storage_write_gate(uid, bucket):
         try:
             blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
+            on_created(blob)
             return 'stored'
         except PreconditionFailed:
             pass
     # Refused because the name exists: that alone never counts as saved. One that vanished since is retried.
-    found = compare(bucket, name, timestamp, samples, digests)
+    found = compare(bucket, name, timestamp, samples, pcm, opus)
     if found is None:
         raise ConnectionError('stored piece vanished during its write')
     return found

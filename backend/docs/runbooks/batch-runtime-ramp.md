@@ -128,18 +128,59 @@ Deploy in this order:
    `omi_go_session_audio_listings_total` (bucket listings) and
    `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
    `omi_go_session_audio_purge_passes_total{result="clear"}` rises about once a minute.
-5. Provision both `omi-go-session-audio-*` alerts. Recordings published before
+5. Provision the `omi-go-session-audio-*` alerts. Recordings published before
    this need a [backfill](../../../backend-go/deploy/workerd/README.md).
 
 `omi_go_session_audio_sessions_total{outcome=~"row_sync_off_.*"}` counts saves refused because the conversation's
-row has cloud sync off: `created` by Go, live and `joined` by Go, or `merged` from Go recordings. Those recordings
-have no player, and their staged copies expire.
+row has cloud sync off. Those recordings have no player, and their staged copies expire. Before it refuses, a save
+corrects an off that only an old summary's default can have written, and saves as usual (`corrected_rows` in its log
+line). The label says why an off stayed:
+
+| Label | The off stays because |
+| --- | --- |
+| `joined`, `merged` | Go did not create the row: it was a live recording, or the session was merged into another row |
+| `merged_sources`, `other_writer` | Another recording was merged into the row, or an assignment wrote to it |
+| `other_speech`, `unattributed`, `no_words` | A line is not from this session's pieces, carries no piece, or there is none |
+| `unproven` | Some lines are from pieces that were settled earlier, and `workerd` is too old to confirm they are this session's. Install the new one; the next save looks again |
+| `disabled` | `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` is false. That stops new corrections and undoes none |
+
+`unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
+nothing is stored there.
 
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
 (`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
 recordings stay owed with their staged copies until it is on again. Keep the new
 Python services: an older dispatcher does not read `session_audio_purge_jobs`, so
 its rows wait, and audio that landed after a delete waits with them.
+
+**Do not roll `workerd` back to stop saving.** An image without
+`/conversation-close` stalls every v3 audio purge of a Go recording: deleted
+audio stays stored until `workerd` rolls forward again. If another fault forces
+the rollback, keep it short. While it lasts, `go_waiting` rises with the stalled
+purges. After the roll forward they finish by themselves within minutes.
+
+A save ends after about 45 seconds and `workerd` asks for the next one at once, so
+one long recording counts as several saves.
+
+`omi-go-session-audio-unsaved-share` fires when more than 2% of the speech pieces
+handled in 6 hours ended as `no_retained_text`, `conflict`, `row_sync_off` or `staged_missing`, at
+least 100 of them, for 30 minutes. A fault that stops every piece fires within an
+hour or so. One that stays just above 2% fires within 7 hours, and staged copies
+last 7 days or more. A smaller share never fires: read `audio_state` for it. The
+2% is provisional; set it from the first full day of saves.
+
+The separate `omi-go-session-audio-conflict` ticket reports that a save met other audio under a piece's
+name in the last 30 minutes, and clears when that window passes. The piece has no saved copy: check the
+[piece counts](../../../backend-go/deploy/workerd/README.md) before staging expires, and leave the stored
+object intact. An upload that starts with the stored audio adds only the rest and does not count.
+`omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
+They retry without acknowledging the save.
+
+`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces a save erased because the owner turned cloud
+sync off during their upload. If another save had just listed one, that recording may not play until sync is on
+again and its list is rebuilt. Expect 0. If it is ever above 0, check whether that recording plays, and make the
+repair run a second time a few minutes later: a stalled save can publish its old list after the first run. If it
+rises for owners who keep sync off, let the repair run for them too.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of
