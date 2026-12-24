@@ -87,7 +87,14 @@ def rollover(client, world, monkeypatch):
     artifacts = _artifact_store(_MemoryBucket('omi-staging-test'), generation=0)
     monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', archive.name)
-    case = SimpleNamespace(artifacts=artifacts, snapshots=0, source='omi')
+    case = SimpleNamespace(artifacts=artifacts, snapshots=0, source='omi', mints=[])
+    authorize = artifacts.authorize_read
+
+    def authorize_read(item, *, read_budget, allow_token_mint=True):
+        case.mints.append(allow_token_mint)
+        return authorize(item, read_budget=read_budget)
+
+    artifacts.authorize_read = authorize_read
     load = Mock(side_effect=lambda _: case.artifacts)
     monkeypatch.setattr(live, 'artifacts_for', load)
     rows = world.client.rows
@@ -806,3 +813,199 @@ def test_session_lease_is_checked_even_without_a_producer(sealed):
     sealed.rows[session(LATEST)]['lease_expires_at'] = datetime.now(timezone.utc) + timedelta(minutes=5)
     conflict(sealed.post())
     sealed.load.assert_not_called()
+
+
+def probe_count(label):
+    return attribution.ROLLOVER_PROBE.labels(label)._value.get()
+
+
+@pytest.mark.parametrize('flag', [None, '0', '1000', '-1', 'invalid', '1', '10'])
+def test_rollover_shadow_scope(monkeypatch, flag):
+    from config import record_wal_rollover_shadow as shadow
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    if flag is None:
+        monkeypatch.delenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', raising=False)
+    else:
+        monkeypatch.setenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', flag)
+    assert sum(shadow.selected(f'{i:064x}') for i in range(1000)) == (int(flag) if flag in ('1', '10') else 0)
+    monkeypatch.setenv('K_SERVICE', 'other')
+    assert not shadow.selected('0' * 64)
+
+
+@pytest.mark.parametrize(
+    'outcome',
+    ['exact_packets', 'exact_pcm', 'audio_bytes_differ', 'unknown', 'authority_refused', 'busy', 'gap', 'raw'],
+)
+def test_shadow_never_changes_session_refusal(rollover, monkeypatch, outcome):
+    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
+    monkeypatch.setattr(probe, 'selected', lambda _: True)
+    if outcome in ('exact_pcm', 'audio_bytes_differ', 'gap', 'raw'):
+        monkeypatch.setattr(packets, 'verdict', lambda *a, **kw: packets.PacketDiff('not_attested'))
+        from tests.unit.test_sync_admission_diagnostics import _wav
+
+        job = rollover.rows[UNIT]
+        pcm = bytes(6400) if outcome == "gap" else bytes([1, 0]) * 3200
+        wal = pcm if outcome == 'exact_pcm' else bytes(len(pcm))
+        unit = SimpleNamespace(wav=_wav(wal), capture_at=job['capture_at'], duration_seconds=0.2)
+        monkeypatch.setattr(probe, '_decode', lambda *args: unit)
+        start = int(outcome == 'gap')
+        prefix = 'raw-live' if outcome == 'raw' else 'chunks'
+        rollover.artifacts = SimpleNamespace(
+            authorize_read=Mock(),
+            fetch_audio=Mock(return_value=_wav(pcm)),
+            load_record_source_table=Mock(
+                return_value=(0, [dict(path=f'{prefix}/{UID}/{CID}/input', start_frame=start, frames=3200 - start)])
+            ),
+        )
+    if outcome == 'unknown':
+        monkeypatch.setattr(packets, 'verdict', Mock(side_effect=ValueError('internal only')))
+    if outcome == 'authority_refused':
+        rollover.rows[FIRST]['deleted'] = True
+    if outcome == 'busy':
+        monkeypatch.setattr(probe, '_slot', Mock(acquire=Mock(return_value=False)))
+    before = deepcopy(rollover.rows)
+    expected = 'unknown' if outcome in ('gap', 'raw') else outcome
+    count = probe_count(expected)
+    conflict(observed_post(rollover, 'skip_not_selected'))
+    assert rollover.rows == before
+    assert probe_count(expected) == count + 1
+    if outcome in ('gap', 'raw'):
+        rollover.artifacts.load_record_source_table.assert_called_once()
+        rollover.artifacts.fetch_audio.assert_not_called()
+    if outcome == 'exact_packets':
+        assert rollover.mints and not any(rollover.mints)
+    if outcome == 'busy':
+        assert not rollover.snapshots
+    if outcome in ('exact_packets', 'exact_pcm'):
+        assert rollover.snapshots >= 2
+
+
+def test_probe_drops_match_on_concurrent_delete(rollover, monkeypatch):
+    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
+    monkeypatch.setattr(probe, 'selected', lambda _: True)
+    recheck = packets.recheck_manifest_inventory
+
+    def delete_after_read(*args):
+        recheck(*args)
+        rollover.rows[FIRST]['deleted'] = True
+
+    monkeypatch.setattr(packets, 'recheck_manifest_inventory', delete_after_read)
+    count = probe_count('authority_refused')
+    conflict(observed_post(rollover, 'skip_not_selected'))
+    assert rollover.rows[FIRST]['deleted']
+    assert probe_count('authority_refused') == count + 1
+
+
+def test_probe_does_not_count_a_late_result(rollover, monkeypatch):
+    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+
+    monkeypatch.setattr(probe, 'selected', lambda _: True)
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
+    monkeypatch.setattr(probe, '_SECONDS', 0)
+    count = probe_count('timeout')
+    before = deepcopy(rollover.rows)
+    conflict(observed_post(rollover, 'skip_not_selected'))
+    assert rollover.rows == before
+    assert probe_count('timeout') == count + 1
+
+
+def test_probe_decoder_never_consumes_staged_input(tmp_path, monkeypatch):
+    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+
+    raw = _make_opus_pack_bytes([b'xx'] * 3)
+    path = tmp_path / 'input.bin'
+    path.write_bytes(raw)
+    desc = dict(
+        size=len(raw),
+        sample_rate=16000,
+        frame_size=320,
+        sample_count=960,
+        capture_start=1,
+        sha256=hashlib.sha256(raw).hexdigest(),
+    )
+    decoder = Mock()
+    decoder.decode.return_value = bytes(640)
+    monkeypatch.setattr(probe, 'get_opus_decoder_class', lambda: lambda *_: decoder)
+    assert probe._decode(path, desc, Mock()).duration_seconds == 0.06
+    assert path.read_bytes() == raw and list(tmp_path.iterdir()) == [path]
+    desc['sha256'] = '0' * 64
+    with pytest.raises(ValueError):
+        probe._decode(path, desc, Mock())
+
+
+def test_probe_metrics_reach_both_scrapers():
+    import re
+    import yaml
+    from pathlib import Path
+    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+
+    probe_count('unknown')
+    for profile in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'):
+        cfg = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / profile).read_text())
+        for counter in (probe._cpu, probe._bytes, attribution.ROLLOVER_PROBE):
+            name = counter._name + '_total'
+            for rule in cfg['spec']['endpoints'][0]['metricRelabeling']:
+                if rule['sourceLabels'] == ['__name__']:
+                    assert bool(re.fullmatch(rule['regex'], name)) == (rule['action'] == 'keep')
+
+
+def test_probe_receipt_path_preserves_refusal(rollover, monkeypatch):
+    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
+    monkeypatch.setattr(probe, 'selected', lambda _: True)
+    before = deepcopy(rollover.rows)
+    conflict(observed_post(rollover, 'skip_not_selected', route='receipt'))
+    assert rollover.rows == before
+
+
+@pytest.mark.asyncio
+async def test_cancel_does_not_free_an_active_probe(monkeypatch):
+    import asyncio
+    import threading
+    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+
+    started, release = threading.Event(), threading.Event()
+
+    def compare(*args):
+        started.set()
+        release.wait(3)
+        return 'unknown'
+
+    monkeypatch.setattr(probe, '_compare', compare)
+    monkeypatch.setattr(probe, 'selected', lambda _: True)
+    slot = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(probe, '_slot', slot)
+
+    def run():
+        return probe.observe(
+            None,
+            UID,
+            CID,
+            'omi',
+            DEVICE,
+            'digest',
+            ORIGIN,
+            first=ORIGIN,
+            paths=['staged'],
+            artifacts=None,
+            covered=None,
+            excluded=False,
+        )
+
+    task = asyncio.create_task(run())
+    try:
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await run() == 'busy'
+    finally:
+        release.set()
+    assert await asyncio.to_thread(slot.acquire, True, 2)
+    slot.release()
