@@ -160,6 +160,10 @@ def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
     return ','.join(read) or 'none', ','.join(wrote) or 'none'
 
 
+def _conversation_ref(client: Any, uid: str, conversation_id: str):
+    return client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+
 class FirestoreTransaction:
     def __init__(self, client: Any, namespace: str, transaction: Any, *, read_budget=None):
         self.client = client
@@ -196,7 +200,7 @@ class FirestoreTransaction:
             return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
-            return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
+            return _conversation_ref(self.client, uid, conversation_id)
         if table == 'content':
             uid, content_id = key.split('/', 1)
             return (
@@ -253,53 +257,6 @@ class FirestoreTransaction:
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
         self.patches.setdefault((table, key), {}).update(deepcopy(fields))
-
-    def held_replay_snapshot(self, uid: str, conversation_id: str):
-        ref = self._ref('conversations', f'{uid}/{conversation_id}')
-        return ref.get(
-            transaction=self.transaction,
-            field_paths=[
-                'id',
-                'owner_uid',
-                'owner_id',
-                'uid',
-                'status',
-                'deleted',
-                'sync_merged_into',
-                RETAINED_AT,
-                'has_transcript_corrections',
-                'structured.title',
-                'structured.overview',
-                'data_protection_level',
-                'local_replay_unit_ids',
-            ],
-        )
-
-    def defer_held_rejoin(self, uid: str, conversation_id: str, fields: dict) -> None:
-        # Flush performs privacy reads before staging any writes. Keep the general
-        # patch API closed and use an update (never a set) for this existing row.
-        allowed = {
-            'transcript_segments',
-            'transcript_segments_compressed',
-            'local_replay_unit_ids',
-            'structured.title',
-            'structured.overview',
-            'discarded',
-            'recording',
-            'home_hidden',
-            'home_hidden_reason',
-            'home_list_visible',
-            'has_content',
-            'summary_output_present',
-            *SPAN_FIELDS,
-            'started_at',
-            'finished_at',
-            'language',
-            'data_protection_level',
-        }
-        if fields.keys() - allowed or not fields.get('local_replay_unit_ids'):
-            raise ValueError('invalid held replay patch')
-        self.patches['conversations', f'{uid}/{conversation_id}'] = deepcopy(fields)
 
     def defer_set(self, ref: Any, value: dict) -> None:
         """Set a document outside the batch tables at flush, after every read of this transaction.
@@ -444,6 +401,57 @@ class FirestoreTransaction:
             self.transaction.update(self._ref(table, key), fields)
         for ref, value in self.external.values():
             self.transaction.set(ref, value)
+
+
+# Held replay joins a customer document to the same Firestore commit as its jobs.
+# These helpers require a raw Firestore transaction outside the shared job-store protocol.
+def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: str):
+    ref = _conversation_ref(tx.client, uid, conversation_id)
+    return ref.get(
+        transaction=tx.transaction,
+        field_paths=[
+            'id',
+            'owner_uid',
+            'owner_id',
+            'uid',
+            'status',
+            'deleted',
+            'sync_merged_into',
+            RETAINED_AT,
+            'has_transcript_corrections',
+            'structured.title',
+            'structured.overview',
+            'data_protection_level',
+            'local_replay_unit_ids',
+        ],
+    )
+
+
+def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, fields: dict) -> None:
+    # Flush performs privacy reads before staging any writes. Keep the general
+    # patch API closed and use an update (never a set) for this existing row.
+    allowed = {
+        'transcript_segments',
+        'transcript_segments_compressed',
+        'local_replay_unit_ids',
+        'structured.title',
+        'structured.overview',
+        'discarded',
+        'recording',
+        'home_hidden',
+        'home_hidden_reason',
+        'home_list_visible',
+        'has_content',
+        'summary_output_present',
+        *SPAN_FIELDS,
+        'started_at',
+        'finished_at',
+        'language',
+        'data_protection_level',
+    }
+    if fields.keys() - allowed or not fields.get('local_replay_unit_ids'):
+        raise ValueError('invalid held replay patch')
+    tx.patches['conversations', f'{uid}/{conversation_id}'] = deepcopy(fields)
 
 
 class FirestoreStore:

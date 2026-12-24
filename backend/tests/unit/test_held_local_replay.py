@@ -26,11 +26,6 @@ class _FakeTx(FirestoreTransaction):
         self.conversations = conversations
         self._tables = tables
 
-    def held_replay_snapshot(self, uid, conversation_id):
-        snapshot = StrictFirestoreSnapshot(self.conversations.get(uid, conversation_id))
-        snapshot.update_time = self.conversations.revision
-        return snapshot
-
     def apply_rejoin(self):
         for (_, key), patch in self.patches.items():
             uid, cid = key.split('/')
@@ -178,6 +173,12 @@ def _make_client(
     conv_store: _FakeConversationStore,
     invalidated: list[str],
 ) -> TestClient:
+    def held_replay_snapshot(tx, uid, conversation_id):
+        snapshot = StrictFirestoreSnapshot(tx.conversations.get(uid, conversation_id))
+        snapshot.update_time = tx.conversations.revision
+        return snapshot
+
+    monkeypatch.setattr(replay, 'held_replay_snapshot', held_replay_snapshot)
     store.conversations = conv_store
     monkeypatch.setattr(replay_router, '_namespace', lambda: 'batch_pipeline_prod')
     monkeypatch.setattr(replay_router, '_store', lambda _ns: store)

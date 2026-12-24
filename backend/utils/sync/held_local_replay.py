@@ -38,6 +38,7 @@ from database import conversations as conversations_db
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_recovery import deleted_head_update
+from database.batch_pipeline_store import FirestoreTransaction, defer_held_rejoin, held_replay_snapshot
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
 from models.structured import Structured
@@ -297,13 +298,13 @@ def _require_target(uid: str, cid: str, row: dict[str, Any]) -> None:
         raise HeldUnitConflict('replay_not_persisted')
 
 
-def _current_target(tx: Any, uid: str, cid: str) -> tuple[dict[str, Any], datetime | None]:
+def _current_target(tx: FirestoreTransaction, uid: str, cid: str) -> tuple[dict[str, Any], datetime | None]:
     try:
         require_active_account(tx.transaction, tx.client, uid)
         require_conversation_not_tombstoned(tx.transaction, tx.client, uid, cid)
     except ConversationEffectFenced as error:
         raise HeldUnitNotFound('target_conversation_not_found') from error
-    snapshot = tx.held_replay_snapshot(uid, cid)
+    snapshot = held_replay_snapshot(tx, uid, cid)
     row = snapshot.to_dict()
     if not row or conversations_db.is_soft_deleted(row):
         raise HeldUnitNotFound('target_conversation_not_found')
@@ -359,7 +360,7 @@ def _prepare_rejoin(
     return _ReplayWrite(target_conversation_id, len(merged), conv, patch)
 
 
-def _stage_rejoin(tx: Any, uid: str, plan: _ReplayWrite) -> None:
+def _stage_rejoin(tx: FirestoreTransaction, uid: str, plan: _ReplayWrite) -> None:
     cid = plan.conversation_id
     current, revision = _current_target(tx, uid, cid)
     if (
@@ -400,7 +401,7 @@ def _stage_rejoin(tx: Any, uid: str, plan: _ReplayWrite) -> None:
     recurring_voice_privacy.filter_processing_write(tx.transaction, user, encoded)
     patch['transcript_segments'] = encoded['transcript_segments']
     patch['transcript_segments_compressed'] = encoded['transcript_segments_compressed']
-    tx.defer_held_rejoin(uid, cid, home_visibility_index.stamp(patch, current))
+    defer_held_rejoin(tx, uid, cid, home_visibility_index.stamp(patch, current))
 
 
 def default_persist_create(
