@@ -54,7 +54,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 			fenced = true
 			continue
 		}
-		binding.IDs = []string{sid, cid, target}
+		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}
 	if err = rows.Err(); err != nil {
@@ -173,6 +173,8 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 		outcome = "span_overlap"
 	case errors.Is(err, docstore.ErrSpanUnknown):
 		outcome = "span_unknown"
+	case errors.Is(err, docstore.ErrSendBlocked):
+		outcome = "send_blocked"
 	case errors.Is(err, docstore.ErrPath):
 		outcome = "invalid_binding"
 	case err != nil:
@@ -190,5 +192,6 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 // UnsettledDeletion reports a binding that a repeated read cannot resolve
 // soon. Its reply holds audio that may be deleted, so nobody should wait on it.
 func UnsettledDeletion(err error) bool {
-	return errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown) || errors.Is(err, docstore.ErrPath)
+	return errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown) || errors.Is(err, docstore.ErrPath) ||
+		errors.Is(err, docstore.ErrSendBlocked)
 }
