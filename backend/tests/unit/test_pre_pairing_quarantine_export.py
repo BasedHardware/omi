@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from google.api_core.exceptions import DeadlineExceeded
@@ -11,9 +11,13 @@ from database import conversation_tombstones
 from utils.support import dsar_export
 
 from database import conversations as conversations_db
+from models.action_item import EvidenceRef, TaskCreatePayload
+from models.candidate import TaskCreateCandidate
+from models.memory_evidence import MemoryEvidence
 from models.pre_pairing_quarantine import QUARANTINE_EXPIRES_FIELD, QUARANTINE_FIELD, QUARANTINE_REASON, RETENTION_DAYS
 from services.users import data_export
 from utils.conversations import pre_pairing_quarantine
+from utils.open_loops.daily import ingest_model_loops
 
 
 def _doc(cid: str, *, started_at: datetime, quarantined: bool = True, recording: bool = False) -> dict:
@@ -105,7 +109,7 @@ class _FakeExportDb:
 
         return _Users()
 
-    def get_all(self, refs, field_paths=None):
+    def get_all(self, refs, field_paths=None, **kwargs):
         return [ref.get() for ref in refs]
 
 
@@ -127,6 +131,8 @@ def export_env(monkeypatch):
         monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
         monkeypatch.setattr(data_export, '_iter_user_subcollection', lambda uid, name: iter(()))
         monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', lambda uid, *a: iter(()))
+        monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+        monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
         monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda uid, cid: [])
         monkeypatch.setattr(conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
 
@@ -145,7 +151,7 @@ def export_env(monkeypatch):
     return _configure
 
 
-def test_surface_6_and_7_retrieval_and_dsar_export_exclude_quarantined_and_source_recordings(export_env):
+def test_surface_6_and_7_retrieval_and_dsar_export_exclude_quarantined_and_source_recordings(export_env, monkeypatch):
     now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
     anchor = now - timedelta(minutes=30)
     q_doc = _doc('conv-q-1', started_at=anchor - timedelta(hours=5), quarantined=True)
@@ -169,6 +175,7 @@ def test_surface_6_and_7_retrieval_and_dsar_export_exclude_quarantined_and_sourc
     # Surface 6: raw internal get_conversation sees q_doc for V3 idempotence while user/retrieval readers drop it
     internal_doc = conversations_db.get_conversation('owner-synth', 'conv-q-1', firestore_client=db)
     assert internal_doc is not None and internal_doc['id'] == 'conv-q-1'
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
     visible_batch = conversations_db.get_conversations_by_id(
         'owner-synth', ['conv-ok-1', 'conv-q-1'], include_discarded=True
     )
@@ -265,6 +272,130 @@ def test_partial_recording_stops_raw_audio_before_any_file_is_read(export_env, t
             client=object(),
             firestore_client=object(),
         )
+
+
+def _loop(cid: str, words: str, then: str = '') -> dict:
+    """A loop as the daily pass stores it, optionally updated by an entry that names no conversation."""
+    now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    entry = {'kind': 'own_commitment', 'what': words, 'status': 'opened', 'evidence': words}
+    meta = {cid: {'title': words, 'started_at': now.isoformat()}}
+
+    def ingest(update, existing):
+        writes, _, _ = ingest_model_loops(
+            [update], existing, [], today=date(2026, 12, 18), conversation_meta=meta, now=now
+        )
+        return writes[0]
+
+    loop = ingest({**entry, 'source_conversation_ids': [cid]}, [])
+    if then:
+        loop = ingest({**entry, 'loop_id': loop['id'], 'evidence': then, 'status': 'resolved'}, [loop])
+        assert loop['evidence'] == loop['history'][-1]['evidence'] == then
+        assert loop['source_conversation_ids'] == [cid]
+    return {'id': loop['id'], 'status': loop['status'], 'data': loop}
+
+
+def _candidate_row(cid: str, words: str) -> dict:
+    ref = EvidenceRef(kind='conversation', id=cid, scope='canonical')
+    candidate = TaskCreateCandidate(
+        capture_confidence=0.9,
+        ownership_confidence=0.9,
+        evidence_refs=[ref],
+        source_surface='conversation',
+        task_change=TaskCreatePayload(description=words),
+    )
+    return {'item': {'kind': 'task', 'candidate': candidate.model_dump()}}
+
+
+def _memory_row(cid: str, words: str) -> dict:
+    evidence = MemoryEvidence(
+        evidence_id='e',
+        source_type='conversation',
+        source_id=cid,
+        source_version='1',
+        artifact_preservation='preserved',
+    ).model_dump()
+    assert evidence['conversation_id'] is None
+    return {'memory_hygiene': {'before': {'m': {'content': words, 'evidence': [evidence]}}}}
+
+
+def _rows_about(cid: str, words: str) -> dict[str, dict]:
+    """One row of every exported kind that repeats speech, in the shape its writer stores."""
+    quoted = {'quote': words, 'conversation_id': cid}
+    return {
+        'transcript_corrections': {'id': cid, 'source': [{'segment_index': 0, 'before': words, 'after': words}]},
+        'review_proposals': {'item': {'kind': 'spelling', 'quote': words, 'source_ref': f'conversations/{cid}'}},
+        'review_answers': {'item': {'kind': 'task', 'task': {'description': words, 'evidence': quoted}}},
+        'review_changes': {
+            'change': {'title': words, 'refs': [{'type': 'conversation', 'id': cid, 'label': words}]},
+            'edits': [{'collection': 'conversations', 'document_id': cid, 'before': {'transcript': words}}],
+        },
+        'open_loops': _loop(cid, words),
+        'daily_summaries': {'overview': words, 'conversation_refs': [{'id': cid, 'title': words}]},
+        'dream_vocabulary': {'source': [{'spelling': words, 'evidence': [f'conversations/{cid}#0']}]},
+        'proactivity_items': {'source_kind': 'conversation', 'source_id': cid, 'content': {'body': words}},
+    }
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
+@pytest.mark.parametrize('case', ['interval deleted', 'source interval deleted', 'conversation deleted'])
+def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, path, case):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    whole = _doc('whole', started_at=start, quarantined=False)
+    cut = _doc('cut', started_at=start, quarantined=False)
+    cut.update(
+        transcript_segments=[
+            dict(start=0, end=12, text='erased sentence'),
+            dict(start=16, end=19, text='surviving sentence'),
+        ],
+        deleted_spans=[dict(start=start, end=start + timedelta(seconds=15))],
+    )
+    if case == 'conversation deleted':
+        cut['deleted'] = True
+    rows = [whole, cut]
+    if case == 'source interval deleted':
+        # The card itself records no deletion; only the recording it was made from does.
+        source = dict(cut, id='source', recording=True, v3_derived=False)
+        source['claims'] = [dict(conversation_id='cut', start=start, end=cut['finished_at'])]
+        cut.update(v3_recording_ids=['source'], deleted_spans=[])
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+        rows.append(source)
+    export_env(start - timedelta(days=1), {row['id']: row for row in rows}, rows)
+    stored: dict[str, list[dict]] = {}
+    for cid, words in (('cut', 'erased sentence'), ('whole', 'intact sentence')):
+        for name, row in _rows_about(cid, words).items():
+            stored.setdefault(name, []).append(row)
+        stored['review_proposals'].append(_candidate_row(cid, words))
+        stored['review_changes'].append(_memory_row(cid, words))
+    stored['open_loops'].append(_loop('whole', 'intact sentence', then='erased sentence'))
+    # A quote that names no conversation cannot be shown to be safe; a row with neither is not speech.
+    stored['review_answers'] += [{'item': {'quote': 'erased sentence'}}, {'item': {'title': 'plain answer'}}]
+    monkeypatch.setattr(data_export, '_iter_user_subcollection', lambda uid, name: iter(stored.get(name, ())))
+
+    def children(uid, parent, wanted, found, parent_ids=None):
+        if parent == 'conversations':
+            for cid, words in (('cut', 'erased sentence'), ('whole', 'intact sentence')):
+                if cid in parent_ids:
+                    yield 'deepgram_streaming', {'id': 'raw', 'conversation_id': cid, 'text': words}
+
+    monkeypatch.setattr(data_export, '_iter_user_child_collections', children)
+    read = dict(
+        app=data_export.iter_user_data_export,
+        stream=data_export.iter_user_data_export_streaming,
+        dsar=dsar_export._export_chunks,
+    )[path]
+    body = ''.join(read('owner-synth'))
+    result = json.loads(body)
+
+    assert 'erased' not in body
+    assert ('surviving sentence' in body) == (case != 'conversation deleted')
+    assert ('recording_redactions' in result) == (case != 'conversation deleted')
+    assert 'export_manifest' in result
+    for name in _rows_about('whole', 'intact sentence'):
+        assert 'intact sentence' in json.dumps(result['other_data'][name]), name
+    assert len(result['other_data']['open_loops']) == 2
+    assert len(result['other_data']['review_proposals']) == len(result['other_data']['review_changes']) == 2
+    assert {'item': {'title': 'plain answer'}} in result['other_data']['review_answers']
+    assert [row['text'] for row in result['nested_records']] == ['intact sentence']
 
 
 def test_archive_requires_whole_visible_source_before_any_audio_read(export_env, tmp_path, monkeypatch):

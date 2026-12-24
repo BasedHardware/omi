@@ -81,6 +81,9 @@ func migrateWorkerd(ctx context.Context, store *queue.Store, databaseURL string,
 		return errors.New("could not migrate PostgreSQL queue")
 	}
 	if err := migrateSession(ctx, databaseURL); err != nil {
+		if errors.Is(err, errPrivacyMigrationLock) {
+			return errPrivacyMigrationLock
+		}
 		return errors.New("could not migrate PostgreSQL session log")
 	}
 	return nil
