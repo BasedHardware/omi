@@ -67,7 +67,7 @@ from database.redis_db import (
     delete_cached_signed_url,
 )
 from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
-from database import audio_purge, live_privacy_lease
+from database import audio_purge, legal_holds, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -2052,15 +2052,20 @@ def upload_owner_evidence_cache(uid: str, conversation_id: str, data: bytes) -> 
         deleted = conversation_tombstones.is_deleted(uid, conversation_id)
     except Exception:
         # An unconfirmed check after the write cannot retain derived voice data.
-        _delete_owner_evidence_cache(blob)
+        _delete_owner_evidence_cache(uid, blob)
         raise
     if deleted:
-        _delete_owner_evidence_cache(blob)
+        _delete_owner_evidence_cache(uid, blob)
 
 
-def _delete_owner_evidence_cache(blob) -> None:
+def _delete_owner_evidence_cache(uid: str, blob) -> None:
+    """Erase the exact version this upload wrote: the bucket keeps older ones."""
     try:
-        blob.delete()
+        legal_holds.assert_account_deletion_permitted(uid)
+    except legal_holds.LegalHoldActive:
+        return  # A held account's delete keeps the conversation's objects and erases them on release.
+    try:
+        audio_purge.delete_generation(blob)
     except BlobNotFound:
         pass  # The conversation's own purge removed it first.
 
