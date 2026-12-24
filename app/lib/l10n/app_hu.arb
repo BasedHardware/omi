@@ -5391,5 +5391,16 @@
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
     "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
     "playRestoreOtherSignInTitle": "Megtaláltuk az Omi Pro-odat",
-    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be"
+    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be",
+    "leadAgentTitle": "Elsődleges ügynök",
+    "leadAgentDescription": "Érintsd meg a medált és beszélj. {name} megkapja, amit mondasz, és a saját chatjében válaszol.",
+    "leadAgentNeedsSetup": "{name} még nem állította be a hangot. Másold ezt a promptot, és illeszd be {name} chatjébe. Amit addig mondasz, az mind rá vár.",
+    "leadAgentCopySetupPrompt": "Hangbeállítási prompt másolása",
+    "leadAgentStatusListening": "Elsődleges · Figyel",
+    "leadAgentStatusWebhook": "Elsődleges · Webhook",
+    "leadAgentStatusQueuing": "Elsődleges · Offline sorban áll",
+    "leadAgentStatusVoiceReady": "A hang kész",
+    "leadAgentSentTo": "Elküldve: {name}",
+    "leadAgentSentDelivered": "Elküldve: {name} · Kézbesítve",
+    "leadAgentSentQueued": "Elküldve: {name} · Sorban áll"
 }

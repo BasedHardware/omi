@@ -17787,4 +17787,47 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
+
+  @override
+  String get leadAgentTitle => 'Vadošais aģents';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Pieskarieties savam kulonam un runājiet. $name saņem to, ko jūs sakat, un atbild savā čatā.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Balss vēl nav iestatīta $name pusē. Nokopējiet šo uzvedni un ielīmējiet to $name čatā. Viss, ko sakat pirms tam, gaidīs savu rindu.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopēt balss iestatīšanas uzvedni';
+
+  @override
+  String get leadAgentStatusListening => 'Vadošais · Klausās';
+
+  @override
+  String get leadAgentStatusWebhook => 'Vadošais · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Vadošais · Rindā bezsaistē';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Balss gatava';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Nosūtīts: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Nosūtīts: $name · Piegādāts';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Nosūtīts: $name · Rindā';
+  }
 }
