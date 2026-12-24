@@ -119,8 +119,9 @@ class Repeats:
                 return self._recut(unit)
             return self._trim(unit, held) if compare and held else [unit]
         except Exception as error:
-            # Until the first answer there may be a receipt, and trimming a later unit could not match it.
-            self._whole = not self._asked
+            # The rest goes whole too: there may be a receipt that a trimmed unit would not match, and an outage
+            # must not cost one timeout per unit.
+            self._whole = True
             if self.comparing:
                 SECONDS.labels('unsure').inc(unit.duration_seconds)
             logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)

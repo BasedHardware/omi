@@ -117,6 +117,10 @@ func (s *Store) RepeatCandidates(ctx context.Context, a queue.Admitting, q Repea
 // a receipt that follows nothing. It takes no row lock: the caller holds the
 // owner's privacy lock, so no purge can run, and nothing else takes a complete
 // chunk back. Locking chunks before their session could deadlock with settlement.
+//
+// The upload's own pieces must be new audio too. One that an earlier upload left
+// silent or failed would keep that result, and inside the whole unit it would
+// have been transcribed.
 func heldRepeats(ctx context.Context, tx pgx.Tx, uid string, details session.UploadDetails) ([]session.Chunk, error) {
 	covered := slices.Compact(slices.Sorted(slices.Values(details.Covered)))
 	if len(covered) == 0 {
@@ -133,10 +137,18 @@ func heldRepeats(ctx context.Context, tx pgx.Tx, uid string, details session.Upl
 		var c session.Chunk
 		return c, row.Scan(chunkFields(&c)...)
 	})
-	if err == nil && len(held) != len(covered) {
-		err = session.ErrCoveredChanged
+	if err != nil {
+		return nil, err
 	}
-	return held, err
+	var settled bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND chunk_key=ANY($2::text[])
+		AND chunk_key<>ALL($3::text[]) AND state IN ('silent','failed'))`, uid, details.Keys, covered).Scan(&settled); err != nil {
+		return nil, err
+	}
+	if settled || len(held) != len(covered) {
+		return nil, session.ErrCoveredChanged
+	}
+	return held, nil
 }
 
 // withRepeats adds the covered chunks to a retry of a committed upload, so the

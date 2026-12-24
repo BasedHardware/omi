@@ -37,7 +37,8 @@ Only external uploads may supply `content_id` or nonempty `chunk_keys`.
 An external upload may list `covered_keys`, a subset of `chunk_keys` naming
 chunks workerd already holds whose samples the edge proved it repeats, with
 `engine_epoch`; it then may carry no chunk of its own. Only transcribed chunks
-can be covered, and each must still be held at commit, or the admission is
+can be covered, and each must still be held at commit. None of the upload's own
+chunks may already be settled as silent or failed. Otherwise the admission is
 refused with `covered_changed`.
 `POST /internal/batch/session-repeats` lists the held chunks a unit may repeat.
 A retry whose receipt exists gets that receipt's pieces instead (key, capture

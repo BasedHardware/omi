@@ -447,20 +447,23 @@ def test_unit_with_a_guessed_clock_still_asks_for_the_receipt(held):
     assert len(held.requests) == 1 and not plan.covered and not plan.unfinished
 
 
-def test_nothing_is_trimmed_until_the_receipt_is_known(held, monkeypatch):
+@pytest.mark.parametrize('failing', [0, 1])
+def test_after_a_failed_lookup_the_rest_goes_whole_without_asking_again(held, monkeypatch, failing):
     b = samples(3, 2)
     held.add('A+B', NOW - 600, samples(2, 1) + b)
-    units = [audio_unit(NOW - 900, samples(1, 7)), audio_unit(NOW - 598, b)]
-    answers = iter([go_session.GoAdmissionUnavailable('down')])
+    units = [audio_unit(NOW - 900 + 10 * i, samples(1, 7 + i)) for i in range(2)] + [audio_unit(NOW - 598, b)]
+    calls = []
 
     def flaky(uid, request):
-        for failure in answers:
-            raise failure
+        calls.append(request)
+        if len(calls) == failing + 1:
+            raise go_session.GoAdmissionUnavailable('down')
         return held.listed(uid, request)
 
     monkeypatch.setattr(go_session, 'repeats', flaky)
     plan = repeats(held)
     assert list(plan.prepare(iter(units))) == units and not plan.covered
+    assert len(calls) == failing + 1
 
 
 def test_resend_decodes_the_upload_again_and_leaves_no_file(edge):
