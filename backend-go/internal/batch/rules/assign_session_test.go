@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -261,7 +260,7 @@ func TestRebuildSessionIndexMatchesCheckingEveryLine(t *testing.T) {
 			if len(covered) != 0 && assignProtectedRecord(current, covered, receipt) {
 				replacement = sessionKeepAnnotated(span.Incoming, covered, replacement, receipt, allocator)
 			}
-			segments = append(retained, replacement...)
+			segments = slices.Concat(retained, replacement)
 		}
 		slices.SortStableFunc(segments, assignRecordOrder)
 		return assignApplyManual(segments, receipt)
@@ -284,7 +283,7 @@ func TestRebuildSessionIndexMatchesCheckingEveryLine(t *testing.T) {
 		}
 		for range 2 { // The second pass replays the results over its own output.
 			got, want := RebuildSession(current, partAt(0), spans), slow(current, partAt(0), spans)
-			if !reflect.DeepEqual(got, want) {
+			if !slices.EqualFunc(got, want, maps.Equal) {
 				t.Fatalf("run %d: got %v, want %v", run, got, want)
 			}
 			next := make([]any, len(got))
