@@ -338,7 +338,7 @@ def _would_store(save, item, parts, duration) -> str:
     for a, b in parts or [(0.0, duration)]:
         at = item.capture_at + a
         found = [
-            piece_audio.compare(bucket, name, at, round((b - a) * 16000), None)
+            piece_audio.compare(bucket, name, at, round((b - a) * 16000))
             for name in piece_audio.names(save.uid, save.target, at, save.level)
         ]
         results.add(next((f for f in found if f), 'stored'))

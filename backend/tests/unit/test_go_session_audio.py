@@ -7,6 +7,7 @@ import hashlib
 import io
 from itertools import count
 import json
+import random
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -23,7 +24,7 @@ from utils.batch_pipeline import go_session, go_session_audio, piece_audio, reco
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.conversations.speaker_grouping_storage import protect_segments
 from utils.encryption import derive_key
-from utils.other import audio_opus, storage
+from utils.other import storage
 
 UID = 'synthetic-owner'
 SESSION = 'bss_' + 'a' * 64
@@ -287,6 +288,8 @@ def stored_metadata(world, **changes):
 
 OTHER_AUDIO = {
     'other content': {'sha256': 'x', 'pcm_sha256': 'y'},
+    'other content, shorter': {'v2_samples': '80000'},
+    'a longer recording': {'v2_samples': '160001'},
     'another start': {'v2_start': '1789999999.9'},
     'no content hash': {'sha256': None, 'pcm_sha256': None},
     'no length': {'v2_samples': None},
@@ -624,14 +627,13 @@ def test_a_worker_without_the_route_is_retried_not_treated_as_gone(world):
         go_session.unsaved_audio(UID, SESSION)
 
 
-def test_shorter_piece_is_covered(world):
-    stored_metadata(world, v2_samples='160001')
-    assert save() == {'present': 1, 'stored': 1, 'saved': 1}
-    assert world.states == dict.fromkeys(KEYS, 'saved')
+def of_first(samples):
+    """What a save of only the first ``samples`` of the first piece would have stored."""
+    return {'v2_samples': str(samples), 'pcm_sha256': hashlib.sha256(b'\x01\x00' * samples).hexdigest()}
 
 
-def test_conflict_appends_exact_samples_across_occupied_starts(world):
-    first = stored_metadata(world, v2_samples='80001')
+def test_a_piece_adds_exact_samples_across_occupied_starts(world):
+    first = stored_metadata(world, **of_first(80001))
     before = dict(world.bucket.metadata[first])
     assert save() == {'stored': 2, 'saved': 1}
     tail = f'chunks/{UID}/{CID}/{START + 5:.3f}.opus'
@@ -640,7 +642,7 @@ def test_conflict_appends_exact_samples_across_occupied_starts(world):
     assert float(world.bucket.metadata[tail]['v2_start']) == START + 80001 / 16000
     world.states.clear()
     assert save() == {'present': 2, 'saved': 1}
-    world.bucket.metadata[tail]['v2_samples'] = '32000'
+    world.bucket.metadata[tail].update(of_first(32000))
     world.states.clear()
     assert save() == {'stored': 1, 'present': 1, 'saved': 1}
     last = world.bucket.metadata[f'chunks/{UID}/{CID}/{START + 7:.3f}.opus']
@@ -651,24 +653,60 @@ def test_conflict_appends_exact_samples_across_occupied_starts(world):
 
 
 def test_tail_uses_only_the_suffix_and_sync_off_erases_only_that_generation(world):
-    name = stored_metadata(world, v2_samples='80000')
+    name = stored_metadata(world, **of_first(80000))
     world.bucket.after = lambda *_: world.user.update(private_cloud_sync_enabled=False)
     assert save() == {'stored': 0, 'sync_off': 1}
     assert world.bucket.names == {name}
     assert world.states == dict.fromkeys(KEYS, 'sync_off')
 
 
-def test_tail_keeps_the_exact_pcm_bytes_on_replay(world, monkeypatch):
-    monkeypatch.setattr(storage, 'encode_pcm_to_opus', audio_opus.encode_pcm_to_opus)
-    pcm = b'\x01\x00' * 80001 + b'\x02\x00' * 79999
+@pytest.fixture
+def store(world):
     created = []
 
-    def store(data):
-        return piece_audio.store(UID, CID, START, data, 'standard', created.append)
+    def run(pcm):
+        return piece_audio.store(UID, CID, START, pcm, 'standard', created.append)
 
-    assert store(pcm[:160002]) == 'stored'
-    assert store(pcm) == 'stored'
-    assert store(pcm) == 'present'
-    assert len(created) == 2
-    assert created[1].metadata['sha256'] == hashlib.sha256(audio_opus.encode_pcm_to_opus(pcm[160002:])).hexdigest()
-    assert created[1].metadata['pcm_sha256'] == hashlib.sha256(pcm[160002:]).hexdigest()
+    run.created = created
+    return run
+
+
+def _sound(seed, seconds):
+    return random.Random(seed).randbytes(2 * int(seconds * 16000))
+
+
+def test_a_longer_piece_adds_only_its_exact_rest(store):
+    a, b = _sound('a', 5.0001), _sound('b', 5)
+    assert [store(a), store(a + b), store(a + b)] == ['stored', 'stored', 'present']
+    assert len(store.created) == 2
+    assert store.created[1].metadata['pcm_sha256'] == hashlib.sha256(b).hexdigest()
+
+
+@pytest.mark.parametrize('first, second', [(5, 10), (10, 5), (5, 5)])
+def test_other_audio_at_the_same_start_is_never_counted_as_saved(store, first, second):
+    assert store(_sound('a', first)) == 'stored'
+    assert store(_sound('other', second)) == 'conflict'
+    assert len(store.created) == 1
+
+
+def test_a_cut_too_short_for_its_own_name_is_a_conflict(store):
+    silence = bytes(32000)
+    assert store(silence[:8]) == 'stored'
+    assert store(silence) == 'conflict'
+    assert len(store.created) == 1
+
+
+def test_a_shorter_piece_is_not_proven_by_a_longer_one(store):
+    sound = _sound('a', 10)
+    assert store(sound) == 'stored'
+    assert store(sound[:160000]) == 'conflict'
+
+
+def test_other_audio_where_the_rest_would_start_stops_the_piece(store):
+    a, b, c = _sound('a', 5), _sound('b', 2), _sound('c', 3)
+    assert [store(a), store(a + b)] == ['stored', 'stored']
+    assert store(a + c) == 'conflict'  # Longer than b, and not a repeat of it.
+    assert store(a + c[:32000]) == 'conflict'  # Shorter than b.
+    assert len(store.created) == 2
+    assert store(a + b + c) == 'stored'
+    assert store.created[2].metadata['pcm_sha256'] == hashlib.sha256(c).hexdigest()

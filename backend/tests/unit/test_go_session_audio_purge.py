@@ -18,7 +18,7 @@ from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
 from routers import conversations as conversations_router
 from routers import users as users_router
 from tests.support.purge_dispatch import purge_tasks  # noqa: F401  (pytest fixture)
-from tests.unit.test_go_session_audio import CID, SESSION, UID, save, stored_metadata, world  # noqa: F401
+from tests.unit.test_go_session_audio import CID, SESSION, UID, of_first, save, stored_metadata, world  # noqa: F401
 from utils import cloud_tasks
 from utils.batch_pipeline import go_session_audio
 from utils.conversations import deletion_batch_purge
@@ -629,7 +629,7 @@ def test_audio_scan_runs_even_when_another_queue_fails(dispatch, monkeypatch):
 
 
 def test_delete_during_tail_upload_erases_original_and_tail(world, bucket):
-    stored_metadata(world, v2_samples='80000')
+    stored_metadata(world, **of_first(80000))
     bucket.before = _at(FIRST + 5, lambda: _delete_without_cascade(world, bucket))
     assert save()['target_changed'] == 1
     assert not world.states and any('1790000005.000' in name for name in bucket.names)

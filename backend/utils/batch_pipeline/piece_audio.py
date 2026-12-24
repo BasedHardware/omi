@@ -47,11 +47,13 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 
-def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str] | None) -> str | int | None:
+def compare(
+    bucket, name: str, timestamp: float, samples: int, pcm: bytes | None = None, opus: bytes = b''
+) -> str | int | None:
     """A match, a conflict, the number of samples to skip, or None for a free name.
 
-    Only a different length on the same sample clock proves partial coverage.
-    Equal lengths still require a digest match. A dry run estimates length only.
+    Audio is skipped only when its hash is the stored object's. A stored object that is longer, or has
+    no hash of its samples, proves nothing. A dry run has no audio and estimates from start and length.
     """
     blob = bucket.blob(name)
     try:
@@ -62,15 +64,16 @@ def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str]
     span = parse_span_blob_metadata(stored)
     if not span or span['sample_rate'] != 16000:
         return 'conflict'
-    delta = abs(span['start'] - timestamp)
-    if digests is not None and span['samples'] != samples:
-        # A filename is rounded to milliseconds. Never infer a cut from a name collision alone.
-        if not delta < 0.5 / 16000:
-            return 'conflict'
-        return 'present' if span['samples'] > samples else span['samples']
-    same = delta <= TOLERANCE and abs(span['samples'] - samples) <= (0 if digests is not None else 1600)
+    delta, held = abs(span['start'] - timestamp), span['samples']
+    if pcm is None:
+        return 'present' if delta <= TOLERANCE and abs(held - samples) <= 1600 else 'conflict'
+    if held < samples:
+        # A name is rounded to a millisecond, so another clock, or a cut too short to get its own name, can share it.
+        same = delta < 0.5 / 16000 and stored.get('pcm_sha256') == hashlib.sha256(pcm[: 2 * held]).hexdigest()
+        return held if same else 'conflict'
+    digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
     known = {stored.get('pcm_sha256'), stored.get('sha256')} - {None}
-    return 'present' if same and (digests is None or known & digests) else 'conflict'
+    return 'present' if delta <= TOLERANCE and held == samples and known & digests else 'conflict'
 
 
 def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple[str, str]:
@@ -89,23 +92,21 @@ def store(
     bucket = storage.get_private_cloud_sync_bucket()
     offset = 0
     while True:
-        at = timestamp + offset / 16000
-        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], level, on_created)
+        result = _store_at(
+            bucket, uid, conversation_id, timestamp + offset / 16000, pcm[2 * offset :], level, on_created
+        )
         if not isinstance(result, int):
             return result
         offset += result
-        if f'{timestamp + offset / 16000:.3f}' == f'{at:.3f}':
-            return 'conflict'  # No distinct playback name for this sub-millisecond advance.
 
 
 def _store_at(
     bucket, uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
 ) -> str | int:
     opus = storage.encode_pcm_to_opus(pcm)
-    digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
-    if (found := compare(bucket, other, timestamp, samples, digests)) is not None:
+    if (found := compare(bucket, other, timestamp, samples, pcm, opus)) is not None:
         return found
     blob = bucket.blob(name)
     blob.metadata = {
@@ -125,7 +126,7 @@ def _store_at(
         except PreconditionFailed:
             pass
     # Refused because the name exists: that alone never counts as saved. One that vanished since is retried.
-    found = compare(bucket, name, timestamp, samples, digests)
+    found = compare(bucket, name, timestamp, samples, pcm, opus)
     if found is None:
         raise ConnectionError('stored piece vanished during its write')
     return found

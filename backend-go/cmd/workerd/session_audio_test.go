@@ -410,10 +410,10 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 		}
 	}
 	f.settle("", true)
-	if len(*sent) != 0 || f.slot() == nil {
-		t.Fatalf("only a delayed conflict retry is due: %+v", *sent)
+	if len(*sent) != 0 || f.slot() != nil {
+		t.Fatalf("settled pieces are asked for again: %+v", *sent)
 	}
-	if overdue, err := f.s.OverdueAudio(t.Context(), f.now.Add(time.Minute)); err != nil || len(overdue) != 0 {
+	if overdue, err := f.s.OverdueAudio(t.Context(), time.Now().Add(time.Hour)); err != nil || len(overdue) != 0 {
 		t.Fatalf("overdue = %+v, %v", overdue, err)
 	}
 	got := f.unsaved()
@@ -423,7 +423,7 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 	// A late answer of an older save does not undo a saved piece, and a piece can become saved.
 	f.settle("conflict", true, keys[0])
 	f.settle("saved", true, got...)
-	if left := f.unsaved(); len(left) != 0 || f.slot() != nil {
+	if left := f.unsaved(); len(left) != 0 {
 		t.Fatalf("unsaved = %v", left)
 	}
 	if code, _ := f.call("owner", sessionAudioSavedPath, `{"session":"bss_a","pieces":{"lost":["x"]},"finished":true}`); code != http.StatusUnprocessableEntity {

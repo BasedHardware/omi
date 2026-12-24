@@ -68,8 +68,7 @@ WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS
 GROUP BY 1;
 ```
 
-An unresolved `conflict` gets another save every 15 minutes until settled or staging is gone.
-`conflict` (an occupied start still prevents a save), `no_retained_text` (its text
+`conflict` (other audio has the piece's name), `no_retained_text` (its text
 is not in the conversation), `row_sync_off` (the conversation's row has cloud
 sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
 also have no saved copy. Keep the staged files of

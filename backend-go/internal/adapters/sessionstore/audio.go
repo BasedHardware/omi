@@ -183,17 +183,12 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 // freeAudio ends a session's save, or keeps the slot for the next one when it
 // reports pieces that no save has settled.
 func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time) (more bool, err error) {
-	var conflict bool
-	err = tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE c.audio_state IS NULL)>0,
-		count(*) FILTER (WHERE c.audio_state='conflict')>0 FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
-		WHERE s.uid=$1 AND s.session_id=$2`, target.UID, target.ID).Scan(&more, &conflict)
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
+		WHERE s.uid=$1 AND s.session_id=$2 AND c.audio_state IS NULL)`, target.UID, target.ID).Scan(&more)
 	if err != nil {
 		return false, err
 	}
 	var next *time.Time
-	if conflict {
-		next = nonzero(now.Add(AudioRetry)) // Never immediately offer the same conflict in a loop.
-	}
 	if more {
 		next = &now
 		if s.Audio != nil {

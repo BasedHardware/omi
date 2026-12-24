@@ -40844,7 +40844,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Go-batch",
-    "title": "Go Batch could not save audio at an occupied start time",
+    "title": "Go Batch met other audio under a piece's name",
     "condition": "D",
     "data": [
       {
@@ -40936,12 +40936,12 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A Go Batch piece still has a conflict after checking the stored audio length",
+      "summary": "A Go Batch piece was not saved because other audio has its start time",
       "threshold": "Any conflict in 30 minutes, for 5 minutes. One piece can lose audio even at low traffic.",
-      "user_impact": "Part of a recording may be missing from playback until a retry succeeds. Staging expires.",
-      "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from backend-sync. Each retry counts again.",
-      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A shorter covered piece and a successfully saved tail do not count.",
-      "safe_next_action": "Check span metadata and playback naming before staging expires. Leave the existing object intact. Workerd retries unresolved conflicts every 15 minutes.",
+      "user_impact": "Part of a recording is missing from playback, and its staged copy expires.",
+      "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from the Python service that runs the saves. It reports recent conflicts and clears 30 minutes after the last one, whether or not the piece was saved since.",
+      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest and does not count.",
+      "safe_next_action": "Compare the length and hash in the stored object's metadata with the staged piece before staging expires. Leave the existing object intact. Nothing retries the piece until its session is saved again.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {

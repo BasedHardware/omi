@@ -169,9 +169,10 @@ hour or so. One that stays just above 2% fires within 7 hours, and staged copies
 last 7 days or more. A smaller share never fires: read `audio_state` for it. The
 2% is provisional; set it from the first full day of saves.
 
-The separate `omi-go-session-audio-conflict` ticket watches for any unresolved conflict in 30 minutes
-for 5 minutes. Check the [piece counts](../../../backend-go/deploy/workerd/README.md) before staging expires.
-A retry counts again. Leave the stored object intact. A longer upload adds only the missing tail.
+The separate `omi-go-session-audio-conflict` ticket reports that a save met other audio under a piece's
+name in the last 30 minutes, and clears when that window passes. The piece has no saved copy: check the
+[piece counts](../../../backend-go/deploy/workerd/README.md) before staging expires, and leave the stored
+object intact. An upload that starts with the stored audio adds only the rest and does not count.
 `omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
 They retry without acknowledging the save.
 
