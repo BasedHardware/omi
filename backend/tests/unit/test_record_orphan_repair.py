@@ -662,3 +662,18 @@ def test_retained_capture_refused_before_storage_and_after_proof(source, monkeyp
     assert repair.summary(plan(source))['dispositions'] == {'not_candidate': 1}
     repair.list_audio_chunks.assert_not_called()
     assert no_writes(source[1])
+
+
+def test_orphan_repair_leaves_a_bound_row_and_takes_it_on_a_later_plan(source, monkeypatch):
+    monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *a: None)
+    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', lambda *a: None)
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', lambda *a: None)
+    row = source[1].rows[PATH]
+    row.update(server_batch_audio_received=False, sync_batch_session_id='bss_upload')
+    repair.list_audio_chunks.return_value = []
+    assert apply(source, plan(source)) == {'state_changed': 1}
+    assert source[1].rows[PATH] is row
+
+    row['sync_batch_session_id'] = None  # Go found no words.
+    assert apply(source, plan(source)) == {'empty_deleted': 1}
+    assert PATH not in source[1].rows

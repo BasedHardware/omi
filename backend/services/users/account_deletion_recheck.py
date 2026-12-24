@@ -12,11 +12,15 @@ import os
 import time
 from typing import Any, Callable
 
+from firebase_admin import auth as firebase_auth
+
 from config.llm_spend import pinecone_enabled
 from database import account_deletion_recheck as recheck_db
+from database.account_deletion_transitions import reopen_user_deletion_wipe
 from database import vector_db
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
+from database.owner_data_registry import remaining_owner_records
 from database.pinecone_partition_state import PartitionKey
 from utils.other import storage as storage_util
 from utils.retrieval.frame_request_storage import frame_request_owner_targets
@@ -68,6 +72,7 @@ def _check_firestore(uid: str, client: Any) -> tuple[bool, list[str]]:
     user_ref = client.collection('users').document(uid)
     # list_documents also returns a deleted parent that still has nested rows.
     nonempty = [sub.id for sub in user_ref.collections() if any(True for _ in sub.list_documents(page_size=1))]
+    nonempty += [f'/{name}' for name in remaining_owner_records(uid, client)]
     return bool(user_ref.get().exists), sorted(nonempty)
 
 
@@ -176,6 +181,14 @@ def _log_failure(stage: str, uid: str, result: dict[str, Any]) -> None:
     )
 
 
+def _sign_in_exists(uid: str) -> bool:
+    try:
+        firebase_auth.get_user(uid)
+    except firebase_auth.UserNotFoundError:
+        return False
+    return True
+
+
 def run_t0_check(uid: str, *, firestore_client: Any = None, now: datetime | None = None) -> None:
     """Check right after a completed wipe; completion already armed T+7. Never changes the wipe's outcome."""
     try:
@@ -245,7 +258,12 @@ def run_due_t7_checks(
                     {*result['probe_errors'], *(f'gcs:{name}:unconfigured' for name in missing_buckets)}
                 )
                 result['clean'] = False
-            outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)
+            # Leftovers run the same idempotent wipe again, which ends in a new recheck. Never for an account
+            # that can sign in again: the wipe would delete it.
+            if result['residual'] and not _sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
+                outcome = recheck_db.RECHECK_STATUS_RESIDUAL
+            else:
+                outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)
         except Exception as exc:
             logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
             try:

@@ -84,7 +84,7 @@ describe('syncLocalConversation — stale-snapshot safety (C1)', () => {
     store.set('local-1', row({ syncState: 'pending' }))
     const out = await syncLocalConversation(row({ syncState: 'pending' }))
     expect(out).toMatchObject({ status: 'done', cloudId: 'cloud-new' })
-    expect(claim).toHaveBeenCalledWith('local-1')
+    expect(claim).toHaveBeenCalledWith('local-1', false)
     expect(post).toHaveBeenCalledOnce()
   })
 
@@ -112,6 +112,74 @@ describe('resyncConversation — manual recovery of a wedged row (M2)', () => {
     store.set('local-1', row({ syncState: 'failed', segments: [] }))
     expect(await resyncConversation('local-1')).toBeNull()
     expect(await resyncConversation('nope')).toBeNull()
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('Retry sync ownership', () => {
+  it.each(['manual', 'automatic'] as const)('keeps one POST when %s starts the read first', async (first) => {
+    const failed = row({ syncState: 'failed', syncAttempts: 3 })
+    store.set(failed.id, failed)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(window.omi.getLocalConversation).mockImplementationOnce(async () => {
+      await gate
+      return failed
+    })
+    const manual = () => resyncConversation(failed.id)
+    const automatic = () => syncLocalConversation(failed)
+    const pending = first === 'manual' ? manual() : automatic()
+    const concurrent = await (first === 'manual' ? automatic() : manual())
+    release()
+    const outcome = await pending
+    expect(post).toHaveBeenCalledOnce()
+    expect(concurrent).toBeNull()
+    expect(outcome).toMatchObject({ status: 'done', cloudId: 'cloud-new' })
+    expect(store.get(failed.id)?.syncAttempts).toBe(first === 'manual' ? 1 : 4)
+  })
+
+  it('recovers an orphaned manual attempt before claiming a retry', async () => {
+    store.set('local-1', row({ syncState: 'posting', syncAttempts: 10 }))
+    expect(await resyncConversation('local-1')).toMatchObject({ status: 'done', cloudId: 'cloud-new' })
+    expect(listRecent).toHaveBeenCalledOnce()
+    expect(claim).toHaveBeenCalledWith('local-1', true)
+    expect(post).toHaveBeenCalledOnce()
+  })
+
+  it('does not re-open a completed row or write a stale state before claiming', async () => {
+    store.set('local-1', row({ syncState: 'done', cloudId: 'cloud-existing' }))
+    expect(await resyncConversation('local-1')).toMatchObject({ status: 'done', cloudId: 'cloud-existing' })
+    expect(window.omi.updateLocalConversationSync).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('Retry sync interruptions', () => {
+  it('releases ownership after a rejected IPC read and suppresses a second manual retry', async () => {
+    store.set('local-1', row({ syncState: 'failed' }))
+    vi.mocked(window.omi.getLocalConversation).mockRejectedValueOnce(new Error('IPC unavailable'))
+    await expect(resyncConversation('local-1')).rejects.toThrow('IPC unavailable')
+    const first = resyncConversation('local-1')
+    expect(await resyncConversation('local-1')).toBeNull()
+    expect(await first).toMatchObject({ status: 'done' })
+    expect(post).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the row unconfirmed while the cloud lookup is unavailable', async () => {
+    store.set('local-1', row({ syncState: 'posting' }))
+    listRecent.mockRejectedValueOnce(new Error('offline'))
+    expect(await resyncConversation('local-1')).toMatchObject({ status: 'unconfirmed' })
+    expect(store.get('local-1')?.syncState).toBe('unconfirmed')
+    expect(claim).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('does not use the stale snapshot after a row was removed', async () => {
+    expect(await syncLocalConversation(row({ syncState: 'posting' }))).toBeNull()
+    expect(listRecent).not.toHaveBeenCalled()
+    expect(window.omi.updateLocalConversationSync).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalled()
   })
 })

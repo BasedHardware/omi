@@ -825,20 +825,42 @@ def test_borrowing_rejects_unsafe_shapes(overrides, message):
     assert result.returncode != 0 and message in result.stderr
 
 
-@pytest.mark.parametrize('service,timeout', [('batch-pipeline-worker', '5400s'), ('diarizer', '600s')])
-@pytest.mark.parametrize('rollout_exit', [0, 1])
-def test_rollout_wait_covers_worker_startup_and_still_fails_on_timeout(tmp_path, service, timeout, rollout_exit):
+# Run offline on hosts without GNU timeout. The subprocess timeout bounds the whole step.
+ROLLOUT_TIMEOUT_STUB = 'timeout() { shift; "$@"; }\n'
+ROLLOUT_STUBS = ROLLOUT_TIMEOUT_STUB + 'sleep() { SECONDS=$rollout_deadline; }\n'
+
+
+@pytest.mark.parametrize(
+    'service,budget', [('batch-pipeline-worker', 5400), ('diarizer-batch', 900), ('diarizer', 600)]
+)
+@pytest.mark.parametrize('ready', [True, False])
+def test_rollout_wait_covers_worker_startup_and_still_fails_on_timeout(tmp_path, service, budget, ready):
     workflow = yaml.safe_load((CHART.parents[2] / '.github/workflows/gcp_diarizer.yml').read_text())
     step = next(step for step in workflow['jobs']['deploy']['steps'] if step.get('name') == 'Verify rollout')
     receipt = tmp_path / 'kubectl-arguments'
     kubectl = tmp_path / 'kubectl'
-    kubectl.write_text('#!/bin/sh\n[ "$3" = get ] && exit 0\nprintf "%s\\n" "$@" > "$RECEIPT"\nexit "$ROLLOUT_EXIT"\n')
+    kubectl.write_text(
+        '#!/bin/sh\n'
+        '[ "$4" = rollout ] || exit 0\n'
+        'echo "$*" >> "$RECEIPT"\n'
+        'if [ "$READY" = True ] && [ -f "$RECEIPT.polled" ]; then\n'
+        '  echo "$6 successfully rolled out"\n'
+        'else echo "Waiting for deployment"; fi\n'
+    )
     kubectl.chmod(0o755)
+    # Advance the shell clock after the first pending read, then either succeed or exhaust the budget.
+    script = ROLLOUT_TIMEOUT_STUB + """
+sleep() {
+    echo "budget=$rollout_budget"
+    touch "$RECEIPT.polled"
+    if [[ "$READY" = True ]]; then SECONDS=$((SECONDS + $1)); else SECONDS=$rollout_deadline; fi
+}
+""" + step['run']
     reporter = tmp_path / 'python3'
     reporter.write_text('#!/bin/sh\nexit 0\n')
     reporter.chmod(0o755)
     result = subprocess.run(
-        ['bash', '-e', '-c', step['run']],
+        ['bash', '-e', '-c', script],
         env={
             **os.environ,
             'PATH': f'{tmp_path}:{os.environ["PATH"]}',
@@ -847,20 +869,18 @@ def test_rollout_wait_covers_worker_startup_and_still_fails_on_timeout(tmp_path,
             'DEPLOY_ENV': 'dev',
             'TARGET_RELEASE': f'synthetic-{service}',
             'RECEIPT': str(receipt),
-            'ROLLOUT_EXIT': str(rollout_exit),
+            'READY': str(ready),
         },
+        timeout=10,
         capture_output=True,
         text=True,
     )
-    assert result.returncode == rollout_exit, result.stderr
-    assert receipt.read_text().splitlines() == [
-        '-n',
-        'synthetic',
-        'rollout',
-        'status',
-        f'deploy/synthetic-{service}',
-        f'--timeout={timeout}',
-    ]
+    assert result.returncode == (0 if ready else 1), result.stderr
+    assert f'budget={budget}' in result.stdout.splitlines()
+    if not ready:
+        assert f'timed out waiting for deploy/synthetic-{service}' in result.stderr
+    call = f'-n synthetic --request-timeout=30s rollout status deploy/synthetic-{service} --watch=false --timeout=30s'
+    assert receipt.read_text().splitlines() == [call] * (2 if ready else 1)
 
 
 @pytest.mark.parametrize('deployed_digest,expected_exit', [('a' * 64, 0), ('f' * 64, 1)])
@@ -872,14 +892,14 @@ def test_rollout_verify_requires_the_built_digest(tmp_path, deployed_digest, exp
     assert deploy['timeout-minutes'] >= step['timeout-minutes'] > 5400 / 60
     kubectl = tmp_path / 'kubectl'
     kubectl.write_text(
-        '#!/bin/sh\ncase "$3" in rollout) exit 0;; get) printf "gcr.io/p/w@sha256:%s" "$DEPLOYED";; esac\n'
+        '#!/bin/sh\ncase "$4" in rollout) echo "$6 successfully rolled out";; get) printf "gcr.io/p/w@sha256:%s" "$DEPLOYED";; esac\n'
     )
     kubectl.chmod(0o755)
     reporter = tmp_path / 'python3'
     reporter.write_text('#!/bin/sh\nexit 0\n')
     reporter.chmod(0o755)
     result = subprocess.run(
-        ['bash', '-e', '-c', step['run']],
+        ['bash', '-e', '-c', ROLLOUT_STUBS + step['run']],
         env={
             **os.environ,
             'PATH': f'{tmp_path}:{os.environ["PATH"]}',
@@ -890,10 +910,13 @@ def test_rollout_verify_requires_the_built_digest(tmp_path, deployed_digest, exp
             'EXPECTED_DIGEST': 'sha256:' + 'a' * 64,
             'DEPLOYED': deployed_digest,
         },
+        timeout=10,
         capture_output=True,
         text=True,
     )
     assert result.returncode == expected_exit, result.stdout + result.stderr
+    if expected_exit:
+        assert 'not the expected digest' in result.stdout
 
 
 def test_production_worker_refuses_missing_or_mismatched_policy_binding():
@@ -1267,9 +1290,12 @@ def test_rollout_verify_waits_for_a_serving_t4_fallback(tmp_path, fallback_repli
     kubectl = tmp_path / 'kubectl'
     kubectl.write_text(
         '#!/bin/sh\n'
-        'case "$3 $4" in\n'
-        '  "rollout status") echo "${5#deploy/}" >> "$LOG";\n'
-        '    case "$5" in *-t4) [ "$FAILURE" = rollout ] && exit 1;; esac;;\n'
+        'case "$4 $5" in\n'
+        '  "rollout status") echo "${6#deploy/}" >> "$LOG";\n'
+        '    case "$6" in *-t4)\n'
+        '      [ "$FAILURE" = rollout ] && exit 1\n'
+        '      if [ "$FAILURE" = budget ]; then echo "Waiting for deployment"; exit 0; fi;; esac\n'
+        '    echo "$6 successfully rolled out";;\n'
         '  get*) case "$*" in\n'
         '    *spec.replicas*) [ "$FAILURE" = lookup ] && exit 1; printf "%s" "$FALLBACK";;\n'
         '    *-t4*) [ "$FAILURE" = digest ] && printf "wrong-image" || printf "img@sha256:%s" "$DIGEST";;\n'
@@ -1280,10 +1306,7 @@ def test_rollout_verify_waits_for_a_serving_t4_fallback(tmp_path, fallback_repli
     kubectl.chmod(0o755)
     (tmp_path / 'python3').write_text('#!/bin/sh\ntouch "$REPORTED"\n')
     (tmp_path / 'python3').chmod(0o755)
-    script = step['run']
-    if failure == 'budget':
-        # Exercise the deadline without waiting for a real 40-minute rollout.
-        script = script.replace('rollout_deadline=$((SECONDS + ${rollout_timeout%s}))', 'rollout_deadline=$SECONDS')
+    script = ROLLOUT_STUBS + step['run']
     result = subprocess.run(
         ['bash', '-e', '-c', script],
         env={
@@ -1300,13 +1323,16 @@ def test_rollout_verify_waits_for_a_serving_t4_fallback(tmp_path, fallback_repli
             'FAILURE': failure,
             'REPORTED': str(reported),
         },
+        timeout=10,
         capture_output=True,
         text=True,
     )
     should_fail = failure == 'lookup' or (fallback_replicas == '2' and bool(failure))
     assert result.returncode == int(should_fail), result.stdout + result.stderr
-    assert reported.exists() != should_fail
-    if failure == 'lookup' or (fallback_replicas == '2' and failure == 'budget'):
+    assert reported.exists() == (not should_fail or failure in ('rollout', 'budget'))
+    if fallback_replicas == '2' and failure == 'budget':
+        assert 'timed out waiting for deploy/synthetic-batch-pipeline-worker-t4' in result.stderr
+    if failure == 'lookup':
         expected = []
     assert log.read_text().splitlines() == ['synthetic-batch-pipeline-worker', *expected]
 

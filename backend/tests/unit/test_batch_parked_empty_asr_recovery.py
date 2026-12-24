@@ -1,6 +1,7 @@
 """#28410: bounded, default-off recovery of parked never-attempted non-language empty_asr units."""
 
 from copy import deepcopy
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -25,13 +26,16 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (
     row,
     setup,  # noqa: F401  # pyright: ignore[reportUnusedImport]
 )
+from utils import play_billing
 from utils.batch_pipeline import quarantine_recovery as module
+from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.contracts import vad_receipt
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS
 from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery
 from utils.observability.stt_cap_dispatch import DispatchPath
 
 DAY = 86400.0
+REAL_CLASSIFY = upload_entitlement.classify
 NOW = 200 * DAY
 SESSION_URI = 'gs://based-hardware-batch-pipeline-staging/session-staging/synthetic.enc#1'
 KEPT_URI = 'gs://based-hardware-batch-pipeline-staging/owners/synthetic/unit/audio.enc#1'
@@ -105,6 +109,7 @@ def parked(setup, monkeypatch):  # noqa: F811
     monkeypatch.setattr(module, 'recovery_candidates', Mock(return_value=[]))
     monkeypatch.setattr(module, 'fresh_recovery_candidates', Mock(return_value=[]))
     monkeypatch.setattr(module, 'sync_allowed', Mock(return_value=True))
+    monkeypatch.setattr(module.upload_entitlement, 'classify', Mock(return_value='paid'))
     recovery.dispatch = Mock(return_value='queued')
     return SimpleNamespace(
         client=client,
@@ -869,3 +874,152 @@ def test_sync_allowed_exception_leaves_parked_and_returns_held(parked, monkeypat
     assert row(parked.client) == before
     unpark_spy.assert_not_called()
     parked.recovery.dispatch.assert_not_called()
+
+
+@pytest.mark.parametrize('plan', ['free', 'trial', 'unknown'])
+def test_only_a_paid_owner_is_retried_and_others_stay_untouched_at_no_hourly_cost(parked, monkeypatch, plan):
+    template = deepcopy(row(parked.client))
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST', f'{parked.owner},paid-owner')
+    for sid, owner in (('u-00', parked.owner), ('u-01', parked.owner), ('u-02', 'paid-owner')):
+        _clone_unit(parked.client, template, sid, owner_id=owner)
+        parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', sid)])
+    before = deepcopy(parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')])
+    classify = Mock(side_effect=lambda uid: 'paid' if uid == 'paid-owner' else plan)
+    monkeypatch.setattr(module.upload_entitlement, 'classify', classify)
+    switch_on(monkeypatch, owners='*', max_per_hour=1)
+    before_unpaid = counted('unpaid')
+
+    summary = parked.recovery._recover_parked_empty_asr(NOW, 8)
+
+    assert summary == {'unpaid': 2, 'queued': 1}
+    assert counted('unpaid') - before_unpaid == 2
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')] == before
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-02')]['state'] == 'quarantined'
+    # The one hourly slot went to the paid row, and one owner costs one plan lookup.
+    control = parked.client.rows[CONTROL]
+    assert control['hour_count'] == 1 and control['after'] == 'u-02'
+    assert [c.args[0] for c in classify.call_args_list] == [parked.owner, 'paid-owner']
+
+
+@pytest.mark.parametrize('phase,outcome', [('freeTrial', 'unpaid'), ('basePrice', 'queued')])
+def test_a_live_play_trial_is_not_a_paid_owner(parked, monkeypatch, phase, outcome):
+    """The row Play billing stores, through the real classifier: active paid plan, trial named only by its end."""
+    parked_empty_job(row(parked.client))
+    before = deepcopy(row(parked.client))
+    now = int(time.time())
+    state = play_billing.PlayState(
+        state=play_billing.STATE_ACTIVE,
+        product_id='omi_pro',
+        base_plan_id='monthly',
+        offer_id='trial',
+        expiry=now + 3 * 86400,
+        start=now - 86400,
+        auto_renewing=True,
+        acknowledged=True,
+        obfuscated_account_id=None,
+        linked_token=None,
+        test_purchase=False,
+        offer_phase=phase,
+    )
+    stored = Mock(return_value=play_billing.play_subscription(state, now))
+    _, policy = upload_entitlement.subscription_policy()
+    monkeypatch.setattr(upload_entitlement, 'classify', REAL_CLASSIFY)
+    monkeypatch.setattr(
+        upload_entitlement,
+        'subscription_policy',
+        lambda: (SimpleNamespace(get_user_valid_subscription=stored), policy),
+    )
+    switch_on(monkeypatch, owners='*')
+
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {outcome: 1}
+    if outcome == 'unpaid':
+        assert row(parked.client) == before
+        assert parked.client.rows[CONTROL].get('hour_count') is None
+
+
+def test_plan_lookup_error_leaves_the_row_parked_and_moves_the_cursor_past_it(parked, monkeypatch):
+    template = deepcopy(row(parked.client))
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
+    for index in range(70):
+        sid = f'u-{index:02d}'
+        _clone_unit(parked.client, template, sid, owner_id=parked.owner)
+        parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', sid)])
+    before = deepcopy(parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')])
+    # The real classifier, with its entitlement source failing.
+    monkeypatch.setattr(upload_entitlement, 'classify', REAL_CLASSIFY)
+    monkeypatch.setattr(upload_entitlement, 'subscription_policy', Mock(side_effect=RuntimeError('unavailable')))
+    switch_on(monkeypatch, owners='*')
+
+    summary = parked.recovery._recover_parked_empty_asr(NOW, 8)
+
+    assert summary == {'unpaid': 16}
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')] == before
+    control = parked.client.rows[CONTROL]
+    assert control['after'] == 'u-15' and control.get('hour_count') is None
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {'unpaid': 16}
+    assert parked.client.rows[CONTROL]['after'] == 'u-31'
+
+
+def parked_walk(parked, at):
+    """One pass of a freshly elected leader at ``at``; returns how many parked pages it read."""
+    leader = QuarantineRecovery(parked.store, parked.artifacts, stt=parked.stt, clock=lambda: at)
+    leader.dispatch = Mock(return_value='queued')
+    parked.query.reset_mock()
+    leader.sweep()
+    return parked.query.call_count
+
+
+def many_unpaid(parked, monkeypatch, count):
+    template = deepcopy(row(parked.client))
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
+    for idx in range(count):
+        _clone_unit(parked.client, template, f'u-{idx:04d}')
+    monkeypatch.setattr(module.upload_entitlement, 'classify', Mock(return_value='free'))
+    switch_on(monkeypatch, owners='*')
+
+
+def test_finished_walk_waits_a_day_from_its_start_across_leaders(parked, monkeypatch):
+    many_unpaid(parked, monkeypatch, 3)
+    assert parked_walk(parked, NOW) == 1
+    assert parked.client.rows[CONTROL]['walk_complete'] is True
+    stored = deepcopy(parked.client.rows[CONTROL])
+    assert parked_walk(parked, NOW + 5) == 0
+    assert parked_walk(parked, NOW + DAY - 1) == 0
+    assert parked.client.rows[CONTROL] == stored
+    assert parked_walk(parked, NOW + DAY) == 1
+    assert parked.client.rows[CONTROL]['walk_started_at'] == NOW + DAY
+
+
+def test_walk_in_progress_carries_on_past_a_day_and_keeps_its_start(parked, monkeypatch):
+    many_unpaid(parked, monkeypatch, 40)  # 16 attempts a pass: three passes
+    assert parked_walk(parked, NOW) == 1
+    assert parked.client.rows[CONTROL]['walk_complete'] is False
+    assert parked_walk(parked, NOW + 2 * DAY) == 1
+    assert parked.query.call_args.kwargs['after_id'] == 'u-0015'
+    assert parked_walk(parked, NOW + 2 * DAY + 5) == 1
+    assert parked.client.rows[CONTROL]['walk_complete'] is True
+    assert parked.client.rows[CONTROL]['walk_started_at'] == NOW
+    assert parked_walk(parked, NOW + 2 * DAY + 10) == 1  # that walk started over a day ago
+
+
+@pytest.mark.parametrize('bad', [None, 'yesterday', True, float('nan'), float('inf'), NOW + 30 * DAY])
+def test_unreadable_walk_start_walks_once_and_records_it(parked, monkeypatch, bad):
+    many_unpaid(parked, monkeypatch, 3)
+    parked_walk(parked, NOW)
+    parked.client.rows[CONTROL]['walk_started_at'] = bad
+    assert parked_walk(parked, NOW + 5) == 1
+    assert parked.client.rows[CONTROL]['walk_started_at'] == NOW + 5
+    assert parked_walk(parked, NOW + 10) == 0
+
+
+def test_unpark_and_hourly_count_survive_the_walk_state(parked, monkeypatch):
+    switch_on(monkeypatch, owners='*')
+    assert parked_walk(parked, NOW) == 1
+    assert parked.client.rows[CONTROL]['hour_count'] == 1
+    _clone_unit(parked.client, row(parked.client), 'later')
+    parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', 'later')])
+    assert parked.recovery.protocol.unpark_empty_asr('later', parked.owner, clock=lambda: NOW) == 'unparked'
+    control = parked.client.rows[CONTROL]
+    assert (control['walk_started_at'], control['walk_complete'], control['hour_count']) == (NOW, True, 2)
+    assert parked_walk(parked, NOW + 5) == 0

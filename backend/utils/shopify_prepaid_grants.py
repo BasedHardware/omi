@@ -67,22 +67,22 @@ def _verified_order(raw_body: bytes, hmac_header: Optional[str]) -> dict:
     return order
 
 
-def eligible_units(order: dict, mode_value: str) -> list[tuple[str, str]]:
-    """``(grant_id, sku)`` for each eligible unit: ``{order_id}_{line_item_id}_{unit}``, unit counted from 1."""
-    skus = grant_config.eligible_skus(mode_value)
+def eligible_units(order: dict, mode_value: str) -> list[tuple[str, str, str, int]]:
+    """``(grant_id, canonical_key, plan, days)`` per eligible unit: ``{order_id}_{line_item_id}_{unit}``."""
     order_id = str(order['id'])
-    units: list[tuple[str, str]] = []
+    units: list[tuple[str, str, str, int]] = []
     for index, item in enumerate(order.get('line_items') or []):
         if not isinstance(item, dict):
             continue
-        sku = (item.get('sku') or '').strip()
-        if sku not in skus:
+        resolved = grant_config.resolve_line_item_grant(item, mode_value)
+        if resolved is None:
             continue
+        grant_key, plan, days = resolved
         line_id = str(item.get('id') or index)
         quantity = item.get('quantity')
         count = quantity if isinstance(quantity, int) and not isinstance(quantity, bool) else 1
         for unit in range(1, min(max(count, 0), MAX_UNITS_PER_LINE) + 1):
-            units.append((f'{order_id}_{line_id}_{unit}', sku))
+            units.append((f'{order_id}_{line_id}_{unit}', grant_key, plan, days))
     return units
 
 
@@ -101,17 +101,49 @@ def claim_link(raw_token: str) -> str:
     return f'{grant_config.CLAIM_URL}?token={raw_token}'
 
 
-def _email_html(raw_token: str) -> str:
+def _term_label(days: int) -> str:
+    if days == 30:
+        return 'one month'
+    if days == 90:
+        return '3 months'
+    if days == 365:
+        return '1 year'
+    if days == 730:
+        return '2 years'
+    months = max(1, round(days / 30)) if days > 0 else 1
+    return 'one month' if months == 1 else f'{months} months'
+
+
+def _email_subject(days: int, *, is_free_pilot: bool) -> str:
+    if days == 30 and is_free_pilot:
+        return 'Your free month of Omi Pro'
+    if days == 30:
+        return 'Your month of Omi Pro'
+    return f'Your {_term_label(days)} of Omi Pro'
+
+
+def _email_html(raw_token: str, *, days: int = 30, is_free_pilot: bool = True) -> str:
+    if days == 30 and is_free_pilot:
+        return (
+            '<p>Thanks for your Omi order. It includes one month of Omi Pro, on us.</p>'
+            f'<p><a href="{claim_link(raw_token)}">Claim your free month of Omi Pro</a></p>'
+            f'<p>Or open Omi \u2192 Restore Purchases \u2192 Enter code: <strong>{raw_token}</strong></p>'
+            '<p>Open the link on the phone where you use the Omi app and sign in. '
+            'If you sign in to Omi with this email address, your month is added automatically.</p>'
+        )
+    term = _term_label(days)
     return (
-        '<p>Thanks for your Omi order. It includes one month of Omi Pro, on us.</p>'
-        f'<p><a href="{claim_link(raw_token)}">Claim your free month of Omi Pro</a></p>'
+        f'<p>Thanks for your Omi order. It includes {term} of Omi Pro.</p>'
+        f'<p><a href="{claim_link(raw_token)}">Claim your {term} of Omi Pro</a></p>'
         f'<p>Or open Omi \u2192 Restore Purchases \u2192 Enter code: <strong>{raw_token}</strong></p>'
         '<p>Open the link on the phone where you use the Omi app and sign in. '
-        'If you sign in to Omi with this email address, your month is added automatically.</p>'
+        'If you sign in to Omi with this email address, your plan is added automatically.</p>'
     )
 
 
-def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
+def send_claim_email(
+    grant_id: str, to_email: str, raw_token: str, *, days: int = 30, is_free_pilot: bool = True
+) -> bool:
     """One transactional Resend email per grant token. Resend dedupes retries of the same token."""
     api_key = (os.environ.get(grant_config.RESEND_KEY_ENV) or '').strip()
     if not api_key:
@@ -120,8 +152,8 @@ def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
     payload = {
         'from': f'Omi <{LIFECYCLE_FROM_ADDRESS}>',
         'to': [to_email],
-        'subject': 'Your free month of Omi Pro',
-        'html': _email_html(raw_token),
+        'subject': _email_subject(days, is_free_pilot=is_free_pilot),
+        'html': _email_html(raw_token, days=days, is_free_pilot=is_free_pilot),
     }
     # A resend after a failure carries a fresh token, so it needs its own key.
     idempotency_key = f'shopify-grant-{grant_id}-{grant_config.token_hash(raw_token)[:16]}'
@@ -146,14 +178,14 @@ def send_claim_email(grant_id: str, to_email: str, raw_token: str) -> bool:
     return True
 
 
-def _email_grant(grant_id: str, email: str, raw_token: str) -> bool:
+def _email_grant(grant_id: str, email: str, raw_token: str, *, days: int = 30, is_free_pilot: bool = True) -> bool:
     """Send the claim email; True only when it went out and the grant still stores its token.
 
     A concurrent redelivery can rotate the token while this send is in flight. Then this email's token is dead,
     so it must not mark the grant 'sent' (which would block every later rotation); the webhook answers 502 and a
     redelivery mails a live token.
     """
-    sent = send_claim_email(grant_id, email, raw_token)
+    sent = send_claim_email(grant_id, email, raw_token, days=days, is_free_pilot=is_free_pilot)
     try:
         current = grants_db.set_email_status_if_token(
             grant_id, 'sent' if sent else 'failed', grant_config.token_hash(raw_token)
@@ -187,8 +219,8 @@ def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
     order_id = str(order['id'])
     created = 0
     unsent = 0
-    for grant_id, sku in units:
-        plan, days = grant_config.SKU_GRANTS[sku]
+    for grant_id, sku, plan, days in units:
+        is_free_pilot = sku in grant_config.PILOT_SKUS
         raw_token = grant_config.new_claim_token()
         token_hash = grant_config.token_hash(raw_token)
         document: dict[str, Any] = {
@@ -212,12 +244,12 @@ def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
                 # Redelivery: resend only an unsent claim, under a fresh token.
                 if live and email and grants_db.rotate_claim_token(grant_id, token_hash):
                     logger.info('shopify grant email resend grant=%s order=%s', grant_id, order_id)
-                    unsent += not _email_grant(grant_id, email, raw_token)
+                    unsent += not _email_grant(grant_id, email, raw_token, days=days, is_free_pilot=is_free_pilot)
                 continue
         created += 1
         logger.info('shopify grant recorded grant=%s order=%s sku=%s mode=%s', grant_id, order_id, sku, mode_value)
         if live and email:
-            unsent += not _email_grant(grant_id, email, raw_token)
+            unsent += not _email_grant(grant_id, email, raw_token, days=days, is_free_pilot=is_free_pilot)
     if unsent:
         raise WebhookError(502, 'claim email not sent')
     return {'status': 'recorded', 'grants': created}
@@ -258,8 +290,8 @@ def _pick(rows: list[tuple[str, dict]], count: int, refund_id: Optional[str]) ->
 
 def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple[str, Optional[str]]]:
     """``(grant_id, refund_id)`` pairs. Cancelled or fully refunded: every grant. A partial refund revokes
-    one grant per refunded unit of its grant line (or of the Omi hardware); other lines and
-    shipping-only refunds keep every grant."""
+    one grant per refunded unit of its grant line. Hardware returns revoke only bundled free
+    months. Other lines and shipping-only refunds keep every grant."""
     if payload.get('cancelled_at') or payload.get('financial_status') in FULL_REFUND_STATUSES:
         return [(grant_id, None) for grant_id, _ in rows]
     chosen: dict[str, Optional[str]] = {}
@@ -274,12 +306,21 @@ def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple
             line_item: dict = raw_line_item if isinstance(raw_line_item, dict) else {}
             line_id = entry.get('line_item_id', line_item.get('id'))
             sku = (line_item.get('sku') or '').strip().lower()
+            raw_variant = line_item.get('variant_id')
+            variant_key = (
+                f'{grant_config.VARIANT_KEY_PREFIX}{str(raw_variant).strip()}'.lower()
+                if raw_variant is not None and not isinstance(raw_variant, bool)
+                else ''
+            )
             if sku == HARDWARE_SKU:
                 hardware += _quantity(entry)
                 continue
             for grant_id, grant in rows:
-                if (line_id is not None and str(line_id) == _grant_line(grant_id)) or (
-                    sku and sku == (grant.get('sku') or '').strip().lower()
+                grant_sku = (grant.get('sku') or '').strip().lower()
+                if (
+                    (line_id is not None and str(line_id) == _grant_line(grant_id))
+                    or (sku and sku == grant_sku)
+                    or (variant_key and variant_key == grant_sku)
                 ):
                     line = _grant_line(grant_id) or grant_id
                     per_line[line] = per_line.get(line, 0) + _quantity(entry)
@@ -289,8 +330,10 @@ def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple
             line_rows = [row for row in open_rows if (_grant_line(row[0]) or row[0]) == line]
             for grant_id in _pick(line_rows, count, refund_id):
                 chosen[grant_id] = refund_id
-        open_rows = [row for row in rows if row[0] not in chosen]
-        for grant_id in _pick(open_rows, hardware, refund_id):
+        free_months = [
+            row for row in open_rows if row[0] not in chosen and row[1].get('sku') in grant_config.PILOT_SKUS
+        ]
+        for grant_id in _pick(free_months, hardware, refund_id):
             chosen[grant_id] = refund_id
     return list(chosen.items())
 
@@ -336,7 +379,7 @@ def after_claim(uid: str) -> None:
 
 
 def _claimable_in_mode(grant: dict, mode_value: str) -> bool:
-    return grant.get('sku') in grant_config.eligible_skus(mode_value) and not grant.get('shadow')
+    return grant.get('sku') in grant_config.eligible_grant_keys(mode_value) and not grant.get('shadow')
 
 
 def claim_with_token(uid: str, raw_token: str) -> dict:

@@ -36,7 +36,7 @@ from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -63,12 +63,13 @@ from database.sync_record_wait_cache import (
     remember_coverage_wait,
     remember_recovery_waits,
 )
+from utils.batch_pipeline import record_wal_device_shadow
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
-from utils.batch_pipeline.missing_job_retry import pending_job_route
+from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
@@ -904,6 +905,19 @@ async def _registered_record_response(
         or row.get('source') != source
         or row.get('client_device_id') != client_device_id
     ):
+        if expired and not row.get('deleted') and row.get('source') == source:
+            # Only the device differs. Count what the server holds; the answer never changes.
+            await record_wal_device_shadow.observe(
+                store=store,
+                uid=uid,
+                cid=conversation_id,
+                content_id=content_id,
+                paths=paths,
+                source=source,
+                device=client_device_id,
+                session_id=recording_session_id,
+                artifacts=lambda: artifacts_for(store),
+            )
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
@@ -946,7 +960,7 @@ async def _registered_record_response(
         job_route = (
             expired
             and recording_session_id
-            and not (jobs or prior or coalesced or replay_pin or coverage_recovery_handle)
+            and not (jobs or prior or coalesced or coverage_recovery_handle)
             and pending_job_route(
                 tx,
                 uid,
@@ -1019,7 +1033,9 @@ async def _registered_record_response(
                 outcome = 'skip_missing_binding'
             elif not rollover_target or rollover_target != conversation_id:
                 outcome = rollover_skip or 'skip_target'
-            elif replay_pin is not None:
+            elif replay_pin is not None and not (
+                rollover_s1 and rollover_unsigned is not None and rollover_unsigned.matches_moved_owner(uid, replay_pin)
+            ):
                 outcome = 'skip_pin_or_checkpoint'
             elif prior:
                 outcome = 'skip_prior'
@@ -1033,7 +1049,7 @@ async def _registered_record_response(
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif rollover_unsigned is not None and not (rollover_s1 and selected_unsigned_owner(uid)):
+            elif rollover_unsigned is not None and not (rollover_s1 and rollover_unsigned.selected(uid)):
                 outcome = 'skip_not_selected'
             elif (
                 rollover_unsigned is None
@@ -1061,7 +1077,9 @@ async def _registered_record_response(
                     response = start_response(status)
                     if outcome == 'stored':
                         handoff_committed()
-                        upload_response_attribution.mark_rollover(response, 'stored', s1=True)
+                        upload_response_attribution.mark_rollover(
+                            response, 'stored', s1=True, unsigned=rollover_unsigned is not None
+                        )
                         return response
                     receipt_replayed()
                     upload_response_attribution.mark_rollover(
@@ -1161,14 +1179,15 @@ async def _registered_record_response(
             coalesced=coalesced,
             expired=expired,
             gap_fill=replay_pin is None,
-            wait_for_jobs=bool(job_route),
+            wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
         )
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs
+            and job_route
             and before_coverage is not None
-            and retry_partial_selected(content)
+            and (replay_pin is None and retry_partial_selected(content))
         ):
             from utils.batch_pipeline.retry_partial_upload import attempt
 
@@ -1533,13 +1552,11 @@ async def _answer_registered_upload(
             if acked:
                 return covered_response()
         if expired:
-            if wait_for_jobs:
+            owner = (uid, conversation_id, source, client_device_id)
+            path = 'conversation' if wait_for_jobs else await unadmitted_wait(store, *owner)
+            if path:
                 return _pending(
-                    RecordUploadWait.RECORD_JOBS_MISSING,
-                    content,
-                    path='conversation',
-                    memo='off',
-                    waiting_for_jobs=True,
+                    RecordUploadWait.RECORD_JOBS_MISSING, content, path=path, memo='off', waiting_for_jobs=True
                 )
             return _custody_conflict(RecordUploadWait.RECORD_JOBS_MISSING)
         return await conversation_pending(RecordUploadWait.RECORD_JOBS_MISSING, uid, conversation_id)

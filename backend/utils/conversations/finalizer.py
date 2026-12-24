@@ -29,8 +29,10 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.sync.processing_hold import ProcessingDeferred
 from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
+from database import finalization_tasks
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
+from database.go_conversation_purge import go_bound
 from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
@@ -60,6 +62,7 @@ from utils.conversations.process_conversation import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     extract_memories,
     process_conversation,
+    replay_finalization_tasks,
     save_structured_vector,
 )
 from utils.conversations import lifecycle as lifecycle_service
@@ -180,6 +183,22 @@ async def _await_live_archive_commit(uid: str, conversation_id: str, conversatio
             break
         conversation_data = latest
     return conversation_data
+
+
+async def _wait_for_audio(
+    job_id: str, dispatch_generation: int, lease_epoch: int
+) -> ConversationFinalizationDisposition:
+    """Yield the lease without spending an attempt; the job and the held audio stay untouched."""
+    yielded = await run_blocking(
+        db_executor,
+        finalization_jobs_db.mark_finalization_retryable,
+        job_id,
+        dispatch_generation,
+        lease_epoch,
+        finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+        count_attempt=False,
+    )
+    return ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
 
 
 async def finalize_persisted_conversation(
@@ -307,19 +326,7 @@ async def _finalize_admitted_conversation(
             logger.info('event=server_batch_finalization outcome=discarded')
             return ConversationFinalizationDisposition.discarded
         if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
-            # Yield the lease without spending an attempt; the job and the held audio stay untouched.
-            yielded = await run_blocking(
-                db_executor,
-                finalization_jobs_db.mark_finalization_retryable,
-                finalization_job_id,
-                dispatch_generation,
-                lease_epoch,
-                finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
-                count_attempt=False,
-            )
-            return (
-                ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
-            )
+            return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
                 raise ServerBatchArchiveNotClosed('server batch archive is not closed')
@@ -331,6 +338,9 @@ async def _finalize_admitted_conversation(
                 (conversation_data.get('external_data') or {}).get('recording_session_id'),
                 allow_empty_server_batch=True,
             ):
+                if await run_blocking(db_executor, go_bound, uid, conversation_id):
+                    # Go still transcribes an upload for this row. A recheck finds its words, or an unbound empty row.
+                    return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
                 raise RuntimeError('server batch empty cleanup fenced')
             return ConversationFinalizationDisposition.fenced
         # No preview to enrich. Reserve batch before terminalizing this generation;
@@ -629,8 +639,8 @@ async def _finalize_admitted_conversation(
         if fanout['status'] != 'claimed':
             raise ConversationFinalizationError('fanout_lease_conflict')
 
-        # Emit the processing bundle, or replay memory extraction, only behind
-        # the winning claim. Summary indexing is independent of intelligence.
+        # Run the processing bundle or replay memory and pending task capture
+        # only behind the winning claim. Summary indexing is independent of intelligence.
         # TERMINAL_NO_DERIVED_EFFECTS suppresses only that intelligence bundle,
         # the empty-bundle memory fallback, and third-party app webhooks. Capture
         # receipt, keyframes, and arrival intent are not derived intelligence
@@ -642,8 +652,16 @@ async def _finalize_admitted_conversation(
         stage = 'derived_effects'
         from utils.conversations.demand_processing import lazy_enrichment_enabled
 
+        # Keep this job on the eager path even after capture commits and a
+        # downstream failure forces another replay under a different rollout.
+        owns_capture = (
+            conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id
+            or conversation_data.get(finalization_tasks.CAPTURE_OWNER) == finalization_job_id
+            or getattr(conversation, '_pending_task_capture', None) == finalization_job_id
+        )
         lazy_effects = (
-            lazy_enrichment_enabled(uid)
+            not owns_capture
+            and lazy_enrichment_enabled(uid)
             and not skip_derived_effects
             and not conversation.discarded
             and not is_server_minimum(conversation)
@@ -709,6 +727,11 @@ async def _finalize_admitted_conversation(
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
+            if conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id:
+                stage = 'task_capture'
+                await run_blocking(
+                    lifecycle_executor(uid), replay_finalization_tasks, uid, conversation, trigger, finalization_job_id
+                )
         stage = 'integrations'
         if not skip_derived_effects:
             await trigger_external_integrations(
