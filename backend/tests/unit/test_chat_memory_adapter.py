@@ -116,7 +116,7 @@ def test_chat_default_memory_adapter_keeps_expired_unadjudicated_short_term_and_
     db_client = _FirestoreFake(docs)
     result = search_memory_default_chat_memories_text(uid='u1', query='coffee', limit=10, db_client=db_client, now=now)
     assert db_client.document_get_paths == ['users/u1/memory_control/state']
-    assert db_client.collection_paths == ['users/u1/memory_items']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
     assert result is not None
     assert result.startswith("Found 3 memory default memories matching 'coffee':")
     assert 'content_quoted="coffee fresh short term"' in result
@@ -185,7 +185,7 @@ def test_chat_default_memory_adapter_ignores_retired_mode_and_honors_explicit_gr
         search_memory_default_chat_memories_text(uid='u1', query='coffee', limit=10, db_client=grantless_db, now=now)
         is None
     )
-    assert disabled_db.collection_paths == ['users/u1/memory_items']
+    assert disabled_db.collection_paths == ['users/u1/memory_items', 'users']
     assert grantless_db.collection_paths == []
 
 
@@ -427,3 +427,18 @@ def test_chat_get_memories_memory_list_decision_matches_search_denied_empty_and_
     assert denied.should_use_legacy_fallback is False
     assert denied.text == 'No memories available for this request.'
     assert denied_db.collection_paths == []
+
+
+def test_chat_search_omits_only_memory_from_a_marked_conversation():
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    docs = {
+        'users/u1/memory_control/state': _enabled_rollout_doc(),
+        'users/u1/deleted_conversations/removed-source': {},
+    }
+    for key in ('kept', 'removed'):
+        item = _memory_item(key, now=now, content=f'coffee {key}')
+        docs[f'users/u1/memory_items/{key}'] = _stored_item(item)
+    result = search_memory_default_chat_memories_text(
+        uid='u1', query='coffee', limit=10, db_client=_FirestoreFake(docs), now=now
+    )
+    assert 'coffee kept' in result and 'coffee removed' not in result

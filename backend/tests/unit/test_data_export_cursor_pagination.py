@@ -180,7 +180,7 @@ def test_export_checks_delete_intent_on_each_page_before_hydration(monkeypatch, 
     hydrated, observed, pages = [], [], []
     markers = SimpleNamespace(document=lambda cid: cid)
 
-    def lookup(refs, field_paths):
+    def lookup(refs, field_paths, **kwargs):
         assert field_paths == ['id']
         pages.append(refs)
         return [
@@ -197,9 +197,10 @@ def test_export_checks_delete_intent_on_each_page_before_hydration(monkeypatch, 
         'uid', batch_size=2, include_recordings=True, on_read=observed.append
     )
     if missing:
-        with pytest.raises(RuntimeError, match='Incomplete export deletion check'):
+        with pytest.raises(conversations_db.conversation_markers.ConversationMarkersUnavailable):
             list(rows)
         assert not hydrated
+        assert pages == [['doc-0', 'doc-1']] * 2
         return
     assert [row['id'] for row in rows] == ['doc-0', 'doc-2'] == hydrated
     assert observed[1] == {'id': 'doc-1', 'deleted': True}

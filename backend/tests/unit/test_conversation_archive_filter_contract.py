@@ -492,6 +492,7 @@ def test_sources_omitted_preserves_legacy_filter_chain(conversations_db):
 def test_hosted_mcp_list_uses_transcript_and_photo_free_projection(conversations_db, monkeypatch, gate):
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
     module, pages_module, firestore = conversations_db
+    monkeypatch.setattr(pages_module, "deleted_ids", lambda uid, ids, **kwargs: set())
     firestore.rows = [
         {
             **_conversation("conversation-1", created_at=1, source="omi"),
