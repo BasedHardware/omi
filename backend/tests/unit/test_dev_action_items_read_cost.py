@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 from database import action_items as items
+from database import conversation_markers
 from database.firestore_document_probe import _record
 from dependencies import ApiKeyAuth
 from routers import developer
@@ -126,6 +127,9 @@ def endpoint(monkeypatch):
         )
     )
     monkeypatch.setattr(items, 'db', db)
+    # The list query ledger excludes the separate live source checks.
+    state.markers = Mock(return_value=set())
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', state.markers)
     monkeypatch.setattr(cache, '_client', FakeRedis())
     monkeypatch.setattr(cache, 'submit_with_context', immediate_population)
     monkeypatch.setattr(cache.action_item_versions, 'version', lambda uid: 'version-' + uid)
@@ -411,3 +415,24 @@ def test_arbitrary_large_accepted_offset_cannot_overflow_telemetry(endpoint):
         - before
         == 25001
     )
+
+
+def test_action_items_recheck_markers_on_cache_hit_and_origin(endpoint, monkeypatch):
+    client, state = endpoint
+    state.rows = [row(1), row(2, conversation_id=None)]
+    assert len(client.get(PATH).json()) == 2
+    before = read_count(state)
+    state.markers.return_value = {'conversation'}
+    assert [item['id'] for item in client.get(PATH).json()] == ['00002']
+    assert read_count(state) == before
+    assert state.markers.call_count == 2
+    for call in state.markers.call_args_list:
+        assert call.args == (state.uid, ['conversation'])
+        assert call.kwargs['budget'].route == 'developer-action-items'
+
+    state.markers.side_effect = conversation_markers.ConversationMarkersUnavailable()
+    assert client.get(PATH).status_code == 503
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    assert client.get(PATH).status_code == 503
+    state.markers.side_effect = None
+    assert [item['id'] for item in client.get(PATH).json()] == ['00002']

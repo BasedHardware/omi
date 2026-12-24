@@ -50,6 +50,7 @@ def _create_test_client() -> TestClient:
 
 @pytest.fixture(autouse=True)
 def _stub_share_email_data_layer(monkeypatch):
+    monkeypatch.setattr(conversations_router, 'deleted_ids', lambda uid, ids: set())
     state = {
         "visibility": "private",
         "doc_token": "token-1",

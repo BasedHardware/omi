@@ -125,9 +125,9 @@ holds at most 100 cards and stops early once its transcripts reach 1,000,000
 characters; `X-Next-Cursor` then
 resumes at the first card not returned, so paging to the end covers every
 listed conversation. A locked card carries `transcript_error: "paid_plan_required"`
-and no transcript; a card deleted between the two reads carries
-`transcript_error: "not_found"`. Without the parameter the response is
-unchanged.
+and no transcript. Both the REST list and the MCP tool omit cards deleted
+between listing and transcript retrieval. Continue with the returned cursor
+even when the page contains fewer cards than requested.
 
 The MCP tool `get_conversations` takes the same `include_transcript`, plus
 `format`, `max_segments` and `max_chars` per card; it pages within the tool's

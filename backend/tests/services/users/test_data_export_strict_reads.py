@@ -118,7 +118,7 @@ class _FakeDb:
         assert name == 'users'
         return _UsersCollection(self)
 
-    def get_all(self, refs, field_paths):
+    def get_all(self, refs, field_paths, **kwargs):
         assert field_paths == ['id']
         marked = {d['id'] for d in self.collections.get('deleted_conversations', [])}
         return [SimpleNamespace(id=cid, exists=cid in marked) for cid in refs]
