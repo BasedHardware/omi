@@ -119,7 +119,7 @@ LIVE_MANAGED_ENV_ALLOWLIST: dict[str, frozenset[str]] = {
     'backend-sync': frozenset(
         {
             'OMI_BACKEND_RELEASE_SHA',
-            'OMI_BACKEND_SYNC_WORKERS',  # Set by the separate release-owned worker qualification.
+            'OMI_BACKEND_SYNC_WORKERS',  # Retired; earlier releases left it on live revisions.
             'SYNC_BACKFILL_ORDER_UID_ALLOWLIST',
             'DREAM_AGENT_FULL_CONTEXT_UIDS',
         }

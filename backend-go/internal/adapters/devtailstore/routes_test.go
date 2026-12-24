@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/devtail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 func TestMemoryLifecycle(t *testing.T) {
@@ -103,7 +104,16 @@ func TestConversations(t *testing.T) {
 		t.Fatal(d)
 	}
 	f.request(t, remove, conversations+"/l", "", 402)
+	parts := []string{"live", "retired", transcriptparts.MarkerID}
+	for _, part := range parts {
+		f.seed(t, "conversations/c/transcript_parts/"+part, doc{"blob": []byte("part")})
+	}
 	f.request(t, remove, path, "", 200)
+	for _, part := range parts {
+		if f.b.Exists(t, "users/"+owner+"/conversations/c/transcript_parts/"+part) {
+			t.Fatalf("a transcript part survived its conversation: %s", part)
+		}
+	}
 	if len(f.cleaned) != 3 || !f.b.Exists(t, "users/"+owner+"/deleted_conversations/c") || f.b.Exists(t, "users/"+owner+"/conversations/c") {
 		t.Fatal("cleanup")
 	}

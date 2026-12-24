@@ -41,13 +41,7 @@ from dataclasses import asdict, replace
 from utils.stt import batch_language
 from utils.other.local_storage import LocalBlob, LocalStorageClient
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures('delayed_execution')]
-ERASURE_ON = '{"bpp_late_erasure_execute":100}'
-
-
-@pytest.fixture
-def delayed_execution(monkeypatch):
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(autouse=True)
@@ -918,48 +912,131 @@ def test_unanswered_delete_is_not_settled_by_a_retry_503_real_transport(monkeypa
         client.close()
 
 
-def test_post_window_sweep_erases_a_late_commit_and_keeps_unrelated_rows(plane, route, monkeypatch):
+def _other_owner_rows(plane):
+    key = hashlib.sha256(b'synthetic-unrelated-owner').hexdigest()
+    ref = plane.client.collection('batch_pipeline_prod_results').document(f'{plane.uid}-unrelated')
+    ref.set({'owner_key': key, 'conversation_id': 'late-a', 'segment_id': ref.id})
+    return ref
+
+
+def _late_writes(plane, cids, *, others):
+    for cid in cids:
+        plane.client.collection('batch_pipeline_prod_results').document(f'{plane.uid}-{cid}').set(
+            {'owner_key': plane.key, 'conversation_id': cid, 'segment_id': f'{plane.uid}-{cid}'}
+        )
+    for cid in others:
+        _seed_batch(plane, cid, mine=0, others=1)
+
+
+def test_delayed_pass_erases_a_day_of_late_writes_in_one_owner_traversal(plane, route, monkeypatch):
     from database import conversation_batch_purge_jobs as jobs
     from database import privacy_check_metrics
 
-    cid = 'synthetic-after-first-sweep'
-    monkeypatch.delenv('FIRESTORE_READ_LEVERS')
-    _delete(plane, route, cid)
-    [(immediate, generation)] = _reconcile(monkeypatch)
-    assert _quick(immediate, generation) == 'purged'
-    assert not plane.client.collection(jobs.COLLECTION).document(immediate).get().exists
+    cids = ['late-a', 'late-b', 'late-c']
+    for cid in cids:
+        _delete(plane, route, cid)
+    for immediate, generation in _reconcile(monkeypatch):
+        assert _quick(immediate, generation) == 'purged'
+    delayed = list(plane.client.collection(jobs.COLLECTION).stream())
+    assert len(delayed) == 3 and all(row.get('post_window') is True for row in delayed)
+    assert len({row.get('post_window_due_at').timestamp() % 86400 for row in delayed}) == 1, 'one owner, one slot'
+    assert _reconcile(monkeypatch) == []
 
-    # A write from an earlier in-flight attempt becomes visible after the
-    # first sweep has already removed its job. The delayed job is independent.
-    _seed_batch(plane, cid, mine=1, others=1)
-    assert _results_left(plane, cid) == 1
-    delayed, _ = jobs.post_window_job(plane.client, plane.uid, cid)
-    row = delayed.get().to_dict()
-    assert row['post_window'] is True
-    assert _reconcile(monkeypatch) == []
-    assert 'due_at' not in row
-    eligible_at = max(row['post_window_due_at'], row['post_window_started_at'] + jobs.POST_WINDOW_DELAY)
-    monkeypatch.setattr(jobs, '_now', lambda: eligible_at + timedelta(seconds=1))
-    assert _reconcile(monkeypatch) == []
-    assert _quick(delayed.id, 0) == 'superseded'
-    assert delayed.get().exists and _results_left(plane, cid) == 1
-    assert _pending_count('conversation_execution') == 1
-    rollback = '{"bpp_tokenless_write_cache":0,"bpp_late_erasure_execute":100}'
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', rollback)
-    assert parse_levers(rollback) == {'bpp_tokenless_write_cache': 0, 'bpp_late_erasure_execute': 100}
-    [(job, generation)] = _reconcile(monkeypatch)
-    assert job == delayed.id
+    # Writes from in-flight attempts become visible after the first pass removed its jobs.
+    _late_writes(plane, cids, others=['kept'])
+    unrelated = _other_owner_rows(plane)
+    now = datetime.now(timezone.utc) + timedelta(days=2)
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    [(leader, generation)] = _reconcile(monkeypatch)  # one dispatch for the owner
     completed = privacy_check_metrics.POST_WINDOW_SWEEPS.labels('conversation_deleted')
     before = completed._value.get()
-    assert _quick(job, generation) == 'purged'
-    assert _results_left(plane, cid) == 0
-    assert _results_left(plane, 'other-1') == 1
+    assert _quick(leader, generation) == 'purged'
+    assert [_results_left(plane, cid) for cid in cids] == [0, 0, 0]
+    assert _results_left(plane, 'other-0') == 1 and unrelated.get().exists
+    assert list(plane.client.collection(jobs.COLLECTION).stream()) == []
     assert completed._value.get() == before + 1
-    assert _quick(job, generation) == 'missing'
+
+
+def test_delayed_pass_notifies_every_member_and_keeps_all_jobs_if_the_last_notice_fails(plane, route, monkeypatch):
+    from database import batch_go_privacy
+    from database import conversation_batch_purge_jobs as jobs
+
+    cids = ['notice-a', 'notice-b', 'notice-c']
+    for cid in cids:
+        _delete(plane, route, cid)
+    for immediate, generation in _reconcile(monkeypatch):
+        assert _quick(immediate, generation) == 'purged'
+    sent, fail = [], [True]
+
+    def send(_target, payload, *, read_timeout=2):
+        sent.append(payload['conversation_id'])
+        if fail[0] and len(sent) == len(cids):
+            raise RuntimeError('synthetic notice failure')
+
+    monkeypatch.setattr(batch_go_privacy, 'in_privacy_scope', lambda _uid: True)
+    monkeypatch.setattr(batch_go_privacy, '_target', lambda: ('https://go.invalid', 'audience'))
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    now = datetime.now(timezone.utc) + timedelta(days=2)
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    [(leader, generation)] = _reconcile(monkeypatch)
+    with pytest.raises(RuntimeError, match='notice unavailable'):
+        _quick(leader, generation)
+    assert sorted(sent) == cids
+    assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 3
+
+    fail[0] = False
+    sent.clear()
+    now += timedelta(seconds=jobs.MAX_REDRIVE_SECONDS)
+    for job, generation in _reconcile(monkeypatch):
+        assert _quick(job, generation) == 'purged'
+    assert sorted(sent) == cids
+    assert list(plane.client.collection(jobs.COLLECTION).stream()) == []
+
+
+def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkeypatch):
+    from database import conversation_batch_purge_jobs as jobs
+    from database import legal_holds
+
+    cids = ['held-a', 'held-b']
+    for cid in cids:
+        _delete(plane, route, cid)
+    for immediate, generation in _reconcile(monkeypatch):
+        assert _quick(immediate, generation) == 'purged'
+    _late_writes(plane, cids, others=[])
+    legal_holds.place_legal_hold(plane.uid, issuer='admin')
+    now = datetime.now(timezone.utc) + timedelta(days=2)
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    [(leader, generation)] = _reconcile(monkeypatch)
+    assert _quick(leader, generation) == 'held'
+    assert [_results_left(plane, cid) for cid in cids] == [1, 1]
+    assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 2
+
+
+def test_delayed_pass_keeps_a_member_deleted_again_while_it_ran(plane, route, monkeypatch):
+    from database import conversation_batch_purge_jobs as jobs
+
+    cids = ['again-a', 'again-b']
+    for cid in cids:
+        _delete(plane, route, cid)
+    for immediate, generation in _reconcile(monkeypatch):
+        assert _quick(immediate, generation) == 'purged'
+    now = datetime.now(timezone.utc) + timedelta(days=2)
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    [(leader, generation)] = _reconcile(monkeypatch)
+    [follower] = [row for row in plane.client.collection(jobs.COLLECTION).stream() if row.id != leader]
+    real = jobs.finish_run
+
+    def rearm_then_finish(*args, **kwargs):
+        follower.reference.set({'arm_revision': 'deleted-again'}, merge=True)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, 'finish_run', rearm_then_finish)
+    assert _quick(leader, generation) == 'purged'
+    [left] = plane.client.collection(jobs.COLLECTION).stream()
+    assert left.id == follower.id and left.get('post_window_due_at') <= now
 
 
 def test_filtered_execution_scan_pages_past_tied_execute_at_rows(plane, monkeypatch):
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
     now = datetime.now(timezone.utc)
     execute_at = now - timedelta(minutes=20)
@@ -1527,20 +1604,15 @@ def test_account_opt_out_preserves_allowed_admitted_results(plane, monkeypatch, 
 
 
 @pytest.mark.parametrize('kind', ['result', 'audio'])
-def test_default_closed_sweep_keeps_proof_and_resumes_after_orphan_grace(plane, monkeypatch, tmp_path, kind):
+def test_sweep_first_run_after_orphan_grace_still_erases(plane, monkeypatch, tmp_path, kind):
     from database.batch_pipeline_staging import ORPHAN_GRACE, reap
 
-    monkeypatch.delenv('FIRESTORE_READ_LEVERS')
     client = plane.client
     user, receipt, blob = _register_pending_artifact(plane, monkeypatch, tmp_path, 'native', kind=kind)
     user.update({'private_cloud_sync_enabled': False})
     [intent] = client.collection(late_intents.COLLECTION).stream()
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
     _assert_commit_proof(intent)
-    assert reconcile(firestore_client=client) == {}
-    proof = intent.reference.get().to_dict()
-    assert proof['scope_verified'] is True and 'due_at' not in proof
-    assert _pending_count('artifact_execution') == 1
     user.update({'private_cloud_sync_enabled': True})
     deadline = receipt.get('write_pending_until')
     clock = [deadline + ORPHAN_GRACE + timedelta(seconds=1)]
@@ -1548,8 +1620,6 @@ def test_default_closed_sweep_keeps_proof_and_resumes_after_orphan_grace(plane, 
     storage = late_sweeps.create_storage_client
     mocked_storage = MagicMock(side_effect=storage)
     monkeypatch.setattr(late_sweeps, 'create_storage_client', mocked_storage)
-    assert reconcile(firestore_client=client) == {}
-    mocked_storage.assert_not_called()
     assert intent.reference.get().exists and receipt.reference.get().exists and blob.exists()
     if kind == 'result':
         client.collection('batch_pipeline_dev_jobs').document(receipt.get('segment_id')).update(
@@ -1562,13 +1632,12 @@ def test_default_closed_sweep_keeps_proof_and_resumes_after_orphan_grace(plane, 
     monkeypatch.setattr(
         late_sweeps, '_historical_scope', MagicMock(side_effect=AssertionError('proof must be durable'))
     )
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     for _ in range(8):
         if reconcile(firestore_client=client) == {'completed': 1}:
             break
         clock[0] += late_sweeps.PAGE_RETRY
     assert not intent.reference.get().exists
-    assert not blob.exists(), 'resuming the sweep must erase the staged object'
+    assert not blob.exists(), 'the late sweep must erase the staged object'
     assert not receipt.reference.get().exists
     assert retired['late_erasure_pending_until'] == deadline
     assert _pending_count('artifact_execution') == 0
@@ -1720,10 +1789,9 @@ def _stage_alias(store, artifacts, item, binding, now, *, require_artifacts):
 @pytest.mark.parametrize(
     'path', ['coalescing', 'reupload', 'alias-result', 'alias-audio-required', 'alias-audio-optional']
 )
-def test_paused_sweep_erases_artifact_after_reservation_retirement(plane, monkeypatch, tmp_path, path):
+def test_late_first_sweep_erases_artifact_after_reservation_retirement(plane, monkeypatch, tmp_path, path):
     from database.batch_pipeline_staging import ORPHAN_GRACE, artifact_id
 
-    monkeypatch.delenv('FIRESTORE_READ_LEVERS')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('BATCH_SOURCE_REUSE_ENABLED', 'true')
     bucket = 'synthetic-late-batch'
@@ -1772,22 +1840,19 @@ def test_paused_sweep_erases_artifact_after_reservation_retirement(plane, monkey
     assert reserved.create_time <= intent.get('changed_at') <= deadline
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
     _assert_commit_proof(intent)
-    assert reconcile(firestore_client=client) == {}
     user.update({'data_protection_level': 'standard'})
     retire()
     retired = receipt.get().to_dict()
     assert 'write_pending_until' not in retired and 'cleanup_after' not in retired
     clock = [deadline + ORPHAN_GRACE + timedelta(seconds=1)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
-    assert reconcile(firestore_client=client) == {}
     assert intent.reference.get().get('scope_verified') is True and blob.exists()
 
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     for _ in range(10):
         if reconcile(firestore_client=client) == {'completed': 1}:
             break
         clock[0] += late_sweeps.PAGE_RETRY
-    assert not blob.exists(), f'resuming the sweep must erase the {path} object'
+    assert not blob.exists(), f'the late sweep must erase the {path} object'
     assert not receipt.get().exists and not intent.reference.get().exists
     assert retired['late_erasure_pending_until'] == deadline
     if path == 'coalescing':
@@ -2027,7 +2092,6 @@ def test_account_recording_erasures_require_a_denial_at_the_policy_commit(plane,
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
     if path in {'history-unreadable', 'history-transient', 'unverified-retry'}:
-        monkeypatch.delenv('FIRESTORE_READ_LEVERS')
         monkeypatch.delenv('BATCH_PRIVACY_LATE_SWEEP_PERMANENT_ATTEMPTS', raising=False)
         before = _dead_letter_count('scope_history_unavailable')
 
@@ -2139,7 +2203,6 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
     receipt = reserved.reference
     deadline = reserved.get('write_pending_until')
     uri = reserved.get('uri')
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     time.sleep(0.005)  # Separate receipt creation from the millisecond-precision policy REQUEST_TIME.
     user.update({'private_cloud_sync_enabled': False})
     [intent] = client.collection(late_intents.COLLECTION).stream()
@@ -2174,7 +2237,6 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
     monkeypatch.setattr(late_sweeps, 'create_storage_client', storage_factory)
     mirror = MagicMock(return_value=0)
     monkeypatch.setattr(late_sweeps, 'purge_owner', mirror)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     clock = [cleanup_at + timedelta(seconds=1)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
     for _ in range(8):
@@ -2202,7 +2264,6 @@ def test_late_sweep_settles_purged_pending_receipt_after_retention_cleanup(plane
     store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
     receipt = reserved.reference
     deadline = reserved.get('write_pending_until')
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     time.sleep(0.005)  # Separate receipt creation from the millisecond-precision policy REQUEST_TIME.
     user.update({'private_cloud_sync_enabled': False})
     [intent] = client.collection(late_intents.COLLECTION).stream()
@@ -2242,7 +2303,6 @@ def test_late_sweep_settles_purged_pending_receipt_after_retention_cleanup(plane
     monkeypatch.setattr(late_sweeps, 'create_storage_client', storage_factory)
     mirror = MagicMock(return_value=0)
     monkeypatch.setattr(late_sweeps, 'purge_owner', mirror)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     clock = [cleanup_at + timedelta(seconds=1)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
     for _ in range(8):
@@ -2273,7 +2333,6 @@ def test_late_sweep_after_the_cleanup_owner_read_still_finds_its_receipt(plane, 
     store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
     receipt = reserved.reference
     deadline = reserved.get('write_pending_until')
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     monkeypatch.setenv('AUDIO_CLEANUP_HOLD_ENABLED', 'false')
 
     # Warm the owner read before any sweep exists for this owner; the receipt is not due yet.
@@ -2354,7 +2413,6 @@ def test_late_sweep_after_the_cleanup_owner_read_still_finds_its_receipt(plane, 
     monkeypatch.setattr(late_sweeps, 'create_storage_client', storage_factory)
     mirror = MagicMock(return_value=0)
     monkeypatch.setattr(late_sweeps, 'purge_owner', mirror)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
     for _ in range(8):
         outcomes = reconcile(firestore_client=client)
@@ -2919,6 +2977,7 @@ def copied_plane(monkeypatch, tmp_path):
     create and update time, as a managed import does. The policy Commit and the
     receipt reservation both close before the copy.
     """
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')  # the re-drive's --apply preflight
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('loopback emulator required; no cloud fallback')

@@ -143,6 +143,7 @@ overlay:
         # cannot recur). Activation gate met: every listen pod has run this code since 2026-11-22.
         # Rollback: set 'false' on backend-listen and backend-sync in one config train.
         LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
+        LISTEN_IDLE_HEARTBEAT_ENABLED: {value: 'false', category: ops_kill}
         BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
         HOME_TRANSCRIPTION_PRESENTATION_GATE: {value: 'true', category: ops_kill}
         HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
@@ -275,12 +276,6 @@ overlay:
           category: telemetry
         MENTOR_PIPELINE:
           value: cohort
-          category: rollout
-        SPEAKER_GROUPING_SHADOW:
-          value: 'off'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_PERCENT:
-          value: '0'
           category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
@@ -536,15 +531,6 @@ overlay:
         MENTOR_PIPELINE:
           value: cohort
           category: rollout
-        SPEAKER_GROUPING_SHADOW:
-          value: 'off'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
@@ -563,8 +549,9 @@ overlay:
           category: rollout
     config_map:
       entries:
-        # Keep the hold off until #29949 serves on every Ready Listen pod.
-        LIVE_AUDIO_HOLD_ENABLED: {source: literal, value: "false"}
+        # #29949 reached Listen on 2026-12-24 at 18:23Z and was verified on every Ready pod at 19:59Z.
+        # ops_kill rollback: set this key to "false" and roll Listen.
+        LIVE_AUDIO_HOLD_ENABLED: {source: literal, value: "true"}
         # 2026-12-10 (David): batch GPU final pass off. On David's 97 labelled owner clips the production
         # first pass beat it (right speaker 65 vs 40; owner missed 9 vs 26; noise as speech 3 vs 10) and it
         # completed ~63 corrections/day. Record: omi-workspace data/run-2026-12-10-speaker-firstpass-vs-final.
@@ -1126,12 +1113,6 @@ overlay:
             category: telemetry
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           OMI_SHAPED_AGENT_MODE:
             value: 'on'
@@ -1715,12 +1696,6 @@ overlay:
           MENTOR_PIPELINE:
             value: cohort
             category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
           LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED:
             value: 'true'
             category: rollout
@@ -2252,12 +2227,6 @@ overlay:
             category: rollout
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -2831,12 +2800,6 @@ overlay:
             category: rollout
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware

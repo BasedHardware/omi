@@ -800,13 +800,14 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
       bool firstChunkRecieved = false;
       await for (var chunk in _voiceReplyWithDeadline(file, source)) {
+        // A question for the Lead Agent gets no Omi reply; its confirmation is the routed result.
         if (!firstChunkRecieved &&
+            chunk.message?.routedToAgentName == null &&
             [
               MessageChunkType.message,
               MessageChunkType.data,
               MessageChunkType.done,
               MessageChunkType.think,
-              MessageChunkType.routedToAgent,
             ].contains(chunk.type)) {
           firstChunkRecieved = true;
           if (onFirstChunkRecived != null) {

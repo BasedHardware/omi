@@ -2558,6 +2558,7 @@ class CaptureController extends ChangeNotifier
           return;
         }
         // Start voice question session (new toggle mode)
+        unawaited(_acknowledgeButton(deviceId, link, level: _questionStartedPulse));
         debugPrint("Starting voice question session (toggle mode)");
         // Cut off any in-flight voice playback from a prior reply so the
         // new recording starts clean.
@@ -2572,7 +2573,6 @@ class CaptureController extends ChangeNotifier
         if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
 
         _startVoiceCommandTimeout(deviceId);
-        unawaited(_acknowledgeButton(deviceId, link));
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
