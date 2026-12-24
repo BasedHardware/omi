@@ -57,7 +57,7 @@ All 8 chat rules checked are absent from the mount before and present after. Tha
 
 ## Limits
 
-- **The cases are synthetic and small.** One author wrote the cases and the synonym list. The cases were committed first and the held-out split was not tuned on, but real questions will be less kind. Expect a smaller lift.
+- **The cases are synthetic and small.** One author wrote the cases and the synonym list. The cases were committed first and the held-out split was not tuned on, but real questions will be less kind. Expect a smaller lift. **Measured since:** on 50 unseen cases this version finds 37.1%, not 83.1% ([follow-up](2026-12-23-recall-on-unseen-questions.md)).
 - **Real overviews are longer** than these, so unrelated records will clear the coverage cutoff more often.
 - **12 of 20 traps still return something.** Each shares a real word with the question.
 - **Paraphrase misses remain**: about one in three, for example "how much to fix my car" when the summary says only "Honda". A word list cannot close this. Vectors can.
