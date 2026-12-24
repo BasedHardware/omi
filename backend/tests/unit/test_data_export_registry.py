@@ -91,7 +91,7 @@ def test_screen_data_is_not_exported():
         ('daily_summaries', summary, {'stats': {'memories_created': 1}}),
         ('desktop_daily_usage', usage, {'ptt_turns': 2}),
     ):
-        entry = registry.USER_COLLECTIONS[path]
+        entry = registry.WITHHELD.get(path) or registry.USER_COLLECTIONS[path]
         assert isinstance(entry, registry.Export)
         assert registry.decode_row('uid', entry, row) == kept
 
@@ -103,7 +103,7 @@ def test_encrypted_entity_summaries_and_video_transcripts_are_readable():
         ('files', {'video': video}, {'video': {'duration_seconds': 3, 'transcript': 'spoken words'}}),
         ('files', {'name': 'a.pdf', 'video': None}, {'name': 'a.pdf', 'video': None}),
     ):
-        entry = registry.USER_COLLECTIONS[path]
+        entry = registry.WITHHELD.get(path) or registry.USER_COLLECTIONS[path]
         assert isinstance(entry, registry.Export)
         assert registry.decode_row('uid', entry, stored) == readable
 
@@ -126,8 +126,7 @@ def test_edit_history_is_readable_and_repeats_no_stored_transcript():
             **journal_fences([edit], [(edit, None, raw)], None),
         },
     )
-    entry = registry.USER_COLLECTIONS['review_changes']
-    assert isinstance(entry, registry.Export)
+    entry = registry.WITHHELD['review_changes']
 
     row = registry.decode_row('uid', entry, stored)
 
@@ -140,8 +139,7 @@ def test_edit_history_is_readable_and_repeats_no_stored_transcript():
 
 def test_a_damaged_nested_value_leaves_no_ciphertext():
     damaged = {'summary': {'present': True, 'value': {'review_encrypted_v1': 'not-decryptable'}}}
-    entry = registry.USER_COLLECTIONS['review_changes']
-    assert isinstance(entry, registry.Export)
+    entry = registry.WITHHELD['review_changes']
     stored = {'id': 'c', **review_store.encode_doc('uid', {'edits': [{'before': damaged}]})}
     assert registry.decode_row('uid', entry, stored) == {'id': 'c', '$undecodable': True}
 

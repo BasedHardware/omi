@@ -306,6 +306,7 @@ def _yield_nested_records(uid: str, found: set[str], conversation_ids: Sequence[
 def _export_manifest(found: set[str]) -> JsonRecord:
     """What this user has that the file does not carry, by collection name only."""
     return {
+        'about': registry.ABOUT,
         'left_out': {
             path: reason for path in sorted(found) if isinstance(reason := registry.USER_COLLECTIONS.get(path), str)
         },
