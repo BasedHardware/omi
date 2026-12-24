@@ -41,6 +41,9 @@ class DocumentRef:
         self._db_client = db_client
         self.path = path
 
+    def collection(self, name):
+        return CollectionRef(self._db_client, f"{self.path}/{name}")
+
     def get(self):
         self._db_client.document_get_paths.append(self.path)
         if self.path not in self._db_client.docs:
@@ -75,7 +78,11 @@ class CollectionRef:
     def _timestamp(value):
         return datetime.fromisoformat(value) if isinstance(value, str) else value
 
-    def stream(self):
+    def select(self, fields):
+        assert fields == []
+        return self
+
+    def stream(self, **kwargs):
         prefix = f"{self.path}/"
         rows = []
         for path, data in sorted(self._db_client.docs.items()):
@@ -107,6 +114,12 @@ class FirestoreFake:
         self.collection_paths = []
         self.document_paths = []
         self.document_get_paths = []
+
+    def get_all(self, refs, **kwargs):
+        for ref in refs:
+            yield Snapshot(
+                self.docs.get(ref.path), exists=ref.path in self.docs, document_id=ref.path.rsplit("/", 1)[1]
+            )
 
     def collection(self, path):
         self.collection_paths.append(path)

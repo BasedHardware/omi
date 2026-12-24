@@ -121,6 +121,7 @@ NIGHTLY_ONLY_WORKFLOWS = {
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
 REMOVED_NIGHTLY_JOBS = {
+    "mobile-app-checks.yml": {"admit"},
     "repo-checks.yml": {"metadata-preflight"},
     "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
 }
@@ -129,8 +130,6 @@ ADDED_NIGHTLY_JOBS = {
     # SCA-9202: the proof job became a scope job, three shards and a slim gate.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
 }
-
-MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
 # 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
 # label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
@@ -160,19 +159,12 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "merge-gate", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
-    ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
-    # SCA-10315 (FC-blobless-checkout-truncated-hydration): priority
-    # admission's sparse blobless checkout now keeps the job alive through a
-    # bounded recovery, and its candidate fetch retries inside the step
-    # ceiling, so 20 minutes admits checkout, recovery, fetch and diff instead
-    # of failing a clean commit during a brief github.com outage.
-    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "20",
     # SCA-10317 (FC-checkout-retry-window-shorter-than-outage): the OpenAPI
     # Contract full-history checkout now carries a 10-minute ceiling and a
     # 10-minute recovery step, so the job ceiling must admit both plus the
     # contract checks instead of cancelling a recovering job at 15 minutes.
     ("openapi-contract.yml", "openapi-contract", "timeout-minutes"): "30",
-    ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
+    ("mobile-app-checks.yml", "changes", "runs-on"): "ubuntu-latest",
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
     # recovery that runs only when that checkout fails. The job ceiling must
@@ -200,7 +192,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     # admit both plus the existing image builds.
     ("role_images.yml", "roles", "timeout-minutes"): "80",
     ("role_images.yml", "edge", "timeout-minutes"): "65",
-    ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
+    ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): "ubuntu-latest",
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
@@ -381,20 +373,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):$", triggers), ["workflow_call", "workflow_dispatch"])
         self.assertIn("      - backend-slow-timing-tests\n", jobs(self.nightly)["report"])
 
-    def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
+    def test_mobile_pr_requires_read_only_candidate_and_successful_aggregate(self):
         dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
-        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
-        ui = jobs((WORKFLOWS / "ui-author-approval.yml").read_text())
-        policies = [re.findall(r"fromJSON\('\[([0-9,]+)\]'\)", job) for job in
-                    (dispatcher["route"], worker["admit"], ui["priority"])]
-        self.assertEqual(policies, [["20745917,43514161,9387252"]] * 3)
+        self.assertEqual(set(dispatcher), {"standard", "eligibility"})
+        self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", dispatcher["standard"])
         self.assertNotIn(": write", dispatcher["standard"])
         self.assertIn("issues: read", dispatcher["standard"])
         self.assertNotIn("issues: write", (WORKFLOWS / "mobile-app-checks.yml").read_text())
-        for name in ("changes", "mobile-release-eligibility"):
-            self.assertIn("needs.admit.outputs.priority", worker[name])
+        self.assertIn("needs: standard", dispatcher["eligibility"])
+        self.assertIn("always() && !(needs.standard.result == 'success' && needs.standard.outputs.eligibility == 'success')",
+                      dispatcher["eligibility"])
+        self.assertIn("run: exit 1", dispatcher["eligibility"])
 
-    def test_skipped_optional_admission_keeps_selected_mobile_suites_runnable(self):
+    def test_selected_mobile_suites_require_a_successful_classifier(self):
         worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
         for name, body in worker.items():
             if "    needs: changes\n" in body:
@@ -429,11 +420,6 @@ class WorkflowTests(unittest.TestCase):
                     # event-specific. Only the reusable check job participates
                     # in the pinned nightly checkout contract.
                     checkout_scope = jobs(text)["check"]
-                if filename == "mobile-app-checks.yml":
-                    admit = jobs(text)["admit"]
-                    self.assertIn("github.event_name == 'pull_request'", admit)
-                    self.assertIn("ref: ${{ job.workflow_sha }}", admit)
-                    checkout_scope = checkout_scope.replace(admit, "")
                 self.assertEqual(len(re.findall(r"uses: actions/checkout@", checkout_scope)),
                                  checkout_scope.count("ref: ${{ inputs.nightly_main_sha || github.sha }}"))
                 # Scripts that read GITHUB_SHA see the workflow-file commit, not the checkout.
@@ -640,58 +626,6 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(tamper, text)
             mutated = text.replace(tamper, replacement)
             self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
-
-    def test_mobile_admit_checkout_and_candidate_fetch_retry_through_a_github_outage(self):
-        """SCA-10315: priority admission must ride out a brief github.com outage.
-
-        Mobile PR Checks run 50377052731 attempt 1 (job 155421790304, PR
-        29189) and run 50377325162 attempt 1 (job 155423616275) failed the
-        Priority / Verify priority runner admission checkout with
-        `Failed to connect to github.com port 443` and `could not fetch
-        a599ea2... from promisor remote`; both commits passed on attempt 2.
-        The sparse blobless checkout needs a bounded hydration recovery, and
-        the verify step's candidate fetch needs its own retry.
-        """
-        admit = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())["admit"]
-        admit_steps = steps(admit)
-        checkout = next(step for step in admit_steps if "uses: actions/checkout@" in step)
-        self.assertIn("id: checkout\n", checkout)
-        self.assertIn("continue-on-error: true", checkout)
-        self.assertIn("timeout-minutes: 5", checkout)
-        self.assertIn("ref: ${{ job.workflow_sha }}", checkout)
-        self.assertIn("filter: blob:none", checkout)
-        self.assertIn("sparse-checkout: .github/workflows", checkout)
-        recovery = admit_steps[admit_steps.index(checkout) + 1]
-        self.assertTrue(recovery.startswith("name: Recover checkout after a truncated fetch\n"))
-        self.assertIn("if: steps.checkout.outcome == 'failure'", recovery)
-        self.assertIn("timeout-minutes: 5", recovery)
-        self.assertIn("TARGET_SHA: ${{ job.workflow_sha }}", recovery)
-        self.assertIn("SPARSE_PATTERNS: .github/workflows", recovery)
-        for needed in (
-            "retry_deadline=$(( SECONDS + 240 ))",
-            "while :; do",
-            "remaining=$(( retry_deadline - SECONDS ))",
-            "sleep_for=$(( remaining / 2 ))",
-            "--filter=blob:none --depth=1",
-            "git sparse-checkout init --cone",
-            "git sparse-checkout set",
-            'git checkout --progress --force "$TARGET_SHA"',
-            "git diff --quiet HEAD --",
-        ):
-            self.assertIn(needed, recovery)
-        self.assertTrue(recovery.rstrip().endswith("exit 1"))
-
-        verify = next(step for step in admit_steps if "id: verify\n" in step)
-        self.assertIn("timeout-minutes: 5", verify)
-        for needed in (
-            "retry_deadline=$(( SECONDS + 240 ))",
-            "while :; do",
-            "remaining=$(( retry_deadline - SECONDS ))",
-            "sleep_for=$(( remaining / 2 ))",
-            'git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"',
-        ):
-            self.assertIn(needed, verify)
-        self.assertIn("exit 1", verify)
 
 
 if __name__ == "__main__":

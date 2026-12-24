@@ -1,0 +1,3 @@
+{
+  "change": "Fixed audio recording continuing after the recording mode was changed outside the app, for example by a home automation"
+}

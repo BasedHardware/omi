@@ -25,6 +25,10 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
    Only distribution evidence advances the baseline. A failed build can
    retry on the next batch. Manual runs remain independent.
+   Both iOS publishers run `python3 scripts/verify_ios_system_imports.py build/ios/ipa/*.ipa`
+   from `app/` before collecting verified exports in `build/ios/testflight/`.
+   If a strong system import is unknown, check its iOS availability before updating
+   the inventory. Use weak linking and runtime availability checks for newer APIs.
    During an upload key change, set the repository variable
    `ANDROID_INTERNAL_BUILD_PAUSED=true` to omit Android from scheduled, push
    and manual dispatches through this workflow. iOS and production continue.
@@ -296,7 +300,7 @@ static setting broke publishing as soon as Play disagreed with it:
   changes for manual review submission — Codemagic publishing via
   `changes_not_sent_for_review: true` in `codemagic.yaml`, and our own
   scripts via the `changesNotSentForReview` commit parameter
-  (`mobile_store_promote.py`, `mobile_rollout_brake.py`; the flag is the
+  (`mobile_store_promote.py`; the flag is the
   `CHANGES_NOT_SENT_FOR_REVIEW` constant there, read by the train below).
 - 2026-10-27: Play reverted — it auto-sends changes for review again and
   rejects any commit that sets the parameter ("The query parameter
@@ -338,12 +342,14 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
-Manual promotion and the brake retain the held setting introduced on 2026-11-21.
+Manual promotion retains the held setting introduced on 2026-11-21. The brake always
+commits immediately and fails without committing when Play requires manual review.
 The daily train uses the guarded automatic path described below. Its only
-held fallback is for a fresh 10% submission after Play explicitly rejects
-automatic review submission. Exposure increases always use a single guarded commit.
+held fallbacks are for a fresh 10% submission and an automatic halt, each after
+Play explicitly rejects automatic review submission. Exposure increases always
+use a single guarded commit.
 
-For manual promotion and the brake,
+For manual promotion,
 `mobile_store_promote.py`'s
 `CHANGES_NOT_SENT_FOR_REVIEW` is `True` (every commit carries
 `changesNotSentForReview=true`) and the `android-prod-internal` upload passes
@@ -402,14 +408,13 @@ While a mode is held, the consequences below apply:
   tool is still the path: `BRAKE_ACTION=stage` in
   `app/scripts/mobile_rollout_brake.md`.
 
-To change the legacy manual promotion, tagged and brake lanes when Play changes
+To change the legacy manual promotion and tagged lanes when Play changes
 mode, set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
 set or drop `--changes-not-sent-for-review` in the `android-prod-internal` upload
 step of `codemagic.yaml` to match (and regenerate the workflow-contract
 fixture digests), and update the tests that pin the mode
 (`test_check_release_process_guards.py`, `app/scripts/mobile_store_promote_test.py`,
-`app/scripts/mobile_daily_train_test.py`,
-`backend/tests/unit/test_mobile_rollout_brake.py`). The guarded daily train
+`app/scripts/mobile_daily_train_test.py`). The guarded daily train, the brake
 and `android-internal-auto` choose their review mode separately.
 
 ## Release notes
@@ -473,6 +478,11 @@ time window. A watch that starts within 30 seconds of its next window waits
 until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` on the active route to restore held mode.
+That variable never disables the brake. A health breach on a parked rollout
+still commits an immediate halt. If Play demands a held commit, the train
+reports `AUTO_HALT_QUEUED` and the rollout stays live until Send for review is
+pressed. On 2026-12-24 a parked train sent the halt of 1927 held, Play refused
+it, and the rollout stayed at 10% for 22 more minutes.
 A failed Play lifecycle read raises an alert and blocks observation stamps
 and increases. The train still checks health and can submit a confirmed halt
 at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review

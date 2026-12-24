@@ -268,6 +268,7 @@ CAPTURE_HEADER = 'X-Omi-Session-Capture'
 MAX_CAPTURE_BYTES = 4096
 AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
+AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 COVER_DUE_PATH = '/internal/batch/session-cover-due'
@@ -512,6 +513,26 @@ def unsaved_audio(uid, session):
         if not page or page[-1]['key'] <= after:
             raise GoAdmissionUnavailable('session audio page did not advance')
         after = page[-1]['key']
+
+
+def owns_pieces(uid, session, keys):
+    """Whether every key names a transcribed piece of this session. None: workerd is too old to say.
+
+    A piece settled while the owner had cloud sync off is a no.
+    """
+    keys = sorted(keys)
+    if not all(re.fullmatch('[0-9a-f]{64}', key) for key in keys):
+        return False  # Python batch names its units differently, and workerd refuses a malformed key.
+    for i in range(0, len(keys), AUDIO_PIECES_PER_CALL):
+        body = {'session': session, 'keys': keys[i : i + AUDIO_PIECES_PER_CALL]}
+        reply = _call('POST', AUDIO_OWNED_PATH, uid, _json_bytes(body), timeout=15)
+        if reply is None:
+            return None
+        if reply.get('version') != 1 or type(reply.get('owned')) is not bool:
+            raise GoAdmissionUnavailable('session piece ownership unavailable')
+        if not reply['owned']:
+            return False
+    return True
 
 
 def settle_audio(uid, session, states, *, finished):

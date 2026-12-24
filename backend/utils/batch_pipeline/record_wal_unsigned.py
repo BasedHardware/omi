@@ -17,6 +17,7 @@ from database.batch_engine_pin import EnginePin
 from utils import encryption
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
+from utils.batch_pipeline.record_wal_sample import pack_address, slice_address
 from utils.capture.shared_receipts import MAX_BYTES, ROOT
 from utils.other.raw_audio import wal_packets
 from utils.sync.capture_end import units_landed
@@ -131,10 +132,10 @@ class RetainedProof:
 
     @staticmethod
     def disjoint(slices, versions):
-        lengths = {(obj.name, obj.generation): sum(p.ticks for p in run) // 3 for obj, _, run in versions}
+        lengths = {pack_address(obj): sum(p.ticks for p in run) // 3 for obj, _, run in versions}
         ends = {}
         for span in sorted(slices, key=lambda s: s['first']):
-            key = span['path'], span['generation']
+            key = slice_address(span)
             if ends.get(key, 0) > span['first']:
                 return False
             ends[key] = span['first'] + span['count']

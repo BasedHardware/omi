@@ -15,6 +15,10 @@ logger = logging.getLogger(__name__)
 RECORD_REGISTER_REFUSED = Counter(
     'omi_record_register_refused_total', 'Batch recording registration refused during conversation finalization'
 )
+RECORD_LIVE_AUDIO_MISSING = Counter(
+    'omi_record_live_audio_missing_total',
+    'Recordings finished from their saved words because live audio still had not been saved after the wait',
+)
 
 
 def finalization_diagnostic_id(value: str) -> str:

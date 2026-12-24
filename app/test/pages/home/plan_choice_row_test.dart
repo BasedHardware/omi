@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:package_info_plus/package_info_plus.dart';
@@ -17,7 +18,8 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import '../../support/surface_render.dart';
+
+import '../../helpers/real_fonts.dart';
 
 // A free account that ran out of cloud minutes used to learn it from a sheet shown once a month.
 // Dismissed, nothing on Home said why recordings stopped turning into conversations. Home now
@@ -106,7 +108,8 @@ Future<List<BuildContext>> _pump(WidgetTester tester, UserSubscriptionResponse r
 }
 
 void main() {
-  setUpAll(loadSurfaceRenderFonts);
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadFonts);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'free-owner'});
@@ -187,7 +190,8 @@ void main() {
   group('the row', () {
     testWidgets('asks with the limit sheet\'s own words, opens the choice, and cannot be swiped away', (tester) async {
       final opened = await _pump(tester, _response(allowance: _credit));
-      expect(find.text("Omi is still recording"), findsOneWidget);
+      expect(find.text('Omi is still recording'), findsNothing);
+      expect(find.text('Omi Pro or on this phone'), findsOneWidget);
       expect(find.text('Choose how to keep transcribing'), findsOneWidget);
       await tester.drag(_row, const Offset(-600, 0));
       await tester.pumpAndSettle();
@@ -197,6 +201,52 @@ void main() {
       expect(opened, hasLength(1));
       // Looking is not choosing: the question stays.
       expect(_row, findsOneWidget);
+    });
+
+    testWidgets('the full choice and both options fit at AX5', (tester) async {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 53 / 17;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pump(tester, _response());
+      for (final text in ['Choose how to keep transcribing', 'Omi Pro or on this phone']) {
+        final paragraph = tester.renderObject<RenderParagraph>(find.text(text));
+        expect(paragraph.didExceedMaxLines, isFalse, reason: text);
+        expect(paragraph.maxLines, isNull);
+      }
+      const title = 'Choose how to keep transcribing';
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+      final word = TextSelection(baseOffset: title.indexOf('transcribing'), extentOffset: title.length);
+      expect(paragraph.getBoxesForSelection(word), hasLength(1));
+      final cardRect = tester.getRect(find.descendant(of: _row, matching: find.byType(Material)).first);
+      final titleRect = tester.getRect(find.text(title));
+      expect(titleRect.left - cardRect.left, 14.0, reason: 'hiding the tile leaves symmetric 14pt left padding');
+      expect(titleRect.top - cardRect.top, 14.0);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the on-phone notice hides the tile and keeps Transcribing whole at AX5', (tester) async {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 53 / 17;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pinPhone();
+      await _pump(tester, _response());
+      const title = 'Transcribing on this phone';
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+      expect(paragraph.didExceedMaxLines, isFalse);
+      const word = TextSelection(baseOffset: 0, extentOffset: 'Transcribing'.length);
+      expect(paragraph.getBoxesForSelection(word), hasLength(1));
+      final cardRect = tester.getRect(find.descendant(of: _row, matching: find.byType(Material)).first);
+      final titleRect = tester.getRect(find.text(title));
+      expect(titleRect.left - cardRect.left, 14.0);
+      expect(find.byIcon(Icons.phone_iphone_rounded), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('says the phone took over, and leaves once that is seen', (tester) async {

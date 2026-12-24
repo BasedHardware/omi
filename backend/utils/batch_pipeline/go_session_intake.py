@@ -305,11 +305,20 @@ def check_replay_target(store, uid, cid, receipt):
     (store or _default_pin_store()).run_read_only(read)
 
 
-async def prior_go_response(uid, previous, cid, *, store=None, pin=None):
+# Go's reason_code for an upload whose every chunk lapsed unfunded (6-day allowance deadline).
+ALLOWANCE_EXPIRED = 'allowance_expired'
+
+
+async def prior_go_response(uid, previous, cid, *, store=None, pin=None, readmit_expired=False):
     """Preserve the original Go handle after crossing the Python custody fence.
 
     With the ``pin`` of an owner back in Go, None when Go would transcribe this failed file again: the ledger
     row would repeat the old failure for good, so the retry goes to admission at the owner's current epoch.
+
+    With ``readmit_expired`` an upload that has no conversation or Record target and whose
+    every chunk lapsed unfunded answers None: the phone still has the audio, so the caller
+    takes the re-upload as a new attempt. An owner the given ``pin`` puts in Go keeps the old
+    receipt. Any other status, or none, replays as before.
     """
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
@@ -327,6 +336,14 @@ async def prior_go_response(uid, previous, cid, *, store=None, pin=None):
     if not status or status.get('job_id') != handle:
         return sync_unavailable_response('go_status_missing')
     if pin and pin.admits_go and status.get('reopenable') is True and pin.follows_receipt(previous):
+        return None
+    if (
+        readmit_expired
+        and not (pin and pin.admits_go)
+        and not cid
+        and status.get('status') == 'failed'
+        and status.get('reason_code') == ALLOWANCE_EXPIRED
+    ):
         return None
     response = start_response(status)
     receipt_replayed()
@@ -615,7 +632,7 @@ async def admit_session_upload(
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(recovery_id),
-                        **({'recovery_id': recovery_id} if recovery_id else {}),
+                        # SCA-10804: hold this field until serving workerd includes 14ce0baf68.
                         **evidence_fields,
                         **(backfill.metadata() if backfill else {}),
                     },

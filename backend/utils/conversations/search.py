@@ -310,7 +310,7 @@ def browse_conversations_by_speaker(
     iterator = iter(conversations)
     try:
         while scanned < scan_cap and len(matches) <= wanted:
-            request_size = min(batch, scan_cap - scanned)
+            request_size = min(batch, scan_cap - scanned, wanted + 1 - len(matches))
             rows = list(islice(iterator, request_size))
             scanned += len(rows)
             for row in rows:
