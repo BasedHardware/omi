@@ -2,6 +2,12 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Manual merge and live audio
+
+Listen registers writers before intake. Manual merges keep their existing behavior until
+[Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
+Privacy deletion remains independent.
+
 ## Empty recording retention log
 
 After the empty conversation transaction commits, photo cleanup still runs.
