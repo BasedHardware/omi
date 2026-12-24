@@ -125,7 +125,7 @@ def has_retained_raw_conversation_objects(uid: str, conversation_id: str, *, tim
     return False
 
 
-def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wake_pending'] | None:
+def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wake_pending', 'too_large'] | None:
     """Full metadata rebuild with deletion/privacy and prior projection CAS.
 
     None retains debt for incomplete discovery. Uncovered originals are decoded
@@ -198,6 +198,10 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
             continue
         if applied is False:
             return 'gone'
+        if applied == 'too_large':
+            # Not debt: listing again finds the same pieces. The count and this line say how often it happens.
+            logger.warning('event=sync_playback_audio_files outcome=too_large parts=%d', len(payload))
+            return 'too_large'
         if applied is None:
             # A privacy hold wrote nothing, or the write committed while a live producer still holds the row.
             jobs.mark_due(uid, cid)
