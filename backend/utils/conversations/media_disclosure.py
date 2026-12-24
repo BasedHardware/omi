@@ -122,16 +122,15 @@ def _touches(claim: dict[str, Any], left: datetime, right: datetime) -> bool:
     return start is None or end is None or (start < right and end > left)
 
 
-def _is_pause(left: datetime, right: datetime, reach: list[_Window], elsewhere: list[dict[str, Any]]) -> bool:
+def _is_pause(left: datetime, right: datetime, reach: list[_Window]) -> bool:
     """Each recording claims from its first line to its last, so the silence between two recordings has no claim.
 
-    A hole inside one recording's own claims, or time another conversation claims, is still a boundary.
+    A hole inside one recording's own claims is still a boundary.
     """
     return (
         any(end <= left for _, end in reach)
         and any(start >= right for start, _ in reach)
         and not any(start < right and end > left for start, end in reach)
-        and not any(_touches(claim, left, right) for claim in elsewhere)
     )
 
 
@@ -179,7 +178,9 @@ def _project(
     if (
         intervals[0][0] == start
         and intervals[-1][1] == end
-        and all(_is_pause(a[1], b[0], reach, elsewhere) for a, b in zip(intervals, intervals[1:]))
+        and all(_is_pause(a[1], b[0], reach) for a, b in zip(intervals, intervals[1:]))
+        # Joining across a pause needs a card no other conversation claims any part of.
+        and (len(intervals) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
         and not withheld
         and not cuts
         and transcript_fits_card(segments, (end - start).total_seconds())

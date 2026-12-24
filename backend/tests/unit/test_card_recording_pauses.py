@@ -134,3 +134,25 @@ def test_line_straddling_two_conversations_stays_whole_for_its_owner_only(store,
     for served in (owner, shared):
         assert 'first recording speech' in served
     assert 'Real notes' not in shared and 'straddling' not in shared
+
+
+def test_pause_does_not_restore_shared_notes_when_a_neighbor_claims_a_bridged_line(store, monkeypatch):
+    """A second recording bridges the neighbor's claim, so the claims merge over it and only the pause is left."""
+    monkeypatch.setattr(routes, 'live_recap_enabled', lambda uid: False)
+    recordings = {
+        rid: recording(
+            rid,
+            at=NOW + timedelta(seconds=at),
+            segments=[{'text': f'{rid} speech', 'start': 0, 'end': length, 'is_user': True}],
+        )
+        for rid, at, length in (('a', 0, 10), ('b', 9, 2), ('c', 30, 10))
+    }
+    (window,) = planner.windows(outline.stretches(list(recordings.values()), NOW + timedelta(hours=1)), [[entry()]])
+    row = planner.build(UID, window, recordings)
+    cid = _store_card(store, row, recordings)
+    assert 'Real notes' in routes.get_shared_conversation_by_id(cid, Response()).model_dump_json()
+    edge = row['started_at'] + timedelta(seconds=10)
+    store._rows['a']['claims'].append(dict(conversation_id='neighbor', start=edge, end=edge + timedelta(seconds=1)))
+    shared = routes.get_shared_conversation_by_id(cid, Response()).model_dump_json()
+    assert 'a speech' in shared and 'Real notes' not in shared
+    assert 'Real notes' in str(routes.get_conversation_by_id(cid, None, None, UID))
