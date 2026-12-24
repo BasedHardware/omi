@@ -97,7 +97,7 @@ func (r *sessionReplay) withLease(ctx context.Context, lease sessionstore.Lease,
 }
 
 func (r *sessionReplay) commitCompute(ctx context.Context, a queue.Admitting, lease sessionstore.Lease, token string, result session.Result) error {
-	settled, err := r.store.SettlementState(ctx, a, lease.Chunk.Key, token)
+	settled, err := r.store.SettlementState(ctx, a, lease.Chunk.Key, token, result.Payload != nil)
 	if err != nil || settled {
 		return err
 	}
