@@ -110,6 +110,11 @@ class Query:
         rows = [(path, data) for path, data in self.store.rows.items() if path.rsplit('/', 1)[0] == self.path]
         for field, op, value in self.filters:
             assert op in {'==', 'in', '>=', '<='}, op
+            if field == '__name__' and op == 'in':
+                assert 1 <= len(value) <= 30
+                paths = {ref.path for ref in value}
+                rows = [row for row in rows if row[0] in paths]
+                continue
             rows = [
                 row
                 for row in rows
@@ -633,13 +638,14 @@ def test_transcript_batch_exact_budget_reuses_checked_rows_without_probe(monkeyp
     allowance = budget(20)
     transcripts = CardTranscripts('owner', cards, chunk=10, budget=allowance)
     assert transcripts.get(0)['id'] == 'c-0'
-    assert store.physical == allowance.docs_scanned == 20
-    assert store.batch_gets == 2 and store.streams == 0
+    assert store.physical == 11 and allowance.docs_scanned == 20
+    # Ten transcripts and one matching marker. All ten marker slots stay reserved.
+    assert store.batch_gets == 1 and store.streams == 1
     with pytest.raises(ListReadBudgetExhausted):
         transcripts.get(10)
     assert transcripts.get(9)['id'] == 'c-9'
     assert transcripts.get(2) is None
-    assert store.physical == allowance.docs_scanned == 20
+    assert store.physical == 11 and allowance.docs_scanned == 20
 
 
 def test_developer_memory_lookahead_and_offset_count_only_visible_sources(monkeypatch):

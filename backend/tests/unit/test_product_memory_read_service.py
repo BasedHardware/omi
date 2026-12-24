@@ -510,4 +510,6 @@ def test_product_search_reserves_visibility_reads_under_production_scan_cap(monk
         budget=allowance,
     )
     assert [item['memory_id'] for item in result['items']] == ['m0001', 'm0002']
-    assert allowance.truncated and store.physical == allowance.docs_scanned <= 1000
+    # 499 candidates and one probe. Reserve 499 marker reads, billed in 17 groups of up to 30.
+    assert allowance.truncated and allowance.docs_scanned == 999
+    assert store.physical == 499 + 1 + 17
