@@ -5,6 +5,15 @@ pending marker. Both can outlive session completion. The [manual merge contract]
 now covers each socket, including reconnects. If registration fails, Listen rolls over to a
 fresh generation with a writer in the create. An ambiguous registration retains its token.
 
+Each durable Listen socket that can store originals registers before intake. The source maps
+opaque writer tokens to process incarnations in `listen_audio_writers`. Registration increments
+`listen_audio_revision`. Reconnects cannot join a claimed source. Only the owning process
+clears its token after intake ends, held packs settle and storage calls return.
+
+After Release verifies drainage, admission snapshots `listen_audio_revisions` on the job
+while claiming the sources. The snapshot persists across retries and rollback. Copy, transfer
+and source cleanup require unchanged revisions and no writers.
+
 On ordinary rollover or transcript decode failure, Listen redirects late frames to the
 successor and flushes only the old recording. Its writer retires after the last held pack
 settles and all storage calls return, even if the socket stays open. Shutdown drains held
@@ -30,7 +39,7 @@ record it, independently of receipt recovery. Private routes never publish, so t
 receive this marker. Python Listen uses its socket token for private or refused writes.
 
 Only the verified admission stage enables the merge wait. It queries both fields before
-listing any source. An outstanding reservation on a later source blocks copying the first.
+listing any source. A writer or pending upload on any source, including a v3 source, blocks the first listing.
 If regional discovery is disabled with routes outstanding, a verified job keeps waiting.
 A pending marker does not expire. Investigate a stranded reservation before clearing it.
 

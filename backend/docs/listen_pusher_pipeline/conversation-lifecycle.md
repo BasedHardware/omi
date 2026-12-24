@@ -4,16 +4,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
-Each durable Listen socket that can store originals registers before intake. The source maps
-opaque writer tokens to process incarnations in `listen_audio_writers`. Registration increments
-`listen_audio_revision`. Reconnects cannot join a claimed source. Only the owning process
-clears its token after intake ends, held packs settle and storage calls return.
-
-Registration alone preserves existing manual merges. After [Release verifies drainage](changes/2026-12-23-listen-merge-writers.md),
-admission snapshots `listen_audio_revisions` on the job while claiming the sources. The
-snapshot persists across retries and rollback. Copy, transfer and source cleanup require
-unchanged revisions and no writers. Regional uploads block regardless of age. Python, Go Listen and Go Pusher
-write `pending_for` at regional reservation and remove it atomically with receipt publication.
+Listen registers writers before intake. Manual merges keep their existing behavior until
+[Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.
 
 ## Empty recording retention log
