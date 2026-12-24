@@ -61,7 +61,7 @@ never cost. Card intersections are upper bounds until recognition.
 
 ## Safety and retention
 
-Discarded recordings, recordings with only deleted cards and privacy
+Discarded recordings, recordings with a deleted part and privacy
 failures stop repair before payment. Live encrypted audio excludes sync copies, proven sync windows and
 existing speech. Words crossing gaps are withheld. The original order, dates,
 titles, notes and edits survive. Finished cards receive no work. Eligible
@@ -73,10 +73,11 @@ zero on every call, so the script gives them the next free speaker numbers
 across the recording and its conversations, in a scope of their own. Nobody
 is named or marked as the user.
 
-Audio the owner deleted (`deleted_spans`, or the claim of a deleted
-conversation) is never sent or restored. `deleted_bounds` means such a span
-has no clear bounds. `upload_size` means the audio is too large for one
-request. Both refuse before the claim and before payment.
+A recording with a part its owner deleted is refused as `deleted_part`, before
+any audio is read: it has `deleted_spans`, or a claim of a deleted
+conversation. The audio stays for the conversations that still use it.
+`upload_size` means the audio is too large for one request. It refuses before
+the claim and before payment.
 
 A plain conversation without claims must already appear in the conversation
 list. A recording without claims or a change in list or Home visibility

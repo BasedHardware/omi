@@ -380,18 +380,12 @@ def test_skip_per_card(setup):
         ('locked', dict(is_locked=True)),
         ('edited', dict(user_title='mine')),
         ('discarded', dict(discarded=True)),
-        ('deleted', dict(deleted=True)),
-        ('gone', {}),
-        ('tomb', {}),
     ]:
         rows[ROW]['claims'].append(dict(rows[ROW]['claims'][0], conversation_id=cid))
-        if cid != 'gone':
-            rows[USER + '/conversations/' + cid] = dict(failed_card(cid), **fields)
-    rows[USER + '/deleted_conversations/tomb'] = {}
+        rows[USER + '/conversations/' + cid] = dict(failed_card(cid), **fields)
     before = deepcopy(rows)
     item = setup.item()
     item.repair(setup.mod, setup.storage, True)
-    assert item.report['cards_left_deleted'] == 3
     assert all(item.report['cards_left_' + r] == 1 for r in ('busy', 'edited', 'locked', 'discarded'))
     assert rows[CARD]['v3_process_pending']
     assert all(rows[k] == v for k, v in before.items() if k not in (ROW, CARD))
@@ -600,27 +594,49 @@ def test_new_voice_skips_the_assistant_number():
     assert [w['speaker_id'] for w in tool.new_voices(voices, named, 'token')] == [100, 101, 102]
 
 
-def test_deleted_audio_is_never_sent(setup):
-    """The owner deleted one conversation of this recording. Its audio stays out of the paid call and the repair."""
-    at = lambda s: START + timedelta(seconds=s)
-    row = setup.db.rows[ROW]
-    row['claims'] = [
-        dict(conversation_id='card', start=START, end=at(12)),
-        dict(conversation_id='gone', start=at(10), end=at(15)),
-    ]
-    row['deleted_spans'] = [dict(conversation_id='older', start=at(18), end=at(30))]
-    report = {}
-    deleted = tool.deleted_spans(row, dict(card='release', gone='left_deleted'))
-    parts = tool.layout(row, [], [blob(0, 20)], Obj(timeline=audio_timeline), report, deleted)
-    assert [(a / 16000, b / 16000) for a, b, *_ in parts] == [(0, 12), (15, 18)]
-    assert report['audio_seconds'] == 15 and report['uncovered_seconds'] == 0
-    item = setup.item()
-    item.repair(setup.mod, setup.storage, False)
-    assert item.report['audio_seconds'] == 15
-    row['deleted_spans'] = [dict(conversation_id='older', start=None, end=at(30))]
-    with pytest.raises(tool.Refused, match='deleted_bounds'):
-        setup.run()
+@pytest.mark.parametrize('deletion', ['span', 'claim', 'tombstone'])
+def test_a_recording_with_a_deleted_part_is_refused(setup, cli, monkeypatch, deletion):
+    """Its owner deleted one conversation. The others keep the audio, and those words must not come back."""
+    rows = setup.db.rows
+    approval = cli('plan')['approval']
+
+    def delete():
+        if deletion == 'span':
+            rows[ROW]['deleted_spans'] = [dict(conversation_id='gone', start=START, end=START + timedelta(seconds=5))]
+            return
+        rows[ROW]['claims'].append(dict(conversation_id='gone', start=START, end=START + timedelta(seconds=5)))
+        rows[USER + '/conversations/gone'] = dict(failed_card('gone'), deleted=deletion == 'claim')
+        if deletion == 'tombstone':
+            rows[USER + '/deleted_conversations/gone'] = {}
+
+    delete()
+    before = deepcopy(rows)
+    read = Mock(side_effect=AssertionError('read audio'))
+    monkeypatch.setattr(tool, 'prepare', read)
+    monkeypatch.setattr(tool, 'listed', read)
+    assert cli('plan', code=1)['rows'][0]['outcome'] == 'deleted_part'
+    cli('apply', '--execute', '--approve', approval, code=1)
+    assert rows == before
     setup.paid.assert_not_called()
+
+
+def test_a_delete_during_the_paid_call_stops_the_write(setup):
+    def paid(*_):
+        setup.db.rows[ROW]['deleted_spans'] = [dict(conversation_id='gone', start=START, end=COMMON['finished_at'])]
+        return [word()]
+
+    setup.paid.side_effect = paid
+    with pytest.raises(tool.Refused, match='deleted_part'):
+        setup.run()
+    assert not setup.db.rows[ROW]['transcript_segments'] and setup.db.rows[CARD] == failed_card('card')
+
+
+def test_a_later_delete_blocks_undo(setup):
+    setup.run()
+    setup.db.rows[ROW]['deleted_spans'] = [dict(conversation_id='gone', start=START, end=COMMON['finished_at'])]
+    setup.db.times[ROW] = datetime.now(timezone.utc)
+    with pytest.raises(tool.Refused, match='changed'):
+        setup.item().finish(True, True)
 
 
 def test_upload_size_is_checked_before_the_claim(setup, monkeypatch):

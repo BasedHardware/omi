@@ -17,8 +17,8 @@ intent without a result requires investigation (`notes_uncertain`).
 Resume reuses staged words and notes. Settle and undo refuse a row with any later write.
 
 New lines get their own speaker numbers and `speaker_id_scope`, so they never
-join a voice already in the recording or its conversations. Audio in
-`deleted_spans` is never sent. Settle waits for owed memories.
+join a voice already in the recording or its conversations. A recording with
+a deleted part is refused. Settle waits for owed memories.
 
 Operator only, no flag or ordinary traffic change. Local coverage lives in
 `tests/unit/test_repair_live_archive.py` and

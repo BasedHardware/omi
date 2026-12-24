@@ -155,6 +155,11 @@ def eligible(job, row, jid):
         require(job.get('status') == 'dead_letter', 'other_job')
 
 
+def nothing_deleted(row, actions=None):
+    """The recording keeps a deleted conversation's audio while others use it. Never transcribe that part again."""
+    require(not row.get('deleted_spans') and 'left_deleted' not in (actions or {}).values(), 'deleted_part')
+
+
 def owner_fields(uid, row):
     from database.conversations import _reveal_user_corrections_for_read
 
@@ -199,7 +204,7 @@ def listed(bucket, uid, rid):
     return found
 
 
-def layout(row, words, blobs, mod, report, deleted=()):
+def layout(row, words, blobs, mod, report):
     from models.transcript_segment import _sync_source_window
     from utils.conversations.v3.audio import subtract_spans
 
@@ -214,11 +219,6 @@ def layout(row, words, blobs, mod, report, deleted=()):
         if window := _sync_source_window(s.get('audio_source')):
             covered.append((math.floor((window[0] - origin) * RATE), math.ceil((window[1] - origin) * RATE)))
     stored.extend((math.floor(s['start'] * RATE), math.ceil(s['end'] * RATE)) for s in words)
-    for s in deleted:
-        require(s.get('start') and s.get('end') and s['start'] <= s['end'], 'deleted_bounds')
-        span = [(s[k].timestamp() - origin) * RATE for k in ('start', 'end')]
-        covered.append((math.floor(span[0]), math.ceil(span[1])))
-        stored.append(covered[-1])
     for blob in blobs:
         span = mod.timeline.parse_span_blob_metadata(blob.metadata)
         require(span and blob.generation, 'missing_bounds')
@@ -255,19 +255,6 @@ def layout(row, words, blobs, mod, report, deleted=()):
     report['missing_bounds'] = int(not has_retained_audio(row))
     require(parts, 'nothing_missing')
     return sorted(parts)
-
-
-def deleted_spans(row, actions):
-    """Audio the owner deleted. A deleted conversation's claim can briefly outlive it; a kept one's audio stays."""
-    from utils.conversations.v3.audio import subtract_spans
-
-    claims = row.get('claims') or []
-    kept = [(c['start'], c['end']) for c in claims if actions[c['conversation_id']] != 'left_deleted']
-    spans = list(row.get('deleted_spans') or [])
-    for c in claims:
-        if actions[c['conversation_id']] == 'left_deleted':
-            spans.extend(dict(start=a, end=b) for a, b in subtract_spans(c['start'], c['end'], kept))
-    return spans
 
 
 def prepare(mod, storage, uid, rid, parts):
@@ -367,6 +354,7 @@ def find(db, bucket, since, cap, totals):
                     if not row.get('claims'):
                         require_visible_plain(row)
                     protected(uid, row)
+                    nothing_deleted(row)
                     require(not row.get(MARK) and job.get('requires_byok') is False, 'claimed_or_byok')
                     totals['reads'] += 1
                     require(not batch_ref(db, uid, rid).get(retry=None).exists, 'batch_job')
@@ -557,6 +545,9 @@ class Recording:
             # previously written cards (including a release now in progress).
             if cid in written or not self.actions[cid].startswith('left_'):
                 docs[cid] = snap
+        # Settle, undo and purge must still work after a later delete.
+        if 'write' not in self.history:
+            nothing_deleted(row, self.actions)
         hold = get(self.db.collection(quiet.legal_holds.LEGAL_HOLDS_COLLECTION).document(uid))
         require(not (quiet.legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'), 'legal_hold')
         masked = MaskedClient(self.db, self.report, 'reads')
@@ -734,9 +725,6 @@ class Recording:
         self.report['cards'] = len(self.actions)
         self.report['notes_to_write'] = int(self.notes_to_write)
         require('notes_intent' not in self.history or 'notes_result' in self.history, 'notes_uncertain')
-        if self.actions and all(a == 'left_deleted' for a in self.actions.values()):
-            self.report['cards_left_deleted'] = len(self.actions)
-            raise Refused('no_card')
         old = segments(uid, row)
         self.report['group'] = 'B' if old else 'A'
         require(not row.get('v3_pending'), 'builder_pending')
@@ -765,7 +753,7 @@ class Recording:
                 'ledger_size',
             )
             blobs = getattr(self, 'blobs', None) or listed(storage.bucket(CUSTODY_BUCKET), uid, rid)
-            parts = layout(row, old, blobs, mod, self.report, deleted_spans(row, self.actions))
+            parts = layout(row, old, blobs, mod, self.report)
             if not apply:
                 # A plan knows only which claims intersect audio, not where speech will fall.
                 gaps = [dict(start=a / RATE, end=b / RATE) for a, b, _, _ in parts]
@@ -926,11 +914,7 @@ def run(args, totals, details):
         try:
             row = item.read(None)
             require(item.version[0] == revision(snap), 'changed')
-            if (
-                action == 'apply'
-                and MARK not in row
-                and (not item.actions or any(a != 'left_deleted' for a in item.actions.values()))
-            ):
+            if action == 'apply' and MARK not in row:
                 item.blobs = listed(storage.bucket(CUSTODY_BUCKET), item.uid, item.rid)
                 generations.append(digest({b.name: [str(b.generation), b.metadata] for b in item.blobs}))
         except Refused as error:
