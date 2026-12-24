@@ -32,6 +32,17 @@ uint32_t get_utc_time(void);
 bool rtc_is_valid(void);
 
 /**
+ * @brief UTC epoch seconds at an uptime of this boot, for dating recordings.
+ *
+ * The clock restored at boot is stale by however long the pendant was off, and
+ * nothing on the pendant can tell by how much. Only a phone's time sync since
+ * this boot confirms it.
+ *
+ * @return UTC epoch seconds, or 0 while the clock is unconfirmed.
+ */
+uint32_t rtc_confirmed_utc_at(int64_t uptime_ms);
+
+/**
  * @brief Set/synchronize UTC epoch seconds.
  *
  * Persists a base value to settings and uses monotonic uptime to produce a

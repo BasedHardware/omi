@@ -593,6 +593,7 @@ def conv_mod(monkeypatch):
 
     # Skip the decrypt decorator's data-protection backfill network calls.
     monkeypatch.setattr(conv, 'prepare_conversation_for_read', lambda data, uid: data)
+    monkeypatch.setattr(conv.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.setattr(conv, 'document_data_with_revision', lambda doc: doc.to_dict() | {'id': doc.id})
     return conv
 

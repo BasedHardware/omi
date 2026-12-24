@@ -20662,7 +20662,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(omi_listen_session_audio_seconds_total{job=\"backend-listen-metrics\",outcome=\"discarded\",reason=~\"hold_expired|hold_expired_client_copy|storage_refused|interrupted\"}[15m])) or vector(0)",
+          "expr": "sum(increase(omi_listen_session_audio_seconds_total{job=\"backend-listen-metrics\",outcome=\"discarded\",reason=~\"hold_expired|hold_expired_client_copy|merged_away|storage_refused|interrupted\"}[15m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -40423,6 +40423,266 @@
       "group_interval": "1h",
       "repeat_interval": "24h",
       "mute_time_intervals": []
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-session-audio-overdue",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch recordings have gone a day without playable audio",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_go_batch_session_audio_tasks_total{job=\"prod-omi-workerd\",outcome=\"overdue\"}[1h])) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-23T22:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "workerd is still asking Python to save the playable audio of a session published more than a day ago",
+      "threshold": "sum(increase(omi_go_batch_session_audio_tasks_total{outcome=overdue}[1h])) > 0, for 15m",
+      "user_impact": "The transcript is there but the recording cannot be played, and the staged copy expires with the bucket lifecycle.",
+      "scope": "gmp-cloud-run omi_go_batch_session_audio_tasks_total on job prod-omi-workerd. Covers every outcome Python leaves owed: failed, blocked, merging, target_changed and redirect_unresolved.",
+      "verification": "Read omi_go_session_audio_sessions_total by outcome for the reason. A session is asked for again every 15 min, so one stuck session keeps this firing. Pieces that a finished save could not store (conflict, no_retained_text, staged_missing, row_sync_off) do not fire it: read session_chunks.audio_state. Series absent until this change is serving; provision after the workerd roll",
+      "safe_next_action": "Find the sessions in workerd (audio_retry_at is set, published over a day ago) and search the backend-sync logs for event=go_session_audio. Do not settle a piece by hand: its staged audio may be the only copy.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-overdue",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-session-audio-purge-overdue",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Audio erasure owed by a playable-audio save is overdue",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_go_session_audio_purge_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 10",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-23T22:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Audio a save may have left under a deleted conversation has not been checked or erased in time, or the check itself fails",
+      "threshold": "sum(increase(omi_go_session_audio_purge_passes_total{result=~overdue|error}[30m])) > 10, for 15m. One pass a minute",
+      "user_impact": "Audio of a conversation the owner deleted may still be stored.",
+      "scope": "gmp-cloud-run omi_go_session_audio_purge_passes_total from the Python service that holds the conversation purge lease. Reads session_audio_purge_jobs.",
+      "verification": "overdue means a row whose overdue_at has passed: no run gave it an answer within an hour of its due time. Runs answered held (legal hold) or kept (the conversation is still there) are not overdue. Search the backend-sync logs for kind=session_audio. Series absent until this change is serving; provision after backend, backend-sync and backend-listen have rolled, since any of them can hold the lease",
+      "safe_next_action": "Fix the failing run (account gate, bucket access, or a consumer that predates the route); the row is redriven by itself. Never delete rows by hand.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-purge-overdue",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   }

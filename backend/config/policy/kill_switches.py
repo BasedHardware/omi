@@ -135,8 +135,63 @@ def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
             logger.info(message + ' changed=%s', policy_id, name, enabled, 'false' if previous is None else 'true')
 
 
-def cloud_admission_enabled() -> bool:
-    return kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False)
+CLOUD_ADMISSION_ROLLOUT_KEY = 'cloud_admission_gate'
+CLOUD_ADMISSION_MAX_SNAPSHOT_AGE_SECONDS = 300.0
+
+
+def _cloud_admission_rule():
+    """The live ``cloud_admission_gate`` rule when the env master is on and the rule is active, else None.
+
+    Missing, inactive, unreadable or never-loaded all read as None, which is today's behaviour.
+    """
+    if not kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False):
+        return None
+    try:
+        from utils import omi_flags
+
+        rule = omi_flags.snapshot().rules.get(CLOUD_ADMISSION_ROLLOUT_KEY)
+        # A failed refresh keeps the last good snapshot for other flags. Here it reads as off (age is inf).
+        if omi_flags.snapshot_age_seconds() > CLOUD_ADMISSION_MAX_SNAPSHOT_AGE_SECONDS:
+            return None
+    except Exception:
+        return None
+    return rule if rule is not None and rule.active else None
+
+
+def cloud_admission_enabled(uid: str) -> bool:
+    """Scope A, the full policy: env on, rule active and ``uid`` named in its allow list (not denied).
+
+    Allowance, funded processing, batch intake, listen and support credit all read this and nothing
+    else, so a named account gets one answer everywhere. The rollout percentage is never consulted.
+    """
+    if not uid:
+        return False
+    rule = _cloud_admission_rule()
+    return bool(rule and uid in rule.allow_uids and uid not in rule.deny_uids)
+
+
+def cloud_admission_upload_scope(uid: str, phone_first: bool) -> str | None:
+    """Scope B, read only by the sync upload gate: 'named', 'percent' or None.
+
+    A percentage user is enrolled for the upload gate alone, and only when the request proves the
+    phone can keep the audio (``X-Omi-Phone-First: 1``). Everything else stays as today for them.
+    """
+    if not uid:
+        return None
+    if cloud_admission_enabled(uid):
+        return 'named'
+    rule = _cloud_admission_rule()
+    if not (rule and phone_first) or uid in rule.deny_uids:
+        return None
+    try:
+        from dataclasses import replace
+
+        from utils import omi_flags
+
+        # A server read carries no platform, so the rule's platform limit is ignored.
+        return 'percent' if omi_flags.evaluate(replace(rule, platforms=()), uid).enabled else None
+    except Exception:
+        return None
 
 
 def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool = True) -> bool:

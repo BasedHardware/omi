@@ -1,0 +1,13 @@
+{
+  "id": "offline-sync-coverage",
+  "kind": "question",
+  "owner": "mobile-custody",
+  "events": [
+    "offlineSyncCoverage"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How many reporting installations have audio outside SQLite within 48 hours of release, by strength of evidence?",
+  "zero_policy": "Use stable, complete reports only. A zero proven-unsent count means no durable proof. Non-reporting installations are unknown. Report sampled observations separately from estimates.",
+  "query": "contracts/analytics/consumers/offline-sync-coverage.sql",
+  "posthog_query": "SELECT properties['omi_sample_pct'], count(), countIf(toInt(properties['proven_unsent']) + toInt(properties['ambiguous']) + toInt(properties['unknown_owner']) > 0), sum(toInt(properties['proven_unsent'])), sum(toInt(properties['ambiguous'])), sum(toInt(properties['unknown_owner'])) FROM events WHERE event = 'Offline Sync Coverage' AND properties['$app_namespace'] = '{app_namespace}' AND properties['build_number'] = '{build_number}' AND timestamp >= toDateTime('{release_utc}', 'UTC') AND timestamp < toDateTime('{release_utc}', 'UTC') + INTERVAL 48 HOUR GROUP BY properties['omi_sample_pct']"
+}

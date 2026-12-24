@@ -639,9 +639,9 @@ and ordered merge controls per-owner result order.
 
 A quarantined unit with recovery state `held`, `prepared`, or `running` polls
 as `processing` with `poll_after_ms: 3000`, including during admission rollback.
-Terminal quarantine states such as `failed_held` still report `failed`.
-Privacy-blocked polling returns HTTP 409 with `sync_batch_privacy_blocked`,
-using the same response as upload.
+Terminal quarantine states such as `failed_held` report `failed`.
+Privacy-blocked polls, uploads and re-uploads of purged units
+(`erased_receipt.py`) get 409 `sync_batch_privacy_blocked`.
 
 `BATCH_PIPELINE_RECOVERY_TASKS_ENABLED` defaults to `true`. The 20-second
 serving reconciliation loop prepares the existing fenced recovery intent and
