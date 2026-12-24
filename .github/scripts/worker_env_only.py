@@ -10,7 +10,16 @@ import subprocess
 import sys
 import tempfile
 
-from worker_image_only import NAMESPACE, autoscalers, digest, identity_spec, pod_spec, require
+from worker_image_only import (
+    NAMESPACE,
+    PB_LIST,
+    autoscalers,
+    digest,
+    identity_spec,
+    pod_spec,
+    require,
+    require_pb_inactive,
+)
 
 CONTEXT = "gke_based-hardware_us-central1_prod-omi-gke"
 TARGETS = {
@@ -37,6 +46,7 @@ KUBECTL = ["kubectl", "--context", CONTEXT, "-n", NAMESPACE, "--request-timeout=
 def execute(args):
     method, target = args[:2]
     is_read = method == "get" and (target in TARGETS or target in HPAS) and args[2:] == ["-o", "json"]
+    is_read = is_read or tuple(args) == PB_LIST
     is_preview = (
         method == "patch" and target in TARGETS and len(args) == 8
         and args[2:5] == ["--type=json", "--dry-run=server", "--patch-file"] and args[6:] == ["-o", "json"]
@@ -117,6 +127,7 @@ def inspect(target, obj):
 def snapshot():
     # Verify ownership before excluding HPA-controlled replica counts from the saved inventory.
     hpas = read_hpas()
+    require_pb_inactive(execute(list(PB_LIST))["items"], "env")
     workloads = {target: read(target) for target in TARGETS}
     identities = {target: inspect(target, obj)[0] for target, obj in workloads.items()}
     return {"schema": 1, "hpas": hpas, "workloads": identities}, workloads

@@ -32,13 +32,25 @@ def _offset(value: object) -> float:
     return float(value)
 
 
-def _interval(segment) -> tuple[float, float]:
+def _interval(segment, *, point_limit: float | None = None) -> tuple[float, float]:
     if not isinstance(segment, Mapping):
         raise ValueError('Missing segment')
     start, end = _offset(segment.get('start')), _offset(segment.get('end'))
+    if point_limit is not None and 0 < start == end < point_limit:
+        return start, end
     if not 0 <= start < end:
         raise ValueError('Invalid segment range')
     return start, end
+
+
+def transcript_fits_card(segments: object, duration: float) -> bool:
+    """Only for a fully authorized card. STT can timestamp a word at a single interior instant."""
+    if not isinstance(segments, list) or not segments:
+        return False
+    try:
+        return all(_interval(segment, point_limit=duration)[1] <= duration for segment in segments)
+    except (ValueError, OverflowError):
+        return False
 
 
 def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> Disclosure:

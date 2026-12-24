@@ -203,9 +203,15 @@ def test_a_page_whose_read_budget_is_spent_carries_no_card(on, home, monkeypatch
     monkeypatch.setattr(
         routes,
         'list_read_budget_for_request',
-        lambda *a, **k: SimpleNamespace(truncated=True, remaining_seconds=30.0, observe=lambda outcome: None),
+        lambda *a, **k: SimpleNamespace(
+            truncated=True, used_deadline_queries=False, remaining_seconds=30.0, observe=lambda outcome: None
+        ),
     )
-    assert listing()[0] == ['listed'] and home == []
+    assert listing(limit=50)[0] == ['listed'] and home == []
+    with pytest.raises(HTTPException) as failure:
+        listing()
+    assert failure.value.status_code == 503
+    assert home == []
 
 
 @pytest.mark.parametrize('state', ['provider_pending', 'provider_running'])

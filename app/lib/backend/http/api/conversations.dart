@@ -175,7 +175,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     response = await send(request);
   }
   if (response == null) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
-  Logger.debug('createConversationServer: ${response.body}');
+  Logger.debug('createConversationServer: ${response.statusCode}');
   if (response.statusCode == 200) {
     if (endAcceptedWithNoConversationYet(response)) {
       Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
@@ -694,7 +694,7 @@ Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String event
       wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
     );
   }
-  debugPrint('linkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('linkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -718,7 +718,7 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
     debugPrint('autoLinkCalendarEvent: No overlapping calendar event found');
     return null;
   }
-  debugPrint('autoLinkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('autoLinkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -762,7 +762,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     }
     return events;
   }
-  debugPrint('listGoogleCalendarEvents error: ${response.statusCode} - ${response.body}');
+  debugPrint('listGoogleCalendarEvents error: ${response.statusCode}');
   return [];
 }
 
@@ -1119,7 +1119,7 @@ Future<TranscriptsResponse> getConversationTranscripts(String conversationId) as
     body: '',
   );
   if (response == null) return TranscriptsResponse();
-  Logger.debug('getConversationTranscripts: ${response.body}');
+  Logger.debug('getConversationTranscripts: ${response.statusCode}');
   if (response.statusCode == 200) {
     return TranscriptsResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
   }

@@ -128,11 +128,15 @@ class _SnapshotCache:
         self._snapshot = EMPTY
         self._redis_checked_at = float('-inf')
         self._store_checked_at = float('-inf')
+        self._refreshed_ok_at = float('-inf')
 
     def reset(self) -> None:
         with self._lock:
             self._snapshot = EMPTY
-            self._redis_checked_at = self._store_checked_at = float('-inf')
+            self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
+
+    def age_seconds(self) -> float:
+        return time.monotonic() - self._refreshed_ok_at
 
     def get(self) -> Snapshot:
         now = time.monotonic()
@@ -167,7 +171,9 @@ class _SnapshotCache:
                     version, docs = store.read_all(client)
                 if docs is not None:
                     self._snapshot = Snapshot(version, {key: _rule_from_store(key, doc) for key, doc in docs.items()})
+                self._refreshed_ok_at = now
         except Exception as exc:
+            self._refreshed_ok_at = float('-inf')
             record_fallback(
                 component='feature_flags',
                 from_mode='store',
@@ -200,6 +206,13 @@ _cache = _SnapshotCache()
 
 def snapshot() -> Snapshot:
     return _cache.get()
+
+
+def snapshot_age_seconds() -> float:
+    """Seconds since the flag store itself was last read; inf if never, or if the latest read failed. Redis
+    only hints when to read, and can lag an "off". Other flags keep serving the last good snapshot; a policy
+    that must not outlive an "off" checks this."""
+    return _cache.age_seconds()
 
 
 def resolve(key: str, uid: str) -> Resolved | None:

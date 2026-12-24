@@ -35,6 +35,9 @@ interface RecordingContextValue {
   segments: TranscriptSegment[];
   isBatchSession: boolean;
   setBatchSession: (isBatch: boolean) => void;
+  /** The connection dropped; the microphone is on and audio is being held. */
+  isReconnecting: boolean;
+  setReconnecting: (isReconnecting: boolean) => void;
   duration: number;
   micLevel: number;
   systemLevel: number;
@@ -84,6 +87,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   const [audioMode, setAudioMode] = useState<AudioMode>('mic-only');
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [isBatchSession, setBatchSession] = useState(false);
+  const [isReconnecting, setReconnecting] = useState(false);
   const [duration, setDuration] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
   const [systemLevel, setSystemLevel] = useState(0);
@@ -145,6 +149,8 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         segments,
         isBatchSession,
         setBatchSession,
+        isReconnecting,
+        setReconnecting,
         duration,
         micLevel,
         systemLevel,

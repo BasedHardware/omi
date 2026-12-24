@@ -185,7 +185,14 @@ func TestRecordFastAPI(t *testing.T) {
 	f.target["source"] = "omi"
 	f.put(t, recordTarget, f.target)
 	f.check(t, f.Raw, "record_jobs_missing", "record_jobs_missing")
-	f.check(t, f.Raw, "memo", "record_jobs_missing")
+	key := conversationKey(recordOwner, "target")
+	if got, ok, err := f.store.Waits.redis.Get(t.Context(), key); err != nil || !ok || got != "{}" || !strings.Contains(f.logs[0], "memo=off") {
+		t.Fatalf("missing jobs changed the conversation memo: %q %v %v", got, err, f.logs)
+	}
+	if err := f.store.Waits.redis.SetEX(t.Context(), key, `{"reason":"reservation_pending"}`, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	f.check(t, f.Raw, "memo", "reservation_pending")
 	if !strings.Contains(f.logs[0], "memo=hit") {
 		t.Fatal(f.logs)
 	}
@@ -199,6 +206,25 @@ func TestRecordFastAPI(t *testing.T) {
 	f.db.Mark(t, recordOwner, row{"wipe_status": "pending_deletion"})
 	if out := f.send(t, f.Raw); out.Code != 403 {
 		t.Fatal(out.Code)
+	}
+}
+
+func TestRecordFreshFileAfterMissingJobs(t *testing.T) {
+	f := openRecord(t)
+	f.store.Waits.conversation = true
+	clearRecordMemo(t, f)
+	other := bytes.Clone(f.Raw)
+	other[5]++
+	f.check(t, other, "record_jobs_missing", "record_jobs_missing")
+	// A pre-upgrade writer may still have a wait for the first file.
+	if err := f.store.Waits.redis.SetEX(t.Context(), conversationKey(recordOwner, "target"), `{"reason":"record_jobs_missing"}`, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	f.seedJobs(t)
+	f.check(t, f.Raw, "alias", "")
+	f.check(t, f.Raw, "alias", "")
+	if f.reads.Load() != 1 {
+		t.Fatal("fresh WAL must verify once and replay the same job")
 	}
 }
 

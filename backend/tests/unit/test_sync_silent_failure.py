@@ -646,6 +646,7 @@ class TestMergeSurvivorAudio:
         mock_upload = MagicMock()
         mock_storage = ModuleType('utils.other.storage')
         mock_storage.upload_audio_chunk = mock_upload
+        mock_storage.StoredChunkConflict = type('StoredChunkConflict', (RuntimeError,), {})
         mock_storage.link_archive_captures = MagicMock()
 
         with (

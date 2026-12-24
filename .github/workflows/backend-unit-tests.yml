@@ -137,9 +137,14 @@ jobs:
     if: >-
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Resolve CI Tier
-    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    # Merge groups plan on ubuntu-latest because a one-shard group finishes its
+    # tests here (see the inline step). Kill switch: repository variable
+    # BACKEND_UNIT_MERGE_GROUP_INLINE=off sends every group to the matrix.
+    runs-on: ${{ (vars.OMI_CI_SLIM_DISABLED == 'true' || (github.event_name == 'merge_group' && vars.BACKEND_UNIT_MERGE_GROUP_INLINE != 'off')) && 'ubuntu-latest' || 'ubuntu-slim' }}
+    # The sum of the shard (55m) and guardrail (35m) hang bounds this job can stand in for.
+    timeout-minutes: 90
     outputs:
-      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || steps.resolve.outputs.full_ci }}
+      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || (github.event_name == 'push' && 'false') || steps.resolve.outputs.full_ci }}
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}
       unit_mode: ${{ steps.unit-shards.outputs.mode }}
       unit_main_base: ${{ steps.unit-plan.outputs.main_base }}
@@ -150,6 +155,9 @@ jobs:
       unit_has_changed_files: ${{ steps.unit-shards.outputs.has_changed_files }}
       unit_history_required: ${{ steps.unit-shards.outputs.history_required }}
       unit_artifact_attempt: ${{ github.run_attempt }}
+      # 'true' only when both inline steps ran and passed. Any other value
+      # leaves the shard matrix and the guardrails job required.
+      unit_inline: ${{ steps.inline-guardrails.outcome == 'success' && steps.inline-unit.outcome == 'success' }}
     steps:
       - name: Checkout code
         id: checkout
@@ -289,6 +297,7 @@ jobs:
         if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Plan backend unit selection
         env:
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           NIGHTLY_MAIN_SHA: ${{ inputs.nightly_main_sha }}
@@ -316,6 +325,7 @@ jobs:
           UNIT_GROUP_BASE: ${{ steps.unit-plan.outputs.group_base }}
           UNIT_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           # The shard count is chosen against budget x fraction, so these move
           # together: 1200 x 0.6 keeps the 720s planning wall the current
@@ -334,81 +344,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The suite's measured cost is per-file pytest process startup (2026-09-10,
-  # run 34430370667: 1126 files each in its own session, 19m18s of a 21m53s
-  # run, only two files above 4.5s of test time), and sharing processes
-  # across files is blocked by dense sys.modules contamination (see the
-  # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
-  # shard uses weighted LPT dealing and per-file isolation; the union remains
-  # exactly the selection. Pull requests and merge groups use the smallest
-  # 1..8 count whose estimated shard load is at most 60% of the 1200s wall
-  # gate (the same 720s planning wall the 0.8 x 900 pairing encoded). Main
-  # and nightly keep eight shards. Same-repository PRs kept eight until
-  # 2026-12-10, when ubuntu-latest jobs queued a median 21 minutes and four of
-  # six sampled backend PRs selected a one-shard load but started eight.
-  # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
-  # sizing), and otherwise-green shard walls reached 729s against the 720s
-  # regression gate (run 41672443401). Eight shards project ~555s at the
-  # measured 740s six-shard upper wall, leaving ~165s of headroom without
-  # changing the gate or the 35-minute job hang bound. Standard runners on
-  # this public repository are free; selection-sized PR matrices avoid paying
-  # setup for empty shards while full-CI tiers retain all eight.
-  backend-unit-shard:
-    name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
-    needs: ci-tier
-    if: >-
-      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-          (needs.ci-tier.outputs.applies == 'true')
-      }}
-    runs-on: ubuntu-latest
-    # This ceiling covers runner SETUP plus the step regression budget, unlike
-    # the step budget it must leave room for: setup measured 73-92s typical but
-    # 227s worst (run 39741901310 attempt 2, 2026-10-22: checkout 72s, apt
-    # 155s), and 227s + 720s = 947s > the old 900s line, so the job timeout
-    # cancelled shards mid-run while their test step was still inside budget
-    # (conclusion 'cancelled' → gate "backend unit shards result was
-    # 'cancelled'"; four such 917-920s walls in the week to 2026-10-22:
-    # 39741901310, 39739120103, 39676205452, 39668020536). 35m holds the
-    # 1200s step budget (2026-12-08 recalibration, see the env comment) plus
-    # worst-plausible setup with the apt step capped at 7m (72s worst checkout
-    # + ~90s toolchain + 420s apt) and teardown — 72+90+420+1200 = 1782s,
-    # leaving the same 318s reserve inside the line that 30m held for the 900s
-    # budget; slow TEST steps still fail loudly through the step's own budget
-    # check, so this ceiling stays a hang bound, not the gate.
-    timeout-minutes: 35
-    strategy:
-      # Merge groups stop at the first failed shard. The queue reads only the
-      # Backend unit suite gate, which waited for every sibling shard, so a
-      # failed group reported a median 10 min (p90 24 min) after its first
-      # failing shard: 131 failed merge-group runs, 2026-12-12..12-14. Every
-      # group stacked behind a bad entry waits out that window before the
-      # queue can eject it and rebuild. Cancelled siblings still fail the gate
-      # (the matrix result is 'failure'). Pull requests, main and nightly keep
-      # every shard running so authors see every failing file in one run.
-      fail-fast: ${{ github.event_name == 'merge_group' }}
-      # The planner emits at most eight indexes; this bound also keeps the
-      # static CI budget inventory conservative for the dynamic matrix.
-      max-parallel: 8
-      matrix:
-        shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
-    steps:
-      # A merge group the queue already dropped (an earlier entry failed, or
-      # the queue rebuilt the group) can never merge, yet its shards still
-      # waited for a runner and ran their whole selection: 1,982 runner-min on
-      # evicted heads in ten hours of 2026-12-18 (SCA-9202), while live groups
-      # queued behind them for runners. Check before any setup and fail fast;
-      # fail-fast then cancels the sibling shards. Only two complete reads,
-      # 15s apart, that both miss the head count as evicted; any read failure
-      # or truncated page runs the shard as before.
+      # A merge group whose plan fits one shard finishes here instead of
+      # queueing for two more runners: each extra ubuntu-latest hop waited up
+      # to 24 minutes on 2026-12-22 for a shard that ran under four (runs
+      # 51176853947, 51174951143, 51144051648; SCA-9202). Wider plans, full
+      # runs and selections that read git history keep the matrix. A failed
+      # step fails this job, and the Backend unit suite gate with it; skipped
+      # steps leave unit_inline false, so the matrix runs. The scripts below
+      # are shared with the matrix jobs through YAML anchors.
+      - id: inline
+        name: Finish a one-shard merge group on this runner
+        if: >-
+          github.event_name == 'merge_group' && vars.BACKEND_UNIT_MERGE_GROUP_INLINE != 'off' &&
+          steps.unit-shards.outputs.mode == 'merge_group' && steps.unit-shards.outputs.shard_count == '1' &&
+          steps.unit-shards.outputs.has_changed_files == 'true' && steps.unit-shards.outputs.history_required == 'false'
+        run: echo "run=true" >> "$GITHUB_OUTPUT"
+
       - name: Stop if the merge group left the queue
-        if: github.event_name == 'merge_group'
-        env:
+        if: steps.inline.outputs.run == 'true'
+        env: &evicted_group_env
           GH_TOKEN: ${{ github.token }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           QUEUE_QUERY: 'query($owner:String!, $name:String!, $branch:String!) { repository(owner:$owner, name:$name) { mergeQueue(branch:$branch) { entries(first:100) { nodes { headCommit { oid } } pageInfo { hasNextPage } } } } }'
           QUEUE_STATE: '.data.repository.mergeQueue.entries as $e | if ($e == null) or $e.pageInfo.hasNextPage then "unknown" elif any($e.nodes[]; .headCommit.oid == $head) then "queued" else "gone" end'
-        run: |
+        run: &evicted_group_script |
           branch="${GROUP_BASE_REF#refs/heads/}"
           for attempt in 1 2; do
             if ! payload="$(gh api graphql -F owner="${GITHUB_REPOSITORY%%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F branch="$branch" -f query="$QUEUE_QUERY")"; then
@@ -425,51 +385,8 @@ jobs:
           echo "::error::Merge group $GROUP_HEAD is no longer in the merge queue (evicted or rebuilt); stopping instead of testing a commit that cannot merge."
           exit 1
 
-      - name: Checkout code with history for backend unit test baselines
-        if: needs.ci-tier.outputs.unit_history_required == 'true'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
-          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
-          sparse-checkout: |
-            /*
-            !/.agent-artifacts/
-            !/omi/
-            !/omiGlass/
-          sparse-checkout-cone-mode: false
-
-      - name: Shallow checkout code
-        if: needs.ci-tier.outputs.unit_history_required != 'true'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 1
-          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
-          sparse-checkout: |
-            /*
-            !/.agent-artifacts/
-            !/omi/
-            !/omiGlass/
-          sparse-checkout-cone-mode: false
-
-      - name: Download backend unit changed-file list
-        if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}
-          path: ${{ runner.temp }}/backend-unit-selection
-
-      # The interpreter comes from `uv venv` below, which reads
-      # backend/.python-version; actions/setup-python is deliberately absent.
-      # When its pinned interpreter is missing from the runner's toolcache, its
-      # installer runs `pip install --upgrade --force-reinstall pip` against
-      # PyPI with no retry, and a stalled wheel download (2 MB at 9.7 kB/s, a
-      # 20 s socket read timeout) failed a job's setup on 2026-12-11 (run
-      # 48891222615 attempt 1, green on attempt 2 of the same commit). uv
-      # installs the same 3.11.15 from GitHub releases, retries, and cache-python
-      # keeps it off the network entirely on a cache hit.
       - name: Set up uv
+        if: steps.inline.outputs.run == 'true'
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -481,28 +398,38 @@ jobs:
           cache-python: true
 
       - name: Set up Helm
+        if: steps.inline.outputs.run == 'true'
         uses: azure/setup-helm@v5
 
       - name: Install backend dependencies
+        if: steps.inline.outputs.run == 'true'
         working-directory: backend
-        run: |
+        run: &backend_dependencies |
           uv venv .venv
           uv pip sync pylock.toml --python .venv/bin/python
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
-      - name: Verify production LLM cache policies and prefix floors
-        if: matrix.shard == 1
+      # Static scans first, on the untouched tree.
+      - id: inline-guardrails
+        name: Run slow-marked backend guardrails
+        if: steps.inline.outputs.run == 'true'
         working-directory: backend
-        run: python -m scripts.check_gateway_cache_contract
+        run: &slow_guardrails PYTHON=.venv/bin/python bash scripts/run-slow-guardrails-ci.sh
+
+      - name: Verify production LLM cache policies and prefix floors
+        if: steps.inline.outputs.run == 'true'
+        working-directory: backend
+        run: &gateway_cache_contract python -m scripts.check_gateway_cache_contract
 
       - name: Identify native audio package cache
         id: native-audio-image
-        run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
+        if: steps.inline.outputs.run == 'true'
+        run: &native_audio_image echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native audio replay packages
-        id: native-audio-apt
+        if: steps.inline.outputs.run == 'true'
         uses: actions/cache/restore@v6
-        with:
+        with: &native_audio_cache
           path: ~/.cache/native-audio-apt/*.deb
           # The closure follows the distro, not the runner image patch. Keep
           # one shared main cache instead of an image key per PR merge ref.
@@ -512,14 +439,9 @@ jobs:
             native-audio-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-audio-image.outputs.imageos }}-
 
       - name: Install native audio replay dependencies
-        # Run 40009383869 shards 3/4 exhausted repeated connections to
-        # azure.archive.ubuntu.com. Cold downloads use Ubuntu's official
-        # HTTPS archives via step-local sources, never the runner mirrorlist.
-        # Slice downloads only: killing an install can interrupt dpkg.
-        # 7m + 72s checkout + 90s toolchain + 1200s test budget leaves 318s
-        # inside the 35m job for cache save and post-job cleanup.
+        if: steps.inline.outputs.run == 'true'
         timeout-minutes: 7
-        run: |
+        run: &native_audio_install |
           COLD_BUDGET=300
           SLICE=120
           cache_dir="$HOME/.cache/native-audio-apt"
@@ -572,6 +494,287 @@ jobs:
           # No network or timeout slices during dpkg's transaction. Fail if
           # the downloaded closure is incomplete; never hide missing codecs.
           sudo apt-get "${apt_options[@]}" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-download -y -f --no-install-recommends ffmpeg libopus0
+
+      - id: inline-unit
+        name: Run authoritative backend unit contract
+        if: steps.inline.outputs.run == 'true'
+        working-directory: backend
+        env:
+          GOCACHE: ${{ runner.temp }}/go-build
+          BACKEND_UNIT_SHARD_SUMMARY: "1"
+          BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
+          BACKEND_UNIT_TIMING_ENFORCE: "0"
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
+          BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
+          UNIT_MODE: ${{ steps.unit-shards.outputs.mode }}
+          UNIT_MAIN_BASE: ''
+          UNIT_GROUP_BASE: ${{ steps.unit-plan.outputs.group_base }}
+          UNIT_ROTATION: ''
+          UNIT_CHANGED_FILES: ${{ runner.temp }}/backend-unit-selection/changed-files.txt
+          UNIT_SHARD_COUNT: "1"
+          UNIT_SHARD: "1"
+        run: &backend_unit_contract |
+          if ! go_cache=$(go env GOCACHE) || ! mkdir -p "$go_cache" 2>/dev/null || [[ ! -w "$go_cache" || ! -x "$go_cache" ]]; then
+            echo "::error::Go build cache is not writable (GOCACHE=${go_cache:-$GOCACHE})" >&2
+            exit 1
+          fi
+          step_started=$SECONDS
+          if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]] || [[ "$UNIT_MODE" == "merge_group" && "${{ github.event_name }}" == "merge_group" ]]; then
+            bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
+          elif [[ "$UNIT_MODE" == "main" ]] && git merge-base --is-ancestor "$UNIT_MAIN_BASE" HEAD; then
+            # Everything merged since the last green main run, so a replaced
+            # pending run or a red run cannot drop a commit from main coverage.
+            echo "main selection since $UNIT_MAIN_BASE ($(wc -l < "$UNIT_CHANGED_FILES") changed paths), rotation $UNIT_ROTATION"
+            # Main keeps its every-push Pyright run, as under --all.
+            BACKEND_UNIT_FORCE_TYPECHECK=1 bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --rotation "$UNIT_ROTATION" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
+          else
+            bash scripts/run-unit-ci.sh --all --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
+          fi
+          elapsed=$((SECONDS - step_started))
+          echo "backend unit shard wall: ${elapsed}s (budget ${BACKEND_UNIT_STEP_BUDGET_SECONDS}s)"
+          if [ "${BACKEND_UNIT_STEP_BUDGET_SECONDS}" -gt 0 ] && [ "$elapsed" -gt "${BACKEND_UNIT_STEP_BUDGET_SECONDS}" ]; then
+            echo "FAIL: backend unit shard $UNIT_SHARD took ${elapsed}s, over its ${BACKEND_UNIT_STEP_BUDGET_SECONDS}s regression budget. Fix the regression or raise the budget with measured evidence." >&2
+            exit 1
+          fi
+
+  # The suite's measured cost is per-file pytest process startup (2026-09-10,
+  # run 34430370667: 1126 files each in its own session, 19m18s of a 21m53s
+  # run, only two files above 4.5s of test time), and sharing processes
+  # across files is blocked by dense sys.modules contamination (see the
+  # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
+  # shard uses weighted LPT dealing and per-file isolation; the union remains
+  # exactly the selection. Pull requests and merge groups use the smallest
+  # 1..8 count whose estimated shard load is at most 60% of the 1200s wall
+  # gate (the same 720s planning wall the 0.8 x 900 pairing encoded). Main
+  # and nightly keep eight shards. Same-repository PRs kept eight until
+  # 2026-12-10, when ubuntu-latest jobs queued a median 21 minutes and four of
+  # six sampled backend PRs selected a one-shard load but started eight.
+  # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
+  # sizing), and otherwise-green shard walls reached 729s against the 720s
+  # regression gate (run 41672443401). Eight shards project ~555s at the
+  # measured 740s six-shard upper wall, leaving ~165s of headroom without
+  # changing the gate or the job hang bound. Standard runners on
+  # this public repository are free; selection-sized PR matrices avoid paying
+  # setup for empty shards while full-CI tiers retain all eight.
+  backend-unit-shard:
+    name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
+    needs: ci-tier
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')
+      }}
+    runs-on: ubuntu-latest
+    # This ceiling covers runner SETUP plus the step regression budget, unlike
+    # the step budget it must leave room for: setup measured 73-92s typical but
+    # 227s worst (run 39741901310 attempt 2, 2026-10-22: checkout 72s, apt
+    # 155s), and 227s + 720s = 947s > the old 900s line, so the job timeout
+    # cancelled shards mid-run while their test step was still inside budget
+    # (conclusion 'cancelled' → gate "backend unit shards result was
+    # 'cancelled'"; four such 917-920s walls in the week to 2026-10-22:
+    # 39741901310, 39739120103, 39676205452, 39668020536). 35m holds the
+    # 1200s step budget (2026-12-08 recalibration, see the env comment) plus
+    # worst-plausible setup with the apt step capped at 7m (72s worst checkout
+    # + ~90s toolchain + 420s apt) and teardown — 72+90+420+1200 = 1782s,
+    # leaving the same 318s reserve inside the line that 30m held for the 900s
+    # budget; slow TEST steps still fail loudly through the step's own budget
+    # check, so this ceiling stays a hang bound, not the gate. SCA-10761: also
+    # admits the bounded 10-minute blobless checkout and its 10-minute
+    # hydration recovery (480s retry window plus margin) on a transient
+    # github.com failure instead of cancelling a recovering shard at 35m.
+    timeout-minutes: 55
+    strategy:
+      # Merge groups stop at the first failed shard. The queue reads only the
+      # Backend unit suite gate, which waited for every sibling shard, so a
+      # failed group reported a median 10 min (p90 24 min) after its first
+      # failing shard: 131 failed merge-group runs, 2026-12-12..12-14. Every
+      # group stacked behind a bad entry waits out that window before the
+      # queue can eject it and rebuild. Cancelled siblings still fail the gate
+      # (the matrix result is 'failure'). Pull requests, main and nightly keep
+      # every shard running so authors see every failing file in one run.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      # The planner emits at most eight indexes; this bound also keeps the
+      # static CI budget inventory conservative for the dynamic matrix.
+      max-parallel: 8
+      matrix:
+        shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
+    steps:
+      # A merge group the queue already dropped (an earlier entry failed, or
+      # the queue rebuilt the group) can never merge, yet its shards still
+      # waited for a runner and ran their whole selection: 1,982 runner-min on
+      # evicted heads in ten hours of 2026-12-18 (SCA-9202), while live groups
+      # queued behind them for runners. Check before any setup and fail fast;
+      # fail-fast then cancels the sibling shards. Only two complete reads,
+      # 15s apart, that both miss the head count as evicted; any read failure
+      # or truncated page runs the shard as before.
+      - name: Stop if the merge group left the queue
+        if: github.event_name == 'merge_group'
+        env: *evicted_group_env
+        run: *evicted_group_script
+
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout v7 makes every
+        # sparse checkout blobless and hydrates its working tree inside the
+        # action without retrying that lazy fetch. Run 51390342120 attempt 1
+        # (this shard) timed out on the hydration's HTTP transfer with
+        # "Operation too slow. Less than 1000 bytes/sec transferred the last
+        # 60 seconds" / "could not fetch ... from promisor remote"; attempt 2
+        # of the same commit passed. Keep the shard alive and retry the
+        # hydration against HEAD (FC-blobless-checkout-truncated-hydration).
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # Explicit so the blobless-checkout recovery contract inspects this
+          # sparse checkout; actions/checkout would still select blob:none.
+          # The quoted strings keep '0' truthy after && (GitHub treats 0 as false).
+          fetch-depth: ${{ needs.ci-tier.outputs.unit_history_required == 'true' && '0' || '1' }}
+          filter: blob:none
+          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
+          sparse-checkout: |
+            /*
+            !/.agent-artifacts/
+            !/omi/
+            !/omiGlass/
+          sparse-checkout-cone-mode: false
+
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its sparse tree with one on-demand blob
+        # pack inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration. Retry both the ref fetch and hydrate
+        # the same cone under a wall-clock deadline, restoring full history
+        # only for the baseline jobs that need it
+        # (FC-blobless-checkout-truncated-hydration).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          UNIT_HISTORY_REQUIRED: ${{ needs.ci-tier.outputs.unit_history_required }}
+          # Space-separated cone this checkout materializes; empty for a full tree.
+          SPARSE_PATTERNS: "/* !/.agent-artifacts/ !/omi/ !/omiGlass/"
+        run: |
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --no-cone \
+                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          fetch_and_hydrate() {
+            if [ "$UNIT_HISTORY_REQUIRED" = "true" ]; then
+              # Full-history baseline shards need branch heads and tags for
+              # the cross-repo unit contracts' merge-base and ancestry reads.
+              git -c protocol.version=2 fetch --no-tags --prune \
+                --no-recurse-submodules --filter=blob:none origin \
+                '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+                && hydrate
+            else
+              git -c protocol.version=2 fetch --no-tags --prune \
+                --no-recurse-submodules --filter=blob:none --depth=1 origin "$TARGET_SHA" \
+                && hydrate
+            fi
+          }
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            if fetch_and_hydrate; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
+      - name: Download backend unit changed-file list
+        if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}
+          path: ${{ runner.temp }}/backend-unit-selection
+
+      # The interpreter comes from `uv venv` below, which reads
+      # backend/.python-version; actions/setup-python is deliberately absent.
+      # When its pinned interpreter is missing from the runner's toolcache, its
+      # installer runs `pip install --upgrade --force-reinstall pip` against
+      # PyPI with no retry, and a stalled wheel download (2 MB at 9.7 kB/s, a
+      # 20 s socket read timeout) failed a job's setup on 2026-12-11 (run
+      # 48891222615 attempt 1, green on attempt 2 of the same commit). uv
+      # installs the same 3.11.15 from GitHub releases, retries, and cache-python
+      # keeps it off the network entirely on a cache hit.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+        with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
+          enable-cache: true
+          cache-dependency-glob: backend/pylock*.toml
+          cache-python: true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: *backend_dependencies
+
+      - name: Verify production LLM cache policies and prefix floors
+        if: matrix.shard == 1
+        working-directory: backend
+        run: *gateway_cache_contract
+
+      - name: Identify native audio package cache
+        id: native-audio-image
+        run: *native_audio_image
+
+      - name: Restore native audio replay packages
+        id: native-audio-apt
+        uses: actions/cache/restore@v6
+        with: *native_audio_cache
+
+      - name: Install native audio replay dependencies
+        # Run 40009383869 shards 3/4 exhausted repeated connections to
+        # azure.archive.ubuntu.com. Cold downloads use Ubuntu's official
+        # HTTPS archives via step-local sources, never the runner mirrorlist.
+        # Slice downloads only: killing an install can interrupt dpkg.
+        # 7m + 72s checkout + 90s toolchain + 1200s test budget leaves 318s
+        # inside the 35m job for cache save and post-job cleanup.
+        timeout-minutes: 7
+        run: *native_audio_install
 
       # Seed before tests even if a later test fails. Only main shard 1
       # writes: PR merge-ref copies cannot be shared and churn the cache quota
@@ -636,6 +839,7 @@ jobs:
           # group (#29139/#29192, #29138 twice, #29195, #29185 on 2026-12-18/19).
           BACKEND_UNIT_TIMING_ENFORCE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           # Kill switch for import-graph selection (on unless set to 0/false/off).
+          BACKEND_PR_SELECTION_HOPS: ${{ vars.BACKEND_PR_SELECTION_HOPS || '2' }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}
           UNIT_MAIN_BASE: ${{ needs.ci-tier.outputs.unit_main_base }}
@@ -644,48 +848,28 @@ jobs:
           UNIT_CHANGED_FILES: ${{ runner.temp }}/backend-unit-selection/changed-files.txt
           UNIT_SHARD_COUNT: ${{ needs.ci-tier.outputs.unit_shard_count }}
           UNIT_SHARD: ${{ matrix.shard }}
-        run: |
-          if ! go_cache=$(go env GOCACHE) || ! mkdir -p "$go_cache" 2>/dev/null || [[ ! -w "$go_cache" || ! -x "$go_cache" ]]; then
-            echo "::error::Go build cache is not writable (GOCACHE=${go_cache:-$GOCACHE})" >&2
-            exit 1
-          fi
-          step_started=$SECONDS
-          if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]] || [[ "$UNIT_MODE" == "merge_group" && "${{ github.event_name }}" == "merge_group" ]]; then
-            bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
-          elif [[ "$UNIT_MODE" == "main" ]] && git merge-base --is-ancestor "$UNIT_MAIN_BASE" HEAD; then
-            # Everything merged since the last green main run, so a replaced
-            # pending run or a red run cannot drop a commit from main coverage.
-            echo "main selection since $UNIT_MAIN_BASE ($(wc -l < "$UNIT_CHANGED_FILES") changed paths), rotation $UNIT_ROTATION"
-            # Main keeps its every-push Pyright run, as under --all.
-            BACKEND_UNIT_FORCE_TYPECHECK=1 bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --rotation "$UNIT_ROTATION" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
-          else
-            bash scripts/run-unit-ci.sh --all --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
-          fi
-          elapsed=$((SECONDS - step_started))
-          echo "backend unit shard wall: ${elapsed}s (budget ${BACKEND_UNIT_STEP_BUDGET_SECONDS}s)"
-          if [ "${BACKEND_UNIT_STEP_BUDGET_SECONDS}" -gt 0 ] && [ "$elapsed" -gt "${BACKEND_UNIT_STEP_BUDGET_SECONDS}" ]; then
-            echo "FAIL: backend unit shard $UNIT_SHARD took ${elapsed}s, over its ${BACKEND_UNIT_STEP_BUDGET_SECONDS}s regression budget. Fix the regression or raise the budget with measured evidence." >&2
-            exit 1
-          fi
+        run: *backend_unit_contract
 
   # `run-unit-ci.sh` runs `not integration and not slow`, which is correct
   # for PR latency but meant every `slow`-marked codebase guardrail in the
-  # repository executed nowhere. This job runs exactly those, unselected
-  # on internal PRs and main. Forks defer it until a maintainer marks ci:full;
-  # a guardrail cannot be gated on the changed-file set alone.
+  # repository executed nowhere. This job runs exactly those, unselected, on
+  # every in-scope merge group and nightly. Pull requests skip it: it failed 1
+  # of 73 PR runs (SCA-9202), and the merge queue still runs it before anything
+  # lands. A main push skips it too (ci-tier's full_ci): its SHA is the merge
+  # group's SHA, where the required suite already ran it.
   backend-unit-guardrails:
     name: Backend unit guardrails
     needs: ci-tier
     runs-on: ubuntu-latest
     if: >-
-      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-          (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true')
+      ${{ github.event_name != 'pull_request' &&
+          (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true' && needs.ci-tier.outputs.unit_inline != 'true')
       }}
     # #21780: all 2040 assertions passed in 535s; setup exhausted the old 10m job ceiling.
     # SCA-10073: 15m then sat inside the wall distribution. Run 50464042139 attempt 1
     # (PR #29035) was cancelled at 15m with only 52% done on a ~4.6x slower runner; the
     # same commit passed attempt 2 in 324s (372s job). Run 50422687889 passed at 893s of
-    # 900s (357s checkout + 528s tests). 35m matches the unit shard hang bound.
+    # 900s (357s checkout + 528s tests). 35m covers this job's checkout and tests.
     timeout-minutes: 35
     steps:
       - name: Checkout code
@@ -708,14 +892,11 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: |
-          uv venv .venv
-          uv pip sync pylock.toml --python .venv/bin/python
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+        run: *backend_dependencies
 
       - name: Run slow-marked backend guardrails
         working-directory: backend
-        run: PYTHON=.venv/bin/python bash scripts/run-slow-guardrails-ci.sh
+        run: *slow_guardrails
 
   # Keep this name a literal and the sole required-check surface: GitHub
   # publishes matrix job names as separate checks, so the shards must never
@@ -757,9 +938,20 @@ jobs:
           TIER_RESULT: ${{ needs.ci-tier.result }}
           FULL_CI: ${{ needs.ci-tier.outputs.full_ci }}
           APPLIES: ${{ needs.ci-tier.outputs.applies }}
+          UNIT_INLINE: ${{ needs.ci-tier.outputs.unit_inline }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           failed=0
+          # The ci-tier job reports unit_inline=true only after it ran and passed both the guardrails and the
+          # single shard. Only an in-scope merge group may do that, and then neither job may have run again.
+          if [ "$TIER_RESULT" = "success" ] && [ "$UNIT_INLINE" = "true" ]; then
+            if [ "$EVENT_NAME" != "merge_group" ] || [ "$APPLIES" != "true" ] || [ "$SHARD_RESULT" != "skipped" ] || [ "$GUARDRAILS_RESULT" != "skipped" ]; then
+              echo "FAIL: inline run on '$EVENT_NAME' (applies '$APPLIES') with shards '$SHARD_RESULT' and guardrails '$GUARDRAILS_RESULT'" >&2
+              exit 1
+            fi
+            echo "Backend unit shard and guardrails passed inside Resolve CI Tier."
+            exit 0
+          fi
           # Out of scope is decided only by the ci-tier job, and only as the literal 'false'. Then nothing may
           # have run: a shard or guardrail result other than 'skipped' fails the gate.
           if [ "$TIER_RESULT" = "success" ] && [ "$APPLIES" = "false" ]; then
@@ -782,10 +974,9 @@ jobs:
             failed=1
           fi
           guardrails_required=success
-          if [ "$FULL_CI" != true ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$FULL_CI" != true ]; then
             guardrails_required=skipped
-            notice='guardrails run for internal PRs and ci:full queue entries'
-            if [ "$EVENT_NAME" = "pull_request" ]; then notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'; fi
+            notice='slow backend guardrails run in the merge queue and nightly'
             echo "::notice title=Heavy CI deferred::$notice"
             echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"
           fi

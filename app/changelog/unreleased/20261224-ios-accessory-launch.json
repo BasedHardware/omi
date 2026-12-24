@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a crash when opening Omi on iOS 15, 16 and 17",
+  "platforms": ["ios"]
+}

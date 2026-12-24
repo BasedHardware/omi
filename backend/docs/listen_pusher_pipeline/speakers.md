@@ -20,6 +20,21 @@ a busy-gate 409 leaves no partial deletion. See
 for the transactional settlement contract.
 See [quality, privacy and release contract](../runbooks/speaker-auto-enroll.md).
 
+## Recurring voice privacy scrub
+
+A privacy opt-out atomically commits consent, revokes indexed profiles and records pending cleanup.
+Read and processing-write filters enforce revocation immediately. Removing the last profile outside
+opt-out sets `speaker_recurring_revoked_links` for the next opt-out. Empty indexes alone never trigger a scan.
+
+`POST /v1/users/private-cloud-sync` returns after commit by default. The transaction has 20 seconds
+from request start. Unavailable or expired writes return `503 privacy_write_unavailable` with
+`Retry-After: 1`. Phase logs include a trace ID, elapsed time and page and document counts without content.
+
+The scheduled scrub resumes from confirmed writes under the deletion fence. Synchronous profile
+settings still attempt cleanup inline. Retries or the scheduled job can resume unfinished work.
+Use `PRIVACY_SCRUB_BUDGET_SECONDS=0` only after legacy migration finishes.
+See [migration, scheduling and rollback](changes/2026-12-15-recurring-voice-privacy-scrub.md).
+
 ## Same-provider speaker scope preservation and successor replay deduplication
 
 During live `/v4/listen` sessions on flaky connections, mid-session reconnects to the same STT provider retain the session's active `SpeakerProviderEpoch` and connection scope across successor sockets (`same_provider=True`). This guarantees that `ConversationSpeakerIdAllocator` preserves mapped speaker numbers (e.g. SPEAKER_0, SPEAKER_1) across reconnects without renumbering speakers. Successor replay duplicates and straddling segments are deduplicated against the session timeline's `last_end` in the session callback, while successor windowed sockets count stream seconds from their own 0.0 boundary without premature `last_emitted_end` truncation.
@@ -986,6 +1001,15 @@ Suppressed terminal resubmissions emit a matching `entry/candidate` and
 Another batch after completion may count the same conversation again. These
 are attempts, not unique conversations or evidence of owner speech.
 The counter cannot reconstruct historical failures or identify an account.
+
+Personal extraction treats a card as owner-absent only when every segment is positively
+not the owner. `no_match` counts only under a resolved pass whose receipt records an owner
+voiceprint comparison; missing, `unknown` and `ambiguous` abstain, and user authority wins.
+
+When the embedding budget cannot cover every pending segment, playback resolution embeds
+the longest proven speech first; the original-batch path does the same per label under its attempt cap.
+Batch evidence reserves up to 40% of its budget to revalidate decoded units, and keeps a
+partial result (`read_budget`) rather than failing. A word split across segments is no evidence.
 
 The funnel `(stage,reason)` pairs are closed:
 

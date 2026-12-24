@@ -70,6 +70,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	put(t, b, "users/other", api.Record{"uid": "other"})
 	put(t, b, "plugins_data/other", api.Record{"uid": "other"})
+	put(t, b, "session_audio_purge_jobs/a", api.Record{"uid": "owner"})
 	if !errors.Is(s.Wipe(ctx, c, "unknown"), api.ErrInactive) {
 		t.Fatal("missing request")
 	}
@@ -115,6 +116,9 @@ func TestLifecycle(t *testing.T) {
 	}
 	if !b.Exists(t, "users/other") || !b.Exists(t, "plugins_data/other") {
 		t.Fatal("cross-owner deletion")
+	}
+	if !b.Exists(t, "session_audio_purge_jobs/a") {
+		t.Fatal("the wipe removed a row that must outlive it")
 	}
 	n := len(f.calls)
 	if n == 0 || !errors.Is(s.Wipe(ctx, c, next.Job), api.ErrCompleted) || len(f.calls) != n || !errors.Is(write(), docstore.ErrOwnerDeleting) {

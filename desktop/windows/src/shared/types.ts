@@ -27,8 +27,18 @@ import type {
 /** Cap for PCM chunks queued while an audio lane is becoming ready (~5s of
  *  16kHz mono int16). Shared by BOTH pre-ready buffers — the renderer's
  *  pre-session queue (usePushToTalk) and the main process's pre-OPEN WebSocket
- *  buffer (omiListen) — so the two windows can't silently diverge. */
+ *  buffer (omiListen) — so the two windows can't silently diverge. A conversation
+ *  session holds far more: see LISTEN_RECONNECT_MAX_BYTES. */
 export const PCM_PENDING_MAX_BYTES = 16000 * 2 * 5
+
+/** Give up on one handshake after this long (macOS uses the same 10s), so the
+ *  reconnect schedule has a known worst case. */
+export const LISTEN_HANDSHAKE_TIMEOUT_MS = 10_000
+/** Memory limit for audio held while the socket is down: 360s of 16kHz s16le mono,
+ *  11.52 MB. Covers the renderer's whole retry schedule (liveRescue.ts: ten
+ *  attempts, about 336s with jitter, the 429 floor and every handshake timing out).
+ *  Memory only: this audio is never written to disk. */
+export const LISTEN_RECONNECT_MAX_BYTES = 16000 * 2 * 360
 
 /** IPC channel main broadcasts on a GPU-process crash (app.on('child-process-gone')
  *  in main/index.ts) so every window's WebGL surfaces can remount. Shared so the
@@ -249,6 +259,9 @@ export type ListenStartArgs = {
    *  of stranding a half-recorded one. Regenerated per conversation (after each
    *  finalize/silence boundary); re-used across reconnects within one conversation. */
   clientConversationId?: string
+  /** Conversation mode only: hold audio for the whole reconnect schedule and replay it
+   *  paced. `false` restores the short buffer. Fixed when the session is created. */
+  longReconnectBuffer?: boolean
 }
 
 export type ListenMessage =
@@ -257,6 +270,9 @@ export type ListenMessage =
   | { sessionId: string; kind: 'event'; event: ListenEvent }
   | { sessionId: string; kind: 'error'; message: string; fatal: boolean }
   | { sessionId: string; kind: 'closed'; code: number; reason: string }
+  // Audio held across a disconnect has been sent. Only for a long replay, or when
+  // the buffer limit dropped audio.
+  | { sessionId: string; kind: 'replayed'; replayedSeconds: number; droppedSeconds: number }
 
 // ───────────────────────── Capture window IPC ─────────────────────────
 // The hidden always-alive capture window (renderer #/capture) owns ALL audio +
@@ -288,6 +304,8 @@ export type CaptureCommand =
   // Rebuild the warm mic graph (silent-mic recovery escalation, A7b) — the capture
   // window tears down + reopens getUserMedia with a retry ladder. Fire-and-forget.
   | { type: 'ptt-rebuild' }
+  // Main → capture window: the PC resumed or was unlocked.
+  | { type: 'system-wake' }
   // A decorative desktop-video session (the screen-record mode's preview stream).
   // `sourceId` is the user-picked capture source; the capture window falls back to
   // the primary screen when it's absent.
@@ -693,6 +711,12 @@ export type OmiBridgeApi = {
   insertLocalConversation: (c: LocalConversation) => Promise<void>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>
   listLocalConversations: () => Promise<LocalConversation[]>
+  pruneSyncedRecording: (
+    id: string,
+    cloudId: string,
+    endedAt: number,
+    transcript: string
+  ) => Promise<boolean>
   deleteLocalConversation: (id: string) => Promise<void>
   updateLocalConversationTitle: (id: string, title: string) => Promise<void>
   /** Persist an outbox transition for a local conversation (cloud sync). */
@@ -702,6 +726,14 @@ export type OmiBridgeApi = {
    *  stale-snapshot second driver from re-POSTing. `resetAttempts` restarts the
    *  attempt counter (manual re-sync of a wedged row). */
   claimConversationForPosting: (id: string, resetAttempts?: boolean) => Promise<boolean>
+  /** The upload gate shared by every window (main/ipc/uploadGate.ts). A null ticket
+   *  means uploads are paused; each ticket needs one endUpload. */
+  beginUpload: () => Promise<number | null>
+  mayUpload: (ticket: number | null) => Promise<boolean>
+  endUpload: () => Promise<void>
+  /** Resolves once no upload can start and those already sent have finished (capped). */
+  pauseUploads: () => Promise<void>
+  resumeUploads: () => Promise<void>
   // --- Track 4: conversation folders / starred (local cache + mirror) ---
   /** Cached folders for instant paint (ordered), reconciled from /v1/folders. */
   listConversationFolders: () => Promise<ConversationFolder[]>
@@ -754,7 +786,8 @@ export type OmiBridgeApi = {
   onGpuContextLost: (cb: () => void) => () => void
   // Omi v4/listen WebSocket sessions (main-process owned).
   listenStart: (args: ListenStartArgs) => Promise<void>
-  listenStop: (sessionId: string) => Promise<void>
+  /** Resolves with the seconds of captured audio the session could not deliver. */
+  listenStop: (sessionId: string) => Promise<number>
   /** Push a PCM16 chunk for an active listen session. Fire-and-forget. */
   listenFeed: (sessionId: string, pcm: ArrayBuffer) => void
   /** Ask a PTT session to finalize: flush buffered audio and trigger the backend's

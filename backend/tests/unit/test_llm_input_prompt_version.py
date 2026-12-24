@@ -120,10 +120,14 @@ PINNED: dict[str, dict[str, str]] = {
         # Removing unused app selection and learnings code also leaves notes inputs and output unchanged.
         'notes-17': '1aa328875ac1cda2ab7bdabede041af5272f3d5c8bc9ab095ba6165a1cec0e9a',
         # notes-18 adds the task ownership and implicit-commitment rules (SCA-10325).
-        # Re-pinned in place (#29915): get_app_result in utils/llm/conversation_processing.py adds an optional
-        # request-scoped streaming callback; notes prompt text, inputs, and output are unchanged, so notes-18
-        # checkpoints stay reusable.
-        'notes-18': 'd19fbd4c9180024dff7cf40a1f6722c1e3d6f87d6ab973f311163e553083b5d2',
+        # Re-pinned in place (from-segments durable handoff): a dependency deadline in the notes step now always
+        # raises TimeoutError. Prompt inputs and output are unchanged, so notes-18 checkpoints stay reusable.
+        # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
+        # without changing what any account sends, so notes-18 checkpoints stay reusable.
+        # Re-pinned in place (#29915) on the merge with main: get_app_result in utils/llm/conversation_processing.py
+        # adds an optional request-scoped streaming callback; notes prompt text, inputs, and output are unchanged,
+        # so notes-18 checkpoints stay reusable.
+        'notes-18': '28f1844497ad631a2f4deb606878307ce6b2839baf644eb14eaa793a768004e6',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
