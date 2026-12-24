@@ -14,6 +14,7 @@ class ConversationMarkersUnavailable(RuntimeError):
 def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
+    from utils.observability.home_reads import marker_retry
 
     unique: dict[str, None] = {}
     for key in ids:
@@ -60,9 +61,12 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
                     timeout = min(BATCH_READ_SECONDS, budget.remaining_seconds)
                 if timeout <= 0:
                     raise ConversationMarkersUnavailable()
+                retry_batch = attempt and not probe
                 if probe:
                     if budget is not None:
                         budget.charge()
+                    if attempt:
+                        marker_retry()
                     exists = list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
                     if not exists:
                         if budget is not None:
@@ -72,6 +76,8 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
+                if retry_batch:
+                    marker_retry()
                 if grouped:
                     query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select([])
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))

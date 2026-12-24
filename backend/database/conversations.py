@@ -1348,9 +1348,13 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
                 budget.end_list_scan(marker_started)
         if not rows:
             return
-        blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
         if measured and uid is not None and ids:
-            budget.list_markers_ns += perf_counter_ns() - marker_started
+            budget.begin_list_markers(marker_started)
+        try:
+            blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
+        finally:
+            if measured and uid is not None and ids:
+                budget.end_list_markers(perf_counter_ns())
         for doc, row, candidate in rows:
             allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
             if allowed:

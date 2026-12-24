@@ -356,13 +356,16 @@ def test_slow_home_snapshot_includes_stalled_scan(monkeypatch, routes, caplog, l
 
 
 def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
+    from utils.observability import home_reads
+
+    monkeypatch.setattr(home_reads, 'perf_counter_ns', lambda: 1)
     monkeypatch.setattr(db, 'perf_counter_ns', lambda: 1)
     now = datetime(2026, 12, 23, 23, 59, 59, tzinfo=timezone.utc)
     monkeypatch.setattr(list_telemetry, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
     uid = 'synthetic-owner@example.invalid'
     (first,) = timed_list(uid=uid)
     assert re.fullmatch(
-        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000',
+        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000 status=200 read_queue_ms=0 finish_queue_ms=0 read_count=0 longest_ms=0 marker_retries=0 omitted=0 reads=-',
         first,
     )
     assert uid not in caplog.text and 'synthetic-telemetry-secret' not in caplog.text
@@ -1245,7 +1248,7 @@ def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
     assert query.marker_batches[:2] == [visible[:30], visible[30:PAGE]]
 
 
-def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
+def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, caplog):
     from fastapi import HTTPException
     from types import SimpleNamespace
 
@@ -1266,10 +1269,16 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
 
     monkeypatch.setattr(query, 'collection', collections)
     monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'off')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-only')
+    clock = iter((0, 11))
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
     with pytest.raises(HTTPException) as error:
         call_route(routes)
     assert error.value.status_code == 503
     assert len(probes) == 2
+    assert 'status=503' in caplog.text and 'marker_retries=1' in caplog.text
 
 
 @pytest.mark.parametrize('mode', ['legacy', 'indexed'])
@@ -1454,3 +1463,22 @@ def test_standard_page_retains_storage_advance_at_hidden_cap_near_deadline(monke
     assert [row['id'] for row in page] == visible[:49]
     assert response.headers['X-Omi-Has-More'] == 'true'
     assert int(response.headers['X-Omi-Conversation-Page-Size']) == 49 + db._HIDDEN_ROW_PAGE_SKIP_CAP
+
+
+def test_slow_lock_failure_keeps_existing_status_and_detail(monkeypatch, routes, caplog):
+    def unavailable(*args):
+        raise routes._PaidLockRecoveryUnavailable()
+
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'off')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-only')
+    monkeypatch.setenv('CONVERSATIONS_LIST_LOCK_HEAL', 'off')
+    monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', unavailable)
+    monkeypatch.setattr(db, 'db', CountingQuery([]))
+    clock = iter((0, 11, 12))
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+    with pytest.raises(routes._PaidLockRecoveryUnavailable) as error:
+        call_route(routes)
+    assert error.value.status_code == 503
+    assert error.value.detail == 'Saved conversation access could not be restored. Please retry.'
+    assert caplog.text.count('total_ms=12000 status=503') == 1

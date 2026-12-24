@@ -185,7 +185,7 @@ class ListReadBudget:
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
         self._list_scan: tuple[int, int | None] = (0, None)
-        self.list_markers_ns = 0
+        self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
         self.large_conversation_page = False
         self.standard_conversation_page = False
@@ -193,6 +193,20 @@ class ListReadBudget:
         self.strict_documents = strict_documents
         # Opt in only for routes whose nested SDK queries all have known bounds.
         self.require_bounded_queries = False
+
+    def begin_list_markers(self, now_ns: int) -> None:
+        self._list_markers = (self._list_markers[0], now_ns)
+
+    def end_list_markers(self, now_ns: int) -> None:
+        self._list_markers = (self.list_markers_at(now_ns), None)
+
+    def list_markers_at(self, now_ns: int) -> int:
+        elapsed, started = self._list_markers
+        return elapsed if started is None else elapsed + now_ns - started
+
+    @property
+    def list_markers_ns(self) -> int:
+        return self.list_markers_at(time.perf_counter_ns())
 
     def begin_list_scan(self, now_ns: int) -> None:
         self._list_scan = (self._list_scan[0], now_ns)
