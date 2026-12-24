@@ -2,7 +2,7 @@
 
 import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import MagicMock
 
 import pytest
@@ -476,3 +476,31 @@ def test_lost_response_with_expired_session_rotates_before_retry(buyer):
     buyer.sessions.return_value.data = [session(buyer, 'expired')]
     assert buy(buyer).status_code == 200
     assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2
+
+
+def test_simultaneous_request_waiting_before_first_read_does_not_expire_the_winner(buyer, monkeypatch):
+    intent = checkout_intents.intent
+    waiting = Event()
+    proceed = Event()
+
+    def stalled(*args, **kwargs):
+        if not waiting.is_set():
+            waiting.set()
+            assert proceed.wait(timeout=5)
+        return intent(*args, **kwargs)
+
+    monkeypatch.setattr(checkout_intents, 'intent', stalled)
+    with ThreadPoolExecutor(1) as pool:
+        slow = pool.submit(buy, buyer)
+        assert waiting.wait(timeout=5)
+        try:
+            winner = buy(buyer)
+            assert winner.status_code == 200
+            session(buyer)
+        finally:
+            proceed.set()
+        sibling = slow.result(timeout=5)
+        assert sibling.status_code == 200
+        assert winner.json()['session_id'] == sibling.json()['session_id']
+    buyer.expire.assert_not_called()
+    buyer.create.assert_called_once()

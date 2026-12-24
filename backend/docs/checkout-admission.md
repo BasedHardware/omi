@@ -83,7 +83,9 @@ Existing clients send no presentation ID. A POST following a published
 receipt counts as a new presentation, including a transport retry after a
 lost HTTP response. It closes the previous open subscription checkout for
 that account before issuing a fresh URL with current attribution. Requests
-reading the same predecessor use one Stripe key. A provider timeout after
+reading the same predecessor use one Stripe key. If a receipt was written
+after the handler began, use that attempt too. The latter check relies on
+wall-clock synchronisation across instances. A provider timeout after
 Stripe created a session but before the server published it can recover that
 same attempt. An expiry race requires a fresh lookup. Completed subscriptions
 block another checkout. If closure remains unconfirmed, checkout continues

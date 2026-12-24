@@ -1,5 +1,6 @@
 """Provisional Stripe identity. The webhook alone links the billing customer for trial eligibility."""
 
+from time import time_ns
 from typing import Any
 from uuid import uuid4
 
@@ -50,6 +51,7 @@ def intent(
     customer: str | None = None,
     session: str | None = None,
     expires_at: int | None = None,
+    attempt: str | None = None,
     firestore_client: Any = None,
 ) -> dict[str, Any]:
     """Reserve before Stripe I/O and publish only into the same, still-live profile."""
@@ -98,6 +100,8 @@ def intent(
             if session and state.get('session') == session:
                 return state
             state.update(customer=customer, session=session, expires_at=expires_at)
+            if session:
+                state.update(attempt=attempt, published_ns=time_ns())
         transaction.update(ref, {CHECKOUT_INTENT_FIELD: state})
         return state
 

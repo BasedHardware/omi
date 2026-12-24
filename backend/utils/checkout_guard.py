@@ -168,6 +168,7 @@ def _replace(
 
 
 def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checkout.Session, str]:
+    started = metrics.request_start_ns()
     billing_customer = params.get('customer')
     pending = checkout_intents.intent(uid, billing_customer)
     # Check across billing identities before expiring or replacing any link.
@@ -186,6 +187,10 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
     # its predecessor share a key regardless of attribution or customer timeout.
     predecessor = pending.get('session') or ''
     attempt = hashlib.sha256(f"{pending['seed']}:{predecessor}".encode()).hexdigest()
+    # A sibling can finish while this handler is still doing admission checks
+    # or waiting on its first Firestore transaction. Keep the winner's key.
+    if pending.get('attempt') and pending.get('published_ns', 0) >= started:
+        attempt = pending['attempt']
     customer = pending.get('customer')
     if not customer and not pending.get('session') and not pending.get('customer_reserved'):
         try:
@@ -216,6 +221,7 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
         previous=pending,
         customer=customer,
         session=session.id,
+        attempt=attempt,
         expires_at=getattr(session, 'expires_at', None) or int(time.time()) + 86400,
     )
     return session, outcome

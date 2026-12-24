@@ -138,6 +138,7 @@ def _install_stub_modules() -> None:
     sub_mod.retired_plan_change_error = _shared_mock(return_value=None)
 
     fallback_mod = types.ModuleType("utils.observability.fallback")
+    fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
     fallback_mod.record_fallback = _shared_mock()
     sys.modules["utils.observability.fallback"] = fallback_mod
 
