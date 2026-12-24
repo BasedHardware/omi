@@ -170,10 +170,17 @@ def test_a_missing_reconnect_record_stops_mattering_after_a_day(client, record, 
 
 
 @pytest.mark.parametrize('days, received, released', [(2, False, True), (0, False, False), (2, True, False)])
-def test_a_missing_close_stops_mattering_after_a_day(client, days, received, released):
+def test_a_missing_close_stops_mattering_a_day_after_the_session_ended(client, days, received, released):
     row = client.rows[ROW]
-    row.update(record_audio_closed=None, server_batch_audio_received=received, finished_at=NOW - timedelta(days=days))
+    # Silent since its last words two days ago. Only the lease says when the session really ended.
+    row.update(record_audio_closed=None, server_batch_audio_received=received, finished_at=NOW - timedelta(days=2))
+    active = {'version': 1, 'phase': 'active'}
+    row[listen_reconnect.FIELD] = {**active, 'lease_expires_at': NOW - timedelta(days=days)}
     assert recording_retry.can_release(row) is released
+    row[listen_reconnect.FIELD] = active
+    assert not recording_retry.can_release(row)
+    row.pop(listen_reconnect.FIELD)
+    assert not recording_retry.can_release(row)
 
 
 @pytest.mark.parametrize('record', [True, False])
