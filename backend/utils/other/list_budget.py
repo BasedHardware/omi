@@ -184,6 +184,8 @@ class ListReadBudget:
         self._exhaustion: Optional[BudgetExhaustionReason] = None
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
+        self.list_scan_ns = 0
+        self.list_markers_ns = 0
         self.visibility_pending = False
         self.strict_documents = strict_documents
         # Opt in only for routes whose nested SDK queries all have known bounds.

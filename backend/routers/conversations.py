@@ -1800,7 +1800,14 @@ def get_conversations(
         total_ms,
         sum('home_list_transcript_evidence' in row for row in conversations),
     )
-    list_telemetry.record_slow_home_owner(uid, home=default_home, paging=meter_page, total_ms=total_ms)
+    list_telemetry.record_slow_home_owner(
+        uid,
+        home=default_home,
+        paging=meter_page,
+        total_ms=total_ms,
+        budget=budget,
+        hidden=page_result.get('hidden_rows'),
+    )
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
         # The negotiated wire adds only optional Home fields and can omit speech.

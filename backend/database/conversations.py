@@ -35,7 +35,7 @@ import zlib
 from collections.abc import Mapping
 from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
-from time import time
+from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database import folders as folders_db
@@ -1306,7 +1306,9 @@ def _with_conversation_cursor_envelope(func):
 def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed, hidden_left=None):
     """Check candidates before publishing a checkpoint or advancing a visible offset."""
     stream = iter(stream)
+    measured = isinstance(budget, ListReadBudget)
     while True:
+        scan_started = perf_counter_ns() if measured else 0
         rows = []
         ids = []
         candidates = 0
@@ -1335,9 +1337,14 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
                 budget.remaining_documents < len(ids) + 2 or budget.remaining_seconds <= reserve
             ):
                 break
+        marker_started = perf_counter_ns() if measured else 0
+        if measured:
+            budget.list_scan_ns += marker_started - scan_started
         if not rows:
             return
         blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
+        if measured and uid is not None and ids:
+            budget.list_markers_ns += perf_counter_ns() - marker_started
         for doc, row, candidate in rows:
             allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
             if allowed:

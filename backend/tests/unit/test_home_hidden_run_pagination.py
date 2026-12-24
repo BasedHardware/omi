@@ -246,12 +246,34 @@ def test_slow_home_meter_failure_preserves_page(monkeypatch, routes, caplog, tim
     assert 'event=slow_home_first_page' not in caplog.text
 
 
+def test_slow_home_phase_totals_on_multiple_batches(monkeypatch, caplog, timed_list):
+    ticks = iter(range(0, 100_000_000_000, 1_000_000))
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: next(ticks))
+    data, visible = owner(before=1, hidden=310)
+    meter = budget()
+    result, _, _ = page(monkeypatch, data, budget=meter)
+    assert result == visible[:PAGE]
+    assert meter.list_scan_ns >= 3_000_000
+    assert 0 < meter.list_markers_ns <= meter.list_scan_ns
+    list_telemetry.record_slow_home_owner(
+        'synthetic', home=True, paging='first', total_ms=11000, budget=meter, hidden=310
+    )
+    assert (
+        f'hidden=310 scan_ms={meter.list_scan_ns // 1_000_000} marker_ms={meter.list_markers_ns // 1_000_000}'
+        in caplog.text
+    )
+
+
 def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: 1)
     now = datetime(2026, 12, 23, 23, 59, 59, tzinfo=timezone.utc)
     monkeypatch.setattr(list_telemetry, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
     uid = 'synthetic-owner@example.invalid'
     (first,) = timed_list(uid=uid)
-    assert re.fullmatch(r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32}', first)
+    assert re.fullmatch(
+        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000',
+        first,
+    )
     assert uid not in caplog.text and 'synthetic-telemetry-secret' not in caplog.text
     assert timed_list(uid=uid) == [first]
     (other,) = timed_list(uid='another-owner')
