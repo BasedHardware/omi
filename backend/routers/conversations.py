@@ -1751,10 +1751,11 @@ def get_conversations(
         }
 
     # Some released clients replace their local index on a short page.
-    if (
-        budget is not None
-        and (limit > 50 or budget.used_deadline_queries)
-        and (budget.truncated or (len(conversations) < limit and page_result.get('has_more')))
+    # A standard Home page at the hidden-row cap still has a valid storage
+    # advance. Only a budget interruption invalidates that checkpoint.
+    if budget is not None and (
+        (budget.truncated and (limit > 50 or budget.used_deadline_queries))
+        or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
         raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
 

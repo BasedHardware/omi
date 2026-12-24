@@ -1250,3 +1250,17 @@ def test_large_page_requires_confirmed_end_for_short_success(monkeypatch, routes
         result, response = call_route(routes, limit=limit)
         assert [r['id'] for r in result] == visible[: limit - 1]
         assert response.headers['X-Omi-Has-More'] == str(more).lower()
+
+
+def test_standard_page_retains_storage_advance_at_hidden_cap_near_deadline(monkeypatch, routes):
+    from utils.other.list_budget import ListReadBudget
+
+    data, visible = owner(before=49, hidden=db._HIDDEN_ROW_PAGE_SKIP_CAP, after=2)
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: 22.5)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    page, response = call_route(routes, limit=50)
+    assert meter.used_deadline_queries and not meter.truncated
+    assert [row['id'] for row in page] == visible[:49]
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert int(response.headers['X-Omi-Conversation-Page-Size']) == 49 + db._HIDDEN_ROW_PAGE_SKIP_CAP
