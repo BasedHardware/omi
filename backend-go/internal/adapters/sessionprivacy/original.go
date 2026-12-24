@@ -82,3 +82,9 @@ func (s Store) DiscardRetry(ctx context.Context, uid string, created map[session
 		return nil
 	})
 }
+
+// onlyCovers is true for a receipt that names the purged piece without having brought it, and still has a
+// piece of its own (SCA-10803). An upload is the first in upload_ids of the pieces it brought. Cancelling
+// the receipt would refuse the phone's retry of audio that the deleted conversation never held.
+const onlyCovers = `part.upload_ids[1]<>r.handle AND EXISTS (SELECT FROM session_chunks own WHERE own.uid=r.uid
+ AND own.chunk_key=ANY(r.keys) AND own.chunk_key<>$2 AND own.upload_ids[1]=r.handle)`
