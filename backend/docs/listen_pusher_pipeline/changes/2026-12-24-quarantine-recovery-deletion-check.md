@@ -1,0 +1,30 @@
+# Quarantine recovery checks for deleted audio and asks less often
+
+Quarantine recovery calls the vendors itself, so the provider stage's check for deleted audio
+(`2026-12-24-vendor-send-deletion-check.md`) did not cover it. It now runs the same check before the
+download and inside every `POST` that carries audio or starts a paid job, for the first and the second vendor.
+
+| Outcome | What happens to the recovery |
+|---|---|
+| `deleted` | The intent ends as `cancelled`. No request, no charge |
+| `span_overlap`, `span_unknown`, `unavailable` before the first vendor | The same intent goes back to `prepared`, unspent, with its audio |
+| The same outcomes before the second vendor | The first vendor was already paid. The unit is `failed_held` with its audio and the receipt `refused`, as when the allowance denies a second opinion |
+
+A merge chain that is broken, loops or is too long no longer cancels an intent. It cancelled live audio for
+good, although such a link can be repaired. All stores now keep the intent and it is `held`.
+
+Refusals count in `omi_batch_pipeline_vendor_dispatch_blocked_total{outcome}` with those of the stage.
+
+## Fewer wakes for a unit that stays held
+
+A delivered wake that could not start used to come back after 120 seconds, forever. On 2026-12-24 about 205
+units caused 119,656 wakes in 24 hours and one result. The pause now doubles with each held wake of the same
+intent: 2, 4, 8, 16, then at most 30 minutes, with jitter from the second one on. After a payment, older
+quarantined audio can therefore wait up to 30 minutes for its next try.
+
+## Not covered
+
+- The self-hosted recognizer is checked before the download, not again inside its request.
+- Shadow recovery (off in every environment) and the operator speech redrive scripts.
+- A refusal inside the request whose own write then fails leaves a spent intent. It is settled later like any
+  lost result.

@@ -8,6 +8,7 @@ import math
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -172,7 +173,7 @@ class AudioDispatch(httpx.Auth):
         self.check, self.billable = _dispatch_check.get(), billable
         self.started = False
 
-    def options(self):
+    def options(self) -> dict[str, Any]:
         return {'auth': self} if self.check is not None else {}
 
     def _authorize(self):

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Any, Callable, Awaitable
 
+from utils.batch_pipeline import vendor_admission
 from utils.executors import run_blocking, sync_executor
 
 
@@ -22,6 +23,8 @@ class ProviderStep:
     operation: Callable[..., Any]
     arguments: tuple[Any, ...]
     asynchronous: Callable[..., Awaitable[Any]] | None = None
+    # Runs inside every request of the call, before its first byte. A raise means that request never left.
+    dispatch_check: Callable[[bool], None] | None = None
 
 
 def advance(steps, reply):
@@ -39,7 +42,8 @@ def run_sync(steps):
         if done:
             return value
         try:
-            reply = ProviderReply(value=value.operation(*value.arguments))
+            with vendor_admission.attempt(None, dispatch_check=value.dispatch_check):
+                reply = ProviderReply(value=value.operation(*value.arguments))
         except Exception as error:
             reply = ProviderReply(error=error)
 
@@ -53,11 +57,12 @@ async def run_async(steps):
         try:
             # The continuation is suspended: no executor worker or DB
             # transaction stays borrowed during async HTTP/polling/sleep.
-            result = (
-                await value.asynchronous(*value.arguments)
-                if value.asynchronous is not None
-                else await run_blocking(sync_executor, value.operation, *value.arguments)
-            )
+            with vendor_admission.attempt(None, dispatch_check=value.dispatch_check):
+                result = (
+                    await value.asynchronous(*value.arguments)
+                    if value.asynchronous is not None
+                    else await run_blocking(sync_executor, value.operation, *value.arguments)
+                )
             reply = ProviderReply(value=result)
         except Exception as error:
             reply = ProviderReply(error=error)

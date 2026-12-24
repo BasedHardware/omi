@@ -572,10 +572,11 @@ class RecoveryStore(RecoveryFence):
 
         return self._run(commit)
 
-    def shorten_wake(self, segment_id, seq, now, rewake_seconds):
-        """Re-arm sooner after wake ``seq`` was delivered (or failed to enqueue)
-        and left the intent prepared. Only that same wake is shortened, so a stale
-        delivery never cuts the lease of a newer outstanding wake."""
+    def shorten_wake(self, segment_id, seq, now, rewake_seconds, *, outlast_lease=False):
+        """Re-arm after wake ``seq`` was delivered (or failed to enqueue) and left the
+        intent prepared. Only that same wake is re-armed, so a stale delivery never
+        cuts the lease of a newer outstanding wake. The pause only ever shortens the
+        lease unless ``outlast_lease``, for a unit held many times in a row."""
 
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
@@ -589,7 +590,7 @@ class RecoveryStore(RecoveryFence):
                 # Already re-armed at least as soon. An expired lease is re-armed
                 # too, so a custody probe racing this delivery cannot restore
                 # the full lease (extend_wake skips a live wake_until).
-                or now < wake.get('wake_until', 0) <= now + rewake_seconds
+                or (not outlast_lease and now < wake.get('wake_until', 0) <= now + rewake_seconds)
             ):
                 return False
             job['recovery_wake'] = {**wake, 'wake_until': now + rewake_seconds}
@@ -678,6 +679,27 @@ class RecoveryStore(RecoveryFence):
             if operator_paid_attempt:
                 attempted(job['recovery'], 'soniox', max_attempts=2)
             record_period(job, legacy_usage_period)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self._run(commit)
+
+    def refuse_send(self, segment_id, token, *, deleted):
+        """No byte of this intent left. A deleted piece ends; any other is prepared again, unspent."""
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            recovery = job.get('recovery') or {}
+            if (
+                job.get('state') != 'quarantined'
+                or job.get('recovery_state') not in {'prepared', 'running'}
+                or recovery.get('token') != token
+            ):
+                return False
+            if not deleted and recovery.get('recognizers'):
+                raise ValueError('a vendor already answered this intent')
+            job['recovery'] = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at'}}
+            job['recovery_state'] = 'cancelled' if deleted else 'prepared'
             tx.put('jobs', segment_id, job)
             return True
 
@@ -1397,7 +1419,11 @@ def cancel_fenced_recovery(store, segment_id):
     if hasattr(store, 'cancel_fenced_recovery'):
         return store.cancel_fenced_recovery(segment_id)
     from google.cloud import firestore
-    from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+    from database.batch_pipeline_privacy import (
+        STRUCTURAL_REASONS,
+        BatchPrivacyBlocked,
+        assert_batch_write_allowed,
+    )
 
     ref = store.client.collection(f'{store.namespace}_jobs').document(segment_id)
 
@@ -1422,7 +1448,9 @@ def cancel_fenced_recovery(store, segment_id):
                 from database.pendant_journal_intake import check_journal_generation
 
                 check_journal_generation(store.client, transaction, binding.owner_id, job['journal_generation'])
-        except BatchPrivacyBlocked:
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                return False
             transaction.update(ref, {'recovery_state': 'cancelled'})
             return True
         return False
