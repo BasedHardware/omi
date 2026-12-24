@@ -474,6 +474,27 @@ arc_recover_stale_lock() (
   rmdir "$lock_dir" 2>/dev/null
 )
 
+# Create a directory atomically. Ubuntu 26.04's uutils mkdir can report success
+# to two concurrent mkdir calls on one path, which would let both lock
+# contenders inside the critical section. Use the mkdir syscall through
+# python3 so creation stays atomic.
+arc_mkdir_atomic() {
+  local dir="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$dir" 2>/dev/null <<'PY'
+import os
+import sys
+
+try:
+    os.mkdir(sys.argv[1])
+except OSError:
+    raise SystemExit(1)
+PY
+    return
+  fi
+  mkdir "$dir" 2>/dev/null
+}
+
 arc_acquire_lock() {
   local lock_dir="$1"
   local timeout_seconds="${2:-600}"
@@ -490,7 +511,7 @@ arc_acquire_lock() {
   mkdir -p "$(dirname "$lock_dir")"
   started="$(date +%s)"
   while :; do
-    if mkdir "$lock_dir" 2>/dev/null; then
+    if arc_mkdir_atomic "$lock_dir"; then
       # Publish atomically: a contender must never read a half-written record.
       # The temp file lives beside the lock directory, not inside it, so a
       # crashed publish cannot leave the directory non-empty and defeat rmdir.

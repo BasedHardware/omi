@@ -207,6 +207,25 @@ if [ "$contender_failed" -ne 0 ]; then
 fi
 [ ! -d "$LOCK" ] || fail "contenders left the lock directory behind"
 
+# Ubuntu 26.04's uutils mkdir can return success to concurrent callers without
+# arbitrating creation. Lock acquisition must not treat a mkdir exit status as
+# ownership: an unreliable mkdir that reports success without creating the
+# directory must still produce a real directory before the lock is held.
+unreliable_bin="$TMP_ROOT/unreliable-mkdir"
+mkdir -p "$unreliable_bin"
+cat >"$unreliable_bin/mkdir" <<'SH'
+#!/bin/sh
+exit 0
+SH
+chmod +x "$unreliable_bin/mkdir"
+unreliable_lock="$TMP_ROOT/unreliable.lock.d"
+unreliable_rc=0
+PATH="$unreliable_bin:$PATH" bash -c 'source "$1"; arc_acquire_lock "$2" 1 || exit 1; [ -d "$2" ] || exit 2; arc_release_lock "$2"' \
+  _ "$SCRIPT_DIR/../agent-runtime-cache.sh" "$unreliable_lock" 2>/dev/null || unreliable_rc=$?
+[ "$unreliable_rc" -ne 2 ] || fail "lock acquisition trusted mkdir success without creating the lock directory"
+[ "$unreliable_rc" -eq 0 ] || fail "an unreliable mkdir prevented lock acquisition"
+[ ! -d "$unreliable_lock" ] || fail "released unreliable-mkdir lock left the directory behind"
+
 # A held lock must survive a record that cannot confirm the holder. The pid
 # protocol read exactly that as staleness and deleted the live lock; the owner
 # record must make the contender wait instead. The bare `pid` record stays in
