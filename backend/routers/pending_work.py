@@ -1,6 +1,7 @@
 """Filter-independent processing projection and owner-only recovery endpoints."""
 
 from __future__ import annotations
+from utils.conversations import recording_retry
 from utils.conversations.layer import read_product as read_product_conversation
 
 import hashlib
@@ -63,7 +64,7 @@ def pending_work(
 
 @router.get('/v1/attention-items', response_model=AttentionItemsPage)
 def attention_items(uid: str = Depends(auth.get_current_user_uid)):
-    items = store.list_items(uid)
+    items = store.list_items(uid, recording_retryable=recording_retry.can_release)
     return {'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 
@@ -139,7 +140,13 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
     if not snapshot.exists:
         raise HTTPException(status_code=404, detail='Attention item not found')
     try:
-        return store.claim(uid, (snapshot.to_dict() or {})['conversation_id'], item_id, idempotency_key=idempotency_key)
+        return store.claim(
+            uid,
+            (snapshot.to_dict() or {})['conversation_id'],
+            item_id,
+            idempotency_key=idempotency_key,
+            recording_release=recording_retry.release,
+        )
     except store.ClaimRejected as error:
         if str(error) == 'not_found':
             raise HTTPException(status_code=404, detail='Attention item not found') from error
@@ -198,6 +205,7 @@ def retry_all(
                     uid,
                     store.items_ref(uid).document(item['id']),
                     staged_writes=writes,
+                    recording_release=recording_retry.release,
                     idempotency_key='batch:' + request.idempotency_key,
                 )
             except store.ClaimRejected:

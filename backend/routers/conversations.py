@@ -103,6 +103,8 @@ from models.conversation import (
 from utils.sync.bridge_pending import hidden_from_default_detail
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
+from database import processing_attention as attention_db
+from utils.conversations import recording_retry
 from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, FIRST_PARTY_SUMMARY_SOURCE
 from utils.conversations.analytics import build_conversation_analytics
@@ -1229,6 +1231,21 @@ def reprocess_conversation(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if not python_owns_finalization(conversation):
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
+    if conversation.get('recording') and conversation.get('finalization_status') == 'dead_letter':
+        if app_id or first_party_only:
+            raise HTTPException(status_code=409, detail='not_retryable')
+        try:
+            attention_db.claim(
+                uid,
+                conversation_id,
+                attention_db.item_id(conversation_id, conversation),
+                expected_generation=attention_db.generation(conversation),
+                recording_release=recording_retry.release,
+            )
+        except attention_db.ClaimRejected as error:
+            raise HTTPException(status_code=409, detail='not_retryable') from error
+        # This route promises a finished conversation on 200. There is no summary on a raw row.
+        raise HTTPException(status_code=409, detail=REPROCESS_IN_PROGRESS_ERROR_DETAIL)
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
     awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
@@ -1243,7 +1260,6 @@ def reprocess_conversation(
                 },
             )
         return pending
-    from database import processing_attention as attention_db
 
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)

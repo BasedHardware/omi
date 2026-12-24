@@ -2,7 +2,7 @@
 
 from database import conversations_v3_leases as leases, summary_auto_retry_arm
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
-from database.conversations_v3_fence import permits_native_source, wake_repairs
+from database.conversations_v3_fence import permits_native_source, permits_retry_source, wake_repairs
 from utils.conversations.v3.finish_stamp import (
     FINALIZATION_FINISH_OBSERVED_AT,
     FINALIZATION_JOB_PATH,
@@ -267,7 +267,9 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
             raise Conflict('summary_transcript_pending')
-        if not permits_native_source(tx, client, uid, current, repairs=repairs):
+        if not permits_retry_source(tx, client, uid, cid, current) or not permits_native_source(
+            tx, client, uid, current, repairs=repairs
+        ):
             return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
@@ -436,7 +438,14 @@ def settle_processing(
                 if not row.get('v3_backfill_process_pending'):
                     tx.update(ref, {'v3_process_retry_after': datetime.now(timezone.utc) + PROCESS_DECLINE_BACKOFF})
                 return False, False, None, False, None, None
-        if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
+        if (
+            not skipped
+            and not row.get('deleted')
+            and (
+                not permits_retry_source(tx, client, uid, cid, row)
+                or not permits_native_source(tx, client, uid, row, repairs=repairs)
+            )
+        ):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
         if not skipped and not row.get('deleted') and row.get('sync_content_revision') != revision:
@@ -491,6 +500,7 @@ def settle_processing(
             {
                 'v3_process_pending': False,
                 'v3_process_attempts': 0,
+                **({'v3_retry_recording': firestore.DELETE_FIELD} if row.get('v3_retry_recording') else {}),
                 **({'v3_process_retry_after': None} if row.get('v3_process_retry_after') else {}),
                 'tile_state': 'done',
                 'v3_process_failed': False,
@@ -1127,6 +1137,15 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        retry_source = current.get('v3_retry_recording')
+        if row.get('v3_retry_recording') and not retry_source and not force:
+            return False  # A previous sweep already settled this snapshot.
+        if retry_source:
+            if not permits_retry_source(tx, client, uid, row['id'], current):
+                tx.update(ref, {'v3_process_pending': False, 'v3_retry_recording': firestore.DELETE_FIELD})
+                return False
+            if not current.get('v3_process_pending') and not force:
+                return False
         if (
             policy.NATIVE_MANUAL_BINDING in row
             and row.get(policy.NATIVE_MANUAL_BINDING) != current.get(policy.NATIVE_MANUAL_BINDING)
@@ -1146,8 +1165,10 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             if not force and current.get('v3_process_fingerprint') == fingerprint
             else 0
         )
-        if attempts >= 2:
-            exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
+        if attempts >= (1 if retry_source else 2):
+            exhausted = failure_patch(
+                retryable=not retry_source and bool(row.get('transcript_segments')), reason='attempts_exhausted'
+            )
             tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
@@ -1221,7 +1242,7 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')
-        patch = failure_patch(retryable=retryable)
+        patch = failure_patch(retryable=retryable and not row.get('v3_retry_recording'))
         tx.update(ref, terminal_settled.stamp(row, patch, now=datetime.now(timezone.utc), enabled=settle_enabled))
         armed_row.update({'id': cid, 'backfilled': row.get('backfilled'), **patch})
         if not row.get('v3_notes_written'):

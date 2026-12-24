@@ -848,7 +848,10 @@ _add(
         'database.processing_attention.list_items',
         base={'uid': UID},
         domains={'limit': [None, 100], 'start_after': [None, 'doc-1']},
-        neutrals={'scan_limit': (100, 'bounds consumption of the same active-item scan')},
+        neutrals={
+            'scan_limit': (100, 'bounds consumption of the same active-item scan'),
+            'recording_retryable': (None, 'pure eligibility check on an already loaded recording'),
+        },
     )
 )
 _add(
