@@ -183,7 +183,7 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
                     retry=None,
                 )
                 disposition = {True: 'rebuilt', False: 'owner_gone', 'wake_pending': 'wake_retried'}
-                counts[disposition.get(result, 'unchanged')] += 1
+                counts[disposition.get(result, result)] += 1
             else:
                 counts['deferred'] += 1
         except (FailedPrecondition, NotFound):

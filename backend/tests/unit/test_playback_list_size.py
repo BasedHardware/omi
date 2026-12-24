@@ -10,6 +10,7 @@ from utils.batch_pipeline import record_projection_rebuild as rebuild
 from utils.firestore_document_size import estimate_firestore_value_bytes
 from utils.other import storage
 from utils.other.playback_identity import validate_sources
+from utils.sync import playback_metadata
 
 ROW = ('users', 'u', 'conversations', 'c')
 START = 1_790_000_000.0
@@ -45,9 +46,18 @@ def test_a_piece_inside_the_one_before_it_stays_apart():
 
 
 def test_a_listing_with_a_spanless_piece_is_left_alone():
-    chunks = [piece(START), {**piece(START + 10.5), 'span': None}]
-    groups = exact(chunks)
+    """Wherever it sits: a part that held one would lose the spans of all its pieces."""
+    groups = [
+        [piece(START), {**piece(START + 10), 'span': None}, piece(START + 20)],
+        [piece(START + 30.5)],
+    ]
     assert join_near_groups(groups) == groups
+
+
+def test_a_joined_part_stays_short_enough_to_build():
+    chunks = [piece(START + 60.3 * i, 60) for i in range(180)]  # About three hours.
+    groups = join_near_groups(exact(chunks))
+    assert [len(group) for group in groups] == [119, 61]
 
 
 @pytest.mark.parametrize('pieces, parts', [(MAX_EXACT_PARTS, MAX_EXACT_PARTS), (MAX_EXACT_PARTS + 1, 1)])
@@ -129,3 +139,13 @@ def test_a_refused_list_is_counted_and_not_queued_again(monkeypatch, caplog):
     rebuild.persist_sync_playback('owner-9', 'conv-9', {'recording': True})
     assert counter.get() == before + 1
     assert 'outcome=too_large parts=1' in caplog.text and 'owner-9' not in caplog.text and 'conv-9' not in caplog.text
+
+
+def test_opening_a_recording_whose_list_was_refused_stops_asking(monkeypatch):
+    retired = []
+    monkeypatch.setattr(jobs, 'pending_version', lambda *_a: 'v1')
+    monkeypatch.setattr(jobs, 'preflight_projection', lambda *_a: True)
+    monkeypatch.setattr(jobs, 'retire_observed', lambda *_a, observed_update_time: retired.append(observed_update_time))
+    monkeypatch.setattr(rebuild, 'rebuild', lambda *_a: 'too_large')
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda *_a, **_k: {'audio_files': []})
+    assert playback_metadata._refresh('u', 'c') == {'audio_files': []} and retired == ['v1']
