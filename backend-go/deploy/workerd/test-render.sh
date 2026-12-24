@@ -116,6 +116,20 @@ if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>
   echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
 fi
 
+# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
+# neither until Release turns them on, together, after SCA-2520.
+[[ "$intake_render" != *CONVERSATIONS_V3_MULTIPART_WRITE* && "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'default render pinned the multipart transcript switch' >&2; exit 1; }
+multipart="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohort=uid:fixture)"
+for fragment in '{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}' \
+    '{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'; do
+  [[ "$multipart" == *"$fragment"* ]] || { echo "multipart render missing $fragment" >&2; exit 1; }
+done
+if render "${intake[@]}" --set-string intake.multipartWrites=on >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.multipartWrites=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+  echo 'intake accepted a multipart switch without a cohort or a value the chart does not allow' >&2; exit 1
+fi
+
 # SCA-9476: intake projects the monitored image revision by default. The kill
 # switch removes the projection but must leave the pod's monitoring label intact.
 measured="$(render "${intake[@]}")"

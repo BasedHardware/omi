@@ -132,6 +132,14 @@ spec:
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.keepStagedAudio must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_KEEP_STAGED_AUDIO, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.multipartWrites }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.multipartWrites must be on, off or empty" }}{{ end }}
+            {{- if and (eq . "on") (not $.Values.intake.multipartWriteCohort) }}{{ fail "intake.multipartWrites on needs intake.multipartWriteCohort" }}{{ end }}
+            - {name: CONVERSATIONS_V3_MULTIPART_WRITES, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.multipartWriteCohort }}
+            - {name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:
