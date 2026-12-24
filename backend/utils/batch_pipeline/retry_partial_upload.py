@@ -86,7 +86,7 @@ async def attempt(
             stage = 'archive'
             if not await run_blocking(db_executor, still_authorized):
                 return
-            await late_archive()
+            await late_archive(verified_cid=cid)
 
         stage = 'retain'
         budget = min(45.0, candidate.lease_expires_at.timestamp() - time.time() - 60)
@@ -102,6 +102,7 @@ async def attempt(
             content_id=content_id,
             check_authority=still_authorized,
             create_chunk=bind(create_retry_chunk, store, candidate),
+            **({'require_link': True} if late else {}),
             deadline=time.monotonic() + budget,
         )
         stage = 'register'

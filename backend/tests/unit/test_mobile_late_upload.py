@@ -124,7 +124,9 @@ def test_no_historical_grant(closed):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('projected', [True, False])
-@pytest.mark.parametrize('mode', ['accepted', 'disabled', 'account_deleted', 'conversation_deleted', 'no_original'])
+@pytest.mark.parametrize(
+    'mode', ['accepted', 'disabled', 'account_deleted', 'conversation_deleted', 'no_original', 'unlinked']
+)
 async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode, projected):
     from utils.sync.fsr_metadata import PROVENANCE_FIELDS
     from types import SimpleNamespace
@@ -148,9 +150,12 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
     original = Path(paths[0]).read_bytes()
     content = compute_sync_content_id(UID, paths)
 
-    async def archive():
+    async def archive(*, verified_cid=None):
         if mode != 'no_original':
-            storage.archive_mobile_batch_raw_files(UID, paths)
+            if mode == 'unlinked':
+                # An earlier attempt archived the same generation without a link.
+                storage.archive_mobile_batch_raw_files(UID, paths)
+            storage.archive_mobile_batch_raw_files(UID, paths, {'conversation_id': verified_cid})
         if mode == 'account_deleted':
             rows['account_deletions', UID] = {'status': 'pending'}
         if mode == 'conversation_deleted':
@@ -187,6 +192,23 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
     before = rows[JOB].copy()
     await post()
     assert rows[JOB] == before and len(bucket.chunks()) == 1
+
+    from database.audio_purge import delete_linked_originals
+
+    def versions(*, prefix, versions):
+        assert versions
+        for name in list(bucket.objects):
+            if name.startswith(prefix):
+                blob = bucket.blob(name)
+                blob.reload()
+                blob.delete = lambda path=name: bucket.objects.pop(path)
+                yield blob
+
+    monkeypatch.setattr(bucket, 'list_blobs', versions, raising=False)
+    delete_linked_originals(bucket, UID, 'different', real_gcs=False)
+    assert any(name.startswith('raw-mobile-batch/') for name in bucket.objects)
+    delete_linked_originals(bucket, UID, CID, real_gcs=False)
+    assert not any(name.startswith('raw-mobile-batch/') for name in bucket.objects)
 
 
 @pytest.mark.parametrize('change', ['subset', 'moved', 'file_count', 'bundle'])
