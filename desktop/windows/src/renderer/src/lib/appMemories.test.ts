@@ -6,6 +6,7 @@ import {
   purgeAppMemories,
   purgeAppMemoriesOnce
 } from './appMemories'
+import { resetMemoriesCache } from './memoriesCache'
 import type { Memory } from '../hooks/useMemories'
 
 const session = vi.hoisted(() => ({ currentUser: { uid: 'u' } as { uid: string } | null }))
@@ -104,14 +105,20 @@ describe('purgeAppMemories', () => {
     }
   )
 
-  it.each([1, 2])(
-    'stops retries and completion if the owner changes during delete with %i row(s)',
-    async (count) => {
+  it.each([
+    ['session replacement', 1],
+    ['session replacement', 2],
+    ['same-user cache reset', 1],
+    ['same-user cache reset', 2]
+  ] as const)(
+    'stops retries and completion on %s during delete with %i row(s)',
+    async (change, count) => {
       omiApiGet
         .mockResolvedValueOnce({ status: 200, data: [tagged('a'), tagged('b')].slice(0, count) })
         .mockResolvedValueOnce({ status: 200, data: [] })
       omiApiDelete.mockImplementationOnce(async () => {
-        session.currentUser = { uid: 'other' }
+        if (change === 'same-user cache reset') resetMemoriesCache()
+        else session.currentUser = { uid: 'other' }
       })
       await purgeAppMemoriesOnce()
       expect(omiApiDelete).toHaveBeenCalledTimes(1)

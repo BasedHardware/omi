@@ -9,6 +9,7 @@ vi.mock('./pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('./preferences', () => ({ getPreferences: () => ({ retentionMode: 'live' }) }))
 vi.mock('./analytics', () => ({ trackEvent: vi.fn() }))
 
+import { resetMemoriesCache } from './memoriesCache'
 import { runRetentionSweep } from './retentionSweep'
 import { deleteCloudConversation } from './conversations/mutations'
 
@@ -269,6 +270,29 @@ it('stops automatic conversation and memory deletes on account change', async ()
   })
   await run()
   expect(api.delete).not.toHaveBeenCalled()
+})
+
+it('stops both cleanup paths if the cache resets after the memory list completes', async () => {
+  list.mockResolvedValue(response([spoken]))
+  listLocals.mockResolvedValue([synced])
+  memories.mockResolvedValueOnce(response([junk]))
+  detail.mockImplementationOnce(() => {
+    resetMemoriesCache()
+    return response(spoken)
+  })
+  await run()
+  expect(detail).toHaveBeenCalledOnce()
+  expect(localDelete).not.toHaveBeenCalled()
+  expect(api.delete).not.toHaveBeenCalled()
+})
+
+it('does not retry after a cache reset during a 429 wait with the same owner', async () => {
+  memories.mockResolvedValueOnce(response([junk]))
+  api.delete.mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '1' } } })
+  setTimeout(resetMemoriesCache, 100)
+  await run()
+  expect(api.delete).toHaveBeenCalledTimes(1)
+  expect(api.delete.mock.calls[0][1].__canSend()).toBe(false)
 })
 
 it('skips a failed detail read', async () => {

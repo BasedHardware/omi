@@ -1,5 +1,6 @@
 import { omiApi } from './apiClient'
 import { auth } from './firebase'
+import { cache } from './memoriesCache'
 import { getCacheUid } from './persistentCache'
 import { fetchAllMemories } from './memoriesBulk'
 import type { Memory } from '../hooks/useMemories'
@@ -28,7 +29,9 @@ export function appMemoryIdsToDelete(memories: Memory[]): string[] {
 export async function purgeAppMemories(): Promise<number> {
   const owner = auth.currentUser
   const uid = owner?.uid
-  const sameOwner = (): boolean => !!uid && auth.currentUser === owner && getCacheUid() === uid
+  const { generation } = cache
+  const sameOwner = (): boolean =>
+    cache.generation === generation && !!uid && auth.currentUser === owner && getCacheUid() === uid
   if (!sameOwner()) throw new Error('App memory cleanup requires a signed-in owner')
   const all = await fetchAllMemories({ requireComplete: true })
   if (!sameOwner() || all.some((memory) => memory.uid !== uid))
@@ -53,8 +56,13 @@ export async function purgeAppMemoriesOnce(): Promise<void> {
     if (localStorage.getItem(PURGE_FLAG)) return
     const owner = auth.currentUser
     if (!owner?.uid || owner.uid !== getCacheUid()) return
+    const { generation } = cache
     await purgeAppMemories()
-    if (auth.currentUser === owner && owner.uid === getCacheUid())
+    if (
+      cache.generation === generation &&
+      auth.currentUser === owner &&
+      owner.uid === getCacheUid()
+    )
       localStorage.setItem(PURGE_FLAG, '1')
   } catch (e) {
     console.warn('[appIndex] one-time app-memory purge failed; will retry next launch', e)
