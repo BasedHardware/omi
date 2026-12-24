@@ -6,6 +6,15 @@
 #include "../src/lib/core/capture_mute_gatt.h"
 #include "../src/settings.c"
 
+static unsigned feedback_calls;
+static bool last_feedback_muted;
+
+void capture_mute_feedback(bool muted)
+{
+    feedback_calls++;
+    last_feedback_muted = muted;
+}
+
 /* The recovery state machine has its own production host harness. */
 int safe_mode_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *arg)
 {
@@ -73,21 +82,28 @@ int main(void)
     assert(capture_mute_should_capture());
     assert(capture_mute_gatt_write(&pause, 1, 0) == 1);
     assert(!capture_mute_should_capture());
+    assert(feedback_calls == 1 && last_feedback_muted); /* two-pulse mute is owned by firmware */
+    assert(capture_mute_gatt_write(&pause, 1, 0) == 1);
+    assert(feedback_calls == 1);      /* rewriting the same mute does not buzz again */
     assert(app_settings_init() == 0); /* reboot/reload preserves mute */
     assert(capture_mute_is_set());
+    assert(feedback_calls == 1); /* boot reload is not a mute transition */
 
     save_error = -EIO;
     assert(capture_mute_gatt_write(&resume, 1, 0) == BT_GATT_ERR(BT_ATT_ERR_UNLIKELY));
     assert(capture_mute_is_set()); /* failed unmute cannot open capture */
+    assert(feedback_calls == 1);   /* failed unmute keeps the previous capture state */
     assert(app_settings_init() == 0);
     assert(capture_mute_is_set());
 
     save_error = 0;
     assert(capture_mute_gatt_write(&resume, 1, 0) == 1);
     assert(capture_mute_should_capture());
+    assert(feedback_calls == 2 && !last_feedback_muted);
     save_error = -ENOSPC;
     assert(capture_mute_gatt_write(&pause, 1, 0) == BT_GATT_ERR(BT_ATT_ERR_UNLIKELY));
-    assert(!capture_mute_should_capture()); /* the app asked to stop: fail closed now */
+    assert(!capture_mute_should_capture());             /* the app asked to stop: fail closed now */
+    assert(feedback_calls == 3 && last_feedback_muted); /* runtime mute still changed */
     assert(app_settings_init() == 0);
     assert(!capture_mute_is_set()); /* ... but the error told the app it is not durable */
 

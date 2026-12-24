@@ -9,17 +9,56 @@
 LOG_MODULE_REGISTER(haptic, CONFIG_LOG_DEFAULT_LEVEL);
 
 #define MAX_HAPTIC_DURATION 5000
+#define HAPTIC_PULSE_MS 100
+#define HAPTIC_PULSE_GAP_MS 100
 
 static const struct gpio_dt_spec haptic_pin = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(motor_pin), gpios, {0});
 
 // Haptic Off Work Item
 static struct k_work_delayable haptic_off_work;
+static uint8_t haptic_pulses_left;
+static bool haptic_in_gap;
 
-// Work handler to turn off haptic motor
+static void haptic_cancel_pattern(void)
+{
+    haptic_pulses_left = 0;
+    haptic_in_gap = false;
+}
+
+static int haptic_drive_on(void)
+{
+    int err = gpio_pin_configure_dt(&haptic_pin, GPIO_OUTPUT);
+    if (err) {
+        LOG_ERR("Failed to configure haptic pin for output (err %d)", err);
+        return err;
+    }
+    gpio_pin_set_dt(&haptic_pin, 1);
+    return 0;
+}
+
+// Work handler to turn off haptic motor, then continue a pulse pattern if needed
 static void haptic_off_work_handler(struct k_work *work)
 {
+    (void) work;
+
+    if (haptic_in_gap) {
+        haptic_in_gap = false;
+        if (haptic_pulses_left == 0) {
+            return;
+        }
+        haptic_pulses_left--;
+        if (haptic_drive_on() == 0) {
+            k_work_schedule(&haptic_off_work, K_MSEC(HAPTIC_PULSE_MS));
+        }
+        return;
+    }
+
     haptic_off();
     LOG_INF("Haptic turned off by work handler");
+    if (haptic_pulses_left > 0) {
+        haptic_in_gap = true;
+        k_work_schedule(&haptic_off_work, K_MSEC(HAPTIC_PULSE_GAP_MS));
+    }
 }
 
 // BLE Service definitions
@@ -110,6 +149,7 @@ void play_haptic_milli(uint32_t duration)
 
     // Cancel any pending off work before proceeding
     k_work_cancel_delayable(&haptic_off_work);
+    haptic_cancel_pattern();
 
     if (duration == 0) {
         // If duration is 0, ensure the pin is off and we are done.
@@ -119,9 +159,8 @@ void play_haptic_milli(uint32_t duration)
     }
 
     // Configure GPIO pin just before turning it on
-    int err = gpio_pin_configure_dt(&haptic_pin, GPIO_OUTPUT);
+    int err = haptic_drive_on();
     if (err) {
-        LOG_ERR("Failed to configure haptic pin for output (err %d)", err);
         return;
     }
 
@@ -131,9 +170,30 @@ void play_haptic_milli(uint32_t duration)
     }
 
     LOG_INF("Playing haptic for %u ms", duration);
-    gpio_pin_set_dt(&haptic_pin, 1);
     // Schedule the work item to turn the haptic off after the duration
     k_work_schedule(&haptic_off_work, K_MSEC(duration));
+}
+
+void play_haptic_pulses(uint8_t pulses)
+{
+    if (!gpio_is_ready_dt(&haptic_pin)) {
+        LOG_ERR("Haptic GPIO device not ready");
+        return;
+    }
+
+    k_work_cancel_delayable(&haptic_off_work);
+    haptic_cancel_pattern();
+
+    if (pulses == 0) {
+        gpio_pin_set_dt(&haptic_pin, 0);
+        return;
+    }
+
+    haptic_pulses_left = (uint8_t) (pulses - 1U);
+    if (haptic_drive_on() == 0) {
+        LOG_INF("Playing haptic pulses: %u", pulses);
+        k_work_schedule(&haptic_off_work, K_MSEC(HAPTIC_PULSE_MS));
+    }
 }
 
 void register_haptic_service(void)

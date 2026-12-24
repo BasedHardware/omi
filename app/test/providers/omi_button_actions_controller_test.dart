@@ -15,6 +15,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
@@ -71,9 +72,21 @@ class _NoSocketCaptureProvider extends CaptureProvider {
 }
 
 class _ButtonLink implements DeviceConnection {
+  _ButtonLink({this.features = 0});
+
   final events = StreamController<List<int>>.broadcast(sync: true);
   bool available = true;
   final pulses = <int>[];
+  final int features;
+
+  @override
+  Future<bool> isConnected() async => true;
+
+  @override
+  Future<int> getFeatures() async => features;
+
+  @override
+  Future<bool> supportsMuteFeedback() async => (features & OmiFeatures.muteFeedback) != 0;
 
   @override
   Future<bool> performPlayToSpeakerHaptic(int level) async {
@@ -559,6 +572,66 @@ void main() {
     provider.cancelTutorialOwnedVoiceSession();
     expect(provider.hasVoiceCommandSessionForTesting, isTrue);
     provider.dispose();
+  });
+
+  test('mute double-tap leaves pendant haptic to confirmed mute feedback', () async {
+    SharedPreferencesUtil().doubleTapAction = 1;
+    final link = _ButtonLink(features: OmiFeatures.muteFeedback);
+    addTearDown(link.events.close);
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      deviceConnectionLoader: (_) async => link,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 2);
+    await pumpEventQueue();
+
+    expect(pulses, isEmpty);
+  });
+
+  test('mute double-tap still acknowledges firmware without mute feedback', () async {
+    SharedPreferencesUtil().doubleTapAction = 1;
+    final link = _ButtonLink(features: OmiFeatures.captureMute);
+    addTearDown(link.events.close);
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      deviceConnectionLoader: (_) async => link,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 2);
+    await pumpEventQueue();
+
+    expect(pulses, [1]);
+  });
+
+  test('non-mute double-tap still sends the generic pendant acknowledgement', () async {
+    SharedPreferencesUtil().doubleTapAction = 0;
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 2);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(pulses, [1]);
   });
 
   test('cancelTutorialOwnedVoiceSession cancels a tutorial-owned session', () {

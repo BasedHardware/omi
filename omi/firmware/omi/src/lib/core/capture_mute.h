@@ -12,7 +12,7 @@
  * fails, leaves capture off (3.0.24).
  */
 
-/** Persist mute and apply runtime side effects (SD write pause). */
+/** Persist mute and apply runtime side effects (SD write pause, LED, haptic). */
 int capture_mute_set(bool muted);
 
 /** True when the persisted mute flag is set. */

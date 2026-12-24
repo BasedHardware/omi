@@ -178,7 +178,7 @@ checks:
     reason: "#13855: moved OTA slots away from the installed bootloader's compiled addresses, which would stop later OTAs from applying"
   - id: firmware-capture-mute-durability
     command: ["bash", "omi/firmware/omi/tests/run_capture_mute_test.sh"]
-    triggers: ["omi/firmware/omi/src/settings.c", "omi/firmware/omi/src/lib/core/capture_mute*", "omi/firmware/omi/src/lib/core/transport.c", "omi/firmware/omi/tests/**", ".github/checks-manifest.yaml"]
+    triggers: ["omi/firmware/omi/src/settings.c", "omi/firmware/omi/src/main.c", "omi/firmware/omi/src/haptic.c", "omi/firmware/omi/src/lib/core/haptic.h", "omi/firmware/omi/src/lib/core/capture_mute*", "omi/firmware/omi/src/lib/core/led_status*", "omi/firmware/omi/src/lib/core/transport.c", "omi/firmware/omi/tests/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#14293: a failed NVS write must not receive a successful mute ACK or change the confirmed runtime mute"
   - id: cv1-power-control

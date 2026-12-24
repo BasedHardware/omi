@@ -11,6 +11,7 @@
 #include "lib/core/feedback.h"
 #include "lib/core/haptic.h"
 #include "lib/core/led.h"
+#include "lib/core/led_status.h"
 #include "lib/core/mic.h"
 #ifdef CONFIG_OMI_ENABLE_MONITOR
 #include "lib/core/monitor.h"
@@ -75,53 +76,35 @@ static void mic_handler(int16_t *buffer, uint32_t frame)
 
 void set_led_state()
 {
-    // If device is off, turn off all LEDs immediately
-    if (is_off) {
+    struct omi_led_status_input in = {
+        .is_off = is_off,
+        .charging_light = false,
+        .battery_full = false,
+        .clock_warning = false,
+        .connected = is_connected,
+        .muted = capture_mute_is_set(),
+        .blink_toggle = blink_toggle,
+    };
+    struct omi_led_rgb out;
+
+#ifdef CONFIG_OMI_ENABLE_BATTERY
+    in.charging_light = battery_charging_active() || battery_charge_complete();
+    in.battery_full = battery_percentage >= BATTERY_FULL_THRESHOLD_PERCENT;
+#endif
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    in.clock_warning = !rtc_is_valid();
+#endif
+
+    omi_led_status_eval(&in, &out);
+    blink_toggle = out.next_blink_toggle;
+    if (out.leds_off) {
         led_off();
         return;
     }
 
-    bool charging_light = false;
-#ifdef CONFIG_OMI_ENABLE_BATTERY
-    charging_light = battery_charging_active() || battery_charge_complete();
-#endif
-
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-    // If RTC not synced, blink red to warn user to connect phone app
-    if (!rtc_is_valid()) {
-        set_led_green(charging_light);
-        set_led_blue(!blink_toggle && is_connected);
-        set_led_red(blink_toggle);
-        blink_toggle = !blink_toggle;
-        return;
-    }
-#endif
-
-    bool green = false;
-    bool blue = false;
-    bool red = false;
-
-    if (charging_light) {
-#ifdef CONFIG_OMI_ENABLE_BATTERY
-        // Solid green if battery is full (>= BATTERY_FULL_THRESHOLD_PERCENT)
-        if (battery_percentage >= BATTERY_FULL_THRESHOLD_PERCENT) {
-            green = true;
-        } else
-#endif
-        {
-            green = blink_toggle;
-            blue = !blink_toggle && is_connected;
-            red = !blink_toggle && !is_connected;
-            blink_toggle = !blink_toggle;
-        }
-    } else {
-        blue = is_connected;
-        red = !is_connected;
-    }
-
-    set_led_green(green);
-    set_led_blue(blue);
-    set_led_red(red);
+    set_led_green(out.green);
+    set_led_blue(out.blue);
+    set_led_red(out.red);
 }
 
 static int suspend_unused_modules(void)

@@ -2491,7 +2491,7 @@ class CaptureController extends ChangeNotifier
 
       final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
       if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
-      unawaited(_acknowledgeButton(deviceId, link));
+      unawaited(_acknowledgeButton(deviceId, link, muteToggle: doubleTapAction == 1));
 
       if (doubleTapAction == 1) {
         // Pause/resume recording

@@ -186,7 +186,7 @@ payload size. See [safe mode](safe-mode.md) for lifecycle, test plan and limits.
 ## Allocations and reserved claims
 
 Device name `14` uses feature bit 9; capture mute `15` uses bit 10; power control
-`16` uses bit 11. Device-name duplicates #14289, #23938 and #13704 must converge;
+`16` uses bit 11; mute LED/haptic feedback uses bit 12. Device-name duplicates #14289, #23938 and #13704 must converge;
 #10604 cannot reuse these slots. #20483 contributes battery behavior, with no
 additional diagnostics characteristic.
 

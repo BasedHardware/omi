@@ -37,6 +37,7 @@ class OmiFeatures {
   static const int ledDimming = 1 << 7;
   static const int micGain = 1 << 8;
   static const int captureMute = 1 << 10;
+  static const int muteFeedback = 1 << 12;
 }
 
 abstract class IDeviceServiceSubsciption {
