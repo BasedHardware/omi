@@ -58,19 +58,79 @@ func TestPyFloatIsPythonRepr(t *testing.T) {
 	}
 }
 
-// A part stays within Python's per-part sidecar limit on its own: a long transcript's other
-// parts never take its sidecars away.
-func TestSidecarsAreCappedPerPart(t *testing.T) {
-	small := []any{map[string]any{"id": "a", groupingField: "sealed"}}
-	capSidecars(small)
-	if asSegment(small[0])[groupingField] != "sealed" {
-		t.Fatal("a part within the limit lost its sidecar")
+// capSidecars keeps or drops a part's sidecars exactly where Python's protect_segments does:
+// the cases are Python's own decisions at and around the 64 KiB plaintext limit
+// (testdata/python_fingerprints.json sidecar_caps), sealed here as prepareSegments seals them.
+func TestSidecarCapsMatchPython(t *testing.T) {
+	data, err := os.ReadFile("testdata/python_fingerprints.json")
+	if err != nil {
+		t.Fatal(err)
 	}
+	var v struct {
+		Secret string `json:"secret"`
+		Owner  string `json:"owner"`
+		Caps   []struct {
+			Name     string   `json:"name"`
+			Payloads []string `json:"payloads"`
+			Kept     bool     `json:"kept"`
+		} `json:"sidecar_caps"`
+	}
+	if err = json.Unmarshal(data, &v); err != nil || len(v.Caps) < 3 {
+		t.Fatalf("sidecar cap vectors: %v", err)
+	}
+	codec := crypt.New(v.Secret)
+	for _, tc := range v.Caps {
+		batch := make([]any, len(tc.Payloads))
+		for i, payload := range tc.Payloads {
+			var record map[string]any
+			if err = json.Unmarshal([]byte(payload), &record); err != nil {
+				t.Fatal(err)
+			}
+			sealed, sealErr := codec.Seal(v.Owner, []byte(payload))
+			if sealErr != nil {
+				t.Fatal(sealErr)
+			}
+			batch[i] = map[string]any{"id": record["id"], groupingField: sealed}
+		}
+		capSidecars(codec, v.Owner, batch)
+		kept := true
+		for _, item := range batch {
+			if _, sealed := asSegment(item)[groupingField]; !sealed {
+				kept = false
+			}
+		}
+		if kept != tc.Kept {
+			t.Errorf("%s: Go kept=%v, Python kept=%v", tc.Name, kept, tc.Kept)
+		}
+	}
+}
+
+// The sealed-size and count limits hold on their own, and a part within every limit keeps
+// its sidecars: a long transcript's other parts never take them away.
+func TestSidecarsAreCappedPerPart(t *testing.T) {
+	codec := crypt.New(vectorSecret)
+	seal := func(id string, pad int) map[string]any {
+		payload, err := json.Marshal(map[string]any{"id": id, "values": map[string]any{"provider_speaker": strings.Repeat("x", pad)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := codec.Seal(vectorOwner, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]any{"id": id, groupingField: sealed}
+	}
+	small := []any{seal("a", 100)}
+	capSidecars(codec, vectorOwner, small)
+	if asSegment(small[0])[groupingField] == nil {
+		t.Fatal("a part within every limit lost its sidecar")
+	}
+	// Opaque sealed text past 96 KiB is dropped even though it does not open.
 	large := []any{map[string]any{"id": "a", groupingField: strings.Repeat("x", maxSidecarEncoded)},
 		map[string]any{"id": "b", groupingField: "y"}}
-	capSidecars(large)
+	capSidecars(codec, vectorOwner, large)
 	if _, kept := asSegment(large[1])[groupingField]; kept {
-		t.Fatal("a part over the limit kept a sidecar")
+		t.Fatal("a part over the sealed-size limit kept a sidecar")
 	}
 }
 

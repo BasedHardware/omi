@@ -17,8 +17,10 @@ import (
 const (
 	// Python's speaker_grouping_storage limits, applied to each part as _protect_part does.
 	maxSidecars       = 256
+	maxSidecarPlain   = 64 << 10
 	maxSidecarEncoded = 96 << 10
 	shadowTTL         = 30 * 24 * time.Hour
+	timingUnitField   = "timing_unit"
 )
 
 // groupingFields is GROUPING_INTERNAL_FIELDS without the sealed sidecar itself.
@@ -26,17 +28,28 @@ func groupingFields() []string {
 	return []string{"provider_speaker", "speaker_grouping_shadow", "speaker_grouping_shadow_expires_at"}
 }
 
-// capSidecars applies protect_segments' capacity rule to one part's sealed sidecars: past it,
-// the part keeps no sidecar. Python runs this per part of at most 96 segments, never across
-// the whole conversation.
-func capSidecars(batch []any) {
-	count, encoded := 0, 0
+// capSidecars applies speaker_grouping_storage's three capacity limits to one part, as
+// _protect_part does: at most 256 sidecars, 96 KiB of sealed text, and 64 KiB of plaintext.
+// Plaintext is what the seal holds, the JSON record batchconv's prepareSegments measures before
+// sealing and Python's reveal_segments measures after opening; a timing unit has its own budget.
+// Past any limit the part keeps no speaker sidecar. Python limits each part, never the whole
+// conversation.
+func capSidecars(codec crypt.Codec, owner string, batch []any) {
+	count, encoded, plain := 0, 0, 0
 	for _, item := range batch {
-		if sealed, isString := asSegment(item)[groupingField].(string); isString {
-			count, encoded = count+1, encoded+len(sealed)
+		segment := asSegment(item)
+		sealed, isString := segment[groupingField].(string)
+		if !isString {
+			continue
+		}
+		count, encoded = count+1, encoded+len(sealed)
+		if record, size, opened := openSidecar(codec, owner, sealed, segment["id"]); opened {
+			if _, unit := record[timingUnitField]; !unit {
+				plain += size
+			}
 		}
 	}
-	if count <= maxSidecars && encoded <= maxSidecarEncoded {
+	if count <= maxSidecars && encoded <= maxSidecarEncoded && plain <= maxSidecarPlain {
 		return
 	}
 	for _, item := range batch {
@@ -100,11 +113,11 @@ func revealOne(codec crypt.Codec, owner string, segment map[string]any, now time
 	for _, name := range groupingFields() {
 		delete(segment, name)
 	}
-	record, valid := openSidecar(codec, owner, sealed, segment["id"])
+	record, _, valid := openSidecar(codec, owner, sealed, segment["id"])
 	if !isString || !valid {
 		return segment
 	}
-	if unit := asSegment(record["timing_unit"]); unit != nil {
+	if unit := asSegment(record[timingUnitField]); unit != nil {
 		unitMembers(unit, members)
 		return segment
 	}
@@ -121,21 +134,22 @@ func revealOne(codec crypt.Codec, owner string, segment map[string]any, now time
 	return segment
 }
 
-func openSidecar(codec crypt.Codec, owner, sealed string, id any) (map[string]any, bool) {
+// openSidecar opens a sealed sidecar bound to segment id and reports its plaintext size.
+func openSidecar(codec crypt.Codec, owner, sealed string, id any) (map[string]any, int, bool) {
 	if sealed == "" || len(sealed) > maxSidecarEncoded {
-		return nil, false
+		return nil, 0, false
 	}
 	plain, err := codec.Open(owner, sealed)
 	if err != nil {
-		return nil, false
+		return nil, 0, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(plain))
 	dec.UseNumber()
 	var record map[string]any
 	if dec.Decode(&record) != nil || record["id"] != id {
-		return nil, false
+		return nil, 0, false
 	}
-	return record, true
+	return record, len(plain), true
 }
 
 func unitMembers(unit map[string]any, members map[string]any) {

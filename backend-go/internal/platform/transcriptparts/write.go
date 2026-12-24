@@ -104,7 +104,7 @@ func cut(codec crypt.Codec, owner string, aad []byte, groups [][]any, now time.T
 	var parts []part
 	for _, group := range groups {
 		for batch := range slices.Chunk(group, segmentsPerPart) {
-			capSidecars(batch)
+			capSidecars(codec, owner, batch)
 			planned, err := partition(codec, owner, aad, batch, now)
 			if err != nil {
 				return nil, err

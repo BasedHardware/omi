@@ -30,5 +30,27 @@ add('non_ascii_and_html', [base(0, 'café – naïve 東京 😀'), base(1, 'a &
 add('floats', [base(0, 'x', start=3.0, end=1e-05), base(1, 'y', start=1e16, end=123456.789)])
 add('sidecar', [base(0, 'with evidence', provider_speaker={'id': 2, 'scope': 'final:batch:abc', 'provider': 'deepgram', 'timing_store': 'batch'}),
                 base(1, 'shadow', speaker_grouping_shadow={'label': 'B', 'score': 0.75})])
-json.dump({'secret': SECRET, 'owner': uid, 'now': now, 'cases': cases}, sys.stdout, indent=1, ensure_ascii=True)
+from copy import deepcopy
+
+from utils.conversations import speaker_grouping_storage as sgs
+
+
+def cap_case(name, total):
+    """Two segments whose sidecar plaintexts sum to total bytes, and whether Python keeps them."""
+    batch = [base(i, 'evidence', provider_speaker={'id': i, 'scope': 'final:batch:cap', 'pad': ''}) for i in range(2)]
+    record = lambda segment: json.dumps({'id': segment['id'], 'values': {'provider_speaker': segment['provider_speaker']}})
+    for segment, share in zip(batch, (total // 2, total - total // 2)):
+        segment['provider_speaker']['pad'] = 'x' * (share - len(record(segment)))
+    payloads = [record(segment) for segment in batch]
+    assert sum(len(p.encode()) for p in payloads) == total
+    protected = deepcopy(batch)
+    sgs.protect_segments(protected, uid)
+    caps.append({'name': name, 'payloads': payloads, 'kept': all(sgs.FIELD in s for s in protected)})
+
+
+caps = []
+cap_case('two_33_kib', 2 * 33 * 1024)
+cap_case('at_64_kib', sgs.MAX_BYTES)
+cap_case('one_over_64_kib', sgs.MAX_BYTES + 1)
+json.dump({'secret': SECRET, 'owner': uid, 'now': now, 'cases': cases, 'sidecar_caps': caps}, sys.stdout, indent=1, ensure_ascii=True)
 sys.stdout.write('\n')
