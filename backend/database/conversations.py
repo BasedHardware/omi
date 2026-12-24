@@ -1310,8 +1310,10 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         rows = []
         ids = []
         candidates = 0
-        # Leave room for marker verification and preparation even on a slow stream.
-        reserve = budget.remaining_seconds / 2 if budget is not None else None
+        # On slow streams verify a smaller window early, before waiting for
+        # another row can strand all the candidates at the page deadline.
+        remaining = budget.remaining_seconds if budget is not None else 0
+        reserve = remaining - min(2.0, remaining / 2)
         for _ in range(100 if uid is not None else 1):
             try:
                 doc = next(stream, None)
