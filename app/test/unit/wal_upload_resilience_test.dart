@@ -778,6 +778,9 @@ void main() {
   // -------------------------------------------------------------------------
 
   group('recording older than the automatic-recovery window', () {
+    // A real date: files from before 2024 have an unknown capture time (VP-04).
+    const old = 1720000000;
+
     setUp(() {
       uploadFailure = const SyncRecoveryWindowExceededException();
     });
@@ -791,7 +794,7 @@ void main() {
     test('a batch upload rejection is terminal and is never retried', () async {
       const filename = 'too_old_8000.bin';
       final file = await writeAudio(filename);
-      final wal = _makeWal(timerStart: 8000, filePath: filename);
+      final wal = _makeWal(timerStart: old + 8000, filePath: filename);
       sync.testWals = [wal];
 
       await sync.syncAll();
@@ -813,7 +816,7 @@ void main() {
     test('a manual single-recording sync is terminal too', () async {
       const filename = 'too_old_9000.bin';
       await writeAudio(filename);
-      final wal = _makeWal(timerStart: 9000, filePath: filename);
+      final wal = _makeWal(timerStart: old + 9000, filePath: filename);
       sync.testWals = [wal];
 
       await sync.syncWal(wal: wal);
@@ -862,8 +865,8 @@ void main() {
       final file = await writeAudio(name);
       await persistCoverageWait(name, recoveryDue: false);
       await writeAudio('outside_8100.bin');
-      final protected = _makeWal(timerStart: 8000, filePath: name);
-      final rejected = _makeWal(timerStart: 8100, filePath: 'outside_8100.bin');
+      final protected = _makeWal(timerStart: old + 8000, filePath: name);
+      final rejected = _makeWal(timerStart: old + 8100, filePath: 'outside_8100.bin');
       sync.testWals = [protected, rejected];
 
       await sync.syncAll();
@@ -883,9 +886,9 @@ void main() {
       for (final t in [8100, 8200, 8300]) {
         await writeAudio('mixed_$t.bin');
       }
-      final oldest = _makeWal(timerStart: 8100, filePath: 'mixed_8100.bin');
-      final middle = _makeWal(timerStart: 8200, filePath: 'mixed_8200.bin');
-      final newest = _makeWal(timerStart: 8300, filePath: 'mixed_8300.bin');
+      final oldest = _makeWal(timerStart: old + 8100, filePath: 'mixed_8100.bin');
+      final middle = _makeWal(timerStart: old + 8200, filePath: 'mixed_8200.bin');
+      final newest = _makeWal(timerStart: old + 8300, filePath: 'mixed_8300.bin');
       sync.testWals = [oldest, middle, newest];
 
       await sync.syncAll();
@@ -911,9 +914,10 @@ void main() {
       for (final t in [8000, 8100, 8400]) {
         await writeAudio('tail_$t.bin');
       }
-      final outsideBatch = _makeWal(timerStart: 8000, filePath: 'tail_8000.bin')..conversationId = 'other-conversation';
-      final oldestInBatch = _makeWal(timerStart: 8100, filePath: 'tail_8100.bin');
-      final newest = _makeWal(timerStart: 8400, filePath: 'tail_8400.bin');
+      final outsideBatch = _makeWal(timerStart: old + 8000, filePath: 'tail_8000.bin')
+        ..conversationId = 'other-conversation';
+      final oldestInBatch = _makeWal(timerStart: old + 8100, filePath: 'tail_8100.bin');
+      final newest = _makeWal(timerStart: old + 8400, filePath: 'tail_8400.bin');
       sync.testWals = [outsideBatch, oldestInBatch, newest];
 
       await sync.syncAll();

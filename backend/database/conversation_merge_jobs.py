@@ -222,7 +222,7 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
     return commit(client.transaction())
 
 
-def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
+def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None) -> dict | None:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
@@ -239,7 +239,8 @@ def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
         if row.get('kind') != KIND or row.get('status') not in {'queued', 'leased'}:
             return None
         due = row.get('reconcile_after_at')
-        if not isinstance(due, datetime) or due > now:
+        expired = isinstance(due, datetime) and due <= now
+        if not (expired if owner_epoch is None else owned(row, owner_epoch, now)):
             return None
         if row.get('phase') == 'source_cleanup':
             if int(row.get('attempt_count') or 0) >= 5:
