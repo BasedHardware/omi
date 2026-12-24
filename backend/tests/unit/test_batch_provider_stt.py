@@ -2445,6 +2445,21 @@ def test_a_unit_from_before_the_clock_mark_is_never_ended_by_deleted_time(world,
     assert job(store, 'p1')['state'] == (PENDING if outcome else 'result_ready')
 
 
+def test_a_recordings_own_unit_from_before_the_clock_mark_still_ends_with_deleted_time(world):
+    # Its time comes from kept pieces, never from receipt. Held for good, it would block the recording's later audio.
+    client = world[0].client
+    client.rows[CARDS + ('conv-1',)].update(deleted_spans=[cut(0, 60)])
+    work = item('p1', 10)
+    old = {'owner_id': OWNER, 'projection_binding': {'target_conversation_id': 'conv-1', 'native_record': True}}
+    with pytest.raises(batch_provider_dispatch.DispatchBlocked) as refused:
+        batch_provider_dispatch.check_dispatch(client, work, old)
+    assert refused.value.outcome == 'deleted' and refused.value.inside_live
+    old['projection_binding']['native_record'] = False
+    with pytest.raises(batch_provider_dispatch.DispatchBlocked) as refused:
+        batch_provider_dispatch.check_dispatch(client, work, old)
+    assert refused.value.outcome == 'span_unknown'
+
+
 BLOCKS = {
     'deleted': {'v3_audio_purge_pending': True},
     'span_overlap': {'deleted_spans': [cut(12, 60)]},

@@ -24,7 +24,8 @@ audio and again inside each `POST` that carries audio or starts a paid job, retr
   after the cut makes it `span_overlap`. The Go sender uses the same outcome names.
 - Audio from a recorder whose clock was reset is placed at its receipt time, so where it was recorded is
   unknown. Every unit now stores `capture_clock_reset`. A true one is `span_unknown` as soon as any time was
-  deleted. A unit queued before this change has no mark, so deleted time can hold it but never end it.
+  deleted. An upload's unit queued before this change has no mark, so deleted time can hold it but never
+  end it. A recording's own unit never has a receipt time, so it needs no mark.
 - A broken merge chain never ends a vendor unit, also when it breaks between the check and the revoke.
 
 An attempt starts with `sent_at: null`, and the last step before the billable request writes the time in the

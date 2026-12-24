@@ -61,7 +61,9 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
                 outcome = DispatchRefusalReason.SPAN_OVERLAP
         if outcome == DispatchRefusalReason.DELETED and 'capture_clock_reset' not in job:
             # Queued before units said whether their time is only a receipt time: deleted time cannot end it.
-            outcome = DispatchRefusalReason.SPAN_UNKNOWN
+            # A recording's own units come from kept pieces, never from the decoder that sets a receipt time.
+            if not (job.get('projection_binding') or {}).get('native_record'):
+                outcome = DispatchRefusalReason.SPAN_UNKNOWN
     except DispatchBlocked:
         raise
     except Exception as error:
