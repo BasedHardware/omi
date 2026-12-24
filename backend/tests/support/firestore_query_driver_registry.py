@@ -230,6 +230,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
     'database.batch_pipeline_store.FirestoreTransaction.protected_ready': 'c722019b927498cd74c6d5c4d3e52506c4e1318ef5ae74da4ddd17af978ae564',
     'database.batch_census_export._filtered': '6bac588e6afae4b032a876bd6944c4e0a6ec9e5f6ef9a37a0a744ddc940cf4e7',
+    'database.stuck_people.held_people': '79af2217221de381fb42669782a0aecb477041b82b09c8840ce9190b9795104c',
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
@@ -5005,6 +5006,35 @@ _add(
     )
 )
 
+
+# People with held recordings (SCA-6004): one ordered seek per owner and held state.
+from database.stuck_people import HELD_CAUSES as _HELD_CAUSES
+
+_add(
+    DriverEntry(
+        'database.stuck_people.next_held_job',
+        domains={'state': list(_HELD_CAUSES)},
+        neutrals={
+            'after': ('5', 'owner-key lower bound; always present'),
+            'before': ('6', 'owner-key upper bound; always present'),
+            'seen': (None, 'cursor within the same filters and order'),
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.stuck_people.oldest_owner_job',
+        domains={'state': ['record_pending', 'record_recovery_waiting']},
+        neutrals={'owner_id': ('u1', 'one owner; always present')},
+    )
+)
+_add(
+    SkipEntry(
+        'database.stuck_people.held_people',
+        reason='Loops over next_held_job and oldest_owner_job, both registered; it adds no query shape.',
+        body_digest=BODY_DIGEST['database.stuck_people.held_people'],
+    )
+)
 
 _add(
     DriverEntry(
