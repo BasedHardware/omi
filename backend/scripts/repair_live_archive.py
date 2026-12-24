@@ -18,8 +18,9 @@ import os
 import sys
 import zlib
 
-# Cloud Run captures native SDK diagnostics as well as Python logging.
-if __name__ == '__main__':
+
+def private_output():
+    """Keep one handle for our totals. Cloud Run captures native SDK diagnostics as well as Python logging."""
     logging.disable(logging.CRITICAL)
     output = os.fdopen(os.dup(1), 'w')
     # Missing runtime bindings can fail an import before main can report.
@@ -27,6 +28,11 @@ if __name__ == '__main__':
     with open(os.devnull, 'w') as sink:
         os.dup2(sink.fileno(), 1)
         os.dup2(sink.fileno(), 2)
+    return output
+
+
+if __name__ == '__main__':
+    output = private_output()
 
 from types import SimpleNamespace
 
@@ -35,6 +41,7 @@ from google.cloud.firestore_v1 import _helpers, types
 from scripts import capture_empty_recovery as core, repair_go_late_audio_dead_letters as quiet
 from scripts.capture_empty_recovery import CUSTODY_BUCKET, Refused, require
 from scripts.capture_empty_recovery_privacy import MaskedClient
+from config.prerecorded_stt import PrerecordedSTTService, required_env_for_provider
 from config.record_audio import record_identity
 from config.server_batch import has_retained_audio
 from database.owner_edit_fields import OWNER_EDIT_FIELDS
@@ -831,7 +838,10 @@ def run(args, totals, details):
         )
     require(args.pick and len(set(args.pick)) == len(args.pick) and (not args.execute or len(args.pick) <= 5), 'cap')
     if action == 'apply':
-        require(not args.execute or os.getenv('MODULATE_API_KEY'), 'provider_required')
+        require(
+            not args.execute or all(map(os.getenv, required_env_for_provider(PrerecordedSTTService.MODULATE))),
+            'provider_required',
+        )
         mod, storage = core.runtime(), core.storage.Client(project=core.PROJECT)
     items = []
     generations = []
