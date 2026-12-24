@@ -454,6 +454,10 @@ daily delay. A request consisting entirely of daily probes does not extend
 the recording-wide wait for unsent files. Within a pass, files on a daily
 probe go after all other pending audio and never share its requests, so a pass
 that is cut short sends unseen audio before asking about refused files again.
+
+A job that fails after the server held its file for the monthly allowance (`failedHold`) puts the file on
+the same daily delay, because the answer does not say whether the hold only expired.
+
 Only a file with a known capture time, in the last 3 days before
 `serverSyncLookbackSeconds`, keeps its oldest-first place. Earlier parks have no stored
 reason and remain parked. The phone keeps the audio on disk.
@@ -464,8 +468,6 @@ where a 503 after 72 hours parked the file unless it was `record_capture_pending
 with `X-Omi-Record-Retry: missing-jobs-v1`. `Recording Upload Held` counts files by
 `hold` (`parked` or `daily_retry`) and `reason`. A park from before this rule stays: a
 privacy refusal that followed a 503 wait left the same row as a park made by a 503.
-A job that fails after the server held its file for the monthly allowance (`failedHold`) puts the file on
-the same daily delay, because the answer does not say whether the hold only expired.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
 or `sync_batch_privacy_blocked` and `X-Omi-Sync-Disabled: account` can mark an account
 opt-out. The phone retains the park plus a separate fingerprint of the owner, file
