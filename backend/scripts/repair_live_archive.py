@@ -101,6 +101,7 @@ def new_voices(words, heard, token):
 
     A recognizer starts again at SPEAKER_00 on every call, so its label says nothing about who spoke before.
     """
+    from models.transcript_segment import TranscriptSegment
     from utils.conversations.transcript_hash import canonical_segment
     from utils.stt.speaker_identity import OMI_SPEAKER_ID_SENTINEL
 
@@ -108,16 +109,20 @@ def new_voices(words, heard, token):
     voices = {label: first + i for i, label in enumerate(dict.fromkeys(w['speaker'] for w in words))}
     if first <= OMI_SPEAKER_ID_SENTINEL < first + len(voices):
         voices = {label: i + OMI_SPEAKER_ID_SENTINEL + 1 - first for label, i in voices.items()}
-    return [
-        dict(
-            w,
-            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi/live-archive-repair/{token}/{i}')),
-            speaker='SPEAKER_' + str(voices[w['speaker']]).zfill(2),
-            speaker_id=voices[w['speaker']],
-            speaker_id_scope=f'live-archive-repair:{token}',
+    scope, result = f'live-archive-repair:{token}', []
+    for i, w in enumerate(words):
+        line = TranscriptSegment(**w)
+        line.assign_resolved_speaker(voices[w['speaker']], scope)
+        result.append(
+            dict(
+                w,
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi/{scope}/{i}')),
+                speaker=line.speaker,
+                speaker_id=line.speaker_id,
+                speaker_id_scope=scope,
+            )
         )
-        for i, w in enumerate(words)
-    ]
+    return result
 
 
 def eligible(job, row, jid):
