@@ -25,6 +25,13 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
    Only distribution evidence advances the baseline. A failed build can
    retry on the next batch. Manual runs remain independent.
+   During an upload key change, set the repository variable
+   `ANDROID_INTERNAL_BUILD_PAUSED=true` to omit Android from scheduled, push
+   and manual dispatches through this workflow. iOS and production continue.
+   For signer verification, dispatch only Codemagic `android-internal-auto`
+   with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
+   the AAB without uploading or issuing a distribution receipt. Verify its
+   public certificate fingerprint before restoring the previous variable state.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -452,7 +459,11 @@ time window. A watch that starts within 30 seconds of its next window waits
 until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` on the active route to restore held mode.
-Play Console halt remains the emergency brake for live rollouts.
+A failed Play lifecycle read raises an alert and blocks observation stamps
+and increases. The train still checks health and can submit a confirmed halt
+at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
+stays parked. If Play rejects the halt, check the exact release in Play
+Console under Production → Releases → Manage release → Halt rollout.
 
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication

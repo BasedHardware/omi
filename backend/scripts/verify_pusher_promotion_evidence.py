@@ -29,6 +29,21 @@ IMAGE_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?@sha256:[a-f0-9]{64}$
 SCHEMA_VERSION = 2
 RECEIPT_SCHEMA_VERSION = 1
 ROOT = Path(__file__).resolve().parents[2]
+DEPLOYMENT_RECEIPT_FIELDS = {
+    "schema_version",
+    "environment",
+    "recorded_at",
+    "run_id",
+    "source_sha",
+    "image",
+    "rendered_chart_sha256",
+    "config_sha256",
+    "expected_pod_template_sha256",
+    "live_pod_template_sha256",
+    "live_identity",
+}
+CONFIG_PROJECTION_FIELDS = ("rendered_config_sha256", "preserved_config_sha256")
+PREROLL_CONFIG_PROJECTION_FIELDS = ("prior_rendered_config_sha256", "prior_preserved_config_sha256")
 # The composed runtime env registry carries every service's flags, so hashing
 # its bytes made any unrelated flag ruling invalidate every dev qualification.
 # The contract binds only the Pusher projection of it (see
@@ -482,25 +497,17 @@ def _validate_final_deployment(
     digest: Any,
     repository: Any,
     run_id: int,
+    preroll_receipt: Any = None,
+    forward_config_sha256: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     if not isinstance(final_receipt, dict):
         return ["final production deployment receipt is missing"]
     if final_receipt.get("schema_version") != RECEIPT_SCHEMA_VERSION:
         errors.append(f"final deployment receipt must use schema_version={RECEIPT_SCHEMA_VERSION}")
-    if set(final_receipt) != {
-        "schema_version",
-        "environment",
-        "recorded_at",
-        "run_id",
-        "source_sha",
-        "image",
-        "rendered_chart_sha256",
-        "config_sha256",
-        "expected_pod_template_sha256",
-        "live_pod_template_sha256",
-        "live_identity",
-    }:
+    final_fields = set(final_receipt)
+    extended_fields = DEPLOYMENT_RECEIPT_FIELDS | set(CONFIG_PROJECTION_FIELDS)
+    if final_fields not in (DEPLOYMENT_RECEIPT_FIELDS, extended_fields):
         errors.append("final deployment receipt has an unexpected schema")
     image = final_receipt.get("image") if isinstance(final_receipt.get("image"), dict) else {}
     identity = final_receipt.get("live_identity") if isinstance(final_receipt.get("live_identity"), dict) else {}
@@ -528,7 +535,43 @@ def _validate_final_deployment(
         )
     ):
         errors.append("final deployment receipt does not prove the fully ready shared production Pusher")
-    if final_receipt.get("config_sha256") != canary_receipt.get("config_sha256"):
+    projection, projection_errors = _receipt_projection(final_receipt, "final deployment receipt")
+    errors.extend(projection_errors)
+    if projection is not None:
+        canary_rendered = canary_receipt.get("rendered_config_sha256")
+        if canary_rendered is None:
+            canary_rendered = canary_receipt.get("config_sha256")
+        if not DIGEST_RE.fullmatch(str(canary_rendered or "")):
+            errors.append("isolated canary-qualified ConfigMap lacks an exact rendered sha256 digest")
+        elif projection["rendered_config_sha256"] != canary_rendered:
+            errors.append("final production ConfigMap does not match the isolated canary-qualified ConfigMap")
+        prior_projection, prior_errors = _preroll_projection(preroll_receipt)
+        errors.extend(prior_errors)
+        if prior_projection is not None:
+            if projection["preserved_config_sha256"] != prior_projection["prior_preserved_config_sha256"]:
+                errors.append("final production ConfigMap preserved non-rendered keys changed from the pre-roll state")
+        elif (
+            isinstance(preroll_receipt, dict)
+            and DIGEST_RE.fullmatch(str(preroll_receipt.get("prior_config_sha256") or ""))
+            and (
+                final_receipt.get("config_sha256") == preroll_receipt.get("prior_config_sha256")
+                or (
+                    forward_config_sha256 is not None
+                    and DIGEST_RE.fullmatch(forward_config_sha256)
+                    and final_receipt.get("config_sha256") == forward_config_sha256
+                )
+            )
+        ):
+            # Legacy pre-roll receipt without projection digests: exact whole-map equality
+            # with either the pre-roll state or the authenticated forward pre-rollback state
+            # proves every key, rendered or preserved, stayed unchanged.
+            pass
+        else:
+            errors.append(
+                "final production ConfigMap preserved keys require the pre-roll receipt digest "
+                "or an unchanged whole-map pre-roll or forward hash"
+            )
+    elif final_receipt.get("config_sha256") != canary_receipt.get("config_sha256"):
         errors.append("final production ConfigMap does not match the isolated canary-qualified ConfigMap")
     return errors
 
@@ -620,6 +663,8 @@ def validate(
     require_final: bool = False,
     checkout_repository: Path = ROOT,
     contract_root: Path | None = None,
+    preroll_receipt: dict[str, Any] | None = None,
+    forward_config_sha256: str | None = None,
 ) -> list[str]:
     """Return every missing immutable-promotion proof without exposing secrets."""
 
@@ -694,20 +739,14 @@ def validate(
         errors.append("qualification evidence does not bind the exact deployment receipt")
     if deployment_receipt.get("schema_version") != RECEIPT_SCHEMA_VERSION:
         errors.append(f"deployment receipt must use schema_version={RECEIPT_SCHEMA_VERSION}")
-    if set(deployment_receipt) != {
-        "schema_version",
-        "environment",
-        "recorded_at",
-        "run_id",
-        "source_sha",
-        "image",
-        "rendered_chart_sha256",
-        "config_sha256",
-        "expected_pod_template_sha256",
-        "live_pod_template_sha256",
-        "live_identity",
-    }:
+    if set(deployment_receipt) not in (
+        DEPLOYMENT_RECEIPT_FIELDS,
+        DEPLOYMENT_RECEIPT_FIELDS | set(CONFIG_PROJECTION_FIELDS),
+    ):
         errors.append("deployment receipt has an unexpected schema")
+    elif set(deployment_receipt) == DEPLOYMENT_RECEIPT_FIELDS | set(CONFIG_PROJECTION_FIELDS):
+        _, projection_errors = _receipt_projection(deployment_receipt, "deployment receipt")
+        errors.extend(projection_errors)
     if deployment_receipt.get("environment") != "development":
         errors.append("deployment receipt must describe development")
     receipt_image = deployment_receipt.get("image") if isinstance(deployment_receipt.get("image"), dict) else {}
@@ -806,6 +845,8 @@ def validate(
                 digest=digest,
                 repository=expected_final_repository,
                 run_id=expected_canary_run_id,
+                preroll_receipt=preroll_receipt,
+                forward_config_sha256=forward_config_sha256,
             )
         )
     if (
@@ -900,7 +941,7 @@ ROLLBACK_POLICY_EXPECTED = {
     "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
 }
 PUSHER_WORKFLOW_PATH = ".github/workflows/gcp_backend_pusher.yml"
-PREROLL_RECEIPT_FIELDS = {
+PREROLL_RECEIPT_BASE_FIELDS = {
     "schema",
     "run_id",
     "run_attempt",
@@ -918,6 +959,7 @@ PREROLL_RECEIPT_FIELDS = {
     "prior_generation",
     "prior_template_sha256",
 }
+PREROLL_RECEIPT_FIELDS = PREROLL_RECEIPT_BASE_FIELDS | set(PREROLL_CONFIG_PROJECTION_FIELDS)
 FORWARD_MUTATION_STEPS = (
     "Admit checked-out production source and image identity",
     "Select development-qualified Pusher digest for production",
@@ -930,6 +972,136 @@ def config_map_fingerprint(config_map: dict[str, Any]) -> str:
     data = config_map.get("data") if isinstance(config_map.get("data"), dict) else {}
     binary = config_map.get("binaryData") if isinstance(config_map.get("binaryData"), dict) else {}
     return canonical_sha256({"data": data, "binaryData": binary})
+
+
+def workflow_rendered_config_map_keys(
+    manifest_path: Path = RUNTIME_ENV_MANIFEST, environment: str = "prod"
+) -> tuple[str, ...]:
+    """Keys the deployment workflow renders into the shared backend ConfigMap.
+
+    The workflow applies a rendered ConfigMap through kubectl apply, which keeps
+    any out-of-band keys already on the live map. Verifiers compare those rendered
+    keys against the canary and require every other key to stay unchanged before
+    and after the transition.
+    """
+    if environment not in RUNTIME_ENV_ENVIRONMENTS:
+        raise ValueError(f"unsupported runtime environment {environment!r}")
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    try:
+        manifest = yaml.load(manifest_path.read_text(encoding="utf-8"), Loader=loader)  # noqa: S506 - safe loader
+    except OSError as exc:
+        raise ValueError(f"could not read the runtime env manifest: {exc}") from exc
+    environments = manifest.get("environments") if isinstance(manifest, dict) else None
+    environment_config = environments.get(environment) if isinstance(environments, dict) else None
+    gke = environment_config.get("gke") if isinstance(environment_config, dict) else None
+    config_map = gke.get("config_map") if isinstance(gke, dict) else None
+    entries = config_map.get("entries") if isinstance(config_map, dict) else None
+    if not isinstance(entries, dict) or not entries:
+        return ()
+    return tuple(sorted(str(key) for key in entries))
+
+
+def config_map_projection_fingerprints(config_map: dict[str, Any], *, rendered_keys: tuple[str, ...]) -> dict[str, str]:
+    """Digest the whole ConfigMap and its workflow-rendered and preserved key sets."""
+    if not isinstance(config_map, dict):
+        raise ValueError("ConfigMap JSON must be an object")
+    data = config_map.get("data") if isinstance(config_map.get("data"), dict) else {}
+    binary = config_map.get("binaryData") if isinstance(config_map.get("binaryData"), dict) else {}
+    rendered = set(rendered_keys)
+
+    def fingerprint(data_items: dict[str, Any], binary_items: dict[str, Any]) -> str:
+        return canonical_sha256({"data": data_items, "binaryData": binary_items})
+
+    return {
+        "config_sha256": fingerprint(data, binary),
+        "rendered_config_sha256": fingerprint(
+            {key: value for key, value in data.items() if key in rendered},
+            {key: value for key, value in binary.items() if key in rendered},
+        ),
+        "preserved_config_sha256": fingerprint(
+            {key: value for key, value in data.items() if key not in rendered},
+            {key: value for key, value in binary.items() if key not in rendered},
+        ),
+    }
+
+
+def workflow_rendered_config_map_keys_for_manifests(
+    manifest_paths: tuple[Path, ...] | list[Path], environment: str = "prod"
+) -> tuple[str, ...]:
+    keys: set[str] = set()
+    for path in manifest_paths:
+        keys.update(workflow_rendered_config_map_keys(path, environment))
+    return tuple(sorted(keys))
+
+
+def workflow_config_map_projection_fingerprints(
+    config_map: dict[str, Any],
+    *,
+    environment: str = "prod",
+    manifest_path: Path | None = None,
+    manifest_paths: tuple[Path, ...] | list[Path] | None = None,
+) -> dict[str, str]:
+    paths = list(manifest_paths) if manifest_paths else [manifest_path or (ROOT / "backend/deploy/runtime_env.yaml")]
+    return config_map_projection_fingerprints(
+        config_map, rendered_keys=workflow_rendered_config_map_keys_for_manifests(paths, environment)
+    )
+
+
+def last_applied_config_map_keys(config_map: Any) -> tuple[str, ...]:
+    """Keys the previous kubectl apply managed, from the ConfigMap's last-applied annotation."""
+    if not isinstance(config_map, dict):
+        return ()
+    metadata = config_map.get("metadata") if isinstance(config_map.get("metadata"), dict) else {}
+    annotations = metadata.get("annotations") if isinstance(metadata.get("annotations"), dict) else {}
+    raw = annotations.get("kubectl.kubernetes.io/last-applied-configuration")
+    if not isinstance(raw, str) or not raw.strip():
+        return ()
+    try:
+        document = json.loads(raw)
+    except (TypeError, ValueError):
+        return ()
+    if not isinstance(document, dict):
+        return ()
+    keys: set[str] = set()
+    for field in ("data", "binaryData"):
+        values = document.get(field)
+        if isinstance(values, dict):
+            keys.update(str(key) for key in values)
+    return tuple(sorted(keys))
+
+
+def _receipt_projection(holder: Any, label: str) -> tuple[dict[str, str] | None, list[str]]:
+    if not isinstance(holder, dict):
+        return None, []
+    present = [field for field in CONFIG_PROJECTION_FIELDS if field in holder]
+    if not present:
+        return None, []
+    if len(present) != len(CONFIG_PROJECTION_FIELDS):
+        return None, [f"{label} ConfigMap projection is incomplete"]
+    errors: list[str] = []
+    for field in CONFIG_PROJECTION_FIELDS:
+        if not DIGEST_RE.fullmatch(str(holder.get(field) or "")):
+            errors.append(f"{label} {field} is not an exact sha256 digest")
+    if errors:
+        return None, errors
+    return {field: str(holder[field]) for field in CONFIG_PROJECTION_FIELDS}, []
+
+
+def _preroll_projection(holder: Any) -> tuple[dict[str, str] | None, list[str]]:
+    if not isinstance(holder, dict):
+        return None, []
+    present = [field for field in PREROLL_CONFIG_PROJECTION_FIELDS if field in holder]
+    if not present:
+        return None, []
+    if len(present) != len(PREROLL_CONFIG_PROJECTION_FIELDS):
+        return None, ["pre-roll receipt ConfigMap projection is incomplete"]
+    errors: list[str] = []
+    for field in PREROLL_CONFIG_PROJECTION_FIELDS:
+        if not DIGEST_RE.fullmatch(str(holder.get(field) or "")):
+            errors.append(f"pre-roll receipt {field} is not an exact sha256 digest")
+    if errors:
+        return None, errors
+    return {field: str(holder[field]) for field in PREROLL_CONFIG_PROJECTION_FIELDS}, []
 
 
 def deployment_template_sha256(deployment: dict[str, Any]) -> str:
@@ -1067,6 +1239,7 @@ def build_preroll_receipt(
     forward_source_sha: str,
     forward_digest: str,
     forward_repository: str,
+    manifest_path: Path = RUNTIME_ENV_MANIFEST,
 ) -> dict[str, Any]:
     """Capture only non-sensitive digests and identity from the live pre-roll Deployment and ConfigMap."""
     if not isinstance(deployment, dict) or not isinstance(configmap, dict):
@@ -1085,6 +1258,15 @@ def build_preroll_receipt(
         raise SourceAdmissionError("pre-roll shared ConfigMap identity is not prod-omi-backend-config")
     if not isinstance(configmap.get("data"), dict):
         raise SourceAdmissionError("pre-roll shared ConfigMap data is missing")
+    try:
+        target_keys = workflow_rendered_config_map_keys(manifest_path, "prod")
+        # Keys managed by the previous apply are not preserved out-of-band state even
+        # when the target manifest adds or removes them. The last-applied annotation
+        # records that prior rendered key set; union it with the target manifest.
+        rendered_keys = tuple(sorted(set(target_keys) | set(last_applied_config_map_keys(configmap))))
+        fingerprints = config_map_projection_fingerprints(configmap, rendered_keys=rendered_keys)
+    except (OSError, ValueError) as exc:
+        raise SourceAdmissionError(f"could not compute pre-roll ConfigMap projections: {exc}") from exc
     receipt = {
         "schema": 1,
         "run_id": run_id,
@@ -1098,7 +1280,9 @@ def build_preroll_receipt(
         "forward_digest": forward_digest,
         "forward_repository": forward_repository,
         "prior_image_digest": prior_digest,
-        "prior_config_sha256": config_map_fingerprint(configmap),
+        "prior_config_sha256": fingerprints["config_sha256"],
+        "prior_rendered_config_sha256": fingerprints["rendered_config_sha256"],
+        "prior_preserved_config_sha256": fingerprints["preserved_config_sha256"],
         "prior_deployment_uid": uid,
         "prior_generation": generation,
         "prior_template_sha256": deployment_template_sha256(deployment),
@@ -1106,7 +1290,14 @@ def build_preroll_receipt(
     for key in ("workflow_sha", "forward_source_sha"):
         if not SHA_RE.fullmatch(receipt[key]):
             raise SourceAdmissionError(f"pre-roll receipt {key} must be a full commit SHA")
-    for key in ("forward_digest", "prior_image_digest", "prior_config_sha256", "prior_template_sha256"):
+    for key in (
+        "forward_digest",
+        "prior_image_digest",
+        "prior_config_sha256",
+        "prior_rendered_config_sha256",
+        "prior_preserved_config_sha256",
+        "prior_template_sha256",
+    ):
         if not DIGEST_RE.fullmatch(receipt[key]):
             raise SourceAdmissionError(f"pre-roll receipt {key} must be an exact sha256 digest")
     if type(run_id) is not int or run_id <= 0 or run_attempt != 1:
@@ -1120,8 +1311,14 @@ def verify_preroll_receipt(packet: Any, run_json: Any, receipt: Any) -> list[str
     """Authenticate the actual pre-roll ConfigMap/deployment identity against the planned rollback baseline."""
     errors: list[str] = []
     try:
-        if not isinstance(receipt, dict) or set(receipt) != PREROLL_RECEIPT_FIELDS:
+        if not isinstance(receipt, dict) or set(receipt) not in (
+            PREROLL_RECEIPT_BASE_FIELDS,
+            PREROLL_RECEIPT_FIELDS,
+        ):
             return ["pre-roll digest-only receipt is missing or has unexpected fields"]
+        if set(receipt) == PREROLL_RECEIPT_FIELDS:
+            _, projection_errors = _preroll_projection(receipt)
+            errors.extend(projection_errors)
         for key, expected in (
             ("schema", 1),
             ("run_id", packet["forward_run_id"]),
@@ -1167,6 +1364,7 @@ def _write_preroll_receipt_main(arguments: list[str]) -> int:
     parser.add_argument("--forward-source-sha", required=True)
     parser.add_argument("--forward-digest", required=True)
     parser.add_argument("--forward-repository", required=True)
+    parser.add_argument("--manifest", type=Path, default=RUNTIME_ENV_MANIFEST)
     args = parser.parse_args(arguments)
     try:
         service = load_json(args.service_json)
@@ -1181,6 +1379,7 @@ def _write_preroll_receipt_main(arguments: list[str]) -> int:
             forward_source_sha=args.forward_source_sha,
             forward_digest=args.forward_digest,
             forward_repository=args.forward_repository,
+            manifest_path=args.manifest,
         )
         args.output.write_text(__import__("json").dumps(receipt, sort_keys=True, separators=(",", ":")))
     except (OSError, EvidenceError, SourceAdmissionError, ValueError) as exc:
@@ -1259,6 +1458,11 @@ def verify_forward_artifact(
                 errors.append("forward deployment receipt lacks a template sha256")
             if not DIGEST_RE.fullmatch(str(receipt.get("config_sha256") or "")):
                 errors.append("forward deployment receipt lacks a ConfigMap sha256")
+            _, projection_errors = _receipt_projection(receipt, "forward deployment receipt")
+            errors.extend(projection_errors)
+        if isinstance(canary_receipt, dict):
+            _, canary_projection_errors = _receipt_projection(canary_receipt, "forward canary receipt")
+            errors.extend(canary_projection_errors)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         errors.append(f"could not verify forward artifact evidence: {exc}")
     return errors
@@ -1361,10 +1565,64 @@ def verify_forward_receipt(
         if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
             errors.append("live Pusher Service trafficDistribution drifted from the recorded empty state")
         config_hash = live_receipt.get("config_sha256")
-        # The shared ConfigMap is not mutated by the forward or rollback rollout; equality with the
-        # recorded pre-roll hash is expected and still verified exactly, never treated as a skip.
-        if config_hash != forward_config:
-            errors.append("live ConfigMap drifted from the forward deployment evidence")
+        forward_evidence = receipt if isinstance(receipt, dict) else canary_receipt
+        live_projection, live_projection_errors = _receipt_projection(live_receipt, "live deployment receipt")
+        errors.extend(live_projection_errors)
+        forward_projection, forward_projection_errors = _receipt_projection(
+            forward_evidence, "forward deployment evidence"
+        )
+        errors.extend(forward_projection_errors)
+        preroll_projection, preroll_projection_errors = _preroll_projection(preroll_receipt)
+        errors.extend(preroll_projection_errors)
+        legacy_forward_receipt = isinstance(receipt, dict) and forward_projection is None
+        legacy_forward_evidence = isinstance(forward_evidence, dict) and forward_projection is None
+        if live_projection is not None:
+            if legacy_forward_receipt:
+                # A pre-projection forward deployment receipt records the whole-map digest.
+                if config_hash != receipt.get("config_sha256"):
+                    errors.append("live ConfigMap drifted from the forward deployment evidence")
+            elif legacy_forward_evidence:
+                # A pre-projection canary receipt may be either the rendered-only map
+                # (ordinary deploy) or a copy of the live whole map (canary-only path).
+                legacy_forward_sha = (forward_evidence or {}).get("config_sha256")
+                if (
+                    config_hash != legacy_forward_sha
+                    and live_projection["rendered_config_sha256"] != legacy_forward_sha
+                ):
+                    errors.append("live ConfigMap drifted from the forward deployment evidence")
+            else:
+                forward_rendered = (
+                    forward_projection.get("rendered_config_sha256")
+                    if forward_projection is not None
+                    else (forward_evidence or {}).get("config_sha256")
+                )
+                if not DIGEST_RE.fullmatch(str(forward_rendered or "")):
+                    errors.append("forward deployment evidence lacks an exact rendered ConfigMap sha256")
+                elif live_projection["rendered_config_sha256"] != forward_rendered:
+                    errors.append("live ConfigMap workflow-rendered keys drifted from the forward deployment evidence")
+            if preroll_projection is not None:
+                if live_projection["preserved_config_sha256"] != preroll_projection["prior_preserved_config_sha256"]:
+                    errors.append("live ConfigMap preserved non-rendered keys drifted from the pre-roll state")
+            elif legacy_forward_receipt:
+                # Whole-map equality with the authenticated forward receipt is already required above.
+                pass
+            elif (
+                isinstance(preroll_receipt, dict)
+                and config_hash == preroll_receipt.get("prior_config_sha256")
+                and config_hash == packet["prior_live_config_sha256"]
+            ):
+                # Legacy pre-roll receipt without projection digests: an unchanged whole-map
+                # hash proves every key, rendered or preserved, stayed preserved.
+                pass
+            else:
+                errors.append(
+                    "pre-roll receipt lacks the preserved ConfigMap digest needed to verify live non-rendered keys"
+                )
+        else:
+            if forward_projection is not None:
+                errors.append("live deployment receipt lacks the ConfigMap projection digests")
+            if config_hash != forward_config:
+                errors.append("live ConfigMap drifted from the forward deployment evidence")
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         errors.append(f"could not verify forward deployment evidence: {exc}")
     return errors
@@ -1560,6 +1818,8 @@ def main() -> int:
     parser.add_argument("--canary-semantic-evidence", type=Path)
     parser.add_argument("--canary-run-json", type=Path)
     parser.add_argument("--final-deployment-receipt", type=Path)
+    parser.add_argument("--preroll-receipt", type=Path)
+    parser.add_argument("--forward-config-sha256", default="")
     parser.add_argument("--expected-final-repository", default="")
     parser.add_argument("--run-json", type=Path, required=True)
     parser.add_argument("--expected-digest", required=True)
@@ -1609,6 +1869,8 @@ def main() -> int:
             require_canary=args.phase in {"canary", "final"},
             require_final=args.phase == "final",
             contract_root=Path(args.contract_root) if args.contract_root else None,
+            preroll_receipt=load_json(args.preroll_receipt) if args.preroll_receipt else None,
+            forward_config_sha256=args.forward_config_sha256 or None,
         )
     except EvidenceError as exc:
         failures = [str(exc)]

@@ -76,6 +76,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   }) {
     return messageProvider.sendVoiceMessageStreamToServer(
       data,
@@ -83,6 +84,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
       onNoSpeech: onNoSpeech,
       codec: codec,
       playResponseAudio: playResponseAudio,
+      source: source,
     );
   }
 

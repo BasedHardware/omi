@@ -5298,5 +5298,16 @@
     "shopifyClaimFailed": "Gagal menuntut Omi Pro. Sila cuba lagi.",
     "shopifyClaimSuccess": "Omi Pro aktif sehingga {date}.",
     "playRestoreOtherSignInTitle": "Kami jumpa Omi Pro anda",
-    "playRestoreUnavailableTitle": "Pemulihan tidak selesai"
+    "playRestoreUnavailableTitle": "Pemulihan tidak selesai",
+    "leadAgentTitle": "Ejen Utama",
+    "leadAgentDescription": "Ketuk pendant anda dan bercakap. {name} akan menerima apa yang anda katakan dan membalas dalam chatnya sendiri.",
+    "leadAgentNeedsSetup": "{name} belum menyiapkan suara lagi. Salin gesaan ini dan tampalkan kepada {name}. Apa sahaja yang anda katakan sebelum itu akan menunggu giliran.",
+    "leadAgentCopySetupPrompt": "Salin gesaan persediaan suara",
+    "leadAgentStatusListening": "Utama · Mendengar",
+    "leadAgentStatusWebhook": "Utama · Webhook",
+    "leadAgentStatusQueuing": "Utama · Baris gilir luar talian",
+    "leadAgentStatusVoiceReady": "Suara sedia",
+    "leadAgentSentTo": "Dihantar kepada {name}",
+    "leadAgentSentDelivered": "Dihantar kepada {name} · Diterima",
+    "leadAgentSentQueued": "Dihantar kepada {name} · Dalam baris gilir"
 }

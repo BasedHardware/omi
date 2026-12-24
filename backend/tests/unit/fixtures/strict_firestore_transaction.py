@@ -166,6 +166,7 @@ class StrictFirestoreDocument:
                     'record_audio_partial',
                 ],
                 ['processing_tier'],
+                ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
                 ['sync_merged_into'],
                 [
@@ -180,6 +181,7 @@ class StrictFirestoreDocument:
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
                 ['subscription', 'stripe_renewal_state', 'subscription_promo'],
+                ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],

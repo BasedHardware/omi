@@ -456,14 +456,23 @@ probe go after all other pending audio and never share its requests, so a pass
 that is cut short sends unseen audio before asking about refused files again.
 Only a file with a known capture time, in the last 3 days before
 `serverSyncLookbackSeconds`, keeps its oldest-first place. Earlier parks have no stored
-reason and remain parked. The phone keeps the audio on disk.
+reason: a privacy refusal that followed a 503 wait left the same row as a park
+made by a 503, so the app never uploads them on its own judgment. Once cloud sync
+is confirmed on, a full sync pass asks the privacy check below about each such
+recording once, oldest first: at most 10 every 15 minutes and 100 in 24 hours per
+signed-in session, saved before the first request. A phone clock moved ahead can free that limit early. Allowed files join the daily
+retry. Refused files stay parked and are not asked about again. No answer ends the
+batch and waits at least an hour. These requests say the park has no stored reason, so the
+server reads a cloud sync setting the account never chose as on. A park with a known privacy reason
+never sends that, and neither does a recording with any such file. Files without a conversation and session, or past
+the server's 60-day limit, are not asked about. `mobile-parked-recording-recheck-off=true`
+stops the checks. The phone keeps the audio on disk.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
 The switch `mobile-wal-temporary-503-retry-off=true` restores the earlier rule,
 where a 503 after 72 hours parked the file unless it was `record_capture_pending`
 with `X-Omi-Record-Retry: missing-jobs-v1`. `Recording Upload Held` counts files by
-`hold` (`parked` or `daily_retry`) and `reason`. A park from before this rule stays: a
-privacy refusal that followed a 503 wait left the same row as a park made by a 503.
+`hold` (`parked` or `daily_retry`) and `reason`.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
 or `sync_batch_privacy_blocked` and `X-Omi-Sync-Disabled: account` can mark an account
 opt-out. The phone retains the park plus a separate fingerprint of the owner, file

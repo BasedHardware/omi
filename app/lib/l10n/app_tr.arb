@@ -5333,5 +5333,16 @@
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
     "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
     "playRestoreOtherSignInTitle": "Omi Pro’nuzu bulduk",
-    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı"
+    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı",
+    "leadAgentTitle": "Lider Ajan",
+    "leadAgentDescription": "Kolyenize dokunun ve konuşun. {name} söylediklerinizi alır ve kendi sohbetinde yanıtlar.",
+    "leadAgentNeedsSetup": "{name} henüz sesi kurmadı. Bu istemi kopyalayın ve şuraya yapıştırın: {name}. O zamana kadar söyledikleriniz onu bekler.",
+    "leadAgentCopySetupPrompt": "Ses kurulum istemini kopyala",
+    "leadAgentStatusListening": "Lider · Dinliyor",
+    "leadAgentStatusWebhook": "Lider · Webhook",
+    "leadAgentStatusQueuing": "Lider · Çevrimdışı kuyrukta",
+    "leadAgentStatusVoiceReady": "Ses hazır",
+    "leadAgentSentTo": "Şuna gönderildi: {name}",
+    "leadAgentSentDelivered": "Şuna gönderildi: {name} · Teslim edildi",
+    "leadAgentSentQueued": "Şuna gönderildi: {name} · Kuyrukta"
 }
