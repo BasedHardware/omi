@@ -10326,6 +10326,7 @@
     "deviceOnboardingStatusConnectedDone": "متصل شد!",
     "deviceOnboardingStatusDisconnected": "قطع شد",
     "deviceOnboardingStatusTurningOff": "در حال خاموش شدن…",
+    "deviceRecordingAfterSetup": "پس از راه‌اندازی، برای شروع ضبط دو بار دکمهٔ Omi را فشار دهید.",
     "deviceRecordingAutomatic": "همیشه روشن",
     "deviceRecordingAutomaticHint": "Omi خودکار ضبط می‌کند.",
     "deviceRecordingChoiceFailed": "وضعیت ضبط تأیید نشد. اتصال را بررسی و دوباره امتحان کنید.",

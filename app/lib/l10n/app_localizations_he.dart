@@ -9284,6 +9284,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'מכבה…';
 
   @override
+  String get deviceRecordingAfterSetup => 'בסיום ההגדרה, לחצו פעמיים על כפתור Omi כדי להתחיל להקליט.';
+
+  @override
   String get deviceRecordingAutomatic => 'תמיד פעיל';
 
   @override

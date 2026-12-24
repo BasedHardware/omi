@@ -3033,6 +3033,7 @@
     "deviceOnboardingStatusConnectedDone": "Bağlandı!",
     "deviceOnboardingStatusDisconnected": "Bağlantı kesildi",
     "deviceOnboardingStatusTurningOff": "Kapatılıyor…",
+    "deviceRecordingAfterSetup": "Kurulumdan sonra kaydı başlatmak için Omi düğmesine iki kez basın.",
     "deviceRecordingAutomatic": "Her zaman açık",
     "deviceRecordingAutomaticHint": "Omi otomatik olarak kayıt yapar.",
     "deviceRecordingChoiceFailed": "Kayıt durumu doğrulanamadı. Bağlantıyı kontrol edip tekrar dene.",

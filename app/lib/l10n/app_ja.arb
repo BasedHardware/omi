@@ -3023,6 +3023,7 @@
     "deviceOnboardingStatusConnectedDone": "接続しました！",
     "deviceOnboardingStatusDisconnected": "未接続",
     "deviceOnboardingStatusTurningOff": "電源を切っています…",
+    "deviceRecordingAfterSetup": "設定完了後、Omiのボタンを2回押すと録音が始まります。",
     "deviceRecordingAutomatic": "常時オン",
     "deviceRecordingAutomaticHint": "Omi が自動で録音します。",
     "deviceRecordingChoiceFailed": "録音状態を確認できませんでした。接続を確認してもう一度お試しください。",

@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Conectat!",
     "deviceOnboardingStatusDisconnected": "Deconectat",
     "deviceOnboardingStatusTurningOff": "Se oprește…",
+    "deviceRecordingAfterSetup": "După configurare, apasă de două ori butonul Omi pentru a începe înregistrarea.",
     "deviceRecordingAutomatic": "Mereu activ",
     "deviceRecordingAutomaticHint": "Omi înregistrează automat.",
     "deviceRecordingChoiceFailed": "Nu s-a putut confirma starea înregistrării. Verifică conexiunea și încearcă din nou.",

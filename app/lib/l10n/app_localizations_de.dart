@@ -9431,6 +9431,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Wird ausgeschaltet…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Nach der Einrichtung zweimal auf Omi drücken, um aufzunehmen.';
+
+  @override
   String get deviceRecordingAutomatic => 'Immer an';
 
   @override

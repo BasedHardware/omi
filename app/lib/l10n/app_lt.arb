@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Prijungta!",
     "deviceOnboardingStatusDisconnected": "Atjungta",
     "deviceOnboardingStatusTurningOff": "Išjungiama…",
+    "deviceRecordingAfterSetup": "Baigę sąranką dukart paspauskite „Omi“ mygtuką, kad pradėtumėte įrašymą.",
     "deviceRecordingAutomatic": "Visada įjungta",
     "deviceRecordingAutomaticHint": "„Omi“ įrašo automatiškai.",
     "deviceRecordingChoiceFailed": "Nepavyko patvirtinti įrašymo būsenos. Patikrinkite ryšį ir bandykite dar kartą.",

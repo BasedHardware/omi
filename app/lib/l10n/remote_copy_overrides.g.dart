@@ -1314,6 +1314,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceOnboardingVoiceReplySubtitle',
     'deviceOnboardingVoiceReplyTitle',
     'deviceReadyToUse',
+    'deviceRecordingAfterSetup',
     'deviceRecordingAutomatic',
     'deviceRecordingAutomaticHint',
     'deviceRecordingChoiceFailed',
@@ -10587,6 +10588,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get deviceReadyToUse => RemoteCopy.active?.text('deviceReadyToUse', localeName) ?? super.deviceReadyToUse;
+
+  @override
+  String get deviceRecordingAfterSetup =>
+      RemoteCopy.active?.text('deviceRecordingAfterSetup', localeName) ?? super.deviceRecordingAfterSetup;
 
   @override
   String get deviceRecordingAutomatic =>

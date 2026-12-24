@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/all_set_step.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -114,7 +116,16 @@ void main() {
     await tester.pump();
     expect(tour.currentStep, DeviceOnboardingProvider.allSetStep);
     expect(tour.selectedDoubleTapAction, 1);
-    tour.goToStep(DeviceOnboardingProvider.doublePressStep);
+    await pumpRenderApp(
+        tester, Scaffold(body: ChangeNotifierProvider.value(value: tour, child: AllSetStep(onComplete: () {}))),
+        includeDefaultProviders: false, viewport: const Size(320, 485));
+    expect(find.text('Recording paused'), findsOneWidget);
+    expect(find.text('After setup, double tap Omi to start recording.'), findsOneWidget);
+    expect(find.byKey(const Key('all_set_finish')).hitTestable(), findsOneWidget);
+    final row = find.byKey(const Key('all_set_double_tap'));
+    await tester.ensureVisible(row);
+    await tester.pump();
+    await tester.tap(row);
     expect(tour.choosingRecording, isTrue);
     expect(tour.reviewingFromSummary, isTrue);
   });

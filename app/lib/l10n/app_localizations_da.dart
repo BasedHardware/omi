@@ -9342,6 +9342,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Slukker…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Tryk to gange på Omi efter opsætningen for at starte optagelsen.';
+
+  @override
   String get deviceRecordingAutomatic => 'Altid slået til';
 
   @override

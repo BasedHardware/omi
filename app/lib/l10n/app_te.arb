@@ -10326,6 +10326,7 @@
     "deviceOnboardingStatusConnectedDone": "కనెక్ట్ అయింది!",
     "deviceOnboardingStatusDisconnected": "డిస్‌కనెక్ట్ అయింది",
     "deviceOnboardingStatusTurningOff": "ఆఫ్ అవుతోంది…",
+    "deviceRecordingAfterSetup": "సెటప్ తర్వాత రికార్డింగ్ ప్రారంభించడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.",
     "deviceRecordingAutomatic": "ఎల్లప్పుడూ ఆన్‌లో",
     "deviceRecordingAutomaticHint": "Omi ఆటోమేటిక్‌గా రికార్డ్ చేస్తుంది.",
     "deviceRecordingChoiceFailed": "రికార్డింగ్ స్థితిని నిర్ధారించలేకపోయాం. కనెక్షన్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",

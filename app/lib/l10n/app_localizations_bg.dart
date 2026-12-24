@@ -9387,6 +9387,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Изключване…';
 
   @override
+  String get deviceRecordingAfterSetup => 'След настройката натиснете два пъти бутона на Omi, за да започнете запис.';
+
+  @override
   String get deviceRecordingAutomatic => 'Винаги';
 
   @override

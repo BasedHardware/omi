@@ -11116,6 +11116,10 @@
     "@deviceOnboardingStatusTurningOff": {
         "description": "Tutorial step 3 status chip while the device is powering off"
     },
+    "deviceRecordingAfterSetup": "After setup, double tap Omi to start recording.",
+    "@deviceRecordingAfterSetup": {
+        "description": "Manual recording summary. The physical button works after leaving the tutorial."
+    },
     "deviceRecordingAutomatic": "Always on",
     "@deviceRecordingAutomatic": {
         "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."

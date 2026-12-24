@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "¡Conectado!",
     "deviceOnboardingStatusDisconnected": "Desconectado",
     "deviceOnboardingStatusTurningOff": "Apagando…",
+    "deviceRecordingAfterSetup": "Tras la configuración, pulsa dos veces el botón de Omi para grabar.",
     "deviceRecordingAutomatic": "Siempre activo",
     "deviceRecordingAutomaticHint": "Omi graba automáticamente.",
     "deviceRecordingChoiceFailed": "No se pudo confirmar el estado de la grabación. Comprueba la conexión e inténtalo de nuevo.",

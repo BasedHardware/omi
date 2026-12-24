@@ -9359,6 +9359,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Stänger av…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Tryck två gånger på Omi efter inställningen för att börja spela in.';
+
+  @override
   String get deviceRecordingAutomatic => 'Alltid på';
 
   @override

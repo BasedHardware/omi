@@ -17379,6 +17379,12 @@ abstract class AppLocalizations {
   /// **'Turning off…'**
   String get deviceOnboardingStatusTurningOff;
 
+  /// Manual recording summary. The physical button works after leaving the tutorial.
+  ///
+  /// In en, this message translates to:
+  /// **'After setup, double tap Omi to start recording.'**
+  String get deviceRecordingAfterSetup;
+
   /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
   ///
   /// In en, this message translates to:

@@ -2989,6 +2989,7 @@
     "deviceOnboardingStatusConnectedDone": "Připojeno!",
     "deviceOnboardingStatusDisconnected": "Odpojeno",
     "deviceOnboardingStatusTurningOff": "Vypínám…",
+    "deviceRecordingAfterSetup": "Po nastavení spustíte nahrávání dvojím stisknutím tlačítka Omi.",
     "deviceRecordingAutomatic": "Vždy",
     "deviceRecordingAutomaticHint": "Omi nahrává automaticky.",
     "deviceRecordingChoiceFailed": "Stav nahrávání se nepodařilo potvrdit. Zkontrolujte připojení a zkuste to znovu.",

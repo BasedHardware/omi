@@ -9373,6 +9373,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Sedang dimatikan…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Selepas persediaan, tekan butang Omi dua kali untuk mula merakam.';
+
+  @override
   String get deviceRecordingAutomatic => 'Sentiasa aktif';
 
   @override

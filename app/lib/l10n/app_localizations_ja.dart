@@ -9215,6 +9215,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '電源を切っています…';
 
   @override
+  String get deviceRecordingAfterSetup => '設定完了後、Omiのボタンを2回押すと録音が始まります。';
+
+  @override
   String get deviceRecordingAutomatic => '常時オン';
 
   @override

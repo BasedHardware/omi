@@ -9436,6 +9436,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Pinapatay…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'Pagkatapos ng setup, pindutin nang dalawang beses ang button ng Omi para mag-record.';
+
+  @override
   String get deviceRecordingAutomatic => 'Laging naka-on';
 
   @override

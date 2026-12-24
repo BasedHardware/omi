@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Verbonden!",
     "deviceOnboardingStatusDisconnected": "Niet verbonden",
     "deviceOnboardingStatusTurningOff": "Aan het uitzetten…",
+    "deviceRecordingAfterSetup": "Druk na het instellen twee keer op Omi om de opname te starten.",
     "deviceRecordingAutomatic": "Altijd aan",
     "deviceRecordingAutomaticHint": "Omi neemt automatisch op.",
     "deviceRecordingChoiceFailed": "Kan de opnamestatus niet bevestigen. Controleer de verbinding en probeer het opnieuw.",

@@ -9400,6 +9400,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'ఆఫ్ అవుతోంది…';
 
   @override
+  String get deviceRecordingAfterSetup => 'సెటప్ తర్వాత రికార్డింగ్ ప్రారంభించడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.';
+
+  @override
   String get deviceRecordingAutomatic => 'ఎల్లప్పుడూ ఆన్‌లో';
 
   @override

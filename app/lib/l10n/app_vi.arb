@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Đã kết nối!",
     "deviceOnboardingStatusDisconnected": "Đã ngắt kết nối",
     "deviceOnboardingStatusTurningOff": "Đang tắt…",
+    "deviceRecordingAfterSetup": "Sau khi thiết lập, nhấn nút Omi hai lần để bắt đầu ghi âm.",
     "deviceRecordingAutomatic": "Luôn bật",
     "deviceRecordingAutomaticHint": "Omi tự động ghi âm.",
     "deviceRecordingChoiceFailed": "Không thể xác nhận trạng thái ghi âm. Hãy kiểm tra kết nối rồi thử lại.",

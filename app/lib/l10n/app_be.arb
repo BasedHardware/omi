@@ -10326,6 +10326,7 @@
     "deviceOnboardingStatusConnectedDone": "Падключана!",
     "deviceOnboardingStatusDisconnected": "Адключана",
     "deviceOnboardingStatusTurningOff": "Выключэнне…",
+    "deviceRecordingAfterSetup": "Пасля наладкі двойчы націсніце кнопку Omi, каб пачаць запіс.",
     "deviceRecordingAutomatic": "Заўсёды",
     "deviceRecordingAutomaticHint": "Omi запісвае аўтаматычна.",
     "deviceRecordingChoiceFailed": "Не ўдалося пацвердзіць стан запісу. Праверце злучэнне і паўтарыце спробу.",

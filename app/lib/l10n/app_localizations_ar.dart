@@ -9295,6 +9295,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'جارٍ الإيقاف…';
 
   @override
+  String get deviceRecordingAfterSetup => 'بعد إكمال الإعداد، اضغط مرتين على زر Omi لبدء التسجيل.';
+
+  @override
   String get deviceRecordingAutomatic => 'دائمًا';
 
   @override

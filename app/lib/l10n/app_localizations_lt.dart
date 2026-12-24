@@ -9365,6 +9365,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Išjungiama…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Baigę sąranką dukart paspauskite „Omi“ mygtuką, kad pradėtumėte įrašymą.';
+
+  @override
   String get deviceRecordingAutomatic => 'Visada įjungta';
 
   @override

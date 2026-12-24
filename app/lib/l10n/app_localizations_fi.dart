@@ -9354,6 +9354,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Sammutetaan…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Aloita tallennus käyttöönoton jälkeen painamalla Omin painiketta kahdesti.';
+
+  @override
   String get deviceRecordingAutomatic => 'Aina päällä';
 
   @override

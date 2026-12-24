@@ -10326,6 +10326,7 @@
     "deviceOnboardingStatusConnectedDone": "منسلک ہو گیا!",
     "deviceOnboardingStatusDisconnected": "منقطع",
     "deviceOnboardingStatusTurningOff": "بند ہو رہا ہے…",
+    "deviceRecordingAfterSetup": "سیٹ اپ کے بعد ریکارڈنگ شروع کرنے کے لیے Omi کا بٹن دو بار دبائیں۔",
     "deviceRecordingAutomatic": "ہمیشہ آن",
     "deviceRecordingAutomaticHint": "Omi خود بخود ریکارڈ کرتا ہے۔",
     "deviceRecordingChoiceFailed": "ریکارڈنگ کی حالت کی تصدیق نہیں ہو سکی۔ کنکشن چیک کر کے دوبارہ کوشش کریں۔",

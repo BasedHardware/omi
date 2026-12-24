@@ -10326,6 +10326,7 @@
     "deviceOnboardingStatusConnectedDone": "ಸಂಪರ್ಕಗೊಂಡಿದೆ!",
     "deviceOnboardingStatusDisconnected": "ಸಂಪರ್ಕ ಕಡಿತಗೊಂಡಿದೆ",
     "deviceOnboardingStatusTurningOff": "ಆಫ್ ಆಗುತ್ತಿದೆ…",
+    "deviceRecordingAfterSetup": "ಸೆಟಪ್ ನಂತರ ರೆಕಾರ್ಡಿಂಗ್ ಪ್ರಾರಂಭಿಸಲು Omi ಬಟನ್ ಅನ್ನು ಎರಡು ಬಾರಿ ಒತ್ತಿರಿ.",
     "deviceRecordingAutomatic": "ಯಾವಾಗಲೂ ಆನ್",
     "deviceRecordingAutomaticHint": "Omi ಸ್ವಯಂಚಾಲಿತವಾಗಿ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತದೆ.",
     "deviceRecordingChoiceFailed": "ರೆಕಾರ್ಡಿಂಗ್ ಸ್ಥಿತಿಯನ್ನು ಖಚಿತಪಡಿಸಲಾಗಲಿಲ್ಲ. ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",

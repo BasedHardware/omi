@@ -9404,6 +9404,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Spegnimento in corso…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Dopo la configurazione, premi due volte il pulsante di Omi per registrare.';
+
+  @override
   String get deviceRecordingAutomatic => 'Sempre attivo';
 
   @override

@@ -9420,6 +9420,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Απενεργοποίηση…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Μετά τη ρύθμιση, πατήστε δύο φορές το κουμπί του Omi για εγγραφή.';
+
+  @override
   String get deviceRecordingAutomatic => 'Πάντα ενεργό';
 
   @override

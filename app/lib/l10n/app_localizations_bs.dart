@@ -9373,6 +9373,10 @@ class AppLocalizationsBs extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Isključivanje…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'Nakon postavljanja dvaput pritisnite dugme na uređaju Omi za početak snimanja.';
+
+  @override
   String get deviceRecordingAutomatic => 'Uvijek';
 
   @override

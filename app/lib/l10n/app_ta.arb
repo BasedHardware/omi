@@ -10326,6 +10326,7 @@
     "deviceOnboardingStatusConnectedDone": "இணைக்கப்பட்டது!",
     "deviceOnboardingStatusDisconnected": "இணைப்பு துண்டிக்கப்பட்டது",
     "deviceOnboardingStatusTurningOff": "அணைக்கப்படுகிறது…",
+    "deviceRecordingAfterSetup": "அமைத்த பிறகு பதிவைத் தொடங்க Omi பொத்தானை இருமுறை அழுத்தவும்.",
     "deviceRecordingAutomatic": "எப்போதும் இயங்கும்",
     "deviceRecordingAutomaticHint": "Omi தானாகப் பதிவு செய்யும்.",
     "deviceRecordingChoiceFailed": "பதிவின் நிலையை உறுதிப்படுத்த முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்.",

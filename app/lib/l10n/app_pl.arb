@@ -3033,6 +3033,7 @@
     "deviceOnboardingStatusConnectedDone": "Połączono!",
     "deviceOnboardingStatusDisconnected": "Rozłączono",
     "deviceOnboardingStatusTurningOff": "Wyłączanie…",
+    "deviceRecordingAfterSetup": "Po konfiguracji naciśnij dwa razy przycisk Omi, aby zacząć nagrywać.",
     "deviceRecordingAutomatic": "Zawsze włączone",
     "deviceRecordingAutomaticHint": "Omi nagrywa automatycznie.",
     "deviceRecordingChoiceFailed": "Nie udało się potwierdzić stanu nagrywania. Sprawdź połączenie i spróbuj ponownie.",

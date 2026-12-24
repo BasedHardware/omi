@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Συνδέθηκε!",
     "deviceOnboardingStatusDisconnected": "Αποσυνδεδεμένη",
     "deviceOnboardingStatusTurningOff": "Απενεργοποίηση…",
+    "deviceRecordingAfterSetup": "Μετά τη ρύθμιση, πατήστε δύο φορές το κουμπί του Omi για εγγραφή.",
     "deviceRecordingAutomatic": "Πάντα ενεργό",
     "deviceRecordingAutomaticHint": "Το Omi ηχογραφεί αυτόματα.",
     "deviceRecordingChoiceFailed": "Δεν ήταν δυνατή η επιβεβαίωση της κατάστασης ηχογράφησης. Έλεγξε τη σύνδεση και δοκίμασε ξανά.",

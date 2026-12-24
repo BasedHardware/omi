@@ -9404,6 +9404,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'S\'està apagant…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Un cop configurat, prem dos cops el botó de l’Omi per gravar.';
+
+  @override
   String get deviceRecordingAutomatic => 'Sempre';
 
   @override

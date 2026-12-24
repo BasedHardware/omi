@@ -9304,6 +9304,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'กำลังปิดเครื่อง…';
 
   @override
+  String get deviceRecordingAfterSetup => 'หลังตั้งค่าเสร็จ กดปุ่ม Omi สองครั้งเพื่อเริ่มบันทึก';
+
+  @override
   String get deviceRecordingAutomatic => 'เปิดตลอดเวลา';
 
   @override

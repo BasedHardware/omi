@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Ansluten!",
     "deviceOnboardingStatusDisconnected": "Frånkopplad",
     "deviceOnboardingStatusTurningOff": "Stänger av…",
+    "deviceRecordingAfterSetup": "Tryck två gånger på Omi efter inställningen för att börja spela in.",
     "deviceRecordingAutomatic": "Alltid på",
     "deviceRecordingAutomaticHint": "Omi spelar in automatiskt.",
     "deviceRecordingChoiceFailed": "Det gick inte att bekräfta inspelningsstatusen. Kontrollera anslutningen och försök igen.",

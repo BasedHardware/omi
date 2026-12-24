@@ -9372,6 +9372,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Вимикається…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Після налаштування двічі натисніть кнопку Omi, щоб почати запис.';
+
+  @override
   String get deviceRecordingAutomatic => 'Завжди';
 
   @override

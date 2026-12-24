@@ -9200,6 +9200,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '正在关机…';
 
   @override
+  String get deviceRecordingAfterSetup => '设置完成后，双击 Omi 按钮开始录音。';
+
+  @override
   String get deviceRecordingAutomatic => '始终开启';
 
   @override

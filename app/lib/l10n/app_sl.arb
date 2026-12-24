@@ -10326,6 +10326,7 @@
     "deviceOnboardingStatusConnectedDone": "Povezano!",
     "deviceOnboardingStatusDisconnected": "Prekinjeno",
     "deviceOnboardingStatusTurningOff": "Izklapljam …",
+    "deviceRecordingAfterSetup": "Po nastavitvi dvakrat pritisni gumb Omi za začetek snemanja.",
     "deviceRecordingAutomatic": "Vedno vklopljeno",
     "deviceRecordingAutomaticHint": "Omi snema samodejno.",
     "deviceRecordingChoiceFailed": "Stanja snemanja ni bilo mogoče potrditi. Preverite povezavo in poskusite znova.",

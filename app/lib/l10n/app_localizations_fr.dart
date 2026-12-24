@@ -9439,6 +9439,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Extinction…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'Une fois la configuration terminée, appuyez deux fois sur Omi pour enregistrer.';
+
+  @override
   String get deviceRecordingAutomatic => 'Toujours actif';
 
   @override

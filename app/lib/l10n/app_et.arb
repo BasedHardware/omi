@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Ühendatud!",
     "deviceOnboardingStatusDisconnected": "Ühendus katkenud",
     "deviceOnboardingStatusTurningOff": "Lülitan välja…",
+    "deviceRecordingAfterSetup": "Pärast seadistamist vajuta salvestamiseks kaks korda Omi nuppu.",
     "deviceRecordingAutomatic": "Alati sees",
     "deviceRecordingAutomaticHint": "Omi salvestab automaatselt.",
     "deviceRecordingChoiceFailed": "Salvestuse olekut ei saanud kinnitada. Kontrolli ühendust ja proovi uuesti.",

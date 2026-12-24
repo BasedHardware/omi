@@ -9398,6 +9398,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Se oprește…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'După configurare, apasă de două ori butonul Omi pentru a începe înregistrarea.';
+
+  @override
   String get deviceRecordingAutomatic => 'Mereu activ';
 
   @override

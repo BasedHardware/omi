@@ -9348,6 +9348,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Lülitan välja…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Pärast seadistamist vajuta salvestamiseks kaks korda Omi nuppu.';
+
+  @override
   String get deviceRecordingAutomatic => 'Alati sees';
 
   @override

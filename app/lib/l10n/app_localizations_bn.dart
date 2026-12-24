@@ -9356,6 +9356,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'বন্ধ করা হচ্ছে…';
 
   @override
+  String get deviceRecordingAfterSetup => 'সেটআপ শেষে রেকর্ডিং শুরু করতে Omi বোতাম দুবার চাপুন।';
+
+  @override
   String get deviceRecordingAutomatic => 'সব সময়';
 
   @override

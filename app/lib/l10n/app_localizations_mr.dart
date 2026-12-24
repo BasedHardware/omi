@@ -9360,6 +9360,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'बंद होत आहे…';
 
   @override
+  String get deviceRecordingAfterSetup => 'सेटअपनंतर रेकॉर्डिंग सुरू करण्यासाठी Omi बटण दोनदा दाबा.';
+
+  @override
   String get deviceRecordingAutomatic => 'नेहमी सुरू';
 
   @override

@@ -3091,6 +3091,7 @@
     "deviceOnboardingStatusConnectedDone": "Csatlakoztatva!",
     "deviceOnboardingStatusDisconnected": "Leválasztva",
     "deviceOnboardingStatusTurningOff": "Kikapcsolás…",
+    "deviceRecordingAfterSetup": "A beállítás után az Omi gomb kétszeri megnyomásával indul a felvétel.",
     "deviceRecordingAutomatic": "Mindig bekapcsolva",
     "deviceRecordingAutomaticHint": "Az Omi automatikusan rögzít.",
     "deviceRecordingChoiceFailed": "Nem sikerült ellenőrizni a felvétel állapotát. Ellenőrizd a kapcsolatot, és próbáld újra.",

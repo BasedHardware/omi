@@ -9355,6 +9355,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Mematikan…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Setelah penyiapan, tekan tombol Omi dua kali untuk mulai merekam.';
+
+  @override
   String get deviceRecordingAutomatic => 'Selalu aktif';
 
   @override

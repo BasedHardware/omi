@@ -9381,6 +9381,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'ಆಫ್ ಆಗುತ್ತಿದೆ…';
 
   @override
+  String get deviceRecordingAfterSetup => 'ಸೆಟಪ್ ನಂತರ ರೆಕಾರ್ಡಿಂಗ್ ಪ್ರಾರಂಭಿಸಲು Omi ಬಟನ್ ಅನ್ನು ಎರಡು ಬಾರಿ ಒತ್ತಿರಿ.';
+
+  @override
   String get deviceRecordingAutomatic => 'ಯಾವಾಗಲೂ ಆನ್';
 
   @override

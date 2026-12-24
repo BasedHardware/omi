@@ -9353,6 +9353,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Đang tắt…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Sau khi thiết lập, nhấn nút Omi hai lần để bắt đầu ghi âm.';
+
+  @override
   String get deviceRecordingAutomatic => 'Luôn bật';
 
   @override

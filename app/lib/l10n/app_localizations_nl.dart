@@ -9375,6 +9375,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Aan het uitzetten…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Druk na het instellen twee keer op Omi om de opname te starten.';
+
+  @override
   String get deviceRecordingAutomatic => 'Altijd aan';
 
   @override

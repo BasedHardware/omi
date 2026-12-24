@@ -9393,6 +9393,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Kikapcsolás…';
 
   @override
+  String get deviceRecordingAfterSetup => 'A beállítás után az Omi gomb kétszeri megnyomásával indul a felvétel.';
+
+  @override
   String get deviceRecordingAutomatic => 'Mindig bekapcsolva';
 
   @override

@@ -2989,6 +2989,7 @@
     "deviceOnboardingStatusConnectedDone": "تم الاتصال!",
     "deviceOnboardingStatusDisconnected": "غير متصل",
     "deviceOnboardingStatusTurningOff": "جارٍ الإيقاف…",
+    "deviceRecordingAfterSetup": "بعد إكمال الإعداد، اضغط مرتين على زر Omi لبدء التسجيل.",
     "deviceRecordingAutomatic": "دائمًا",
     "deviceRecordingAutomaticHint": "يسجّل Omi تلقائيًا.",
     "deviceRecordingChoiceFailed": "تعذّر تأكيد حالة التسجيل. تحقّق من الاتصال وحاول مجددًا.",

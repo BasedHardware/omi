@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Bersambung!",
     "deviceOnboardingStatusDisconnected": "Terputus",
     "deviceOnboardingStatusTurningOff": "Sedang dimatikan…",
+    "deviceRecordingAfterSetup": "Selepas persediaan, tekan butang Omi dua kali untuk mula merakam.",
     "deviceRecordingAutomatic": "Sentiasa aktif",
     "deviceRecordingAutomaticHint": "Omi merakam secara automatik.",
     "deviceRecordingChoiceFailed": "Status rakaman tidak dapat disahkan. Semak sambungan dan cuba lagi.",

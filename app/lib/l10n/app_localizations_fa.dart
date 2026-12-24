@@ -9354,6 +9354,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'در حال خاموش شدن…';
 
   @override
+  String get deviceRecordingAfterSetup => 'پس از راه‌اندازی، برای شروع ضبط دو بار دکمهٔ Omi را فشار دهید.';
+
+  @override
   String get deviceRecordingAutomatic => 'همیشه روشن';
 
   @override

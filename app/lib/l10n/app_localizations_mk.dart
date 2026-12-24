@@ -9397,6 +9397,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Се исклучува…';
 
   @override
+  String get deviceRecordingAfterSetup => 'По поставувањето, притиснете го копчето на Omi двапати за снимање.';
+
+  @override
   String get deviceRecordingAutomatic => 'Секогаш вклучено';
 
   @override

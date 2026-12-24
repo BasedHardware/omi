@@ -3033,6 +3033,7 @@
     "deviceOnboardingStatusConnectedDone": "Ligado!",
     "deviceOnboardingStatusDisconnected": "Desligado",
     "deviceOnboardingStatusTurningOff": "A desligar…",
+    "deviceRecordingAfterSetup": "Após a configuração, pressione duas vezes o botão do Omi para gravar.",
     "deviceRecordingAutomatic": "Sempre ativo",
     "deviceRecordingAutomaticHint": "O Omi grava automaticamente.",
     "deviceRecordingChoiceFailed": "Não foi possível confirmar o estado da gravação. Verifique a conexão e tente novamente.",

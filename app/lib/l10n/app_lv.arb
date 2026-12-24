@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Savienots!",
     "deviceOnboardingStatusDisconnected": "Atvienots",
     "deviceOnboardingStatusTurningOff": "Izslēdzas…",
+    "deviceRecordingAfterSetup": "Pēc iestatīšanas divreiz nospied Omi pogu, lai sāktu ierakstu.",
     "deviceRecordingAutomatic": "Vienmēr ieslēgts",
     "deviceRecordingAutomaticHint": "Omi ieraksta automātiski.",
     "deviceRecordingChoiceFailed": "Neizdevās apstiprināt ieraksta statusu. Pārbaudiet savienojumu un mēģiniet vēlreiz.",

@@ -9377,6 +9377,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Izslēdzas…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Pēc iestatīšanas divreiz nospied Omi pogu, lai sāktu ierakstu.';
+
+  @override
   String get deviceRecordingAutomatic => 'Vienmēr ieslēgts';
 
   @override

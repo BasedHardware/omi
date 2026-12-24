@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "เชื่อมต่อแล้ว!",
     "deviceOnboardingStatusDisconnected": "ตัดการเชื่อมต่อแล้ว",
     "deviceOnboardingStatusTurningOff": "กำลังปิดเครื่อง…",
+    "deviceRecordingAfterSetup": "หลังตั้งค่าเสร็จ กดปุ่ม Omi สองครั้งเพื่อเริ่มบันทึก",
     "deviceRecordingAutomatic": "เปิดตลอดเวลา",
     "deviceRecordingAutomaticHint": "Omi บันทึกเสียงอัตโนมัติ",
     "deviceRecordingChoiceFailed": "ยืนยันสถานะการบันทึกไม่ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",

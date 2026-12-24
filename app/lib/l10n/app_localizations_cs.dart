@@ -9355,6 +9355,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Vypínám…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po nastavení spustíte nahrávání dvojím stisknutím tlačítka Omi.';
+
+  @override
   String get deviceRecordingAutomatic => 'Vždy';
 
   @override

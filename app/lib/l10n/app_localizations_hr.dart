@@ -9383,6 +9383,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Isključivanje…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'Nakon postavljanja dvaput pritisnite tipku na uređaju Omi za početak snimanja.';
+
+  @override
   String get deviceRecordingAutomatic => 'Uvijek uključeno';
 
   @override

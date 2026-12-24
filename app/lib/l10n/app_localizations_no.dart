@@ -9350,6 +9350,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Slår av…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Trykk to ganger på Omi etter oppsettet for å starte opptaket.';
+
+  @override
   String get deviceRecordingAutomatic => 'Alltid på';
 
   @override

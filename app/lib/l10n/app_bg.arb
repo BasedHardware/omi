@@ -2989,6 +2989,7 @@
     "deviceOnboardingStatusConnectedDone": "Свързано!",
     "deviceOnboardingStatusDisconnected": "Прекъсната връзка",
     "deviceOnboardingStatusTurningOff": "Изключване…",
+    "deviceRecordingAfterSetup": "След настройката натиснете два пъти бутона на Omi, за да започнете запис.",
     "deviceRecordingAutomatic": "Винаги",
     "deviceRecordingAutomaticHint": "Omi записва автоматично.",
     "deviceRecordingChoiceFailed": "Не успяхме да потвърдим състоянието на записа. Проверете връзката и опитайте отново.",

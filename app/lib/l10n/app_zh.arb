@@ -3001,6 +3001,7 @@
     "deviceOnboardingStatusConnectedDone": "已连接！",
     "deviceOnboardingStatusDisconnected": "已断开",
     "deviceOnboardingStatusTurningOff": "正在关机…",
+    "deviceRecordingAfterSetup": "设置完成后，双击 Omi 按钮开始录音。",
     "deviceRecordingAutomatic": "始终开启",
     "deviceRecordingAutomaticHint": "Omi 会自动录音。",
     "deviceRecordingChoiceFailed": "无法确认录音状态。请检查连接后重试。",

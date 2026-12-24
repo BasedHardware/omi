@@ -9364,6 +9364,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Kapatılıyor…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Kurulumdan sonra kaydı başlatmak için Omi düğmesine iki kez basın.';
+
+  @override
   String get deviceRecordingAutomatic => 'Her zaman açık';
 
   @override

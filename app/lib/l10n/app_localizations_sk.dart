@@ -9344,6 +9344,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Vypína sa…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po nastavení spustíte nahrávanie dvojitým stlačením tlačidla Omi.';
+
+  @override
   String get deviceRecordingAutomatic => 'Vždy zapnuté';
 
   @override

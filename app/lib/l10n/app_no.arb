@@ -2998,6 +2998,7 @@
     "deviceOnboardingStatusConnectedDone": "Tilkoblet!",
     "deviceOnboardingStatusDisconnected": "Frakoblet",
     "deviceOnboardingStatusTurningOff": "Slår av…",
+    "deviceRecordingAfterSetup": "Trykk to ganger på Omi etter oppsettet for å starte opptaket.",
     "deviceRecordingAutomatic": "Alltid på",
     "deviceRecordingAutomaticHint": "Omi tar opp automatisk.",
     "deviceRecordingChoiceFailed": "Kunne ikke bekrefte opptaksstatusen. Sjekk tilkoblingen og prøv igjen.",

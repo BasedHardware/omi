@@ -9376,6 +9376,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Izklapljam …';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po nastavitvi dvakrat pritisni gumb Omi za začetek snemanja.';
+
+  @override
   String get deviceRecordingAutomatic => 'Vedno vklopljeno';
 
   @override

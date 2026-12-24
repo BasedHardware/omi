@@ -9426,6 +9426,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'அணைக்கப்படுகிறது…';
 
   @override
+  String get deviceRecordingAfterSetup => 'அமைத்த பிறகு பதிவைத் தொடங்க Omi பொத்தானை இருமுறை அழுத்தவும்.';
+
+  @override
   String get deviceRecordingAutomatic => 'எப்போதும் இயங்கும்';
 
   @override

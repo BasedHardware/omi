@@ -9215,6 +9215,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '끄는 중…';
 
   @override
+  String get deviceRecordingAfterSetup => '설정을 마친 후 Omi 버튼을 두 번 누르면 녹음이 시작돼요.';
+
+  @override
   String get deviceRecordingAutomatic => '항상 켜짐';
 
   @override

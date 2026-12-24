@@ -3033,6 +3033,7 @@
     "deviceOnboardingStatusConnectedDone": "Подключено!",
     "deviceOnboardingStatusDisconnected": "Отключено",
     "deviceOnboardingStatusTurningOff": "Выключение…",
+    "deviceRecordingAfterSetup": "Завершите настройку и дважды нажмите кнопку Omi, чтобы начать запись.",
     "deviceRecordingAutomatic": "Всегда",
     "deviceRecordingAutomaticHint": "Omi записывает автоматически.",
     "deviceRecordingChoiceFailed": "Не удалось проверить состояние записи. Проверьте подключение и попробуйте снова.",

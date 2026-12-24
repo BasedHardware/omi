@@ -2989,6 +2989,7 @@
     "deviceOnboardingStatusConnectedDone": "Verbunden!",
     "deviceOnboardingStatusDisconnected": "Getrennt",
     "deviceOnboardingStatusTurningOff": "Wird ausgeschaltet…",
+    "deviceRecordingAfterSetup": "Nach der Einrichtung zweimal auf Omi drücken, um aufzunehmen.",
     "deviceRecordingAutomatic": "Immer an",
     "deviceRecordingAutomaticHint": "Omi nimmt automatisch auf.",
     "deviceRecordingChoiceFailed": "Aufnahmestatus konnte nicht bestätigt werden. Prüfe die Verbindung und versuche es erneut.",
