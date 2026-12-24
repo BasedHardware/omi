@@ -1,10 +1,11 @@
-"""An owner can still correct and merge a conversation Go stored in parts, with the Python switch off (SCA-2520)."""
+"""What Go stored in parts keeps working in Python with its own switch off: edits, merges and late words (SCA-2520)."""
 
 import random
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
+from google.cloud.firestore_v1 import FieldFilter
 
 from database import transcript_multipart, transcript_part_retirement
 from tests.integration.test_conversation_batch_purge_emulator import plane  # noqa: F401
@@ -28,7 +29,7 @@ def lines(start, count, size):
     ]
 
 
-def store(plane, cid, turns, *, parts):
+def store(plane, cid, turns, *, parts, merge=False, **fields):
     from database import conversations
 
     ref = plane.client.document(f'users/{plane.uid}/conversations/{cid}')
@@ -46,6 +47,7 @@ def store(plane, cid, turns, *, parts):
             {**turn, 'start': turn['start'] - turns[0]['start'], 'end': turn['end'] - turns[0]['start']}
             for turn in turns
         ],
+        **fields,
     }
     if not parts:
         ref.set(conversations.encode_conversation_for_write(plane.uid, row))
@@ -59,7 +61,8 @@ def store(plane, cid, turns, *, parts):
             'transcript_segments_compressed': True,
             'transcript_parts_present': True,
             transcript_part_retirement.TRACKED_FIELD: transcript_part_retirement.live_fingerprint(live),
-        }
+        },
+        merge=merge,
     )
     for key, blob in candidate['writes'].items():
         ref.collection(transcript_multipart.COLLECTION).document(key).set({'blob': blob})
@@ -116,3 +119,37 @@ def test_a_merge_keeps_every_line(plane, monkeypatch, size, fits):  # noqa: F811
         assert rows.keys() == {'long', 'short'}
         assert (texts(plane, 'long'), texts(plane, 'short')) == (long, short)
     assert all(row.get('status') == 'completed' for row in rows.values())
+
+
+@pytest.mark.asyncio
+async def test_the_builder_places_late_words_of_a_recording_in_parts(plane, monkeypatch):  # noqa: F811
+    """Go stores only a recording in parts. Its conversations are cut far below the limit and stay whole documents."""
+    from database import conversations, transcript_pointer
+    from tests.integration.test_conversations_v3_locked_closure_cost_firestore import one_pass
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
+    owner = plane.client.document(f'users/{plane.uid}')
+    source = {'recording': True, 'v3_pending': True, 'v3_pending_since': AT, 'finished_at': AT + timedelta(hours=2)}
+
+    def speech(starts):
+        turns = [{**turn, 'end': turn['start'] + 5} for start in starts for turn in lines(start, 1, 60_000)]
+        return [{**turn, 'text': ' '.join(turn['text'][i : i + 6] for i in range(0, 120_000, 6))} for turn in turns]
+
+    first, late = speech(range(0, 6000, 200)), speech(range(100, 6000, 1000))
+    for turns in (first, sorted(first + late, key=lambda turn: turn['start'])):
+        transcript_pointer.clear_memo()
+        ref = store(plane, 'recording', turns, parts=True, merge=True, **source)
+        assert (
+            sum(len(part.get('blob')) for part in ref.collection('transcript_parts').stream() if part.get('blob'))
+            > 2**20
+        )
+        await one_pass(plane.client, owner, outline_every=None)
+
+        assert ref.get().get('v3_pending') is False
+        placed = []
+        for card in owner.collection('conversations').where(filter=FieldFilter('v3_derived', '==', True)).stream():
+            stored = card.get('transcript_segments')
+            assert not transcript_multipart.is_multipart(stored) and len(stored) < 2**19
+            placed += conversations.decode_transcript_segments_verified(plane.uid, stored, True)
+        assert sorted(line['text'] for line in placed) == sorted(turn['text'] for turn in turns)
