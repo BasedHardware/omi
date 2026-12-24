@@ -152,6 +152,7 @@ final class ManagerHarness {
     var headlessRetiringLinks: Set<String> = []
     var adoptionHold = OmiHeadlessAdoptionHold()
     var adoptionHoldTask = TestApplication.Task.invalid
+    var adoptionHoldTimeout: TestWorkItem?
     var reconnectDefaults: UserDefaults { UserDefaults(suiteName: defaultsSuite)! }
     var pendingScan: (timeout: Int, serviceUuids: [String])?
     var reconnectIntent: OmiSavedReconnectIntent
@@ -219,6 +220,11 @@ final class ManagerHarness {
     func completeDeviceReady(_ peripheral: TestPeripheral, uuid: String, bleServices: [Int], source: String) {}
     func discoverServices(for peripheral: TestPeripheral, uuid: String) {}
     func captureSession(_ uuid: String) -> TestCaptureSession { TestCaptureSession() }
+    var beeLinks: Set<String> = []
+    func isBeeLink(_ uuid: String) -> Bool { beeLinks.contains(uuid) }
+    func markBeeLink(_ uuid: String, services: [CBUUID]) {
+        if OmiBeeLinkPolicy.isBee(services: services) { beeLinks.insert(uuid) }
+    }
     // Production methods are inserted here by the Ruby runner.
 }
 
@@ -231,6 +237,55 @@ final class ManagerHarness {
         manager.dartConnectionTargets.insert(uuid)
         manager.reconnectIntent.configure(uuid, enabled: true)
         return (manager, peripheral, uuid)
+    }
+    /// A Bee (Bee service advertised, never a name) reconnects 2 s after a drop and never backs off
+    /// exponentially; any other saved pendant keeps the shared policy.
+    static func testBeeLinks() {
+        let beeAdvert: [String: Any] = [CBAdvertisementDataServiceUUIDsKey: [CBUUID(string: "D5C4")]]
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            peripheral.name = "Bee"
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: beeAdvert, rssi: -50)
+            precondition(manager.isBeeLink(uuid), "16-bit Bee advertisement not recognized")
+            precondition(manager.testCentral.startDelays.last == 0, "a Bee scan result must connect at once")
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == OmiBeeLinkPolicy.reconnectDelay, "Bee drop must wait 2 s")
+            for _ in 1...5 {
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+                precondition(manager.testCentral.startDelays.last == OmiBeeLinkPolicy.reconnectDelay, "Bee must not back off")
+            }
+        }
+        do {
+            // A failed setup's longer cooldown still holds for a Bee; the 2 s pause never shortens it.
+            let (manager, peripheral, uuid) = fixture()
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: beeAdvert, rssi: -50)
+            precondition(manager.isBeeLink(uuid), "16-bit Bee advertisement not recognized")
+            manager.savedSetupRetryAfter[uuid] = manager.queue.now + 30
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == 30, "Bee reconnect skipped the setup cooldown")
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == 30, "Bee retry skipped the setup cooldown")
+        }
+        do {
+            // Name alone never makes a Bee; an Omi service always wins.
+            let (manager, peripheral, uuid) = fixture()
+            peripheral.name = "Omi BEEF"
+            let omiAdvert: [String: Any] = [CBAdvertisementDataServiceUUIDsKey: [
+                CBUUID(string: "19B10000-E8F2-537E-4F6C-D104768A1214"), CBUUID(string: "D5C4")]]
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: omiAdvert, rssi: -50)
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+            precondition(!manager.isBeeLink(uuid), "an Omi device was taken for a Bee")
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == 0, "non-Bee drop delay changed")
+            for failure in 1...3 {
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+                precondition(manager.testCentral.startDelays.last == OmiBleConnectionPolicy.savedRetryDelay(attempt: failure),
+                             "non-Bee backoff changed")
+            }
+        }
     }
     /// Apple's accessory picker refuses to open over a live central while the app-wide Bluetooth
     /// permission from before the picker is answered (omi#27486). The central steps aside for the
@@ -444,9 +499,92 @@ final class ManagerHarness {
                      "a pendant Dart already manages needs no hold")
     }
 
+    /// On 2026-12-21 a hold expired with nothing pending. iOS reports no Bluetooth state to later
+    /// background launches it did not start for Bluetooth, so nothing reconnected for nine hours.
+    static func testMissedAdoptionLeavesAWakeWithTheOS() {
+        func missedRelaunch(saved: Bool = true) -> (ManagerHarness, TestPeripheral, String) {
+            let (manager, peripheral, uuid) = fixture()
+            manager.dartConnectionTargets.removeAll()
+            if !saved { manager.reconnectIntent.configure(uuid, enabled: false) }
+            TestApplication.began = 0
+            TestApplication.ended = 0
+            peripheral.state = .connected
+            manager.centralManager(manager.testCentral, willRestoreState: [CBCentralManagerRestoredStatePeripheralsKey: [peripheral]])
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.connects == 0, "a wake was armed while Dart still had time")
+            return (manager, peripheral, uuid)
+        }
+        // What didConnect does for a link nobody may read (its wiring is checked by the Ruby runner).
+        func wakeConnects(_ manager: ManagerHarness, _ peripheral: TestPeripheral, _ uuid: String) {
+            peripheral.state = .connected
+            manager.cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+            precondition(manager.adoptionHold.owesWake(uuid))
+            manager.holdUntilDartAdopts(uuid)
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+        }
+
+        // Every miss leaves one delayed request, further apart each time, for as long as Dart is missing.
+        let (manager, peripheral, uuid) = missedRelaunch()
+        let central = manager.testCentral
+        for (index, delay) in [60.0, 120, 240, 480, 900, 900].enumerated() {
+            if index > 0 { wakeConnects(manager, peripheral, uuid) }
+            precondition(TestApplication.began == index + 1, "a wake gave Dart no runtime")
+            precondition(central.connects == index, "a wake was armed while Dart still had time")
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            precondition(TestApplication.ended == index + 1)
+            precondition(central.connects == index + 1 && central.startDelays.last == delay, "no wake was left with the OS")
+        }
+        // Dart takes over: the delayed request is retired and Dart's own is not delayed.
+        peripheral.state = .connecting
+        let cancelled = central.disconnects
+        manager.dartConnectionTargets.insert(uuid)
+        manager.endAdoptionHold(adopted: uuid)
+        precondition(central.disconnects == cancelled + 1 && !manager.adoptionHold.owesWake(uuid))
+        manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+        precondition(central.startDelays.last == 0, "Dart inherited the wake's delay")
+
+        // The adapter was off when the hold ended, or a wake's connect failed: the wake is still owed.
+        do {
+            let (manager, peripheral, _) = missedRelaunch()
+            let central = manager.testCentral
+            central.state = .poweredOff
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            precondition(central.connects == 0)
+            central.state = .poweredOn
+            manager.queue.now += 20
+            manager.centralManagerDidUpdateState(central)
+            precondition(central.connects == 1 && central.startDelays.last == 40, "adapter-on dropped the wake")
+            let armed = central.connects
+            manager.centralManager(central, didFailToConnect: peripheral, error: nil)
+            precondition(central.connects > armed, "a failed wake left nothing with the OS")
+        }
+
+        // A timer frozen with its adopted hold must not cut the next hold short.
+        do {
+            let (manager, _, uuid) = missedRelaunch()
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit - 1)
+            manager.endAdoptionHold(adopted: uuid)
+            manager.holdUntilDartAdopts(uuid)
+            manager.queue.advance(2)
+            precondition(TestApplication.ended == 1, "a stale timer ended a new hold")
+        }
+
+        // Nothing is armed for a pendant that is no longer saved, or that the user disconnected.
+        for manual in [false, true] {
+            let (manager, _, uuid) = missedRelaunch(saved: manual)
+            if manual { manager.manuallyDisconnected.insert(uuid) }
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            manager.centralManagerDidUpdateState(manager.testCentral)
+            precondition(manager.testCentral.connects == 0, "a wake was armed against the user's choice")
+        }
+    }
+
     static func main() {
         testColdRelaunchCustody()
         testHeadlessRelaunchHoldsRuntimeUntilDartAdopts()
+        testMissedAdoptionLeavesAWakeWithTheOS()
         let restored = ManagerHarness()
         restored.healthStore.setPolicy(enabled: true, epoch: 1, retire: true)
         restored.healthStore.recordConnected("restored")
@@ -587,6 +725,7 @@ final class ManagerHarness {
             manager.queue.advance(120)
             precondition(!manager.testCentral.scanning, "retired scan resurrected")
         }
+        testBeeLinks()
         testAccessoryPickerCentral()
         print("saved reconnect manager paths passed")
     }

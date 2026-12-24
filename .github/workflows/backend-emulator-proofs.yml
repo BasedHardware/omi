@@ -12,15 +12,20 @@ name: Backend Emulator Proofs
 # class's canonical prevention artifact.
 #
 # This check is required (ruleset 28966904), so it must report on every pull
-# request: an absent check blocks admission as surely as a failing one.
+# request: an absent check blocks admission as surely as a failing one. The
+# proofs themselves run in the merge group and nightly, not on pull requests
+# (David 2026-12-23, SCA-9202): there the scope job says they do not apply and
+# the gate reports success.
 #
 # SCA-9202: the proofs ran ~21.5 min serially on one runner (merge-group run
 # 50213151646: 1288s of proofs), the longest required check in the queue. A
-# scope job decides once; three shard jobs run the proofs dealt to them by
-# run-emulator-proofs.sh (EMULATOR_PROOF_SHARD, ~430s each); and the
-# lightweight gate job carries the required check name and fails closed
-# unless the scope job succeeded and every shard passed (or the change is
-# out of scope and the shards were skipped).
+# scope job decides once; one proof job runs the three deals of
+# run-emulator-proofs.sh (EMULATOR_PROOF_SHARD) side by side, each with its
+# own emulator and Redis, then the proofs that assert elapsed time; and the lightweight gate job carries the required
+# check name and fails closed unless the scope job succeeded and every deal
+# passed (or the change is out of scope and the proofs were skipped). Until
+# 2026-12-22 each deal had its own four-core runner and ran one proof at a
+# time on it: 28 runner-minutes per merge group.
 
 on:
   # Nightly calls run these same jobs against one immutable main snapshot.
@@ -32,12 +37,10 @@ on:
         required: false
         default: ''
   # Every pull request starts this workflow so the required "Backend emulator
-  # proofs" check always reports. The proof scope is the `emulator-proofs` preset
-  # in .github/actions/ci-tier/backend_unit_scope.py, resolved by the scope step:
-  # an eligible change runs the proofs, and a path-ineligible change reports the
-  # same check with every proof step skipped. A `paths` filter
-  # here cannot do that -- a filtered-out pull request leaves the required check
-  # absent, which blocks admission (#27478, SCA-6392).
+  # proofs" check always reports; the scope job answers "does not apply" there.
+  # A `paths` filter or a job skipped on pull requests would leave the check
+  # absent or merely skipped (#27478, SCA-6392). For a merge group the scope is
+  # the `emulator-proofs` preset in .github/actions/ci-tier/backend_unit_scope.py.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -65,14 +68,22 @@ jobs:
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Backend emulator proofs scope
     runs-on: ubuntu-latest
-    # Checkout and its recovery (10 + 10), preflight (3) and the diff (5).
+    # Checkout and its recovery (10 + 10) and the diff (3).
     timeout-minutes: 30
     outputs:
-      applies: ${{ steps.scope.outputs.applies }}
+      applies: ${{ steps.pull-request-scope.outputs.applies || steps.scope.outputs.applies }}
 
     steps:
+      - id: pull-request-scope
+        if: github.event_name == 'pull_request'
+        name: Leave the emulator proofs to the merge group
+        run: |
+          echo "Emulator proofs do not apply to pull requests; the merge group runs them."
+          echo "applies=false" >> "$GITHUB_OUTPUT"
+
       - name: Checkout code
         id: checkout
+        if: github.event_name != 'pull_request'
         uses: actions/checkout@v7
         # Retried by the recovery step below: the lazy blob hydration inside
         # this action has no retry of its own.
@@ -80,12 +91,12 @@ jobs:
         timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          # A pull request and a merge group need their merge base with the
-          # base branch, so fetch full history without blobs there; every other
-          # event keeps the one-commit checkout. The depth must be the string
-          # '0': a bare 0 is falsy in expressions.
-          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1' }}
-          filter: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'blob:none' || '' }}
+          # A merge group needs its merge base with the base branch, so fetch
+          # full history without blobs there; every other event keeps the
+          # one-commit checkout. The depth must be the string '0': a bare 0 is
+          # falsy in expressions.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
+          filter: ${{ github.event_name == 'merge_group' && 'blob:none' || '' }}
           sparse-checkout: |
             .github
             backend
@@ -100,8 +111,8 @@ jobs:
         # Backend Unit Tests) reds a clean commit with no recovery at all.
         # Re-fetch, re-apply the cone, check out and verify against HEAD
         # (FC-blobless-checkout-truncated-hydration). The all-refs refspec keeps
-        # the merge base the pull-request and merge-group paths diff against,
-        # and is harmless on the one-commit events.
+        # the merge base the merge-group paths diff against, and is harmless on
+        # the one-commit events.
         if: steps.checkout.outcome == 'failure'
         shell: bash
         timeout-minutes: 10
@@ -164,42 +175,6 @@ jobs:
           echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
 
-      # Stage 1 of the PR funnel, before the proof shards. The gate job fails
-      # the required check unless this job succeeded, so the step never skips
-      # on proof scope: a fast tier failure fails "Backend emulator proofs" closed. The helper widens
-      # the sparse tree to the diff plus the fast checks' inputs only.
-      # Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
-      - name: Stage 1 preflight (fast tier)
-        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
-        timeout-minutes: 3
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 .github/scripts/ci_preflight_fast.py --base "origin/$BASE_REF" --head "$GITHUB_SHA"
-
-      - id: pr-diff
-        if: github.event_name == 'pull_request'
-        name: Read pull-request changed paths
-        timeout-minutes: 5
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -uo pipefail
-          # The pull_request checkout already fetched every branch head at
-          # fetch-depth 0, so origin/$BASE_REF is the live base ref. Read it
-          # locally instead of re-fetching it: a transient github.com outage
-          # made that redundant fetch hang until the 5-minute step ceiling and
-          # redded a clean commit (run 50423874951 attempt 1). A base branch
-          # that advances after checkout only widens the three-dot merge-base
-          # set, which fails closed by running the proofs. A failed lookup
-          # leaves an empty list, and the scope step then runs the proofs
-          # rather than skipping them.
-          changed_files="$RUNNER_TEMP/backend-emulator-pr-files.nul"
-          : > "$changed_files"
-          if scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-files.raw"; then
-            mv "$RUNNER_TEMP/pr-files.raw" "$changed_files"
-          fi
-          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
       - id: merge-group-diff
         if: github.event_name == 'merge_group'
         name: Read merge-group changed paths
@@ -210,37 +185,31 @@ jobs:
         # Every path the group adds to the base branch, not only the last
         # entry's own diff: this commit's checks merge the entries ahead of it.
         run: bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
-      # The required check reports on every pull request. The scope step decides
-      # from the same path list the merge group reads; anything unresolved
-      # applies, and the heavy steps below stay skipped only on a literal false.
+      # Anything unresolved applies, and the proof job stays skipped only on a
+      # literal false.
       - id: scope
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group'
         name: Decide whether the emulator proofs apply
         env:
           EVENT_NAME: ${{ github.event_name }}
-          CHANGED_FILES_FILE: ${{ steps.pr-diff.outputs.changed_files_file || steps.merge-group-diff.outputs.changed_files_file }}
+          CHANGED_FILES_FILE: ${{ steps.merge-group-diff.outputs.changed_files_file }}
         run: |
           python3 .github/actions/ci-tier/backend_unit_scope.py \
             --workflow .github/workflows/backend-emulator-proofs.yml \
             --paths-preset emulator-proofs \
             --merge-group-filter pull_request
 
-  # Shards run only where the proofs apply: a missing scope output (nightly
-  # workflow_call has no diff) means they apply, so they skip on a literal false
-  # only. The gate below turns a skipped shard set back into the required check.
+  # Never on a pull request. Elsewhere a missing scope output (nightly
+  # workflow_call has no diff) means the proofs apply, so they skip on a literal
+  # false only. The gate below turns a skipped proof job back into the required check.
   emulator-proofs:
     needs: scope
     if: >-
-      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      ${{ github.event_name != 'pull_request' &&
           needs.scope.outputs.applies != 'false' }}
-    name: Backend emulator proofs shard ${{ matrix.shard }}/3
+    name: Backend emulator proofs run
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      # Every shard reports, so one red proof does not hide another.
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
 
     steps:
       - name: Checkout code
@@ -454,36 +423,77 @@ jobs:
         run: npm install -g firebase-tools@15
 
       # emulators:exec starts the emulator, exports FIRESTORE_EMULATOR_HOST from
-      # firebase.json (127.0.0.1:8085), runs the command, and shuts down -- so a
-      # failing proof cannot leave a stray emulator holding the port.
+      # its config, runs the command, and shuts down -- so a failing proof cannot
+      # leave a stray emulator holding the port. Each deal has its own emulator and
+      # Redis, the two services proofs share, as when each deal had its own runner.
+      # Proofs that assert elapsed time then run with the runner to themselves.
+      # Every deal runs to the end, so one red proof does not hide another.
       - name: Run emulator proofs
-        env:
-          EMULATOR_PROOF_SHARD: ${{ matrix.shard }}/3
         run: |
-          firebase emulators:exec \
-            --only firestore \
-            --project demo-omi-isolated-tests \
-            'bash backend/scripts/run-emulator-proofs.sh'
+          # Download the emulator once; concurrent first starts would race for it.
+          firebase setup:emulators:firestore
+          # A subshell, so its EXIT trap stops this deal's Redis however the deal ends.
+          run_deal() (
+            deal="$1" port="$2" name="${1%/*}"
+            trap 'exit 143' INT TERM
+            jq --argjson port "$port" \
+              '.emulators = {firestore: {host: "127.0.0.1", port: $port, websocketPort: ($port + 100)}, hub: {host: "127.0.0.1", port: ($port + 200)}, logging: {host: "127.0.0.1", port: ($port + 300)}, ui: {enabled: false}}' \
+              firebase.json > "firebase.proof-deal-$name.json" || exit 1
+            redis-server --bind 127.0.0.1 --port "$(( port + 400 ))" --save '' > /dev/null &
+            redis_pid=$!
+            trap 'kill "$redis_pid" 2> /dev/null || true' EXIT
+            # firebase-tools keeps one hub-<project>.json in the temp directory and doesn't write it
+            # atomically. Deals that share it can read it half-written and die at startup.
+            mkdir -p "$RUNNER_TEMP/deal-$name" || exit 1
+            TMPDIR="$RUNNER_TEMP/deal-$name" EMULATOR_PROOF_SHARD="$deal" REDIS_DB_PORT="$(( port + 400 ))" firebase emulators:exec \
+              --config "firebase.proof-deal-$name.json" \
+              --only firestore \
+              --project demo-omi-isolated-tests \
+              'bash backend/scripts/run-emulator-proofs.sh'
+          )
+          failed=0
+          pids=()
+          for deal in 1 2 3; do
+            run_deal "$deal/3" "$(( 8084 + deal ))" > "$RUNNER_TEMP/proof-deal-$deal.log" 2>&1 &
+            pids+=("$!")
+          done
+          for deal in 1 2 3; do
+            status=0
+            wait "${pids[deal - 1]}" || status=$?
+            cat "$RUNNER_TEMP/proof-deal-$deal.log"
+            if (( status != 0 )); then
+              echo "::error::emulator proof deal $deal/3 exited $status"
+              failed=1
+            fi
+          done
+          if ! run_deal timing 8088; then
+            echo "::error::emulator timing proofs failed"
+            failed=1
+          fi
+          exit "$failed"
 
   # The required check (ruleset 28966904): its name must stay exactly
   # "Backend emulator proofs". It reports on every non-draft pull request,
   # merge group and nightly call, and fails closed on anything but a
-  # succeeded scope plus all-green shards, or out-of-scope skipped shards.
+  # succeeded scope plus passing proofs, or out-of-scope skipped proofs.
+  # A superseded pull-request run is cancelled and leaves this gate skipped,
+  # while a cancelled merge group still fails closed. A job killed by its
+  # timeout also reports `cancelled` without cancelling the run, so the gate
+  # still runs and fails closed on that result.
   emulator-proofs-gate:
     needs: [scope, emulator-proofs]
-    if: >-
-      ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}
     name: Backend emulator proofs
     runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: 5
     steps:
-      - name: Require the scope decision and every proof shard
+      - name: Require the scope decision and every proof
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           APPLIES: ${{ needs.scope.outputs.applies }}
           PROOFS_RESULT: ${{ needs.emulator-proofs.result }}
         run: |
-          echo "scope=$SCOPE_RESULT applies=${APPLIES:-unset} shards=$PROOFS_RESULT"
+          echo "scope=$SCOPE_RESULT applies=${APPLIES:-unset} proofs=$PROOFS_RESULT"
           if [ "$SCOPE_RESULT" != success ]; then
             echo "::error::emulator proof scope job did not succeed: $SCOPE_RESULT"
             exit 1
@@ -493,6 +503,6 @@ jobs:
             exit 0
           fi
           if [ "$PROOFS_RESULT" != success ]; then
-            echo "::error::emulator proof shards did not all pass: $PROOFS_RESULT"
+            echo "::error::emulator proofs did not all pass: $PROOFS_RESULT"
             exit 1
           fi

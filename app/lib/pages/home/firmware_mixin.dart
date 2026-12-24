@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 
@@ -15,12 +16,15 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/device.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
+import 'package:omi/utils/firmware_archive.dart';
 import 'package:omi/utils/firmware_update_build_policy.dart';
 import 'package:omi/utils/firmware_install_verification.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
@@ -31,6 +35,9 @@ import 'package:omi/utils/manifest/manifest.dart';
 enum FirmwareUpdateFailure {
   /// The firmware file could not be downloaded (network).
   download,
+
+  /// iOS confirmed the radio is off before starting the transfer.
+  bluetoothOff,
 
   /// The device did not accept the update (connection lost, device rejected it).
   install,
@@ -227,7 +234,24 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     } catch (error) {
       Logger.debug('DFU disconnect failed: $error');
       attempt.failed(failureClass: 'disconnected');
-      if (identical(attempt, _firmwareTelemetry)) _fail(FirmwareUpdateFailure.install);
+      final off = mounted && defaultTargetPlatform == TargetPlatform.iOS && await _isBluetoothOff();
+      if (identical(attempt, _firmwareTelemetry)) {
+        _fail(off ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
+      }
+      return false;
+    }
+  }
+
+  // The iOS plugin can return an unusable manager after reporting a powered-off radio.
+  // An accessory grant can still work without app-wide authorization.
+  Future<bool> _isBluetoothOff() async {
+    try {
+      return await BleHostApi().getBluetoothState().timeout(const Duration(seconds: 1)) == 'off';
+    } catch (error) {
+      recordFallback(ApiFallbackEvent(
+        reason: error is TimeoutException ? ApiFallbackReason.timeout : ApiFallbackReason.error,
+        outcome: ApiFallbackOutcome.degraded,
+      ));
       return false;
     }
   }
@@ -283,6 +307,15 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       final images = await processZipFile(bytes);
       await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
       for (var attempt = 0; mounted; attempt++) {
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          final off = await _isBluetoothOff();
+          if (!mounted || !identical(telemetry, _firmwareTelemetry)) return;
+          if (off) {
+            telemetry.failed(failureClass: 'disconnected');
+            _fail(FirmwareUpdateFailure.bluetoothOff);
+            return;
+          }
+        }
         final manager = await managerFactory!.getUpdateManager(target.id);
         if (!mounted) {
           await _releaseMcuManager(manager, []);
@@ -586,8 +619,6 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       return false;
     }
 
-    String dir = (await getApplicationDocumentsDirectory()).path;
-
     setState(() {
       isDownloading = true;
       isDownloaded = false;
@@ -603,65 +634,78 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     List<List<int>> chunks = [];
     void cancel() {
       if (!abort.isCompleted) abort.complete();
-      unawaited(subscription?.cancel());
+      subscription?.cancel().ignore();
       chunks = [];
       if (!completer.isCompleted) completer.completeError(StateError('firmware download cancelled'));
     }
 
     _cancelFirmwareDownload = cancel;
     try {
+      final dir = await getApplicationDocumentsDirectory();
+      if (abort.isCompleted) return false;
       final r = await requestFirmwareZip(zipUrl, abort.future);
-      if (abort.isCompleted) {
-        unawaited(r.stream.listen(null).cancel());
-        await completer.future;
+      // We requested the complete file. A partial response or an error page
+      // must never replace firmware.zip or trigger the Bluetooth handoff.
+      if (abort.isCompleted || r.statusCode != HttpStatus.ok) {
+        r.stream.listen(null).cancel().ignore();
+        throw HttpException('Firmware download returned HTTP ${r.statusCode}');
       }
-      final int? totalBytes = r.contentLength;
+      // Content-Length describes the encoded response. The HTTP client may
+      // already have decompressed the stream before delivering these bytes.
+      final encoding = r.headers[HttpHeaders.contentEncodingHeader]?.toLowerCase();
+      final totalBytes = encoding == null || encoding == 'identity' ? r.contentLength : null;
 
       int downloaded = 0;
 
-      subscription = r.stream.listen(
+      // The HTTP pool limits the wait for headers. Bound idle time in the
+      // response body too, since navigation is locked during this transfer.
+      final stream = r.stream.timeout(const Duration(minutes: 1));
+      subscription = stream.listen(
         (List<int> chunk) {
           chunks.add(chunk);
           downloaded += chunk.length;
           if (totalBytes != null && totalBytes > 0 && mounted) {
             Logger.debug('downloadPercentage: ${downloaded / totalBytes * 100}');
             setState(() {
-              downloadProgress = (downloaded / totalBytes * 100).toInt();
+              downloadProgress = (downloaded / totalBytes * 100).clamp(0, 100).toInt();
             });
           }
         },
-        onDone: () async {
-          try {
-            Logger.debug('downloadPercentage: 100');
-            File file = File('$dir/firmware.zip');
-            final Uint8List bytes = Uint8List(downloaded);
-            int offset = 0;
-            for (List<int> chunk in chunks) {
-              bytes.setRange(offset, offset + chunk.length, chunk);
-              offset += chunk.length;
-            }
-            await file.writeAsBytes(bytes);
-            if (mounted) {
-              setState(() {
-                isDownloading = false;
-                isDownloaded = true;
-                downloadProgress = 100;
-              });
-            }
-            if (!completer.isCompleted) completer.complete();
-          } catch (e) {
-            if (!completer.isCompleted) completer.completeError(e);
-          }
-        },
-        onError: (error) {
-          Logger.debug('Download error: $error');
+        onError: (Object error) {
           if (!completer.isCompleted) completer.completeError(error);
+        },
+        onDone: () {
+          if (!completer.isCompleted) completer.complete();
         },
       );
 
       await completer.future;
+      if (abort.isCompleted) return false;
+      if (downloaded == 0 || (totalBytes != null && totalBytes != downloaded)) {
+        throw const HttpException('Incomplete firmware download');
+      }
+      final bytes = Uint8List(downloaded);
+      int offset = 0;
+      for (final chunk in chunks) {
+        bytes.setRange(offset, offset + chunk.length, chunk);
+        offset += chunk.length;
+      }
+      await compute(
+        validateFirmwareArchive,
+        (bytes: bytes, legacy: isLegacySecureDFU, android: defaultTargetPlatform == TargetPlatform.android),
+      );
+      if (!mounted || abort.isCompleted) return false;
+      await File('${dir.path}/firmware.zip').writeAsBytes(bytes);
+      if (!mounted) return false;
+      setState(() {
+        isDownloading = false;
+        isDownloaded = true;
+        downloadProgress = 100;
+      });
       return true;
     } catch (e) {
+      // Release the page even if the transport is slow to finish cancellation.
+      cancel();
       Logger.debug('Download error: $e');
       _fail(FirmwareUpdateFailure.download);
       return false;

@@ -276,6 +276,8 @@ env:
     value: "true"
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
     value: "true"
+  - name: BATCH_GO_USAGE_PUBLISH_ENABLED
+    value: "false"
   - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED

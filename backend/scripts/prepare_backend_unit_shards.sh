@@ -9,10 +9,10 @@ mode="${UNIT_MODE:?}"
 max_shards=8
 step_budget_seconds="${BACKEND_UNIT_STEP_BUDGET_SECONDS:-1200}"
 target_fraction="${BACKEND_UNIT_SHARD_TARGET_FRACTION:-0.6}"
-worker_lanes="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '4')"
-if ! [[ "$worker_lanes" =~ ^[1-9][0-9]*$ ]]; then
-  worker_lanes=4
-fi
+# Cores of the ubuntu-latest runner a shard runs on. This script runs on a
+# one-core ubuntu-slim runner; until 2026-12-22 it planned with its own count,
+# so every shard looked four times as long as it was.
+worker_lanes=4
 selection_dir="$RUNNER_TEMP/backend-unit-selection"
 changed_files="$selection_dir/changed-files.txt"
 
@@ -37,6 +37,22 @@ if [[ "${APPLIES:-true}" != true ]]; then
 fi
 
 mkdir -p "$selection_dir"
+
+plan_shards() {
+  python3 backend/scripts/backend_unit_sharding.py \
+    --selection "$1" \
+    --weights backend/scripts/backend_unit_shard_weights.tsv \
+    --will-typecheck "$2" \
+    --step-budget-seconds "$step_budget_seconds" \
+    --target-fraction "$target_fraction" \
+    --worker-lanes "$worker_lanes" \
+    --max-shards "$max_shards" \
+    --plan
+}
+
+plan_shard_count() {
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["shard_count"])'
+}
 
 case "$mode" in
   pr|merge_group)
@@ -91,16 +107,8 @@ PY
     if bash backend/scripts/needs-typecheck.sh "$changed_files"; then
       will_typecheck=true
     fi
-    plan="$(python3 backend/scripts/backend_unit_sharding.py \
-      --selection "$selected_tests" \
-      --weights backend/scripts/backend_unit_shard_weights.tsv \
-      --will-typecheck "$will_typecheck" \
-      --step-budget-seconds "$step_budget_seconds" \
-      --target-fraction "$target_fraction" \
-      --worker-lanes "$worker_lanes" \
-      --max-shards "$max_shards" \
-      --plan)"
-    shard_count="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["shard_count"])' <<<"$plan")"
+    plan="$(plan_shards "$selected_tests" "$will_typecheck")"
+    shard_count="$(plan_shard_count <<<"$plan")"
     echo "Changed-path shard plan: $plan"
     target_met="$(python3 -c 'import json, sys; print(str(json.load(sys.stdin)["target_met"]).lower())' <<<"$plan")"
     if [[ "$target_met" != true ]]; then
@@ -131,8 +139,14 @@ PY
     fi
     ;;
   all)
-    echo "Full backend unit selection retains all $max_shards shards."
-    emit all false "$max_shards" "$(shards_json "$max_shards")" true
+    # Every shard pays about 75s of setup, so the full suite takes the smallest
+    # count the measured weights allow, as a changed-path selection does.
+    all_tests="$selection_dir/all-tests.txt"
+    python3 backend/scripts/select_backend_unit_tests.py --all --output "$all_tests"
+    plan="$(plan_shards "$all_tests" true)"
+    shard_count="$(plan_shard_count <<<"$plan")"
+    echo "Full backend unit selection: $(wc -l < "$all_tests" | tr -d ' ') files, shard plan: $plan"
+    emit all false "$shard_count" "$(shards_json "$shard_count")" true
     ;;
   *)
     echo "FAIL: unknown backend unit plan mode '$mode'" >&2

@@ -78,6 +78,7 @@ class Upload:
 
     def __init__(self, uid):
         self.uid = uid
+        self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
         self._journal = {}
@@ -110,10 +111,17 @@ class Upload:
     def handle(self):
         return upload_handle(self.keys())
 
+    def bind_capture(self, facts):
+        """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
+        encoded = _json_bytes(facts)
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
+            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        self._capture = encoded
+
     def bind_journal(self, bucket, claim):
         self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -128,6 +136,10 @@ class Upload:
 
         ``byok`` signs BYOK funding into every request's owner proof; workerd
         stamps it on each chunk (#27933). No key is sent.
+
+        ``grant`` is ``('funded' | seconds, 'YYYY-MM')``: the edge's one allowance
+        decision. Workerd admits what it allows instead of reading the plan again; it
+        is signed in its own header and ignored by an older workerd.
         """
         keys = self.keys()
         handle = self.handle()
@@ -167,6 +179,8 @@ class Upload:
                         allow_staged=True,
                         send_by=send_by,
                         byok=byok,
+                        grant=grant,
+                        capture=self._capture,
                     )
                     or accepted
                 )
@@ -175,7 +189,16 @@ class Upload:
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
         accepted = (
-            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok) or accepted
+            _submit(
+                self.uid,
+                b''.join([head, b','.join(part), tail]),
+                handle,
+                send_by=send_by,
+                byok=byok,
+                grant=grant,
+                capture=self._capture,
+            )
+            or accepted
         )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
@@ -236,12 +259,26 @@ def _submit_failure(status, phase, error, detail=None):
     return AdmissionFailure.TRANSPORT
 
 
+# A workerd built before these facts ignores the header. Its body decoder would refuse them.
+CAPTURE_HEADER = 'X-Omi-Session-Capture'
+MAX_CAPTURE_BYTES = 4096
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+USAGE_PATH = '/internal/batch/session-usage'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
 def _call(
-    method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS, token_timeout=None
+    method,
+    path,
+    uid,
+    payload=None,
+    *,
+    byok=None,
+    send_by=None,
+    timeout=HTTP_TIMEOUT_SECONDS,
+    token_timeout=None,
+    grant=None,
+    capture=None,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -266,6 +303,14 @@ def _call(
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
+    grant_header = {}
+    if grant is not None and byok is False:
+        # Its own header, signed over the proof's subject: an older workerd never reads it.
+        claim = f'{grant[0]}:{grant[1]}'
+        signature = _b64(
+            hmac.digest(secret, f'allowance\n{method}\n{path}\n{subject}\n{claim}'.encode(), hashlib.sha256)
+        )
+        grant_header = {'X-Omi-Allowance': f'{claim}.{signature}'}
     status = 0
     reason = 'identity'
     detail = None
@@ -285,7 +330,9 @@ def _call(
             headers={
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
+                **grant_header,
                 'Content-Type': 'application/json',
+                **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },
             timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
@@ -344,6 +391,20 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     return reply
 
 
+def usage(uid):
+    """``{'periods': {period: seconds}, 'fresh': {...}, 'metered': {...}}`` of ordinary speech workerd settled for the owner, or None."""
+    reply = _call('GET', USAGE_PATH, uid, timeout=5, token_timeout=2)
+    if not (isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('periods'), dict)):
+        return None
+    fresh = reply.get('fresh')
+    metered = reply.get('metered')
+    return {
+        'periods': reply['periods'],
+        'fresh': fresh if isinstance(fresh, dict) else {},
+        'metered': metered if isinstance(metered, dict) else {},
+    }
+
+
 def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
     """Only a serving Record handler can justify a new owner handoff."""
     try:
@@ -372,8 +433,12 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None, capture=None):
     bound = {} if send_by is None else {'send_by': send_by}
+    if grant is not None:
+        bound['grant'] = grant
+    if capture:
+        bound['capture'] = capture
     reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
@@ -430,10 +495,24 @@ class GoEpochDraining(GoAdmissionUnavailable):
     """Workerd acknowledged the seal but still has work in this epoch."""
 
 
-def sealed_receipts(uid, epoch, after):
+SEAL_PATH = '/internal/batch/session-seal'
+
+
+def sealed_receipts(uid, epoch, after, *, early=False):
+    """One page of the epoch's receipts. ``early`` does not wait for the epoch's work to settle.
+
+    A workerd built before the early form refuses its field with 422 and seals nothing; the page is then
+    asked for in the old form, which waits for the drain.
+    """
     if type(epoch) is not int or not 0 < epoch < 2**63 - 1:
         raise ValueError('invalid Go Batch engine epoch')
-    reply = _call('POST', '/internal/batch/session-seal', uid, _json_bytes({'epoch': epoch, 'after': after}))
+    request = {'epoch': epoch, 'after': after}
+    try:
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes({**request, 'early': True} if early else request))
+    except GoAdmissionRefused as error:
+        if not early or error.reason is not AdmissionFailure.INVALID:
+            raise
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes(request))
     if (
         reply is None
         or type(reply.get('version')) is not int

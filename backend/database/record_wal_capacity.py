@@ -136,3 +136,13 @@ def erase_file(client, reference, uid, *, fence=None):
         tx.delete(reference)
 
     return run_transactional(client, erase, transient=True)
+
+
+@read_origin('job:record_wal_handoff:pending_sample')
+def pending_sample(client, namespace):
+    """Indexed work discovery, independent of phones, producer switch and TTL."""
+    query = FirestoreTransaction.intake_reference(client, namespace, '_wal_schema').parent
+    # Single-field indexes only. pending_since exists exactly while unsettled.
+    oldest = list(query.order_by('wal_pending_since').limit(1).stream(timeout=10, retry=None))
+    count = query.where('wal_pending_since', '>=', 0).count().get(timeout=10, retry=None)[0][0].value
+    return int(count), (oldest[0].to_dict()['wal_pending_since'] if oldest else None)

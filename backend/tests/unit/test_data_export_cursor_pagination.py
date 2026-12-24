@@ -172,3 +172,35 @@ def test_iter_all_action_items_uses_snapshot_cursor_pages():
         'cursors': ['doc-499', 'doc-999', 'doc-1499', 'doc-1999'],
         'page_sizes': [500, 500, 500, 500, 1],
     }
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_export_checks_delete_intent_on_each_page_before_hydration(monkeypatch, missing):
+    client = _Firestore(3)
+    hydrated, observed, pages = [], [], []
+    markers = SimpleNamespace(document=lambda cid: cid)
+
+    def lookup(refs, field_paths):
+        assert field_paths == ['id']
+        pages.append(refs)
+        return [
+            SimpleNamespace(id=cid, exists=cid == 'doc-1') for cid in reversed(refs) if not missing or cid != 'doc-1'
+        ]
+
+    client.collection = lambda name: markers if name == 'deleted_conversations' else client
+    monkeypatch.setattr(client, 'get_all', lookup, raising=False)
+    monkeypatch.setattr(conversations_db, 'db', client)
+    monkeypatch.setattr(
+        conversations_db, 'prepare_conversation_for_read', lambda data, _uid: hydrated.append(data['id']) or data
+    )
+    rows = conversations_db.iter_all_conversations(
+        'uid', batch_size=2, include_recordings=True, on_read=observed.append
+    )
+    if missing:
+        with pytest.raises(RuntimeError, match='Incomplete export deletion check'):
+            list(rows)
+        assert not hydrated
+        return
+    assert [row['id'] for row in rows] == ['doc-0', 'doc-2'] == hydrated
+    assert observed[1] == {'id': 'doc-1', 'deleted': True}
+    assert pages == [['doc-0', 'doc-1'], ['doc-2']]

@@ -404,7 +404,7 @@ entrypoints do that before they read:
 | frame-request-retention-job | `backend/modal/frame_request_retention_job.py` | retention service imports `database._client` |
 | notifications-job | `backend/modal/job.py` | `utils/other/jobs.py` imports `utils/x_connector.py`, which imports `database._client` |
 
-`diarizer`, `parakeet`, `nllb-translation`, and `plugins` do not construct a
+`diarizer`, `parakeet`, and `plugins` do not construct a
 Firestore client.
 
 Production `firestore.Client(` construction is in `backend/database/_client.py`.
