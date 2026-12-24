@@ -3,7 +3,7 @@
 from google.cloud.firestore_v1 import transactional
 
 from config.support_credit import FIELD as CREDIT
-from database import _client
+from database import _client, go_paid_release
 from models.pre_pairing_quarantine import utc_datetime
 
 FIELD = 'cloud_admission_grace'
@@ -46,5 +46,6 @@ def stamp(uid: str, invoice_id: str, started_at: int, *, firestore_client=None) 
                     }
                 },
             )
+            go_paid_release.owe(tx, client, uid)
 
     _client.run_transactional(client, write_once)

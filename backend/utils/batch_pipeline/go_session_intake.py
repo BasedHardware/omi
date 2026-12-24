@@ -479,6 +479,11 @@ def allowance_claim(allowance, period):
         return None
     if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
         return None
+    return signed_allowance(allowance, period)
+
+
+def signed_allowance(allowance, period):
+    """The claim itself, for an upload or for the release of audio Go holds."""
     if not allowance.managed:
         if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
             raise GoAdmissionUnavailable('allowance unresolved; retry')

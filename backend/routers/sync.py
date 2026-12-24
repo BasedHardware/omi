@@ -1562,6 +1562,7 @@ async def sync_local_files_v2(
                 None if future_capture or estimated_capture or retained_capture else recording_session_id
             ),
             before_coverage=archive_originals,
+            measurement_clock=(request.headers.get('x-request-start-time'), upload_arrived_at) if request else None,
             audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,

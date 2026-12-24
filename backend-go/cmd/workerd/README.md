@@ -367,15 +367,23 @@ not prove a transcript reached a conversation.
 ## Paid-plan release
 
 `POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
-proof. Python calls it after it stores a newly paid plan. The handler runs
-`sessionstore.ReleasePaid`, which reads the plan from Firestore and releases nothing for an
-unpaid owner. It answers `{"version":1,"state","chunks","seconds"}`, 410 for an erased owner
-or one being deleted (final: Python stops retrying) and 503 for a store error. `omi_go_batch_paid_release_total{state}` counts the answers.
+proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
+`X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
+allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
+An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
+copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
+The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
+`POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
+failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit"}`, 410 for an erased owner
+or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 
 | Rule | Test |
 | --- | --- |
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
+| Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
+| Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
 
 ## Session cleanup and publication failures
 
