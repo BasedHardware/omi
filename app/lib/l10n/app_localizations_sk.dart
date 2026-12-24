@@ -15336,7 +15336,7 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi stále nahráva.';
+  String get freeCapBody => 'Bezplatný prepis v cloude je pozastavený.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15351,10 +15351,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get freeCapProWaiting => 'Prepíše vaše čakajúce nahrávky';
 
   @override
-  String get planChoiceRowTitle => 'Omi stále nahráva';
+  String get planChoiceRowTitle => 'Vyberte, ako pokračovať v prepise';
 
   @override
-  String get planChoiceRowSubtitle => 'Vyberte, ako pokračovať v prepise';
+  String get planChoiceRowSubtitle => 'Omi Pro alebo v tomto telefóne';
 
   @override
   String get freeCapPhoneSubtitle => 'Zadarmo. Zostane zapnuté, kým sa neprepnete späť.';
@@ -16072,7 +16072,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpečne uložené · odomknite na prečítanie';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpečne uložené · upgradujte pre spracovanie';
+  String get homeLockedSubtitleNoPlans => 'Bezpečne uložené · spracovanie pozastavené';
 
   @override
   String get homeTakingLonger => 'Trvá to dlhšie ako zvyčajne';

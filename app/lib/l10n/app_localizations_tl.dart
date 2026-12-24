@@ -15462,7 +15462,7 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Nagre-record pa rin ang Omi.';
+  String get freeCapBody => 'Pansamantalang huminto ang libreng transcription mo sa cloud.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15477,10 +15477,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freeCapProWaiting => 'Itina-transcribe ang mga naghihintay mong recording';
 
   @override
-  String get planChoiceRowTitle => 'Nagre-record pa rin ang Omi';
+  String get planChoiceRowTitle => 'Piliin kung paano magpapatuloy ang transcription';
 
   @override
-  String get planChoiceRowSubtitle => 'Piliin kung paano magpapatuloy ang transcription';
+  String get planChoiceRowSubtitle => 'Omi Pro o sa teleponong ito';
 
   @override
   String get freeCapPhoneSubtitle => 'Libre. Mananatiling naka-on hanggang ibalik mo.';
@@ -16207,7 +16207,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ligtas na nakaimbak · i-unlock para basahin';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Ligtas na naka-imbak · I-upgrade para i-process';
+  String get homeLockedSubtitleNoPlans => 'Ligtas na nakaimbak · nakahinto ang pagproseso';
 
   @override
   String get homeTakingLonger => 'Mas matagal kaysa karaniwan';

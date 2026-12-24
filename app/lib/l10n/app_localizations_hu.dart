@@ -15396,7 +15396,7 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Az Omi továbbra is rögzít.';
+  String get freeCapBody => 'Az ingyenes felhőalapú átírás szünetel.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15411,10 +15411,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freeCapProWaiting => 'Átírja a várakozó felvételeidet';
 
   @override
-  String get planChoiceRowTitle => 'Az Omi továbbra is rögzít';
+  String get planChoiceRowTitle => 'Válaszd ki, hogyan folytatódjon az átírás';
 
   @override
-  String get planChoiceRowSubtitle => 'Válaszd ki, hogyan folytatódjon az átírás';
+  String get planChoiceRowSubtitle => 'Omi Pro vagy ezen a telefonon';
 
   @override
   String get freeCapPhoneSubtitle => 'Ingyenes. Bekapcsolva marad, amíg vissza nem váltasz.';
@@ -16132,7 +16132,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeLockedSubtitle => 'Biztonságban tárolva · olvasáshoz oldd fel';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz';
+  String get homeLockedSubtitleNoPlans => 'Biztonságban · a feldolgozás szünetel';
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';

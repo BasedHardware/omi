@@ -27021,10 +27021,10 @@ abstract class AppLocalizations {
   /// **'Resets {date}'**
   String freeMinutesResets(String date);
 
-  /// Body of the free-plan cap sheet
+  /// Explain that free cloud transcription has paused. Do not imply recording is active.
   ///
   /// In en, this message translates to:
-  /// **'Omi is still recording.'**
+  /// **'Your free cloud transcription has paused.'**
   String get freeCapBody;
 
   /// Product name of the paid plan; keep the brand name
@@ -27051,16 +27051,16 @@ abstract class AppLocalizations {
   /// **'Transcribes your waiting recordings'**
   String get freeCapProWaiting;
 
-  /// Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi is still recording'**
-  String get planChoiceRowTitle;
-
-  /// Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop.
+  /// Home row and sheet title asking how to continue transcribing after the free cloud allowance runs out. No full stop.
   ///
   /// In en, this message translates to:
   /// **'Choose how to keep transcribing'**
+  String get planChoiceRowTitle;
+
+  /// Home row subtitle naming the two choices: Omi Pro or transcription on this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi Pro or on this phone'**
   String get planChoiceRowSubtitle;
 
   /// Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back
@@ -28293,10 +28293,10 @@ abstract class AppLocalizations {
   /// **'Kept safe · unlock to read'**
   String get homeLockedSubtitle;
 
-  /// Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'.
+  /// Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading.
   ///
   /// In en, this message translates to:
-  /// **'Kept safe · upgrade to process'**
+  /// **'Kept safe · processing paused'**
   String get homeLockedSubtitleNoPlans;
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.

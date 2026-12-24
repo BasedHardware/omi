@@ -15108,7 +15108,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi は録音を続けています。';
+  String get freeCapBody => '無料のクラウド文字起こしは一時停止中です。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15123,10 +15123,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get freeCapProWaiting => '待機中の録音を文字起こし';
 
   @override
-  String get planChoiceRowTitle => 'Omi は録音を続けています';
+  String get planChoiceRowTitle => '文字起こしを続ける方法を選んでください';
 
   @override
-  String get planChoiceRowSubtitle => '文字起こしを続ける方法を選んでください';
+  String get planChoiceRowSubtitle => 'Omi Pro またはこのスマホで';
 
   @override
   String get freeCapPhoneSubtitle => '無料。元に戻すまでオンのままです。';
@@ -15824,7 +15824,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeLockedSubtitle => '安全に保管中 · ロック解除して読む';
 
   @override
-  String get homeLockedSubtitleNoPlans => '安全に保管 · 処理にはアップグレード';
+  String get homeLockedSubtitleNoPlans => '安全に保存済み · 処理は一時停止中';
 
   @override
   String get homeTakingLonger => '通常より時間がかかっています';

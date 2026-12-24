@@ -15339,7 +15339,7 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi vẫn đang ghi âm.';
+  String get freeCapBody => 'Tính năng chép lời miễn phí trên đám mây đã tạm dừng.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15354,10 +15354,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get freeCapProWaiting => 'Chép lời các bản ghi đang chờ';
 
   @override
-  String get planChoiceRowTitle => 'Omi vẫn đang ghi âm';
+  String get planChoiceRowTitle => 'Chọn cách tiếp tục chép lời';
 
   @override
-  String get planChoiceRowSubtitle => 'Chọn cách tiếp tục chép lời';
+  String get planChoiceRowSubtitle => 'Omi Pro hoặc trên điện thoại này';
 
   @override
   String get freeCapPhoneSubtitle => 'Miễn phí. Giữ nguyên cho đến khi bạn chuyển lại.';
@@ -16075,7 +16075,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Được lưu trữ an toàn · Nâng cấp để xử lý';
+  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn · tạm dừng xử lý';
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';

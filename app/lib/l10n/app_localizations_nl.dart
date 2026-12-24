@@ -15382,7 +15382,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi neemt nog steeds op.';
+  String get freeCapBody => 'Je gratis transcriptie in de cloud is gepauzeerd.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15397,10 +15397,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get freeCapProWaiting => 'Transcribeert je wachtende opnames';
 
   @override
-  String get planChoiceRowTitle => 'Omi neemt nog steeds op';
+  String get planChoiceRowTitle => 'Kies hoe je verder wilt transcriberen';
 
   @override
-  String get planChoiceRowSubtitle => 'Kies hoe je verder wilt transcriberen';
+  String get planChoiceRowSubtitle => 'Omi Pro of op deze telefoon';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Blijft aan tot je terugschakelt.';
@@ -16120,7 +16120,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get homeLockedSubtitle => 'Veilig bewaard · ontgrendel om te lezen';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Veilig bewaard · upgrade om te verwerken';
+  String get homeLockedSubtitleNoPlans => 'Veilig bewaard · verwerking gepauzeerd';
 
   @override
   String get homeTakingLonger => 'Duurt langer dan gebruikelijk';

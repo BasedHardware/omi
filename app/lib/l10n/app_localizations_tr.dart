@@ -15355,7 +15355,7 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi kayda devam ediyor.';
+  String get freeCapBody => 'Bulutta ücretsiz deşifre işleminiz duraklatıldı.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15370,10 +15370,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get freeCapProWaiting => 'Bekleyen kayıtlarınızı yazıya döker';
 
   @override
-  String get planChoiceRowTitle => 'Omi kayda devam ediyor';
+  String get planChoiceRowTitle => 'Transkripsiyona nasıl devam edileceğini seçin';
 
   @override
-  String get planChoiceRowSubtitle => 'Transkripsiyona nasıl devam edileceğini seçin';
+  String get planChoiceRowSubtitle => 'Omi Pro veya bu telefonda';
 
   @override
   String get freeCapPhoneSubtitle => 'Ücretsiz. Geri dönene kadar açık kalır.';
@@ -16087,7 +16087,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitle => 'Güvenle saklandı · okumak için kilidini açın';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Güvenle saklandı · İşlemek için yükseltin';
+  String get homeLockedSubtitleNoPlans => 'Güvende · işleme duraklatıldı';
 
   @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';

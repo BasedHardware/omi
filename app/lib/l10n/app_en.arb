@@ -18810,9 +18810,9 @@
             }
         }
     },
-    "freeCapBody": "Omi is still recording.",
+    "freeCapBody": "Your free cloud transcription has paused.",
     "@freeCapBody": {
-        "description": "Body of the free-plan cap sheet"
+        "description": "Explain that free cloud transcription has paused. Do not imply recording is active."
     },
     "omiProPlanName": "Omi Pro",
     "@omiProPlanName": {
@@ -18830,13 +18830,13 @@
     "@freeCapProWaiting": {
         "description": "Omi Pro benefit: recordings held at the cap get transcribed"
     },
-    "planChoiceRowTitle": "Omi is still recording",
+    "planChoiceRowTitle": "Choose how to keep transcribing",
     "@planChoiceRowTitle": {
-        "description": "Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop."
+        "description": "Home row and sheet title asking how to continue transcribing after the free cloud allowance runs out. No full stop."
     },
-    "planChoiceRowSubtitle": "Choose how to keep transcribing",
+    "planChoiceRowSubtitle": "Omi Pro or on this phone",
     "@planChoiceRowSubtitle": {
-        "description": "Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop."
+        "description": "Home row subtitle naming the two choices: Omi Pro or transcription on this phone. No full stop."
     },
     "freeCapPhoneSubtitle": "Free. Stays on until you switch back.",
     "@freeCapPhoneSubtitle": {
@@ -19787,9 +19787,9 @@
     "@homeLockedSubtitle": {
         "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
     },
-    "homeLockedSubtitleNoPlans": "Kept safe · upgrade to process",
+    "homeLockedSubtitleNoPlans": "Kept safe · processing paused",
     "@homeLockedSubtitleNoPlans": {
-        "description": "Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'."
+        "description": "Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading."
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {

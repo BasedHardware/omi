@@ -15344,7 +15344,7 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi tallentaa yhä.';
+  String get freeCapBody => 'Maksuton litterointi pilvessä on tauolla.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15359,10 +15359,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get freeCapProWaiting => 'Litteroi odottavat tallenteesi';
 
   @override
-  String get planChoiceRowTitle => 'Omi tallentaa yhä';
+  String get planChoiceRowTitle => 'Valitse, miten litterointi jatkuu';
 
   @override
-  String get planChoiceRowSubtitle => 'Valitse, miten litterointi jatkuu';
+  String get planChoiceRowSubtitle => 'Omi Pro tai tällä puhelimella';
 
   @override
   String get freeCapPhoneSubtitle => 'Ilmainen. Pysyy päällä, kunnes vaihdat takaisin.';
@@ -16080,7 +16080,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get homeLockedSubtitle => 'Turvassa · avaa lukeaksesi';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Turvallisesti tallessa · päivitä tilauksesi käsittelyä varten';
+  String get homeLockedSubtitleNoPlans => 'Turvassa · käsittely tauolla';
 
   @override
   String get homeTakingLonger => 'Kestää tavallista kauemmin';
