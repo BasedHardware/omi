@@ -1,0 +1,96 @@
+name: Windows 1.0.0 upgrade candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop/windows
+        shell: pwsh
+    env:
+      # Separate, reviewed hotfix tree. Never build the current desktop app here.
+      CANDIDATE_SHA: 0a91664b0ea65242369d039be1b5bd5839559842
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: validation
+          sparse-checkout: |
+            .github/scripts
+            desktop/windows/scripts
+          persist-credentials: false
+      - name: Check the reviewed base and select the production profile
+        run: |
+          if ((git rev-parse HEAD) -ne $env:CANDIDATE_SHA) { throw 'Unexpected candidate SHA' }
+          if ((git rev-parse 'HEAD^') -ne '0f70bada12fe3d8f91151c84177a1949a2d8e44d') { throw 'Unexpected Windows base' }
+          Copy-Item .env.example .env
+          if (!(Select-String -Quiet -Path .env -Pattern '^VITE_OMI_API_BASE=https://api\.omi\.me$')) {
+            throw 'Expected production API'
+          }
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pnpm install --frozen-lockfile
+      - name: Test retention, deletion and update selection
+        run: |
+          pnpm exec vitest run src/main/ipc/dbMigrations.test.ts src/main/ipc/localConversationIndex.test.ts `
+            src/renderer/src/lib/apiClient.test.ts src/renderer/src/lib/retentionRules.test.ts `
+            src/renderer/src/lib/retentionSafety.test.ts src/renderer/src/lib/retentionSweep.test.ts `
+            src/renderer/src/lib/memoriesBulk.test.ts src/renderer/src/pages/Conversations.delete.test.tsx `
+            src/main/updater.test.ts src/main/updaterChannel.test.ts src/main/windowsUpdateFeed.test.ts
+      - run: pnpm run build
+      - run: pnpm exec electron-builder --win --x64 --config electron-builder.config.mjs --publish never
+      - name: Probe the packaged main dependency tree
+        run: |
+          node --input-type=module -e "import { verifyPackagedMainRuntime } from '../../validation/desktop/windows/scripts/verify-packaged-main-runtime.mjs'; verifyPackagedMainRuntime({ unpackedDir: 'dist/win-unpacked' })"
+      - name: Verify unsigned binaries and matching download paths
+        run: |
+          $installer = 'dist/Omi-for-Windows-Setup-1.0.1.exe'
+          foreach ($file in @($installer, 'dist/win-unpacked/omi-windows.exe')) {
+            if ((Get-Item $file).VersionInfo.ProductVersion -notin @('1.0.1','1.0.1.0')) { throw 'Wrong version' }
+            if ((Get-AuthenticodeSignature $file).Status -ne 'NotSigned') { throw 'Expected unsigned binaries' }
+          }
+          Copy-Item $installer dist/omi-setup.exe
+          python -m pip install --quiet PyYAML==6.0.3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../../validation/.github/scripts/verify_windows_candidate.py dist $env:CANDIDATE_SHA
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-upgrade-qa-${{ env.CANDIDATE_SHA }}-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            desktop/windows/dist/Omi-for-Windows-Setup-1.0.1.exe
+            desktop/windows/dist/Omi-for-Windows-Setup-1.0.1.exe.blockmap
+            desktop/windows/dist/omi-setup.exe
+            desktop/windows/dist/latest.yml
+            desktop/windows/dist/candidate.json
