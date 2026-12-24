@@ -3,8 +3,10 @@
 import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
+import io
 from types import SimpleNamespace
 from unittest.mock import Mock
+import wave
 
 import httpx
 import pytest
@@ -22,7 +24,7 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (  # noqa: F401 (
     setup,
 )
 from tests.unit.test_soniox_batch import FILE, TRANSCRIPT, TRANSCRIPTION
-from utils.batch_pipeline import vendor_route_metrics
+from utils.batch_pipeline import dispatch_hold, merge, vendor_admission, vendor_route_metrics
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.stt import allowance_watch, pre_recorded, soniox_batch
 
@@ -44,7 +46,7 @@ def cut(start, end):
 # The unit is [1, 6).
 MARKS = {
     'purge': ({'v3_audio_purge_pending': True}, 'cancelled', 'deleted'),
-    'covered': ({'deleted_spans': [cut(0, 60)]}, 'cancelled', 'deleted'),
+    'covered': ({'deleted_spans': [cut(0, 60)]}, 'failed_held', 'deleted'),
     'overlap': ({'deleted_spans': [cut(3, 60)]}, 'held', 'span_overlap'),
     'unknown': ({'deleted_spans': [{'start': at(0)}]}, 'held', 'span_unknown'),
     'broken_link': ({'sync_merged_into': 'nowhere'}, 'held', 'unavailable'),
@@ -124,8 +126,10 @@ def test_a_refused_unit_is_neither_downloaded_nor_sent(live, blocked, mark):
     assert world.posts == [] and blocked == [reason]
     # Under the store's own fence not even the intent could be prepared.
     waiting = 'held' if mark == 'broken_merge' else 'prepared'
-    assert row(client)['recovery_state'] == ('cancelled' if outcome == 'cancelled' else waiting)
+    assert row(client)['recovery_state'] == (waiting if outcome == 'held' else outcome)
     assert unspent(row(client))
+    # The recording goes on without a piece that is deleted or waits on deleted time.
+    assert merge._passed_by_siblings(row(client)) is (mark in {'covered', 'overlap', 'unknown'})
 
 
 def test_a_unit_from_before_the_clock_mark_is_held_not_ended(live, blocked):
@@ -151,8 +155,8 @@ def test_a_mark_written_during_the_download_stops_the_request(live, blocked, mon
     assert world.posts == [] and blocked == [reason]
     burn.assert_not_called()
     assert unspent(row(client))
-    if outcome == 'cancelled':
-        assert row(client)['recovery_state'] == 'cancelled'
+    if outcome != 'held':
+        assert row(client)['recovery_state'] == outcome
         return
     # The owner's audio is still wanted: the same intent runs once the marks allow it.
     token = row(client)['recovery']['token']
@@ -162,6 +166,7 @@ def test_a_mark_written_during_the_download_stops_the_request(live, blocked, mon
     assert recover(recovery, driver) == 'recovered'
     assert world.posts == ['velma-2-stt-batch']
     assert row(client)['recovery']['token'] == token
+    assert not merge._awaits_cut({**row(client), 'state': 'quarantined'})
 
 
 @pytest.mark.parametrize('driver', ['async', 'sync'])
@@ -170,7 +175,7 @@ def test_a_mark_written_during_the_first_call_stops_the_second_vendor(live, bloc
     client, _, recovery, world = live
     fields, outcome, reason = MARKS[mark]
     world.utterances, world.on_modulate = [], lambda: world.card.update(fields)
-    ended = {'cancelled': 'cancelled', 'held': 'failed_held'}[outcome]
+    ended = 'cancelled' if outcome == 'cancelled' else 'failed_held'
     if mark == 'broken_merge':
         ended = 'held'  # Nothing can be written until the link is repaired.
     assert recover(recovery, driver) == ended
@@ -180,6 +185,71 @@ def test_a_mark_written_during_the_first_call_stops_the_second_vendor(live, bloc
         return
     receipts = row(client)['recovery']['recognizers']
     assert receipts['modulate']['outcome'] == 'empty' and receipts['soniox']['outcome'] == 'refused'
+
+
+@pytest.mark.parametrize('mark', ['purge', 'covered', 'overlap', 'broken_link'])
+def test_a_late_refusal_never_undoes_a_running_attempt(live, monkeypatch, mark):
+    client, _, recovery, world = live
+    check = dispatch_hold.refusal
+
+    def stalled(*args, **kwargs):
+        # While this delivery reads the marks, another one of the same wake starts the paid call.
+        assert recovery.protocol.start('bad', row(client)['recovery']['token'], recovery.clock(), provider='modulate')
+        monkeypatch.setattr(dispatch_hold, 'refusal', check)
+        world.card.update(MARKS[mark][0])
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(dispatch_hold, 'refusal', stalled)
+    recover(recovery)
+    assert row(client)['recovery_state'] == 'running' and row(client)['recovery']['started_at']
+    assert world.posts == []
+
+
+def wav(seconds):
+    body = io.BytesIO()
+    with wave.open(body, 'wb') as out:
+        out.setparams((1, 2, 16000, 0, 'NONE', ''))
+        out.writeframes(b'\1\0' * round(seconds * 16000))
+    return body.getvalue()
+
+
+@pytest.mark.parametrize(
+    'seconds, end, outcome, reason, downloads',
+    [
+        (5.05, 6, 'held', 'span_overlap', 1),
+        (5.0, 6, 'failed_held', 'deleted', 1),
+        (5.05, 6.2, 'failed_held', 'deleted', 0),
+    ],
+)
+def test_the_decoded_length_decides_about_a_cut_at_the_declared_end(
+    live, blocked, seconds, end, outcome, reason, downloads
+):
+    client, artifacts, recovery, world = live
+    artifacts.fetch_audio.return_value = wav(seconds)
+    world.card['deleted_spans'] = [cut(0, end)]
+    assert recover(recovery) == outcome
+    assert artifacts.fetch_audio.call_count == downloads
+    assert world.posts == [] and blocked == [reason] and unspent(row(client))
+
+
+@pytest.mark.parametrize('seconds, outcome', [(5.05, 'held'), (5.0, 'recovered')])
+def test_audio_past_the_declared_end_is_checked_without_an_inspection(live, blocked, monkeypatch, seconds, outcome):
+    client, artifacts, recovery, world = live
+    del row(client)['worker_failure']
+    monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'false')
+    sent = []
+
+    def vendor(item, binding, audio):
+        next(vendor_admission.AudioDispatch().sync_auth_flow(None))
+        sent.append(audio)
+        return {'synthetic': True}
+
+    recovery.stt = vendor
+    artifacts.fetch_audio.return_value = wav(seconds)
+    world.card['deleted_spans'] = [cut(6, 60)]
+    assert recover(recovery) == outcome
+    assert len(sent) == (outcome == 'recovered') and blocked == (['span_overlap'] if outcome == 'held' else [])
 
 
 def test_the_second_vendor_still_answers_for_a_wanted_unit(live):

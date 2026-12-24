@@ -46,7 +46,9 @@ from utils.batch_pipeline.input_retention import (
 from utils.batch_pipeline.held_terminal import RETAINED_DIGEST_CHANGED, retained_digest_changed_held
 from database.batch_pipeline_allowance_hold import OWNERS as ALLOWANCE_OWNERS, STATE as ALLOWANCE_HELD
 from config.batch_pipeline import batch_held_dead_letter_enabled, HELD_DEAD_LETTER_SECONDS
+from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import DispatchRefusalReason
 
 # A receipt proves words existed, but deliberately contains no transcript.
 # Permit one replacement recognition only after the original intent's dwell.
@@ -676,6 +678,7 @@ class RecoveryStore(RecoveryFence):
                 raise ValueError('speech-floor limit requires its measured VAD evidence')
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now
+            job.pop(CUT_FIELD, None)
             if operator_paid_attempt:
                 attempted(job['recovery'], 'soniox', max_attempts=2)
             record_period(job, legacy_usage_period)
@@ -684,22 +687,36 @@ class RecoveryStore(RecoveryFence):
 
         return self._run(commit)
 
-    def refuse_send(self, segment_id, token, *, deleted):
-        """No byte of this intent left. A deleted piece ends; any other is prepared again, unspent."""
+    def refuse_send(self, segment_id, token, now, refusal, *, started):
+        """No byte of this attempt left. ``started``: the caller won ``start``; else a running attempt is not its own.
+
+        A deleted recording ends its recovery. A piece whose own time was deleted is held for good, so its
+        recording goes on without it. Any other piece is prepared again, unspent; one that waits on deleted
+        time is marked, so later pieces pass it."""
+        deleted = refusal.outcome == DispatchRefusalReason.DELETED
 
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             recovery = job.get('recovery') or {}
             if (
                 job.get('state') != 'quarantined'
-                or job.get('recovery_state') not in {'prepared', 'running'}
+                or job.get('recovery_state') != ('running' if started else 'prepared')
                 or recovery.get('token') != token
             ):
                 return False
             if not deleted and recovery.get('recognizers'):
                 raise ValueError('a vendor already answered this intent')
             job['recovery'] = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at'}}
-            job['recovery_state'] = 'cancelled' if deleted else 'prepared'
+            if refusal.inside_live:
+                job['recovery_state'] = 'failed_held'
+                if batch_held_dead_letter_enabled():
+                    job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+                job['recovery'].update(settled_at=now, refusal={'reason': 'deleted_time'})
+            else:
+                job['recovery_state'] = 'cancelled' if deleted else 'prepared'
+            job.pop(CUT_FIELD, None)
+            if job['recovery_state'] == 'prepared' and refusal.outcome != DispatchRefusalReason.UNAVAILABLE:
+                job[CUT_FIELD] = True
             tx.put('jobs', segment_id, job)
             return True
 
