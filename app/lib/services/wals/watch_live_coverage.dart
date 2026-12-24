@@ -11,6 +11,7 @@ class WatchLiveCoverage {
   final DateTime Function() _now;
   Future<void> _tail = Future.value();
   static const ttl = Duration(days: 7);
+  static const _version = 4;
 
   Future<Map<String, List<(double, double)>>> _read({bool serverReachable = true}) async {
     try {
@@ -20,9 +21,10 @@ class WatchLiveCoverage {
       final decoded =
           await offUiIsolate(() => jsonDecode(raw) as Map<String, dynamic>, size: raw.length, threshold: 16 * 1024);
       final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
-      // Version 1 counted transport sends as proof; version 2 counted unconfirmed,
-      // refused, and transcript-only live WALs as server-reachable; never trust either for deletion.
-      if (decoded['version'] != 3) return {};
+      // V3 inferred server coverage from upload and sync timestamps. Only its
+      // durable ranges can carry over, for deferral while awaiting audio proof.
+      final legacyDurable = decoded['version'] == 3 && !serverReachable;
+      if (decoded['version'] != _version && !legacyDurable) return {};
       final buckets = decoded[serverReachable ? 'reachable' : 'durable'] as Map<String, dynamic>;
       return buckets.map((owner, value) => MapEntry(
           owner,
@@ -45,7 +47,7 @@ class WatchLiveCoverage {
   }) {
     final work = _tail.then((_) async {
       if (records.isEmpty && pruneDurable.isEmpty) return;
-      final payload = <String, dynamic>{'version': 3};
+      final payload = <String, dynamic>{'version': _version};
       for (final reachable in [false, true]) {
         final all = await _read(serverReachable: reachable);
         final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;

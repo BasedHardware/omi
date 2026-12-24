@@ -105,20 +105,18 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `localRecordingJobsCorrupt`, with telemetry; intake proceeds with an empty job map.
 5. **Watch copies are not a second transcript.** The ledger keeps a live-coverage journal: the
    wall-clock ranges of Watch audio that the phone received live and made durable in custody.
-   A copy is deleted only with ≥ 95% confirmed server coverage (`serverAudio`, a legacy uploaded
-   copy with `uploadedAt > 0 && syncedAt > 0`, or a durable live copy past the 60-day
-   `serverSyncLookbackSeconds` cutoff). Pending `miss`, in-flight `uploaded`, refused
-   (`uploadRejected`, `corrupted`, `unsupportedAudio`, `outsideRecoveryWindow` <60d),
-   transport-only `syncedAt == 0`, and `transcript_only` (<60d) WALs prove at most local
-   durability and never delete a Watch recovery copy. If combined durable
+   Deleting a recovery copy requires ≥ 95% coverage from synced live audio with explicit
+   `serverAudio` evidence. Upload timestamps, transcripts and age alone never authorize
+   deletion, even past the 60-day server cutoff. If combined durable
    coverage reaches 95% but confirmed server coverage does not, keep the copy without uploading or
    deleting and re-judge on subsequent scans. After `unboundWatchReceiptTimeout` (30 minutes from
    the iPhone receipt mtime), admit it for automatic upload if still unconfirmed. Uncovered copies upload
    automatically with no session binding. The iPhone receipt stays after deletion so retransmission
    remains acknowledged. Kill switch: PostHog `watch_copy_dedupe_off`; when true, unknown, or unreadable,
-   keep and upload. Only an explicitly resolved false enables dedupe. Journal v3 tracks durable and
-   confirmed server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL; old v1/v2
-   journals provide no deletion proof. Ranges are written only after audio and index are durable.
+   keep and upload. Only an explicitly resolved false enables dedupe. Journal v4 tracks durable and
+   confirmed server-reachable ranges separately per owner with a seven-day TTL. Only v3 durable
+   ranges carry over for deferral. V1 and v2 journals are ignored. Ranges are written only after
+   audio and index are durable.
    Watch live frames are retained even after socket sends (a send is not server confirmation).
    Before judging a new Watch receipt, intake checkpoints the live Watch tail without ending its
    capture session: the 60-second receipt can precede the ordinary 105-second disk flush.

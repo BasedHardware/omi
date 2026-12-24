@@ -38,7 +38,7 @@ class LocalAudioRetention {
 
   /// Only speech without text is subject to the cap while protected from age-based removal.
   static bool ageProtected(Wal wal, int nowSeconds) =>
-      speechAgeProtected(wal, nowSeconds) || wal.needsAudioProofForCleanup;
+      speechAgeProtected(wal, nowSeconds) || (!wal.playbackCopy && wal.needsAudioProofForCleanup);
 
   static const defaultCapBytes = 2 * 1024 * 1024 * 1024;
 

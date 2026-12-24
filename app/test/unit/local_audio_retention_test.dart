@@ -358,8 +358,8 @@ void main() {
       expect(await file.exists(), isTrue, reason: 'the kept row still names it');
     });
 
-    Wal playbackCopy(String name) {
-      final end = _now - 9 * _day;
+    Wal playbackCopy(String name, {int ageSeconds = 9 * _day}) {
+      final end = _now - ageSeconds;
       File('${documents.path}/$name').writeAsBytesSync([1, 2, 3]);
       return Wal(
         timerStart: end - 60,
@@ -372,6 +372,29 @@ void main() {
         playbackCopy: true,
       );
     }
+
+    test('one-day retention expires only the older playback cache without audio evidence', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final ledger = LocalWalSyncImpl(
+        _Listener(),
+        now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
+        freeDiskBytes: () async => 50 * 1024 * _mb,
+        retentionPayload: () async => {'days': 1},
+        retentionV2Off: () => false,
+        playbackCopyPath: (path) async => '${documents.path}/${path!.split('/').last}',
+      );
+      final old = playbackCopy('expired.bin', ageSeconds: 2 * _day);
+      final fresh = playbackCopy('fresh.bin', ageSeconds: _day - 1);
+      final original = _wal(2)..audioEvidence = null;
+      final source = await File('${documents.path}/${original.filePath}').writeAsBytes([4, 5, 6]);
+      ledger.testWals = [old, fresh, original];
+
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(ledger.testWals, [fresh, original]);
+      expect(await File('${documents.path}/expired.bin').exists(), isFalse);
+      expect(await File('${documents.path}/fresh.bin').readAsBytes(), [1, 2, 3]);
+      expect(await source.readAsBytes(), [4, 5, 6]);
+    });
 
     LocalWalSyncImpl ledgerWithPathHook(void Function(String name) onPath) => LocalWalSyncImpl(
           _Listener(),
