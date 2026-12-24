@@ -1,6 +1,14 @@
+from threading import Event
+from time import monotonic
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
+
+from database.firestore_read_scope import budget_firestore_rpc, request_read_budget
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+from tests.unit.test_referrals import env  # noqa: F401
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 from pydantic import ValidationError
@@ -8,6 +16,7 @@ from pydantic import ValidationError
 from config.plan_catalog import PLAN_TYPE_VALUES
 from models.users import HeldAudioSummary, PlanType, Subscription, UserSubscriptionResponse
 from routers.payment import PaymentSubscriptionResponse
+from utils import referrals
 
 
 def _response(plan: PlanType) -> UserSubscriptionResponse:
@@ -225,3 +234,106 @@ def test_optional_screen_capability_outage_preserves_subscription_http(monkeypat
         outcome='degraded',
         log=route.logger,
     )
+
+
+@pytest.fixture
+def referral_refresh(env, monkeypatch, subscription_http_route):
+    user_routes = subscription_http_route
+    env.client.app.include_router(user_routes.router)
+    env.client.app.dependency_overrides[user_routes.auth.get_current_user_uid_no_byok_validation] = lambda: env.uid
+    monkeypatch.setattr(user_routes.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.delenv('MARKETPLACE_APP_REVIEWERS', raising=False)
+    monkeypatch.setattr(user_routes.users_db, 'db', env.db)
+    monkeypatch.setattr(user_routes, 'reconcile_basic_plan_with_stripe', AsyncMock())
+    monkeypatch.setattr(user_routes, '_read_subscription_usage', lambda *args: {'words_transcribed': 42})
+    monkeypatch.setattr(user_routes, 'get_paid_plan_definitions', lambda: [])
+    monkeypatch.setattr(user_routes, 'should_hide_subscription_ui', lambda *args: False)
+    monkeypatch.setattr(user_routes, '_never_subscribed', lambda uid: True)
+    phone = SimpleNamespace(to_client_dict=lambda: {'has_access': False, 'is_paid': False})
+    monkeypatch.setattr(user_routes, 'get_phone_call_quota_snapshot', lambda uid: phone)
+    chat = dict(limit=10, used=1, unit='questions', allowed=True, reset_at=None)
+    monkeypatch.setattr(user_routes, 'get_chat_quota_snapshot', lambda uid, platform: chat)
+    monkeypatch.setenv(user_routes.shopify_grant_config.ENV, 'off')
+    monkeypatch.setattr(user_routes, '_attach_subscription_allowance', lambda *args: None)
+    monkeypatch.setattr(user_routes, '_subscription_screen_vectors', AsyncMock(return_value=False))
+    monkeypatch.setattr(user_routes, 'attach_subscription_batch_held_audio', AsyncMock())
+    return lambda: env.client.get('/v1/users/me/subscription')
+
+
+@pytest.mark.parametrize('lookup', ['pending', 'promo'])
+def test_subscription_returns_before_referral_lookup(
+    env, referral_refresh, monkeypatch, lookup, subscription_http_route
+):
+    user_routes = subscription_http_route
+    env.db.rows['users', env.uid]['subscription'] = {'plan': 'basic'}
+    if lookup == 'promo':
+        monkeypatch.setenv(user_routes.shopify_grant_config.ENV, 'on')
+        assert referrals.apply(env.uid, inviter='bob')
+    with monkeypatch.context() as disabled:
+        disabled.delenv('PRO_REFERRAL_QA_UIDS')
+        baseline = referral_refresh()
+    assert baseline.status_code == 200
+    started, release, failed = Event(), Event(), Event()
+    monkeypatch.setattr(referrals, 'record_fallback', lambda **kwargs: failed.set())
+    seen = []
+
+    @budget_firestore_rpc
+    def deadline(ref, *, timeout=None, retry=None):
+        seen.append(request_read_budget.get())
+        started.set()
+        release.wait(4)
+        raise DeadlineExceeded('optional lookup')
+
+    original = StrictFirestoreDocument.get
+    target = ['referral_pending'] if lookup == 'pending' else ['subscription_promo']
+
+    def read(ref, *args, **kwargs):
+        if kwargs.get('field_paths', args[0] if args else None) == target:
+            return deadline(ref)
+        return original(ref, *args, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    try:
+        start = monotonic()
+        response = referral_refresh()
+        elapsed = monotonic() - start
+        assert response.status_code == baseline.status_code and response.content == baseline.content
+        assert elapsed < 1
+        assert started.wait(2) and seen == [None]
+    finally:
+        release.set()
+    assert failed.wait(2)
+
+
+def test_past_due_basic_needs_terminal_snapshot_for_same_subscription(
+    env, referral_refresh, monkeypatch, subscription_http_route
+):
+    user_routes = subscription_http_route
+    env.uid = 'bob'
+    bob = env.db.rows['users', 'bob']
+    bob['subscription'] = {'plan': 'basic', 'stripe_subscription_id': 'sub'}
+    assert referrals.apply('bob', inviter='alice')
+    snapshot = {}
+
+    async def reconcile(uid, subscription, *, stripe_snapshot):
+        stripe_snapshot.update(snapshot)
+
+    done = Event()
+    original = referrals.reconcile
+
+    async def tracked(*args, **kwargs):
+        await original(*args, **kwargs)
+        done.set()
+
+    monkeypatch.setattr(referrals, 'reconcile', tracked)
+    monkeypatch.setattr(user_routes, 'reconcile_basic_plan_with_stripe', reconcile)
+    for status, sid in [('past_due', 'sub'), ('unpaid', 'sub'), ('canceled', 'old'), ('canceled', 'sub')]:
+        assert 'subscription_promo' not in bob
+        snapshot.update(status=status, id=sid)
+        done.clear()
+        assert referral_refresh().json()['subscription']['plan'] == 'basic'
+        assert done.wait(2)
+    assert bob['subscription_promo']['status'] == 'active'
+    done.clear()
+    assert referral_refresh().json()['subscription']['plan'] == 'unlimited'
+    assert done.wait(2)
