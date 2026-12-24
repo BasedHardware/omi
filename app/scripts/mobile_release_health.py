@@ -96,6 +96,9 @@ CAPTURE_OVERRIDE_ENV = capture_health.OVERRIDE_ENV
 VITALS_MAX_PAGES = 10
 SHERPA_DECODE_ISSUE = "94919e2bb34fa4c41345e3a2f0120cd3"
 CRASHLYTICS_MIN_SESSIONS = 20
+# Later Android builds halt on ANRs only from two installs. One ANR holds until new installs dilute it.
+ANR_SINGLE_INSTALL_HALT_LAST_BUILD = 1927
+ANR_HISTORY_MAX_DAYS = 14
 ANDROID_FIREBASE_MAX_AGE_MINUTES = 120
 CRASHLYTICS_CRASH_RATE_FLOOR = 0.025  # 2.5%
 CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
@@ -879,6 +882,36 @@ def _known_1795_sherpa_install(query: Callable[[str, str], list[dict[str, Any]]]
         return False
 
 
+def _android_anr_history(
+    query: Callable[[str, str], list[dict[str, Any]]], project: str, build: str, baseline: str | None, test_device: str,
+) -> dict[str, tuple[int, int]]:
+    """Return {build: (ANR installs, installs)} since the candidate's first session.
+
+    The 24-hour window forgets an ANR by the clock. This one keeps it, so only
+    new installs lower the share. The baseline covers the same period.
+    """
+    builds = ", ".join(f"'{b}'" for b in (build, baseline) if b)
+    recent = f"event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {ANR_HISTORY_MAX_DAYS} DAY)"
+    rows = query(project, f"""
+        WITH events AS (
+          SELECT 'session' AS kind, application.build_version AS build, instance_id AS install, event_timestamp AS at
+          FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
+          WHERE {recent} AND application.build_version IN ({builds}) AND NOT {test_device}
+          UNION ALL
+          SELECT 'anr' AS kind, application.build_version AS build, installation_uuid AS install, event_timestamp AS at
+          FROM `{project}.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
+          WHERE {recent} AND application.build_version IN ({builds}) AND NOT {test_device} AND error_type='ANR'
+        )
+        SELECT build, COUNT(DISTINCT IF(kind='session', install, NULL)) AS history_installs,
+               COUNT(DISTINCT IF(kind='anr', install, NULL)) AS history_anr_installs
+        FROM events
+        WHERE at >= (SELECT LEAST(MIN(at), TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR))
+                     FROM events WHERE kind='session' AND build='{build}')
+        GROUP BY build
+    """)
+    return {str(row["build"]): (int(row["history_anr_installs"]), int(row["history_installs"])) for row in rows}
+
+
 def check_android_crashlytics(
     build: str, *, stage: str, baseline_build: str | None, env: Mapping[str, str],
     play_quiet: bool = False,
@@ -959,15 +992,29 @@ def check_android_crashlytics(
         details = {"installs": n, "baseline": baseline,
                    "session_age_minutes": int(candidate["session_age_minutes"]),
                    "unattributed_errors": int(candidate["unattributed_errors"])}
+        two_install_rule = int(build) > ANR_SINGLE_INSTALL_HALT_LAST_BUILD
         breaches = []
         for metric, floor in (("anr_installs", ANR_RATE_FLOOR), ("fatal_installs", CRASH_RATE_FLOOR)):
             count = int(candidate[metric])
             details[metric] = count
+            if metric == "anr_installs" and two_install_rule:
+                continue
             base_rate = int(base[metric]) / int(base["installs"]) if base and int(base["installs"]) else 0
             if count / n > max(floor, 2 * base_rate):
                 breaches.append(f"{metric}={count}/{n}")
+        halt = bool(breaches) and n >= CRASHLYTICS_MIN_SESSIONS
+        if two_install_rule and not halt:
+            # An unexposed build gets no new installs to dilute an ANR, so admission keeps the 24-hour window.
+            anrs = (_android_anr_history(query, project, build, baseline, test_device) if stage == "hop"
+                    else {b: (int(r["anr_installs"]), int(r["installs"])) for b, r in stats.items()})
+            count, installs = anrs[build]
+            base_count, base_installs = anrs.get(baseline or "", (0, 0))
+            details["anr_installs"] = count
+            if count / installs > max(ANR_RATE_FLOOR, 2 * base_count / base_installs if base_installs else 0):
+                breaches.append(f"anr_installs={count}/{installs}")
+                halt = count >= 2
         if breaches:
-            return CheckResult("crashlytics_bq", "halt" if n >= CRASHLYTICS_MIN_SESSIONS else "hold",
+            return CheckResult("crashlytics_bq", "halt" if halt else "hold",
                                f"Android {build} {incident}Firebase breach: {', '.join(breaches)}", details)
         return CheckResult("crashlytics_bq", "proceed", f"Android {build}: {incident}no NDK or ANR breach ({n} installs)", details)
     except Exception as exc:

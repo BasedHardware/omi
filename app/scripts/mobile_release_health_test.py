@@ -589,6 +589,55 @@ class AndroidNativeTests(unittest.TestCase):
         self.assertEqual(self.evaluate(client).action, "proceed")
         self.assertTrue(self.evaluate(client, build="1771", stage="admit").should_halt)
 
+    def anr_check(self, build, day, life=None, *, stage="hop", base_life=(3, 684)):
+        """`day` is (ANR installs, installs) in 24 hours, `life` the same since the first session."""
+        rows = [firebase_row(build, anr_installs=day[0], installs=day[1]), firebase_row("1877", anr_installs=3, installs=684)]
+
+        def read(_project, sql):
+            if "history_installs" not in sql:
+                return rows
+            # Two ANRs on one install count once.
+            self.assertIn("COUNT(DISTINCT IF(kind='anr', install, NULL)) AS history_anr_installs", sql)
+            if isinstance(life, Exception):
+                raise life
+            return [dict(build=b, history_anr_installs=a, history_installs=n)
+                    for b, (a, n) in ((build, day if life is None else life), ("1877", base_life))]
+
+        return health.check_android_crashlytics(build, stage=stage, baseline_build=None, env={}, bq_query=read)
+
+    def test_android_anr_halts_from_two_installs_and_one_holds(self):
+        for day, action in (((1, 28), "hold"), ((2, 28), "halt"), ((3, 684), "proceed"), ((1, 66), "hold"),
+                            ((1, 67), "proceed"), ((2, 10), "halt"), ((2, 134), "proceed")):
+            for stage in ("admit", "hop"):
+                with self.subTest(day=day, stage=stage):
+                    self.assertEqual(self.anr_check("1932", day, stage=stage).action, action)
+        client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1932", "userPerceivedCrashRate", 0, 200)])
+        verdict = self.evaluate(client, build="1932", rows=[
+            dict(firebase_row("1932", anr_installs=1, installs=28), history_anr_installs=1, history_installs=28)])
+        self.assertFalse(verdict.should_halt)
+        self.assertTrue(train.hop_held(verdict, 480))
+
+    def test_android_anr_hold_ends_with_new_installs_not_with_time(self):
+        self.assertEqual(self.anr_check("1932", (0, 28), (1, 40)).action, "hold")
+        self.assertEqual(self.anr_check("1932", (0, 28), (1, 67)).action, "proceed")
+        self.assertEqual(self.anr_check("1932", (1, 28), (2, 60)).action, "halt")
+        # The baseline covers the same period, so its longer history does not count against the candidate.
+        self.assertEqual(self.anr_check("1932", (1, 300), (20, 1000), base_life=(30, 2000)).action, "proceed")
+
+    def test_android_anr_history_without_data_holds_and_never_hides_a_fatal_breach(self):
+        for life in (RuntimeError("quota exceeded"), (0, 0)):
+            self.assertEqual(self.anr_check("1932", (0, 28), life).action, "hold")
+        self.assertEqual(self.anr_check("1932", (0, 0)).action, "hold")
+        rows = [firebase_row("1932", fatal_installs=2, installs=28)]
+        result = health.check_android_crashlytics(
+            "1932", stage="hop", baseline_build=None, env={},
+            bq_query=lambda _p, sql: 1 / 0 if "history_installs" in sql else rows)
+        self.assertEqual(result.action, "halt")
+
+    def test_android_1927_keeps_the_earlier_anr_rule(self):
+        self.assertEqual(self.anr_check("1927", (1, 28), RuntimeError("must not be read")).action, "halt")
+        self.assertEqual(self.anr_check("1927", (0, 28), RuntimeError("must not be read")).action, "proceed")
+
     def test_credential_error_does_not_look_like_zero_crashes(self):
         client = FakePlayVitalsClient()
         verdict = health.evaluate_build("android", "1783", stage="admit", env={"TRAIN_HEALTH_OVERRIDE": "reason"},

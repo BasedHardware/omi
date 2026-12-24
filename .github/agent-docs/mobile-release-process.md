@@ -549,6 +549,12 @@ tables in `firebase_sessions` and `firebase_crashlytics` (project
 before a session arrives. Compare distinct affected installs against the higher
 of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
 the reference for 1776 and 1783. Below 20 installs a rate breach holds.
+Builds after 1927 halt on ANRs only when at least two installs are affected and
+the share is over that limit, at any sample size. One affected install over the
+limit holds. On a hop both shares count from the candidate's first session (at
+most 14 days), so the hold ends when new installs lower the share, not when the
+ANR turns a day old. Admission keeps the 24-hour window. A failed history read
+holds, and it never hides a fatal breach.
 Initial admission may have zero non-test sessions. A hop requires non-test
 sessions. Both tables must have a Firebase receipt (`received_timestamp`)
 within 120 minutes. A delayed report counts for feed freshness. Its original
