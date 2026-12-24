@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import count
+import json
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -253,7 +254,78 @@ def test_fail_closed_on_bad_scrape(harness, loopback, fault):
     assert len(loopback.calls) == 1
 
 
+class ControlPlane:
+    """Model kubectl reads and record the actual rollback/cleanup command sequence."""
+
+    def __init__(self, phase, inventory):
+        self.inventory = inventory
+        self.cleanup = phase == 'cleanup'
+        self.parked = self.cleanup
+        self.events = []
+
+    def hpa(self):
+        suffix = '' if self.cleanup else '_minus_one'
+        metrics = [
+            {
+                'external': {
+                    'metric': {'name': m['name']['as'] + suffix},
+                    'target': {'type': 'AverageValue', 'averageValue': f'{target}m'},
+                }
+            }
+            for m, target in ops.CANARY_TARGETS
+        ]
+        return {
+            'metadata': {'resourceVersion': '1'},
+            'spec': {
+                'scaleTargetRef': {'name': ops.MAIN},
+                'metrics': metrics,
+                'minReplicas': 3 if self.cleanup else 2,
+                'maxReplicas': 12 if self.cleanup else 11,
+            },
+            'status': {'currentMetrics': metrics},
+        }
+
+    def command(self, verb, resource, *args, **kwargs):
+        if verb == 'get':
+            if resource == 'hpa':
+                return json.dumps(self.hpa())
+            name = args[1].split('=')[1] if resource == 'pods' else args[0]
+            targets = [p for p in self.inventory.values() if p['metadata']['labels'][ops.INSTANCE] == name]
+            replicas = 0 if name == ops.PB and self.parked else len(targets)
+            if resource == 'pods':
+                return json.dumps({'items': targets[:replicas]})
+            assert resource == 'deployment'
+            return json.dumps(
+                {
+                    'spec': {
+                        'replicas': replicas,
+                        'template': targets[0] if targets else {},
+                        'strategy': {'rollingUpdate': {'maxSurge': 0}},
+                    }
+                }
+            )
+        if (verb, resource) == ('patch', 'deployment'):
+            assert args[0] == ops.PB and json.loads(args[-1])['spec']['replicas'] == 0
+            self.parked = True
+            self.events.append('park')
+        elif verb == 'scale':
+            assert self.parked and args[0] == ops.PB
+            self.parked = False
+            self.events.append('restart')
+        elif (verb, resource) == ('patch', 'hpa'):
+            assert self.parked and json.loads(args[-1])['spec']['maxReplicas'] == 12
+            self.events.append('restore')
+        elif verb == 'delete':
+            assert self.cleanup and resource == 'deployment/' + ops.PB
+            self.events.append('delete')
+        else:
+            assert verb == 'rollout' and resource == 'status'
+
+
 def bind_phase(harness, monkeypatch, phase, inventory):
+    cluster = ControlPlane(phase, inventory)
+    monkeypatch.setattr(ops, 'kubectl', cluster.command)
+    monkeypatch.setattr(ops, 'active_rule', lambda: {'active': cluster.cleanup, 'rollout_percentage': 100})
     serials = count()
 
     def send(request):
@@ -263,6 +335,7 @@ def bind_phase(harness, monkeypatch, phase, inventory):
         return reader.Reader(lambda _: evidence, harness.ledger).read(request)
 
     monkeypatch.setattr(ops, 'private_read', send)
+    return cluster
 
 
 def test_watch_rebaseline_same_uid_and_stop_restarted_trial(harness, loopback, monkeypatch):
@@ -287,18 +360,6 @@ def test_watch_rebaseline_same_uid_and_stop_restarted_trial(harness, loopback, m
         restart, step.windows = next(frames)
         inventory['primary'] = pod(restart=restart)
 
-    def deployment(name):
-        return {
-            'replicas': 1,
-            'template': inventory['primary' if name == ops.MAIN else 'trial'],
-            'strategy': {'rollingUpdate': {'maxSurge': 0}},
-        }
-
-    metrics = [{'external': {'metric': {'name': m['name']['as'] + '_minus_one'}}} for m, _ in ops.CANARY_TARGETS]
-    monkeypatch.setattr(ops, 'hpa', lambda: {'status': {'currentMetrics': metrics}, 'spec': {}})
-    monkeypatch.setattr(ops, 'scale_plan', Mock())
-    monkeypatch.setattr(ops, 'pods', lambda name: [deployment(name)['template']])
-    monkeypatch.setattr(ops, 'deployment', deployment)
     monkeypatch.setattr(ops, 'private_read', transport)
     advance(0)
     harness.clock.sleep = advance
@@ -308,7 +369,6 @@ def test_watch_rebaseline_same_uid_and_stop_restarted_trial(harness, loopback, m
         return 'clean' if len(deltas) == 3 else 'sampling'
 
     monkeypatch.setattr(ops, 'decision', decide)
-    monkeypatch.setattr(ops, 'active_rule', lambda: {'active': False})
     monkeypatch.setattr(ops, 'admission_time', lambda ready: START + 1)
     monkeypatch.setattr(ops, 'server', lambda elapsed: {})
     assert ops.observe(START) == 'clean'
@@ -322,7 +382,7 @@ def test_watch_rebaseline_same_uid_and_stop_restarted_trial(harness, loopback, m
 @pytest.mark.parametrize('case', ['cutoff', 'loss', 'restart', 'partial', 'no_progress'])
 def test_independent_rollback_requires_fresh_unboosted_work(harness, loopback, monkeypatch, case):
     inventory = {'fresh': pod('fresh', trial=True)}
-    bind_phase(harness, monkeypatch, 'rollback', inventory)
+    cluster = bind_phase(harness, monkeypatch, 'rollback', inventory)
     # The watch grant is revoked or its absolute window has ended. Rollback
     # must not depend on the watcher or its approval still being present.
     previous = pod('old', trial=True, boosted=True)
@@ -337,8 +397,6 @@ def test_independent_rollback_requires_fresh_unboosted_work(harness, loopback, m
     with pytest.raises(Refused):
         harness.reader.read(req)
     loopback.body = pump(0, 2) + pump(1)
-    park = Mock()
-    restore = Mock()
 
     def tick(_):
         if case == 'restart':
@@ -347,45 +405,29 @@ def test_independent_rollback_requires_fresh_unboosted_work(harness, loopback, m
             loopback.body = pump(0, 4) + ('' if case == 'partial' else pump(1))
 
     harness.clock.sleep = tick
-    monkeypatch.setattr(ops, 'park', park)
-    monkeypatch.setattr(ops, 'exchange', restore)
-    monkeypatch.setattr(ops, 'active_rule', lambda: {'active': False})
-    monkeypatch.setattr(ops, 'kubectl', Mock())
-    monkeypatch.setattr(ops, 'scale_plan', Mock())
-    monkeypatch.setattr(ops, 'hpa', lambda: {'spec': {}})
-    monkeypatch.setattr(ops, 'deployment', lambda name: {'template': inventory['fresh']})
-    monkeypatch.setattr(ops, 'pods', lambda name: list(inventory.values()))
     if case in ('loss', 'cutoff'):
         ops.execute('rollback', 0, 0)
-        restore.assert_called_once_with(False)
+        assert cluster.events == ['park', 'restart', 'park', 'restore']
         assert len(loopback.calls) == 3
     else:
         with pytest.raises(Refused):
             ops.execute('rollback', 0, 0)
-        restore.assert_not_called()
-    assert park.call_count == 2
+        assert cluster.events == ['park', 'restart', 'park']
 
 
 def test_cleanup_separate_approval_checks_every_primary(harness, loopback, monkeypatch):
     inventory = {str(i): pod(str(i), boosted=True) for i in range(3)}
-    bind_phase(harness, monkeypatch, 'cleanup', inventory)
+    cluster = bind_phase(harness, monkeypatch, 'cleanup', inventory)
     loopback.body = pump(0, boosted=True) + pump(1, boosted=True)
-    command = Mock()
-    monkeypatch.setattr(ops, 'active_rule', lambda: {'active': True, 'rollout_percentage': 100})
-    monkeypatch.setattr(ops, 'kubectl', command)
-    monkeypatch.setattr(ops, 'scale_plan', Mock())
-    monkeypatch.setattr(ops, 'hpa', lambda: {'spec': {}})
-    monkeypatch.setattr(ops, 'pods', lambda name: list(inventory.values()) if name == ops.MAIN else [])
-    monkeypatch.setattr(ops, 'deployment', lambda name: {'replicas': 3 if name == ops.MAIN else 0})
     with pytest.raises(Refused, match='hold_two_hours'):
         ops.execute('cleanup', START, 0)
     assert not loopback.calls
     inventory['2']['metadata']['deletionTimestamp'] = 'terminating'
     with pytest.raises(Refused):
         ops.execute('cleanup', START - 7200, 0)
-    command.assert_not_called()
+    assert not cluster.events
     inventory['2']['metadata'].pop('deletionTimestamp')
     calls = len(loopback.calls)
     ops.execute('cleanup', START - 7200, 0)
     assert len(loopback.calls) - calls == 3
-    command.assert_called_once()
+    assert cluster.events == ['delete']
