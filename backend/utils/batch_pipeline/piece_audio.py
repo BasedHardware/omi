@@ -13,6 +13,9 @@ from utils.other import storage
 from utils.sync.merge_audio import pcm16_16k_slice
 
 TOLERANCE = 0.001
+# Encoding is the largest part of a save's CPU. Effort 5 takes about half the CPU of libopus's own 9, at the same size
+# and nearly the same sound.
+OPUS_COMPLEXITY = 5
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
@@ -47,9 +50,7 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 
-def compare(
-    bucket, name: str, timestamp: float, samples: int, pcm: bytes | None = None, opus: bytes = b''
-) -> str | int | None:
+def compare(bucket, name: str, timestamp: float, samples: int, pcm: bytes | None = None) -> str | int | None:
     """A match, a conflict, the number of samples to skip, or None for a free name.
 
     Audio is skipped only when its hash is the stored object's. A stored object that is longer, or has
@@ -71,9 +72,13 @@ def compare(
         # A name is rounded to a millisecond, so audio on another clock can share it.
         same = delta < 0.5 / 16000 and stored.get('pcm_sha256') == hashlib.sha256(pcm[: 2 * held]).hexdigest()
         return held if same else 'conflict'
-    digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
-    known = {stored.get('pcm_sha256'), stored.get('sha256')} - {None}
-    return 'present' if delta <= TOLERANCE and held == samples and known & digests else 'conflict'
+    if delta > TOLERANCE or held != samples:
+        return 'conflict'
+    if known := stored.get('pcm_sha256'):
+        return 'present' if known == hashlib.sha256(pcm).hexdigest() else 'conflict'
+    # Live capture and older saves kept only the hash of their own encoding, made at libopus's default effort.
+    known = stored.get('sha256')
+    return 'present' if known and known == hashlib.sha256(storage.encode_pcm_to_opus(pcm)).hexdigest() else 'conflict'
 
 
 def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple[str, str]:
@@ -104,10 +109,10 @@ def store(
 def _store_at(
     bucket, uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
 ) -> str | int:
-    opus = storage.encode_pcm_to_opus(pcm)
+    opus = storage.encode_pcm_to_opus(pcm, complexity=OPUS_COMPLEXITY)
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
-    if (found := compare(bucket, other, timestamp, samples, pcm, opus)) is not None:
+    if (found := compare(bucket, other, timestamp, samples, pcm)) is not None:
         return found
     blob = bucket.blob(name)
     blob.metadata = {
@@ -127,7 +132,7 @@ def _store_at(
         except PreconditionFailed:
             pass
     # Refused because the name exists: that alone never counts as saved. One that vanished since is retried.
-    found = compare(bucket, name, timestamp, samples, pcm, opus)
+    found = compare(bucket, name, timestamp, samples, pcm)
     if found is None:
         raise ConnectionError('stored piece vanished during its write')
     return found

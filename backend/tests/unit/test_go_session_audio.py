@@ -232,7 +232,7 @@ def world(monkeypatch):
     monkeypatch.setattr(go_session_audio, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(go_session, '_call', world.workerd)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: world.bucket)
-    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: b'opus' + pcm)
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', _encode)
     project = lambda uid, cid, _row, on_listing: (on_listing(), world.projected.append((uid, cid)))
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', project)
     monkeypatch.setattr(record_projection_jobs, 'mark_due', lambda uid, cid: world.relisted.append((uid, cid)))
@@ -276,6 +276,11 @@ def test_audio_files_never_stand_in_for_the_stored_objects(world):
     assert set(world.stored) == {'1790000000.000', '1790000010.000'}
 
 
+def _encode(pcm, complexity=9):
+    """Like libopus, the bytes depend on the effort. 9 is its default."""
+    return b'opus%d' % complexity + pcm
+
+
 def stored_metadata(world, **changes):
     """What a save of the first piece stores, with some fields changed or, for None, missing."""
     save()
@@ -289,6 +294,7 @@ def stored_metadata(world, **changes):
 
 OTHER_AUDIO = {
     'other content': {'sha256': 'x', 'pcm_sha256': 'y'},
+    'other content in an older save': {'sha256': 'x', 'pcm_sha256': None},
     'other content, shorter': {'v2_samples': '80000'},
     'a longer recording': {'v2_samples': '160001'},
     'another start': {'v2_start': '1789999999.9'},
@@ -319,7 +325,12 @@ def test_an_object_without_any_metadata_is_a_conflict(world):
 
 
 def test_live_capture_audio_with_the_same_encoded_bytes_counts_as_saved(world):
-    stored_metadata(world, pcm_sha256=None)
+    """Live capture keeps only the hash of its own encoding, which a save makes at another effort."""
+    ours = stored_metadata(world, pcm_sha256=None)
+    samples = int(world.bucket.metadata[ours]['v2_samples'])
+    theirs = hashlib.sha256(_encode(b'\x01\x00' * samples)).hexdigest()
+    assert world.bucket.metadata[ours].pop('sha256') != theirs
+    world.bucket.metadata[ours]['sha256'] = theirs
     assert save() == {'present': 1, 'stored': 1, 'saved': 1}
 
 
@@ -596,6 +607,20 @@ def test_a_v3_card_plays_the_audio_saved_on_its_hidden_recording(world, monkeypa
     parts = audio.playback_snapshot(UID, visible)['_v3_playback_parts']
     assert [part['recording_id'] for part in parts] == [CID]
     assert parts[0]['intervals'] == [(1.0, 12.0)] and parts[0]['source']['chunk_timestamps'] == [START, START + 10]
+
+
+def test_a_failed_listing_leaves_the_session_owed(world, monkeypatch):
+    """Nothing drains the list repair queue in production, so only another save can make the recording play."""
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing: 'error')
+    with pytest.raises(GoAdmissionUnavailable) as raised:
+        save()
+    assert go_session_audio.transient(raised.value) and len(world.stored) == 2 and not world.finished
+    listed = []
+    monkeypatch.setattr(
+        go_session_audio, 'persist_sync_playback', lambda _uid, cid, *_args, on_listing: listed.append(cid)
+    )
+    assert save() == {'present': 2, 'saved': 1}
+    assert listed == [CID] and world.finished
 
 
 def _post(payload):

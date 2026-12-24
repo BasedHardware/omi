@@ -475,7 +475,10 @@ class _Save:
             # Before the wake below rebuilds a v3 card from the row.
             _mark_synced(self.client, self.uid, self.session, self.target)
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
-        persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc)
+        if persist_sync_playback(self.uid, self.target, self.row, on_listing=LISTINGS.inc) == 'error':
+            raise GoAdmissionUnavailable(
+                'playback list not written'
+            )  # The session stays owed, and the next save lists.
 
 
 def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tuple[str | None, dict[str, int]]:
