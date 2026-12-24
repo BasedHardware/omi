@@ -65,7 +65,12 @@ from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversations_v3_row_codec import ESTIMATE_MARK
-from database import batch_pipeline_purge, conversation_batch_purge_jobs as batch_purge_jobs, legal_holds
+from database import (
+    batch_go_privacy,
+    batch_pipeline_purge,
+    conversation_batch_purge_jobs as batch_purge_jobs,
+    legal_holds,
+)
 from database.firestore_write_probe import suspend_committed_write_count
 from utils import cloud_tasks
 from utils.other import storage
@@ -3192,8 +3197,8 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
     return counts
 
 
-# The account gate kind storage's audio-deletion helpers take; held here, theirs nests in it.
-AUDIO_GATE_KIND = 'audio_conversation_deletion'
+class AudioPurgeGoWaiting(RuntimeError):
+    """Go Batch still holds speech for this recording that no card shows yet, or could not be asked."""
 
 
 class AudioPurgeIntakesPending(RuntimeError):
@@ -3219,8 +3224,15 @@ def purge_audio(uid, rid):
     idempotent and the pending bit clears last.
     """
     _assert_erasure_permitted(uid)
+    go_sources = store.go_purge_sources(uid, rid)
+    if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
+        metrics.AUDIO_PURGES.labels('go_waiting').inc()
+        raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
     claim = store.claim_audio_purge(
-        uid, rid, defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured()
+        uid,
+        rid,
+        defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
+        go_closed=go_sources,
     )
     if not claim:
         return
@@ -3242,20 +3254,23 @@ def purge_audio(uid, rid):
         except Exception:
             metrics.AUDIO_PURGES.labels('intakes_failed').inc()
             raise
-    # One account gate spans every irreversible blob deletion: canonical packs, the recording's raw
-    # prefixes and each donor's. Its acquisition re-checks the hold transactionally, and while it runs
-    # place_legal_hold refuses, so no hold can land between the canonical and the prefix deletes.
+    # One account gate spans every irreversible blob deletion: the chunks saved for Go Batch under each merged
+    # source, each donor's prefixes, canonical packs and the recording's raw prefixes. Its acquisition
+    # re-checks the hold transactionally, and while it runs place_legal_hold refuses, so no hold can land
+    # between the canonical and the prefix deletes.
+    # The recording comes last: a merge copy that is still running needs its source, so once the sources are
+    # gone nothing new can reach the recording. The claim owes later erasures for a copy already under way.
     # The storage helpers' own audio gate nests in this one (same uid and kind) rather than releasing it.
     try:
         with storage.audio_purge_gate(uid):
-            if claim.donor_ids:
-                # A merge target's retained donors served only this recording, as a user delete erases them:
-                # their canonical packs with the recording's, then each donor's own prefixes.
-                storage.delete_privacy_conversation_audio(uid, rid, source_ids=list(claim.donor_ids))
-                for donor in claim.donor_ids:
-                    storage.delete_conversation_audio_files(uid, donor)
-            else:
-                storage.delete_privacy_conversation_audio(uid, rid)
+            for source in claim.go_source_ids:
+                storage.delete_conversation_chunks(uid, source)
+            # A merge target's retained donors served only this recording, as a user delete erases them:
+            # each donor's own prefixes, then their canonical packs with the recording's.
+            for donor in claim.donor_ids:
+                storage.delete_conversation_audio_files(uid, donor)
+            packs = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
+            storage.delete_privacy_conversation_audio(uid, rid, **packs)
     except legal_holds.LegalHoldActive:
         metrics.AUDIO_PURGES.labels('held').inc()
         raise
@@ -3263,6 +3278,8 @@ def purge_audio(uid, rid):
     if claim.donor_ids:
         # The donor list is the last identifier the erase needed; it goes with the pending bit.
         done[store.AUDIO_PURGE_DONORS_FIELD] = []
+    if claim.go_source_ids:
+        done[store.AUDIO_PURGE_GO_SOURCES_FIELD] = []
     conversations_db.update_conversation(uid, rid, done)
     metrics.AUDIO_PURGES.labels('erased').inc()
 
