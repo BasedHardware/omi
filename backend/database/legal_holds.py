@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
 from uuid import uuid4
 
-from google.api_core.exceptions import Aborted, Cancelled, ClientError
+from google.api_core.exceptions import Aborted, GoogleAPICallError
 from google.cloud.firestore_v1 import transactional
 
 from database import rpc_deadline
@@ -43,6 +43,8 @@ _ERASE_GATE_MAX_SECONDS = 60
 _ERASE_GATE_SECONDS = 20.0
 # Connect and read each get this long, so one erase call fits twice inside the gate.
 ERASE_RPC_SECONDS = 5.0
+# The server refused the request, so it cannot land later. A timeout or cancellation proves nothing.
+_REFUSED_ERASE_CODES = frozenset({400, 401, 403, 404, 409, 412, 429})
 LEGAL_HOLD_SCHEMA_VERSION = "legal_hold.v1"
 LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION = "legal_hold_deletion_gate.v1"
 _AUTHORIZED_ISSUERS = frozenset({"admin", "legal_hold_service"})
@@ -311,8 +313,8 @@ def background_erase_request(uid: str) -> Iterator[None]:
     erase.unanswered = True
     try:
         yield
-    except ClientError as error:
-        erase.unanswered = isinstance(error, Cancelled)
+    except GoogleAPICallError as error:
+        erase.unanswered = error.code not in _REFUSED_ERASE_CODES
         raise
     erase.unanswered = False
 
