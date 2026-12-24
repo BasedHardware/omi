@@ -19,10 +19,11 @@ Firestore cannot prove that Go finished an upload, so ``--go-done`` lists the se
 
 Dry run by default; prints totals only, and reads transcripts just to count words. The Home counts are what this write
 changes at once: relevance can still hide a card when its notes are written. ``--max-usd`` stops before the recording
-whose estimate would pass it; the estimate pays for every pass a card may take, the automatic retry included. ``--apply`` needs it, and a private log
-outside any repository, written before each commit; ``--undo LOG`` puts back every field that nothing changed
-since, and nothing on a conversation deleted since. Create the ``--stop-file`` to stop a run before its next recording. Repaired rows no longer match, so a
-run can be repeated.
+whose estimate would pass it; the estimate pays for every pass a card may take, the automatic retry included.
+``--apply`` needs it, and a private log outside any repository, written before each commit; ``--undo LOG`` puts back
+every field that nothing changed since, and nothing on a conversation deleted since. Create the ``--stop-file`` to stop
+a run before its next recording. A run also stops when it cannot tell whether a logged change was committed. Repaired
+rows no longer match, so a run can be repeated.
 """
 
 import argparse
@@ -417,12 +418,12 @@ def run(client, *, since, until, limit, apply, max_usd=None, proof=None, record=
             )
         except Exception as error:  # One bad row must not hide the totals of the rest.
             outcome, counts = 'error_' + type(error).__name__, Counter()
-        if outcome == 'over_budget':
+        # Once logged, only a clean answer proves what was written. The client re-sends a commit whose answer was lost,
+        # and may run this again after its own write, which then looks like a skip. Going on could pass --limit.
+        unknown = bool(plan) and outcome != done
+        if outcome == 'over_budget' and not unknown:
             stopped = 'max_usd'
             break
-        # An error after the log line may follow a commit, so its plan counts as spent and the run ends: going on
-        # could pass --limit.
-        unknown = outcome.startswith('error_') and bool(plan)
         spent += plan.get('micro_usd', counts['estimated_micro_usd'])
         outcomes[outcome] += 1
         totals.update(counts)
@@ -581,7 +582,7 @@ def main(argv=None):
     else:
         report = run(client, **options)
     print(json.dumps(report, sort_keys=True))
-    return 1 if 'error_' in json.dumps(report) or report['stopped_by'] == 'outside_message' else 0
+    return 1 if 'error_' in json.dumps(report) or report['stopped_by'] in {'outside_message', 'unknown_outcome'} else 0
 
 
 if __name__ == '__main__':

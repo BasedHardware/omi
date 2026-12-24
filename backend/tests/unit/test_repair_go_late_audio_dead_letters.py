@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.api_core.exceptions import Aborted
 from google.cloud import firestore
 
 from config import listen_reconnect
@@ -424,6 +425,57 @@ def test_undo_leaves_a_conversation_deleted_since_and_its_attention_item(monkeyp
         assert (report['documents_restored'], report['documents_left']) == (1, 2)
 
 
+@pytest.mark.parametrize('how', ['tombstone', 'deleted', 'erased'])
+@pytest.mark.parametrize('gone', [ROW, CARD])
+def test_undo_refuses_a_delete_that_lands_between_its_read_and_its_write(monkeypatch, tmp_path, gone, how):
+    client, path = store(), tmp_path / 'writes.jsonl'
+    with repair.open_log(path) as log:
+        go(client, record=repair.recorder(log))
+    begin, before, commits, loose = client.transaction, {}, [], []
+
+    def delete():
+        if how == 'tombstone':
+            client.rows[('users', 'u', 'deleted_conversations', gone[-1])] = {}
+        elif how == 'erased':
+            del client.rows[gone]
+        else:
+            client.rows[gone]['deleted'] = True
+
+    def raced(*args, **kwargs):
+        stored = {key: dict(value) for key, value in client.rows.items()}
+        transaction = begin(*args, **kwargs)
+        commit = transaction._commit
+
+        def conflict():
+            commits.append(1)
+            if len(commits) == 1:  # Firestore drops the writes: a document this transaction read has changed.
+                client.rows.clear()
+                client.rows.update(stored)
+                delete()
+                before.update({key: dict(value) for key, value in client.rows.items()})
+                transaction.has_written = False
+                raise Aborted('contention')
+            commit()
+
+        transaction._commit, transaction._max_attempts = conflict, 5  # As in the client.
+        return transaction
+
+    get = type(client.document('a/b')).get
+
+    def seen(ref, transaction=None, **kwargs):
+        if transaction is None:
+            loose.append(ref.path)
+        return get(ref, transaction, **kwargs)
+
+    monkeypatch.setattr(client, 'transaction', raced)
+    monkeypatch.setattr(type(client.document('a/b')), 'get', seen)
+    repair.undo(client, path.read_text().splitlines(), apply=True)
+    assert len(commits) == 2 and loose == []  # Firestore only notices a change to what the transaction read.
+    assert client.rows.get(gone) == before.get(gone)
+    item = next(key for key in client.rows if 'processing_attention_items' in key)
+    assert client.rows[item] == before[item]
+
+
 def test_log_line_precedes_the_write():
     client = store()
 
@@ -612,11 +664,19 @@ def test_the_cost_covers_two_passes_and_a_full_automatic_retry():
     assert tenths(5) == round(notes(5))
 
 
-def test_a_commit_without_an_answer_ends_the_run_and_counts_as_spent(settings, monkeypatch):
+@pytest.mark.parametrize(
+    'answer, outcome',
+    [
+        (ConnectionError(), 'error_ConnectionError'),
+        # The client re-sent a commit that had landed, was told Aborted, and ran the transaction again.
+        (Aborted('the transaction is no longer valid'), 'skipped_already_repaired'),
+    ],
+)
+def test_a_commit_without_an_answer_ends_the_run_and_a_rerun_is_safe(settings, monkeypatch, answer, outcome):
     client = store()
     one = go(client, apply=False)['estimated_usd']
     settings.jobs = 3
-    begin = client.transaction
+    begin, answers = client.transaction, [answer]
 
     def lost(*args, **kwargs):
         transaction = begin(*args, **kwargs)
@@ -624,17 +684,23 @@ def test_a_commit_without_an_answer_ends_the_run_and_counts_as_spent(settings, m
 
         def committed_unheard():
             commit()
-            raise ConnectionError
+            transaction.has_written = False
+            if answers:
+                raise answers.pop()
 
-        transaction._commit = committed_unheard
+        transaction._commit, transaction._max_attempts = committed_unheard, 5  # As in the client.
         return transaction
 
     monkeypatch.setattr(client, 'transaction', lost)
     lines = []
     report = go(client, limit=2, record=lambda *line: lines.append(line))
     assert client.rows[ROW]['finalization_status'] == 'completed' and len(lines) == 1
-    assert report['recordings'] == {'error_ConnectionError': 1}
+    assert report['recordings'] == {outcome: 1}
     assert report['stopped_by'] == 'unknown_outcome' and report['estimated_usd'] == one
+    after = {path: dict(value) for path, value in client.rows.items()}
+    report = go(client, record=lambda *line: lines.append(line))
+    assert report['recordings'] == {'skipped_already_repaired': 3} and report['stopped_by'] is None
+    assert client.rows == after and len(lines) == 1 and report['estimated_usd'] == 0
 
 
 def test_a_failed_check_after_the_commit_ends_the_run(settings, monkeypatch):
