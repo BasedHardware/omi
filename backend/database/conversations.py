@@ -4240,13 +4240,11 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
 def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False, merge_claim=None):
     """Delete a conversation and every subcollection underneath it.
 
-    ``merged_into`` names the row a merge moved the words to. For it and ``erase_later`` see ``delete_document``.
+    ``delete_document`` checks the merge claim and schedules deferred audio erasure in the same commit when requested.
 
-    Firestore does not cascade, and a conversation owns more than ``photos``: the per-provider
-    post-processing transcripts (verbatim segment text), the Hume emotion predictions, and the
-    analytics marker. Purging only photos left those behind as data no query can reach — not even
-    the account-deletion wipe, which walks *existing* documents and never sees a deleted parent.
-    Children are enumerated live, so a subcollection added later is purged too.
+    Firestore deletes do not cascade. Enumerate all children, including photos, provider transcripts,
+    Hume predictions and analytics markers. Once the parent is gone, even the account wipe cannot
+    find these records because it walks existing documents.
     """
     speaker_auto_enroll.retract_conversation(uid, conversation_id, firestore_client=db)
     try:
