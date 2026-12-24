@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("check_pipeline_change_notes_retention.py")
 SPEC = importlib.util.spec_from_file_location("check_pipeline_change_notes_retention", SCRIPT)
@@ -78,12 +79,16 @@ class RetentionTests(unittest.TestCase):
             _git(root, "add", "-A")
             _git(root, "commit", "-q", "-m", "base")
 
-            def run(base: str = "HEAD~1") -> tuple[int, str]:
+            def run(base: str = "HEAD~1", event: str = "pull_request") -> tuple[int, str]:
                 stderr = io.StringIO()
                 cwd = os.getcwd()
                 os.chdir(root)
                 try:
-                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                    with (
+                        contextlib.redirect_stdout(io.StringIO()),
+                        contextlib.redirect_stderr(stderr),
+                        mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
+                    ):
                         code = retention.main(["--base", base])
                 finally:
                     os.chdir(cwd)
@@ -106,6 +111,9 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn(f"git rm \\\n  {retention.CHANGES_DIR}/2026-10-01-old-000.md", stderr)
             self.assertNotIn("2026-12-02-new.md", stderr)
+            # Main can reach the cap after the pull request passed. That must not eject a queue entry or turn main red.
+            for event in ("merge_group", "push"):
+                self.assertEqual(run(event=event), (0, stderr))
 
     def test_missing_changes_dir_in_sparse_checkout_lists_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

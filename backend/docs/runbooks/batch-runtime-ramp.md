@@ -132,8 +132,20 @@ Deploy in this order:
    this need a [backfill](../../../backend-go/deploy/workerd/README.md).
 
 `omi_go_session_audio_sessions_total{outcome=~"row_sync_off_.*"}` counts saves refused because the conversation's
-row has cloud sync off: `created` by Go, live and `joined` by Go, or `merged` from Go recordings. Those recordings
-have no player, and their staged copies expire.
+row has cloud sync off. Those recordings have no player, and their staged copies expire. Before it refuses, a save
+corrects an off that only an old summary's default can have written, and saves as usual (`corrected_rows` in its log
+line). The label says why an off stayed:
+
+| Label | The off stays because |
+| --- | --- |
+| `joined`, `merged` | Go did not create the row: it was a live recording, or the session was merged into another row |
+| `merged_sources`, `other_writer` | Another recording was merged into the row, or an assignment wrote to it |
+| `other_speech`, `unattributed`, `no_words` | A line is not from this session's pieces, carries no piece, or there is none |
+| `unproven` | Some lines are from pieces that were settled earlier, and `workerd` is too old to confirm they are this session's. Install the new one; the next save looks again |
+| `disabled` | `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` is false. That stops new corrections and undoes none |
+
+`unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
+nothing is stored there.
 
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
 (`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
