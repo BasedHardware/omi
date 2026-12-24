@@ -12,12 +12,14 @@ Future<bool> applyPendantRecordingChoice({
   required bool wasPaused,
   required bool Function() isCurrent,
   required Future<bool?> Function() readMuted,
+  bool retry = false,
 }) async {
   bool ready() =>
       isCurrent() &&
       prefs.omiButtonActionsEnabled &&
-      capture.liveCaptureSource == 'omi' &&
-      capture.recordingDevice?.id == deviceId;
+      capture.recordingDevice?.id == deviceId &&
+      (capture.liveCaptureSource == 'omi' ||
+          (retry && (manual || wasPaused) && capture.canRetryPendantControl(deviceId)));
   if (!ready() || capture.isPaused != wasPaused) return false;
   try {
     if (manual != wasPaused) {
@@ -30,7 +32,13 @@ Future<bool> applyPendantRecordingChoice({
     if (!ready() || capture.isPaused != manual) return false;
     if (await readMuted().timeout(const Duration(seconds: 2)) != manual) return false;
     if (!ready() || capture.isPaused != manual) return false;
-    return !manual || await prefs.saveDoubleTapAction(1);
+    if (!manual) return capture.liveCaptureSource == 'omi';
+    if (capture.liveCaptureSource == null) {
+      // Retry restored the mute without opening an audio session. A double
+      // tap can now start the idle pendant through the normal Resume path.
+      if (!await capture.restorePausedPendantButton(deviceId) || !ready()) return false;
+    }
+    return await prefs.saveDoubleTapAction(1);
   } catch (_) {
     // The choice screen stays open and offers a retry.
     return false;

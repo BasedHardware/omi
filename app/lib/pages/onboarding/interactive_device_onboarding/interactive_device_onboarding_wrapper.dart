@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/capture/capture_controller.dart' show PendantControlRecovery;
 import 'package:omi/services/capture/pendant_recording_choice.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/recording_choice_step.dart';
@@ -102,19 +103,22 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
   static const killSwitchFlag = 'mobile-onboarding-recording-choice-off';
   bool _checkingDevice = false;
   bool _applyingChoice = false;
+  OmiDeviceConnection? _failedChoiceLink;
 
   OmiDeviceConnection? _activePendant(String id) {
     final devices = context.read<DeviceProvider>();
     final capture = _captureProvider;
-    if (!devices.isConnected ||
+    if (capture == null ||
+        !devices.isConnected ||
         devices.connectedDevice?.id != id ||
-        capture?.recordingDevice?.id != id ||
-        capture?.liveCaptureSource != 'omi' ||
+        capture.recordingDevice?.id != id ||
         !SharedPreferencesUtil().omiButtonActionsEnabled) {
       return null;
     }
     final connection = ServiceManager.instance().device.connectionFor(id);
-    return connection is OmiDeviceConnection ? connection : null;
+    if (connection is! OmiDeviceConnection) return null;
+    if (capture.liveCaptureSource == 'omi') return connection;
+    return identical(connection, _failedChoiceLink) && capture.canRetryPendantControl(id) ? connection : null;
   }
 
   Future<void> _afterPowerCycle() async {
@@ -156,8 +160,13 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
         wasPaused: wasPaused,
         isCurrent: () => mounted && link == _activePendant(id),
         readMuted: link.getCaptureMuted,
+        retry: identical(link, _failedChoiceLink),
       );
-      if (!mounted || !saved) return false;
+      if (!mounted) return false;
+      if (!saved) {
+        _failedChoiceLink = link;
+        return false;
+      }
       tour.recordingChoiceConfirmed(manual: manual);
       AnalyticsManager().deviceOnboardingStepCompleted(manual ? 'recording_on_demand' : 'recording_always_on');
       if (manual) AnalyticsManager().deviceOnboardingStepCompleted('double_press_config');

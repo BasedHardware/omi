@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
@@ -10,6 +11,14 @@ import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
+
+class _PendantWithButton extends ScriptedDeviceConnection {
+  final buttons = StreamController<List<int>>.broadcast(sync: true);
+
+  @override
+  Future<StreamSubscription?> getBleButtonListener({required void Function(List<int>) onButtonReceived}) async =>
+      buttons.stream.listen(onButtonReceived);
+}
 
 void main() {
   late Directory directory;
@@ -46,12 +55,13 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  Future<bool> chooseManual({bool connected = true}) => applyPendantRecordingChoice(
+  Future<bool> chooseManual({bool connected = true, bool retry = false}) => applyPendantRecordingChoice(
         prefs: SharedPreferencesUtil(),
         capture: world.controller,
         deviceId: pendant.id,
         wasPaused: false,
         manual: true,
+        retry: retry,
         isCurrent: () => connected,
         readMuted: () async => reportedMute,
       );
@@ -86,6 +96,75 @@ void main() {
     expect(muteWrites, isEmpty);
     expect(prefs.doubleTapAction, 2);
     expect(world.controller.isPaused, isFalse);
+  });
+
+  test('retry after a refused pause restores only the button until the next double tap', () async {
+    final link = _PendantWithButton();
+    addTearDown(link.buttons.close);
+    world.deviceConnection = link;
+    reportedMute = false;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    expect(world.controller.liveCaptureSource, isNull);
+    rejectMuteWrite = false;
+    expect(await chooseManual(), isFalse);
+    expect(await chooseManual(retry: true, connected: false), isFalse);
+    expect(await chooseManual(retry: true), isTrue);
+    expect(muteWrites, [true]);
+    expect(link.buttons.hasListener, isTrue);
+    expect(link.audioSubscriptionsOpened, 0);
+    expect(world.controller.isPaused, isTrue);
+    link.buttons.add([2, ...List.filled(11, 0)]);
+    await world.settle();
+    expect(muteWrites, [true, false]);
+    expect(world.controller.liveCaptureSource, 'omi');
+    expect(link.openAudioSubscriptions, 1);
+  });
+
+  test('retry cannot claim a working shortcut without a button listener', () async {
+    final prefs = SharedPreferencesUtil()..doubleTapAction = 2;
+    reportedMute = false;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    rejectMuteWrite = false;
+    expect(await chooseManual(retry: true), isFalse);
+    expect(world.controller.isPaused, isTrue);
+    expect(prefs.doubleTapAction, 2);
+    expect(world.deviceConnection!.openAudioSubscriptions, 0);
+  });
+
+  test('an explicit stop fences a pending retry', () async {
+    reportedMute = false;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    rejectMuteWrite = false;
+    await world.controller.stopStreamDeviceRecording();
+    expect(await chooseManual(retry: true), isFalse);
+    expect(muteWrites, isEmpty);
+  });
+
+  test('retrying resume needs the explicit Resume action after a rejected unmute', () async {
+    reportedMute = false;
+    expect(await chooseManual(), isTrue);
+    Future<bool> resume({required bool retry, required bool wasPaused}) => applyPendantRecordingChoice(
+          prefs: SharedPreferencesUtil(),
+          capture: world.controller,
+          deviceId: pendant.id,
+          wasPaused: wasPaused,
+          manual: false,
+          retry: retry,
+          isCurrent: () => true,
+          readMuted: () async => reportedMute,
+        );
+    rejectMuteWrite = true;
+    expect(await resume(retry: false, wasPaused: true), isFalse);
+    rejectMuteWrite = false;
+    expect(await resume(retry: true, wasPaused: false), isFalse);
+    expect(world.controller.isPaused, isTrue);
+    expect(await resume(retry: true, wasPaused: true), isTrue);
+    expect(muteWrites, [true, false]);
+    expect(world.controller.liveCaptureSource, 'omi');
+    expect(world.deviceConnection!.openAudioSubscriptions, 1);
   });
 
   test('missing hardware readback never reports success or unmutes', () async {
