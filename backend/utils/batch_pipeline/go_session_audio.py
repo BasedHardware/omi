@@ -362,7 +362,8 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
             outcome = 'row_sync_off'
         if outcome is None:
             try:
-                assert_batch_write_allowed(client, None, uid, conversation_ids=(target,))
+                # Explicitly live. Without a transaction this already never uses a remembered decision.
+                assert_batch_write_allowed(client, None, uid, conversation_ids=(target,), live=True)
                 work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline)
                 counts = work.counts
                 outcome, states = work.run(pieces)

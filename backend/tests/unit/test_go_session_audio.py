@@ -448,6 +448,7 @@ def test_an_account_being_deleted_gets_no_audio(world):
         patch.setattr(go_session_audio, 'assert_batch_write_allowed', blocked)
         assert save() == {'blocked': 1}
     assert world.stored == {} and world.fetches == [] and world.states == {} and world.finished == 0
+    assert blocked.call_args.kwargs['live'] is True
 
 
 def _later(*_args):
