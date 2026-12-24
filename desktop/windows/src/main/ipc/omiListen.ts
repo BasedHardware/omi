@@ -1,5 +1,6 @@
 import { ipcMain, WebContents, webContents } from 'electron'
 import WebSocket from 'ws'
+import { ListenRecovery } from './listenRecovery'
 import {
   LISTEN_HANDSHAKE_TIMEOUT_MS,
   LISTEN_RECONNECT_MAX_BYTES,
@@ -158,6 +159,9 @@ const REPLAY_TICK_MS = 500
 const REPLAY_TICK_BYTES = PCM_BYTES_PER_SECOND
 
 type Session = {
+  recovery?: ListenRecovery
+  checking?: boolean
+  copyFailed?: boolean
   ws: WebSocket
   ownerId: number
   source: 'mic' | 'system'
@@ -392,10 +396,11 @@ function recordDropped(reason: 'buffer_full' | 'session_stopped', droppedSeconds
 function killSession(id: string, s: Session, why: string): number {
   console.log(`[omi-listen] ${why} ${id} mode=${s.mode} (readyState=${s.ws.readyState})`)
   stopReplayTimer(s)
+  s.recovery?.close()
   let lostBytes = 0
   if (s.longReconnectBuffer) {
     lostBytes = s.droppedBytes
-    if (s.ws.readyState === WebSocket.OPEN) {
+    if (!s.closed && s.ws.readyState === WebSocket.OPEN) {
       // Stopped mid-replay: queue the rest ahead of the close frame. Pacing it would
       // keep this socket open beside the next conversation's, which the backend
       // cannot tell apart for one user.
@@ -417,6 +422,22 @@ function killSession(id: string, s: Session, why: string): number {
     /* ignore */
   }
   return pcmSeconds(lostBytes)
+}
+
+function pauseStorage(id: string, s: Session): void {
+  if (!s.recovery) return
+  s.closed = true
+  stopKeepalive(s)
+  stopReplayTimer(s)
+  // The in-flight tail is ambiguous. It remains playable locally.
+  s.inFlight = []
+  try {
+    s.recovery.pause()
+  } catch {
+    console.warn('[omi-listen] could not persist storage pause')
+  }
+  if (s.ws.readyState === WebSocket.OPEN) s.ws.close()
+  emit(s.ownerId, { sessionId: id, kind: 'storage-paused' })
 }
 
 function startSession(args: ListenStartArgs, owner: WebContents): void {
@@ -477,16 +498,29 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
 
   const longReconnectBuffer =
     resumed?.longReconnectBuffer ?? (mode === 'conversation' && args.longReconnectBuffer !== false)
-  const ws = new WebSocket(url, {
-    headers: byokSttHeaders(buildListenHeaders(args.token, args.deviceIdHash)),
-    ...(longReconnectBuffer ? { handshakeTimeout: LISTEN_HANDSHAKE_TIMEOUT_MS } : {})
-  })
+  const root = process.env.OMI_LISTEN_RECOVERY_DIR
+  const uid = mode === 'conversation' && root ? decodeUidFromIdToken(args.token) : ''
+  const recovery = resumed?.recovery ?? (root && uid ? new ListenRecovery(root, uid) : undefined)
+  if (resumed?.recovery && !resumed.recovery.matches(uid)) return
+  if (resumed?.copyFailed || resumed?.checking) return
+  const paused = recovery?.paused
+  const headers = buildListenHeaders(args.token, args.deviceIdHash)
+  if (recovery) headers['X-Omi-Storage-Pause'] = '1'
+  // A persisted pause still needs a session to receive mic IPC before
+  // capacity returns. No WebSocket or watchdog is started for it.
+  const ws = paused
+    ? ({ readyState: WebSocket.CLOSED, close: () => undefined } as WebSocket)
+    : new WebSocket(url, {
+        headers: byokSttHeaders(headers),
+        ...(longReconnectBuffer ? { handshakeTimeout: LISTEN_HANDSHAKE_TIMEOUT_MS } : {})
+      })
   ws.binaryType = 'arraybuffer'
   if (resumed) {
     resumed.ws = ws
     resumed.closed = false
   }
   const session: Session = resumed ?? {
+    recovery,
     ws,
     ownerId: owner.id,
     source: args.source,
@@ -507,12 +541,28 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     keepaliveTimer: null
   }
   sessions.set(args.sessionId, session)
+  if (paused && recovery) {
+    session.closed = true
+    if (!resumed) {
+      emit(session.ownerId, { sessionId: args.sessionId, kind: 'storage-paused' })
+      return
+    }
+    session.checking = true
+    void recovery.check(args.token).then((available) => {
+      session.checking = false
+      if (sessions.get(args.sessionId) !== session || session.copyFailed) return
+      if (available) startSession(args, owner)
+      else emit(session.ownerId, { sessionId: args.sessionId, kind: 'storage-paused' })
+    })
+    return
+  }
   const t0 = Date.now()
   console.log(
     `[omi-listen] ${resumed ? 'resume' : 'start'} ${args.sessionId} mode=${mode} source=${args.source}`
   )
 
   ws.on('open', () => {
+    if (session.closed || session.ws !== ws) return
     console.log(`[omi-listen] connected ${args.sessionId} mode=${mode} in ${Date.now() - t0}ms`)
     // Flush audio captured while the handshake was in flight, in order, so speech
     // spoken during the connect window (e.g. a quick "hello") isn't lost.
@@ -549,6 +599,7 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
   })
 
   ws.on('message', (data, isBinary) => {
+    if (session.closed || session.ws !== ws) return
     // Any inbound frame — including the ~10s heartbeat ping — proves the socket is
     // still alive; stamp it BEFORE filtering pings so the watchdog sees liveness.
     session.lastMessageAt = Date.now()
@@ -608,12 +659,17 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
     }
     if (json && typeof json === 'object' && 'type' in (json as object)) {
       const obj = json as Record<string, unknown>
+      if (session.recovery && obj.type === 'listen_storage_full' && obj.version === 1) {
+        pauseStorage(args.sessionId, session)
+        return
+      }
       const event: ListenEvent = { type: String(obj.type), raw: obj }
       emit(session.ownerId, { sessionId: args.sessionId, kind: 'event', event })
     }
   })
 
   ws.on('error', (err) => {
+    if (session.closed || session.ws !== ws) return
     console.log(
       `[omi-listen] error ${args.sessionId} mode=${mode} after ${Date.now() - t0}ms (readyState=${ws.readyState}): ${err.message}`
     )
@@ -628,6 +684,10 @@ function startSession(args: ListenStartArgs, owner: WebContents): void {
   ws.on('close', (code, reasonBuf) => {
     // A replaced socket closing late must not touch the session's new socket.
     if (session.closed || session.ws !== ws) return
+    if (session.recovery && code === 1011 && reasonBuf.toString() === 'listen_storage_full_v1') {
+      pauseStorage(args.sessionId, session)
+      return
+    }
     session.closed = true
     stopKeepalive(session)
     stopReplayTimer(session)
@@ -687,9 +747,21 @@ function serviceConversationSocket(s: Session): void {
 function feedSession(sessionId: string, pcm: ArrayBuffer): void {
   const s = sessions.get(sessionId)
   if (!s) return
+  if (s.copyFailed) return
+  try {
+    s.recovery?.append(Buffer.from(pcm))
+  } catch {
+    s.copyFailed = true
+    s.closed = true
+    stopKeepalive(s)
+    stopReplayTimer(s)
+    s.ws.close()
+    emit(s.ownerId, { sessionId, kind: 'storage-copy-failed' })
+    return
+  }
   recordFed(s.mode, s.source, pcm.byteLength)
   s.lastFeedAt = Date.now()
-  if (s.ws.readyState === WebSocket.OPEN) {
+  if (!s.closed && s.ws.readyState === WebSocket.OPEN) {
     // Mid-replay, live audio waits its turn behind the older buffered audio.
     if (s.replayTimer) bufferAudio(s, Buffer.from(pcm))
     else sendAudio(s, Buffer.from(pcm))

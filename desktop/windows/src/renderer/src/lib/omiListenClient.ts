@@ -7,6 +7,7 @@ import { longReconnectBufferEnabled, refreshLongReconnectBuffer } from './longRe
 
 export type OmiListenCallbacks = {
   /** Fires once both the v4/listen WS and the requested audio source are ready. */
+  onLocalCaptureReady?: () => void
   onConnected: () => void
   /** Fires for each batch of finalized segments. */
   onSegments: (segments: BackendSegment[]) => void
@@ -91,19 +92,55 @@ export async function startOmiListen(
   const sessionId = `omi-listen-${Date.now()}-${nextSessionId++}`
 
   let stopped = false
+  let probe: ReturnType<typeof setTimeout> | undefined
+  const scheduleProbe = (): void => {
+    clearTimeout(probe)
+    probe = setTimeout(async () => {
+      if (stopped || auth.currentUser?.uid !== user.uid) return
+      try {
+        const refreshed = await user.getIdToken()
+        if (!stopped && auth.currentUser?.uid === user.uid) await open(refreshed)
+      } catch {
+        if (!stopped) scheduleProbe()
+      }
+    }, 300_000)
+  }
+  let storagePaused = false
   let backendConnected = false
   let audioSourceReady = false
   let readyNotified = false
 
   const notifyReady = (): void => {
-    if (stopped || readyNotified || !backendConnected || !audioSourceReady) return
+    if (stopped || readyNotified || !audioSourceReady) return
+    if (storagePaused) {
+      cb.onLocalCaptureReady?.()
+      return
+    }
+    if (!backendConnected) return
     readyNotified = true
     cb.onConnected()
   }
 
   const unsubMsg = window.omi.onListenMessage((msg) => {
     if (msg.sessionId !== sessionId) return
-    if (msg.kind === 'connected') {
+    if (msg.kind === 'storage-paused') {
+      storagePaused = true
+      backendConnected = false
+      notifyReady()
+      cb.onEvent({ type: 'listen_storage_full', raw: {} })
+      scheduleProbe()
+    } else if (msg.kind === 'storage-copy-failed') {
+      clearTimeout(probe)
+      window.omi.captureCommand({ type: 'audio-stop', sessionId })
+      cb.onError(
+        Object.assign(new Error('Recording stopped. Local recovery storage is unavailable.'), {
+          name: 'ListenRecoveryError'
+        }),
+        true
+      )
+    } else if (msg.kind === 'connected') {
+      clearTimeout(probe)
+      storagePaused = false
       backendConnected = true
       // A reconnect of an already-live session: report the backend again.
       if (readyNotified) {
@@ -194,6 +231,7 @@ export async function startOmiListen(
     longReconnectBuffer,
     stop: (): void => {
       stopped = true
+      clearTimeout(probe)
       unsubMsg()
       unsubCapture()
       window.omi.captureCommand({ type: 'audio-stop', sessionId })

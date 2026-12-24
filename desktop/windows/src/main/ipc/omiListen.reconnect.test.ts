@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ListenRecovery } from './listenRecovery'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Live audio across a long /v4/listen outage: held in memory up to a byte limit,
@@ -49,9 +53,12 @@ const h = vi.hoisted(() => {
     ping(): void {
       if (this.readyState === FakeWebSocket.OPEN) this.fire('message', 'ping', false)
     }
-    drop(code = 1006): void {
+    refuse(): void {
+      this.fire('message', JSON.stringify({ type: 'listen_storage_full', version: 1 }), false)
+    }
+    drop(code = 1006, reason = ''): void {
       this.readyState = FakeWebSocket.CLOSED
-      this.fire('close', code, Buffer.from(''))
+      this.fire('close', code, Buffer.from(reason))
     }
   }
   return {
@@ -270,5 +277,102 @@ describe('conversation audio across an outage', () => {
     ws.open()
     expect(heard(ws)).toEqual(range(250, 300))
     expect(replayed()).toEqual([])
+  })
+})
+
+describe('opt-in desktop held storage', () => {
+  const token = 'x.' + Buffer.from('{"sub":"synthetic"}').toString('base64url') + '.x'
+  let root: string
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'listen-test-'))
+    vi.stubEnv('OMI_LISTEN_RECOVERY_DIR', root)
+  })
+  afterEach(() => {
+    stop()
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    rmSync(root, { force: true, recursive: true })
+  })
+
+  it.each(['event', 'reason'])(
+    'fences watchdog on %s, retains sent audio, resumes in order',
+    async (signal) => {
+      const first = connect({ token })
+      first.open()
+      capture(1)
+      if (signal === 'event') first.refuse()
+      else first.drop(1011, 'listen_storage_full_v1')
+      const n = h.FakeWebSocket.instances.length
+      capture(2, false)
+      vi.advanceTimersByTime(180000)
+      const probe = vi.fn(async () => Response.json({ available: false }))
+      vi.stubGlobal('fetch', probe)
+      connect({ token })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.FakeWebSocket.instances.length).toBe(n)
+      expect(heard(first)).toEqual(range(0, 10))
+      probe.mockResolvedValueOnce(Response.json({ available: true }))
+      connect({ token })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.FakeWebSocket.instances.length).toBe(n + 1)
+      const second = h.FakeWebSocket.instances.at(-1)!
+      second.open()
+      capture(1)
+      expect(heard(first, second)).toEqual(range(0, 40))
+      const dir = join(root, readdirSync(root)[0])
+      const local = readFileSync(join(dir, readdirSync(dir)[0]))
+      expect(local.subarray(44)).toEqual(Buffer.concat([...first.sent, ...second.sent]))
+    }
+  )
+
+  it('keeps a playable copy across stop and restart, never uploads it into a different recording', async () => {
+    const ws = connect({ token })
+    ws.open()
+    capture(1)
+    ws.refuse()
+    capture(1)
+    stop()
+    const before = h.FakeWebSocket.instances.length
+    connect({ token })
+    capture(1)
+    expect(h.FakeWebSocket.instances.length).toBe(before)
+    const dir = join(root, readdirSync(root)[0])
+    const local = readdirSync(dir)
+      .filter((name) => name.endsWith('.wav'))
+      .sort()
+      .map((name) => readFileSync(join(dir, name)).subarray(44))
+    const pcm = Buffer.concat(local)
+    expect(pcm.length).toBe(30 * CHUNK_BYTES)
+    expect(range(0, 30).map((i) => pcm.readUInt32BE(i * CHUNK_BYTES))).toEqual(range(0, 30))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ available: true }))
+    )
+    connect({ token })
+    await vi.advanceTimersByTimeAsync(1)
+    const resumed = h.FakeWebSocket.instances.at(-1)!
+    resumed.open()
+    expect(heard(resumed)).toEqual(range(20, 30))
+  })
+
+  it('preserves the prefix at the bound and isolates accounts', () => {
+    const copy = new ListenRecovery(root, 'one', 48)
+    copy.append(Buffer.from([1, 2, 3, 4]))
+    copy.pause()
+    expect(() => copy.append(Buffer.alloc(2))).toThrow()
+    copy.close()
+    expect(readFileSync(copy.path).subarray(44)).toEqual(Buffer.from([1, 2, 3, 4]))
+    expect(new ListenRecovery(root, 'one').paused).toBe(true)
+    expect(new ListenRecovery(root, 'two').paused).toBe(false)
+  })
+
+  it('preserves generic 1011 reconnect recovery', () => {
+    const ws = connect({ token })
+    ws.open()
+    ws.drop(1011)
+    capture(1)
+    const nextSocket = connect({ token })
+    nextSocket.open()
+    expect(heard(nextSocket)).toEqual(range(0, 10))
   })
 })

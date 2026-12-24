@@ -265,6 +265,7 @@ export type ListenStartArgs = {
 }
 
 export type ListenMessage =
+  | { sessionId: string; kind: 'storage-paused' | 'storage-copy-failed' }
   | { sessionId: string; kind: 'connected' }
   | { sessionId: string; kind: 'segments'; segments: BackendSegment[] }
   | { sessionId: string; kind: 'event'; event: ListenEvent }

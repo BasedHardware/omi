@@ -71,6 +71,7 @@ export function reconnectDelayJitteredMs(
 // audioinputs, getUserMedia threw NotFoundError) retried silently for the full
 // ~4.5min backoff budget with no error ever reaching the UI.
 const PERMANENT_SOURCE_ERROR_NAMES = new Set([
+  'ListenRecoveryError',
   'NotFoundError',
   'NotAllowedError',
   'NotReadableError',

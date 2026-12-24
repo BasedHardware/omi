@@ -247,6 +247,11 @@ extension AppState {
               await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
             }
           },
+          onLocalCaptureReady: { [weak self] in
+            Task { @MainActor in
+              await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
+            }
+          },
           onDisconnected: {
             log("Transcription: Disconnected from Python backend")
           }

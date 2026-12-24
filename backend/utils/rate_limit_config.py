@@ -105,6 +105,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "spaces:mutations": (120, 3600),
     "users:surface_state": (60, 60),  # Multiple devices plus foreground transitions; metadata only.
     "users:budget_choice": (6, 60),  # Shared GET/PUT ceiling before monthly usage reads.
+    "listen:storage_capacity": (6, 60),  # Paused desktop probes once per five minutes.
     "sync:held_local_replay": (120, 60),  # Owner-authenticated local replay of allowance-held units.
     # A plans sheet opens on user intent; bound accidental polling before provider reads.
     "storefront:plans": (12, 60),

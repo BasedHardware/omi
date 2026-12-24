@@ -1461,7 +1461,10 @@ class ListenSessionRuntime:
         await self._observe_pending_client_close()
         if self.request.websocket.client_state == WebSocketState.CONNECTED and not self.state.stt_terminal_failure:
             try:
-                await self.request.websocket.close(code=self.state.close_code)
+                if self.state.close_code == 1011 and getattr(self.state, 'desktop_storage_full', False) is True:
+                    await self.request.websocket.close(code=1011, reason='listen_storage_full_v1')
+                else:
+                    await self.request.websocket.close(code=self.state.close_code)
                 note_ws_close(self.state, 'server', self.state.close_code)
             except Exception:
                 pass

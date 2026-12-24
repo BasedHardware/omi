@@ -108,6 +108,7 @@ class ListenRequest:
 class ListenSessionState:
     active: bool = True
     close_code: int = 1001
+    desktop_storage_full: bool = False
     # First close the server observed (utils.observability.listen_close.note_ws_close):
     # who initiated it, its code and when (monotonic). Read once at teardown.
     ws_close_initiator: Optional[str] = None

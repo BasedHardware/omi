@@ -393,6 +393,28 @@ class LiveHeldAudio:
         self._group_seconds = 0.0
         self._group_parts = 0
 
+    async def _notify_storage_full(self) -> None:
+        request = self.host.request
+        ws = getattr(request, 'websocket', None)
+        query = getattr(ws, 'query_params', {})
+        if (
+            os.getenv('LISTEN_DESKTOP_STORAGE_PAUSE_ENABLED', 'true').lower() not in ('true', '1')
+            or getattr(request, 'source', None) != 'desktop'
+            or getattr(getattr(self.host, 'client_device_context', None), 'platform', None) not in ('macos', 'windows')
+            or getattr(ws, 'headers', {}).get('x-omi-storage-pause') != '1'
+            or query.get('audio_custody') == '1'
+            or query.get('capture_receipts') == '1'
+        ):
+            return
+        self.host.state.desktop_storage_full = True
+        # Never bypass the receiver's 1011, final flush, archive or loss accounting.
+        # A peer may already be gone when only final flush reaches the limit.
+        try:
+            async with asyncio.timeout(0.5):
+                await request.websocket.send_json({'type': 'listen_storage_full', 'version': 1})
+        except Exception as error:
+            logger.info('event=stt_cap_live_held outcome=notice_failed exception_type=%s', type(error).__name__)
+
     async def _reserve_capacity(self, month: str) -> None:
         if self.capacity is not None and self.capacity.month != month:
             await run_blocking(db_executor, live_cap_capacity.release, self.capacity)
@@ -415,6 +437,7 @@ class LiveHeldAudio:
                     self._quota_refusal_recorded = True
                     record_live_storage_quota_refusal()
                     logger.warning('event=stt_cap_live_held outcome=storage_quota_refused')
+                    await self._notify_storage_full()
                 raise
             self.capacity_identity = None
 
