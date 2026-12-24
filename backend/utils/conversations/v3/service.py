@@ -42,6 +42,7 @@ from config.conversations_v3 import (
     multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
+    outline_tail_bleed_guard_enabled,
     outline_policy,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -91,7 +92,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
-from utils.conversations.v3 import outline_replay, outline_reuse, size_park
+from utils.conversations.v3 import outline_replay, outline_reuse, pending_hold, size_park
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -2064,6 +2065,7 @@ async def reconcile(
                 logger.warning('event=v3_settle_older outcome=landing_unreadable')
                 record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         if not (derive or on_open):
+            pending_hold.keep_visible(eligible, now)
             held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
             if held:
                 await run_blocking(
@@ -2106,7 +2108,8 @@ async def reconcile(
         # Deferred cards need line ownership even without a locked title or with custom timing.
         reuse_locked = cohesion and not custom_timing
         if not (derive or on_open) and any(
-            row.get('v3_unopened') or (reuse_locked and row.get('title_locked')) for row in existing.values()
+            row.get('v3_unopened') or (reuse_locked and (row.get('title_locked') or outline_tail_bleed_guard_enabled()))
+            for row in existing.values()
         ):
             ownership = planner.Ownership(
                 {
