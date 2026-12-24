@@ -22,7 +22,7 @@ regionalRawLive: true
 regionalRawLiveOptIn: true
 regionalBucket: omi-audio-canonical-uc1
 derivedBucket: omi-audio-derived-uc1
-regionalRawLivePercent: 0
+regionalRawLivePercent: 25
 service:
   enabled: true
 appIntegrations:

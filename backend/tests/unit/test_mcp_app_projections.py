@@ -672,3 +672,49 @@ def test_webhook_auto_disable_invalidates_catalog_caches(monkeypatch):
     detail.assert_called_once_with('app-1')
     approved.assert_called_once_with()
     popular.assert_called_once_with()
+
+
+_GENERATED_PROMPT = 'You are Ada. Personal Facts and Context: facts about Ada'
+
+
+@pytest.mark.parametrize('category', ['other', 'personality-emulation'])
+@pytest.mark.parametrize('cached', [False, True])
+def test_an_unused_generated_prompt_is_left_out(marketplace, app_doc, cached, category):
+    app_doc['category'] = category
+    app_doc['persona_prompt'] = _GENERATED_PROMPT
+    app_doc.pop('external_integration')
+    if cached:  # exercise the cached projection
+        redis_db.set_app_cache_by_id('app-1', app_doc)
+    for uid in ('viewer', 'owner'):
+        served = [
+            apps_utils.get_available_app_by_id('app-1', uid),
+            apps_utils.get_available_app_by_id('app-1', uid, fresh=True),
+            apps_utils.get_available_app_by_id_with_reviews('app-1', uid),
+            apps_router.get_app_details('app-1', uid=uid).model_dump(),
+        ]
+        assert 'facts about Ada' not in repr(served)
+
+
+def test_review_reads_leave_out_an_unused_prompt_without_reporting_credentials(monkeypatch, app_doc):
+    app_doc['persona_prompt'] = _GENERATED_PROMPT
+    app_doc.pop('external_integration')
+    monkeypatch.setattr(apps_router, 'has_valid_admin_key', lambda _key: True)
+    monkeypatch.setattr(apps_router, 'get_unapproved_public_apps_db', lambda **_: [dict(app_doc)])
+    response = SimpleNamespace(headers={})
+    plain = apps_router.get_unapproved_public_apps(response, secret_key='k')
+    versioned = apps_router.get_unapproved_public_apps(response, secret_key='k', review_versions=True)
+    assert 'facts about Ada' not in repr([plain, versioned])
+    assert versioned[0]['review_has_credentials'] is False
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'capabilities': ['persona']},
+        {'capabilities': ['persona'], 'category': 'personality-emulation'},
+        {'persona_prompt': 'Typed by its owner.'},
+    ],
+)
+def test_other_prompts_are_kept(app_doc, fields):
+    app = {**app_doc, 'persona_prompt': _GENERATED_PROMPT, **fields}
+    assert apps_utils.redact_app_credentials(app)['persona_prompt'] == app['persona_prompt']

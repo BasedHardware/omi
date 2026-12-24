@@ -112,6 +112,15 @@ class OmiDeviceConnection extends DeviceConnection {
   static const Duration _defaultEnableAckTimeout = Duration(seconds: 5);
   final Duration _enableAckTimeout;
 
+  /// Tries of one opt-in. Without the grant the pendant keeps no copy of live
+  /// audio; until somebody subscribes it stores all of it. So asking again
+  /// delays the live transcript and loses nothing.
+  static const int _enableAttempts = 3;
+  static const Duration _enableRetryDelay = Duration(milliseconds: 250);
+
+  /// The opt-in ran out of tries without a yes or a no.
+  bool _optInUnsettled = false;
+
   int _audioSubscribers = 0;
   Completer<void>? _physicalReady = Completer<void>();
   Future<void>? _enableFuture;
@@ -137,6 +146,7 @@ class OmiDeviceConnection extends DeviceConnection {
     RingCustodyDiagnostics.shared.event(device.id, RingDiagnosticEvent.connection, epoch: _custodyEpoch);
     _custodyProbeResolved = false;
     _optInAttempted = false;
+    _optInUnsettled = false;
     _probeFuture = null;
     _enableFuture = null;
     final ready = _physicalReady;
@@ -221,8 +231,9 @@ class OmiDeviceConnection extends DeviceConnection {
     if (token == null || _custodyProbeResolved) return;
     if (!RingProtocol.isRingBufferFirmware(device.firmwareRevision)) return;
 
+    StreamSubscription? subscription;
     try {
-      _custodyNotifySub = await getBleStorageBytesListener(
+      subscription = await getBleStorageBytesListener(
         onStorageBytesReceived: (value) {
           if (epoch != _custodyEpoch || token != _custodyToken || value.isEmpty) return;
           if (value[0] == RingProtocol.notifyReadBegin) {
@@ -285,7 +296,9 @@ class OmiDeviceConnection extends DeviceConnection {
           } else if (value[0] == RingProtocol.notifyInfo) {
             final info = RingProtocol.parseInfoNotification(value);
             if (info != null) {
-              _lastRingInfo = info;
+              // The shared stream can still deliver the old link's INFO. Only a
+              // completed request on this link can establish the initial snapshot.
+              if (_lastRingInfo != null) _lastRingInfo = info;
               _noteInfoDropped(info);
               _custody.noteInfo(device.id, epoch, info);
               if (info.unreadPackets > 0) RecordingTransferCoordinator.instance.wakeRingFromBle(device.id);
@@ -297,14 +310,20 @@ class OmiDeviceConnection extends DeviceConnection {
       Logger.debug('OmiDeviceConnection: custody notify subscribe failed: $e');
     }
 
+    if (!_isCurrentConnection(token)) {
+      await subscription?.cancel();
+      return;
+    }
+    _custodyNotifySub = subscription;
     final info = await getRingInfo();
-    if (epoch != _custodyEpoch || token != _custodyToken || info == null) return;
+    if (!_isCurrentConnection(token) || info == null) return;
     _lastRingInfo = info;
     _noteInfoDropped(info);
 
     if (!_timeSyncedThisConnection && _rtcValidAtConnect == null) {
       final status = await getRingStatus();
-      if (epoch == _custodyEpoch && token == _custodyToken && !_timeSyncedThisConnection && status != null) {
+      if (!_isCurrentConnection(token)) return;
+      if (!_timeSyncedThisConnection && status != null) {
         _rtcValidAtConnect = status.isRtcValid;
       }
     }
@@ -335,6 +354,8 @@ class OmiDeviceConnection extends DeviceConnection {
 
   Future<void> _enableLiveCustody() async {
     await _probeRingCustody();
+    // Only a new start asks again: the transport gate of this one must not wait twice.
+    if (_optInUnsettled) _optInAttempted = _optInUnsettled = false;
     await _enableAfterProbe();
   }
 
@@ -363,10 +384,20 @@ class OmiDeviceConnection extends DeviceConnection {
     if (info == null || !info.capLivePersist) return;
     _optInAttempted = true;
 
-    final ack = await enableRingCustody(info.effectiveCaps);
-    if (epoch != _custodyEpoch || token != _custodyToken) return;
+    RingCommandAck? ack;
+    var legacy = false;
+    for (var attempt = 1; attempt <= _enableAttempts; attempt++) {
+      if (attempt > 1) {
+        await Future<void>.delayed(_enableRetryDelay);
+        if (epoch != _custodyEpoch || token != _custodyToken) return;
+      }
+      ack = await enableRingCustody(info.effectiveCaps);
+      if (epoch != _custodyEpoch || token != _custodyToken) return;
+      legacy = ack?.status == RingProtocol.ackInvalidCommand;
+      if (legacy || (ack?.isOk ?? false)) break;
+    }
     if (ack == null || !ack.isOk) {
-      final legacy = ack != null && ack.status == RingProtocol.ackInvalidCommand;
+      _optInUnsettled = !legacy;
       Logger.debug(
         'OmiDeviceConnection: custody opt-in ${ack == null ? "unacknowledged" : "rejected (status=${ack.status})"} — ${legacy ? "staying legacy" : "live custody off, ring-id custody retained"}',
       );
@@ -805,15 +836,27 @@ class OmiDeviceConnection extends DeviceConnection {
     }
   }
 
+  // A reconnect replaces the token. After the first connection, null means the link dropped.
+  bool _isCurrentConnection(Object? token) => identical(token, _custodyToken) && (token != null || _custodyEpoch == 0);
+
+  @override
+  Future<RingInfo?> getRingInfo() async {
+    final token = _custodyToken;
+    if (!await isConnected() || !_isCurrentConnection(token)) return null;
+    return performGetRingInfo();
+  }
+
   @override
   Future<RingInfo?> performGetRingInfo() async {
-    final epoch = _custodyEpoch;
+    final token = _custodyToken;
     final observations = fleetRing;
-    final info = await _enqueueStorageCommand(() => _getRingInfoLocked());
-    if (info != null) _lastRingInfo = info;
-    if (info != null && epoch == _custodyEpoch && identical(observations, fleetRing)) {
-      observations?.observe(info);
-    }
+    final info = await _enqueueStorageCommand<RingInfo?>(() async {
+      if (!_isCurrentConnection(token)) return null;
+      return _getRingInfoLocked();
+    });
+    if (info == null || !_isCurrentConnection(token)) return null;
+    _lastRingInfo = info;
+    if (identical(observations, fleetRing)) observations?.observe(info);
     return info;
   }
 
@@ -1420,9 +1463,17 @@ class OmiDeviceConnection extends DeviceConnection {
     }
   }
 
+  void _requireMuteConnection(Object? token) {
+    if (!_isCurrentConnection(token)) {
+      throw StateError('Capture connection changed during mute operation');
+    }
+  }
+
   /// Write the persistent capture mute flag. Old firmware without the
   /// characteristic / feature bit is a no-op (caller keeps the local pref).
   Future<void> setCaptureMuted(bool muted) async {
+    final token = _custodyToken;
+    _requireMuteConnection(token);
     // getFeatures() intentionally maps failed reads to legacy capabilities.
     // A privacy mutation must distinguish unsupported firmware from a lost
     // connection, otherwise a failed write can be reported as a successful pause.
@@ -1433,12 +1484,15 @@ class OmiDeviceConnection extends DeviceConnection {
     } catch (e) {
       Logger.debug('OmiDeviceConnection: features read for capture mute failed, retrying: $e');
     }
+    _requireMuteConnection(token);
     if (bytes.length < 4) {
       // One retry covers a read issued while a reconnect is still settling.
       await Future<void>.delayed(captureMuteRetryDelay);
+      _requireMuteConnection(token);
       if (_featuresCharacteristicAbsent()) return _onLegacyNoCaptureMute(muted);
       bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
     }
+    _requireMuteConnection(token);
     if (bytes.length < 4 && _confirmedNoCaptureMute()) return _onLegacyNoCaptureMute(muted);
     if (bytes.length < 4) throw StateError('Unable to confirm device mute capabilities');
     final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
@@ -1447,7 +1501,9 @@ class OmiDeviceConnection extends DeviceConnection {
     unawaited(LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
         isLegacy: false));
     await transport.writeCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid, [muted ? 1 : 0]);
+    _requireMuteConnection(token);
     final confirmed = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
+    _requireMuteConnection(token);
     final observedMuted = confirmed.length != 1
         ? null
         : switch (confirmed.single) {
@@ -1503,60 +1559,67 @@ class OmiDeviceConnection extends DeviceConnection {
   }
 
   Future<void> _onLegacyNoCaptureMute(bool muted) async {
+    final token = _custodyToken;
     _noteCaptureMute(false);
     final writeSeq = lastRingInfo?.writeSeq;
     await SharedPreferencesUtil.enqueueLegacyPauseUpdate((prefs, currentlyMuted) async {
+      _requireMuteConnection(token);
       await LegacyPauseWindowStore.recordKnownLegacyDevice(prefs, device.id, isLegacy: true);
+      _requireMuteConnection(token);
       if (muted) {
         await LegacyPauseWindowStore.recordPausedStartSeq(prefs, device.id, writeSeq, currentlyMuted: currentlyMuted);
       } else {
         await LegacyPauseWindowStore.recordPausedEndSeq(prefs, device.id, writeSeq, currentlyMuted: currentlyMuted);
       }
     });
+    _requireMuteConnection(token);
   }
 
   @override
   Future<bool> supportsCaptureMute() async {
-    // A cached false from another connection is stale once this one reports a non-legacy INFO.
-    final staleFalse = _supportsCaptureMuteCache == false && _lastRingInfo != null && !_legacyInfoThisConnection;
-    if (_supportsCaptureMuteCache case final cached? when !staleFalse) return cached;
-    if (_featuresCharacteristicAbsent()) {
-      await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
-          isLegacy: true);
-      return _noteCaptureMute(false);
+    final token = _custodyToken;
+    _requireMuteConnection(token);
+    if (_supportsCaptureMuteCache case final cached? when _captureMuteEvidenceEpoch == _custodyEpoch) {
+      return cached;
     }
-    var bytes = <int>[];
-    try {
-      bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
-    } catch (_) {}
-    if (bytes.length < 4) {
-      await Future<void>.delayed(captureMuteRetryDelay);
-      if (_featuresCharacteristicAbsent()) {
-        await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
-            isLegacy: true);
-        return _noteCaptureMute(false);
+
+    Future<bool> remember(bool supported) async {
+      await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+          isLegacy: !supported);
+      _requireMuteConnection(token);
+      return _noteCaptureMute(supported);
+    }
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(captureMuteRetryDelay);
+        _requireMuteConnection(token);
       }
+      if (_featuresCharacteristicAbsent()) return remember(false);
+      var bytes = <int>[];
       try {
         bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
       } catch (_) {}
+      _requireMuteConnection(token);
+      if (bytes.length >= 4) {
+        final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
+        return remember((features & OmiFeatures.captureMute) != 0);
+      }
     }
-    if (bytes.length < 4) {
-      return !LegacyPauseWindowStore.isKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id);
-    }
-    final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
-    final supported = (features & OmiFeatures.captureMute) != 0;
-    await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
-        isLegacy: !supported);
-    return _noteCaptureMute(supported);
+    return !LegacyPauseWindowStore.isKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id);
   }
 
   /// Read the pendant mute flag. Returns null when the characteristic is
   /// missing (legacy firmware) so the app can fall back to local prefs.
   Future<bool?> getCaptureMuted() async {
     try {
+      final token = _custodyToken;
+      _requireMuteConnection(token);
       final features = await getFeatures();
+      _requireMuteConnection(token);
       if ((features & OmiFeatures.captureMute) == 0) return null;
       final value = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
+      _requireMuteConnection(token);
       if (value.isEmpty) return null;
       return value[0] != 0;
     } catch (e) {

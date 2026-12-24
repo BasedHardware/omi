@@ -19,9 +19,12 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/legacy_pause_ring_drop_gate.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
+import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/undecodable_ring_records.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -41,20 +44,24 @@ class _Listener implements IWalSyncListener {
 }
 
 class _LocalSync implements LocalWalSync {
+  bool full = false, dieBeforeIndex = false, indexLost = false;
+
   @override
   int get sessionGeneration => 1;
 
   @override
   Future<void> addExternalWal(Wal wal, {required int admittedGeneration}) async {
+    if (dieBeforeIndex && wal.totalFrames == 0) throw StateError('process gone');
     wal.ownerUid = 'owner';
+    if (indexLost) return;
     await WalFileManager.saveWals([...await WalFileManager.loadIndexedWals(), wal]);
   }
 
   @override
-  Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async => true;
+  Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async => !full;
 
   @override
-  Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration}) async => true;
+  Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration}) async => !indexLost;
 
   @override
   void releaseStorageAdmission(int bytes) {}
@@ -79,6 +86,9 @@ class _Pendant implements DeviceConnection {
 
   /// The records released so far must be on the phone already.
   Future<void> Function(int seq)? onAdvance;
+
+  /// The app dies when it asks for a release: the pendant never hears of it.
+  bool deafToAdvance = false;
 
   /// Runs when the last DATA of a read is out, before its DONE.
   void Function()? onLastData;
@@ -162,6 +172,7 @@ class _Pendant implements DeviceConnection {
   Future<RingCommandAck?> advanceRingCustody(int newReadSeq,
       {required int expectedEpoch, required int? expectedRingId}) async {
     if (expectedEpoch != epoch) return const RingCommandAck(status: RingProtocol.ackRingIdMismatch);
+    if (deafToAdvance) return null;
     if (newReadSeq > writeSeq) return const RingCommandAck(status: RingProtocol.ackSeqOutOfRange);
     await onAdvance?.call(newReadSeq);
     readSeq = math.max(readSeq, newReadSeq);
@@ -202,7 +213,7 @@ class _App {
       ..testCustody = custody
       ..testWindowRecords = window
       ..testLiveMarkSettle = Duration.zero;
-    sync.setLocalSync(_LocalSync());
+    sync.setLocalSync(local);
     sync.setDevice(
         BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: pendant.firmware));
   }
@@ -210,6 +221,7 @@ class _App {
   final _Pendant pendant;
   final int window;
   final custody = PendantRingCustody();
+  final local = _LocalSync();
   late final RingStorageSyncImpl sync;
 
   Future<bool> pass() async {
@@ -234,6 +246,37 @@ class _App {
   }
 }
 
+/// The phone's disk fails for raw records only.
+final class _BadDisk extends IOOverrides {
+  _BadDisk({required this.corrupts});
+  final bool corrupts;
+
+  @override
+  File createFile(String path) {
+    final file = super.createFile(path);
+    return path.endsWith('.ring-empty') ? _BadFile(file, corrupts) : file;
+  }
+}
+
+class _BadFile implements File {
+  _BadFile(this._file, this._corrupts);
+  final File _file;
+  final bool _corrupts;
+
+  @override
+  Future<File> writeAsBytes(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) {
+    expect(flush, isTrue);
+    if (!_corrupts) throw const FileSystemException('no space left on device');
+    return _file.writeAsBytes([...bytes]..[bytes.length ~/ 2] ^= 1, flush: flush);
+  }
+
+  @override
+  Future<Uint8List> readAsBytes() => _file.readAsBytes();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Future<List<List<int>>> _framesOf(Wal wal) async {
   final bytes = await File((await Wal.getFilePath(wal.filePath))!).readAsBytes();
   final view = ByteData.sublistView(bytes);
@@ -251,10 +294,14 @@ String _hash(List<List<int>> frames) => frames.map(base64Encode).join('\n');
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory documents;
+  final reports = <Map<String, dynamic>>[];
+  List<File> markers() =>
+      [...documents.listSync().whereType<File>().where((file) => file.path.endsWith('.ring-empty'))];
 
   setUp(() async {
     SharedPreferencesUtil.capturePolicyBridgeForTesting = (method, args) async => method == 'getRevision' ? 0 : true;
     LegacyPauseRingDropGate.readFlag = (_) => false;
+    UndecodableRingRecords.reporter = (reports..clear()).add;
     SharedPreferences.setMockInitialValues({'uid': 'owner'});
     await SharedPreferencesUtil.init();
     documents = await Directory.systemTemp.createTemp('ring_after_update_');
@@ -268,6 +315,8 @@ void main() {
   tearDown(() async {
     SharedPreferencesUtil.capturePolicyBridgeForTesting = null;
     LegacyPauseRingDropGate.readFlag = null;
+    UndecodableRingRecords.readFlag = null;
+    UndecodableRingRecords.reporter = null;
     LegacyPauseWindowStore.clock = DateTime.now;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
@@ -321,18 +370,54 @@ void main() {
   Map<String, dynamic> diagnostics() => RingCustodyDiagnostics.shared.build('pendant-1', device: {});
   int refused() => (diagnostics()['legacy_framed_records'] as Map?)?['refused'] as int? ?? 0;
 
-  /// The reader stops in front of record [at] as it does on main: the pass
-  /// fails, the diagnostics name it, and nothing from there on is saved or freed.
-  Future<void> expectStopsAt(_Pendant pendant, _App app, int at) async {
-    for (var pass = 0; pass < 3; pass++) {
-      final before = refused();
-      expect(await app.pass(), isFalse);
-      expect(pendant.readSeq, _first + at);
-      expect(refused(), before + 1);
-      final abort = (diagnostics()['events'] as List).lastWhere((e) => e['event'] == 'readAbort') as Map;
-      expect((abort['reason'], abort['start_seq']), ('malformed', _first + at));
+  /// The whole ring is on the phone and released: gapless, every frame once,
+  /// and the records that do not decode byte for byte. Returns where those are.
+  Future<List<int>> expectSavedOrKeptRaw(_Pendant pendant, _App app) async {
+    expect(pendant.readSeq, pendant.writeSeq);
+    final raw = <int>[];
+    final frames = <List<int>>[];
+    var next = _first;
+    for (final wal in await saved()) {
+      expect(wal.downloadSeqStart, next);
+      next = wal.downloadSeqEnd!;
+      if (wal.totalFrames > 0) {
+        frames.addAll(await _framesOf(wal));
+        continue;
+      }
+      expect(LocalAudioRetention.deletable(wal), isFalse, reason: 'no automatic cleanup may take the only copy');
+      expect(walSafeForFreeUpSpace(wal), isFalse);
+      final marker = jsonDecode(await File((await Wal.getFilePath(wal.filePath))!).readAsString()) as Map;
+      expect((marker['raw'] as Map).keys, [for (var s = wal.downloadSeqStart!; s < next; s++) '$s']);
+      (marker['raw'] as Map).forEach((seq, bytes) {
+        raw.add(int.parse(seq) - _first);
+        expect(base64Decode(bytes), pendant.records[raw.last]);
+      });
     }
+    expect(next, pendant.writeSeq);
+    expect(
+        _hash(frames),
+        _hash(storedFrames([
+          for (var i = 0; i < pendant.records.length; i++)
+            if (!raw.contains(i)) pendant.records[i]
+        ])),
+        reason: 'all audio around them');
+    return raw;
+  }
+
+  /// The first read of the undecodable record [at] stops in front of it: it may
+  /// have come in wrong. The same bytes again are what the pendant holds: the
+  /// phone keeps them as they are and reads on (VP-03).
+  Future<void> expectKeptRaw(_Pendant pendant, _App app, int at) async {
+    final before = refused();
+    expect(await app.pass(), isFalse);
+    expect(pendant.readSeq, _first + at);
+    expect(refused(), before + 1);
+    final abort = (diagnostics()['events'] as List).lastWhere((e) => e['event'] == 'readAbort') as Map;
+    expect((abort['reason'], abort['start_seq']), ('malformed', _first + at));
     await expectSaved(pendant, at);
+
+    expect(await app.pass(), isTrue);
+    expect(await expectSavedOrKeptRaw(pendant, app), [at]);
   }
 
   Uint8List madeFrame(int size, [int fill = 1]) =>
@@ -466,15 +551,14 @@ void main() {
     await app.quit();
   });
 
-  test('a last old record that cannot be proven stays, visibly, with everything behind it', () async {
+  test('a last old record that cannot be proven is kept as it is, and what comes behind it is read', () async {
     for (final old in [1, 2, 12]) {
       await WalFileManager.saveWals([]);
       final pendant = _Pendant(updatedRing(old, 0, offset: 500, lastProvable: false));
       guardRelease(pendant);
-      final app = _App(pendant);
-      await expectStopsAt(pendant, app, old - 1);
       pendant.records.addAll(custodyRecords(30, seconds: _t0 + 90, offset: 700));
-      await expectStopsAt(pendant, app, old - 1);
+      final app = _App(pendant);
+      await expectKeptRaw(pendant, app, old - 1);
       await app.quit();
     }
   });
@@ -620,7 +704,7 @@ void main() {
     await app.quit();
   });
 
-  test('damaged new records stay on the pendant, with everything behind them', () async {
+  test('a damaged new record does not hold up what is behind it', () async {
     final ring = updatedRing(20, 20);
     // The size of the last frame now points past the record end.
     final damaged = ring[25];
@@ -632,11 +716,11 @@ void main() {
     final pendant = _Pendant(ring);
     guardRelease(pendant);
     final app = _App(pendant);
-    await expectStopsAt(pendant, app, 25);
+    await expectKeptRaw(pendant, app, 25);
     await app.quit();
   });
 
-  group('a damaged new record is refused as on main', () {
+  group('a damaged new record is refused first and kept as it is when read again', () {
     // One bit of the last frame's size (24 -> 88): the frame would cross the end.
     Uint8List damagedNew({double seconds = _t0, bool clockValid = true}) {
       final writer = Cv1CustodyWriter(seconds: seconds)..clockValid = clockValid;
@@ -680,7 +764,7 @@ void main() {
             expect(pendant.readSeq, _first + ring.$2);
             expect(await saved(), hasLength(ring.$2));
           } else {
-            await expectStopsAt(pendant, app, ring.$2);
+            await expectKeptRaw(pendant, app, ring.$2);
           }
           await app.quit();
         });
@@ -714,8 +798,160 @@ void main() {
       flipped[leftoverAt(flipped)] = 160;
       final second = _Pendant([...warm, flipped]);
       final secondApp = _App(second);
-      await expectStopsAt(second, secondApp, 30);
+      await expectKeptRaw(second, secondApp, 30);
       await secondApp.quit();
+    });
+  });
+
+  test('bytes that differ between two reads prove nothing: the pendant keeps the record', () async {
+    final pendant = _Pendant(updatedRing(20, 20));
+    guardRelease(pendant);
+    final app = _App(pendant);
+    final good = Uint8List.fromList(pendant.records[25]);
+    for (var size = 200; size < 206; size++) {
+      pendant.records[25] = Uint8List.fromList(good)
+        ..[4] = 255
+        ..[5] = size;
+      pendant.records[25][260] = 255;
+      expect(await app.pass(), isFalse);
+      expect(pendant.readSeq, _first + 25);
+    }
+    pendant.records[25] = good;
+    expect(await app.pass(), isTrue);
+    await expectSaved(pendant);
+    await app.quit();
+  });
+
+  test('switched off, an undecodable record stays on the pendant with everything behind it', () async {
+    UndecodableRingRecords.readFlag = (flag) => flag == UndecodableRingRecords.killSwitchFlag;
+    final ring = updatedRing(0, 20);
+    ring[5][4] = 255;
+    ring[5][260] = 255;
+    final pendant = _Pendant(ring);
+    final app = _App(pendant);
+    for (var pass = 0; pass < 3; pass++) {
+      expect(await app.pass(), isFalse);
+      expect(pendant.readSeq, _first + 5);
+    }
+    await expectSaved(pendant, 5);
+    expect(markers(), isEmpty);
+    expect(reports, isEmpty);
+    await app.quit();
+  });
+
+  group('a record is released only once its raw bytes are safe on the phone (VP-03)', () {
+    _Pendant damagedAt(List<int> at) {
+      final ring = updatedRing(0, 30);
+      for (final i in at) {
+        ring[i][4] = 255;
+        ring[i][260] = 255;
+      }
+      return _Pendant(ring);
+    }
+
+    for (final (name, fail, heal) in <(String, void Function(_App), void Function(_App))>[
+      ('the phone is full', (app) => app.local.full = true, (app) => app.local.full = false),
+      ('the write fails', (_) => IOOverrides.global = _BadDisk(corrupts: false), (_) => IOOverrides.global = null),
+      ('it reads back changed', (_) => IOOverrides.global = _BadDisk(corrupts: true), (_) => IOOverrides.global = null),
+      ('the index is not durable', (app) => app.local.indexLost = true, (app) => app.local.indexLost = false),
+    ]) {
+      test('$name: nothing is released and the next read tries again', () async {
+        addTearDown(() => IOOverrides.global = null);
+        final pendant = damagedAt([5]);
+        guardRelease(pendant);
+        final app = _App(pendant);
+        expect(await app.pass(), isFalse);
+        fail(app);
+        for (var i = 0; i < 3; i++) {
+          expect(await app.pass(), isFalse);
+          expect(pendant.readSeq, _first + 5);
+        }
+        expect(reports, isEmpty);
+        heal(app);
+        expect(await app.pass(), isTrue);
+        expect(await expectSavedOrKeptRaw(pendant, app), [5]);
+        expect(markers(), hasLength(1));
+        await app.quit();
+      });
+    }
+
+    test('the app dies between save and release: the next one releases it without another read', () async {
+      final pendant = damagedAt([5]);
+      guardRelease(pendant);
+      final app = _App(pendant);
+      expect(await app.pass(), isFalse);
+      pendant.deafToAdvance = true;
+      expect(await app.pass(), isFalse);
+      expect(pendant.readSeq, _first + 5);
+      expect(markers(), hasLength(1));
+      await app.quit();
+
+      pendant
+        ..deafToAdvance = false
+        ..epoch += 1
+        ..reads.clear();
+      final next = _App(pendant);
+      expect(await next.pass(), isTrue);
+      expect(pendant.reads.every((read) => read.$1 > _first + 5), isTrue);
+      expect(await expectSavedOrKeptRaw(pendant, next), [5]);
+      expect(markers(), hasLength(1));
+      await next.quit();
+    });
+
+    test('the app dies between the file and its index: read twice more, stored once', () async {
+      final pendant = damagedAt([5]);
+      guardRelease(pendant);
+      final app = _App(pendant)..local.dieBeforeIndex = true;
+      expect(await app.pass(), isFalse);
+      expect(await app.pass(), isFalse);
+      expect(markers(), hasLength(1));
+      expect(pendant.readSeq, _first + 5);
+      await app.quit();
+
+      pendant.epoch += 1;
+      final next = _App(pendant);
+      await expectKeptRaw(pendant, next, 5);
+      expect(markers(), hasLength(1));
+      await next.quit();
+    });
+
+    test('the two matching reads are two READ commands of the pendant', () async {
+      final pendant = damagedAt([5]);
+      final app = _App(pendant);
+      expect(await app.pass(), isFalse);
+      expect(pendant.reads, hasLength(1));
+      expect(await app.pass(), isTrue);
+      expect(pendant.reads.where((read) => read.$1 <= _first + 5), hasLength(2));
+      await app.quit();
+
+      final records = UndecodableRingRecords();
+      final first = Object(), connection = (Object(), 1);
+      bool confirms(Object read) => records.confirms(
+          read: read, connection: connection, device: 'd', ringId: 1, seq: 5, record: Uint8List.fromList([1, 2]));
+      expect(confirms(first), isFalse);
+      expect(confirms(first), isFalse, reason: 'the same read proves nothing twice');
+      expect(confirms(Object()), isTrue);
+    });
+
+    test('one connection keeps three, then the pendant holds the rest until the next', () async {
+      final pendant = damagedAt([3, 6, 9, 12, 15]);
+      guardRelease(pendant);
+      final app = _App(pendant);
+      for (var i = 0; i < 12; i++) {
+        expect(await app.pass(), isFalse);
+      }
+      expect(pendant.readSeq, _first + 12);
+      expect(markers(), hasLength(3));
+      expect(reports, [
+        for (final (outcome, kept) in [('kept', 1), ('kept', 2), ('kept', 3), ('session_cap', 3)])
+          {'outcome': outcome, 'kept_this_connection': kept, 'firmware': '3.0.26'}
+      ]);
+      pendant.epoch += 1;
+      for (var i = 0; i < 4 && pendant.readSeq < pendant.writeSeq; i++) {
+        await app.pass();
+      }
+      expect(await expectSavedOrKeptRaw(pendant, app), [3, 6, 9, 12, 15]);
+      await app.quit();
     });
   });
 
@@ -772,6 +1008,7 @@ void main() {
   test('random rings: no wrong, doubled or early released audio, and only the end of the old part may stay',
       timeout: const Timeout(Duration(minutes: 4)), () async {
     for (var seed = 1; seed <= 40; seed++) {
+      UndecodableRingRecords.readFlag = (_) => true;
       await WalFileManager.saveWals([]);
       final random = math.Random(seed * 104729);
       final writer = Cv1LegacyWriter(seconds: _t0);
@@ -813,6 +1050,16 @@ void main() {
         }
       }
       await expectSaved(pendant, read);
+
+      // With raw records kept, the same ring always empties.
+      UndecodableRingRecords.readFlag = null;
+      for (var pass = 0; pass < 2 * old && pendant.readSeq < pendant.writeSeq; pass++) {
+        if (pass.isEven) pendant.epoch++; // A new connection: no cap on what it may keep.
+        await app.pass();
+      }
+      final raw = await expectSavedOrKeptRaw(pendant, app);
+      expect(raw, read == pendant.records.length ? isEmpty : contains(read), reason: 'seed $seed');
+      expect(raw.every((i) => i < old), isTrue, reason: 'seed $seed: only the end of the old part');
       await app.quit();
     }
   });
