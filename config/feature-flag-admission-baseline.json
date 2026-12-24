@@ -1397,7 +1397,6 @@
   "FIRESTORE_READ_LEVERS.bpp_attempt_scope",
   "FIRESTORE_READ_LEVERS.bpp_decision_cache",
   "FIRESTORE_READ_LEVERS.bpp_generation_memo",
-  "FIRESTORE_READ_LEVERS.bpp_late_erasure_execute",
   "FIRESTORE_READ_LEVERS.bpp_owner_memo",
   "FIRESTORE_READ_LEVERS.bpp_owner_memo_enforce",
   "FIRESTORE_READ_LEVERS.bpp_shared_owner_cache",
