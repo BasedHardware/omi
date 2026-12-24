@@ -65,8 +65,28 @@ void main() {
     await service.setLeadAgent('key-Hermes');
     expect(server.leadAgentReads, 0);
     expect(server.leadAgentWrites, isEmpty);
-    expect(service.previewPrompt(), isNot(contains('voice-inbox')));
-    expect(backend().service().previewPrompt(), contains('voice-inbox'));
+    expect(service.previewPrompt(openClaw), isNot(contains('voice-inbox')));
+    expect(backend().service().previewPrompt(openClaw), contains('voice-inbox'));
+  });
+
+  test('only Instinct is left out of voice, in the preview and in the copied prompt', () async {
+    final service = backend().service();
+    final instinct = KeyAgent.named('instinct');
+    expect(instinct.supportsLeadAgent, isFalse);
+    expect(service.previewPrompt(instinct), isNot(contains('voice-inbox')));
+    expect((await service.preparePrompt(instinct)).prompt, isNot(contains('voice-inbox')));
+    for (final name in ['Grok Bot', 'Hermes', 'OpenClaw', 'Claude Code', 'Codex', 'My Bot']) {
+      final agent = KeyAgent.named(name);
+      expect(agent.supportsLeadAgent, isTrue, reason: name);
+      expect(service.previewPrompt(agent), contains('voice-inbox'), reason: name);
+      expect((await service.preparePrompt(agent)).prompt, contains('voice-inbox'), reason: name);
+    }
+  });
+
+  test('voice setup asks for a reply that proves the test arrived, not only an ok', () {
+    final prompt = backend().service().voiceSetupPrompt(openClaw);
+    expect(prompt, contains('`{"ok": true}` only means Omi sent the test'));
+    expect(prompt, contains('reply to me right in our own chat, quoting the test text or test ID'));
   });
 
   group('when the Lead Agent moves to a new key', () {

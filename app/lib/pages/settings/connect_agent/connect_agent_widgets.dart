@@ -68,7 +68,7 @@ class AgentLogo extends StatelessWidget {
 
 /// What an agent's row says under its name. A key the agent has not used yet means the prompt was
 /// not run, not that it is connected. [leadAgentEnabled] shows how the agent takes pendant voice
-/// instead of when it was last used.
+/// instead of when it was last used, for an agent that can take it.
 String? agentRowSubtitle(
   BuildContext context,
   KeyAgent agent,
@@ -80,7 +80,7 @@ String? agentRowSubtitle(
   if (key == null) return null;
   final lastUsed = key.lastUsedAt;
   if (lastUsed == null) return l10n.connectAgentWaitingToConnect;
-  if (leadAgentEnabled) {
+  if (leadAgentEnabled && agent.supportsLeadAgent) {
     final inbox = key.voiceInbox;
     final ready = inbox?.ready ?? false;
     if (connections.leadAgent != agent) return ready ? l10n.leadAgentStatusVoiceReady : l10n.connected;

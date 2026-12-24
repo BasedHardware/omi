@@ -146,6 +146,46 @@ void main() {
     }
   });
 
+  testWidgets('Instinct cannot listen, so its row, sheet and prompt never mention voice', (tester) async {
+    final backend = FakeAgentBackend(
+      channel: AppChannel.beta,
+      keys: {'Instinct': used, 'Hermes': used, 'My Bot': used},
+      leadKeyId: 'key-Instinct',
+      voiceInbox: {
+        for (final name in ['Instinct', 'Hermes', 'My Bot'])
+          name: {'mode': 'long_poll', 'ready': true, 'listening': true},
+      },
+    );
+    await pumpPage(tester, backend);
+    expect(
+      find.descendant(
+          of: find.byKey(const ValueKey('connect_agent_instinct')), matching: find.textContaining('Last used')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Lead ·'), findsNothing);
+    expect(inRow('hermes', 'Voice ready'), findsOneWidget);
+
+    await open(tester, 'instinct');
+    expect(find.text('Instinct Is Connected'), findsOneWidget);
+    expect(find.byKey(toggle), findsNothing);
+    expect(find.byKey(copySetup), findsNothing);
+    expect(find.text('Lead Agent'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent_key_reconnect')));
+    await settle(tester);
+    expect(find.textContaining('Connect yourself to my Omi account'), findsOneWidget);
+    expect(find.textContaining('voice-inbox'), findsNothing);
+    await closeSheet(tester);
+
+    for (final row in ['hermes', 'custom_my bot']) {
+      await open(tester, row);
+      expect(find.byKey(toggle), findsOneWidget, reason: row);
+      await tester.tap(find.byKey(const ValueKey('agent_key_reconnect')));
+      await settle(tester);
+      expect(find.textContaining('voice-inbox'), findsOneWidget, reason: row);
+      await closeSheet(tester);
+    }
+  });
+
   testWidgets('the App Store build shows none of it', (tester) async {
     final backend = FakeAgentBackend(
       keys: {'OpenClaw': used},
@@ -203,6 +243,17 @@ void main() {
       await captureRenderFrame(tester, 'lead-agent-list-${brightness.name}');
       await open(tester, 'hermes');
       await captureRenderFrame(tester, 'lead-agent-sheet-${brightness.name}');
+    });
+
+    testWidgets('connected Instinct renders in ${brightness.name}', (tester) async {
+      final backend = FakeAgentBackend(channel: AppChannel.beta, keys: {'Instinct': used});
+      await pumpRenderApp(tester, ConnectAgentPage(service: backend.service()),
+          brightness: brightness, includeDefaultProviders: false);
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('connect_agent_instinct')), 200);
+      await settle(tester);
+      await open(tester, 'instinct');
+      await captureRenderFrame(tester, 'lead-agent-instinct-sheet-${brightness.name}');
     });
 
     testWidgets('chat label renders in ${brightness.name}', (tester) async {

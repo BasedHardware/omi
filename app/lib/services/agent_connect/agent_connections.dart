@@ -89,6 +89,14 @@ enum ComputerAgent {
   /// Analytics label, the same one the backend reports for this agent's key.
   final String label;
 
+  /// Whether this agent can receive pendant voice: it must keep a listener running or take a
+  /// webhook. Instinct's hosted sandbox does neither. The backend refuses the same agents
+  /// (`VOICE_INBOX_UNSUPPORTED_AGENTS` in `backend/config/mcp_agents.py`).
+  bool get supportsLeadAgent => switch (this) {
+        instinct => false,
+        grokBot || hermes || openClaw => true,
+      };
+
   /// The listed agent called [name], ignoring case and surrounding space.
   static ComputerAgent? byName(String name) {
     final wanted = name.trim().toLowerCase();
@@ -129,6 +137,9 @@ class KeyAgent {
   final ComputerAgent? listed;
 
   bool get isCustom => listed == null;
+
+  /// See [ComputerAgent.supportsLeadAgent]. An agent the person named may lead.
+  bool get supportsLeadAgent => listed?.supportsLeadAgent ?? true;
 
   /// The key's name, which is also how this agent finds its keys again.
   String get keyName => '$name$appKeySuffix';
@@ -465,10 +476,12 @@ class AgentConnectService {
   /// The hosted MCP server URL a custom connector (Claude, Muse) is pointed at.
   String get mcpServerUrl => hostedMcpUrl(_base);
 
-  /// The prompt an agent receives, with a placeholder where the one-time link goes. Shown before
+  bool _includesVoice(KeyAgent agent) => leadAgentEnabled && agent.supportsLeadAgent;
+
+  /// The prompt [agent] receives, with a placeholder where the one-time link goes. Shown before
   /// any key exists, so opening the sheet never creates one.
-  String previewPrompt() =>
-      buildMcpKeyPrompt(_base, '<one-time secure link — made when you copy>', includeVoiceControl: leadAgentEnabled);
+  String previewPrompt(KeyAgent agent) => buildMcpKeyPrompt(_base, '<one-time secure link — made when you copy>',
+      includeVoiceControl: _includesVoice(agent));
 
   /// Creates a key named for [agent], seals it in a one-time link, and returns the prompt that
   /// carries the link. If the link cannot be made, the new key is deleted again. Older keys stay:
@@ -478,7 +491,7 @@ class AgentConnectService {
     try {
       final share = await _share(created.key);
       return PreparedAgentPrompt(
-        prompt: buildMcpKeyPrompt(_base, share.agentLink, includeVoiceControl: leadAgentEnabled),
+        prompt: buildMcpKeyPrompt(_base, share.agentLink, includeVoiceControl: _includesVoice(agent)),
         keyId: created.id,
       );
     } catch (_) {

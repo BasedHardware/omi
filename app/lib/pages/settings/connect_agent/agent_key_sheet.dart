@@ -177,7 +177,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
             const SizedBox(height: OmiSpacing.md),
           ],
           OmiSectionHeader(l10n.prompt),
-          AgentPromptPreview(prompt: prepared?.prompt ?? widget.service.previewPrompt()),
+          AgentPromptPreview(prompt: prepared?.prompt ?? widget.service.previewPrompt(agent)),
           const SizedBox(height: OmiSpacing.lg),
           OmiButton(
             key: const ValueKey('agent_key_copy_prompt'),
@@ -331,7 +331,7 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
           ),
           const SizedBox(height: OmiSpacing.xl),
           // An agent that has not used its key yet has nothing to receive voice with.
-          if (widget.service.leadAgentEnabled && lastUsed != null) ...[
+          if (widget.service.leadAgentEnabled && widget.agent.supportsLeadAgent && lastUsed != null) ...[
             LeadAgentControls(
               agent: widget.agent,
               keyId: widget.keyId,

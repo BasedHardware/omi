@@ -55,8 +55,9 @@ List<String> _voiceControlSteps(String mcpUrl) {
   final inbox = '${_origin(mcpUrl)}/v1/mcp/voice-inbox';
   return [
     'Read $inbox/guide and choose the delivery that fits where you run: a webhook if you have a public HTTPS URL, or a lightweight background long-poll listener if you run locally. If you need my preference, ask me in our own chat.',
-    'Wire it up so it survives a restart, then run `POST $inbox/test` with your Omi API key to check that a test message reaches you.',
-    'Tell me when voice control is ready.',
+    'Wire it up so it survives a restart, then run `POST $inbox/test` with your Omi API key. `{"ok": true}` only means Omi sent the test, not that you received it.',
+    'Check that the test reached your live webhook or listener handler, then reply to me right in our own chat, quoting the test text or test ID your handler received.',
+    'Tell me voice control is ready only after I can see that reply. If the test did not arrive, fix the handler and test again.',
   ];
 }
 
@@ -66,7 +67,7 @@ List<String> _voiceControlSteps(String mcpUrl) {
 /// (OAuth), then the key in a saved MCP client config, then the key over plain HTTPS, then the key
 /// pasted by hand into a vault.
 ///
-/// [includeVoiceControl] adds Omi Pendant Voice Control (TestFlight only).
+/// [includeVoiceControl] adds Omi Pendant Voice Control (TestFlight only, for agents that can listen).
 String buildMcpKeyPrompt(String apiBase, String agentLink, {bool includeVoiceControl = false}) {
   final url = hostedMcpUrl(apiBase);
   final origin = _origin(url);

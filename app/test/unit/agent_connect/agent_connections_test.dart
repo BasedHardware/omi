@@ -489,7 +489,7 @@ void _registerPromptAndGrantTests() {
       expect(prompt, contains('POST https://api.omi.me/v1/mcp/voice-inbox/test'));
       expect(prompt, contains('the Omi API key you already have'));
       expect(prompt, isNot(contains('omi_mcp_')));
-      expect(prompt.split('\n'), hasLength(5));
+      expect(prompt.split('\n'), hasLength(6));
     });
 
     test('the key prompt offers every way in, sign-in first, and says when it is done', () {
