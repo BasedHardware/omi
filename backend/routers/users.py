@@ -1406,9 +1406,9 @@ def _attach_subscription_allowance(
             **{key: value for key, value in already_read.items() if key in {'subscription', 'usage', 'byok_active'}},
         )
         funded = allowance
-    window_ends_at = pairing_cloud_window_ends_at(
-        uid, already_read.get('subscription'), already_read.get('first_paired_at')
-    )
+    user_row = already_read.get('user_row')
+    first_paired_at = cloud_admission_grace.first_paired_seconds(user_row.to_dict()) if user_row else None
+    window_ends_at = pairing_cloud_window_ends_at(uid, already_read.get('subscription'), first_paired_at)
     response.transcription_allowance = TranscriptionAllowanceSnapshot(
         **allowance.as_dict(),
         monthly_cloud_minutes=free_plan_has_monthly_minutes(uid, response.subscription.plan),
@@ -1559,7 +1559,7 @@ async def _user_subscription_response(
     already_read['byok_active'] = byok_active
     if snapshots and not byok_active:
         # The same user row, so the pairing window costs no extra read.
-        already_read['first_paired_at'] = cloud_admission_grace.first_paired_seconds(snapshots[0].to_dict())
+        already_read['user_row'] = snapshots[0]
     if byok_active and request_has_llm_byok_key():
         # Preserve synthetic Neo feature access; the outer resolver supplies the STT budget.
         if get_byok_key('deepgram'):
