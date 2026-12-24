@@ -184,6 +184,40 @@ def test_provider_fallback_distinguishes_participation_from_qa_membership(bob, m
             assert bob['subscription']['plan'] == plan
 
 
+def test_shopify_clock_at_entry_except_qa_after_profile_read(env, bob, monkeypatch):
+    monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
+    original = StrictFirestoreDocument.get
+    start = datetime.now(timezone.utc).replace(microsecond=0)
+    later = start + timedelta(seconds=10)
+
+    def read(ref, *args, **kwargs):
+        nonlocal clock
+        result = original(ref, *args, **kwargs)
+        if ref.path == ('users', 'bob'):
+            clock = later
+        return result
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    monkeypatch.setattr(shop, 'datetime', SimpleNamespace(now=lambda tz: clock))
+    for pair, qa in [('alice,bob', True), ('alice,carol', False), ('', False)]:
+        clock = start
+        monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
+        bob.clear()
+        env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
+        if qa:
+            patch, _ = program.credit_patch({}, int(start.timestamp()), 'friend')
+            bob.update(patch)
+        else:
+            bob['subscription'] = {'plan': 'plus', 'current_period_end': int(start.timestamp()) + 5}
+        outcome, _ = shop.claim_grant('order', 'bob', method='manual', firestore_client=env.db)
+        if qa:
+            assert outcome == shop.CLAIMED
+            assert bob[program.CREDIT]['seconds'] == program.MONTH - 10
+        else:
+            assert outcome == shop.HAS_PLAN
+            assert env.db.rows[shop.COLLECTION, 'order']['status'] == 'unclaimed'
+
+
 def test_both_activations_owe_go_release_once(env, bob):
     bob['subscription'] = {'plan': 'plus', 'current_period_end': int(time.time()) + 3600}
     assert referrals.apply('bob', inviter='alice')

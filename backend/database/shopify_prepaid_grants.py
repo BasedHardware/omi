@@ -167,16 +167,18 @@ def claim_grant(
     Returns ``(outcome, ends_at)``. ``ends_at`` is set for ``claimed`` and ``already_mine``.
     """
     client = _client(firestore_client)
+    protect_credit = pro_referral.enabled(uid)
+    # Preserve claim-entry eligibility outside QA. Bank QA time only after reading the latest promo.
+    entry_clock = now if protect_credit else now or datetime.now(timezone.utc)
     grant_ref = _grants(client).document(grant_id)
     user_ref = client.collection('users').document(uid)
 
     @transactional
     def _claim(transaction) -> tuple[str, Optional[int]]:
         grant_snapshot = grant_ref.get(transaction=transaction)
-        protect_credit = pro_referral.enabled(uid)
         fields = [*USER_FIELDS, pro_referral.CREDIT] if protect_credit else USER_FIELDS
         user_snapshot = user_ref.get(transaction=transaction, field_paths=fields)
-        clock = now or datetime.now(timezone.utc)
+        clock = entry_clock or datetime.now(timezone.utc)
         grant = grant_snapshot.to_dict() if grant_snapshot.exists else None
         if not grant or grant.get('shadow'):
             return MISSING, None
