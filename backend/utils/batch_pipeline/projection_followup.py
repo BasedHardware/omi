@@ -14,7 +14,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 import hashlib
 import logging
-import math
 import os
 import socket
 import time
@@ -22,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from prometheus_client import Counter, Histogram
 
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, matches_live_privacy_version
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, matches_live_privacy_version
 from database.batch_privacy_attempt import with_batch_privacy_attempt
 from config.batch_pipeline import (
     projection_followup_backoff_seconds,
@@ -39,6 +38,7 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import binding_from_hint
 from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES
 from database.batch_pipeline_projection_claim import projection_claim
+from database.batch_pipeline_projection_followup_clock import random_open_commit
 from database.batch_pipeline_projection_hold import discovered_attempt_verdict
 from database.batch_pipeline_projection_session import (
     ProjectionSession,
@@ -47,7 +47,7 @@ from database.batch_pipeline_projection_session import (
 )
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import followup_push, push_pace
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, text_written_at
 from utils.batch_pipeline.projection import (
     error_site_field,
     error_type,
@@ -59,6 +59,7 @@ from utils.batch_pipeline.projection import (
     projection_phase,
 )
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.sync.merge_audio import retry_owed
 from utils.executors import db_executor, postprocess_executor, run_blocking, start_background_task
 from utils.batch_pipeline.projection_closing_retry import (
@@ -181,17 +182,6 @@ class DiscoveryHint:
     policy: ProjectionPolicy | None = None
 
 
-def text_written_at(entry: dict) -> float | None:
-    """When the row's text was written: the latest ``persisted_at`` of its receipt and parts."""
-    receipts = [entry.get('projection') or {}, *((entry.get('projection_parts') or {}).values())]
-    stamps = [
-        float(stamp)
-        for stamp in (receipt.get('persisted_at') for receipt in receipts if isinstance(receipt, dict))
-        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and math.isfinite(stamp)
-    ]
-    return max(stamps) if stamps else None
-
-
 def pinned_projection_policy(raw_job: dict) -> ProjectionPolicy | None:
     """Reuse only a policy pinned in a raw job, never a read's synthesized default."""
     if '_projection_privacy_deleted' in raw_job or '_projection_privacy_refusal' in raw_job:
@@ -264,28 +254,37 @@ class ProjectionFollowups:
         self.recent_reading = False
 
     def seed_offset(self):
-        """Start this process's first pass at a hashed point between the oldest receipt and now.
+        """Start this process's first pass at a random open row.
 
         Every process otherwise pages the same global head in lockstep after a
-        roll. The cursor is a discovery hint only: the page wraps to the head at
-        its end, so one full cycle still visits every row.
+        roll. A process rarely lives for a full cycle, so where passes start decides
+        which rows are ever read: a point uniform in time all but skipped the rows of
+        a day that committed 25 times the usual volume. Stores without the key-ordered
+        read keep that hashed point between the oldest receipt and now. The cursor is
+        a discovery hint only: one full cycle still visits every row.
         """
         self.seeded = True
         if self.discovery.after is not None:
             return  # Never move a cursor discovery already holds.
+        store = self.discovery.store
         try:
-            _, head = self.projector.store.store.projection_page(limit=1, states=PROJECTION_FINISH_STATES)
-            oldest = float(head[0]) if head else None
             # committed_at is stamped with the projector's clock.
             now = float(self.projector.clock())
+            row = random_open_commit(store.client, store.namespace) if isinstance(store, FirestoreStore) else None
+            if row is not None:
+                start = row
+            else:
+                _, head = store.projection_page(limit=1, states=PROJECTION_FINISH_STATES)
+                oldest = float(head[0]) if head else now
+                start = oldest + instance_fraction() * (now - oldest)
         except Exception as error:  # fail open: head-first discovery as before
             logger.warning(
                 'event=batch_projection_followup action=seed outcome=error exception_type=%s', error_type(error)
             )
             return
-        if oldest is None or not oldest < now:
+        if not start < now:
             return
-        self.discovery.after = (oldest + instance_fraction() * (now - oldest), '')
+        self.discovery.after = (start, '')
         self.wrap_at = now
         OUTCOMES.labels('seeded').inc()
 
@@ -1088,14 +1087,29 @@ class ProjectionFollowups:
             for index, receipt in (
                 sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
             ):
-                await self.finish_part(
-                    item,
-                    binding,
-                    receipt,
-                    int(index) if index is not None else None,
-                    head=(job, entry),
-                    **policy_options,
-                )
+                part_index = int(index) if index is not None else None
+                try:
+                    await self.finish_part(item, binding, receipt, part_index, head=(job, entry), **policy_options)
+                except (SyncAssignmentSuperseded, BatchPrivacyBlocked) as error:
+                    # A deleted output takes no bridge, audio or notes. The synchronous path settles it
+                    # before those steps; ask that same settlement why one of them refused here.
+                    if receipt['state'] != 'persisted' or (
+                        isinstance(error, BatchPrivacyBlocked)
+                        and error.reason != BatchPrivacyReason.CONVERSATION_DELETED
+                    ):
+                        raise
+                    await run_blocking(
+                        db_executor,
+                        self.projector.store.settle_deleted_output,
+                        segment,
+                        binding,
+                        self.projector.clock(),
+                        receipt,
+                        part_index=part_index,
+                        **policy_options,
+                    )
+                    if receipt['state'] != 'ready':
+                        raise
             _READY.set(True)
             # Usage is resolved only when every sibling has ready receipts;
             # complete() atomically fences ledger/usage/client status as before.

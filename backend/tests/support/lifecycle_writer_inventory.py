@@ -409,7 +409,6 @@ FIELD_SITES = {
                 'id',
                 'kind',
                 'manual_end',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -447,7 +446,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -485,7 +483,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -4669,9 +4666,7 @@ FIELD_SITES = {
         ('purge_owner_lake_content', 'status', "'purged'", ('candidates_deleted', 'objects_deleted', 'status')),
     ],
     'utils/other/daily_recap.py': [
-        ('_state', 'status', 'status', ('created_at', 'date', 'generated_at', 'status')),
         ('finish_legacy_stub', 'status', "'generated'", ('generated_at', 'status')),
-        ('generate', 'status', "'generated'", ('generated_at', 'status')),
     ],
     'utils/other/endpoints.py': [
         ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
@@ -4729,12 +4724,13 @@ FIELD_SITES = {
     ],
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
+        ('_prepaid_on_trial', 'status', "'applied'", ('applies_at', 'status')),
         (
             '_redeem_on_subscription',
             'status',
             "'applied'",
             ('amount_off', 'applies_at', 'currency', 'percent_off', 'status'),
-        )
+        ),
     ],
     'utils/pusher_record_barrier.py': [
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),

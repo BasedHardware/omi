@@ -65,11 +65,72 @@ jobs:
       go_changed: ${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}
       has_candidates: ${{ steps.scope.outputs.has_candidates }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage
+        # (FC-checkout-retry-window-shorter-than-outage).
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Recover checkout after a truncated fetch
+        # A full-history checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-checkout-retry-window-shorter-than-outage). This repository is
+        # public, so the anonymous fetch needs no persisted credential.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+                 "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -177,6 +238,13 @@ jobs:
           # bare 0 is falsy in expressions.
           fetch-depth: '0'
           filter: blob:none
+          # Only the paths the scope reads. Writing the whole tree fetched
+          # every product blob and was most of this job's time.
+          sparse-checkout: |
+            .github
+            backend-go/docs
+            backend-go/tools/replay
+            scripts
 
       - name: Recover checkout after a truncated blob fetch
         # A blobless checkout hydrates its working tree with one on-demand blob
@@ -191,14 +259,14 @@ jobs:
         timeout-minutes: 10
         env:
           TARGET_SHA: ${{ github.sha }}
-          # Space-separated cone this checkout materializes; empty for a full tree.
-          SPARSE_PATTERNS: ''
+          # Space-separated cone this checkout materializes.
+          SPARSE_PATTERNS: .github backend-go/docs backend-go/tools/replay scripts
         run: &recover_blobless_checkout |
           hydrate() {
             if [ -n "${SPARSE_PATTERNS:-}" ]; then
               read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
-              git sparse-checkout init --no-cone \
-                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+              git sparse-checkout init --cone \
+                && git sparse-checkout set "${sparse_paths[@]}" \
                 || return 1
             fi
             git checkout --progress --force "$TARGET_SHA" || return 1
@@ -356,7 +424,9 @@ jobs:
         working-directory: .
       # The frozen-migrations step compares commits and trees with the base
       # branch, so history comes without blobs: fetching every blob of every
-      # branch took 150 s of each run.
+      # branch took 150 s of each run. The Go tests read fixtures and sources
+      # from the listed directories only; one that opens another fails here
+      # until that directory is added.
       - name: Checkout code
         id: checkout
         uses: actions/checkout@v7
@@ -368,6 +438,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout: |
+            .github
+            backend
+            backend-go
+            contracts
+            scripts
       - name: Recover checkout after a truncated blob fetch
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -375,7 +451,7 @@ jobs:
         timeout-minutes: 10
         env:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
-          SPARSE_PATTERNS: ''
+          SPARSE_PATTERNS: .github backend backend-go contracts scripts
         run: *recover_blobless_checkout
       # setup-go's own cache saved 973 MB per merge group and per pull request
       # into a ref no other run can read, which also evicted main's entries.

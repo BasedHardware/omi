@@ -1208,13 +1208,11 @@ def create_checkout_session_endpoint(
 
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
     idempotency_key = str(uuid.uuid4())
-    existing_customer_id = users_db.get_stripe_customer_id(uid)
-    trial_period_days = request.trial_days or None
     try:
         checkout_options = {
-            'customer_id': existing_customer_id,
+            'customer_id': users_db.get_stripe_customer_id(uid),
             'promotion_code_id': resolved_checkout_promo_id,
-            'trial_period_days': trial_period_days,
+            'trial_period_days': request.trial_days or None,
         }
         if resolved_checkout_attribution is not None:
             checkout_options['promotion_attribution'] = resolved_checkout_attribution
@@ -1222,7 +1220,9 @@ def create_checkout_session_endpoint(
             checkout_options['coupon_id'] = new_owner_coupon_id
         if checkout_currency is not None:
             checkout_options['local_currency_code'] = checkout_currency
-        # Metadata only: a checkout that no Superwall paywall sold gets today's call unchanged.
+        # This is the initiating client's declaration, never evidence of consent or a verified web sale.
+        if isinstance(x_app_platform, str):
+            checkout_options['checkout_platform'] = x_app_platform
         superwall_metadata = superwall_revenue.checkout_metadata(uid, x_app_platform, request.superwall_paywall)
         if superwall_metadata:
             checkout_options['superwall_metadata'] = superwall_metadata
@@ -1346,7 +1346,9 @@ def upgrade_subscription_endpoint(
         raise HTTPException(status_code=400, detail="Can only upgrade paid plan subscriptions.")
 
     try:
-        with subscription_mutation.exclusive(current_subscription.stripe_subscription_id):
+        with subscription_mutation.claim_lock(uid), subscription_mutation.exclusive(
+            current_subscription.stripe_subscription_id
+        ):
             return _change_plan(request, uid, http_request, current_subscription, currency_binding)
     except subscription_mutation.Unavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error

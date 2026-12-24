@@ -2016,6 +2016,7 @@ def _observe_android_publication(
     except (promote.PromotionError, TrainError) as exc:
         # The submission already committed. Leave its pending observation marker
         # for the next run instead of attempting another exposure change.
+        print(f"::warning::Android publication observation deferred for build {codes[0]}. Check Play Console.", flush=True)
         log(f"Android publication observation deferred for build {codes[0]}: {exc}")
 
 
@@ -2111,24 +2112,30 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"a human decides halt or resume in Play Console"
             )
             return f"android=staged-halted {staged_version} {codes[0]}"
-        if automatic_review:
-            if not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
-                promote.discard_play_edit(client, edit_id)
-                return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked (operator-owned rollout)"
-            try:
-                lifecycle = promote.play_release_lifecycle(client, staged_name, codes)
-            except promote.PromotionError as exc:
-                promote.discard_play_edit(client, edit_id)
-                raise TrainError(str(exc)) from exc
-            if lifecycle != PLAY_PUBLISHED:
-                promote.discard_play_edit(client, edit_id)
-                return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked ({lifecycle or 'unverified review state'})"
+        if automatic_review and not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
+            promote.discard_play_edit(client, edit_id)
+            return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked (operator-owned rollout)"
         # Brake immediately on a confirmed health breach, including before receipt stamping.
         # Existing sub-10% releases get the same thin-sample gate as new
         # admissions to 10%. Subsequent hops require the full sample floors.
         hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
         stage = "admit" if hop == STAGED_ROLLOUT_FRACTION else "hop"
         hop_verdict = evaluate_rollout_health("android", build=codes[0], stage=stage)
+        if automatic_review:
+            try:
+                lifecycle = promote.play_release_lifecycle(client, staged_name, codes)
+            except promote.PromotionError as exc:
+                # A failed read must block every exposure change except a guarded halt.
+                # ERROR_IF_IN_REVIEW still protects any review that Play has in flight.
+                print(f"::error::Android {codes[0]} Play release lifecycle lookup failed. "
+                      f"Health: {hop_verdict.action}. Verify rollout in Play Console.", flush=True)
+                if not hop_verdict.should_halt:
+                    promote.discard_play_edit(client, edit_id)
+                    raise TrainError(str(exc)) from exc
+            else:
+                if lifecycle != PLAY_PUBLISHED:
+                    promote.discard_play_edit(client, edit_id)
+                    return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked ({lifecycle or 'unverified review state'})"
         if hop_verdict.should_halt:
             try:
                 notes = _staged_release_notes(staged) or promote.require_notes(

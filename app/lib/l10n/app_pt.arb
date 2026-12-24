@@ -5333,5 +5333,16 @@
     "shopifyClaimFailed": "Não foi possível resgatar o Omi Pro. Tente novamente.",
     "shopifyClaimSuccess": "O Omi Pro está ativo até {date}.",
     "playRestoreOtherSignInTitle": "Encontramos seu Omi Pro",
-    "playRestoreUnavailableTitle": "A restauração não foi concluída"
+    "playRestoreUnavailableTitle": "A restauração não foi concluída",
+    "leadAgentTitle": "Agente principal",
+    "leadAgentDescription": "Toque no Pendant e fale. {name} recebe o que você diz e responde no próprio chat.",
+    "leadAgentNeedsSetup": "{name} ainda não configurou a voz. Copie este prompt e cole para {name}. Tudo o que você disser antes disso fica esperando.",
+    "leadAgentCopySetupPrompt": "Copiar prompt de configuração de voz",
+    "leadAgentStatusListening": "Agente principal · Ouvindo",
+    "leadAgentStatusWebhook": "Agente principal · Webhook",
+    "leadAgentStatusQueuing": "Agente principal · Enfileirando offline",
+    "leadAgentStatusVoiceReady": "Pronto para voz",
+    "leadAgentSentTo": "Enviado para {name}",
+    "leadAgentSentDelivered": "Enviado para {name} · Entregue",
+    "leadAgentSentQueued": "Enviado para {name} · Na fila"
 }

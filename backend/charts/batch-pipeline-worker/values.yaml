@@ -16,6 +16,14 @@ dispatchGrantMaxAgeSeconds: ""
 # /authorize-compute for vocabularies; the flag store rule batch_parakeet_phrase_boost then picks the
 # boosted owners, and everyone else decodes as before. Top level so worker_env_primary.py moves it under CAS.
 parakeetPhraseBoostingEnabled: ""
+# SCA-10327. Release reserves and drains a primary slot before starting -pb.
+# Render-only, see docs/runbooks/phrase-boost-canary.md for the ordered handoff.
+phraseBoostCanary:
+  enabled: false
+  # Immutable UTC epoch, set before starting the watchdog. No pod-local reset.
+  startedAt: ""
+  # First render a zero-replica sibling. Only Release can hand over a drained slot.
+  reserved: false
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.

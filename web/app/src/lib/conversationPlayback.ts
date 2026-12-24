@@ -20,6 +20,10 @@ export function playbackFiles(response: AudioUrlsResponse): PlaybackFile[] {
       },
     ];
   }
+  // The web player loads one file. A ready first part can end at a reconnect.
+  if (combined?.status === 'pending' && parts.length > 1) {
+    return [{ id: 'conversation', status: 'pending' }];
+  }
   if (parts.length) return parts;
   if (combined?.status === 'pending' || combined?.status === 'unavailable') {
     return [{ id: 'conversation', status: combined.status }];

@@ -1721,9 +1721,10 @@ workflows:
           success: true
           failure: false
 
+  # Match the Play build host. Cross-host builds changed libwhisper.so on all three ABIs.
   android-prod-patch:
     name: Stage Android production patch
-    instance_type: linux_x2
+    instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
       android_signing:
@@ -1737,9 +1738,12 @@ workflows:
         PACKAGE_NAME: "com.friend.ios"
         JAVA_TOOL_OPTIONS: "-Xmx8g"
       flutter: 3.44.5
+      xcode: 16.4
+      cocoapods: 1.16.2
       java: 21
     cache:
       cache_paths:
+        - $HOME/opt
         - $HOME/.pub-cache
         - $HOME/.gradle/caches
     triggering:
@@ -1757,13 +1761,42 @@ workflows:
 
       - name: Installing Android SDK
         script: |
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          export ANDROID_HOME="$HOME/opt/android-sdk"
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "$ANDROID_HOME does not exist. Installing..."
+
+            mkdir -p $ANDROID_HOME
+
+            # Install cmdline-tools 11076708; NDK: 28.2.13676358
+            cd "$HOME/opt" && \
+            curl --fail --show-error --silent --connect-timeout 10.00 --max-time 120.00 \
+              --output commandlinetools-mac-11076708_latest.zip \
+              https://dl.google.com/android/repository/commandlinetools-mac-11076708_latest.zip && \
+            7z -bd x commandlinetools-mac-11076708_latest.zip && \
+            mkdir -p $ANDROID_HOME && \
+            yes | cmdline-tools/bin/sdkmanager --sdk_root=${ANDROID_HOME} "tools" && \
+            yes | cmdline-tools/bin/sdkmanager --sdk_root=${ANDROID_HOME} "cmdline-tools;latest" && \
+            yes | cmdline-tools/bin/sdkmanager --sdk_root=${ANDROID_HOME} "ndk;28.2.13676358" && \
+            yes | cmdline-tools/bin/sdkmanager --sdk_root=${ANDROID_HOME} --licenses  && \
+            cmdline-tools/bin/sdkmanager --sdk_root=${ANDROID_HOME} --list
+          fi
+
+          if [ -d "$ANDROID_HOME" ]; then
+            echo "$ANDROID_HOME does exist. Setting up env..."
+
+            # PATH
+            export PATH=$PATH:$ANDROID_HOME/tools:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools
+
+            # Override ENV
+            echo ANDROID_HOME="$ANDROID_HOME" >> $CM_ENV
+            echo ANDROID_SDK_ROOT="$ANDROID_HOME" >> $CM_ENV
+            echo PATH="$PATH" >> $CM_ENV
+          fi
 
       - name: Installing Opus
         script: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y libopus-dev opus-tools
+          brew install opus
+          brew install opus-tools
 
       - name: Set up Firebase
         script: |
@@ -1773,9 +1806,8 @@ workflows:
 
       - name: Set up local.properties
         script: |
-          flutter_bin="$(readlink -f "$(command -v flutter)")"
-          echo "flutter.sdk=${flutter_bin%/bin/flutter}" > android/local.properties
-          echo "sdk.dir=$ANDROID_SDK_ROOT" >> android/local.properties
+          echo "flutter.sdk=$HOME/programs/flutter" > "$(pwd)/android/local.properties"
+          echo "sdk.dir=$ANDROID_HOME" >> "$(pwd)/android/local.properties"
 
       - name: Set up App .env
         script: |
