@@ -79,6 +79,7 @@ from utils.sync.source_reuse_decode import decode_for_intake, eligible as source
 from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult
+from utils.batch_pipeline.erased_receipt import batch_receipt_response
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
@@ -857,6 +858,12 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         target = await run_blocking(
             db_executor, store.run, lambda tx: tx.get('conversations', f'{uid}/{conversation_id}')
         )
+    if (
+        target.get('record_lane_owner') == 'batch_sync_v1'
+        and not (target.get('deleted') or target.get('sync_merged_into'))
+        and pin.follows_receipt(previous)
+    ):
+        return None  # Its own Go receipt answers, after the target is checked again.
     if target.get('record_lane_owner') or previous.get('record_content_id'):
         return await replay(pin, target)
     return None
@@ -976,9 +983,12 @@ async def accept_upload(
                 'client_platform': client_platform,
                 'intake_context': intake_context,
             },
+            routing_pin,
+            replay_eligible,
         )
         if existing_response is not None:
             return existing_response
+        previous = _row_to_admit_over(previous)
         pin = routing_pin
         if pin is None:
             try:
@@ -1732,7 +1742,7 @@ async def accept_upload(
                 batch_rollout.observe_byok_intake('python', byok_enabled, user)
             phase = 'status_read'
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
-            return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])
+            return await batch_receipt_response(store, uid, content_id, outcome['job_id'], status)
         return sync_content_in_progress_response(outcome.get('job_id'))
     except BatchPrivacyBlocked as error:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1748,12 +1758,32 @@ async def accept_upload(
             await run_blocking(sync_executor, shutil.rmtree, sample_directory, True)
 
 
+def _row_to_admit_over(previous: dict) -> dict:
+    """A file Go will transcribe again is admitted like a new one."""
+    return {} if previous.get('engine') == 'go' else previous
+
+
 async def _existing_upload_response(
-    store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
+    store,
+    previous,
+    uid,
+    content_id,
+    public_job_id,
+    paths,
+    lane,
+    repair_job_id,
+    decode,
+    binding,
+    pin,
+    replay_eligible,
 ) -> JSONResponse | None:
     if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
-        future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return await go_session_intake.prior_go_response(uid, previous, binding.get('conversation_id'), store=store)
+        answer = await go_session_intake.prior_go_response(
+            uid, previous, binding.get('conversation_id'), store=store, pin=pin if replay_eligible else None
+        )
+        if answer is not None:
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+        return answer
     refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
     if refused is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1764,7 +1794,7 @@ async def _existing_upload_response(
     if previous.get('dispatch_protocol') == 'batch_v1':
         status = await run_blocking(db_executor, durable_status, store, uid, previous['job_id'])
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return start_response(status) if status else sync_content_in_progress_response(previous['job_id'])
+        return await batch_receipt_response(store, uid, content_id, previous['job_id'], status)
     if previous.get('status') == 'completed':
         completed = await _completed_legacy_upload_response(
             store,

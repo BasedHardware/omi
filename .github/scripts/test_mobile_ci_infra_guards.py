@@ -73,6 +73,9 @@ POSTHOG_ANDROID_CLOSED_RANGE = "[3.51.0,4.0.0]"
 # preinstall the pinned NDK instead of relying on AGP's unretried download.
 NDK_JOBS = ("android-compile-smoke", "android-unit-tests", "android-emulator-checks")
 NDK_CACHE_WRITER = "android-emulator-checks"
+PR_ANDROID_CLAUSE = (
+    " || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')"
+)
 NDK_CACHE_PATH = "/usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}"
 NDK_CACHE_KEY = "${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}"
 NDK_INSTALL_RUN = 'install_android_ndk.py --ndk-version "$NDK_VERSION"'
@@ -510,9 +513,15 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 # Manual re-mint always runs the writer. For the other events,
                 # readers and the writer must use the same path selectors.
                 self.assertTrue(writer_condition.startswith(manual + " || "))
+                # Android Compile Smoke is the exception on pull requests: it
+                # does not run there (SCA-9202), so it only lacks that clause.
+                expected = without_manual(writer_condition)
+                if job_id == "android-compile-smoke":
+                    self.assertTrue(expected.endswith(PR_ANDROID_CLAUSE))
+                    expected = expected.removesuffix(PR_ANDROID_CLAUSE)
                 self.assertEqual(
                     without_manual(reader_condition),
-                    without_manual(writer_condition),
+                    expected,
                     f"{job_id}: its non-manual selectors differ from {NDK_CACHE_WRITER}'s",
                 )
 

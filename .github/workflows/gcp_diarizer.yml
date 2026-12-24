@@ -683,6 +683,8 @@ jobs:
 
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
+        with:
+          install_components: ${{ inputs.mode != 'publish-only' && inputs.worker_dry_run != true && 'gke-gcloud-auth-plugin' || '' }}
 
       - run: gcloud auth configure-docker
         if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
@@ -988,6 +990,7 @@ jobs:
       # covers a serial roll plus slow drains. A lost runner (run 39456573983,
       # 2026-10-20) still ends with no conclusion: re-run the job.
       - name: Verify rollout
+        id: rollout
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && inputs.worker_dry_run != true
         timeout-minutes: 95
         env:
@@ -997,18 +1000,74 @@ jobs:
           EXPECTED_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
         run: |
-          rollout_timeout=600s
+          # The deploy action writes a static token. Keep its cluster and CA, and use
+          # the WIF credential source for fresh tokens during verification and diagnostics.
+          kubectl config set-credentials rollout-verifier \
+            --exec-command=gke-gcloud-auth-plugin --exec-api-version=client.authentication.k8s.io/v1beta1 \
+            --exec-arg=--use_application_default_credentials >/dev/null
+          kubectl config set-context --current --user=rollout-verifier >/dev/null
+
+          rollout_budget=600
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
-            rollout_timeout=5400s
+            rollout_budget=5400
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
-            # Batch install runbook's rollout wait: one T4 replica on the dedicated pool.
-            rollout_timeout=900s
+            rollout_budget=900
           fi
-          # Siblings start together; share the wait budget so two slow rollouts
-          # cannot overrun this step's 95-minute deadline before diagnostics.
-          rollout_deadline=$((SECONDS + ${rollout_timeout%s}))
-          if ! kubectl -n "$DEPLOY_NAMESPACE" rollout status "deploy/$TARGET_RELEASE" --timeout="$rollout_timeout"; then
-            timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE" || true
+          rollout_deadline=$((SECONDS + rollout_budget))
+          command_errors="$(mktemp)"
+          trap 'rm -f "$command_errors"' EXIT
+
+          classify_credential_error() {
+            if grep -Eqi 'Unauthorized|You must be logged in|getting credentials: exec:.*gke-gcloud-auth-plugin' <<< "$1"; then
+              echo "credential_expired=true" >> "$GITHUB_OUTPUT"
+              echo "::error::GKE credential expired or could not be refreshed" >&2
+            fi
+          }
+
+          read_cluster() {
+            local output status=0
+            output="$(timeout "$request_budget" kubectl -n "$DEPLOY_NAMESPACE" \
+              --request-timeout="${request_budget}s" "$@" 2>"$command_errors")" || status=$?
+            cat "$command_errors" >&2
+            if (( status != 0 )); then
+              classify_credential_error "$(<"$command_errors")"
+              return "$status"
+            fi
+            printf '%s' "$output"
+          }
+
+          wait_for_rollout() {
+            local target="$1" remaining output
+            while (( (remaining = rollout_deadline - SECONDS) > 0 )); do
+              local request_budget=$((remaining < 30 ? remaining : 30))
+              # --watch=false uses kubectl's rollout verdict with a fresh client each time.
+              output="$(read_cluster rollout status "deploy/$target" --watch=false --timeout="${request_budget}s")" || return 1
+              printf '%s\n' "$output"
+              if [[ "$output" == *" successfully rolled out"* ]]; then
+                return 0
+              fi
+              remaining=$((rollout_deadline - SECONDS))
+              if (( remaining > 0 )); then
+                sleep "$((remaining < 15 ? remaining : 15))"
+              fi
+            done
+            echo "::error::timed out waiting for deploy/$target to roll out" >&2
+            return 1
+          }
+
+          report() {
+            if ! timeout 120 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
+              --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE" 2>"$command_errors"; then
+              cat "$command_errors" >&2
+              classify_credential_error "$(<"$command_errors")"
+              return 1
+            fi
+            cat "$command_errors" >&2
+          }
+
+          request_budget=30
+          if ! wait_for_rollout "$TARGET_RELEASE"; then
+            report || true
             exit 1
           fi
           if [[ -n "${EXPECTED_DIGEST:-}" ]]; then
@@ -1016,7 +1075,7 @@ jobs:
             if [[ "$PRESERVE_LIVE" == true ]]; then
               image_path='{.spec.template.spec.containers[?(@.name=="worker")].image}'
             fi
-            deployed_image="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$TARGET_RELEASE" --request-timeout=30s \
+            deployed_image="$(read_cluster get "deploy/$TARGET_RELEASE" \
               -o "jsonpath=$image_path")"
             if [[ "$deployed_image" != *"@$EXPECTED_DIGEST" ]]; then
               echo "::error::deploy/$TARGET_RELEASE rolled out $deployed_image, not the expected digest $EXPECTED_DIGEST"
@@ -1028,17 +1087,15 @@ jobs:
           # when it is serving, it must roll out the same digest too.
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             fallback="$TARGET_RELEASE-t4"
-            fallback_replicas="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$fallback" --request-timeout=30s \
+            fallback_replicas="$(read_cluster get "deploy/$fallback" \
               --ignore-not-found -o jsonpath='{.spec.replicas}')"
             if [[ -n "$fallback_replicas" && "$fallback_replicas" != "0" ]]; then
-              fallback_remaining=$((rollout_deadline - SECONDS))
-              if (( fallback_remaining <= 0 )); then
-                echo "::error::rollout budget exhausted before verifying deploy/$fallback"
+              if ! wait_for_rollout "$fallback"; then
+                report || true
                 exit 1
               fi
-              kubectl -n "$DEPLOY_NAMESPACE" rollout status "deploy/$fallback" --timeout="${fallback_remaining}s" || exit 1
               if [[ -n "${EXPECTED_DIGEST:-}" ]]; then
-                fallback_image="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$fallback" --request-timeout=30s \
+                fallback_image="$(read_cluster get "deploy/$fallback" \
                   -o jsonpath='{.spec.template.spec.containers[0].image}')"
                 if [[ "$fallback_image" != *"@$EXPECTED_DIGEST" ]]; then
                   echo "::error::deploy/$fallback rolled out $fallback_image, not the expected digest $EXPECTED_DIGEST"
@@ -1048,7 +1105,12 @@ jobs:
               echo "deploy/$fallback ($fallback_replicas replicas) is ready"
             fi
           fi
-          timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
+          report
+
+      # The step conclusion is the deployer's machine-readable failure signal.
+      - name: GKE rollout credential expired
+        if: failure() && steps.rollout.outputs.credential_expired == 'true' && inputs.worker_dry_run != true
+        run: exit 1
 
       - name: Verify preserved worker runtime and sibling bindings
         if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true

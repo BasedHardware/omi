@@ -8,6 +8,7 @@
     "transcriptTab": "Transcripció",
     "actionItemsTab": "Tasques",
     "deleteConversationTitle": "Eliminar conversa?",
+    "conversationDeleteCloudWarning": "Les còpies al núvol se suprimeixen del teu compte i de tots els dispositius sincronitzats. La supressió és permanent quan s’acaba el temps per desfer-la.",
     "deleteConversationMessage": "Això també eliminarà els records, tasques i fitxers d'àudio associats.",
     "confirm": "Confirmar",
     "cancel": "Cancel·lar",
