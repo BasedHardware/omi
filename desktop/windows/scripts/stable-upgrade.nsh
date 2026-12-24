@@ -1,3 +1,6 @@
+; Only this bridge installer is restricted to upgrading 1.0.0. Later installers
+; must be able to upgrade the registered 1.0.1, including to a signed build.
+!if "${VERSION}" == "1.0.1"
 ; Check before electron-builder runs the old uninstaller, including in silent mode.
 !macro checkStableSlot ROOT KEY
   ReadRegStr $0 ${ROOT} "${KEY}" "DisplayVersion"
@@ -24,3 +27,4 @@
   Pop $1
   Pop $0
 !macroend
+!endif
