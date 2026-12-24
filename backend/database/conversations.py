@@ -1308,7 +1308,8 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
     stream = iter(stream)
     measured = isinstance(budget, ListReadBudget)
     while True:
-        scan_started = perf_counter_ns() if measured else 0
+        if measured:
+            budget.begin_list_scan(perf_counter_ns())
         rows = []
         ids = []
         candidates = 0
@@ -1344,7 +1345,7 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         finally:
             marker_started = perf_counter_ns() if measured else 0
             if measured:
-                budget.list_scan_ns += marker_started - scan_started
+                budget.end_list_scan(marker_started)
         if not rows:
             return
         blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
@@ -1509,7 +1510,8 @@ class _PageFill:
             pending: List[Any] = []
             rewind = None
             stop = False
-            scan_started = perf_counter_ns()
+            if isinstance(self.budget, ListReadBudget):
+                self.budget.begin_list_scan(perf_counter_ns())
             try:
                 for doc in budgeted_stream_iter(scout_ref.start_after(self.last_doc).limit(batch_limit), self.budget):
                     fetched += 1
@@ -1536,7 +1538,7 @@ class _PageFill:
                 raise
             finally:
                 if isinstance(self.budget, ListReadBudget):
-                    self.budget.list_scan_ns += perf_counter_ns() - scan_started
+                    self.budget.end_list_scan(perf_counter_ns())
             self._hydrate(pending)
             if len(self.rows) >= self.limit or self.skipped >= self.cap:
                 # A full page, or the hidden-row cap: more may follow.

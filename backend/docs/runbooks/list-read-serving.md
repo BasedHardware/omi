@@ -158,7 +158,9 @@ before the meter and time spent serializing or delivering the response are outsi
 this measurement.
 
 `scan_ms` is time pulling and filtering candidate batches, including both visible
-and hidden rows. `marker_ms` covers their nonempty deletion checks and retries.
+and hidden rows. If a scan is still waiting at the response deadline, the
+measurement includes the wait through the snapshot. `marker_ms` covers
+nonempty deletion checks and retries.
 The rest of `total_ms` includes executor waits, work outside those batches,
 hydration and page preparation. Durations are rounded down to milliseconds.
 Use aggregates only. A missing event can reflect log sampling.

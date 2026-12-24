@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import re
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,7 @@ from database import home_visibility_index
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
 from utils.conversations import list_telemetry
 from utils.home_feed import list_transcript
+from utils.other import list_budget
 
 PAGE = 50  # app/lib/providers/conversation_provider.dart _conversationPageSize
 
@@ -299,6 +301,58 @@ def test_slow_home_counts_wait_before_scan_budget_exhaustion(monkeypatch):
         list(db._checked_list_rows(iter(expired, None), 'u', bool, False, meter, 50))
     assert meter.list_scan_ns == 11_000_000_000
     assert meter.list_markers_ns == 0
+
+
+@pytest.mark.parametrize('lean', [False, True])
+def test_slow_home_snapshot_includes_stalled_scan(monkeypatch, routes, caplog, lean):
+    entered, release = Event(), Event()
+    worker = []
+    meter = budget()
+    tick = 0
+    stream = db.budgeted_stream_iter
+    wait = routes.wait
+
+    def stalled(query, *args, **kwargs):
+        nonlocal tick
+        if bool(query.fields) == lean:
+            entered.set()
+            assert release.wait(5)
+            raise db.ListReadBudgetExhausted('deadline')
+        yield from stream(query, *args, **kwargs)
+        tick = 2_000_000_000
+
+    def timeout(futures, **kwargs):
+        nonlocal tick
+        if worker:
+            return wait(futures, **kwargs)
+        worker.extend(futures)
+        assert entered.wait(3)
+        tick = 24_000_000_000
+        return set(), set(futures)
+
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: tick / 1e9))
+    monkeypatch.setattr(routes, 'wait', timeout)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: meter)
+    monkeypatch.setattr(db, 'db', CountingQuery(owner(before=0, hidden=100)[0]))
+    monkeypatch.setattr(db, 'perf_counter_ns', lambda: tick)
+    monkeypatch.setattr(list_budget, 'time', SimpleNamespace(perf_counter_ns=lambda: tick))
+    monkeypatch.setattr(db, 'budgeted_stream_iter', stalled)
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+    try:
+        body, response = call_route(routes)
+        assert body == [] and response.headers['X-Omi-List-Truncated'] == 'true'
+        assert not worker[0].done()
+        assert 'scan_ms=24000 marker_ms=0 total_ms=24000' in caplog.text
+        assert meter.list_scan_ns == tick
+        tick = 25_000_000_000
+        assert meter.list_scan_ns == tick
+    finally:
+        release.set()
+        if worker:
+            worker[0].result(timeout=3)
+    tick = 26_000_000_000
+    assert meter.list_scan_ns == 25_000_000_000
 
 
 def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
