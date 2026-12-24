@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "routers/users.py",
+      "function": "get_user_subscription_endpoint",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "QA-pair Pro referral check. Detached so a slow read cannot delay or fail GET /v1/users/me/subscription. SIGKILL before commit writes nothing: the pending claim, page position and unused credit stay stored, and the next refresh retries. After commit it can lose only best-effort telemetry."
+    },
+    {
       "path": "utils/hidden_paywall_signups.py",
       "function": "start_hidden_signup_check",
       "kind": "start_background_task",

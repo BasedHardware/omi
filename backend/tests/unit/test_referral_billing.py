@@ -103,7 +103,7 @@ def test_rotated_owner_keeps_promo_until_expiry_without_commercial_copy(bob, mon
     assert bob['subscription']['plan'] == 'plus'
 
 
-def test_shopify_clock_at_entry_except_qa_after_profile_read(env, bob, monkeypatch):
+def test_shopify_eligibility_at_entry_and_credit_after_profile_read(env, bob, monkeypatch):
     original = StrictFirestoreDocument.get
     start = datetime.now(timezone.utc).replace(microsecond=0)
     later = start + timedelta(seconds=10)
@@ -117,18 +117,18 @@ def test_shopify_clock_at_entry_except_qa_after_profile_read(env, bob, monkeypat
 
     monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
     monkeypatch.setattr(shop, 'datetime', SimpleNamespace(now=lambda tz: clock))
-    for pair, qa in [('alice,bob', True), ('alice,carol', False), ('', False)]:
+    for pair, referral in [('alice,bob', True), ('alice,bob', False), ('alice,carol', False), ('', False)]:
         clock = start
         monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
         bob.clear()
         env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
-        if qa:
+        if referral:
             patch, _ = program.credit_patch({}, int(start.timestamp()), 'friend')
             bob.update(patch)
         else:
             bob['subscription'] = {'plan': 'plus', 'current_period_end': int(start.timestamp()) + 5}
         outcome, _ = shop.claim_grant('order', 'bob', method='manual', firestore_client=env.db)
-        if qa:
+        if referral:
             assert outcome == shop.CLAIMED
             assert bob[program.CREDIT]['seconds'] == program.MONTH - 10
         else:
@@ -168,7 +168,9 @@ async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeyp
 
         monkeypatch.setenv(user_routes.shopify_grant_config.ENV, 'on')
         monkeypatch.setattr(user_routes.shopify_prepaid_grants, 'auto_claim_for_user', auto_claim)
-        await referrals.reconcile('bob', check_shopify=True)
+        bob['subscription'] = {'plan': 'basic'}
+        _, billing = users.referral_subscription_views('bob')
+        assert await user_routes._auto_claim_shopify_grant('bob', SimpleNamespace(subscription=billing))
     else:
         assert claim() == shop.CLAIMED
     assert claim() == shop.ALREADY_MINE
@@ -221,12 +223,34 @@ def test_first_week_checkout_then_renewal_and_grace_are_fenced(env, bob):
     assert len([e for e in env.events if e['event'] == 'Referral Pro Granted']) == 1
 
 
-def test_purchase_cannot_replace_trial_during_referral(env, bob):
+def test_purchase_cannot_replace_different_trial_during_referral(env, bob):
     env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
     assert referrals.apply('bob', inviter='alice')
     bob['stripe_customer_id'] = 'customer'
+    bob['subscription'] = {'stripe_subscription_id': 'replacement'}
     trial = {'customer': 'customer', 'id': 'trial', 'trial_end': int(time.time()) + 600}
     outcome, _ = shop.claim_grant('order', 'bob', method='auto_email', trial=trial, firestore_client=env.db)
     assert outcome == shop.HAS_PLAN
     assert env.db.rows[shop.COLLECTION, 'order']['status'] == 'unclaimed'
     assert bob['subscription_promo']['source'] == program.PROGRAM
+
+
+def test_referral_does_not_change_checkout_or_new_owner_admission(bob, monkeypatch):
+    billing = payment.subscription_utils
+    offer = payment.new_owner_offer
+    bob['subscription'] = {'plan': 'basic'}
+    monkeypatch.setattr(billing, 'configured_ladder_prices', lambda: {'price_test': {}})
+    monkeypatch.setattr(billing, '_check_stripe_checkout_lag', lambda uid, price: (True, 'checked'))
+    monkeypatch.setattr(users, 'get_stripe_customer_id', lambda uid: None)
+    monkeypatch.setattr(offer.play_subscriptions_db, 'get_user_fields', lambda uid: {})
+
+    def admission():
+        return billing.can_user_make_payment('bob', 'price_test'), offer.reader_for('bob').trial_eligible
+
+    assert admission() == ((True, 'checked'), True)
+    assert referrals.apply('bob', inviter='alice')
+    assert users.get_user_valid_subscription('bob').plan == 'unlimited_v2'
+    assert admission() == ((True, 'checked'), True)
+    bob['subscription_promo']['source'] = 'partner'
+    decision, eligible = admission()
+    assert not decision[0] and not eligible

@@ -47,9 +47,11 @@ def commercial_access(subscription: dict[str, Any], now: int, settled_stripe_id:
     return not isinstance(end, (int, float)) or end >= now
 
 
-def commercial_fallback(promo: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Never turn a referral month into commercial payment history."""
-    return None if promo and promo.get('source') == PROGRAM else promo
+def commercial_fallback(promo: dict[str, Any] | None, *, admission_uid: str | None = None) -> dict[str, Any] | None:
+    """Only QA admission ignores referral access. Provider writers must never copy it into a paid row."""
+    if isinstance(promo, dict) and promo.get('source') == PROGRAM and (admission_uid is None or enabled(admission_uid)):
+        return None
+    return promo
 
 
 def pause_patch(

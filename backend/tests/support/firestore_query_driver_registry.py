@@ -2024,6 +2024,7 @@ _add(
     DriverEntry(
         'database.referrals.recent_speech',
         base={'friend': UID},
+        setup=_seed(f'users/{UID}', {'referral': {'cursor': [T0, 'row-16']}}),
         patchers=(_stub('database.referrals.account_deletion_blocks_user_work', False),),
     )
 )

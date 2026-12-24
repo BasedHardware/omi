@@ -314,6 +314,11 @@ def get_current_user_uid_readonly(
     uid = get_current_user_uid_for_deletion_status(
         authorization=authorization, _read_scope=_read_scope, request=request
     )
+    return enforce_readonly_access(uid, request)
+
+
+def enforce_readonly_access(uid: str, request: Request | None) -> str:
+    """Apply the ordinary read fences after identity verification."""
     enforce_account_deletion_http_access(uid)
     _enforce_cutover_http_if_request(uid, request)
     _resolve_request_plane_or_503(uid, request=request)

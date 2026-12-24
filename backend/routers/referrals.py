@@ -19,7 +19,10 @@ class ReferralRoute(APIRoute):
     def matches(self, scope: Scope) -> tuple[Match, Scope]:
         # Match main's missing route before FastAPI parses the body or resolves auth.
         match, child = super().matches(scope)
-        if match != Match.NONE and self.endpoint is not capture_referral and not program.qa_pair():
+        if self.endpoint is capture_referral:
+            return match, child
+        # A partial match answers 405 and a trailing slash answers 307. Main has neither.
+        if match != Match.FULL or scope.get('raw_path', b'').endswith(b'/') or not program.qa_pair():
             return Match.NONE, {}
         return match, child
 
@@ -40,10 +43,17 @@ class ReferralClaimResponse(BaseModel):
     trial_days: int
 
 
-async def _available(uid: str = Depends(auth.get_current_user_uid)) -> str:
+def _available(request: Request, _scope=Depends(auth.request_read_scope)) -> str:
+    # Check membership before routing, registration or account recovery can write.
+    try:
+        uid = auth.get_current_user_uid_for_deletion_status(
+            authorization=request.headers.get('authorization', ''), request=request, _read_scope=_scope
+        )
+    except (HTTPException, ValueError):
+        raise HTTPException(status_code=404) from None
     if not program.enabled(uid):
-        raise HTTPException(status_code=404, detail='Referral unavailable')
-    return uid
+        raise HTTPException(status_code=404)
+    return auth.enforce_readonly_access(uid, request)
 
 
 @router.get('/v1/users/me/referral')

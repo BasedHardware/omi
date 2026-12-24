@@ -1366,10 +1366,8 @@ async def get_user_subscription_endpoint(
 
     # Schedule once, after all billing reads. Any award appears on the next refresh.
     if 'referral_settled_id' in already_read:
-        sub = response.subscription
-        check_shopify = sub.plan != PlanType.basic and not sub.stripe_subscription_id and not sub.provider
         start_background_task(
-            referrals.reconcile(uid, already_read['referral_settled_id'], check_shopify=check_shopify),
+            referrals.reconcile(uid, already_read['referral_settled_id']),
             name='referral_reconciliation',
         )
     return response
@@ -1389,7 +1387,9 @@ async def _get_user_subscription(
         response = await _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
-        if await _auto_claim_shopify_grant(uid, response):
+        billing = already_read.pop('billing_subscription', None)
+        checkout = response.model_copy(update={'subscription': billing}) if billing else response
+        if await _auto_claim_shopify_grant(uid, checkout):
             already_read.clear()
             response = await _user_subscription_response(
                 uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
@@ -1649,8 +1649,11 @@ async def _user_subscription_response(
             snapshot.get('id') if snapshot.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES else None
         )
 
-    # Then re-evaluate using our normal "valid subscription" semantics.
-    subscription = await read_billing_db(get_user_valid_subscription, uid)
+        subscription, billing = await read_billing_db(users_db.referral_subscription_views, uid)
+        if billing is not subscription:
+            already_read['billing_subscription'] = billing or get_default_basic_subscription()
+    else:
+        subscription = await read_billing_db(get_user_valid_subscription, uid)
     # A copy: this object is remapped below for legacy clients (operator -> unlimited,
     # wire_plan_for_client), and the allowance must be resolved for the plan that is
     # actually subscribed, not the one the client is shown.

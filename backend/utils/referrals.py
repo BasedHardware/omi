@@ -9,9 +9,8 @@ import re
 
 import firebase_admin.auth
 
-from config import pro_referral as program, shopify_prepaid_grant
-from database import referrals, users
-from utils import shopify_prepaid_grants
+from config import pro_referral as program
+from database import referrals
 from utils.billing_reads import read_billing_db
 from utils.observability.fallback import record_fallback
 from utils.product_telemetry import emit_product_event
@@ -64,14 +63,14 @@ def apply(uid: str, *, inviter: str | None = None, settled_stripe_id: str | None
     if uid not in pair:
         return False
     other = next(iter(pair - {uid}))
-    speech = None
+    page = None
     if inviter is not None:
         if inviter != other or not _verified_inviter(inviter):
             return False
     elif referrals.has_pending(uid, other) and _verified_inviter(uid):
-        speech = referrals.recent_speech(other)
+        page = referrals.recent_speech(other)
     events = referrals.apply_referral(
-        uid, other, claim=inviter is not None, speech=speech, settled_stripe_id=settled_stripe_id
+        uid, other, claim=inviter is not None, page=page, settled_stripe_id=settled_stripe_id
     )
     for role in events:
         if role == 'claimed':
@@ -81,14 +80,9 @@ def apply(uid: str, *, inviter: str | None = None, settled_stripe_id: str | None
     return bool(events)
 
 
-async def reconcile(uid: str, settled_stripe_id: str | None = None, *, check_shopify: bool = False) -> None:
+async def reconcile(uid: str, settled_stripe_id: str | None = None) -> None:
     try:
         await read_billing_db(apply, uid, settled_stripe_id=settled_stripe_id)
-        # A referral can mask Basic, which normally triggers the purchased grant lookup.
-        if check_shopify and shopify_prepaid_grant.is_live(shopify_prepaid_grant.mode()):
-            promo = await read_billing_db(users.get_user_subscription_promo, uid) or {}
-            if promo.get('source') == program.PROGRAM and promo.get('status') == 'active':
-                await shopify_prepaid_grants.auto_claim_for_user(uid)
     except Exception:
         record_fallback(
             component='other',

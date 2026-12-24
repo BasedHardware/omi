@@ -1,7 +1,7 @@
 from threading import Event
 from time import monotonic
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from google.api_core.exceptions import DeadlineExceeded
@@ -260,15 +260,9 @@ def referral_refresh(env, monkeypatch, subscription_http_route):
     return lambda: env.client.get('/v1/users/me/subscription')
 
 
-@pytest.mark.parametrize('lookup', ['pending', 'promo'])
-def test_subscription_returns_before_referral_lookup(
-    env, referral_refresh, monkeypatch, lookup, subscription_http_route
-):
-    user_routes = subscription_http_route
+def test_subscription_returns_before_referral_lookup(env, referral_refresh, monkeypatch):
     env.db.rows['users', env.uid]['subscription'] = {'plan': 'basic'}
-    if lookup == 'promo':
-        monkeypatch.setenv(user_routes.shopify_grant_config.ENV, 'on')
-        assert referrals.apply(env.uid, inviter='bob')
+    assert referrals.apply(env.uid, inviter='bob')
     with monkeypatch.context() as disabled:
         disabled.delenv('PRO_REFERRAL_QA_UIDS')
         baseline = referral_refresh()
@@ -285,7 +279,7 @@ def test_subscription_returns_before_referral_lookup(
         raise DeadlineExceeded('optional lookup')
 
     original = StrictFirestoreDocument.get
-    target = ['referral_pending'] if lookup == 'pending' else ['subscription_promo']
+    target = ['referral_pending']
 
     def read(ref, *args, **kwargs):
         if kwargs.get('field_paths', args[0] if args else None) == target:
@@ -337,3 +331,18 @@ def test_past_due_basic_needs_terminal_snapshot_for_same_subscription(
     done.clear()
     assert referral_refresh().json()['subscription']['plan'] == 'unlimited'
     assert done.wait(2)
+
+
+def test_referral_cannot_delay_shopify_trial_protection_until_after_reconciliation(
+    env, referral_refresh, monkeypatch, subscription_http_route
+):
+    route = subscription_http_route
+    env.db.rows['users', env.uid]['subscription'] = {'plan': 'basic'}
+    assert referrals.apply(env.uid, inviter='bob')
+    monkeypatch.setenv(route.shopify_grant_config.ENV, 'on')
+    claim = AsyncMock(return_value=False)
+    monkeypatch.setattr(route.shopify_prepaid_grants, 'auto_claim_for_user', claim)
+    monkeypatch.setattr(referrals.referrals, 'has_pending', Mock(side_effect=DeadlineExceeded('slow')))
+    monkeypatch.setattr(route.users_db, 'get_user_subscription_promo', lambda uid: pytest.fail('extra promo read'))
+    assert referral_refresh().status_code == 200
+    claim.assert_awaited_once_with(env.uid)

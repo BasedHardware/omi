@@ -1,7 +1,7 @@
 """One QA pair. Refresh checks for speech outside the transaction and fences the result at commit."""
 
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -20,6 +20,7 @@ from database.fsr_read_cache import writing
 from database.transcript_pointer import decode_stored_transcript
 from utils.observability.fallback import record_fallback
 
+_PAGE_SIZE = 16
 _FIELDS = ['referral', 'referral_pending', 'referral_rewards', 'subscription', PROMO_FIELD, program.CREDIT]
 
 
@@ -64,23 +65,37 @@ def qualifying_speech(uid: str, row: dict[str, Any]) -> bool:
         return False
 
 
-def recent_speech(friend: str, *, firestore_client: Any | None = None) -> ProfileConversationInput | None:
+class SpeechPage(NamedTuple):
+    after: list | None
+    cursor: list | None
+    speech: ProfileConversationInput | None = None
+
+
+def recent_speech(friend: str, *, firestore_client: Any | None = None) -> SpeechPage | None:
     client = firestore_client or get_customer_firestore_client()
     if account_deletion_blocks_user_work(friend, firestore_client=client, fresh=True):
         return None
+    profile = client.collection('users').document(friend)
+    data = profile.get(field_paths=['referral'], timeout=2, retry=None).to_dict() or {}
+    after = (data.get('referral') or {}).get('cursor')
     query = (
-        client.collection('users')
-        .document(friend)
-        .collection('conversations')
+        profile.collection('conversations')
         .where(filter=FieldFilter('status', '==', 'completed'))
         .order_by('created_at', direction=firestore.Query.DESCENDING)
-        .limit(16)
+        .order_by('__name__', direction=firestore.Query.DESCENDING)
+        .limit(_PAGE_SIZE)
     )
-    for doc in query.stream(timeout=2, retry=None):
+    if after:
+        query = query.start_after(after)
+    for count, doc in enumerate(query.stream(timeout=2, retry=None), 1):
         row = doc.to_dict() or {}
         if qualifying_speech(friend, row):
-            return ProfileConversationInput(doc.id, row.get('sync_content_revision'), doc.update_time)
-    return None
+            speech = ProfileConversationInput(doc.id, row.get('sync_content_revision'), doc.update_time)
+            return SpeechPage(after, None, speech)
+        if count == _PAGE_SIZE:
+            return SpeechPage(after, [row['created_at'], doc.id])
+    # End of history. Restart at the newest row next time to pick up new or repaired speech.
+    return SpeechPage(after, None) if after else None
 
 
 def apply_referral(
@@ -88,7 +103,7 @@ def apply_referral(
     partner: str,
     *,
     claim: bool = False,
-    speech: ProfileConversationInput | None = None,
+    page: SpeechPage | None = None,
     settled_stripe_id: str | None = None,
     firestore_client: Any | None = None,
 ) -> list[str]:
@@ -108,7 +123,7 @@ def apply_referral(
         role = None
         patch = {}
         peer_patch = {}
-        if claim or speech:
+        if claim or page:
             require_active_account(tx, client, partner)
             profile = other.get(field_paths=['referral'], transaction=tx).to_dict()
             if profile is None:
@@ -123,20 +138,24 @@ def apply_referral(
                 peer_patch['referral_pending'] = firestore.ArrayUnion([key])
                 role = 'friend'
             elif (
-                speech
+                page
                 and binding in data.get('referral_pending', [])
                 and prior.get('binding') == binding
                 and not prior.get('outcome')
             ):
-                speech.validate(tx, client, partner)
-                rewards = [ts for ts in data.get('referral_rewards', []) if ts > now - program.MONTH]
-                patch['referral_pending'] = firestore.ArrayRemove([binding])
-                if len(rewards) >= 3:
-                    peer_patch['referral.outcome'] = 'capped'
-                else:
-                    role = 'inviter'
-                    patch['referral_rewards'] = [*rewards, now]
-                    peer_patch.update({'referral.outcome': 'earned', 'referral.earned_at': now})
+                # A slower refresh must not rewind a concurrent page advance.
+                if prior.get('cursor') == page.after and page.after != page.cursor:
+                    peer_patch['referral.cursor'] = page.cursor
+                if page.speech:
+                    page.speech.validate(tx, client, partner)
+                    rewards = [ts for ts in data.get('referral_rewards', []) if ts > now - program.MONTH]
+                    patch['referral_pending'] = firestore.ArrayRemove([binding])
+                    if len(rewards) >= 3:
+                        peer_patch['referral.outcome'] = 'capped'
+                    else:
+                        role = 'inviter'
+                        patch['referral_rewards'] = [*rewards, now]
+                        peer_patch.update({'referral.outcome': 'earned', 'referral.earned_at': now})
         credit, grants = program.credit_patch(data, now, role, settled_stripe_id=settled_stripe_id)
         patch.update(credit)
         if peer_patch:

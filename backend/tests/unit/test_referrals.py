@@ -1,6 +1,7 @@
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 import time
 
 import pytest
@@ -35,8 +36,16 @@ def env(monkeypatch):
     queries = []
 
     class Query:
+        offset = 0
+
         def order_by(self, field, direction):
-            assert (field, direction) == ('created_at', 'DESCENDING')
+            assert field in ('created_at', '__name__') and direction == 'DESCENDING'
+            return self
+
+        def start_after(self, cursor):
+            self.offset = next(
+                i + 1 for i, doc in enumerate(ctx.newer) if [doc.to_dict()['created_at'], doc.id] == cursor
+            )
             return self
 
         def limit(self, count):
@@ -48,7 +57,7 @@ def env(monkeypatch):
             assert timeout == 2 and retry is None
             doc = StrictFirestoreSnapshot(db.rows[FIRST])
             doc.id = 'first'
-            return [*ctx.newer, doc][: self.count]
+            return [*ctx.newer, doc][self.offset : self.offset + self.count]
 
     def where(collection, *, filter):
         assert collection._path == FIRST[:-1]
@@ -71,8 +80,11 @@ def env(monkeypatch):
     app = FastAPI()
     app.include_router(route.router)
     ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events, queries=queries, newer=[])
-    app.dependency_overrides[route.auth.get_current_user_uid] = lambda: ctx.uid
-    with TestClient(app) as client:
+    ctx.verify = Mock(side_effect=lambda token: {'uid': ctx.uid})
+    monkeypatch.setattr(route.auth.auth, 'verify_id_token', ctx.verify)
+    monkeypatch.setattr(route.auth, 'get_user_deletion_wipe_status', lambda uid: None)
+    monkeypatch.setattr(route.auth, 'validate_byok_request', lambda uid: None)
+    with TestClient(app, headers={'Authorization': 'Bearer fixture'}) as client:
         ctx.client = client
         yield ctx
 
@@ -223,10 +235,10 @@ def test_speech_filter():
 def test_off_matches_absent_routes_before_auth_or_body(monkeypatch, env):
     monkeypatch.delenv('PRO_REFERRAL_QA_UIDS')
     assert env.client.app.openapi()['paths'] == {}
-    env.client.app.dependency_overrides[route.auth.get_current_user_uid] = lambda: pytest.fail('resolved auth')
     for method, path, body in [('GET', LINK, ''), ('POST', CLAIM, '{}'), ('POST', CLAIM, '{')]:
         response = env.client.request(method, path, content=body, headers={'content-type': 'application/json'})
         assert response.status_code == 404 and response.json() == {'detail': 'Not Found'}
+    env.verify.assert_not_called()
     old = RedirectResponse('https://app.omi.me/login', status_code=302)
     for code in ('hardware', referrals.signed_code('bob')):
         response = env.client.get('/r/' + code, follow_redirects=False)
@@ -311,7 +323,6 @@ async def test_outage_does_not_block_finalization_or_refresh_and_is_retried(env,
     calls = []
     monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid: calls.append(uid) or [])
-    monkeypatch.setattr(referrals, 'record_fallback', lambda **kwargs: None)
 
     def fail(*args, **kwargs):
         raise TimeoutError
@@ -404,8 +415,67 @@ def test_signup_at_exactly_one_day_is_too_old(env, monkeypatch):
     assert env.client.post(CLAIM, json=body).json()['claimed']
 
 
-def test_eight_newer_hidden_conversations_do_not_mask_first_speech(env):
+@pytest.mark.parametrize('authorization', [None, 'malformed', 'Bearer invalid', 'Bearer outsider'])
+@pytest.mark.parametrize(
+    'method,path', [('GET', LINK), ('POST', CLAIM), ('POST', LINK), ('GET', CLAIM), ('GET', LINK + '/')]
+)
+def test_non_qa_matches_unknown_route_without_writes(env, monkeypatch, authorization, method, path):
+    env.client.headers.pop('Authorization')
+    env.uid = 'outsider'
+    auth = route.auth
+    if authorization == 'Bearer invalid':
+        env.verify.side_effect = auth.InvalidIdTokenError('invalid')
+    writes = Mock()
+    for name in (
+        'record_user_platform',
+        'record_client_device',
+        '_recover_locked_content_if_request',
+        'load_rollout_cohorts',
+        '_resolve_request_plane_or_503',
+    ):
+        monkeypatch.setattr(auth, name, writes)
+    headers = {'X-App-Platform': 'ios', 'Content-Type': 'application/json'}
+    if authorization:
+        headers['Authorization'] = authorization
+    expected = env.client.request(method, '/unknown', headers=headers, content='{')
+    response = env.client.request(method, path, headers=headers, content='{', follow_redirects=False)
+    writes.assert_not_called()
+    assert (response.status_code, response.content, response.headers) == (404, expected.content, expected.headers)
+    assert not env.db.transactions and not env.events
+
+
+def hide_newer(env, count):
+    for i in range(count):
+        doc = StrictFirestoreSnapshot(
+            {**speech(), 'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc), 'home_hidden': True}
+        )
+        doc.id = f'row-{count-i:03}'
+        env.newer.append(doc)
+
+
+@pytest.mark.parametrize('count', [8, 16, 158])
+def test_hidden_pages_do_not_mask_speech(env, count):
     assert referrals.apply('bob', inviter='alice')
-    env.newer = [StrictFirestoreSnapshot({**speech(), 'home_hidden': True}) for _ in range(8)]
+    hide_newer(env, count)
+    for _ in range(count // 16):
+        assert not referrals.apply('alice')
     assert referrals.apply('alice')
-    assert env.db.rows['users', 'bob']['referral']['outcome'] == 'earned'
+    assert not referrals.apply('alice')
+    assert not env.db.rows['users', 'bob']['referral'].get('cursor')
+    assert len(env.queries) == count // 16 + 1
+    assert len(env.db.rows['users', 'alice']['referral_rewards']) == 1
+
+
+def test_end_of_history_restarts_without_stale_cursor_rewind(env):
+    assert referrals.apply('bob', inviter='alice')
+    hide_newer(env, 32)
+    env.db.rows[FIRST]['home_hidden'] = True
+    stale = store.recent_speech('bob')
+    for _ in range(2):
+        assert not referrals.apply('alice')
+    store.apply_referral('alice', 'bob', page=stale)
+    assert not referrals.apply('alice')
+    assert not env.db.rows['users', 'bob']['referral']['cursor']
+    env.newer.clear()
+    env.db.rows[FIRST]['home_hidden'] = False
+    assert referrals.apply('alice')

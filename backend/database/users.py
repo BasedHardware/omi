@@ -2639,7 +2639,10 @@ def _read_user_subscription_and_promo_uncached(
     user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
-        promo = normalize_subscription_promo(user_data.get(PROMO_FIELD))
+        raw_promo = user_data.get(PROMO_FIELD)
+        promo = normalize_subscription_promo(raw_promo)
+        if promo and raw_promo.get('source') == pro_referral.PROGRAM:
+            promo['source'] = pro_referral.PROGRAM
         if 'subscription' in user_data:
             sub_data = user_data['subscription']
             legacy_free_plan = isinstance(sub_data, dict) and sub_data.get('plan') == 'free'
@@ -2944,11 +2947,6 @@ def get_user_valid_subscription(
     quota must use that mode against the customer Firestore so a miss cannot
     stamp ``plan: basic`` onto a paying user.
     """
-    # Imported here, not at module scope: utils.subscription imports this module, and a
-    # module-level import back into it forms a cycle that makes utils.subscription raise
-    # ImportError whenever it is the first of the pair to be imported.
-    from utils.subscription import get_default_basic_subscription
-
     promo = None
     if provision:
         # Preserve monkeypatch hooks in unit tests that stub `get_user_subscription` without Firestore.
@@ -2964,10 +2962,29 @@ def get_user_valid_subscription(
             promo = extra.get(PROMO_FIELD)
         else:
             subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)
-        if subscription is None:
-            subscription = get_default_basic_subscription()
+    return _valid_subscription(uid, subscription, promo)
 
-    if include_promotions and promo is not None:
+
+def referral_subscription_views(uid: str) -> tuple[Optional[Subscription], Optional[Subscription]]:
+    """Resolve access and billing from the same snapshot, without an optional promo read."""
+    subscription, promo = _get_user_subscription_and_promo(uid)
+    access = _valid_subscription(uid, subscription, promo)
+    if promo and pro_referral.commercial_fallback(promo) is None:
+        return access, _valid_subscription(uid, subscription, None)
+    return access, access
+
+
+def _valid_subscription(
+    uid: str, subscription: Optional[Subscription], promo: Optional[dict]
+) -> Optional[Subscription]:
+    # Imported here, not at module scope: utils.subscription imports this module, and a
+    # module-level import back into it forms a cycle that makes utils.subscription raise
+    # ImportError whenever it is the first of the pair to be imported.
+    from utils.subscription import get_default_basic_subscription
+
+    if subscription is None:
+        subscription = get_default_basic_subscription()
+    if promo is not None:
         original = subscription.model_dump()
         projected = effective_promo_subscription_payload(original, promo)
         if projected != original:
