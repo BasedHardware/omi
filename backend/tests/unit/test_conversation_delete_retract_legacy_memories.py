@@ -175,6 +175,11 @@ def _legacy_doc(doc_id: str, content: str, *, memory_id: str | None = None, conv
     return doc
 
 
+def _bind_attrs(monkeypatch, bindings):
+    for entry in bindings:
+        monkeypatch.setattr(*entry)
+
+
 def _wire_legacy_history(monkeypatch, db: _FakeDb):
     """Run real HistoricalMemoryAdapter adapt/scan/cleanup against in-memory rows."""
 
@@ -223,28 +228,38 @@ def _wire_legacy_history(monkeypatch, db: _FakeDb):
         del firestore_client
         db.docs.pop(("users", uid, "memories", memory_id), None)
 
-    monkeypatch.setattr(memories_db, "scan_memories_updated_at_page", _scan_updated)
-    monkeypatch.setattr(memories_db, "scan_memories_created_at_page", _scan_created)
-    monkeypatch.setattr(memories_db, "list_memory_updated_or_created_index", _index_rows)
-    monkeypatch.setattr(memories_db, "get_memories_by_ids", _get_by_ids)
-    monkeypatch.setattr(memories_db, "delete_memory", _delete_memory)
-    monkeypatch.setattr(memories_db, "prepare_memory_for_read", lambda raw, uid: dict(raw))
-    monkeypatch.setattr(service_mod, "delete_memory_vector", lambda uid, memory_id: None)
-    monkeypatch.setattr(service_mod, "_revalidate_explicit_deletion", lambda *a, **k: None)
+    _bind_attrs(
+        monkeypatch,
+        [
+            (memories_db, "scan_memories_updated_at_page", _scan_updated),
+            (memories_db, "scan_memories_created_at_page", _scan_created),
+            (memories_db, "list_memory_updated_or_created_index", _index_rows),
+            (memories_db, "get_memories_by_ids", _get_by_ids),
+            (memories_db, "delete_memory", _delete_memory),
+            (memories_db, "prepare_memory_for_read", lambda raw, uid: dict(raw)),
+            (service_mod, "delete_memory_vector", lambda uid, memory_id: None),
+            (service_mod, "_revalidate_explicit_deletion", lambda *a, **k: None),
+        ],
+    )
 
 
 def _stub_canonical_empty(monkeypatch, service: service_mod.MemoryService):
-    monkeypatch.setattr(
-        service_mod,
-        "retract_conversation_sourced_memories",
-        lambda *a, **k: {"retracted_memory_ids": [], "committed_memory_ids": []},
+    _bind_attrs(
+        monkeypatch,
+        [
+            (
+                service_mod,
+                "retract_conversation_sourced_memories",
+                lambda *a, **k: {"retracted_memory_ids": [], "committed_memory_ids": []},
+            ),
+            (service_mod, "_purge_required_canonical_projections", lambda *a, **k: None),
+            (service_mod, "purge_stale_review_conflicts_for_memories", lambda *a, **k: None),
+            (service_mod, "_delete_historical_privacy_overrides", lambda *a, **k: None),
+            (service, "_write_historical_overrides", lambda *a, **k: None),
+            (service, "_canonical_read", lambda *a, **k: []),
+            (service, "canonical_statuses", lambda *a, **k: {}),
+        ],
     )
-    monkeypatch.setattr(service_mod, "_purge_required_canonical_projections", lambda *a, **k: None)
-    monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", lambda *a, **k: None)
-    monkeypatch.setattr(service_mod, "_delete_historical_privacy_overrides", lambda *a, **k: None)
-    monkeypatch.setattr(service, "_write_historical_overrides", lambda *a, **k: None)
-    monkeypatch.setattr(service, "_canonical_read", lambda *a, **k: [])
-    monkeypatch.setattr(service, "canonical_statuses", lambda *a, **k: {})
 
 
 def test_historical_adapter_preserves_legacy_memory_id_as_conversation_id_without_breaking_alias():
@@ -291,34 +306,44 @@ def test_cascade_delete_retracts_legacy_memory_id_row_and_hides_it_from_ask_omi(
 
     # Track historical vector rows so search_memories_tool proves vector purge too.
     live_vectors = {"mem-target", "mem-other", "mem-manual"}
-    monkeypatch.setattr(service_mod, "delete_memory_vector", lambda uid, memory_id: live_vectors.discard(memory_id))
-    monkeypatch.setattr(
-        service_mod.HistoricalMemoryAdapter,
-        "search",
-        lambda self, uid, query, *, limit=5, device_scope_request=None, **kw: [
-            service_mod.MemorySearchMatch(
-                memory=service_mod.HistoricalMemoryAdapter._historical_memory(
-                    dict(db.docs[("users", uid, "memories", mid)]),
-                    uid=uid,
-                ),
-                score=0.9,
-            )
-            for mid in sorted(live_vectors)
-            if ("users", uid, "memories", mid) in db.docs
-            and query.lower() in db.docs[("users", uid, "memories", mid)]["content"].lower()
-        ][:limit],
+    _bind_attrs(
+        monkeypatch,
+        [
+            (service_mod, "delete_memory_vector", lambda uid, memory_id: live_vectors.discard(memory_id)),
+            (
+                service_mod.HistoricalMemoryAdapter,
+                "search",
+                lambda self, uid, query, *, limit=5, device_scope_request=None, **kw: [
+                    service_mod.MemorySearchMatch(
+                        memory=service_mod.HistoricalMemoryAdapter._historical_memory(
+                            dict(db.docs[("users", uid, "memories", mid)]),
+                            uid=uid,
+                        ),
+                        score=0.9,
+                    )
+                    for mid in sorted(live_vectors)
+                    if ("users", uid, "memories", mid) in db.docs
+                    and query.lower() in db.docs[("users", uid, "memories", mid)]["content"].lower()
+                ][:limit],
+            ),
+        ],
     )
 
     service = service_mod.MemoryService(db_client=db)
     _stub_canonical_empty(monkeypatch, service)
-    monkeypatch.setattr(service._canonical, "search", lambda *a, **k: [])
+    _bind_attrs(monkeypatch, [(service._canonical, "search", lambda *a, **k: [])])
 
     from utils.model_text import DisplayClock
 
-    monkeypatch.setattr(memory_tools, "MemoryService", lambda db_client=None: service)
-    monkeypatch.setattr(memory_tools, "clock_for_config", lambda *a, **k: DisplayClock.utc())
-    monkeypatch.setattr(memory_tool_service, "MemoryService", lambda db_client=None: service)
-    monkeypatch.setattr(memory_tool_service, "clock_for_uid", lambda *a, **k: DisplayClock.utc())
+    _bind_attrs(
+        monkeypatch,
+        [
+            (memory_tools, "MemoryService", lambda db_client=None: service),
+            (memory_tools, "clock_for_config", lambda *a, **k: DisplayClock.utc()),
+            (memory_tool_service, "MemoryService", lambda db_client=None: service),
+            (memory_tool_service, "clock_for_uid", lambda *a, **k: DisplayClock.utc()),
+        ],
+    )
     config = RunnableConfig(configurable={"user_id": UID})
 
     before_contents = {m.id: m.content for m in service.read(UID, limit=20)}
@@ -329,31 +354,30 @@ def test_cascade_delete_retracts_legacy_memory_id_row_and_hides_it_from_ask_omi(
     )
     assert "User dislikes cilantro" in memory_tool_service.get_memories_text(UID, limit=20)
 
-    monkeypatch.setattr(conversations_router, "MemoryService", lambda db_client=None: service)
-    monkeypatch.setattr(conversations_router, "db_client_module", SimpleNamespace(db=db))
-    monkeypatch.setattr(conversations_router, "accepts_conversation_deletes", lambda: False)
-    monkeypatch.setattr(conversations_router, "_legal_hold_defers_delete", lambda _uid: False)
-    monkeypatch.setattr(conversations_router, "destructive_operation_gate", lambda *a, **k: nullcontext())
-    monkeypatch.setattr(service_mod, "destructive_operation_gate", lambda *a, **k: nullcontext())
-    monkeypatch.setattr(conversations_router, "deferred_batch_purges", lambda _uid: nullcontext())
-    monkeypatch.setattr(conversations_router.conversation_tombstones, "is_deleted", lambda *a, **k: False)
-    monkeypatch.setattr(conversations_router.conversation_tombstones, "record_deletion", lambda *a, **k: None)
-    monkeypatch.setattr(
-        conversations_router.conversations_db,
-        "get_conversation_raw_snapshot",
-        lambda *a, **k: {"id": CONV_ID},
+    _bind_attrs(
+        monkeypatch,
+        [
+            (conversations_router, "MemoryService", lambda db_client=None: service),
+            (conversations_router, "db_client_module", SimpleNamespace(db=db)),
+            (conversations_router, "accepts_conversation_deletes", lambda: False),
+            (conversations_router, "_legal_hold_defers_delete", lambda _uid: False),
+            (conversations_router, "destructive_operation_gate", lambda *a, **k: nullcontext()),
+            (service_mod, "destructive_operation_gate", lambda *a, **k: nullcontext()),
+            (conversations_router, "deferred_batch_purges", lambda _uid: nullcontext()),
+            (conversations_router.conversation_tombstones, "is_deleted", lambda *a, **k: False),
+            (conversations_router.conversation_tombstones, "record_deletion", lambda *a, **k: None),
+            (conversations_router.conversations_db, "get_conversation_raw_snapshot", lambda *a, **k: {"id": CONV_ID}),
+            (conversations_router, "delete_owner_prompt_embedding_cache", lambda *a, **k: None),
+            (conversations_router.action_items_db, "get_action_items_by_conversation", lambda *a, **k: []),
+            (conversations_router.action_items_db, "delete_action_items_for_conversation", lambda *a, **k: None),
+            (conversations_router, "delete_privacy_conversation_audio", lambda *a, **k: None),
+            (conversations_router, "delete_conversation_screen_frames", lambda *a, **k: None),
+            (conversations_router, "delete_conversation_and_frame_evidence", lambda *a, **k: None),
+            (conversations_router, "delete_vector", lambda *a, **k: None),
+            (conversations_router, "delete_transcript_chunk_vectors", lambda *a, **k: None),
+            (conversations_router, "record_product_event", lambda *a, **k: None),
+        ],
     )
-    monkeypatch.setattr(conversations_router, "delete_owner_prompt_embedding_cache", lambda *a, **k: None)
-    monkeypatch.setattr(conversations_router.action_items_db, "get_action_items_by_conversation", lambda *a, **k: [])
-    monkeypatch.setattr(
-        conversations_router.action_items_db, "delete_action_items_for_conversation", lambda *a, **k: None
-    )
-    monkeypatch.setattr(conversations_router, "delete_privacy_conversation_audio", lambda *a, **k: None)
-    monkeypatch.setattr(conversations_router, "delete_conversation_screen_frames", lambda *a, **k: None)
-    monkeypatch.setattr(conversations_router, "delete_conversation_and_frame_evidence", lambda *a, **k: None)
-    monkeypatch.setattr(conversations_router, "delete_vector", lambda *a, **k: None)
-    monkeypatch.setattr(conversations_router, "delete_transcript_chunk_vectors", lambda *a, **k: None)
-    monkeypatch.setattr(conversations_router, "record_product_event", lambda *a, **k: None)
 
     response = conversations_router.delete_conversation(
         CONV_ID,
@@ -448,8 +472,13 @@ def test_retraction_scope_does_not_skip_when_legacy_memory_id_row_exists(monkeyp
     _wire_legacy_history(monkeypatch, db)
     service = service_mod.MemoryService(db_client=db)
 
-    monkeypatch.setattr(retraction_scope, "fetch_authoritative_product_memory_items_for_source", lambda *a, **k: [])
-    monkeypatch.setattr(retraction_scope, "canonical_commit_epoch", lambda *a, **k: ("missing_state_head",))
+    _bind_attrs(
+        monkeypatch,
+        [
+            (retraction_scope, "fetch_authoritative_product_memory_items_for_source", lambda *a, **k: []),
+            (retraction_scope, "canonical_commit_epoch", lambda *a, **k: ("missing_state_head",)),
+        ],
+    )
 
     assert CONV_ID in retraction_scope.historical_source_conversation_ids(UID, memory_service=service)
     assert retraction_scope.source_retraction_is_a_noop(UID, CONV_ID, memory_service=service, db_client=db) is False
@@ -495,32 +524,38 @@ def _wire_canonical_store(monkeypatch):
     from tests.unit.universal_memory_test_helpers import reset_universal_memory_fixture
 
     # product_memory_read_service passes direction=DESCENDING when scanning newest first.
-    monkeypatch.setattr(
-        _CanonicalCollectionRef,
-        "order_by",
-        lambda self, field_path, direction=None: _CanonicalCollectionRef(
-            self._db,
-            self.path,
-            filters=self._filters,
-            order_fields=(*self._order_fields, field_path),
-            limit_count=self._limit_count,
-            cursor=self._cursor,
-        ),
+    _bind_attrs(
+        monkeypatch,
+        [
+            (
+                _CanonicalCollectionRef,
+                "order_by",
+                lambda self, field_path, direction=None: _CanonicalCollectionRef(
+                    self._db,
+                    self.path,
+                    filters=self._filters,
+                    order_fields=(*self._order_fields, field_path),
+                    limit_count=self._limit_count,
+                    cursor=self._cursor,
+                ),
+            )
+        ],
     )
 
     reset_universal_memory_fixture(monkeypatch)
-    monkeypatch.setattr(
-        canonical_adapter,
-        "read_memory_v3_trusted_account_generation",
-        lambda **_: _trusted_account_generation(),
+    _bind_attrs(
+        monkeypatch,
+        [
+            (canonical_adapter, "read_memory_v3_trusted_account_generation", lambda **_: _trusted_account_generation()),
+            (canonical_adapter, "assert_account_deletion_permitted", lambda *a, **k: None),
+            (canonical_adapter, "destructive_operation_gate", lambda *a, **k: nullcontext()),
+            (canonical_adapter, "purge_canonical_memory_projections", lambda *a, **k: None),
+            (canonical_adapter, "current_destructive_operation_token", lambda *a, **k: "gate-token"),
+            (apply_store, "assert_no_destructive_operation_transaction", lambda *a, **k: None),
+            (apply_store, "assert_destructive_operation_transaction", lambda *a, **k: None),
+            (apply_store, "assert_destructive_gate_still_ours", lambda *a, **k: None),
+        ],
     )
-    monkeypatch.setattr(canonical_adapter, "assert_account_deletion_permitted", lambda *a, **k: None)
-    monkeypatch.setattr(canonical_adapter, "destructive_operation_gate", lambda *a, **k: nullcontext())
-    monkeypatch.setattr(canonical_adapter, "purge_canonical_memory_projections", lambda *a, **k: None)
-    monkeypatch.setattr(canonical_adapter, "current_destructive_operation_token", lambda *a, **k: "gate-token")
-    monkeypatch.setattr(apply_store, "assert_no_destructive_operation_transaction", lambda *a, **k: None)
-    monkeypatch.setattr(apply_store, "assert_destructive_operation_transaction", lambda *a, **k: None)
-    monkeypatch.setattr(apply_store, "assert_destructive_gate_still_ours", lambda *a, **k: None)
 
     raw_txn = apply_store._replace_conversation_source_firestore_transaction
     txn_fn = getattr(raw_txn, "__wrapped__", raw_txn)
@@ -537,7 +572,7 @@ def _wire_canonical_store(monkeypatch):
         finally:
             transaction._clean_up()
 
-    monkeypatch.setattr(apply_store, "_replace_conversation_source_firestore_transaction", _run_local_txn)
+    _bind_attrs(monkeypatch, [(apply_store, "_replace_conversation_source_firestore_transaction", _run_local_txn)])
 
     db = _CanonicalFakeDb(
         {
@@ -583,33 +618,42 @@ def test_cascade_delete_retracts_both_canonical_and_legacy_copies_for_same_conve
             return [], [], True
         return rows, [(row["updated_at"], row["id"]) for row in rows], True
 
-    monkeypatch.setattr(memories_db, "scan_memories_updated_at_page", _legacy_live)
-    monkeypatch.setattr(memories_db, "scan_memories_created_at_page", lambda *a, **k: ([], [], True))
-    monkeypatch.setattr(
-        memories_db,
-        "list_memory_updated_or_created_index",
-        lambda uid, limit, offset, **k: _legacy_live(uid)[0][offset : offset + limit],
-    )
-    monkeypatch.setattr(
-        memories_db,
-        "get_memories_by_ids",
-        lambda uid, ids, **k: [
-            dict(db.docs[f"users/{uid}/memories/{mid}"]) for mid in ids if f"users/{uid}/memories/{mid}" in db.docs
+    _bind_attrs(
+        monkeypatch,
+        [
+            (memories_db, "scan_memories_updated_at_page", _legacy_live),
+            (memories_db, "scan_memories_created_at_page", lambda *a, **k: ([], [], True)),
+            (
+                memories_db,
+                "list_memory_updated_or_created_index",
+                lambda uid, limit, offset, **k: _legacy_live(uid)[0][offset : offset + limit],
+            ),
+            (
+                memories_db,
+                "get_memories_by_ids",
+                lambda uid, ids, **k: [
+                    dict(db.docs[f"users/{uid}/memories/{mid}"])
+                    for mid in ids
+                    if f"users/{uid}/memories/{mid}" in db.docs
+                ],
+            ),
+            (
+                memories_db,
+                "delete_memory",
+                lambda uid, memory_id, **k: db.docs.pop(f"users/{uid}/memories/{memory_id}", None),
+            ),
+            (memories_db, "prepare_memory_for_read", lambda raw, uid: dict(raw)),
+            (service_mod, "delete_memory_vector", lambda uid, memory_id: None),
+            (service_mod, "_revalidate_explicit_deletion", lambda *a, **k: None),
+            (service_mod, "_purge_required_canonical_projections", lambda *a, **k: None),
+            (service_mod, "purge_stale_review_conflicts_for_memories", lambda *a, **k: None),
+            (service_mod, "purge_source_replacement_receipts_for_memories", lambda *a, **k: None),
+            (service_mod, "_delete_historical_privacy_overrides", lambda *a, **k: None),
         ],
     )
-    monkeypatch.setattr(
-        memories_db, "delete_memory", lambda uid, memory_id, **k: db.docs.pop(f"users/{uid}/memories/{memory_id}", None)
-    )
-    monkeypatch.setattr(memories_db, "prepare_memory_for_read", lambda raw, uid: dict(raw))
-    monkeypatch.setattr(service_mod, "delete_memory_vector", lambda uid, memory_id: None)
-    monkeypatch.setattr(service_mod, "_revalidate_explicit_deletion", lambda *a, **k: None)
-    monkeypatch.setattr(service_mod, "_purge_required_canonical_projections", lambda *a, **k: None)
-    monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", lambda *a, **k: None)
-    monkeypatch.setattr(service_mod, "purge_source_replacement_receipts_for_memories", lambda *a, **k: None)
-    monkeypatch.setattr(service_mod, "_delete_historical_privacy_overrides", lambda *a, **k: None)
 
     service = service_mod.MemoryService(db_client=db)
-    monkeypatch.setattr(service, "_write_historical_overrides", lambda *a, **k: None)
+    _bind_attrs(monkeypatch, [(service, "_write_historical_overrides", lambda *a, **k: None)])
 
     before_canonical = {m.id for m in canonical_adapter.read_canonical_memories(UID, db_client=db)}
     before_ids = before_canonical | {m.memory.id for m in service.history.all_live(UID)}
@@ -695,27 +739,37 @@ def test_extract_memories_canonical_skips_deleted_tombstoned_conversation_when_e
         model_dump=lambda **kw: {"content": "User moved to Seattle", "category": "system"},
     )
     intake_mock = MagicMock()
-    monkeypatch.setattr(canonical_consolidation, "complete_observation_intake", intake_mock)
-    monkeypatch.setattr(pc.users_db, "get_user_language_preference", lambda *_: "en")
-    monkeypatch.setattr(pc.notification_db, "get_user_time_zone", lambda *_: "UTC")
-    monkeypatch.setattr(pc, "get_user_name", lambda *_: "Owner")
-    monkeypatch.setattr(pc, "conversation_known_spellings", lambda *_: "Omi")
-    monkeypatch.setattr(pc, "_stored_meeting_context", lambda *_: None)
-    monkeypatch.setattr(pc, "rich_roster_inputs", lambda *_: (None, False))
-    monkeypatch.setattr(pc, "conversation_transcript_and_speaker_map", lambda *_: ("I moved to Seattle yesterday.", {}))
-    monkeypatch.setattr(pc, "may_attribute_to_owner", lambda *a, **k: True)
-    monkeypatch.setattr(pc, "_rejected_memory_examples_for_l1", lambda *_, **__: ())
-    monkeypatch.setattr(pc, "extract_canonical_l1_memory_candidates", lambda *a, **k: [candidate])
-    monkeypatch.setattr(llm_input_dedupe, "l1_succeeded", lambda *a, **k: False)
-    monkeypatch.setattr(pc, "record_usage", lambda *a, **k: None)
+    _bind_attrs(
+        monkeypatch,
+        [
+            (canonical_consolidation, "complete_observation_intake", intake_mock),
+            (pc.users_db, "get_user_language_preference", lambda *_: "en"),
+            (pc.notification_db, "get_user_time_zone", lambda *_: "UTC"),
+            (pc, "get_user_name", lambda *_: "Owner"),
+            (pc, "conversation_known_spellings", lambda *_: "Omi"),
+            (pc, "_stored_meeting_context", lambda *_: None),
+            (pc, "rich_roster_inputs", lambda *_: (None, False)),
+            (pc, "conversation_transcript_and_speaker_map", lambda *_: ("I moved to Seattle yesterday.", {})),
+            (pc, "may_attribute_to_owner", lambda *a, **k: True),
+            (pc, "_rejected_memory_examples_for_l1", lambda *_, **__: ()),
+            (pc, "extract_canonical_l1_memory_candidates", lambda *a, **k: [candidate]),
+            (llm_input_dedupe, "l1_succeeded", lambda *a, **k: False),
+            (pc, "record_usage", lambda *a, **k: None),
+        ],
+    )
 
     service = service_mod.MemoryService(db_client=db)
-    monkeypatch.setattr(pc, "MemoryService", lambda db_client=None: service)
-    monkeypatch.setattr(service, "_write_historical_overrides", lambda *a, **k: None)
-    monkeypatch.setattr(memories_db, "get_non_filtered_memories", lambda *a, **k: [])
-    monkeypatch.setattr(memories_db, "scan_memories_updated_at_page", lambda *a, **k: ([], [], True))
-    monkeypatch.setattr(memories_db, "scan_memories_created_at_page", lambda *a, **k: ([], [], True))
-    monkeypatch.setattr(memories_db, "list_memory_updated_or_created_index", lambda *a, **k: [])
+    _bind_attrs(
+        monkeypatch,
+        [
+            (pc, "MemoryService", lambda db_client=None: service),
+            (service, "_write_historical_overrides", lambda *a, **k: None),
+            (memories_db, "get_non_filtered_memories", lambda *a, **k: []),
+            (memories_db, "scan_memories_updated_at_page", lambda *a, **k: ([], [], True)),
+            (memories_db, "scan_memories_created_at_page", lambda *a, **k: ([], [], True)),
+            (memories_db, "list_memory_updated_or_created_index", lambda *a, **k: []),
+        ],
+    )
 
     result = pc._extract_memories_canonical(UID, conversation, db_client=db)
     assert result.count == 0
@@ -746,8 +800,13 @@ def test_retract_conversation_sourced_memories_finishes_in_ledger_mode_for_empty
     from datetime import timedelta
 
     monkeypatch.setenv("MEMORY_MODE", "write")
-    monkeypatch.setattr(canonical_adapter, "_RETRACT_CONFLICT_BACKOFF_SECONDS", (0.0,))
-    monkeypatch.setattr(canonical_adapter.time, "sleep", lambda *_: None)
+    _bind_attrs(
+        monkeypatch,
+        [
+            (canonical_adapter, "_RETRACT_CONFLICT_BACKOFF_SECONDS", (0.0,)),
+            (canonical_adapter.time, "sleep", lambda *_: None),
+        ],
+    )
     db = _wire_canonical_store(monkeypatch)
     _seed_ledger_control(db)
 
@@ -839,8 +898,13 @@ def test_retract_conversation_sourced_memories_retracts_multi_conversation_merge
     monkeypatch,
 ):
     monkeypatch.setenv("MEMORY_MODE", "write")
-    monkeypatch.setattr(canonical_adapter, "_RETRACT_CONFLICT_BACKOFF_SECONDS", (0.0,))
-    monkeypatch.setattr(canonical_adapter.time, "sleep", lambda *_: None)
+    _bind_attrs(
+        monkeypatch,
+        [
+            (canonical_adapter, "_RETRACT_CONFLICT_BACKOFF_SECONDS", (0.0,)),
+            (canonical_adapter.time, "sleep", lambda *_: None),
+        ],
+    )
     db = _wire_canonical_store(monkeypatch)
     _seed_ledger_control(db)
 
@@ -1002,9 +1066,14 @@ def test_get_prompt_data_does_not_repopulate_cache_when_retraction_runs_mid_read
             service.retract_conversation_memories(uid, CONV_ID, claim_destructive_gate=False)
         return "Owner"
 
-    monkeypatch.setattr(service, "read", counting_read)
-    monkeypatch.setattr(llms_memory, "MemoryService", lambda db_client=None: service)
-    monkeypatch.setattr(llms_memory, "get_user_name", retracting_get_user_name)
+    _bind_attrs(
+        monkeypatch,
+        [
+            (service, "read", counting_read),
+            (llms_memory, "MemoryService", lambda db_client=None: service),
+            (llms_memory, "get_user_name", retracting_get_user_name),
+        ],
+    )
 
     llms_memory.clear_prompt_data_cache(UID)
     try:
@@ -1044,7 +1113,7 @@ def test_get_prompt_data_mid_read_clear_all_other_uid_and_error_cleanup(monkeypa
         return list(rows)
 
     service.read.side_effect = fake_read
-    monkeypatch.setattr(llms_memory, "MemoryService", lambda db_client=None: service)
+    _bind_attrs(monkeypatch, [(llms_memory, "MemoryService", lambda db_client=None: service)])
 
     llms_memory.clear_prompt_data_cache(UID)
     try:
@@ -1058,7 +1127,7 @@ def test_get_prompt_data_mid_read_clear_all_other_uid_and_error_cleanup(monkeypa
                 llms_memory.clear_prompt_data_cache(None)
             return "Owner"
 
-        monkeypatch.setattr(llms_memory, "get_user_name", clearing_all_get_user_name)
+        _bind_attrs(monkeypatch, [(llms_memory, "get_user_name", clearing_all_get_user_name)])
         llms_memory.get_prompt_data(UID)
         with llms_memory._prompt_data_cache_lock:
             assert UID not in llms_memory._prompt_data_cache
@@ -1075,7 +1144,7 @@ def test_get_prompt_data_mid_read_clear_all_other_uid_and_error_cleanup(monkeypa
             llms_memory.clear_prompt_data_cache("other-uid")
             return "Owner"
 
-        monkeypatch.setattr(llms_memory, "get_user_name", clearing_other_get_user_name)
+        _bind_attrs(monkeypatch, [(llms_memory, "get_user_name", clearing_other_get_user_name)])
         llms_memory.get_prompt_data(UID)
         with llms_memory._prompt_data_cache_lock:
             assert UID in llms_memory._prompt_data_cache
@@ -1088,7 +1157,7 @@ def test_get_prompt_data_mid_read_clear_all_other_uid_and_error_cleanup(monkeypa
 
         service.read.side_effect = None
         service.read.return_value = [mem_v2]
-        monkeypatch.setattr(llms_memory, "get_user_name", failing_get_user_name)
+        _bind_attrs(monkeypatch, [(llms_memory, "get_user_name", failing_get_user_name)])
         with pytest.raises(RuntimeError, match="boom"):
             llms_memory.get_prompt_data(UID)
         with llms_memory._prompt_data_cache_lock:
