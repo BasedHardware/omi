@@ -5298,5 +5298,16 @@
     "shopifyClaimFailed": "Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.",
     "shopifyClaimSuccess": "Omi Pro kehtib kuni {date}.",
     "playRestoreOtherSignInTitle": "Leidsime teie Omi Pro",
-    "playRestoreUnavailableTitle": "Taastamine ei lõppenud"
+    "playRestoreUnavailableTitle": "Taastamine ei lõppenud",
+    "leadAgentTitle": "Peamine agent",
+    "leadAgentDescription": "Puudutage oma ripatsit ja rääkige. {name} kuuleb, mida te ütlete, ja vastab oma vestluses.",
+    "leadAgentNeedsSetup": "{name} ei ole veel häält seadistanud. Kopeerige see käsk ja kleepige see agendile {name}. Kõik, mida enne seda ütlete, jääb ootama.",
+    "leadAgentCopySetupPrompt": "Kopeeri häälseadistuse käsk",
+    "leadAgentStatusListening": "Peamine · Kuulab",
+    "leadAgentStatusWebhook": "Peamine · Webhook",
+    "leadAgentStatusQueuing": "Peamine · Järjekorras võrguühenduseta",
+    "leadAgentStatusVoiceReady": "Hääl valmis",
+    "leadAgentSentTo": "Saadetud: {name}",
+    "leadAgentSentDelivered": "Saadetud: {name} · Kohale toimetatud",
+    "leadAgentSentQueued": "Saadetud: {name} · Järjekorras"
 }

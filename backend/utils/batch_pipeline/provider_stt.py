@@ -34,6 +34,7 @@ from typing import Any, Awaitable, Callable, ClassVar, Literal
 from uuid import uuid4
 import wave
 
+from utils.batch_pipeline import vendor_admission as admission
 from config.batch_conversation_speakers import vendor_turns_enabled
 from config.batch_language_recovery import enabled as independent_recovery_enabled, language_guarded
 from config.batch_pipeline import provider_merge_membership_enabled
@@ -235,6 +236,10 @@ _REFUSAL_HEALTH = {
 }
 
 
+class _AdmissionRefused(RecoveryFailure):
+    """The local gate closed after minting but before the paid request."""
+
+
 class VendorCallFailure(RecoveryFailure):
     """A vendor call failed with a typed attempt outcome (never a body or a key)."""
 
@@ -404,6 +409,7 @@ class ProviderSttStore:
         attempt_outcome: VendorAttemptOutcome | None = None,
         audio_seconds: float = 0.0,
         failover_to: tuple[str, ...] = (),
+        admission_refused: bool = False,
         measured_held_vad_speech_seconds: float | None = None,
     ) -> Literal['settled', 'failover', False]:
         """Settle the running attempt ``token``: a result, a failover back to pending, or terminal.
@@ -438,6 +444,17 @@ class ProviderSttStore:
                 or tx.get('results', segment_id)
             ):
                 return False
+            if admission_refused:
+                # No paid POST. Remove only this mint so it neither spends a vendor nor
+                # steers redelivery away from it. Keep prior charges and intent VAD evidence.
+                records = job[ATTEMPTS_FIELD]
+                if records[-1]['token'] != token:
+                    return False
+                records.pop()
+                job['provider_intent']['settled_at'] = now
+                job['state'] = PENDING
+                tx.put('jobs', segment_id, job)
+                return 'settled'
             attempts = self._settle_attempt(job, token, attempt_outcome, now, audio_seconds)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['provider_intent']['settled_at'] = now
@@ -680,6 +697,8 @@ async def _vendor_words(
                 wav, language=language, language_hint=language_hint, mark_fallback=True, custom_terms=terms
             )
         except ModulateBatchError as error:
+            if error.kind == 'admission_refused' and not error.posted:
+                raise _AdmissionRefused('provider', 'operation_failed') from None
             raise VendorCallFailure('provider', 'provider_failed', _MODULATE_OUTCOMES[error.kind]) from None
     if service == 'soniox':
         from utils.http_client import get_batch_vendor_client, get_batch_vendor_semaphore
@@ -696,6 +715,8 @@ async def _vendor_words(
                 mark_fallback=True,
             )
         except soniox_batch.SonioxBatchError as error:
+            if error.kind == 'admission_refused' and not error.submitted:
+                raise _AdmissionRefused('provider', 'operation_failed') from None
             outcome = _SONIOX_OUTCOMES[error.kind]
             if error.submitted and outcome in contracts.UNBILLED_OUTCOMES:
                 # The paid transcription exists (a later poll was refused): billed, so Soniox is
@@ -1060,7 +1081,7 @@ class ProviderSttStage:
         )
         scope_token = current.set(scope)
         try:
-            with permit:
+            with permit, admission.attempt(plan.token):
                 return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
@@ -1102,7 +1123,7 @@ class ProviderSttStage:
         try:
             # The vendor call runs on this event loop (no executor thread), so the
             # permit's drain count ends only when the call itself has ended.
-            with permit:
+            with permit, admission.attempt(plan.token):
                 return await self.stt_async(plan.item, plan.route.language, vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
@@ -1177,6 +1198,7 @@ class ProviderSttStage:
                 segment_id,
                 slots,
                 idle_only=ambient.late(job),
+                rank=admission.rank(job),
                 adopt=bool(job.get('vendor_overflow')) and service == route.provider_service and not attempts,
             )
             for service in open_services
@@ -1215,21 +1237,21 @@ class ProviderSttStage:
             return UnitOutcome('done', 'processed', provider_reason='provider_failed')
         skip_vendor = failure is None and _skips_vendor(inspected)
         measurement = _vad_measurement(inspected) if inspected is not None and not skip_vendor else None
-        if failure is not None or inspected is None or skip_vendor or not self._armed():
+        token = uuid4().hex
+        if failure is not None or inspected is None or skip_vendor or (not admission.epoch() and not self._armed()):
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
             # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
             service = open_services[0]
-            if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
+            if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job), rank=admission.rank(job)):
                 return self._slot_wait(service)
         else:
             # A vendor that just refused unbilled (429, credits, client breaker) is not re-called on
             # the immediate failover delivery: another vendor, or vendor_held until the redrive.
             last = attempts[-1] if attempts else None
             refused = last if last and last.outcome in contracts.UNBILLED_OUTCOMES and not redriven else None
-            service = self._healthy(segment_id, job, open_services, slots, refused)
+            service = self._healthy(segment_id, job, open_services, slots, refused, token=token)
             if isinstance(service, UnitOutcome):
                 return service
-        token = uuid4().hex
         try:
             started = self.protocol.start(
                 segment_id,
@@ -1295,6 +1317,7 @@ class ProviderSttStage:
                 token,
                 self.clock(),
                 failure=failure,
+                admission_refused=isinstance(response, _AdmissionRefused),
                 attempt_outcome=outcome,
                 audio_seconds=audio,
                 failover_to=failover_to,
@@ -1303,6 +1326,8 @@ class ProviderSttStage:
             if not settled:
                 vendor_metrics.late_result(plan.service, 'ignored')
                 return UnitOutcome('done', 'superseded')
+            if isinstance(response, _AdmissionRefused):
+                return UnitOutcome('deferred', 'not_due', self.clock() + FUNDING_RETRY_SECONDS)
             billed = 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
             vendor_metrics.attempt(plan.service, outcome, billed, route=route)
             if billed > 0 and outcome != VendorAttemptOutcome.LOCAL_FAILURE:
@@ -1374,6 +1399,8 @@ class ProviderSttStage:
         services: list[str],
         slots: dict[str, float],
         just_refused: VendorAttempt | None = None,
+        *,
+        token: str | None = None,
     ) -> str | UnitOutcome:
         """The first healthy service with a free in-flight slot; else wait for a slot, or park the
         unit in vendor_held waiting for the refused ones."""
@@ -1386,7 +1413,9 @@ class ProviderSttStage:
                 try:
                     # The slot first: a full vendor is not unhealthy (try the next one, else wait for
                     # a slot), and the half-open probe ``allows`` may hand out must lead to a call.
-                    if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
+                    if not self._take_slot(
+                        service, segment_id, slots, idle_only=ambient.late(job), rank=admission.rank(job)
+                    ):
                         full.append(service)
                         continue
                     allowed, reason = self.health.allows(service)
@@ -1396,7 +1425,11 @@ class ProviderSttStage:
                         # before the mint (never inside a retried transaction body). A cap is
                         # unhealthy, not an error: try the next vendor, else hold. The slot is
                         # taken first, so a unit waiting for a slot never spends the cap.
-                        allowed, reason = reserve(service, float(job.get('duration_seconds') or 0.0))
+                        allowed, reason = reserve(
+                            service,
+                            float(job.get('duration_seconds') or 0.0),
+                            **({'token': token} if admission.epoch() else {}),
+                        )
                 except Exception:
                     allowed, reason = False, VendorHealthReason.STATE_UNAVAILABLE
             if allowed:
@@ -1479,7 +1512,14 @@ class ProviderSttStage:
             return False
 
     def _take_slot(
-        self, service: str, segment_id: str, slots: dict[str, float], *, adopt: bool = False, idle_only: bool = False
+        self,
+        service: str,
+        segment_id: str,
+        slots: dict[str, float],
+        *,
+        adopt: bool = False,
+        idle_only: bool = False,
+        rank: int = 2,
     ) -> bool:
         acquire = getattr(self.health, 'acquire_slot', None)
         if acquire is None:
@@ -1489,6 +1529,7 @@ class ProviderSttStage:
             segment_id,
             adopt=adopt,
             expected_lease=slots.get(service),
+            **({'rank': rank} if admission.epoch() else {}),
             **({'idle_only': True} if idle_only else {}),
         )
         if lease:

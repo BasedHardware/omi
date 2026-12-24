@@ -461,6 +461,13 @@
       "kind": "submit_with_context",
       "count": 1,
       "why": "On-demand gate activity marker (#28974): at most once per (uid, feature) per UTC day per process, one pipelined Redis SET with a 14-day TTL onto postprocess_executor so MCP auth and Chat never wait on Redis. Losing it at SIGKILL is safe: the next use that day in another process (or the next day) re-marks, and the gates fail open (a missing marker history or Redis error admits the owner)."
+    },
+    {
+      "path": "utils/shopify_prepaid_grants.py",
+      "function": "auto_claim_for_user",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "SCA-10460 awaits the account-locked claim under asyncio.shield so a timed-out GET cannot release the lock mid-write. Before commit, a killed worker leaves the grant available. The transaction stores prepaid access and the original trial together. After commit, the next eligible lookup can retry the same trial stop idempotently before trial end. Without another lookup, a missed stop needs reconciliation before renewal."
     }
   ]
 }

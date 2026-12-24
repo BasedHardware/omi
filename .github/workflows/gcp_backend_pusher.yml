@@ -648,6 +648,7 @@ jobs:
             --configmap-json "$RUNNER_TEMP/preroll-configmap.json" \
             --service-json "$RUNNER_TEMP/preroll-service.json" \
             --output pusher-preroll-receipt.json \
+            --manifest backend/deploy/runtime_env.yaml \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --workflow-sha "$GITHUB_WORKFLOW_SHA" --forward-source-sha "$CHECKED_OUT_SHA" \
             --forward-digest "$PUSHER_IMAGE_DIGEST" --forward-repository "$FORWARD_REPOSITORY"
@@ -718,6 +719,7 @@ jobs:
             echo "Forward pre-roll receipt download produced no receipt." >&2
             exit 1
           fi
+          echo "FORWARD_PREROLL_RECEIPT=$PREROLL_RECEIPT" >> "$GITHUB_ENV"
           ARTIFACT_ARGS=(--rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
             --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json" --forward-preroll-receipt "$PREROLL_RECEIPT")
           if [[ -n "$RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-receipt "$RECEIPT"); fi
@@ -763,7 +765,10 @@ jobs:
           kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/live-pusher-service.json"
           python3 "$RUNNER_TEMP/forward-src/backend/scripts/pusher_release_receipt.py" record-live \
             --environment prod --namespace prod-omi-backend --repository "$REPO" --digest "$DIGEST" \
-            --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" --output "$RUNNER_TEMP/live-pusher-receipt.json"
+            --source-sha "$SOURCE" --run-id "$FORWARD_RUN_ID" \
+            --manifest "$RUNNER_TEMP/forward-src/backend/deploy/runtime_env.yaml" \
+            --manifest backend/deploy/runtime_env.yaml \
+            --output "$RUNNER_TEMP/live-pusher-receipt.json"
           PREROLL_RECEIPT="$(find "$RUNNER_TEMP/forward-preroll" -name '*.json' | head -1 || true)"
           if [[ -z "$PREROLL_RECEIPT" ]]; then echo "Missing forward pre-roll digest-only receipt." >&2; exit 1; fi
           ARGS=(--rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
@@ -1006,6 +1011,10 @@ jobs:
           # committed per-pod startup budget without inheriting the fourteen-wave
           # timeout required by the shared 40-pod release.
           kubectl -n prod-omi-backend rollout status "deployment/$PUSHER_CANARY" --timeout=900s
+          MANIFEST_ARGS=()
+          if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            MANIFEST_ARGS=(--manifest "$RUNNER_TEMP/forward-src/backend/deploy/runtime_env.yaml" --manifest backend/deploy/runtime_env.yaml)
+          fi
           if [[ "$CANARY_ONLY" == 'true' ]]; then
             python3 backend/scripts/pusher_release_receipt.py record-live \
               --environment prod \
@@ -1020,6 +1029,7 @@ jobs:
               --derived-from-live \
               --live-release-name prod-omi-pusher \
               --live-config-map-name prod-omi-backend-config \
+              "${MANIFEST_ARGS[@]}" \
               --output pusher-prod-canary-deployment-receipt.json
           else
             python3 backend/scripts/pusher_release_receipt.py record-live \
@@ -1032,6 +1042,7 @@ jobs:
               --release-name "$PUSHER_CANARY" \
               --isolated-canary \
               --config-map-name "$PUSHER_CANARY_CONFIG" \
+              "${MANIFEST_ARGS[@]}" \
               --output pusher-prod-canary-deployment-receipt.json
           fi
           PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py create-listener \
@@ -1350,6 +1361,10 @@ jobs:
         id: pusher-prod-receipt
         if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         run: |
+          MANIFEST_ARGS=()
+          if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
+            MANIFEST_ARGS=(--manifest "$RUNNER_TEMP/forward-src/backend/deploy/runtime_env.yaml" --manifest backend/deploy/runtime_env.yaml)
+          fi
           python3 backend/scripts/pusher_release_receipt.py record-live \
             --environment "${{ vars.ENV }}" \
             --namespace "${{ vars.ENV }}-omi-backend" \
@@ -1357,6 +1372,7 @@ jobs:
             --digest "$PUSHER_IMAGE_DIGEST" \
             --source-sha "$CHECKED_OUT_SHA" \
             --run-id "$GITHUB_RUN_ID" \
+            "${MANIFEST_ARGS[@]}" \
             --output pusher-prod-deployment-receipt.json
 
       - name: Reverify live finalization alert route after production rollout
@@ -1402,9 +1418,18 @@ jobs:
             exit 1
           fi
           EXPECTED_CANARY_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gcp_backend_pusher.yml" --jq .id)"
+          PREROLL_RECEIPT="${FORWARD_PREROLL_RECEIPT:-pusher-preroll-receipt.json}"
+          if [[ ! -s "$PREROLL_RECEIPT" ]]; then
+            echo "Pre-roll digest-only receipt is required to verify preserved shared ConfigMap keys." >&2
+            exit 1
+          fi
           CONTRACT_ROOT=()
+          FORWARD_CONFIG_ARGS=()
           if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
             CONTRACT_ROOT=(--contract-root "$RUNNER_TEMP/contract-src")
+            if [[ -s "$RUNNER_TEMP/forward-config-sha" ]]; then
+              FORWARD_CONFIG_ARGS=(--forward-config-sha256 "$(cat "$RUNNER_TEMP/forward-config-sha")")
+            fi
           fi
           python3 backend/scripts/verify_pusher_promotion_evidence.py \
             --phase final \
@@ -1415,6 +1440,8 @@ jobs:
             --canary-semantic-evidence pusher-prod-canary-semantic-probe.json \
             --canary-run-json pusher-prod-canary-run.json \
             --final-deployment-receipt pusher-prod-deployment-receipt.json \
+            --preroll-receipt "$PREROLL_RECEIPT" \
+            "${FORWARD_CONFIG_ARGS[@]}" \
             --expected-final-repository "$PUSHER_IMAGE_REPOSITORY" \
             --run-json "$PUSHER_QUALIFICATION_RUN_JSON" \
             --expected-digest "$PUSHER_IMAGE_DIGEST" \

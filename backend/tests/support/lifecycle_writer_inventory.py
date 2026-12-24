@@ -3561,6 +3561,8 @@ FIELD_SITES = {
             ('failure', 'merge_pending', 'quarantine_reason', 'quarantined_at', 'recovery_state', 'state'),
         ),
         ('ProviderSttStore.settle.commit', 'state', "'result_ready'", ('result', 'state')),
+        # Admission refusal before submission and failover after an attempt each return the job to pending.
+        ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         (
             'ProviderSttStore.start.commit',
@@ -4724,12 +4726,13 @@ FIELD_SITES = {
     ],
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
+        ('_prepaid_on_trial', 'status', "'applied'", ('applies_at', 'status')),
         (
             '_redeem_on_subscription',
             'status',
             "'applied'",
             ('amount_off', 'applies_at', 'currency', 'percent_off', 'status'),
-        )
+        ),
     ],
     'utils/pusher_record_barrier.py': [
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),

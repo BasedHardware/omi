@@ -217,8 +217,14 @@ The candidate also carries current `main`'s copy of the patch workflow and
 admission tooling (`RELEASE_TOOLING` in that script), because Codemagic runs the
 candidate's own `codemagic.yaml`. None of those files reaches the app binary.
 To ship that candidate as a production patch, push the `release/ota-*` branch
-to `BasedHardware/omi` and run **Mobile App Checks** on it with
-`workflow_dispatch` (once; reruns do not count). The patch workflows read the
+to `BasedHardware/omi` and start **Mobile App Checks** on it once (reruns do
+not count), one candidate at a time:
+`python3 .github/scripts/prepare_mobile_patch.py --dispatch BRANCH --wait-minutes 240`.
+The command waits until no other `release/ota-*` run is queued or running and
+never cancels one. Without `--wait-minutes` it refuses at once. A rehearsal
+starts eight jobs at once and takes about 55 minutes, and four together delayed
+the merge queue (SCA-9202). `gh workflow run` and the Actions page skip this check,
+so do not use them for candidates. The patch workflows read the
 store source from the tag's `Omi OTA base` line and pass it to admission as
 `--patch-base`. A source on `main` keeps the main proofs. A source off `main`
 needs the base to be an ancestor of both current `main` and the source, plus
@@ -459,7 +465,11 @@ time window. A watch that starts within 30 seconds of its next window waits
 until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` on the active route to restore held mode.
-Play Console halt remains the emergency brake for live rollouts.
+A failed Play lifecycle read raises an alert and blocks observation stamps
+and increases. The train still checks health and can submit a confirmed halt
+at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
+stays parked. If Play rejects the halt, check the exact release in Play
+Console under Production → Releases → Manage release → Halt rollout.
 
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
@@ -476,11 +486,13 @@ existing releases:
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
-  gate. Each later hop requires at least 20 distinct Play Vitals users for
-  the staged build in either the daily or hourly window, regardless of stage age.
-  Play rounds hourly users to tens, so a 10% cohort can stay below 20 for good:
-  when Play is readable and only thin, 20 Firebase installs of the build in 24
-  hours with no fatal or ANR install meet the minimum instead.
+  gate. Each later hop normally requires 20 distinct Play Vitals users in
+  either window. Play rounds hourly users to tens, so small cohorts may
+  stay below 20. If both windows are thin, one step can use 20 non-test
+  Firebase installs of that build in 24h with zero fatal crashes or ANRs.
+  Both Firebase feeds and the latest non-test session must be at most 2h old.
+  Play reads must succeed with no issues or nonzero rates, and capture must
+  pass. Recheck all evidence at every step after its own observation window.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -544,7 +556,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Crashlytics or Play Vitals read error or fewer than 20 observed users (Play Vitals, or clean Firebase installs) on an Android hop (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or insufficient samples in both sources (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.

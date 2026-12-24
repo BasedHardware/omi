@@ -50,6 +50,7 @@ from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.privacy_check_metrics import STATUS_SKIP
+from utils.batch_pipeline.artifact_reads import status_read_budget
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -318,7 +319,11 @@ def _only_deleted_total(tx, uid: str, content_id: str) -> int | None:
 def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict | None:
     if job_id.startswith(wal_receipts.JOB_PREFIX):
         authority_store = getattr(store, 'store', store)
-        return wal_receipts.read_status(authority_store.client, authority_store.namespace, uid, job_id, poll=poll)
+        budget = status_read_budget.get()
+        read_only = partial(authority_store.run_read_only, deadline=budget.deadline) if budget is not None else None
+        return wal_receipts.read_status(
+            authority_store.client, authority_store.namespace, uid, job_id, poll=poll, read_only=read_only
+        )
     from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE
     from utils.batch_pipeline.upload_coalescing import member_status
 

@@ -320,6 +320,7 @@ SCHEMA_GROUPS = {
             'DevApiKeyCreated',
             'McpApiKey',
             'McpApiKeyCreated',
+            'VoiceInboxStatus',
         ),
     },
     'phone_calls': {
