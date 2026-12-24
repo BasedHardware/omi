@@ -1207,7 +1207,6 @@ def create_checkout_session_endpoint(
         raise HTTPException(status_code=400, detail="Prices have changed. Please reopen the plan page.")
 
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
-    idempotency_key = str(uuid.uuid4())
     try:
         checkout_options = {
             'customer_id': users_db.get_stripe_customer_id(uid),
@@ -1229,9 +1228,13 @@ def create_checkout_session_endpoint(
         session = stripe_utils.create_subscription_checkout_session(
             uid,
             request.price_id,
-            idempotency_key,
+            None,
             **checkout_options,
         )
+    except stripe_utils.AlreadySubscribed as error:
+        raise HTTPException(status_code=400, detail="User already has an active subscription (pending sync)") from error
+    except stripe_utils.AccountChanged as error:
+        raise HTTPException(status_code=409, detail="Subscription status changed. Please refresh.") from error
     except ValueError as e:
         if str(e) != 'local_currency_unavailable':
             raise
