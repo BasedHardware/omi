@@ -32,7 +32,7 @@
     {
       "file": "005-mobile-ios-offline-sync-ax5.png",
       "platform": "mobile-ios",
-      "description": "Offline Sync at the largest text size. The storage label can use the full column.",
+      "description": "Offline Sync at the largest text size. Try Again stays on the first screen and the storage label uses the full column.",
       "captured_by": "agent",
       "source": "screencapture"
     },

@@ -108,9 +108,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // An account whose recordings are all older history has no warm row.
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
         _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid);
+        final singleRowRetry = _singleRowRetry(context, syncProvider, ringFirmware: ringFirmware);
         final rowShowsError = syncState.hasError &&
             SyncProvider.isPendingUploadError(syncState.errorMessage) &&
-            _singleRowRetry &&
+            singleRowRetry &&
             (syncState.failedWal == null || syncProvider.retryableAttentionWals.contains(syncState.failedWal));
         final blocks = hasAnyRecording && _filter == WalDisplayFilter.synced
             // Older history lives in wal_index.sqlite; loaded pages join the list in place.
@@ -173,9 +174,17 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // Overall status card
   // ─────────────────────────────────────────
 
-  // The Synced tab hides Pending rows, so it still needs the card action.
-  bool get _singleRowRetry =>
-      _filter == WalDisplayFilter.pending && _pending.attentionCount == 1 && _pending.retryableCount == 1;
+  // The Synced tab hides Pending rows, AX5 pushes rows below the fold, and
+  // waiting or ring audio or custom transcription still need the card action.
+  bool _singleRowRetry(BuildContext context, SyncProvider p, {required bool ringFirmware}) =>
+      _filter == WalDisplayFilter.pending &&
+      _pending.attentionCount == 1 &&
+      _pending.retryableCount == 1 &&
+      _pending.rows.length == 1 &&
+      _pending.rows.single.wals.every(walRetryCanHelp) &&
+      (!ringFirmware || p.readyRingSeconds == 0) &&
+      MediaQuery.textScalerOf(context).scale(1) < 1.6 &&
+      !SharedPreferencesUtil().useCustomStt;
 
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
@@ -279,7 +288,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
-      if (!_singleRowRetry && p.retryableAttentionWals.isNotEmpty) {
+      if (!_singleRowRetry(context, p, ringFirmware: ringFirmware) && p.retryableAttentionWals.isNotEmpty) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
