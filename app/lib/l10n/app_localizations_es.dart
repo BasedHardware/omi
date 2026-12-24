@@ -9096,7 +9096,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syncStatusRetrying => 'No se pudo procesar — reintentando';
 
   @override
-  String get syncStatusFailed => 'Falló — toca Reintentar';
+  String get syncStatusFailed => 'Error al subir';
 
   @override
   String get syncStatusFileUnavailable => 'Archivo no disponible';
@@ -14478,7 +14478,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syncRejectionTooLarge => 'Demasiado grande';
 
   @override
-  String get syncCardUploadsPaused => 'Subidas en pausa un momento — se reanudarán automáticamente';
+  String get syncCardUploadsPaused => 'Subidas en pausa un momento. Se reanudarán automáticamente.';
 
   @override
   String episodeContinues(Object title) {

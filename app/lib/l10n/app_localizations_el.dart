@@ -9134,7 +9134,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncStatusRetrying => 'Αποτυχία επεξεργασίας — νέα προσπάθεια';
 
   @override
-  String get syncStatusFailed => 'Απέτυχε — πατήστε Επανάληψη';
+  String get syncStatusFailed => 'Η μεταφόρτωση απέτυχε';
 
   @override
   String get syncStatusFileUnavailable => 'Το αρχείο δεν είναι διαθέσιμο';
@@ -14529,7 +14529,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncRejectionTooLarge => 'Πολύ μεγάλο';
 
   @override
-  String get syncCardUploadsPaused => 'Οι μεταφορτώσεις τέθηκαν προσωρινά σε παύση — θα συνεχιστούν αυτόματα';
+  String get syncCardUploadsPaused => 'Οι μεταφορτώσεις τέθηκαν προσωρινά σε παύση. Θα συνεχιστούν αυτόματα.';
 
   @override
   String episodeContinues(Object title) {

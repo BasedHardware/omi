@@ -9091,7 +9091,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncStatusRetrying => 'Verwerken mislukt — opnieuw proberen';
 
   @override
-  String get syncStatusFailed => 'Mislukt — tik op Opnieuw';
+  String get syncStatusFailed => 'Uploaden mislukt';
 
   @override
   String get syncStatusFileUnavailable => 'Bestand niet beschikbaar';
@@ -14475,7 +14475,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncRejectionTooLarge => 'Te groot';
 
   @override
-  String get syncCardUploadsPaused => 'Uploads zijn even gepauzeerd — ze worden automatisch hervat';
+  String get syncCardUploadsPaused => 'Uploads zijn even gepauzeerd. Ze worden automatisch hervat.';
 
   @override
   String episodeContinues(Object title) {

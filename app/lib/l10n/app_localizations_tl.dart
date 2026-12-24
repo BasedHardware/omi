@@ -9151,7 +9151,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get syncStatusRetrying => 'Hindi naproseso — sinusubukang muli';
 
   @override
-  String get syncStatusFailed => 'Nabigo — i-tap ang Subukan Muli';
+  String get syncStatusFailed => 'Nabigo ang pag-upload';
 
   @override
   String get syncStatusFileUnavailable => 'Hindi available ang file';
@@ -14549,7 +14549,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get syncCardUploadsPaused =>
-      'Pansamantalang naka-pause ang mga upload — awtomatikong magpapatuloy ang mga ito';
+      'Pansamantalang naka-pause ang mga upload. Awtomatikong magpapatuloy ang mga ito.';
 
   @override
   String episodeContinues(Object title) {

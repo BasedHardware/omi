@@ -9117,7 +9117,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncStatusRetrying => 'ప్రాసెస్ చేయలేకపోయింది — మళ్లీ ప్రయత్నిస్తోంది';
 
   @override
-  String get syncStatusFailed => 'విఫలమైంది — Retry నొక్కండి';
+  String get syncStatusFailed => 'అప్‌లోడ్ విఫలమైంది';
 
   @override
   String get syncStatusFileUnavailable => 'ఫైల్ అందుబాటులో లేదు';
@@ -14494,7 +14494,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncRejectionTooLarge => 'చాలా పెద్దది';
 
   @override
-  String get syncCardUploadsPaused => 'అప్‌లోడ్‌లు కొద్దిసేపు నిలిచిపోయాయి — అవి స్వయంచాలకంగా కొనసాగుతాయి';
+  String get syncCardUploadsPaused => 'అప్‌లోడ్‌లు కొద్దిసేపు నిలిచిపోయాయి. అవి స్వయంచాలకంగా కొనసాగుతాయి.';
 
   @override
   String episodeContinues(Object title) {

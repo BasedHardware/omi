@@ -9094,7 +9094,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncStatusRetrying => 'Не атрымалася апрацаваць — паўтор';
 
   @override
-  String get syncStatusFailed => 'Памылка — націсніце «Паўтарыць»';
+  String get syncStatusFailed => 'Не ўдалося запампаваць';
 
   @override
   String get syncStatusFileUnavailable => 'Файл недаступны';
@@ -14470,7 +14470,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncRejectionTooLarge => 'Занадта вялікі';
 
   @override
-  String get syncCardUploadsPaused => 'Выгрузка часова прыпынена — яна аўтаматычна адновіцца';
+  String get syncCardUploadsPaused => 'Выгрузка часова прыпынена. Яна аўтаматычна адновіцца.';
 
   @override
   String episodeContinues(Object title) {

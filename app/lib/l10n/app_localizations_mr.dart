@@ -9077,7 +9077,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get syncStatusRetrying => 'प्रक्रिया करता आली नाही — पुन्हा प्रयत्न';
 
   @override
-  String get syncStatusFailed => 'अयशस्वी — Retry दाबा';
+  String get syncStatusFailed => 'अपलोड अयशस्वी';
 
   @override
   String get syncStatusFileUnavailable => 'फाइल उपलब्ध नाही';
@@ -14441,7 +14441,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get syncRejectionTooLarge => 'खूप मोठे';
 
   @override
-  String get syncCardUploadsPaused => 'अपलोड थोड्या वेळासाठी थांबले आहेत — ते आपोआप पुन्हा सुरू होतील';
+  String get syncCardUploadsPaused => 'अपलोड थोड्या वेळासाठी थांबले आहेत। ते आपोआप पुन्हा सुरू होतील।';
 
   @override
   String episodeContinues(Object title) {

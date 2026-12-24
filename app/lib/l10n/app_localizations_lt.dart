@@ -9076,7 +9076,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncStatusRetrying => 'Nepavyko apdoroti — bandoma dar kartą';
 
   @override
-  String get syncStatusFailed => 'Nepavyko — palieskite Bandyti dar kartą';
+  String get syncStatusFailed => 'Įkelti nepavyko';
 
   @override
   String get syncStatusFileUnavailable => 'Failas nepasiekiamas';
@@ -14454,7 +14454,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Per didelis';
 
   @override
-  String get syncCardUploadsPaused => 'Įkėlimai trumpai pristabdyti — jie atsinaujins automatiškai';
+  String get syncCardUploadsPaused => 'Įkėlimai trumpai pristabdyti. Jie atsinaujins automatiškai.';
 
   @override
   String episodeContinues(Object title) {

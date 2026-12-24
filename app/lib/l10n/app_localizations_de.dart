@@ -9145,7 +9145,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get syncStatusRetrying => 'Verarbeitung fehlgeschlagen — wird wiederholt';
 
   @override
-  String get syncStatusFailed => 'Fehlgeschlagen — auf Wiederholen tippen';
+  String get syncStatusFailed => 'Upload fehlgeschlagen';
 
   @override
   String get syncStatusFileUnavailable => 'Datei nicht verfügbar';
@@ -14544,7 +14544,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get syncRejectionTooLarge => 'Zu groß';
 
   @override
-  String get syncCardUploadsPaused => 'Uploads wurden kurzzeitig pausiert — sie werden automatisch fortgesetzt';
+  String get syncCardUploadsPaused => 'Uploads wurden kurzzeitig pausiert. Sie werden automatisch fortgesetzt.';
 
   @override
   String episodeContinues(Object title) {

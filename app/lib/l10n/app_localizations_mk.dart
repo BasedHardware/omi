@@ -9113,7 +9113,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncStatusRetrying => 'Обработката не успеа — нов обид';
 
   @override
-  String get syncStatusFailed => 'Неуспешно — допрете Обиди се повторно';
+  String get syncStatusFailed => 'Прикачувањето не успеа';
 
   @override
   String get syncStatusFileUnavailable => 'Датотеката е недостапна';
@@ -14497,7 +14497,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncRejectionTooLarge => 'Преголемо';
 
   @override
-  String get syncCardUploadsPaused => 'Качувањата се привремено паузирани — ќе продолжат автоматски';
+  String get syncCardUploadsPaused => 'Качувањата се привремено паузирани. Ќе продолжат автоматски.';
 
   @override
   String episodeContinues(Object title) {

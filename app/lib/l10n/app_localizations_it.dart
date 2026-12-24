@@ -9119,7 +9119,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get syncStatusRetrying => 'Elaborazione non riuscita — nuovo tentativo';
 
   @override
-  String get syncStatusFailed => 'Non riuscito — tocca Riprova';
+  String get syncStatusFailed => 'Caricamento non riuscito';
 
   @override
   String get syncStatusFileUnavailable => 'File non disponibile';
@@ -14507,7 +14507,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Troppo grande';
 
   @override
-  String get syncCardUploadsPaused => 'Caricamenti in pausa per un momento — riprenderanno automaticamente';
+  String get syncCardUploadsPaused => 'Caricamenti in pausa per un momento. Riprenderanno automaticamente.';
 
   @override
   String episodeContinues(Object title) {

@@ -9075,7 +9075,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncStatusRetrying => 'Kunde inte bearbetas — försöker igen';
 
   @override
-  String get syncStatusFailed => 'Misslyckades — tryck på Försök igen';
+  String get syncStatusFailed => 'Uppladdningen misslyckades';
 
   @override
   String get syncStatusFileUnavailable => 'Filen är inte tillgänglig';
@@ -14446,7 +14446,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncRejectionTooLarge => 'För stor';
 
   @override
-  String get syncCardUploadsPaused => 'Uppladdningar har pausats en stund — de återupptas automatiskt';
+  String get syncCardUploadsPaused => 'Uppladdningar har pausats en stund. De återupptas automatiskt.';
 
   @override
   String episodeContinues(Object title) {

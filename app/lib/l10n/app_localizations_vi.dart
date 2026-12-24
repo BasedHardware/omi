@@ -9073,7 +9073,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncStatusRetrying => 'Không xử lý được — đang thử lại';
 
   @override
-  String get syncStatusFailed => 'Thất bại — nhấn Thử lại';
+  String get syncStatusFailed => 'Tải lên thất bại';
 
   @override
   String get syncStatusFileUnavailable => 'Tệp không khả dụng';
@@ -14432,7 +14432,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncRejectionTooLarge => 'Quá lớn';
 
   @override
-  String get syncCardUploadsPaused => 'Tải lên tạm dừng trong chốc lát — sẽ tự động tiếp tục';
+  String get syncCardUploadsPaused => 'Tải lên tạm dừng trong chốc lát. Sẽ tự động tiếp tục.';
 
   @override
   String episodeContinues(Object title) {

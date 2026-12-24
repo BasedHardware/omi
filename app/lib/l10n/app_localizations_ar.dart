@@ -9006,7 +9006,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncStatusRetrying => 'تعذّرت المعالجة — جارٍ إعادة المحاولة';
 
   @override
-  String get syncStatusFailed => 'فشل — اضغط إعادة المحاولة';
+  String get syncStatusFailed => 'فشل الرفع';
 
   @override
   String get syncStatusFileUnavailable => 'الملف غير متوفر';
@@ -14352,7 +14352,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncRejectionTooLarge => 'كبير جدًا';
 
   @override
-  String get syncCardUploadsPaused => 'تم إيقاف الرفع مؤقتًا — سيستأنف تلقائيًا';
+  String get syncCardUploadsPaused => 'تم إيقاف الرفع مؤقتًا. سيستأنف تلقائيًا.';
 
   @override
   String episodeContinues(Object title) {

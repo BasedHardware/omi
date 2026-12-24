@@ -9119,7 +9119,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncStatusRetrying => 'No s\'ha pogut processar — reintentant';
 
   @override
-  String get syncStatusFailed => 'Ha fallat — toca Reintenta';
+  String get syncStatusFailed => 'Error en pujar';
 
   @override
   String get syncStatusFileUnavailable => 'Fitxer no disponible';
@@ -14506,7 +14506,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncRejectionTooLarge => 'Massa gran';
 
   @override
-  String get syncCardUploadsPaused => 'Les pujades estan en pausa un moment — es reprendran automàticament';
+  String get syncCardUploadsPaused => 'Les pujades estan en pausa un moment. Es reprendran automàticament.';
 
   @override
   String episodeContinues(Object title) {

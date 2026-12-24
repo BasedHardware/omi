@@ -9092,7 +9092,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get syncStatusRetrying => 'Przetwarzanie nie powiodło się — ponawianie';
 
   @override
-  String get syncStatusFailed => 'Niepowodzenie — naciśnij Ponów';
+  String get syncStatusFailed => 'Przesyłanie nie powiodło się';
 
   @override
   String get syncStatusFileUnavailable => 'Plik niedostępny';
@@ -14478,7 +14478,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get syncRejectionTooLarge => 'Za duży';
 
   @override
-  String get syncCardUploadsPaused => 'Przesyłanie wstrzymane na chwilę — zostanie automatycznie wznowione';
+  String get syncCardUploadsPaused => 'Przesyłanie wstrzymane na chwilę. Zostanie automatycznie wznowione.';
 
   @override
   String episodeContinues(Object title) {

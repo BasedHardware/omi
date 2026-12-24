@@ -8927,7 +8927,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncStatusRetrying => '无法处理 — 正在重试';
 
   @override
-  String get syncStatusFailed => '失败 — 点按“重试”';
+  String get syncStatusFailed => '上传失败';
 
   @override
   String get syncStatusFileUnavailable => '文件不可用';
@@ -14208,7 +14208,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncRejectionTooLarge => '过大';
 
   @override
-  String get syncCardUploadsPaused => '上传已暂停片刻 — 将自动恢复';
+  String get syncCardUploadsPaused => '上传已暂停片刻。将自动恢复。';
 
   @override
   String episodeContinues(Object title) {
