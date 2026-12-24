@@ -15,6 +15,7 @@ class LeadAgentControls extends StatefulWidget {
     required this.service,
     required this.isLeadAgent,
     required this.voiceReady,
+    this.keyPrefix,
   });
 
   final KeyAgent agent;
@@ -22,6 +23,9 @@ class LeadAgentControls extends StatefulWidget {
   final AgentConnectService service;
   final bool isLeadAgent;
   final bool voiceReady;
+
+  /// The shown part of the key, which the setup prompt names.
+  final String? keyPrefix;
 
   @override
   State<LeadAgentControls> createState() => _LeadAgentControlsState();
@@ -87,8 +91,11 @@ class _LeadAgentControlsState extends State<LeadAgentControls> {
             label: l10n.leadAgentCopySetupPrompt,
             icon: Icons.copy,
             expand: true,
-            onPressed: () =>
-                OmiClipboard.copy(context, widget.service.voiceSetupPrompt(widget.agent), what: l10n.prompt),
+            onPressed: () => OmiClipboard.copy(
+              context,
+              widget.service.voiceSetupPrompt(widget.agent, keyPrefix: widget.keyPrefix),
+              what: l10n.prompt,
+            ),
           ),
         ],
       ],

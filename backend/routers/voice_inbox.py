@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
 from config.app_channel import is_testflight
+from config.mcp_agents import key_supports_voice_inbox
 from database.voice_chat_wake import WaitUnavailable, publish_voice_inbox_message, wait_for_voice_inbox
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
 from utils.executors import db_executor, run_blocking
@@ -126,8 +127,12 @@ def get_lead_agent(uid: str = Depends(auth_endpoints.get_current_user_uid)):
 def set_lead_agent(body: LeadAgentUpdate, request: Request, uid: str = Depends(auth_endpoints.get_current_user_uid)):
     if not is_testflight(request):
         raise HTTPException(status_code=403, detail='Lead agent is currently available on TestFlight beta only')
-    if body.key_id is not None and lead_agent_db.get_owned_key(uid, body.key_id) is None:
-        raise HTTPException(status_code=404, detail='API key not found')
+    if body.key_id is not None:
+        key = lead_agent_db.get_owned_key(uid, body.key_id)
+        if key is None:
+            raise HTTPException(status_code=404, detail='API key not found')
+        if not key_supports_voice_inbox(key.get('name')):
+            raise HTTPException(status_code=400, detail='This agent does not support pendant voice control yet')
     lead_agent_db.set_lead_agent_key_id(uid, body.key_id)
     return LeadAgentResponse(lead_agent_key_id=body.key_id)
 
