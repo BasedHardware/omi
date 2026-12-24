@@ -648,6 +648,7 @@ jobs:
             --configmap-json "$RUNNER_TEMP/preroll-configmap.json" \
             --service-json "$RUNNER_TEMP/preroll-service.json" \
             --output pusher-preroll-receipt.json \
+            --manifest backend/deploy/runtime_env.yaml \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --workflow-sha "$GITHUB_WORKFLOW_SHA" --forward-source-sha "$CHECKED_OUT_SHA" \
             --forward-digest "$PUSHER_IMAGE_DIGEST" --forward-repository "$FORWARD_REPOSITORY"
@@ -718,6 +719,7 @@ jobs:
             echo "Forward pre-roll receipt download produced no receipt." >&2
             exit 1
           fi
+          echo "FORWARD_PREROLL_RECEIPT=$PREROLL_RECEIPT" >> "$GITHUB_ENV"
           ARTIFACT_ARGS=(--rollback-packet "$PACKET" --forward-run-json "$RUNNER_TEMP/forward-run.json" \
             --forward-jobs-json "$RUNNER_TEMP/forward-jobs.json" --forward-preroll-receipt "$PREROLL_RECEIPT")
           if [[ -n "$RECEIPT" ]]; then ARTIFACT_ARGS+=(--forward-receipt "$RECEIPT"); fi
@@ -1402,6 +1404,11 @@ jobs:
             exit 1
           fi
           EXPECTED_CANARY_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gcp_backend_pusher.yml" --jq .id)"
+          PREROLL_RECEIPT="${FORWARD_PREROLL_RECEIPT:-pusher-preroll-receipt.json}"
+          if [[ ! -s "$PREROLL_RECEIPT" ]]; then
+            echo "Pre-roll digest-only receipt is required to verify preserved shared ConfigMap keys." >&2
+            exit 1
+          fi
           CONTRACT_ROOT=()
           if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
             CONTRACT_ROOT=(--contract-root "$RUNNER_TEMP/contract-src")
@@ -1415,6 +1422,7 @@ jobs:
             --canary-semantic-evidence pusher-prod-canary-semantic-probe.json \
             --canary-run-json pusher-prod-canary-run.json \
             --final-deployment-receipt pusher-prod-deployment-receipt.json \
+            --preroll-receipt "$PREROLL_RECEIPT" \
             --expected-final-repository "$PUSHER_IMAGE_REPOSITORY" \
             --run-json "$PUSHER_QUALIFICATION_RUN_JSON" \
             --expected-digest "$PUSHER_IMAGE_DIGEST" \

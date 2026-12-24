@@ -862,6 +862,104 @@ def test_forward_evidence_allows_differing_forward_shared_configmap_with_authent
     assert _check_forward(f.verifier, f.packet, run, jobs, receipt, live, dep, svc) == []
 
 
+def test_rollback_evidence_compares_rendered_config_keys_and_preserves_out_of_band_keys(tmp_path):
+    f = _rollback_fixture(tmp_path)
+    rendered_key = "BATCH_FINAL_PASS_ENABLED"
+    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    prior_cm = {
+        "metadata": {"name": "prod-omi-backend-config"},
+        "data": {rendered_key: "false", out_of_band: "false"},
+    }
+    packet = dict(f.packet, prior_live_config_sha256=f.verifier.config_map_fingerprint(prior_cm))
+    run_id = packet["forward_run_id"]
+    forward_digest = packet["forward_digest"]
+    forward_repository = packet["forward_repository"]
+    forward_source = packet["forward_source_sha"]
+    prior_dep = _deployment(
+        packet["prior_deployment_uid"], packet["prior_generation"], packet["prior_digest"], EXPECTED_ENV, "prior"
+    )
+    packet["prior_template_sha256"] = f.verifier.deployment_template_sha256(prior_dep)
+    _, live, dep, svc, run, jobs, canary = _forward_evidence(
+        packet, receipt=False, shared_data={rendered_key: "true", out_of_band: "false"}
+    )
+    preroll = f.verifier.build_preroll_receipt(
+        prior_dep,
+        prior_cm,
+        run_id=run_id,
+        run_attempt=1,
+        workflow_sha=run["head_sha"],
+        forward_source_sha=forward_source,
+        forward_digest=forward_digest,
+        forward_repository=forward_repository,
+    )
+    assert f.verifier.verify_preroll_receipt(packet, run, preroll) == []
+    keys = f.verifier.workflow_rendered_config_map_keys()
+    assert rendered_key in keys and out_of_band not in keys
+    live_fp = f.verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "true", out_of_band: "false"}}, rendered_keys=keys
+    )
+    canary_fp = f.verifier.config_map_projection_fingerprints({"data": {rendered_key: "true"}}, rendered_keys=keys)
+    live = {
+        **live,
+        "config_sha256": live_fp["config_sha256"],
+        "rendered_config_sha256": live_fp["rendered_config_sha256"],
+        "preserved_config_sha256": live_fp["preserved_config_sha256"],
+    }
+    canary = {
+        **canary,
+        "config_sha256": canary_fp["config_sha256"],
+        "rendered_config_sha256": canary_fp["rendered_config_sha256"],
+        "preserved_config_sha256": canary_fp["preserved_config_sha256"],
+    }
+    assert (
+        _check_forward(
+            f.verifier, packet, run, jobs, None, live, dep, svc, canary_receipt=canary, preroll_receipt=preroll
+        )
+        == []
+    )
+    # A changed workflow-rendered key still drifts from the canary-qualified value.
+    rendered_drift = dict(live_fp)
+    rendered_drift["rendered_config_sha256"] = "sha256:" + "8" * 64
+    assert any(
+        "workflow-rendered keys drifted" in e
+        for e in _check_forward(
+            f.verifier,
+            packet,
+            run,
+            jobs,
+            None,
+            {**live, **rendered_drift},
+            dep,
+            svc,
+            canary_receipt=canary,
+            preroll_receipt=preroll,
+        )
+    )
+    # An out-of-band key that changed since the pre-roll state is refused in the preserved projection.
+    changed_preserved = f.verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "true", out_of_band: "true"}}, rendered_keys=keys
+    )
+    assert any(
+        "preserved non-rendered keys drifted" in e
+        for e in _check_forward(
+            f.verifier,
+            packet,
+            run,
+            jobs,
+            None,
+            {
+                **live,
+                "config_sha256": changed_preserved["config_sha256"],
+                "preserved_config_sha256": changed_preserved["preserved_config_sha256"],
+            },
+            dep,
+            svc,
+            canary_receipt=canary,
+            preroll_receipt=preroll,
+        )
+    )
+
+
 def test_historical_contract_root_separates_original_contract_from_current_control_code(tmp_path):
     f = _rollback_fixture(tmp_path)
     historical = tmp_path / "historical-contract"

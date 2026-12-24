@@ -29,7 +29,10 @@ if str(ROOT / "backend") not in sys.path:
 
 # One fingerprint for writer and verifier: the dev qualification records
 # exactly what the production promotion recomputes.
-from scripts.verify_pusher_promotion_evidence import contract_fingerprint  # noqa: E402
+from scripts.verify_pusher_promotion_evidence import (  # noqa: E402
+    contract_fingerprint,
+    workflow_config_map_projection_fingerprints,
+)
 
 # SCA-4763: the isolated image-only canary is derived from the live workload, not
 # rendered from the dispatching main, so its receipt must derive the expected
@@ -520,6 +523,14 @@ def record_live_receipt(
             + pod_template_semantic_difference(expected_projection, live_projection)
             + ")"
         )
+    try:
+        config_projections = workflow_config_map_projection_fingerprints(
+            config_map,
+            environment="prod" if environment == "prod" else "dev",
+            manifest_path=ROOT / "backend/deploy/runtime_env.yaml",
+        )
+    except (OSError, ValueError) as exc:
+        raise ReceiptError(f"could not project the live ConfigMap onto workflow-rendered keys: {exc}") from exc
     return {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "environment": "development" if environment == "dev" else "prod",
@@ -531,6 +542,8 @@ def record_live_receipt(
         "expected_pod_template_sha256": expected_template_sha,
         "live_pod_template_sha256": live_template_sha,
         "config_sha256": config_fingerprint(config_map, expected_name=config_name),
+        "rendered_config_sha256": config_projections["rendered_config_sha256"],
+        "preserved_config_sha256": config_projections["preserved_config_sha256"],
         "live_identity": identity,
     }
 
