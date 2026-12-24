@@ -390,6 +390,56 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'batteryLevel',
     'batteryRestartToRefresh',
     'batteryUsageHigher',
+    'beeAudioKeyConnectFirst',
+    'beeAudioKeyCopied',
+    'beeAudioKeyCopy',
+    'beeAudioKeyCopyBody',
+    'beeAudioKeyCopyTitle',
+    'beeAudioKeyFetchBody',
+    'beeAudioKeyFetchButton',
+    'beeAudioKeyFetchFailed',
+    'beeAudioKeyFetchTitle',
+    'beeAudioKeyFetching',
+    'beeAudioKeyIntro',
+    'beeAudioKeyInvalid',
+    'beeAudioKeyOrProofSecret',
+    'beeAudioKeyPassphraseLabel',
+    'beeAudioKeyPasteBody',
+    'beeAudioKeyPasteLabel',
+    'beeAudioKeyPasteTitle',
+    'beeAudioKeyProofLabel',
+    'beeAudioKeyRemove',
+    'beeAudioKeyRemoveBody',
+    'beeAudioKeyRemoveTitle',
+    'beeAudioKeyReplace',
+    'beeAudioKeySave',
+    'beeAudioKeySaveFailed',
+    'beeAudioKeySaved',
+    'beeAudioKeySecretLabel',
+    'beeAudioKeySessionTokenLabel',
+    'beeAudioKeyStoredBareKey',
+    'beeAudioKeyStoredNone',
+    'beeAudioKeyStoredToken',
+    'beeAudioKeyTitle',
+    'beeAudioKeyWrongBracelet',
+    'beeEncryptionAwaitingAudio',
+    'beeEncryptionInstallNoReply',
+    'beeEncryptionInstallRejected',
+    'beeEncryptionKeyDoesNotDecrypt',
+    'beeEncryptionNeedsFullToken',
+    'beeEncryptionNoSecureIds',
+    'beeEncryptionNoSessionNonce',
+    'beeEncryptionOpus',
+    'beeEncryptionReady',
+    'beeEncryptionSealedNoKey',
+    'beeEncryptionSetupFailed',
+    'beeFetchCredentialsRejected',
+    'beeFetchNetwork',
+    'beeFetchRecoveryNotFound',
+    'beeFetchServerError',
+    'beeFetchSessionRejected',
+    'beeFetchUnreadableResponse',
+    'beeFetchWrongPassphrase',
     'beforeUpdateMakeSure',
     'bestInClassTranscription',
     'beta',
@@ -886,6 +936,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'continueWithoutDevice',
     'controlNotificationFrequency',
     'conversationCannotBeMerged',
+    'conversationDeleteCloudWarning',
     'conversationDeleted',
     'conversationDetails',
     'conversationDeveloperTools',
@@ -1990,6 +2041,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'later',
     'latest',
     'latestVersion',
+    'leadAgentCopySetupPrompt',
+    'leadAgentStatusListening',
+    'leadAgentStatusQueuing',
+    'leadAgentStatusVoiceReady',
+    'leadAgentStatusWebhook',
+    'leadAgentTitle',
     'learnMore',
     'learnMoreAtOmiTraining',
     'learnMoreLink',
@@ -4498,6 +4555,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'availableSpaceWithValue': ['space'],
     'basicPlanDesc': ['limit'],
     'batteryLevelSemantics': ['level'],
+    'beeAudioKeyLastConnection': ['status'],
+    'beeFirmwareNeedsKey': ['name', 'version'],
     'bulkExportPartial': ['success', 'total', 'platform'],
     'bulkExportSuccess': ['count', 'platform'],
     'calendarReadSelectionHelp': ['calendar'],
@@ -4743,6 +4802,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'largeTimeGapDetected': ['gap'],
     'largeTimeGapsDetected': ['gaps'],
     'lastNEvents': ['count'],
+    'leadAgentDescription': ['name'],
+    'leadAgentNeedsSetup': ['name'],
+    'leadAgentSentDelivered': ['name'],
+    'leadAgentSentQueued': ['name'],
+    'leadAgentSentTo': ['name'],
     'leaveFlowStepOf': ['current', 'total'],
     'linkedToEvent': ['title'],
     'listeningWithDuration': ['duration'],
@@ -6521,6 +6585,207 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get batteryUsageHigher =>
       RemoteCopy.active?.text('batteryUsageHigher', localeName) ?? super.batteryUsageHigher;
+
+  @override
+  String get beeAudioKeyConnectFirst =>
+      RemoteCopy.active?.text('beeAudioKeyConnectFirst', localeName) ?? super.beeAudioKeyConnectFirst;
+
+  @override
+  String get beeAudioKeyCopied => RemoteCopy.active?.text('beeAudioKeyCopied', localeName) ?? super.beeAudioKeyCopied;
+
+  @override
+  String get beeAudioKeyCopy => RemoteCopy.active?.text('beeAudioKeyCopy', localeName) ?? super.beeAudioKeyCopy;
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      RemoteCopy.active?.text('beeAudioKeyCopyBody', localeName) ?? super.beeAudioKeyCopyBody;
+
+  @override
+  String get beeAudioKeyCopyTitle =>
+      RemoteCopy.active?.text('beeAudioKeyCopyTitle', localeName) ?? super.beeAudioKeyCopyTitle;
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      RemoteCopy.active?.text('beeAudioKeyFetchBody', localeName) ?? super.beeAudioKeyFetchBody;
+
+  @override
+  String get beeAudioKeyFetchButton =>
+      RemoteCopy.active?.text('beeAudioKeyFetchButton', localeName) ?? super.beeAudioKeyFetchButton;
+
+  @override
+  String get beeAudioKeyFetchFailed =>
+      RemoteCopy.active?.text('beeAudioKeyFetchFailed', localeName) ?? super.beeAudioKeyFetchFailed;
+
+  @override
+  String get beeAudioKeyFetchTitle =>
+      RemoteCopy.active?.text('beeAudioKeyFetchTitle', localeName) ?? super.beeAudioKeyFetchTitle;
+
+  @override
+  String get beeAudioKeyFetching =>
+      RemoteCopy.active?.text('beeAudioKeyFetching', localeName) ?? super.beeAudioKeyFetching;
+
+  @override
+  String get beeAudioKeyIntro => RemoteCopy.active?.text('beeAudioKeyIntro', localeName) ?? super.beeAudioKeyIntro;
+
+  @override
+  String get beeAudioKeyInvalid =>
+      RemoteCopy.active?.text('beeAudioKeyInvalid', localeName) ?? super.beeAudioKeyInvalid;
+
+  @override
+  String beeAudioKeyLastConnection(String status) =>
+      RemoteCopy.active?.format('beeAudioKeyLastConnection', localeName, [status]) ??
+      super.beeAudioKeyLastConnection(status);
+
+  @override
+  String get beeAudioKeyOrProofSecret =>
+      RemoteCopy.active?.text('beeAudioKeyOrProofSecret', localeName) ?? super.beeAudioKeyOrProofSecret;
+
+  @override
+  String get beeAudioKeyPassphraseLabel =>
+      RemoteCopy.active?.text('beeAudioKeyPassphraseLabel', localeName) ?? super.beeAudioKeyPassphraseLabel;
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      RemoteCopy.active?.text('beeAudioKeyPasteBody', localeName) ?? super.beeAudioKeyPasteBody;
+
+  @override
+  String get beeAudioKeyPasteLabel =>
+      RemoteCopy.active?.text('beeAudioKeyPasteLabel', localeName) ?? super.beeAudioKeyPasteLabel;
+
+  @override
+  String get beeAudioKeyPasteTitle =>
+      RemoteCopy.active?.text('beeAudioKeyPasteTitle', localeName) ?? super.beeAudioKeyPasteTitle;
+
+  @override
+  String get beeAudioKeyProofLabel =>
+      RemoteCopy.active?.text('beeAudioKeyProofLabel', localeName) ?? super.beeAudioKeyProofLabel;
+
+  @override
+  String get beeAudioKeyRemove => RemoteCopy.active?.text('beeAudioKeyRemove', localeName) ?? super.beeAudioKeyRemove;
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      RemoteCopy.active?.text('beeAudioKeyRemoveBody', localeName) ?? super.beeAudioKeyRemoveBody;
+
+  @override
+  String get beeAudioKeyRemoveTitle =>
+      RemoteCopy.active?.text('beeAudioKeyRemoveTitle', localeName) ?? super.beeAudioKeyRemoveTitle;
+
+  @override
+  String get beeAudioKeyReplace =>
+      RemoteCopy.active?.text('beeAudioKeyReplace', localeName) ?? super.beeAudioKeyReplace;
+
+  @override
+  String get beeAudioKeySave => RemoteCopy.active?.text('beeAudioKeySave', localeName) ?? super.beeAudioKeySave;
+
+  @override
+  String get beeAudioKeySaveFailed =>
+      RemoteCopy.active?.text('beeAudioKeySaveFailed', localeName) ?? super.beeAudioKeySaveFailed;
+
+  @override
+  String get beeAudioKeySaved => RemoteCopy.active?.text('beeAudioKeySaved', localeName) ?? super.beeAudioKeySaved;
+
+  @override
+  String get beeAudioKeySecretLabel =>
+      RemoteCopy.active?.text('beeAudioKeySecretLabel', localeName) ?? super.beeAudioKeySecretLabel;
+
+  @override
+  String get beeAudioKeySessionTokenLabel =>
+      RemoteCopy.active?.text('beeAudioKeySessionTokenLabel', localeName) ?? super.beeAudioKeySessionTokenLabel;
+
+  @override
+  String get beeAudioKeyStoredBareKey =>
+      RemoteCopy.active?.text('beeAudioKeyStoredBareKey', localeName) ?? super.beeAudioKeyStoredBareKey;
+
+  @override
+  String get beeAudioKeyStoredNone =>
+      RemoteCopy.active?.text('beeAudioKeyStoredNone', localeName) ?? super.beeAudioKeyStoredNone;
+
+  @override
+  String get beeAudioKeyStoredToken =>
+      RemoteCopy.active?.text('beeAudioKeyStoredToken', localeName) ?? super.beeAudioKeyStoredToken;
+
+  @override
+  String get beeAudioKeyTitle => RemoteCopy.active?.text('beeAudioKeyTitle', localeName) ?? super.beeAudioKeyTitle;
+
+  @override
+  String get beeAudioKeyWrongBracelet =>
+      RemoteCopy.active?.text('beeAudioKeyWrongBracelet', localeName) ?? super.beeAudioKeyWrongBracelet;
+
+  @override
+  String get beeEncryptionAwaitingAudio =>
+      RemoteCopy.active?.text('beeEncryptionAwaitingAudio', localeName) ?? super.beeEncryptionAwaitingAudio;
+
+  @override
+  String get beeEncryptionInstallNoReply =>
+      RemoteCopy.active?.text('beeEncryptionInstallNoReply', localeName) ?? super.beeEncryptionInstallNoReply;
+
+  @override
+  String get beeEncryptionInstallRejected =>
+      RemoteCopy.active?.text('beeEncryptionInstallRejected', localeName) ?? super.beeEncryptionInstallRejected;
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      RemoteCopy.active?.text('beeEncryptionKeyDoesNotDecrypt', localeName) ?? super.beeEncryptionKeyDoesNotDecrypt;
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      RemoteCopy.active?.text('beeEncryptionNeedsFullToken', localeName) ?? super.beeEncryptionNeedsFullToken;
+
+  @override
+  String get beeEncryptionNoSecureIds =>
+      RemoteCopy.active?.text('beeEncryptionNoSecureIds', localeName) ?? super.beeEncryptionNoSecureIds;
+
+  @override
+  String get beeEncryptionNoSessionNonce =>
+      RemoteCopy.active?.text('beeEncryptionNoSessionNonce', localeName) ?? super.beeEncryptionNoSessionNonce;
+
+  @override
+  String get beeEncryptionOpus => RemoteCopy.active?.text('beeEncryptionOpus', localeName) ?? super.beeEncryptionOpus;
+
+  @override
+  String get beeEncryptionReady =>
+      RemoteCopy.active?.text('beeEncryptionReady', localeName) ?? super.beeEncryptionReady;
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      RemoteCopy.active?.text('beeEncryptionSealedNoKey', localeName) ?? super.beeEncryptionSealedNoKey;
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      RemoteCopy.active?.text('beeEncryptionSetupFailed', localeName) ?? super.beeEncryptionSetupFailed;
+
+  @override
+  String get beeFetchCredentialsRejected =>
+      RemoteCopy.active?.text('beeFetchCredentialsRejected', localeName) ?? super.beeFetchCredentialsRejected;
+
+  @override
+  String get beeFetchNetwork => RemoteCopy.active?.text('beeFetchNetwork', localeName) ?? super.beeFetchNetwork;
+
+  @override
+  String get beeFetchRecoveryNotFound =>
+      RemoteCopy.active?.text('beeFetchRecoveryNotFound', localeName) ?? super.beeFetchRecoveryNotFound;
+
+  @override
+  String get beeFetchServerError =>
+      RemoteCopy.active?.text('beeFetchServerError', localeName) ?? super.beeFetchServerError;
+
+  @override
+  String get beeFetchSessionRejected =>
+      RemoteCopy.active?.text('beeFetchSessionRejected', localeName) ?? super.beeFetchSessionRejected;
+
+  @override
+  String get beeFetchUnreadableResponse =>
+      RemoteCopy.active?.text('beeFetchUnreadableResponse', localeName) ?? super.beeFetchUnreadableResponse;
+
+  @override
+  String get beeFetchWrongPassphrase =>
+      RemoteCopy.active?.text('beeFetchWrongPassphrase', localeName) ?? super.beeFetchWrongPassphrase;
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) =>
+      RemoteCopy.active?.format('beeFirmwareNeedsKey', localeName, [name, version]) ??
+      super.beeFirmwareNeedsKey(name, version);
 
   @override
   String get beforeUpdateMakeSure =>
@@ -8725,6 +8990,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get conversationCannotBeMerged =>
       RemoteCopy.active?.text('conversationCannotBeMerged', localeName) ?? super.conversationCannotBeMerged;
+
+  @override
+  String get conversationDeleteCloudWarning =>
+      RemoteCopy.active?.text('conversationDeleteCloudWarning', localeName) ?? super.conversationDeleteCloudWarning;
 
   @override
   String get conversationDeleted =>
@@ -13410,6 +13679,49 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get latestVersion => RemoteCopy.active?.text('latestVersion', localeName) ?? super.latestVersion;
+
+  @override
+  String get leadAgentCopySetupPrompt =>
+      RemoteCopy.active?.text('leadAgentCopySetupPrompt', localeName) ?? super.leadAgentCopySetupPrompt;
+
+  @override
+  String leadAgentDescription(String name) =>
+      RemoteCopy.active?.format('leadAgentDescription', localeName, [name]) ?? super.leadAgentDescription(name);
+
+  @override
+  String leadAgentNeedsSetup(String name) =>
+      RemoteCopy.active?.format('leadAgentNeedsSetup', localeName, [name]) ?? super.leadAgentNeedsSetup(name);
+
+  @override
+  String leadAgentSentDelivered(String name) =>
+      RemoteCopy.active?.format('leadAgentSentDelivered', localeName, [name]) ?? super.leadAgentSentDelivered(name);
+
+  @override
+  String leadAgentSentQueued(String name) =>
+      RemoteCopy.active?.format('leadAgentSentQueued', localeName, [name]) ?? super.leadAgentSentQueued(name);
+
+  @override
+  String leadAgentSentTo(String name) =>
+      RemoteCopy.active?.format('leadAgentSentTo', localeName, [name]) ?? super.leadAgentSentTo(name);
+
+  @override
+  String get leadAgentStatusListening =>
+      RemoteCopy.active?.text('leadAgentStatusListening', localeName) ?? super.leadAgentStatusListening;
+
+  @override
+  String get leadAgentStatusQueuing =>
+      RemoteCopy.active?.text('leadAgentStatusQueuing', localeName) ?? super.leadAgentStatusQueuing;
+
+  @override
+  String get leadAgentStatusVoiceReady =>
+      RemoteCopy.active?.text('leadAgentStatusVoiceReady', localeName) ?? super.leadAgentStatusVoiceReady;
+
+  @override
+  String get leadAgentStatusWebhook =>
+      RemoteCopy.active?.text('leadAgentStatusWebhook', localeName) ?? super.leadAgentStatusWebhook;
+
+  @override
+  String get leadAgentTitle => RemoteCopy.active?.text('leadAgentTitle', localeName) ?? super.leadAgentTitle;
 
   @override
   String get learnMore => RemoteCopy.active?.text('learnMore', localeName) ?? super.learnMore;

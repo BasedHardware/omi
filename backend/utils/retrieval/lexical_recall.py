@@ -49,6 +49,9 @@ _APOSTROPHE = re.compile(r"(?<=\w)['’](?:s\b)?")
 # Scripts written without spaces: compare by substring, one run of ideographs or katakana at a time.
 _UNSPACED = re.compile(r'[゠-ヿ㐀-鿿가-힯฀-๿]+')
 _KANA = re.compile(r'[぀-ゟ]+')
+# One short vowel, one consonant: English doubles that consonant before -ing and -ed, so an
+# undoubled one lost an e ("noted" is note, never not). w, x and y never double ("played").
+_LOST_E = re.compile(r'[^aeiou]*[aeiouy][^aeiouwxy]')
 
 
 class LexicalRecallError(Exception):
@@ -76,8 +79,8 @@ def words(text: str) -> List[str]:
 def forms(word: str) -> FrozenSet[str]:
     """Base forms a folded word may stand for; two words match when their forms meet.
 
-    Light English suffix stripping, never a dictionary. ``pricing`` may come from ``pric`` or
-    ``price``, so both are kept; ``plane`` keeps its e and never meets ``plan``.
+    Light English suffix stripping, never a dictionary. ``solving`` may come from ``solv`` or
+    ``solve``, so both are kept; ``rating`` is only ``rate`` and never meets ``rat``.
     """
     if not word.isascii() or len(word) < 4:
         return frozenset({word})
@@ -88,6 +91,8 @@ def forms(word: str) -> FrozenSet[str]:
         if word.endswith(suffix) and len(base) >= 3:
             if base[-1] == base[-2] and base[-1] not in 'aeiouls':
                 return frozenset({base[:-1]})
+            if _LOST_E.fullmatch(base):
+                return frozenset({base + 'e'})
             return frozenset({base, base + 'e'})
     if word.endswith(('ses', 'xes', 'zes', 'ches', 'shes')):
         return frozenset({word[:-2], word[:-1]})
@@ -174,6 +179,12 @@ class QueryPlan:
         # The engine matches a pair's last word as a prefix, so the shortest base form reaches
         # every inflection; non-English words go as typed.
         singles = [min(c.forms, key=len) if c.word.isascii() else c.word for c in self.concepts]
+        # Except that "price" is no prefix of "pricing", so a verb whose e was restored asks for both.
+        singles += [
+            stem[:-1] + 'ing'
+            for c, stem in zip(self.concepts, singles)
+            if c.key.endswith(('ing', 'ed')) and c.forms == frozenset((stem,)) and stem.endswith('e')
+        ]
         # One equivalent per concept in turn, so the first word cannot use up the budget.
         others = [(*c.related, *c.broad) for c in self.concepts]
         depth = max(map(len, others), default=0)
@@ -430,3 +441,27 @@ def spoken_phrase(query: str, segments: Any) -> Optional[str]:
         if len(said) > len(best):
             best = said
     return ' '.join(best) if len(best) >= min(2, len(plan.concepts) or 1) else None
+
+
+def is_typesense_transient_error(exc: BaseException) -> bool:
+    """Return True for transient Typesense transport/availability failures."""
+    message = str(exc).lower()
+    transient_markers = (
+        'timed out',
+        'timeout',
+        'connection refused',
+        'connection reset',
+        'temporarily unavailable',
+        'service unavailable',
+    )
+    if any(marker in message for marker in transient_markers):
+        return True
+    module = type(exc).__module__
+    name = type(exc).__name__
+    return module.endswith('exceptions') and name in {
+        'Timeout',
+        'ConnectTimeout',
+        'ReadTimeout',
+        'ConnectionError',
+        'ServiceUnavailable',
+    }

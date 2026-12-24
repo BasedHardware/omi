@@ -386,7 +386,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     options = parser.parse_args(argv)
     # Set here, not at import: a test importing this module must not change its process. The
     # readers import later, inside run_cases, and must never build a real client.
-    os.environ.setdefault('OPENAI_API_KEY', 'offline-eval')
     os.environ.setdefault('ENCRYPTION_SECRET', 'offline-eval-offline-eval-offline-eval')
     os.environ['OMI_PINECONE_ENABLED'] = 'false'
     logging.disable(logging.CRITICAL)

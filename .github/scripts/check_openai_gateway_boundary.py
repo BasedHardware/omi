@@ -1,10 +1,13 @@
-"""Reject new OpenAI SDK access and provider URLs outside the backend gateway."""
+"""Reject new vendor SDK access, credentials and API URLs outside the backend gateway."""
 
+import argparse
 import ast
-from collections import defaultdict
+from collections import Counter, defaultdict
 import re
 import subprocess
 from pathlib import Path
+
+from economic_diff import changed
 
 ROOT = Path(__file__).resolve().parents[2]
 OPENAI_HOST = re.compile(r'(?<![\w.-])api\.openai\.com(?![\w.-])', re.IGNORECASE)
@@ -108,6 +111,195 @@ EXCEPTIONS = {
     ('backend/utils/other/chat_file.py', '_get_sync_openai', 'openai'): 1,
     ('backend/utils/other/chat_file.py', 'download_owned_chat_file', '_get_sync_openai'): 1,
 }
+
+
+# New vendors are ratcheted against the comparison tree, never a writable
+# head-side inventory. Keep OpenAI's stricter, explicitly reviewed exceptions.
+VENDOR_HOST = re.compile(
+    r'(?<![\w.-])(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|'
+    r'(?:[\w-]+\.)+soniox\.com|(?:[\w-]+\.)+modulate\.ai|(?:[\w-]+\.)*modulate-developer-apis\.com|api\.deepgram\.com|'
+    r'(?:[\w-]+\.)+pinecone\.io)(?![\w.-])',
+    re.I,
+)
+KEY = re.compile(
+    r'(?:[A-Z0-9]+_)*(?:OPENAI|ANTHROPIC|GEMINI|SONIOX|MODULATE|DEEPGRAM|PINECONE)'
+    r'(?:_[A-Z0-9]+)*_(?:KEY|TOKEN)(?:_\d+)?|(?:[A-Z0-9]+_)*GOOGLE(?:_GENERATIVE_AI)?_API_KEY'
+)
+VENDORS = {
+    'anthropic',
+    'langchain_anthropic',
+    'google.genai',
+    'google.generativeai',
+    'langchain_google_genai',
+    'soniox',
+    'modulate',
+    'deepgram',
+    'pinecone',
+    'langchain_pinecone',
+    'pinecone_client',
+}
+GO_VENDOR = re.compile(
+    r'["`](github\.com/(?:anthropics/anthropic-sdk-go|google/generative-ai-go|soniox/[^/"`]+|'
+    r'modulate-ai/[^/"`]+|deepgram/deepgram-go-sdk|pinecone-io/go-pinecone|openai/openai-go|'
+    r'sashabaranov/go-openai)|google\.golang\.org/genai)(?:/[^"`]*)?["`]'
+)
+
+
+def vendor_reference(name):
+    return any(name == module or name.startswith(module + '.') for module in VENDORS | SDK_CLIENTS.keys())
+
+
+def vertex_client(node, name):
+    # Vertex uses cloud identity. Only a literal opt-in establishes that route.
+    return (
+        isinstance(node, ast.Call)
+        and name == 'google.genai.Client'
+        and any(
+            kw.arg == 'vertexai' and isinstance(kw.value, ast.Constant) and kw.value.value is True
+            for kw in node.keywords
+        )
+    )
+
+
+def python_signals(source):
+    tree = ast.parse(source)
+    aliases = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                aliases[item.asname or item.name.split('.')[0]] = item.name if item.asname else item.name.split('.')[0]
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for item in node.names:
+                aliases[item.asname or item.name] = f'{node.module}.{item.name}'
+
+    def resolve(node):
+        name = dotted_name(node) or ''
+        root, *parts = name.split('.')
+        return '.'.join([aliases.get(root, root), *parts])
+
+    # Track client/endpoint reuse even in a grandfathered module.
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            name = resolve(value.func if isinstance(value, ast.Call) else value)
+            if vertex_client(value, name):
+                continue
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                if host := VENDOR_HOST.search(value.value):
+                    name = 'endpoint.' + host.group().lower()
+                elif KEY.fullmatch(value.value):
+                    name = 'key.' + value.value
+            if vendor_reference(name) or name.startswith(('endpoint.', 'key.')):
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        aliases[target.id] = name
+
+    def walk(node, scope):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope += '.' + node.name
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if KEY.fullmatch(node.value):
+                yield scope, node.value
+            for host in VENDOR_HOST.findall(node.value):
+                yield scope, host.lower()
+        if isinstance(node, ast.ImportFrom) and node.module in VENDORS and any(i.name == '*' for i in node.names):
+            yield scope, node.module + '.*'
+        if isinstance(node, ast.Call):
+            name = resolve(node.func)
+            if vendor_reference(name) and not vertex_client(node, name):
+                yield scope, name
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            name = resolve(node)
+            if name.startswith(('endpoint.', 'key.')):
+                yield scope, name
+        for child in ast.iter_child_nodes(node):
+            yield from walk(child, scope)
+
+    return Counter(walk(tree, '<module>'))
+
+
+def go_signals(source):
+    # Keep quoted URLs intact while ignoring examples in comments.
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`|//[^\n]*|/\*.*?\*/', re.S)
+    source = tokens.sub(lambda m: ' ' if m[0].startswith('/') else m[0], source)
+    found = Counter()
+    imports = {}
+    for match in GO_VENDOR.finditer(source):
+        package = match[1]
+        found['import', package] += 1
+        prefix = source[: match.start()].split('\n')[-1].strip().removeprefix('import ').strip()
+        default = package.split('/')[-1].removesuffix('-go').removesuffix('-sdk').removeprefix('go-')
+        alias = prefix or {'generative-ai': 'genai', 'deepgram-go': 'client'}.get(default, default)
+        imports[alias] = package
+    scope = '<file>'
+    for line in source.splitlines():
+        if func := re.match(r'\s*func\s+(?:\([^)]*\)\s*)?(\w+)', line):
+            scope = func[1]
+        for host in VENDOR_HOST.findall(line):
+            found[scope, host.lower()] += 1
+        for literal in re.findall(r'["`]([A-Z0-9_]+)["`]', line):
+            if KEY.fullmatch(literal):
+                found[scope, literal] += 1
+        if call := re.search(r'\b(\w+)(?:,\s*\w+)?\s*:?=\s*(\w+)\.\w+\(', line):
+            if call[2] in imports:
+                imports[call[1]] = imports[call[2]]
+        for alias, member in re.findall(r'\b(\w+)\.([\w.]+)\s*\(', line):
+            if alias in imports:
+                found[scope, imports[alias] + '.' + member] += 1
+    return found
+
+
+def bindings(source):
+    import yaml
+
+    def visit(value, scope):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key in ('llm_gateway', 'llm-gateway'):
+                    continue
+                if KEY.fullmatch(str(key)):
+                    yield scope, key
+                yield from visit(child, f'{scope}.{key}')
+        elif isinstance(value, list):
+            for child in value:
+                yield from visit(child, scope)
+        elif isinstance(value, str) and KEY.fullmatch(value):
+            yield scope, value
+
+    return Counter(pair for doc in yaml.safe_load_all(source) for pair in visit(doc, '<manifest>'))
+
+
+GATEWAY_PATHS = (
+    'backend/llm_gateway/',
+    'backend/charts/llm-gateway/',
+    'backend-go/cmd/gatewayd/',
+    'backend-go/deploy/gatewayd/',
+)
+
+
+def new_access(base):
+    for path, old, new in changed(base, None, 'backend', 'backend-go', '.github/actions/deploy-backend-stack'):
+        if not new or path.startswith(GATEWAY_PATHS):
+            continue
+        if path.startswith('backend/tests/') and not path.startswith('backend/tests/eval/'):
+            continue
+        if path.endswith('.py'):
+            scan_file = python_signals
+        elif path.endswith('.go') and not path.endswith('_test.go'):
+            scan_file = go_signals
+        elif path.endswith(('.yaml', '.yml')) and path.startswith(
+            ('backend/deploy/', 'backend/charts/', 'backend-go/deploy/', '.github/actions/')
+        ):
+            scan_file = template_keys if '/templates/' in path or path.startswith('.github/') else bindings
+        else:
+            continue
+        for (scope, signal), count in (scan_file(new) - scan_file(old or '')).items():
+            yield f'{path}: {scope} adds {count} direct vendor reference(s) to {signal}'
+
+
+def template_keys(source):
+    return Counter(('<template>', token) for token in re.findall(r'\b[A-Z0-9_]+\b', source) if KEY.fullmatch(token))
 
 
 def dotted_name(node):
@@ -217,7 +409,7 @@ def source_paths():
         cwd=ROOT,
     ).decode()
     for path in sorted(set(tracked.split('\0'))):
-        if path.startswith('backend/llm_gateway/') or (
+        if path.startswith(GATEWAY_PATHS) or (
             path.startswith('backend/tests/') and not path.startswith('backend/tests/eval/')
         ):
             continue
@@ -244,8 +436,11 @@ def scan():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base', default='origin/main')
+    args = parser.parse_args()
     found = scan()
-    problems = []
+    problems = list(new_access(args.base))
     for key, locations in found.items():
         path, scope, signal = key
         allowed = EXCEPTIONS.get(key, 0)
@@ -257,9 +452,9 @@ def main():
             problems.append(f'{path}: remove stale allowance for {scope} / {signal}')
     if problems:
         print('\n'.join(problems))
-        print('Route new backend OpenAI traffic through llm_gateway.')
+        print('Route new backend vendor traffic through llm_gateway.')
         return 1
-    print('OpenAI gateway boundary passed.')
+    print('Vendor gateway boundary passed.')
     return 0
 
 

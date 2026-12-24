@@ -17,6 +17,8 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -31,8 +33,9 @@ import '../support/recording_analytics.dart';
 const _freeAllowance = TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'free_plan', remainingSeconds: 600);
 const _paidAllowance = TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'paid_plan');
 
-UserSubscriptionResponse _subscription(PlanType plan, TranscriptionAllowanceSnapshot allowance) {
+UserSubscriptionResponse _subscription(PlanType plan, TranscriptionAllowanceSnapshot allowance, {PaymentIssue? issue}) {
   return UserSubscriptionResponse(
+    paymentIssue: issue,
     subscription: Subscription(
       plan: plan,
       status: SubscriptionStatus.active,
@@ -69,6 +72,13 @@ class _Usage extends UsageProvider {
 
   Map<String, dynamic>? checkoutAnswer = {'url': 'https://checkout.stripe.com/session'};
   int checkoutRequests = 0;
+  int portalRequests = 0;
+
+  @override
+  Future<Map<String, String>?> openCustomerPortal() async {
+    portalRequests++;
+    return {'url': 'https://billing.stripe.com/test'};
+  }
 
   /// Holds the checkout request open until the test completes it.
   Completer<void>? checkoutGate;
@@ -432,6 +442,153 @@ void main() {
     expect(find.byKey(const ValueKey('plans_sheet_terms')), findsNothing);
     expect(find.byKey(const ValueKey('plans_sheet_privacy')), findsNothing);
   });
+
+  testWidgets('known declined charge opens only the portal and refreshes the plan after returning', (tester) async {
+    WebViewPlatform.instance = _WebView();
+    var response = _subscription(PlanType.basic, _freeAllowance,
+        issue:
+            const PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2, kind: PaymentIssue.trialChargeDeclined));
+    final usage = _Usage(subscriptionRequest: () async => response)..debugSetSubscription(response);
+    addTearDown(usage.dispose);
+    await _renderSheet(tester, usage, openedFrom: 'held_audio');
+    expect(find.byKey(const ValueKey('plans_sheet_upgrade_button')), findsNothing);
+    expect(find.text('Your Omi plan did not start. Update your card to turn it on.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('payment_issue_row')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(usage.portalRequests, 1);
+    expect(tester.widget<PaymentWebViewPage>(find.byType(PaymentWebViewPage)).checkoutUrl,
+        'https://billing.stripe.com/test');
+    response = _subscription(PlanType.unlimitedV2, _paidAllowance);
+    await tester.tap(find.byType(OmiBackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(usage.subscription?.subscription.plan, PlanType.unlimitedV2);
+    expect(find.byKey(const ValueKey('payment_issue_row')), findsNothing);
+    expect(usage.checkoutRequests, 0);
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
+    expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
+  });
+
+  for (final state in ['paid', 'unpaid', 'basic']) {
+    testWidgets('plans recheck a 400 and follow the confirmed $state state', (tester) async {
+      var reads = 0;
+      final usage = await _pumpSheet(
+        tester,
+        webView: _WebView(),
+        refreshedSubscription: state == 'paid'
+            ? _subscription(PlanType.unlimitedV2, _paidAllowance)
+            : _subscription(PlanType.basic, _freeAllowance,
+                issue: state == 'unpaid' ? const PaymentIssue(status: 'unpaid', plan: PlanType.unlimitedV2) : null),
+        onSubscriptionRequest: () => reads++,
+        openedFrom: 'usage_page',
+        checkoutAnswer: {'error': true, 'status_code': 400, 'detail': 'Try again'},
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(reads, 1);
+      expect(usage.checkoutRequests, 1);
+      expect(usage.portalRequests, 0);
+      expect(find.byType(PlansSheet), state == 'paid' ? findsNothing : findsOneWidget);
+      expect(find.byKey(const ValueKey('payment_issue_row')), state == 'unpaid' ? findsOneWidget : findsNothing);
+      expect(
+          find.byKey(const ValueKey('plans_sheet_upgrade_button')), state == 'basic' ? findsOneWidget : findsNothing);
+      expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
+    });
+  }
+
+  for (final days in [7, 30]) {
+    testWidgets('$days-day trial refusal closes the offer if the server now confirms Pro', (tester) async {
+      var reads = 0;
+      final usage = _Usage(subscriptionRequest: () async {
+        reads++;
+        return _subscription(PlanType.unlimitedV2, _paidAllowance);
+      })
+        ..debugSetSubscription(_subscription(PlanType.basic, _freeAllowance).withTrialEligible(true))
+        ..checkoutAnswer = {'error': true, 'status_code': 400, 'code': 'trial_unavailable'};
+      addTearDown(usage.dispose);
+      const offer = PaywallOffer(
+        tierId: 'unlimited_v2',
+        yearly: PaywallPrice(priceId: 'y', interval: 'year', amountMinor: 26991, currency: 'usd'),
+        monthly: PaywallPrice(priceId: 'm', interval: 'month', amountMinor: 2999, currency: 'usd'),
+      );
+      bool? purchased;
+      await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+        value: usage,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en')],
+          home: Builder(
+              builder: (context) => TextButton(
+                    onPressed: () async {
+                      purchased = await Navigator.of(context).push<bool>(MaterialPageRoute(
+                        builder: (_) => days == 7
+                            ? TrialPaywallPage(source: 'onboarding', offer: offer, now: DateTime(2026, 12, 23))
+                            : Scaffold(
+                                body: TrialUpsellContent(offer: offer, price: offer.yearly!, source: 'onboarding')),
+                      ));
+                    },
+                    child: const Text('Open trial'),
+                  )),
+        ),
+      ));
+      await tester.tap(find.text('Open trial'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key(days == 7 ? 'trial_paywall_cta' : 'trial_upsell_claim')));
+      await tester.pumpAndSettle();
+      expect(usage.checkoutRequests, 1);
+      expect(reads, 1);
+      expect(usage.subscription?.subscription.plan.isPaid, isTrue);
+      expect(purchased, isFalse, reason: 'access was already active');
+      expect(find.text('Open trial'), findsOneWidget);
+      expect(find.byType(PaymentWebViewPage), findsNothing);
+      expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
+      expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
+    });
+  }
+
+  for (final reason in ['Basic', 'failed read', 'timeout', 'account changed']) {
+    testWidgets('trial refusal never grants access on $reason', (tester) async {
+      final read = Completer<UserSubscriptionResponse?>();
+      final basic = _subscription(PlanType.basic, _freeAllowance);
+      final pro = _subscription(PlanType.unlimitedV2, _paidAllowance);
+      var reads = 0;
+      final usage = _Usage(subscriptionRequest: () {
+        reads++;
+        return read.future;
+      })
+        ..debugSetSubscription(basic.withTrialEligible(true))
+        ..checkoutAnswer = {'error': true, 'status_code': 400, 'detail': 'Trial unavailable'};
+      addTearDown(usage.dispose);
+      await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+        value: usage,
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(body: Text('offer')),
+        ),
+      ));
+      final messages = <String>[];
+      final result = PaywallCheckout.start(
+        tester.element(find.text('offer')),
+        priceId: 'y',
+        plan: 'unlimited_v2',
+        interval: 'year',
+        trialDays: 7,
+        source: 'onboarding',
+        surface: messages.add,
+      );
+      await tester.pump();
+      expect(reads, 1);
+      if (reason == 'account changed') usage.clearUserData();
+      if (reason != 'Basic') usage.debugSetSubscription(pro);
+      if (reason == 'timeout') await tester.pump(const Duration(seconds: 5));
+      read.complete(reason == 'Basic' ? basic : null);
+      await tester.pump();
+      expect(await result, PaywallCheckoutOutcome.failed);
+      expect(usage.checkoutRequests, 1);
+      expect(messages, reason == 'account changed' ? isEmpty : ['Trial unavailable']);
+      expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
+    });
+  }
 
   testWidgets('paywall variants emit once when their Stripe route presents', (tester) async {
     final webView = _WebView();

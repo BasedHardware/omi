@@ -143,8 +143,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(
-                          walSeconds(syncProvider.derivedWals.pendingWork.where((w) => !walIsConversationCopy(w)))),
+                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -258,7 +257,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       } else {
         final job = p.offlineServerProcessingSeconds;
         title = amounts.transcribingSeconds > 0
-            ? '${l.syncDetailsTranscribing} · ${dur(amounts.transcribingSeconds)}'
+            ? '${l.syncSectionUploaded} · ${dur(amounts.transcribingSeconds)}'
             : l.syncCardProcessing;
         subtitle = l.syncProcessingBackgroundHint;
         barStep = SyncStep.transcribe;
@@ -987,7 +986,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       final label = walsAwaitServerConfirmation(block ?? [wal])
           ? context.l10n.deviceUploadsWaitingOnServer
-          : context.l10n.syncDetailsTranscribing;
+          : context.l10n.syncSectionUploaded;
       return (OmiColors.textSecondary, label);
     }
     if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
@@ -1105,7 +1104,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       case WalSyncDisplayState.syncing:
         return (OmiColors.textSecondary, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusBackingUp);
       case WalSyncDisplayState.uploaded:
-        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.syncDetailsTranscribing);
+        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.syncSectionUploaded);
       case WalSyncDisplayState.waiting:
         return (OmiColors.textTertiary, FontAwesomeIcons.cloudArrowUp, context.l10n.syncStatusWaiting);
       case WalSyncDisplayState.retrying:

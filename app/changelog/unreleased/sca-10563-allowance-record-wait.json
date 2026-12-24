@@ -1,0 +1,3 @@
+{
+  "change": "Fixed recordings that could stay on the phone without being transcribed or uploaded after monthly minutes ran out"
+}

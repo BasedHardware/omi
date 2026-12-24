@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, cast
 
 from starlette.websockets import WebSocketState
 
+from utils.ws_drain import listen_restart_started
 from utils.observability.fallback import FirstTextDeadlineDiagnostics, ReplayLagDiagnostics, record_fallback
 from utils.observability.transcription import record_live_stt_audio_seconds
 from utils.observability.routing_cohort import current_routing_cohort
@@ -1420,7 +1421,8 @@ class LiveLegSocket(STTSocket):
             return True
         client = getattr(getattr(host, 'request', None), 'websocket', None)
         return (
-            getattr(client, 'client_state', None) == WebSocketState.DISCONNECTED
+            listen_restart_started(client)
+            or getattr(client, 'client_state', None) == WebSocketState.DISCONNECTED
             or getattr(client, 'application_state', None) == WebSocketState.DISCONNECTED
         )
 

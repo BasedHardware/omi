@@ -5,7 +5,7 @@ import json
 import zipfile
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -26,6 +26,25 @@ EXPORT = {
     "people": [],
     "chat_messages": [{"text": "hi"}, {"text": "]"}, {"text": "}"}],
 }
+
+
+def _visible_export(uid, *, audio, recheck=False):
+    audio.account({"uid": uid})
+    for cid in (
+        "conv1",
+        "conv7",
+        "conv_pending",
+        "conv_missing_chunks",
+        "conv_partial",
+        "conv_prom",
+        "conv_art",
+        "conv_m",
+        "conv_plan",
+        "conv_coal",
+        "conv_q",
+    ):
+        audio.observe({"id": cid, "status": "completed"}, whole=True)
+    return iter(_export_text())
 
 
 def _export_text():
@@ -137,7 +156,8 @@ def _ctx(apply):
 
 
 def _data_plane_clients(project="based-hardware", database="omi-uc1"):
-    client = SimpleNamespace(project=project, _database=database)
+    client = SimpleNamespace(project=project, _database=database, collection=MagicMock())
+    client.collection.return_value.select.return_value.limit.return_value.stream.return_value = []
     return {"default": client, "customer": client, "data_plane": client}
 
 
@@ -149,7 +169,7 @@ def seams(monkeypatch):
     client = FakeClient(dict(AUDIO))
     with patch.object(dsar_export, "_storage_client", return_value=client), patch.object(
         dsar_export, "_credentials", return_value=FakeCredentials()
-    ), patch.object(dsar_export, "_export_chunks", side_effect=lambda uid: iter(_export_text())), patch.object(
+    ), patch.object(dsar_export, "_export_chunks", side_effect=_visible_export), patch.object(
         dsar_export, "_decrypt_audio", side_effect=_decrypt
     ), patch.object(
         dsar_export, "_now", return_value=NOW
@@ -308,17 +328,24 @@ def _zip(seams, action_id):
     return zipfile.ZipFile(io.BytesIO(_uploaded(seams).data))
 
 
-def test_sole_raw_live_audio_is_exported(seams):
+def test_unlinked_audio_is_counted_but_not_exported(seams):
     seams.objects.clear()
     seams.objects[RAW_LIVE_UNLINKED] = b"pcm-only-copy"
 
-    archive = _zip(seams, "a-raw-1")
-
-    assert archive.read("audio/raw-live/unlinked/1/0/sess/0/digest1.bin") == b"pcm-only-copy"
-    readme = archive.read("README.txt").decode()
-    assert "audio/raw-live/" in readme
-    entries = json.loads(archive.read("audio/audio_manifest.json"))["entries"]
-    assert [entry["category"] for entry in entries] == ["raw-live"]
+    for apply in (False, True):
+        rec = ActionRecord(action_id="unlinked")
+        result = dsar_export.export(_args(), _ctx(apply=apply), rec)
+        assert rec.summary["audio_omitted"] == result["audio_omitted"] == 1
+        assert rec.summary["audio_omitted_unrecognized"] == result["audio_omitted_reasons"]["unrecognized"]
+        assert result["audio_omitted_reasons"]["unrecognized"] == 1
+        assert result["audio_review_required"]
+        if apply:
+            assert result["signed_url"] is None and result["url_expires_at"] is None
+        assert result["audio_objects"] == 0
+    archive = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data))
+    assert "Excluded 1 audio" in archive.read("README.txt").decode()
+    assert not json.loads(archive.read("audio/audio_manifest.json"))["entries"]
+    assert not any("unlinked" in path for path in archive.namelist())
 
 
 def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
@@ -350,11 +377,11 @@ def test_regional_raw_live_is_exported_when_the_private_bucket_has_none(seams, m
     seams.objects.clear()
     monkeypatch.setenv("BUCKET_AUDIO_CANONICAL_REGIONAL", "omi-audio-regional")
     seams.bucket_objects["omi-private-cloud-sync"] = {}
-    seams.bucket_objects["omi-audio-regional"] = {RAW_LIVE_UNLINKED: b"regional-pcm"}
+    seams.bucket_objects["omi-audio-regional"] = {RAW_LIVE_UNLINKED.replace("/unlinked/", "/conv1/"): b"regional-pcm"}
 
     archive = _zip(seams, "a-raw-4")
 
-    assert archive.read("audio/raw-live/unlinked/1/0/sess/0/digest1.bin") == b"regional-pcm"
+    assert archive.read("audio/raw-live/conv1/1/0/sess/0/digest1.bin") == b"regional-pcm"
     assert ("omi-audio-regional", f"raw-live/{UID}/") in seams.listed
 
 
@@ -604,7 +631,10 @@ class _FakeDocRef:
         self.id = path.rsplit("/", 1)[-1]
 
     def get(self, field_paths=None):
-        return _FakeSnap(self.id, self._store.get(self._path))
+        row = self._store.get(self._path)
+        if field_paths is not None and row is not None:
+            row = {k: v for k, v in row.items() if k in field_paths}
+        return _FakeSnap(self.id, row)
 
 
 class _FakeQuery:
@@ -631,6 +661,10 @@ class _FakeColRef:
 
     def document(self, doc_id):
         return _FakeDocRef(self._store, f"{self._path}/{doc_id}")
+
+    def select(self, fields):
+        assert fields == []
+        return self.order_by("__name__")
 
     def order_by(self, field):
         prefix = f"{self._path}/"
@@ -831,7 +865,7 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
                 "privacy_generation": 2,
             },
             f"{ns}_jobs/seg_corrupt": {
-                "state": "quarantined",
+                "state": "result_ready",
                 "capture_at": 1700005000.0,
                 "duration_seconds": 12.0,
                 "unit_kind": "conversation",
@@ -1014,7 +1048,7 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
 
     with patch.object(dsar_export, "_storage_client", return_value=client), patch.object(
         dsar_export, "_credentials", return_value=FakeCredentials()
-    ), patch.object(dsar_export, "_export_chunks", side_effect=lambda uid: iter(_export_text())), patch.object(
+    ), patch.object(dsar_export, "_export_chunks", side_effect=_visible_export), patch.object(
         dsar_export, "_decrypt_audio", side_effect=_decrypt_preserving
     ), patch.object(
         dsar_export, "_now", return_value=NOW
@@ -1030,7 +1064,8 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
         )
         assert dry["staging_audio_deduped"] == 1
         assert dry["staging_audio_objects"] == 12  # all non-dup blobs pre-decrypt
-        assert dry["session_staging_objects"] == 1
+        assert dry["session_staging_objects"] == 0
+        assert dry["audio_omitted"] == 2
         assert dry["speech_profile_objects"] == 1
         assert dry["account_time_zone"] == "America/Los_Angeles"
         assert dry["held_deferred_deletes_count"] == 0
@@ -1043,7 +1078,8 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
     assert applied["staging_audio_deduped"] == 1
     assert applied["staging_manifests_skipped"] == 2  # OMIRECORD1 + stage_record_plan
     assert applied["staging_audio_objects"] == 10  # 9 decrypted audio + 1 corrupt
-    assert applied["session_staging_objects"] == 1
+    assert applied["session_staging_objects"] == 0
+    assert applied["audio_omitted"] == 2
     assert applied["speech_profile_objects"] == 1
     assert applied["audio_undecryptable"] == 1  # only p_corrupt; p_plan was cleanly decrypted & skipped
     assert support_actions._content_free_summary(rec.summary) == rec.summary
@@ -1065,7 +1101,7 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
     assert not any("seg_manifest" in n for n in names)
     assert not any("seg_plan" in n for n in names)
     assert not any("metadata.enc" in n for n in names)
-    assert f"audio/session_staging/{ss_seg}.wav" in names
+    assert not any("session_staging" in name for name in names)
     assert "audio/speech_profile.wav" in names
 
     # Coalesced audio bytes extracted cleanly; internal arguments never leaked.
@@ -1077,7 +1113,7 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
     assert archive.read("audio/staging/seg_gap/dddd5555dddd5555dddd5555dddd5555.wav") == wav_gap
     assert archive.read("audio/staging/seg_partial/dddd7777dddd7777dddd7777dddd7777.wav") == wav_partial_slice
     assert archive.read("audio/staging/seg_art/eeee5555eeee5555eeee5555eeee5555.wav") == wav_art
-    assert archive.read(f"audio/session_staging/{ss_seg}.wav") == wav_session
+
     assert archive.read("audio/speech_profile.wav") == wav_speech
 
     audio_manifest = json.loads(archive.read("audio/audio_manifest.json"))
@@ -1089,8 +1125,7 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
         == "2023-11-14T22:13:20.567000Z"
     )
     assert by_path["audio/chunks/conv1/1700003595-1700003600.batch.bin"]["timestamp_source"] == "chunk_filename_epoch"
-    # P1-4: cap-held chunks have conversation_id=None (never "cap-held").
-    assert by_path["audio/chunks/cap-held/cap123.opus"]["conversation_id"] is None
+    assert not any("cap-held" in path for path in names)
     assert by_path["audio/playback/conv1/conversation.mp3"]["timestamp_source"] == "conversation_started_at"
     assert (
         by_path["audio/staging/seg_ready/aaaa1111aaaa1111aaaa1111aaaa1111.wav"]["timestamp_source"]
@@ -1100,7 +1135,7 @@ def test_staging_audio_decryption_dedup_session_staging_and_speech_profile(monke
         by_path["audio/staging/seg_art/eeee5555eeee5555eeee5555eeee5555.wav"]["timestamp_source"]
         == "batch_artifact_capture_at"
     )
-    assert by_path[f"audio/session_staging/{ss_seg}.wav"]["timestamp_source"] == "gcs_object_created_at"
+
     assert by_path["audio/speech_profile.wav"]["category"] == "speech_profile"
 
     sha_map = {}
@@ -1162,7 +1197,7 @@ def test_undecryptable_chunk_does_not_suppress_intact_staging_audio(monkeypatch)
     clients = {"default": fs, "customer": fs, "data_plane": fs}
     with patch.object(dsar_export, "_storage_client", return_value=client), patch.object(
         dsar_export, "_credentials", return_value=FakeCredentials()
-    ), patch.object(dsar_export, "_export_chunks", side_effect=lambda uid: iter(_export_text())), patch.object(
+    ), patch.object(dsar_export, "_export_chunks", side_effect=_visible_export), patch.object(
         dsar_export, "_decrypt_audio", side_effect=_decrypt
     ), patch.object(
         dsar_export, "_now", return_value=NOW
@@ -1299,3 +1334,151 @@ def test_cli_parses_new_optional_flags():
     assert opt_args.include_speech_profile is True
     assert opt_args.readme_note == "custom note"
     assert opt_args.workdir == "/tmp"
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("in_json", [False, True])
+def test_no_raw_audio_when_deletion_cannot_be_excluded(seams, apply, in_json):
+    clients = _data_plane_clients()
+    if in_json:
+        dsar_export._export_chunks.side_effect = lambda uid, **kwargs: iter(
+            ['{"recording_redactions":{"applied":true}}']
+        )
+    else:
+        clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.return_value = [
+            object()
+        ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients), patch.object(
+        dsar_export, "_audio_blobs"
+    ) as read:
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=apply), ActionRecord(action_id="partial"))
+        read.assert_not_called()
+    assert not seams.created
+
+
+def test_deletion_after_audio_enumeration_stops_publication(seams):
+    clients = _data_plane_clients()
+    clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.side_effect = [
+        [],
+        [object()],
+    ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients):
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id="late"))
+    assert not seams.created
+
+
+def test_late_quarantine_stops_publication(seams):
+    def changed(uid, *, audio, recheck=False):
+        if recheck:
+            audio.account({"uid": uid})
+            return iter(())
+        return _visible_export(uid, audio=audio)
+
+    dsar_export._export_chunks.side_effect = changed
+    with pytest.raises(dsar_export.DsarExportError, match="visibility changed"):
+        dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id="late-quarantine"))
+    assert not seams.created
+
+
+def test_speech_profile_excludes_other_people_and_unverified_paths(seams):
+    seams.objects.clear()
+    seams.bucket_objects["speech-profiles"] = {
+        f"{UID}/speech_profile.wav": b"control",
+        f"{UID}/people_profiles/other/sample.wav": b"private",
+        f"{UID}/other.wav": b"private",
+    }
+    result = dsar_export.export(_args(include_speech_profile=True), _ctx(apply=True), ActionRecord(action_id="profile"))
+    assert result["speech_profile_objects"] == 1 and result["audio_omitted"] == 2
+    assert result["audio_omitted_reasons"]["other_voice"] == result["audio_omitted_reasons"]["unrecognized"] == 1
+    assert result["audio_review_required"] and result["signed_url"] is None
+    with zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)) as archive:
+        assert archive.read("audio/speech_profile.wav") == b"control"
+        assert not any("other" in path for path in archive.namelist())
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_staging_artifact_quarantine_checked_before_download(seams, monkeypatch, apply):
+    from utils.support import dsar_export_audio
+
+    bucket = dsar_export_audio.staging_bucket_name()
+    ns = 'batch_pipeline_prod'
+    owner = hashlib.sha256(UID.encode()).hexdigest()
+    name = f'batch-pipeline/{ns}/owners/{owner}/audio/seg_art/eeee5555eeee5555eeee5555eeee5555.enc'
+    aid = hashlib.sha256(f'seg_art\0gs://{bucket}/{name}'.encode()).hexdigest()
+    fs = _FakeFirestore({f'{ns}_artifacts/{aid}': {'conversation_ids': ['conv1'], 'state': 'quarantined'}})
+    seams.objects.clear()
+    seams.bucket_objects[bucket] = {name: b'restricted'}
+    monkeypatch.setattr(FakeBlob, 'download_as_bytes', lambda *_: pytest.fail('read quarantined staging artifact'))
+    with patch.object(dsar_export, '_export_firestore_clients', return_value={'data_plane': fs}):
+        result = dsar_export.export(
+            _args(include_staging_audio=True), _ctx(apply=apply), ActionRecord(action_id='masked')
+        )
+    assert result['audio_omitted'] == 1
+    assert result['staging_audio_objects'] == 0
+
+
+def test_audio_exclusions_follow_linked_sources_once():
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    rows = [
+        {'id': 'erased', 'deleted_spans': [{'start': 1, 'end': 2}]},
+        {'id': 'off', 'private_cloud_sync_enabled': False},
+        {'id': 'early', 'pre_pairing_quarantined': True, 'v3_recording_ids': ['source']},
+        {'id': 'source'},
+        {'id': 'ok'},
+    ]
+    for row in rows:
+        audio.links(row)
+        audio.observe({**row, 'status': 'completed'}, whole=True)
+    assert audio.allowed() == {'ok'}
+    for cid in ['erased', 'off', 'source']:
+        audio.omit(cid)
+    assert audio.report()['audio_omitted_reasons'] == dict(
+        deleted=1, prohibited=1, before_pairing=1, other_voice=0, unrecognized=0
+    )
+    assert audio.omitted == 3 and not audio.report()['audio_review_required']
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_incomplete_account_cannot_be_published(seams, monkeypatch, apply):
+    old = dsar_export._spool_export
+
+    def incomplete(uid, target):
+        result = old(uid, target)
+        result[0].audio.complete = False
+        return result
+
+    monkeypatch.setattr(dsar_export, '_spool_export', incomplete)
+    monkeypatch.setattr(FakeBlob, 'generate_signed_url', lambda *a, **kw: pytest.fail('signed incomplete export'))
+    monkeypatch.setattr(FakeBlob, 'upload_from_filename', lambda *a, **kw: pytest.fail('uploaded incomplete export'))
+    with pytest.raises(dsar_export.DsarExportError, match='incomplete'):
+        dsar_export.export(_args(audio=False), _ctx(apply=apply), ActionRecord(action_id='incomplete'))
+
+
+def test_missing_owner_evidence_prevents_signing_profile(seams, monkeypatch):
+    seams.objects.clear()
+    seams.bucket_objects['speech-profiles'] = {f'{UID}/speech_profile.wav': b'control'}
+
+    def unknown(uid, *, audio, recheck=False):
+        audio.account({})
+        return iter(_export_text())
+
+    dsar_export._export_chunks.side_effect = unknown
+    monkeypatch.setattr(FakeBlob, 'generate_signed_url', lambda *a, **kw: pytest.fail('signed unknown owner'))
+    result = dsar_export.export(_args(include_speech_profile=True), _ctx(apply=True), ActionRecord(action_id='unknown'))
+    assert result['audio_omitted_reasons']['unrecognized'] == result['audio_omitted'] == 1
+    assert result['audio_review_required'] and result['signed_url'] is None
+
+
+def test_incomplete_recheck_with_same_ids_prevents_publication(seams, monkeypatch):
+    def incomplete(uid, *, audio, recheck=False):
+        audio.complete = not recheck
+        return _visible_export(uid, audio=audio)
+
+    dsar_export._export_chunks.side_effect = incomplete
+    monkeypatch.setattr(FakeBlob, 'generate_signed_url', lambda *a, **kw: pytest.fail('signed after incomplete check'))
+    with pytest.raises(dsar_export.DsarExportError, match='visibility changed'):
+        dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id='incomplete-recheck'))
+    assert not seams.created

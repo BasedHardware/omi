@@ -49,8 +49,9 @@ pre-push phase.
 The same workflow's Android Compile Smoke job (`android-compile-smoke`) builds
 `flutter build apk --debug --flavor dev --target-platform android-arm64` and
 uploads the APK as `app-dev-debug-<head-sha>` (5-day retention, in-repo debug
-keystore, no secrets). Extra ABIs OOM'd `ubuntu-latest` during
-`stripDebugSymbols` (`c8f35061fc`); this job does not compile the JNI opus shim
+keystore, no secrets). It runs on main pushes that touch app build inputs, the
+daily schedule, nightly and manual runs, not on pull requests. Extra ABIs OOM'd
+`ubuntu-latest` during `stripDebugSymbols` (`c8f35061fc`); this job does not compile the JNI opus shim
 for armeabi-v7a or x86_64. `:app:testDevDebugUnitTest` runs in a parallel
 `android-unit-tests` job, not after the APK. Gradle cache writes only from
 `android-unit-tests` on `main` (`cache-read-only: ${{ github.ref != 'refs/heads/main' }}`);
@@ -58,9 +59,9 @@ the compile-smoke job is restore-only on every ref so its POST save is not on
 the workflow wall. Two parallel jobs, `Dart Tests (Pacific/Kiritimati)` and
 `Dart Tests (Pacific/Pago_Pago)`, each run one far-timezone pass
 (`TZ=Pacific/Kiritimati bash app/test.sh` and
-`TZ=Pacific/Pago_Pago bash app/test.sh`) under their own 60-minute ceiling;
-they are not on the critical path and are expected red until that Z1 PR
-merges. These jobs do not change `journeys-hermetic` behavior.
+`TZ=Pacific/Pago_Pago bash app/test.sh`) under their own 60-minute ceiling.
+They run on the daily schedule, nightly and manual runs, not on pull requests,
+main pushes or `release/ota-*` phone patch rehearsals. These jobs do not change `journeys-hermetic` behavior.
 
 ## Receipts
 

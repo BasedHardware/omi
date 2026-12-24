@@ -63,6 +63,45 @@ def test_inflections_meet_and_lookalikes_do_not():
     assert not forms('plane') & forms('plan')
 
 
+@pytest.mark.parametrize(
+    'word, base',
+    [
+        *(('running', 'run'), ('planning', 'plan'), ('pricing', 'price'), ('caring', 'care'), ('noted', 'note')),
+        *(('rating', 'rate'), ('typed', 'type'), ('hired', 'hiring'), ('solving', 'solve'), ('discussed', 'discuss')),
+        *(('talked', 'talk'), ('working', 'work'), ('cleaned', 'clean'), ('played', 'play'), ('fixed', 'fix')),
+        *(('visited', 'visit'), ('opened', 'open'), ('calling', 'call')),
+    ],
+)
+def test_inflected_verbs_meet_their_base(word, base):
+    assert forms(word) & forms(base)
+
+
+@pytest.mark.parametrize(
+    'query, lookalike', [('what I noted yesterday', 'not'), ('caring', 'car'), ('rating', 'rat'), ('hoping', 'hop')]
+)
+def test_a_verb_that_lost_its_e_never_matches_the_shorter_word(query, lookalike):
+    plan = plan_query(query)
+    assert rank_documents(plan, [Document('d', lookalike, f'It was {lookalike} there.')]) == []
+    assert lookalike not in {term for search in plan.searches() for term in search['q'].split()}
+
+
+def test_the_engine_is_asked_for_both_spellings_of_a_verb_that_lost_its_e():
+    rows = [
+        {'id': word, 'userId': 'owner', 'discarded': False, 'structured.title': word, 'created_at': 1}
+        for word in ('price', 'pricing', 'priced')
+    ]
+    found = lexical_recall.recall_documents(
+        SimulatedTypesense({'c': rows}),
+        'c',
+        plan_query('zebra priced'),
+        query_by='structured.title',
+        filter_by='userId:=owner',
+        include_fields='id',
+        want=5,
+    )
+    assert {row['id'] for row in found} == {'price', 'pricing', 'priced'}
+
+
 def test_search_fan_out_is_bounded_for_a_huge_query():
     plan = plan_query(' '.join(f'doctor{i} salary pricing contract flight' for i in range(500)))
     assert len(plan.concepts) <= lexical_recall.MAX_CONCEPTS
@@ -182,6 +221,16 @@ def test_an_index_outage_is_reported_once_without_a_second_wait(monkeypatch, rec
     with pytest.raises(search.ConversationSearchUnavailableError):
         search.keyword_search_conversation_ids('owner', 'Acme', raise_on_error=True)
     legacy.assert_not_called()
+
+
+def test_a_memory_index_outage_is_not_waited_out_twice(monkeypatch, recall_on):
+    client = MagicMock()
+    client.multi_search.perform.side_effect = TimeoutError('timed out')
+    monkeypatch.setattr(atom_keyword_index, '_typesense_client', lambda: client)
+    monkeypatch.setattr(atom_keyword_index, 'user_allows_atom_keyword_index', lambda *a, **k: True)
+    assert atom_keyword_index.keyword_search_memory_ids('owner', 'Acme') == []
+    client.multi_search.perform.assert_called_once()
+    client.collections.__getitem__.return_value.documents.search.assert_not_called()
 
 
 def test_recall_error_when_no_search_succeeds():

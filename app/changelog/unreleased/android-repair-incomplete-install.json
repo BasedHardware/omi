@@ -1,0 +1,4 @@
+{
+  "change": "If part of an Android installation is missing, Omi can now open Google Play to repair it without uninstalling the app.",
+  "platforms": ["android"]
+}

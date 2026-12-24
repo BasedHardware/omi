@@ -409,7 +409,6 @@ FIELD_SITES = {
                 'id',
                 'kind',
                 'manual_end',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -447,7 +446,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -485,7 +483,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -2486,6 +2483,20 @@ FIELD_SITES = {
             ('lease_epoch', 'lease_expires_at', 'lease_owner', 'leased_at', 'status', 'updated_at'),
         ),
         (
+            '_claim_event_transaction',
+            'status',
+            'MemoryOutboxStatus.retryable_failure.value',
+            (
+                'available_at',
+                'lease_epoch',
+                'lease_expires_at',
+                'lease_owner',
+                'repair_required',
+                'status',
+                'updated_at',
+            ),
+        ),
+        (
             '_settle_failure',
             'status',
             'status',
@@ -3550,6 +3561,8 @@ FIELD_SITES = {
             ('failure', 'merge_pending', 'quarantine_reason', 'quarantined_at', 'recovery_state', 'state'),
         ),
         ('ProviderSttStore.settle.commit', 'state', "'result_ready'", ('result', 'state')),
+        # Admission refusal before submission and failover after an attempt each return the job to pending.
+        ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         (
             'ProviderSttStore.start.commit',
@@ -3626,6 +3639,24 @@ FIELD_SITES = {
         ('apply_seals.commit', 'record_audio_closed', 'True', ('record_audio_closed',)),
         ('apply_seals.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
         ('apply_seals.commit', 'record_upload_sessions', '{}', ('record_upload_sessions',)),
+    ],
+    # Original custody states only. No processing job or conversation status changes.
+    'utils/batch_pipeline/record_wal_cleanup.py': [
+        ('discard', 'state', "'retiring'", ('original_cleanup_at', 'state')),
+    ],
+    'utils/batch_pipeline/record_wal_original.py': [
+        (
+            'Original.transaction.update',
+            'state',
+            "'accepted'",
+            ('kind', 'receipt', 'settled_at', 'settlement', 'state', 'uri'),
+        ),
+        (
+            'Original.transaction.update',
+            'state',
+            "'preparing'",
+            ('archive_bucket', 'kind', 'original_cleanup_at', 'quota_bytes', 'reservation_id', 'state'),
+        ),
     ],
     'utils/batch_pipeline/retry_policy.py': [
         (
@@ -4637,9 +4668,7 @@ FIELD_SITES = {
         ('purge_owner_lake_content', 'status', "'purged'", ('candidates_deleted', 'objects_deleted', 'status')),
     ],
     'utils/other/daily_recap.py': [
-        ('_state', 'status', 'status', ('created_at', 'date', 'generated_at', 'status')),
         ('finish_legacy_stub', 'status', "'generated'", ('generated_at', 'status')),
-        ('generate', 'status', "'generated'", ('generated_at', 'status')),
     ],
     'utils/other/endpoints.py': [
         ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
@@ -4697,12 +4726,13 @@ FIELD_SITES = {
     ],
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
+        ('_prepaid_on_trial', 'status', "'applied'", ('applies_at', 'status')),
         (
             '_redeem_on_subscription',
             'status',
             "'applied'",
             ('amount_off', 'applies_at', 'currency', 'percent_off', 'status'),
-        )
+        ),
     ],
     'utils/pusher_record_barrier.py': [
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),

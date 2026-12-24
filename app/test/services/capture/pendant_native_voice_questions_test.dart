@@ -35,6 +35,7 @@ class _Asked extends NoopCaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   }) async {
     sent.add((frames: data, codec: codec, spoken: playResponseAudio));
     return reply;

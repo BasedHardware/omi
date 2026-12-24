@@ -146,28 +146,7 @@ def conversation_matches_date_range(
     return (start_date is None or timestamp >= start_date) and (end_date is None or timestamp <= end_date)
 
 
-def _is_typesense_transient_error(exc: BaseException) -> bool:
-    message = str(exc).lower()
-    transient_markers = (
-        'timed out',
-        'timeout',
-        'connection refused',
-        'connection reset',
-        'temporarily unavailable',
-        'service unavailable',
-    )
-    if any(marker in message for marker in transient_markers):
-        return True
-    module = type(exc).__module__
-    name = type(exc).__name__
-    return module.endswith('exceptions') and name in {
-        'Timeout',
-        'ConnectTimeout',
-        'ReadTimeout',
-        'ConnectionError',
-        'ServiceUnavailable',
-    }
-
+from utils.retrieval.lexical_recall import is_typesense_transient_error as _is_typesense_transient_error
 
 # Client creation must remain lazy: retrieval helpers import this module in
 # offline tests and unrelated request paths where Typesense is intentionally

@@ -120,7 +120,9 @@ PINNED: dict[str, dict[str, str]] = {
         # Removing unused app selection and learnings code also leaves notes inputs and output unchanged.
         'notes-17': '1aa328875ac1cda2ab7bdabede041af5272f3d5c8bc9ab095ba6165a1cec0e9a',
         # notes-18 adds the task ownership and implicit-commitment rules (SCA-10325).
-        'notes-18': 'eec55c1ccbb4630426153c3749973a43e8f206d3b7f92609abe9c31e0f950959',
+        # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
+        # without changing what any account sends, so notes-18 checkpoints stay reusable.
+        'notes-18': '5fd0415d7d7dbf033f2cc9a72b05e79cdb99ae516f7244d7daed588661d3cfbb',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -137,6 +139,9 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-10324 adds internal `Evidence.source_usable` (`exclude=True`) in models/memories.py for AI user-profile
         # read gating; L1 prompt inputs and output schema are unchanged, so existing l1-2 checkpoints remain reusable.
         'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
+        # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
+        # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
+        'l1-3': 'de6ad27e977725c1899f9ce74a44929f0db9d0f86b6b80d7932dfe8b34912e0b',
     },
 }
 

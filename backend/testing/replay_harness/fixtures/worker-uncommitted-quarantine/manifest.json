@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "worker-uncommitted-quarantine",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "724ac5a77544baec77539cb1bdb7aa85dff4066559ba8d8eea12f59b945af414"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "The worker refused the audio. The unit is held and never reaches the result log.",
+  "stages": {
+    "worker": {
+      "expect_stop_stage": "worker",
+      "expect_reason": "^worker:uncommitted:quarantined$"
+    }
+  }
+}

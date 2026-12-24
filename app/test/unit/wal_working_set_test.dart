@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 // SCA-6336 PR 2: while wal_index.sqlite is the index, the phone ledger keeps
 // only its working set in RAM; cold history stays in SQLite and every reader or
 // writer of history reaches it there.
@@ -85,6 +86,8 @@ Wal _row(
       conversationId: conversationId,
       filePath: file ?? 'audio_omi1_opus_16000_1_fs160_${owner}_$n.bin',
       capturedOnDeviceOnly: false,
+      custodyDigest: confirmedDigest(),
+      audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
       syncedAt: status == WalStatus.synced ? _t0 + n * 60 + 120 : 0,
     );
 
@@ -174,7 +177,7 @@ void main() {
             WalFileManager.warmTerminalRows = size;
             final rows = [
               for (var i = 0; i < size - doomed; i++) _row(i, owner: 'owner-b')..syncedAt = 2000000000,
-              for (var i = size - doomed; i < size; i++) _row(i),
+              for (var i = size - doomed; i < size; i++) _row(i)..custodyDigest = confirmedDigest([1]),
             ];
             await seed(rows);
             for (final wal in rows.skip(size - doomed)) {
@@ -615,7 +618,7 @@ void main() {
       // 10 warm synced rows; the unconfirmed failed rows (synced_at 0) are always resident.
       expect(cold.length, rows.length - 15);
 
-      await sync.deleteAllSyncedWals(nowSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000);
+      await sync.deleteAllSyncedWals();
       for (final wal in rows.where((w) => w.status == WalStatus.synced)) {
         expect(stored(wal), isFalse, reason: wal.filePath);
         expect(onDisk(wal), isFalse, reason: wal.filePath);
@@ -1139,7 +1142,7 @@ void main() {
         final sync = await startLedger();
         await pumpEventQueue(times: 50);
         sync.clearUserData();
-        await pumpEventQueue(times: 50);
+        await WalFileManager.readColdRows(const WalColdQuery(limit: 1));
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'the stamp failed');
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
@@ -1153,6 +1156,22 @@ void main() {
         await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
+      });
+
+      test('a direct switch stamps cold history with A after preferences already identify B', () async {
+        await seedAsB(pending: null);
+        SharedPreferencesUtil().uid = _owner;
+        WalFileManager.failOwnerStampForTesting = true;
+        final sync = await startLedger();
+        await pumpEventQueue(times: 50);
+        WalFileManager.failOwnerStampForTesting = false;
+        SharedPreferencesUtil().uid = 'owner-b';
+        sync.clearUserData(ownerUid: _owner);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+        await WalFileManager.coldFileReferences(const {'none.bin'});
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
+        await sync.rehydrateForCurrentUser();
+        await expectHiddenFromB(sync);
       });
 
       test('sign-out records the outgoing uid before its stamp; the next load clears it once every row is stamped',

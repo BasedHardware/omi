@@ -13,6 +13,7 @@ import json
 import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -65,6 +66,9 @@ class _Query:
     def __init__(self, docs: List[_Doc]):
         self._docs = docs
 
+    def document(self, cid):
+        return cid
+
     def where(self, **_kwargs):
         return self
 
@@ -113,6 +117,11 @@ class _FakeDb:
     def collection(self, name: str) -> _UsersCollection:
         assert name == 'users'
         return _UsersCollection(self)
+
+    def get_all(self, refs, field_paths):
+        assert field_paths == ['id']
+        marked = {d['id'] for d in self.collections.get('deleted_conversations', [])}
+        return [SimpleNamespace(id=cid, exists=cid in marked) for cid in refs]
 
     def collection_group(self, name: str) -> _Query:
         assert name == 'photos'
@@ -443,3 +452,20 @@ def test_failing_image_section_yields_no_completion(fake_db, monkeypatch):
     body = ''.join(parts)
     assert '"chat_messages"' in body
     assert not body.endswith(',\n  "export_complete": true\n}\n')
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'support'])
+def test_orphan_attachments_honor_delete_intent_before_bytes(fake_db, monkeypatch, path):
+    from utils.support import dsar_export
+
+    fake_db.collections['deleted_conversations'] = [{'id': 'removed'}]
+    fake_db.photos = [_photo_doc(UID, 'removed', 'photo', {'storage_id': 'photo-object'})]
+    fake_db.collections['frame_requests'] = [
+        dict(id='frame', state='attached', conversation_id='removed', storage_id='frame-object')
+    ]
+    monkeypatch.setattr(conversations_db, 'prepare_photo_for_read', lambda *_: pytest.fail('unexpected photo read'))
+    monkeypatch.setattr(data_export, 'download_frame_request_pixels', lambda *_: pytest.fail('unexpected pixel read'))
+    body = ''.join(dsar_export._export_chunks(UID)) if path == 'support' else _export_body(path == 'stream')
+    payload = json.loads(body)
+    assert 'conversation_photo_manifest' not in payload
+    assert 'frame_requests' not in payload

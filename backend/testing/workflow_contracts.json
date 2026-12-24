@@ -561,7 +561,6 @@
         "tests/unit/test_short_clip_authority.py",
         "tests/unit/test_short_clip_summary_debt.py",
         "tests/unit/test_summary_delivery.py",
-        "tests/unit/test_notes_packet_v2.py",
         "tests/unit/test_structured_emoji_never_defaults_to_brain.py",
         "tests/unit/test_finalization_decision.py",
         "tests/unit/test_check_conversation_lifecycle_writes.py",
@@ -843,7 +842,6 @@
         "backend/charts/llm-gateway/**",
         "backend/charts/diarizer/**",
         "backend/charts/parakeet/**",
-        "backend/charts/nllb-translation/**",
         "backend/charts/vad/**",
         "backend/scripts/validate_rendered_deployment_contract.py"
       ],
@@ -919,8 +917,7 @@
         "backend/charts/internal-gateway/**",
         "backend/charts/diarizer/**",
         "backend/charts/parakeet/**",
-        "backend/charts/vad/**",
-        "backend/charts/nllb-translation/**"
+        "backend/charts/vad/**"
       ],
       "tests": [
         "tests/unit/test_internal_gateway_helm.py",
@@ -1181,13 +1178,11 @@
       "risk": "high",
       "sources": [
         ".github/workflows/gcp_models.yml",
-        ".github/workflows/gcp_nllb_translation.yml",
         ".github/workflows/gcp_parakeet.yml"
       ],
       "tests": [
         "tests/unit/test_runtime_image_contracts.py",
         "tests/unit/test_workflow_contracts.py",
-        "tests/unit/test_nllb_release_image.py",
         "tests/unit/test_parakeet_helm_contract.py"
       ],
       "checks": [],

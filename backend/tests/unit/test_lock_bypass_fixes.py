@@ -346,6 +346,12 @@ def _force_legacy_memory_paths(module):
 class TestSyncAudioLockEnforcement:
     """H2-H4: Audio sync endpoints must return 402 for locked conversations."""
 
+    @pytest.fixture(autouse=True)
+    def no_deletion_marker(self, monkeypatch):
+        from database import conversation_tombstones
+
+        monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     def test_precache_rejects_locked(self):
         """H4: precache_conversation_audio_endpoint must raise 402 for locked."""
         import database.conversations as conversations_db
@@ -1156,7 +1162,7 @@ class TestScheduledDailySummaryLockFilter:
         # The account-deletion fences read Firestore; this test owns only the lock filter.
         with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
             'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
-        ), patch('utils.other.daily_recap.account_deletion_blocks_user_work', return_value=False):
+        ):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},
