@@ -32,7 +32,10 @@ proceed to notes. Received audio with a closed archive and no bounds remains
 identifiable for repair. A late first stamp is refused and earns no custody
 receipt. Audio-only recovery retains its own recheck schedule.
 
-No new switch. Roll out the listen writer with the finalizer. Reverting the
+No new switch. Roll out the finalizers first (`backend-sync`, pusher, backend), then
+the listen writer. The new wait exists only in the finalizer: until it serves, an
+old one still fails such a recording within seconds, as today. A new finalizer with
+an old writer waits ten minutes and finishes from the saved words. Reverting the
 writer restores the old refusal for unstamped windows. Historical repair is
 separate. [Synthetic tests](../../../tests/unit/test_go_late_audio_finalization.py)
 cover both race orders, replay, silent backfill, timeout and refusal fences.

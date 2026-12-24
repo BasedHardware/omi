@@ -2,7 +2,7 @@
 
 import math
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from google.cloud import firestore
 
@@ -135,7 +135,7 @@ def note_server_batch_audio(
         started_at, finished_at = datetime.fromtimestamp(first, timezone.utc), datetime.fromtimestamp(
             last, timezone.utc
         )
-        patch = {
+        patch: dict[str, Any] = {
             'server_batch_audio_start': first,
             'server_batch_audio_end': last,
             'has_content': True,
