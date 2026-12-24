@@ -105,7 +105,7 @@ def _reinstall_stubs():
     _install_merge_conversations_stubs()
 
 
-def _delete_source_with_tasks(tasks):
+def _delete_source_with_tasks(tasks, **options):
     """Run the source cleanup over one source's stored tasks."""
     notifications = ModuleType("utils.notifications")
     notifications.sync_action_item_reminder = MagicMock()
@@ -123,7 +123,7 @@ def _delete_source_with_tasks(tasks):
     ), patch.dict(
         "sys.modules", {"utils.notifications": notifications}
     ):
-        _delete_conversation_and_related_data("uid-any", "conv-1")
+        _delete_conversation_and_related_data("uid-any", "conv-1", **options)
 
     return notifications.sync_action_item_reminder, vectors
 
@@ -174,3 +174,8 @@ def test_a_deleted_source_task_drops_its_search_vector():
     )
 
     assert vectors == [("uid-any", ["task-open", "task-undated"])]
+
+
+def test_quiet_merge_never_sends_cancellation_for_past_due_task():
+    cancel, _ = _delete_source_with_tasks([{'id': 'task-open', 'due_at': '2020-01-01T00:00:00Z'}], quiet_repair=True)
+    cancel.assert_not_called()

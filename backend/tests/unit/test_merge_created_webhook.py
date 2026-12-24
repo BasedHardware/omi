@@ -127,3 +127,12 @@ def test_committed_merge_announces_the_merged_conversation_once_transfer_succeed
         ('merge_completed', merged_id),
     ]
     fail.assert_not_called()
+
+
+def test_repaired_source_keeps_merge_and_created_notifications_quiet(monkeypatch):
+    events, fail = _install(monkeypatch, lambda: True)
+    merge.conversations_db.get_conversation('u1', 'c1')['v3_quiet_repair'] = True
+    merge.perform_merge_async('u1', ['c1', 'c2'])
+    fail.assert_not_called()
+    assert merge.lifecycle_service.create_processing_conversation.call_args.args[1]['v3_quiet_repair']
+    assert [event for event, _ in events] == ['transfer', 'delete', 'delete']

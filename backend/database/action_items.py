@@ -287,31 +287,10 @@ def create_action_item(
     reuse_finished: bool = True,
     check_undo_removals: bool = False,
 ) -> str:
-    """
-    Create a new action item for a user.
+    """Create once per reserved document id or idempotency key and return the existing or new id.
 
-    Args:
-        uid: User ID
-        action_item_data: Action item data including description, dates, etc.
-        idempotency_key: Optional opaque key. When supplied, the function looks
-            for an existing action_item with the same key (any state) and returns
-            its id without creating a new document. This makes the call safe to
-            retry on flaky networks or duplicate event delivery — the previous
-            behaviour silently allocated a fresh Firestore id on every call,
-            producing user-visible duplicates. The key is stored on the
-            document so future calls can find it. Pass a per-attempt client
-            key (for example an ``Idempotency-Key`` header), not a hash of
-            the description: task titles are not unique.
-        document_id: Optional caller-reserved Firestore document id. Reusing
-            the id returns the existing document without rewriting it, making
-            a crash-retried create deterministic.
-        reuse_finished: False skips completed, cancelled and superseded matches. Pass it when
-            the key is derived from the task text: later tasks with the same title share that
-            key, so a finished match is an earlier task, not a retry.
-
-    Returns:
-        The ID of the created (or pre-existing, when idempotency_key matches)
-        action item.
+    Prefer a per-attempt key, since task titles repeat. For text-derived keys use reuse_finished=False
+    so completed, cancelled and superseded items do not prevent a later task with the same title.
     """
     return FirestoreActionItems(uid, firestore_client=db).create_document(
         action_item_data,
@@ -329,20 +308,11 @@ def create_action_items_batch(
     *,
     document_ids: Optional[List[Optional[str]]] = None,
     check_undo_removals: bool = False,
+    quiet_card: Optional[str] = None,
 ) -> List[str]:
-    """
-    Create multiple action items in a batch operation.
-
-    Args:
-        uid: User ID
-        action_items_data: List of action item data dictionaries
-        document_ids: Optional per-item ids; a None entry gets a fresh Firestore id
-
-    Returns:
-        List of created action item IDs
-    """
+    """Return created ids in input order. A None document id requests a fresh id."""
     return FirestoreActionItems(uid, firestore_client=db).create_documents(
-        action_items_data, document_ids=document_ids, check_undo_removals=check_undo_removals
+        action_items_data, document_ids=document_ids, check_undo_removals=check_undo_removals, quiet_card=quiet_card
     )
 
 
@@ -1534,9 +1504,9 @@ class FirestoreActionItems:
         *,
         document_ids: Optional[List[Optional[str]]] = None,
         check_undo_removals: bool = False,
+        quiet_card: Optional[str] = None,
     ) -> List[str]:
         uid = self.space_id
-        '\n        Create multiple action items in a batch operation.\n\n        Args:\n            uid: User ID\n            action_items_data: List of action item data dictionaries\n            document_ids: Optional per-item ids; a None entry gets a fresh Firestore id\n\n        Returns:\n            List of created action item IDs\n        '
         if not action_items_data:
             return []
         if document_ids is not None and len(document_ids) != len(action_items_data):
@@ -1585,6 +1555,22 @@ class FirestoreActionItems:
                     )
             if check_undo_removals:
                 _check_undo_removals(user_ref, prepared_items, write_transaction)
+            if quiet_card:
+                # The count is also the receipt. A replay cannot replace edited tasks or recreate deleted ones.
+                card = user_ref.collection('conversations').document(quiet_card)
+                row = card.get(transaction=write_transaction).to_dict() or {}
+                if (
+                    not row.get('v3_quiet_repair')
+                    or 'tasks_due_date_held' in row
+                    or any(
+                        row.get(key)
+                        for key in ('deleted', 'discarded', 'is_locked', 'sync_merged_into', 'v3_process_failed')
+                    )
+                ):
+                    return []
+                write_transaction.update(
+                    card, {'tasks_due_date_held': sum('held_due_at' in item for item in prepared_items)}
+                )
             for doc_ref, item in zip(document_refs, prepared_items):
                 self._transaction_write(
                     write_transaction, 'set', doc_ref, {**item, 'account_generation': account_generation}

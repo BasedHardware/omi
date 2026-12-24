@@ -223,7 +223,6 @@ from utils.managed_compute import (
 )
 from models.other import Person
 from models.structured import Section, Structured  # type: ignore[reportAttributeAccessIssue]  # SDK/fallback export is runtime-complete.
-from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
 from utils import ai_profile_refresh
@@ -265,7 +264,6 @@ from utils.llm.chat import (
 )
 from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
-from utils.notifications import send_notification
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     future_result_within_request_deadline,
@@ -277,6 +275,7 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
+from utils.conversations import quiet_repair
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
@@ -2274,20 +2273,6 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
     }
 
 
-def send_new_memories_notification(user_id: str, memories: List[MemoryDB]) -> None:
-    memories_str = ", ".join([memory.content for memory in memories])
-    message = f"New memories {memories_str}"
-    ai_message = NotificationMessage(
-        text=message,
-        from_integration='false',
-        type='text',
-        notification_type='new_fact',
-        navigate_to="/facts",
-    )
-
-    send_notification(user_id, "omi" + ' says', message, NotificationMessage.get_message_as_dict(ai_message))
-
-
 def _write_action_items(
     uid: str,
     conversation: Conversation,
@@ -2301,6 +2286,8 @@ def _write_action_items(
     action_items_data = action_items_for_write(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return  # Quiet tasks are committed once with their receipt, never by lazy or replacement work.
     # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
     if skip_old_creation(conversation, trigger, action_items_data, automatic_retry=automatic_retry):
         if finalization_job_id is None:
@@ -2330,8 +2317,7 @@ def _write_action_items(
     action_items_db.delete_action_items_for_conversation(uid, conversation.id)
     try:
         for item in old_items:
-            # Replaced rows may own client reminders, cancelled only by the deletion data
-            # message (#5085); a kept id is rescheduled in one message after the create.
+            # Kept ids are rescheduled after creation. Cancel only replaced reminders (#5085).
             if item.get('due_at') and not item.get('completed') and item['id'] not in identity.reused_ids:
                 sync_action_item_reminder(
                     user_id=uid,
@@ -2425,6 +2411,8 @@ def apply_settled_enrichment(
     effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return
     if effect_source is None:
         extract_memories(uid, conversation)
     else:
@@ -2440,6 +2428,8 @@ def apply_eager_sync_enrichment(
     uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource
 ) -> None:
     """Generate the ordinary sync effects for a revision reserved by workerd."""
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return
     people = _conversation_people(uid, conversation)
     trigger_conversation_apps(
         uid, conversation, is_reprocess=True, people=people, language_code=conversation.language or 'en'
@@ -2465,8 +2455,7 @@ def _save_action_items(
     automatic_retry: bool = False,
 ):
     """Persist admitted tasks directly except on desktop, which only proposes Candidates."""
-    # A reprocess can win the race with finalization replay. Both must use
-    # the same conditional transaction, even if this snapshot is now stale.
+    # Reprocess and finalization replay must share the same conditional transaction.
     if finalization_job_id is None:
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
@@ -3085,9 +3074,10 @@ def _process_conversation_steps(
             persistence_observer(current)
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(derived_effects)
-        # Sync/REST callers finalize here; leased jobs defer this metadata work
-        # to finalizer.py after the fanout fence, including completed replays.
+        # Leased jobs defer this work to the finalizer after the fanout fence.
         if current and completed is not None and not defer_derived_effects and not historical:
+            if v3_policy.flag(completed, 'v3_quiet_repair'):
+                return
             link_duplicate_captures(uid, completed)
             dispatch_primary_notes_refresh(uid, completed)
 
@@ -3341,13 +3331,19 @@ def _process_conversation_steps(
     if relevance is not None:
         record_decision(relevance)
 
-    # Persist the completed generation before it can trigger any derived work.
-    # A discard or replacement that wins this transaction must not create
-    # integrations, vectors, memories, action items, audio artifacts, folders,
-    # calendar links, usage, or webhooks from a stale in-memory snapshot.
+    # Only the winning generation may write tasks or trigger derived work.
     conversation.status = ConversationStatus.completed
     content_excluded = exclude_from_derived(uid, conversation, consumer='notes')
+    quiet = v3_policy.flag(conversation, 'v3_quiet_repair')
+    explicit = quiet and trigger is ProcessingTrigger.USER_REPROCESS and not automatic_retry
+    if explicit:
+        conversation.v3_quiet_repair = quiet = False
+    quiet_tasks = []
+    if quiet and not (historical or content_excluded or discarded):
+        quiet_tasks = quiet_repair.prepare_tasks(uid, conversation)
     payload = _normal_persist_payload(conversation, clear_terminal_marker=clear_stale_terminal_marker)
+    if explicit:
+        payload['v3_quiet_repair'] = False
     if settle_manual_deferral:
         payload['deferred'] = False
     if user_kept and not conversation.discarded:
@@ -3375,7 +3371,7 @@ def _process_conversation_steps(
         # model, like RELEVANCE_DECISION_FIELD below. None is a fresh parse
         # that found nothing; it clears a stale prior value on reprocess.
         # Content excluded from derived consumers must not seed open loops either.
-        payload[OPEN_LOOP_EXTRACTIONS_FIELD] = None if content_excluded else open_loop_sink['extractions']
+        payload[OPEN_LOOP_EXTRACTIONS_FIELD] = None if quiet or content_excluded else open_loop_sink['extractions']
 
     if not dedupe_enabled() and not is_initial_creation:
         # Rollback keeps generating normally; clear server-only checkpoints in
@@ -3422,7 +3418,7 @@ def _process_conversation_steps(
         persisted = persist_with_fences(payload)
     if persisted and settle_manual_deferral:
         conversation.deferred = False
-    if recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
+    if quiet or recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
         report_persistence(
             persisted,
             completed=conversation,
@@ -3438,9 +3434,10 @@ def _process_conversation_steps(
         )
         return conversation
 
-    if historical or content_excluded:
-        # Historical enrichment is summary-only. No extraction/reminder, app,
-        # goal, webhook, lazy-effects queue or notification can escape this seam.
+    if quiet_tasks:
+        action_items_db.create_action_items_batch(uid, quiet_tasks, quiet_card=conversation.id)
+    if quiet or historical or content_excluded:
+        # Historical and repaired summaries must never enter the ordinary delivery path.
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         if historical_tier:

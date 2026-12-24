@@ -86,6 +86,7 @@ def prepare_action_item_for_write(action_item_data: Dict[str, Any], *, partial: 
 
 def prepare_action_item_for_read(action_item_data: Dict[str, Any]) -> Dict[str, Any]:
     """Prepare action item data for reading from database"""
+    action_item_data.pop('held_due_at', None)
     # `completed` may be missing OR explicitly null (legacy/partial writes). setdefault
     # won't overwrite an existing null, so drop it first and let status derive a concrete
     # bool — strict client parsers reject a null `completed` and drop the whole page.
