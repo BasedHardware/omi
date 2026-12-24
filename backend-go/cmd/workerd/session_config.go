@@ -68,7 +68,7 @@ func parseVendorConcurrency(raw string) (total, soniox int, err error) {
 	return total, soniox, nil
 }
 
-func (s *sessionConfig) read(lookup lookupEnv) error {
+func (s *sessionConfig) readAll(lookup lookupEnv) error {
 	s.chunkRecovery, _ = lookup("GO_BATCH_CHUNK_RECOVERY")
 	switch s.chunkRecovery {
 	case "":
@@ -77,10 +77,10 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	default:
 		return errors.New("invalid GO_BATCH_CHUNK_RECOVERY")
 	}
-	return s.readIntake(lookup)
+	return s.read(lookup)
 }
 
-func (s *sessionConfig) readIntake(lookup lookupEnv) error {
+func (s *sessionConfig) read(lookup lookupEnv) error {
 	var err error
 	s.nativeRecord, err = parseNativeRecord(lookup(nativeRecordEnv))
 	if err != nil {

@@ -324,13 +324,13 @@ func TestChunkRecoverySetting(t *testing.T) {
 	for raw, want := range map[string]string{"": "off", "off": "off", "count": "count", "on": "on"} {
 		settings["GO_BATCH_CHUNK_RECOVERY"] = raw
 		var cfg sessionConfig
-		if err := cfg.read(envLookup(settings)); err != nil || cfg.chunkRecovery != want {
+		if err := cfg.readAll(envLookup(settings)); err != nil || cfg.chunkRecovery != want {
 			t.Fatalf("%q: %s %v", raw, cfg.chunkRecovery, err)
 		}
 	}
 	settings["GO_BATCH_CHUNK_RECOVERY"] = "true"
 	var cfg sessionConfig
-	if cfg.read(envLookup(settings)) == nil {
+	if cfg.readAll(envLookup(settings)) == nil {
 		t.Fatal("accepted an unknown value")
 	}
 }
