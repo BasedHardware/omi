@@ -209,11 +209,14 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()
-        # workerd exports these under its own PodMonitoring, which relabels nothing (checked below),
+        # Go services export these under their own PodMonitoring, which relabels nothing (checked below),
         # so the listen and pusher fast lists need not keep them.
-        go_owned = ('omi_go_batch_',)
-        workerd = (ROOT / 'backend-go/deploy/workerd/templates/podmonitoring.yaml').read_text()
-        assert 'kind: PodMonitoring' in workerd and 'metricRelabeling' not in workerd
+        go_owned = ('omi_go_batch_', 'omi_api_')
+        for chart in ('workerd', 'apid'):
+            go_monitoring = (ROOT / 'backend-go/deploy' / chart).rglob('*.yaml')
+            texts = [path.read_text() for path in go_monitoring if 'templates' in path.parts]
+            monitors = [t for t in texts if 'kind: PodMonitoring' in t]
+            assert monitors and not any('metricRelabeling' in t for t in monitors), chart
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
