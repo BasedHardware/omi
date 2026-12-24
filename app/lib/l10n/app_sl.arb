@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "Na zahtevo kadar koli",
     "phoneHelpOnDemandBody": "Dotaknite se {button} za takojšnjo obdelavo (porablja baterijo).",
     "phoneHelpProTitle": "Takoj z Omi Pro",
-    "phoneHelpProBody": "Nadgradite za prepise v oblaku v realnem času in oznake govorcev brez čakanja na polnilnik."
+    "phoneHelpProBody": "Nadgradite za prepise v oblaku v realnem času in oznake govorcev brez čakanja na polnilnik.",
+    "leadAgentTitle": "Glavni agent",
+    "leadAgentDescription": "Tapnite obesek in govorite. {name} prejme, kar povedate, in odgovori v lastnem klepetu.",
+    "leadAgentNeedsSetup": "Glas za {name} še ni nastavljen. Kopirajte to navodilo in ga prilepite v klepet z {name}. Vse, kar poveste do takrat, bo počakalo.",
+    "leadAgentCopySetupPrompt": "Kopiraj navodilo za nastavitev glasu",
+    "leadAgentStatusListening": "Glavni agent · Posluša",
+    "leadAgentStatusWebhook": "Glavni agent · Webhook",
+    "leadAgentStatusQueuing": "Glavni agent · V čakalni vrsti brez povezave",
+    "leadAgentStatusVoiceReady": "Pripravljen za prejemanje glasu",
+    "leadAgentSentTo": "Poslano agentu {name}",
+    "leadAgentSentDelivered": "Poslano agentu {name} · Dostavljeno",
+    "leadAgentSentQueued": "Poslano agentu {name} · V čakalni vrsti"
 }

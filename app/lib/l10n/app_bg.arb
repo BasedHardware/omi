@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "При поискане по всяко време",
     "phoneHelpOnDemandBody": "Докоснете {button}, за да обработите веднага (използва батерията).",
     "phoneHelpProTitle": "Мигновено с Omi Pro",
-    "phoneHelpProBody": "Надградете за транскрипти в облака в реално време и етикети на говорителите без чакане на зарядно."
+    "phoneHelpProBody": "Надградете за транскрипти в облака в реално време и етикети на говорителите без чакане на зарядно.",
+    "leadAgentTitle": "Водещ агент",
+    "leadAgentDescription": "Докоснете медальона си и говорете. {name} получава това, което казвате, и отговаря в собствения си чат.",
+    "leadAgentNeedsSetup": "{name} все още няма настроен глас. Копирайте тази инструкция и я поставете в чата с {name}. Всичко, което кажете преди това, ще чака.",
+    "leadAgentCopySetupPrompt": "Копирай инструкцията за гласова настройка",
+    "leadAgentStatusListening": "Водещ · Слуша",
+    "leadAgentStatusWebhook": "Водещ · Webhook",
+    "leadAgentStatusQueuing": "Водещ · Изчаква офлайн",
+    "leadAgentStatusVoiceReady": "Гласът е готов",
+    "leadAgentSentTo": "Изпратено до {name}",
+    "leadAgentSentDelivered": "Изпратено до {name} · Доставено",
+    "leadAgentSentQueued": "Изпратено до {name} · В опашка"
 }

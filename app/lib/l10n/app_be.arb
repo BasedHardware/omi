@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "Па запыце ў любы час",
     "phoneHelpOnDemandBody": "Націсніце {button}, каб неадкладна перапрацаваць (спажывае батарэю).",
     "phoneHelpProTitle": "Імгненна з Omi Pro",
-    "phoneHelpProBody": "Абнавіцеся, каб атрымліваць транскрыпцыю ў воблаку ў рэальным часе і пазнакі гаваркоў без чакання зараднай прылады."
+    "phoneHelpProBody": "Абнавіцеся, каб атрымліваць транскрыпцыю ў воблаку ў рэальным часе і пазнакі гаваркоў без чакання зараднай прылады.",
+    "leadAgentTitle": "Галоўны агент",
+    "leadAgentDescription": "Дакраніцеся да прывескі і кажыце. {name} атрымлівае тое, што вы кажаце, і адказвае ў сваім уласным чаце.",
+    "leadAgentNeedsSetup": "У {name} яшчэ няма наладжанага галасу. Скапіюйце гэты запыт і ўстаўце яго ў размову з {name}. Усё, што вы скажаце да гэтага, будзе чакаць.",
+    "leadAgentCopySetupPrompt": "Скапіяваць запыт налады галасу",
+    "leadAgentStatusListening": "Галоўны · Слухае",
+    "leadAgentStatusWebhook": "Галоўны · Webhook",
+    "leadAgentStatusQueuing": "Галоўны · Чакае па-за сеткай",
+    "leadAgentStatusVoiceReady": "Голас гатовы",
+    "leadAgentSentTo": "Адпраўлена агенту {name}",
+    "leadAgentSentDelivered": "Адпраўлена агенту {name} · Дастаўлена",
+    "leadAgentSentQueued": "Адпраўлена агенту {name} · У чарзе"
 }

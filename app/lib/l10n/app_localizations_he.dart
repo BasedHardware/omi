@@ -17695,4 +17695,47 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get phoneHelpProBody => 'שדרג לקבלת תמלולי ענן בזמן אמת ותוויות דובר, בלי לחכות למטען.';
+
+  @override
+  String get leadAgentTitle => 'סוכן ראשי';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'הקש על התליון ודבר. $name מקבל את מה שאתה אומר ועונה בצ\'אט משלו.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל $name. כל מה שתגיד לפני כן ימתין לו.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'העתק פרומפט הגדרת קול';
+
+  @override
+  String get leadAgentStatusListening => 'ראשי · מאזין';
+
+  @override
+  String get leadAgentStatusWebhook => 'ראשי · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'ראשי · בתור אופליין';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'הקול מוכן';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'נשלח אל $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'נשלח אל $name · נמסר';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'נשלח אל $name · בתור';
+  }
 }

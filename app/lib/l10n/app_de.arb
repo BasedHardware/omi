@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Jederzeit auf Abruf",
     "phoneHelpOnDemandBody": "Tippen Sie auf {button} für sofortige Verarbeitung (verbraucht Akku).",
     "phoneHelpProTitle": "Sofort mit Omi Pro",
-    "phoneHelpProBody": "Führen Sie ein Upgrade durch, um Cloud-Transkripte in Echtzeit und Sprecheretiketten ohne Wartezeit auf das Ladegerät zu erhalten."
+    "phoneHelpProBody": "Führen Sie ein Upgrade durch, um Cloud-Transkripte in Echtzeit und Sprecheretiketten ohne Wartezeit auf das Ladegerät zu erhalten.",
+    "leadAgentTitle": "Primärer Agent",
+    "leadAgentDescription": "Tippen Sie auf Ihr Pendant und sprechen Sie. {name} erhält, was Sie sagen, und antwortet in einem eigenen Chat.",
+    "leadAgentNeedsSetup": "{name} ist für Sprachnachrichten noch nicht eingerichtet. Kopieren Sie diesen Prompt und fügen Sie ihn in den Chat von {name} ein. Alles, was Sie bis dahin sagen, wartet.",
+    "leadAgentCopySetupPrompt": "Sprach-Setup-Prompt kopieren",
+    "leadAgentStatusListening": "Primär · Hört zu",
+    "leadAgentStatusWebhook": "Primär · Webhook",
+    "leadAgentStatusQueuing": "Primär · Wartet offline",
+    "leadAgentStatusVoiceReady": "Sprachnachrichten bereit",
+    "leadAgentSentTo": "An {name} gesendet",
+    "leadAgentSentDelivered": "An {name} gesendet · Zugestellt",
+    "leadAgentSentQueued": "An {name} gesendet · In Warteschlange"
 }

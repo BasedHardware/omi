@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Κατόπιν ζήτησης οποιαδήποτε στιγμή",
     "phoneHelpOnDemandBody": "Πατήστε {button} για άμεση επεξεργασία (καταναλώνει μπαταρία).",
     "phoneHelpProTitle": "Άμεσα με το Omi Pro",
-    "phoneHelpProBody": "Κάντε αναβάθμιση για απομαγνητοφωνήσεις στο cloud σε πραγματικό χρόνο και ετικέτες ομιλητών χωρίς να περιμένετε τον φορτιστή."
+    "phoneHelpProBody": "Κάντε αναβάθμιση για απομαγνητοφωνήσεις στο cloud σε πραγματικό χρόνο και ετικέτες ομιλητών χωρίς να περιμένετε τον φορτιστή.",
+    "leadAgentTitle": "Κύριος πράκτορας",
+    "leadAgentDescription": "Πατήστε το περιδέραιό σας και μιλήστε. {name} λαμβάνει όσα λέτε και απαντά στη δική του συνομιλία.",
+    "leadAgentNeedsSetup": "{name} δεν έχει ρυθμίσει ακόμη τη φωνή. Αντιγράψτε αυτή την εντολή και επικολλήστε τη σε {name}. Ό,τι πείτε μέχρι τότε περιμένει.",
+    "leadAgentCopySetupPrompt": "Αντιγραφή εντολής ρύθμισης φωνής",
+    "leadAgentStatusListening": "Κύριος πράκτορας · Ακούει",
+    "leadAgentStatusWebhook": "Κύριος πράκτορας · Webhook",
+    "leadAgentStatusQueuing": "Κύριος πράκτορας · Αναμονή εκτός σύνδεσης",
+    "leadAgentStatusVoiceReady": "Φωνή έτοιμη",
+    "leadAgentSentTo": "Στάλθηκε στο {name}",
+    "leadAgentSentDelivered": "Στάλθηκε στο {name} · Παραδόθηκε",
+    "leadAgentSentQueued": "Στάλθηκε στο {name} · Σε αναμονή"
 }

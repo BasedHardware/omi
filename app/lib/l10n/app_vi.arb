@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Theo yêu cầu bất cứ lúc nào",
     "phoneHelpOnDemandBody": "Nhấn {button} để xử lý ngay (tốn pin).",
     "phoneHelpProTitle": "Tức thì với Omi Pro",
-    "phoneHelpProBody": "Nâng cấp để có bản chép lời trên đám mây theo thời gian thực và nhãn người nói, không cần chờ sạc."
+    "phoneHelpProBody": "Nâng cấp để có bản chép lời trên đám mây theo thời gian thực và nhãn người nói, không cần chờ sạc.",
+    "leadAgentTitle": "Agent chính",
+    "leadAgentDescription": "Chạm vào Pendant và nói. {name} sẽ nhận được những gì bạn nói và trả lời trong cuộc trò chuyện riêng của nó.",
+    "leadAgentNeedsSetup": "{name} chưa thiết lập giọng nói. Hãy sao chép prompt này và dán cho {name}. Mọi thứ bạn nói trước đó sẽ đợi nó.",
+    "leadAgentCopySetupPrompt": "Sao chép prompt thiết lập giọng nói",
+    "leadAgentStatusListening": "Chính · Đang nghe",
+    "leadAgentStatusWebhook": "Chính · Webhook",
+    "leadAgentStatusQueuing": "Chính · Đang xếp hàng khi ngoại tuyến",
+    "leadAgentStatusVoiceReady": "Giọng nói đã sẵn sàng",
+    "leadAgentSentTo": "Đã gửi tới {name}",
+    "leadAgentSentDelivered": "Đã gửi tới {name} · Đã nhận",
+    "leadAgentSentQueued": "Đã gửi tới {name} · Đang chờ"
 }

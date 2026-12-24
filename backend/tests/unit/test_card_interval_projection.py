@@ -217,3 +217,46 @@ def test_segment_crossing_authorized_claim_boundary(store, monkeypatch, right_st
     for projection in (str(owner), shared):
         assert ('intact title' in projection) is (right_start <= 5)
         assert ('intact overview' in projection) is (right_start <= 5)
+
+
+@pytest.mark.parametrize(
+    'case,start,end',
+    [
+        ('interior', 4.125, 4.125),
+        ('cut', 4, 4),
+        ('gap', 4, 4),
+        ('before', -1, -1),
+        ('after', 11, 11),
+        ('right_edge', 10, 10),
+        ('reversed', 5, 4),
+        ('left_edge', 0, 0),
+    ],
+)
+def test_point_timestamps_preserve_notes_only_inside_a_fully_authorized_card(store, monkeypatch, case, start, end):
+    monkeypatch.setattr(routes, 'live_recap_enabled', lambda uid: False)
+    card = store._rows['visible']
+    card.update(v3_recording_ids=['source'], structured=dict(title='stored title', overview='stored notes'))
+    samples = [
+        dict(start=0, end=1, text='ordinary speech', is_user=True),
+        dict(start=start, end=end, text='point speech', is_user=True),
+    ]
+    card['transcript_segments'] = zlib.compress(json.dumps(samples).encode())
+    claims = [
+        dict(conversation_id='visible', start=AT, end=AT + timedelta(seconds=3)),
+        dict(
+            conversation_id='visible', start=AT + timedelta(seconds=5 if case == 'gap' else 3), end=card['finished_at']
+        ),
+    ]
+    source = store._rows['source'] = _row('source', recording=True, claims=claims)
+    if case == 'cut':
+        source['deleted_spans'] = [dict(start=AT + timedelta(seconds=4), end=AT + timedelta(seconds=5))]
+
+    owner = routes.get_conversation_by_id('visible', None, None, UID)
+    shared = routes.get_shared_conversation_by_id('visible', Response()).model_dump_json()
+    chat = shared_chat.resolve_shared_public_conversation('visible').conversation
+    for projected in (str(owner), shared, str(chat)):
+        assert 'ordinary speech' in projected
+        assert ('point speech' in projected) is (case == 'interior')
+    for projected in (str(owner), shared):
+        assert ('stored title' in projected) is (case == 'interior')
+        assert ('stored notes' in projected) is (case == 'interior')

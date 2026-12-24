@@ -18003,4 +18003,47 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Effectuez une mise à niveau pour des transcriptions cloud en temps réel et des étiquettes de locuteur, sans attendre de chargeur.';
+
+  @override
+  String get leadAgentTitle => 'Agent principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Touchez votre pendentif et parlez. $name reçoit ce que vous dites et répond dans son propre chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name n\'a pas encore configuré la voix. Copiez ce prompt et collez-le dans le chat de $name. Tout ce que vous direz d\'ici là restera en attente.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copier le prompt de configuration vocale';
+
+  @override
+  String get leadAgentStatusListening => 'Principal · À l\'écoute';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principal · En attente hors ligne';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voix prête';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Envoyé à $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Envoyé à $name · Livré';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Envoyé à $name · En attente';
+  }
 }

@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "کسی بھی وقت، طلب پر",
     "phoneHelpOnDemandBody": "فوری پروسیس کرنے کے لیے {button} پر ٹیپ کریں (بیٹری استعمال کرتا ہے)۔",
     "phoneHelpProTitle": "Omi Pro کے ساتھ فوری",
-    "phoneHelpProBody": "چارجر کا انتظار کیے بغیر ریئل ٹائم کلاؤڈ ٹرانسکرپٹس اور اسپیکر لیبلز کے لیے اپ گریڈ کریں۔"
+    "phoneHelpProBody": "چارجر کا انتظار کیے بغیر ریئل ٹائم کلاؤڈ ٹرانسکرپٹس اور اسپیکر لیبلز کے لیے اپ گریڈ کریں۔",
+    "leadAgentTitle": "لیڈ ایجنٹ",
+    "leadAgentDescription": "اپنے پینڈنٹ پر ٹیپ کریں اور بولیں۔ جو آپ کہتے ہیں وہ {name} تک پہنچ جاتا ہے اور اپنی الگ چیٹ میں جواب دیتا ہے۔",
+    "leadAgentNeedsSetup": "{name} نے ابھی وائس سیٹ اپ نہیں کیا۔ یہ پرامپٹ کاپی کریں اور اسے {name} کی چیٹ میں پیسٹ کریں۔ اس سے پہلے جو کچھ آپ کہیں گے، وہ اس کا انتظار کرے گا۔",
+    "leadAgentCopySetupPrompt": "وائس سیٹ اپ پروپٹ کاپی کریں",
+    "leadAgentStatusListening": "لیڈ · سن رہا ہے",
+    "leadAgentStatusWebhook": "لیڈ · Webhook",
+    "leadAgentStatusQueuing": "لیڈ · آف لائن، قطار میں",
+    "leadAgentStatusVoiceReady": "وائس تیار ہے",
+    "leadAgentSentTo": "{name} کو بھیجا گیا",
+    "leadAgentSentDelivered": "{name} کو بھیجا گیا · ڈیلیور ہو گیا",
+    "leadAgentSentQueued": "{name} کو بھیجا گیا · قطار میں"
 }

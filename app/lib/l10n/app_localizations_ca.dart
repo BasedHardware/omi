@@ -17939,4 +17939,47 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Actualitzeu per obtenir transcripcions al núvol en temps real i etiquetes d\'orador sense haver d\'esperar el carregador.';
+
+  @override
+  String get leadAgentTitle => 'Agent principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Toqueu el penjoll i parleu. $name rep el que dieu i respon al seu propi xat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name encara no ha configurat la veu. Copieu aquesta indicació i enganxeu-la a $name. Tot el que dieu abans queda a l\'espera.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copiar indicació de configuració de veu';
+
+  @override
+  String get leadAgentStatusListening => 'Principal · Escoltant';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principal · A la cua fora de línia';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Veu a punt';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Enviat a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Enviat a $name · Lliurat';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Enviat a $name · A la cua';
+  }
 }

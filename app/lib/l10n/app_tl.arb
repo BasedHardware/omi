@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "On demand anumang oras",
     "phoneHelpOnDemandBody": "I-tap ang {button} para agad maproseso (gumagamit ng baterya).",
     "phoneHelpProTitle": "Instant sa Omi Pro",
-    "phoneHelpProBody": "Mag-upgrade para sa mga real-time na cloud transcript at mga label ng speaker nang hindi naghihintay sa charger."
+    "phoneHelpProBody": "Mag-upgrade para sa mga real-time na cloud transcript at mga label ng speaker nang hindi naghihintay sa charger.",
+    "leadAgentTitle": "Pangunahing Agent",
+    "leadAgentDescription": "I-tap ang iyong pendant at magsalita. Makukuha ng {name} ang sinabi mo at sasagot sa sarili nitong chat.",
+    "leadAgentNeedsSetup": "Hindi pa na-set up ng {name} ang voice. Kopyahin ang prompt na ito at i-paste kay {name}. Anumang sabihin mo bago noon ay maghihintay muna.",
+    "leadAgentCopySetupPrompt": "Kopyahin ang Voice Setup Prompt",
+    "leadAgentStatusListening": "Pangunahing · Nakikinig",
+    "leadAgentStatusWebhook": "Pangunahing · Webhook",
+    "leadAgentStatusQueuing": "Pangunahing · Nagpapila habang offline",
+    "leadAgentStatusVoiceReady": "Handa na ang voice",
+    "leadAgentSentTo": "Naipadala kay {name}",
+    "leadAgentSentDelivered": "Naipadala kay {name} · Naiparating",
+    "leadAgentSentQueued": "Naipadala kay {name} · Nakapila"
 }

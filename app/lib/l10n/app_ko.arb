@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "언제든지 직접 실행",
     "phoneHelpOnDemandBody": "즉시 처리하려면 {button}을(를) 탭하세요(배터리 사용).",
     "phoneHelpProTitle": "Omi Pro로 즉시 변환",
-    "phoneHelpProBody": "업그레이드하면 충전기를 기다릴 필요 없이 실시간 클라우드 녹취록과 화자 라벨을 이용할 수 있습니다."
+    "phoneHelpProBody": "업그레이드하면 충전기를 기다릴 필요 없이 실시간 클라우드 녹취록과 화자 라벨을 이용할 수 있습니다.",
+    "leadAgentTitle": "리드 에이전트",
+    "leadAgentDescription": "펜던트를 탭하고 말해 보세요. {name}이(가) 말씀하신 내용을 받아 자체 채팅으로 답장합니다.",
+    "leadAgentNeedsSetup": "{name}이(가) 아직 음성을 설정하지 않았습니다. 이 프롬프트를 복사하여 {name}에게 붙여넣어 주세요. 그 전까지 말씀하신 내용은 대기됩니다.",
+    "leadAgentCopySetupPrompt": "음성 설정 프롬프트 복사",
+    "leadAgentStatusListening": "리드 · 듣는 중",
+    "leadAgentStatusWebhook": "리드 · Webhook",
+    "leadAgentStatusQueuing": "리드 · 오프라인 대기 중",
+    "leadAgentStatusVoiceReady": "음성 준비 완료",
+    "leadAgentSentTo": "{name}에게 전송",
+    "leadAgentSentDelivered": "{name}에게 전송 · 전달됨",
+    "leadAgentSentQueued": "{name}에게 전송 · 대기 중"
 }

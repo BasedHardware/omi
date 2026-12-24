@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Op elk moment op aanvraag",
     "phoneHelpOnDemandBody": "Tik op {button} om direct te verwerken (gebruikt batterij).",
     "phoneHelpProTitle": "Direct met Omi Pro",
-    "phoneHelpProBody": "Upgrade voor realtime cloudtranscripten en sprekerlabels, zonder te wachten tot je telefoon oplaadt."
+    "phoneHelpProBody": "Upgrade voor realtime cloudtranscripten en sprekerlabels, zonder te wachten tot je telefoon oplaadt.",
+    "leadAgentTitle": "Hoofdagent",
+    "leadAgentDescription": "Tik op je hanger en praat. {name} ontvangt wat je zegt en antwoordt in een eigen chat.",
+    "leadAgentNeedsSetup": "{name} heeft spraak nog niet ingesteld. Kopieer deze prompt en plak die bij {name}. Alles wat je tot die tijd zegt, blijft in de wachtrij.",
+    "leadAgentCopySetupPrompt": "Prompt voor stemconfiguratie kopiëren",
+    "leadAgentStatusListening": "Hoofd · Luistert",
+    "leadAgentStatusWebhook": "Hoofd · Webhook",
+    "leadAgentStatusQueuing": "Hoofd · In wachtrij offline",
+    "leadAgentStatusVoiceReady": "Stem klaar",
+    "leadAgentSentTo": "Verzonden naar {name}",
+    "leadAgentSentDelivered": "Verzonden naar {name} · Bezorgd",
+    "leadAgentSentQueued": "Verzonden naar {name} · In wachtrij"
 }

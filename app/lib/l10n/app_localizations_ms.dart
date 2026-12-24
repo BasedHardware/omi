@@ -17883,4 +17883,47 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Naik taraf untuk transkrip awan masa nyata dan label pembicara tanpa perlu menunggu pengecasan.';
+
+  @override
+  String get leadAgentTitle => 'Ejen Utama';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Ketuk pendant anda dan bercakap. $name akan menerima apa yang anda katakan dan membalas dalam chatnya sendiri.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name belum menyiapkan suara lagi. Salin gesaan ini dan tampalkan kepada $name. Apa sahaja yang anda katakan sebelum itu akan menunggu giliran.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Salin gesaan persediaan suara';
+
+  @override
+  String get leadAgentStatusListening => 'Utama · Mendengar';
+
+  @override
+  String get leadAgentStatusWebhook => 'Utama · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Utama · Baris gilir luar talian';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Suara sedia';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Dihantar kepada $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Dihantar kepada $name · Diterima';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Dihantar kepada $name · Dalam baris gilir';
+  }
 }

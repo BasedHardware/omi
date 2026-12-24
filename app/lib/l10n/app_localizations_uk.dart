@@ -17877,4 +17877,47 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Оновіть, щоб отримувати хмарні транскрипти в реальному часі та мітки спікерів без очікування зарядки.';
+
+  @override
+  String get leadAgentTitle => 'Головний агент';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Торкніться підвіски та говоріть. $name отримає те, що ви скажете, і відповість у власному чаті.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ще не налаштував голос. Скопіюйте цей запит і вставте його в $name. Усе, що ви скажете до того часу, чекатиме на нього.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Копіювати запит на налаштування голосу';
+
+  @override
+  String get leadAgentStatusListening => 'Головний · Слухає';
+
+  @override
+  String get leadAgentStatusWebhook => 'Головний · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Головний · Офлайн, у черзі';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Голос готовий';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Надіслано до $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Надіслано до $name · Доставлено';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Надіслано до $name · У черзі';
+  }
 }

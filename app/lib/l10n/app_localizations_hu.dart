@@ -17904,4 +17904,47 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Frissíts valós idejű felhőbeli átiratokért és beszélőcímkékért, töltőre várakozás nélkül.';
+
+  @override
+  String get leadAgentTitle => 'Elsődleges ügynök';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Érintsd meg a medált és beszélj. $name megkapja, amit mondasz, és a saját chatjében válaszol.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name még nem állította be a hangot. Másold ezt a promptot, és illeszd be $name chatjébe. Amit addig mondasz, az mind rá vár.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Hangbeállítási prompt másolása';
+
+  @override
+  String get leadAgentStatusListening => 'Elsődleges · Figyel';
+
+  @override
+  String get leadAgentStatusWebhook => 'Elsődleges · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Elsődleges · Offline sorban áll';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'A hang kész';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Elküldve: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Elküldve: $name · Kézbesítve';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Elküldve: $name · Sorban áll';
+  }
 }

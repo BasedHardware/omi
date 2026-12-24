@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "ಯಾವುದೇ ಸಮಯದಲ್ಲಿ ಬೇಕಾದಾಗ",
     "phoneHelpOnDemandBody": "ತಕ್ಷಣ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು {button} ಟ್ಯಾಪ್ ಮಾಡಿ (ಬ್ಯಾಟರಿ ಬಳಸುತ್ತದೆ).",
     "phoneHelpProTitle": "ಓಮಿ ಪ್ರೊದೊಂದಿಗೆ ತಕ್ಷಣ",
-    "phoneHelpProBody": "ಚಾರ್ಜರ್ ಕಾಯದೆ ನೈಜ ಸಮಯದ ಕ್ಲೌಡ್ ಪ್ರತಿಲಿಪಿ ಮತ್ತು ವಕ್ತಾರ ಲೇಬಲ್‌ಗಳನ್ನು ಪಡೆಯಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ."
+    "phoneHelpProBody": "ಚಾರ್ಜರ್ ಕಾಯದೆ ನೈಜ ಸಮಯದ ಕ್ಲೌಡ್ ಪ್ರತಿಲಿಪಿ ಮತ್ತು ವಕ್ತಾರ ಲೇಬಲ್‌ಗಳನ್ನು ಪಡೆಯಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ.",
+    "leadAgentTitle": "ಮುಖ್ಯ ಏಜೆಂಟ್",
+    "leadAgentDescription": "ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಟ್ಯಾಪ್ ಮಾಡಿ ಮಾತನಾಡಿ. ನೀವು ಹೇಳುವುದನ್ನು {name} ಪಡೆಯುತ್ತದೆ ಮತ್ತು ತನ್ನದೇ ಆದ ಚಾಟ್‌ನಲ್ಲಿ ಉತ್ತರಿಸುತ್ತದೆ.",
+    "leadAgentNeedsSetup": "{name} ಇನ್ನೂ ಧ್ವನಿಯನ್ನು ಹೊಂದಿಸಿಲ್ಲ. ಈ ನಿರ್ದೇಶನವನ್ನು ನಕಲಿಸಿ {name}ಗೆ ಅಂಟಿಸಿ. ಅದರ ಮೊದಲು ನೀವು ಹೇಳುವ ಎಲ್ಲವೂ ಸರದಿಗಾಗಿ ಕಾಯುತ್ತದೆ.",
+    "leadAgentCopySetupPrompt": "ಧ್ವನಿ ಸೆಟಪ್ ನಿರ್ದೇಶನ ನಕಲಿಸಿ",
+    "leadAgentStatusListening": "ಮುಖ್ಯ · ಆಲಿಸುತ್ತಿದೆ",
+    "leadAgentStatusWebhook": "ಮುಖ್ಯ · Webhook",
+    "leadAgentStatusQueuing": "ಮುಖ್ಯ · ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಕಾಯುತ್ತಿದೆ",
+    "leadAgentStatusVoiceReady": "ಧ್ವನಿ ಸಿದ್ಧವಿದೆ",
+    "leadAgentSentTo": "ಕಳುಹಿಸಲಾಗಿದೆ: {name}",
+    "leadAgentSentDelivered": "ಕಳುಹಿಸಲಾಗಿದೆ: {name} · ತಲುಪಿಸಲಾಗಿದೆ",
+    "leadAgentSentQueued": "ಕಳುಹಿಸಲಾಗಿದೆ: {name} · ಸರದಿಯಲ್ಲಿ"
 }

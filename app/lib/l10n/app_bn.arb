@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "যেকোনো সময় চাহিদামতো",
     "phoneHelpOnDemandBody": "তাৎক্ষণিক প্রক্রিয়াকরণের জন্য {button} ট্যাপ করুন (ব্যাটারি ব্যবহার করে)।",
     "phoneHelpProTitle": "Omi Pro দিয়ে তাৎক্ষণিক",
-    "phoneHelpProBody": "চার্জারের জন্য অপেক্ষা ছাড়াই রিয়েল-টাইম ক্লাউড প্রতিলিপি এবং স্পিকার লেবেল পেতে আপগ্রেড করুন।"
+    "phoneHelpProBody": "চার্জারের জন্য অপেক্ষা ছাড়াই রিয়েল-টাইম ক্লাউড প্রতিলিপি এবং স্পিকার লেবেল পেতে আপগ্রেড করুন।",
+    "leadAgentTitle": "প্রধান এজেন্ট",
+    "leadAgentDescription": "আপনার পেন্ডেন্টে ট্যাপ করুন এবং কথা বলুন। {name} আপনি যা বলেন তা পেয়ে যায় এবং তার নিজের চ্যাটে উত্তর দেয়।",
+    "leadAgentNeedsSetup": "{name} এখনও ভয়েস সেটআপ করেনি। এই প্রম্পটটি কপি করে {name}-কে পেস্ট করুন। তার আগে আপনি যা বলবেন, তা অপেক্ষা করবে।",
+    "leadAgentCopySetupPrompt": "ভয়েস সেটআপ প্রম্পট কপি করুন",
+    "leadAgentStatusListening": "প্রধান · শুনছে",
+    "leadAgentStatusWebhook": "প্রধান · Webhook",
+    "leadAgentStatusQueuing": "প্রধান · অফলাইনে অপেক্ষা করছে",
+    "leadAgentStatusVoiceReady": "ভয়েস প্রস্তুত",
+    "leadAgentSentTo": "{name}-কে পাঠানো হয়েছে",
+    "leadAgentSentDelivered": "{name}-কে পাঠানো হয়েছে · ডেলিভার হয়েছে",
+    "leadAgentSentQueued": "{name}-কে পাঠানো হয়েছে · সারিবদ্ধ"
 }

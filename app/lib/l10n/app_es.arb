@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "A petición, en cualquier momento",
     "phoneHelpOnDemandBody": "Toca {button} para procesarlo de inmediato (consume batería).",
     "phoneHelpProTitle": "Instantáneo con Omi Pro",
-    "phoneHelpProBody": "Mejora para obtener transcripciones en la nube en tiempo real y etiquetas de hablante, sin esperar al cargador."
+    "phoneHelpProBody": "Mejora para obtener transcripciones en la nube en tiempo real y etiquetas de hablante, sin esperar al cargador.",
+    "leadAgentTitle": "Agente principal",
+    "leadAgentDescription": "Toca tu Pendant y habla. {name} recibe lo que dices y responde en su propio chat.",
+    "leadAgentNeedsSetup": "{name} todavía no ha configurado la voz. Copia este prompt y pégaselo a {name}. Todo lo que digas antes de eso quedará en espera.",
+    "leadAgentCopySetupPrompt": "Copiar prompt de configuración de voz",
+    "leadAgentStatusListening": "Principal · Escuchando",
+    "leadAgentStatusWebhook": "Principal · Webhook",
+    "leadAgentStatusQueuing": "Principal · En cola sin conexión",
+    "leadAgentStatusVoiceReady": "Voz lista",
+    "leadAgentSentTo": "Enviado a {name}",
+    "leadAgentSentDelivered": "Enviado a {name} · Entregado",
+    "leadAgentSentQueued": "Enviado a {name} · En cola"
 }

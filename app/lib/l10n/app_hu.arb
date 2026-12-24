@@ -5413,5 +5413,16 @@
     "phoneHelpOnDemandTitle": "Igény szerint, bármikor",
     "phoneHelpOnDemandBody": "Koppints a(z) {button} gombra az azonnali feldolgozáshoz (az akkumulátort használja).",
     "phoneHelpProTitle": "Azonnali az Omi Pro-val",
-    "phoneHelpProBody": "Frissíts valós idejű felhőbeli átiratokért és beszélőcímkékért, töltőre várakozás nélkül."
+    "phoneHelpProBody": "Frissíts valós idejű felhőbeli átiratokért és beszélőcímkékért, töltőre várakozás nélkül.",
+    "leadAgentTitle": "Elsődleges ügynök",
+    "leadAgentDescription": "Érintsd meg a medált és beszélj. {name} megkapja, amit mondasz, és a saját chatjében válaszol.",
+    "leadAgentNeedsSetup": "{name} még nem állította be a hangot. Másold ezt a promptot, és illeszd be {name} chatjébe. Amit addig mondasz, az mind rá vár.",
+    "leadAgentCopySetupPrompt": "Hangbeállítási prompt másolása",
+    "leadAgentStatusListening": "Elsődleges · Figyel",
+    "leadAgentStatusWebhook": "Elsődleges · Webhook",
+    "leadAgentStatusQueuing": "Elsődleges · Offline sorban áll",
+    "leadAgentStatusVoiceReady": "A hang kész",
+    "leadAgentSentTo": "Elküldve: {name}",
+    "leadAgentSentDelivered": "Elküldve: {name} · Kézbesítve",
+    "leadAgentSentQueued": "Elküldve: {name} · Sorban áll"
 }

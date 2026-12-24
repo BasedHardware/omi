@@ -17836,4 +17836,47 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Nâng cấp để có bản chép lời trên đám mây theo thời gian thực và nhãn người nói, không cần chờ sạc.';
+
+  @override
+  String get leadAgentTitle => 'Agent chính';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Chạm vào Pendant và nói. $name sẽ nhận được những gì bạn nói và trả lời trong cuộc trò chuyện riêng của nó.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name chưa thiết lập giọng nói. Hãy sao chép prompt này và dán cho $name. Mọi thứ bạn nói trước đó sẽ đợi nó.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Sao chép prompt thiết lập giọng nói';
+
+  @override
+  String get leadAgentStatusListening => 'Chính · Đang nghe';
+
+  @override
+  String get leadAgentStatusWebhook => 'Chính · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Chính · Đang xếp hàng khi ngoại tuyến';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Giọng nói đã sẵn sàng';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Đã gửi tới $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Đã gửi tới $name · Đã nhận';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Đã gửi tới $name · Đang chờ';
+  }
 }

@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Pyynnöstä milloin tahansa",
     "phoneHelpOnDemandBody": "Napauta {button} käsitelläksesi heti (kuluttaa akkua).",
     "phoneHelpProTitle": "Välitön Omi Pro:lla",
-    "phoneHelpProBody": "Päivitä saadaksesi reaaliaikaisia pilvilitterointeja ja puhujien tunnisteita ilman latauksen odottamista."
+    "phoneHelpProBody": "Päivitä saadaksesi reaaliaikaisia pilvilitterointeja ja puhujien tunnisteita ilman latauksen odottamista.",
+    "leadAgentTitle": "Pääagentti",
+    "leadAgentDescription": "Napauta riipustasi ja puhu. {name} kuulee, mitä sanot, ja vastaa omassa keskustelussaan.",
+    "leadAgentNeedsSetup": "{name} ei ole vielä ottanut ääntä käyttöön. Kopioi tämä kehote ja liitä se agentille {name}. Kaikki ennen sitä sanomasi jää odottamaan.",
+    "leadAgentCopySetupPrompt": "Kopioi äänen käyttöönoton kehote",
+    "leadAgentStatusListening": "Pääagentti · Kuuntelee",
+    "leadAgentStatusWebhook": "Pääagentti · Webhook",
+    "leadAgentStatusQueuing": "Pääagentti · Jonossa yhteydettömänä",
+    "leadAgentStatusVoiceReady": "Ääni valmis",
+    "leadAgentSentTo": "Lähetetty: {name}",
+    "leadAgentSentDelivered": "Lähetetty: {name} · Toimitettu",
+    "leadAgentSentQueued": "Lähetetty: {name} · Jonossa"
 }

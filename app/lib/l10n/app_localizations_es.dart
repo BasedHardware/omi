@@ -17901,4 +17901,47 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Mejora para obtener transcripciones en la nube en tiempo real y etiquetas de hablante, sin esperar al cargador.';
+
+  @override
+  String get leadAgentTitle => 'Agente principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Toca tu Pendant y habla. $name recibe lo que dices y responde en su propio chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name todavía no ha configurado la voz. Copia este prompt y pégaselo a $name. Todo lo que digas antes de eso quedará en espera.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copiar prompt de configuración de voz';
+
+  @override
+  String get leadAgentStatusListening => 'Principal · Escuchando';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principal · En cola sin conexión';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voz lista';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Enviado a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Enviado a $name · Entregado';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Enviado a $name · En cola';
+  }
 }

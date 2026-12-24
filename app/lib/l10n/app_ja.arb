@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "いつでもオンデマンド",
     "phoneHelpOnDemandBody": "すぐに処理するには{button}をタップしてください（バッテリーを消費します）。",
     "phoneHelpProTitle": "Omi Proなら即時",
-    "phoneHelpProBody": "アップグレードすると、充電を待たずにリアルタイムのクラウド文字起こしと話者ラベルを利用できます。"
+    "phoneHelpProBody": "アップグレードすると、充電を待たずにリアルタイムのクラウド文字起こしと話者ラベルを利用できます。",
+    "leadAgentTitle": "リードエージェント",
+    "leadAgentDescription": "ペンダントをタップして話しかけてください。{name}があなたの言葉を受け取り、専用のチャットで返信します。",
+    "leadAgentNeedsSetup": "{name}はまだ音声をセットアップしていません。このプロンプトをコピーして{name}に貼り付けてください。それまでにお話しした内容は順番待ちになります。",
+    "leadAgentCopySetupPrompt": "音声セットアッププロンプトをコピー",
+    "leadAgentStatusListening": "リード · リスニング中",
+    "leadAgentStatusWebhook": "リード · Webhook",
+    "leadAgentStatusQueuing": "リード · オフラインで待機中",
+    "leadAgentStatusVoiceReady": "音声の準備ができました",
+    "leadAgentSentTo": "送信先: {name}",
+    "leadAgentSentDelivered": "送信先: {name} · 配信済み",
+    "leadAgentSentQueued": "送信先: {name} · 送信待ち"
 }

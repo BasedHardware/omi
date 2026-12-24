@@ -17838,4 +17838,47 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'चार्जरची प्रतीक्षा न करता रिअल-टाइम क्लाउड प्रतिलेखे आणि वक्ता लेबल्ससाठी अपग्रेड करा.';
+
+  @override
+  String get leadAgentTitle => 'मुख्य एजंट';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'तुमच्या पेंडेंटवर टॅप करा आणि बोला. तुम्ही जे म्हणाल ते $name ला मिळते आणि त्याच्या स्वतःच्या चॅटमध्ये त्याचे उत्तर येते.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name कडे व्हॉइस अजून सेटअप झालेली नाही. हा प्रॉम्प्ट कॉपी करून $name कडे पेस्ट करा. त्याआधी तुम्ही जे म्हणाल ते रांगेत राहील.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'व्हॉइस सेटअप प्रॉम्प्ट कॉपी करा';
+
+  @override
+  String get leadAgentStatusListening => 'मुख्य · ऐकत आहे';
+
+  @override
+  String get leadAgentStatusWebhook => 'मुख्य · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'मुख्य · ऑफलाइन रांगेत';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'व्हॉइस तयार आहे';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'पाठवले: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'पाठवले: $name · डिलिव्हर झाले';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'पाठवले: $name · रांगेत';
+  }
 }

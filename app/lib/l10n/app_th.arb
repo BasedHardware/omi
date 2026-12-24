@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "ตามต้องการได้ทุกเมื่อ",
     "phoneHelpOnDemandBody": "แตะ {button} เพื่อดำเนินการทันที (ใช้แบตเตอรี่)",
     "phoneHelpProTitle": "ทันทีด้วย Omi Pro",
-    "phoneHelpProBody": "อัปเกรดเพื่อรับบทถอดความบนคลาวด์แบบเรียลไทม์และป้ายชื่อผู้พูดโดยไม่ต้องรอชาร์จ"
+    "phoneHelpProBody": "อัปเกรดเพื่อรับบทถอดความบนคลาวด์แบบเรียลไทม์และป้ายชื่อผู้พูดโดยไม่ต้องรอชาร์จ",
+    "leadAgentTitle": "เอเจนต์หลัก",
+    "leadAgentDescription": "แตะจี้แล้วพูดได้เลย {name} จะรับสิ่งที่คุณพูดและตอบกลับในแชทของตัวเอง",
+    "leadAgentNeedsSetup": "{name} ยังไม่ได้ตั้งค่าเสียง ให้คัดลอกคำสั่งนี้แล้ววางให้ {name} สิ่งที่คุณพูดก่อนหน้านั้นจะรออยู่",
+    "leadAgentCopySetupPrompt": "คัดลอกคำสั่งตั้งค่าเสียง",
+    "leadAgentStatusListening": "หลัก · กำลังฟัง",
+    "leadAgentStatusWebhook": "หลัก · Webhook",
+    "leadAgentStatusQueuing": "หลัก · จัดคิวขณะออฟไลน์",
+    "leadAgentStatusVoiceReady": "เสียงพร้อมแล้ว",
+    "leadAgentSentTo": "ส่งถึง {name} แล้ว",
+    "leadAgentSentDelivered": "ส่งถึง {name} แล้ว · ส่งสำเร็จ",
+    "leadAgentSentQueued": "ส่งถึง {name} แล้ว · อยู่ในคิว"
 }

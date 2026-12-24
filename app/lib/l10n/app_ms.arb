@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Atas permintaan pada bila-bila masa",
     "phoneHelpOnDemandBody": "Ketuk {button} untuk memproses serta-merta (menggunakan bateri).",
     "phoneHelpProTitle": "Segera dengan Omi Pro",
-    "phoneHelpProBody": "Naik taraf untuk transkrip awan masa nyata dan label pembicara tanpa perlu menunggu pengecasan."
+    "phoneHelpProBody": "Naik taraf untuk transkrip awan masa nyata dan label pembicara tanpa perlu menunggu pengecasan.",
+    "leadAgentTitle": "Ejen Utama",
+    "leadAgentDescription": "Ketuk pendant anda dan bercakap. {name} akan menerima apa yang anda katakan dan membalas dalam chatnya sendiri.",
+    "leadAgentNeedsSetup": "{name} belum menyiapkan suara lagi. Salin gesaan ini dan tampalkan kepada {name}. Apa sahaja yang anda katakan sebelum itu akan menunggu giliran.",
+    "leadAgentCopySetupPrompt": "Salin gesaan persediaan suara",
+    "leadAgentStatusListening": "Utama · Mendengar",
+    "leadAgentStatusWebhook": "Utama · Webhook",
+    "leadAgentStatusQueuing": "Utama · Baris gilir luar talian",
+    "leadAgentStatusVoiceReady": "Suara sedia",
+    "leadAgentSentTo": "Dihantar kepada {name}",
+    "leadAgentSentDelivered": "Dihantar kepada {name} · Diterima",
+    "leadAgentSentQueued": "Dihantar kepada {name} · Dalam baris gilir"
 }

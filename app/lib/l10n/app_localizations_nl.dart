@@ -17894,4 +17894,47 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Upgrade voor realtime cloudtranscripten en sprekerlabels, zonder te wachten tot je telefoon oplaadt.';
+
+  @override
+  String get leadAgentTitle => 'Hoofdagent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tik op je hanger en praat. $name ontvangt wat je zegt en antwoordt in een eigen chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name heeft spraak nog niet ingesteld. Kopieer deze prompt en plak die bij $name. Alles wat je tot die tijd zegt, blijft in de wachtrij.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Prompt voor stemconfiguratie kopiëren';
+
+  @override
+  String get leadAgentStatusListening => 'Hoofd · Luistert';
+
+  @override
+  String get leadAgentStatusWebhook => 'Hoofd · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Hoofd · In wachtrij offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Stem klaar';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Verzonden naar $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Verzonden naar $name · Bezorgd';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Verzonden naar $name · In wachtrij';
+  }
 }

@@ -17835,4 +17835,47 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Täiendage, et saada reaalajas pilves transkriptsioone ja kõnelejate silte ilma laadija ootamiseta.';
+
+  @override
+  String get leadAgentTitle => 'Peamine agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Puudutage oma ripatsit ja rääkige. $name kuuleb, mida te ütlete, ja vastab oma vestluses.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ei ole veel häält seadistanud. Kopeerige see käsk ja kleepige see agendile $name. Kõik, mida enne seda ütlete, jääb ootama.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopeeri häälseadistuse käsk';
+
+  @override
+  String get leadAgentStatusListening => 'Peamine · Kuulab';
+
+  @override
+  String get leadAgentStatusWebhook => 'Peamine · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Peamine · Järjekorras võrguühenduseta';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Hääl valmis';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Saadetud: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Saadetud: $name · Kohale toimetatud';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Saadetud: $name · Järjekorras';
+  }
 }

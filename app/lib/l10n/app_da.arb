@@ -5362,5 +5362,16 @@
     "phoneHelpOnDemandTitle": "På anmodning når som helst",
     "phoneHelpOnDemandBody": "Tryk på {button} for at behandle med det samme (bruger batteri).",
     "phoneHelpProTitle": "Øjeblikkeligt med Omi Pro",
-    "phoneHelpProBody": "Opgrader for udskrifter i skyen i realtid og etiketter for talerne uden at vente på en oplader."
+    "phoneHelpProBody": "Opgrader for udskrifter i skyen i realtid og etiketter for talerne uden at vente på en oplader.",
+    "leadAgentTitle": "Primær agent",
+    "leadAgentDescription": "Tryk på dit vedhæng og tal. {name} modtager, hvad du siger, og svarer i sin egen chat.",
+    "leadAgentNeedsSetup": "{name} har endnu ikke gennemført stemmeopsætning. Kopier denne prompt og indsæt den i chatten med {name}. Alt, hvad du siger inden da, venter.",
+    "leadAgentCopySetupPrompt": "Kopier prompt til stemmeopsætning",
+    "leadAgentStatusListening": "Primær · Lytter",
+    "leadAgentStatusWebhook": "Primær · Webhook",
+    "leadAgentStatusQueuing": "Primær · Sætter i kø offline",
+    "leadAgentStatusVoiceReady": "Stemme klar",
+    "leadAgentSentTo": "Sendt til {name}",
+    "leadAgentSentDelivered": "Sendt til {name} · Leveret",
+    "leadAgentSentQueued": "Sendt til {name} · I kø"
 }

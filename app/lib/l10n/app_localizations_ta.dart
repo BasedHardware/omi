@@ -17989,4 +17989,47 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'சார்ஜருக்காகக் காத்திருக்காமல், நிகழ்நேர கிளவுட் எழுத்துப்பெயர்ப்புகளுக்கும் பேச்சாளர் லேபிள்களுக்கும் மேம்படுத்தவும்.';
+
+  @override
+  String get leadAgentTitle => 'முதன்மை ஏஜென்ட்';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'உங்கள் பதக்கத்தைத் தட்டி பேசுங்கள். நீங்கள் சொல்வதை $name பெற்று, அதன் சொந்த அரட்டையில் பதிலளிக்கும்.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name இன்னும் குரலை அமைத்துக்கொள்ளவில்லை. இந்த வழிமுறையை நகலெடுத்து $name க்கு ஒட்டவும். அதற்கு முன் நீங்கள் சொல்லும் அனைத்தும் காத்திருக்கும்.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'குரல் அமைவு வழிமுறையை நகலெடுக்கவும்';
+
+  @override
+  String get leadAgentStatusListening => 'முதன்மை ஏஜென்ட் · கேட்கிறது';
+
+  @override
+  String get leadAgentStatusWebhook => 'முதன்மை ஏஜென்ட் · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'முதன்மை ஏஜென்ட் · ஆஃப்லைனில் வரிசையில்';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'குரலைப் பெறத் தயார்';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '$name க்கு அனுப்பப்பட்டது';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '$name க்கு அனுப்பப்பட்டது · வந்துசேர்ந்தது';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '$name க்கு அனுப்பப்பட்டது · வரிசையில்';
+  }
 }

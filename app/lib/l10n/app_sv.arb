@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "På begäran när som helst",
     "phoneHelpOnDemandBody": "Tryck på {button} för att bearbeta direkt (drar batteri).",
     "phoneHelpProTitle": "Omedelbar med Omi Pro",
-    "phoneHelpProBody": "Uppgradera för molntranskriptioner i realtid och talaretiketter utan att behöva vänta på en laddare."
+    "phoneHelpProBody": "Uppgradera för molntranskriptioner i realtid och talaretiketter utan att behöva vänta på en laddare.",
+    "leadAgentTitle": "Huvudagent",
+    "leadAgentDescription": "Tryck på ditt hängsmycke och prata. {name} får det du säger och svarar i sin egen chatt.",
+    "leadAgentNeedsSetup": "{name} har inte konfigurerat rösten än. Kopiera den här prompten och klistra in den till {name}. Allt du säger innan dess väntar.",
+    "leadAgentCopySetupPrompt": "Kopiera prompt för röstkonfiguration",
+    "leadAgentStatusListening": "Huvudagent · Lyssnar",
+    "leadAgentStatusWebhook": "Huvudagent · Webhook",
+    "leadAgentStatusQueuing": "Huvudagent · Köar offline",
+    "leadAgentStatusVoiceReady": "Redo att ta emot röst",
+    "leadAgentSentTo": "Skickat till {name}",
+    "leadAgentSentDelivered": "Skickat till {name} · Levererat",
+    "leadAgentSentQueued": "Skickat till {name} · I kö"
 }

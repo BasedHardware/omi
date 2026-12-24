@@ -5355,5 +5355,16 @@
     "phoneHelpOnDemandTitle": "Sesuai permintaan kapan saja",
     "phoneHelpOnDemandBody": "Ketuk {button} untuk memproses langsung (menggunakan baterai).",
     "phoneHelpProTitle": "Instan dengan Omi Pro",
-    "phoneHelpProBody": "Upgrade untuk transkrip cloud real-time dan label pembicara tanpa menunggu pengisi daya."
+    "phoneHelpProBody": "Upgrade untuk transkrip cloud real-time dan label pembicara tanpa menunggu pengisi daya.",
+    "leadAgentTitle": "Agen Utama",
+    "leadAgentDescription": "Ketuk Pendant Anda dan bicara. {name} menerima apa yang Anda ucapkan dan membalas di chatnya sendiri.",
+    "leadAgentNeedsSetup": "{name} belum menyiapkan suara. Salin prompt ini dan tempelkan ke {name}. Apa pun yang Anda ucapkan sebelum itu akan menunggunya.",
+    "leadAgentCopySetupPrompt": "Salin prompt penyiapan suara",
+    "leadAgentStatusListening": "Utama · Mendengarkan",
+    "leadAgentStatusWebhook": "Utama · Webhook",
+    "leadAgentStatusQueuing": "Utama · Mengantre saat offline",
+    "leadAgentStatusVoiceReady": "Suara siap",
+    "leadAgentSentTo": "Terkirim ke {name}",
+    "leadAgentSentDelivered": "Terkirim ke {name} · Diterima",
+    "leadAgentSentQueued": "Terkirim ke {name} · Mengantre"
 }

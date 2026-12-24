@@ -17854,4 +17854,47 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Şarj aletini beklemeden gerçek zamanlı bulut transkriptleri ve konuşmacı etiketleri için yükseltin.';
+
+  @override
+  String get leadAgentTitle => 'Lider Ajan';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Kolyenize dokunun ve konuşun. $name söylediklerinizi alır ve kendi sohbetinde yanıtlar.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name henüz sesi kurmadı. Bu istemi kopyalayın ve şuraya yapıştırın: $name. O zamana kadar söyledikleriniz onu bekler.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Ses kurulum istemini kopyala';
+
+  @override
+  String get leadAgentStatusListening => 'Lider · Dinliyor';
+
+  @override
+  String get leadAgentStatusWebhook => 'Lider · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Lider · Çevrimdışı kuyrukta';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Ses hazır';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Şuna gönderildi: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Şuna gönderildi: $name · Teslim edildi';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Şuna gönderildi: $name · Kuyrukta';
+  }
 }

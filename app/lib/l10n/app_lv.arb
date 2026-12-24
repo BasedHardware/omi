@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Jebkurā laikā pēc pieprasījuma",
     "phoneHelpOnDemandBody": "Pieskarieties {button}, lai apstrādātu nekavējoties (izmanto akumulatoru).",
     "phoneHelpProTitle": "Momentāni ar Omi Pro",
-    "phoneHelpProBody": "Jauniniet, lai iegūtu reāllaika mākoņa transkripcijas un runātāju etiķetes, negaidot tālruņa uzlādi."
+    "phoneHelpProBody": "Jauniniet, lai iegūtu reāllaika mākoņa transkripcijas un runātāju etiķetes, negaidot tālruņa uzlādi.",
+    "leadAgentTitle": "Vadošais aģents",
+    "leadAgentDescription": "Pieskarieties savam kulonam un runājiet. {name} saņem to, ko jūs sakat, un atbild savā čatā.",
+    "leadAgentNeedsSetup": "Balss vēl nav iestatīta {name} pusē. Nokopējiet šo uzvedni un ielīmējiet to {name} čatā. Viss, ko sakat pirms tam, gaidīs savu rindu.",
+    "leadAgentCopySetupPrompt": "Kopēt balss iestatīšanas uzvedni",
+    "leadAgentStatusListening": "Vadošais · Klausās",
+    "leadAgentStatusWebhook": "Vadošais · Webhook",
+    "leadAgentStatusQueuing": "Vadošais · Rindā bezsaistē",
+    "leadAgentStatusVoiceReady": "Balss gatava",
+    "leadAgentSentTo": "Nosūtīts: {name}",
+    "leadAgentSentDelivered": "Nosūtīts: {name} · Piegādāts",
+    "leadAgentSentQueued": "Nosūtīts: {name} · Rindā"
 }

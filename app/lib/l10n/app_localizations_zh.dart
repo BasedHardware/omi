@@ -17524,4 +17524,47 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get phoneHelpProBody => '升级即可获得实时云端文字记录和说话人标签，无需等待充电。';
+
+  @override
+  String get leadAgentTitle => '主导智能体';
+
+  @override
+  String leadAgentDescription(String name) {
+    return '轻点您的吊坠即可说话。$name 会接收您说的话，并在自己的聊天中回复。';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name 尚未设置语音。请复制此提示词并粘贴给 $name。在此之前您说的话都会先等待它。';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => '复制语音设置提示词';
+
+  @override
+  String get leadAgentStatusListening => '主导 · 正在聆听';
+
+  @override
+  String get leadAgentStatusWebhook => '主导 · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => '主导 · 离线排队中';
+
+  @override
+  String get leadAgentStatusVoiceReady => '语音已就绪';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '已发送给 $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '已发送给 $name · 已送达';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '已发送给 $name · 排队中';
+  }
 }

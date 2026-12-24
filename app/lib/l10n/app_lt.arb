@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Bet kada pareikalavus",
     "phoneHelpOnDemandBody": "Palieskite {button}, kad apdorotumėte nedelsiant (naudoja bateriją).",
     "phoneHelpProTitle": "Akimirksniu su Omi Pro",
-    "phoneHelpProBody": "Atnaujinkite, kad gautumėte debesines transkripcijas realiu laiku ir kalbėtojų etiketes, nelaukdami telefono įkrovimo."
+    "phoneHelpProBody": "Atnaujinkite, kad gautumėte debesines transkripcijas realiu laiku ir kalbėtojų etiketes, nelaukdami telefono įkrovimo.",
+    "leadAgentTitle": "Pagrindinis agentas",
+    "leadAgentDescription": "Bakstelėkite pakabuką ir kalbėkite. {name} gaus tai, ką sakote, ir atsakys atskirame pokalbyje.",
+    "leadAgentNeedsSetup": "{name} dar nenustatė balso. Nukopijuokite šią užklausą ir įklijuokite ją {name} pokalbyje. Viskas, ką iki tol sakote, lauks savo eilės.",
+    "leadAgentCopySetupPrompt": "Kopijuoti balso sąrankos užklausą",
+    "leadAgentStatusListening": "Pagrindinis · Klauso",
+    "leadAgentStatusWebhook": "Pagrindinis · Webhook",
+    "leadAgentStatusQueuing": "Pagrindinis · Eilėje neprisijungus",
+    "leadAgentStatusVoiceReady": "Balsas paruoštas",
+    "leadAgentSentTo": "Išsiųsta: {name}",
+    "leadAgentSentDelivered": "Išsiųsta: {name} · Pristatyta",
+    "leadAgentSentQueued": "Išsiųsta: {name} · Eilėje"
 }

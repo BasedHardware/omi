@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "कभी भी मांग पर",
     "phoneHelpOnDemandBody": "तुरंत प्रोसेस करने के लिए {button} टैप करें (बैटरी का उपयोग होता है)।",
     "phoneHelpProTitle": "Omi Pro के साथ तुरंत",
-    "phoneHelpProBody": "चार्जर का इंतज़ार किए बिना रीयल-टाइम क्लाउड प्रतिलेख और स्पीकर लेबल पाने के लिए अपग्रेड करें।"
+    "phoneHelpProBody": "चार्जर का इंतज़ार किए बिना रीयल-टाइम क्लाउड प्रतिलेख और स्पीकर लेबल पाने के लिए अपग्रेड करें।",
+    "leadAgentTitle": "लीड एजेंट",
+    "leadAgentDescription": "अपने पेंडेंट को टैप करें और बोलें। {name} आपकी बात सुनता है और अपनी अलग चैट में जवाब देता है।",
+    "leadAgentNeedsSetup": "{name} ने अभी तक वॉइस सेटअप नहीं किया है। यह प्रॉम्प्ट कॉपी करें और इसे {name} की चैट में पेस्ट करें। उससे पहले आप जो भी कहेंगे, वह इंतज़ार करेगा।",
+    "leadAgentCopySetupPrompt": "वॉइस सेटअप प्रॉम्प्ट कॉपी करें",
+    "leadAgentStatusListening": "लीड · सुन रहा है",
+    "leadAgentStatusWebhook": "लीड · Webhook",
+    "leadAgentStatusQueuing": "लीड · ऑफ़लाइन कतार में",
+    "leadAgentStatusVoiceReady": "वॉइस तैयार है",
+    "leadAgentSentTo": "{name} को भेजा गया",
+    "leadAgentSentDelivered": "{name} को भेजा गया · पहुँच गया",
+    "leadAgentSentQueued": "{name} को भेजा गया · कतार में"
 }

@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "На запит будь-коли",
     "phoneHelpOnDemandBody": "Торкніться {button}, щоб обробити одразу (використовує батарею).",
     "phoneHelpProTitle": "Миттєво з Omi Pro",
-    "phoneHelpProBody": "Оновіть, щоб отримувати хмарні транскрипти в реальному часі та мітки спікерів без очікування зарядки."
+    "phoneHelpProBody": "Оновіть, щоб отримувати хмарні транскрипти в реальному часі та мітки спікерів без очікування зарядки.",
+    "leadAgentTitle": "Головний агент",
+    "leadAgentDescription": "Торкніться підвіски та говоріть. {name} отримає те, що ви скажете, і відповість у власному чаті.",
+    "leadAgentNeedsSetup": "{name} ще не налаштував голос. Скопіюйте цей запит і вставте його в {name}. Усе, що ви скажете до того часу, чекатиме на нього.",
+    "leadAgentCopySetupPrompt": "Копіювати запит на налаштування голосу",
+    "leadAgentStatusListening": "Головний · Слухає",
+    "leadAgentStatusWebhook": "Головний · Webhook",
+    "leadAgentStatusQueuing": "Головний · Офлайн, у черзі",
+    "leadAgentStatusVoiceReady": "Голос готовий",
+    "leadAgentSentTo": "Надіслано до {name}",
+    "leadAgentSentDelivered": "Надіслано до {name} · Доставлено",
+    "leadAgentSentQueued": "Надіслано до {name} · У черзі"
 }

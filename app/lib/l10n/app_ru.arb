@@ -5355,5 +5355,16 @@
     "phoneHelpOnDemandTitle": "По запросу в любое время",
     "phoneHelpOnDemandBody": "Нажмите {button}, чтобы обработать сразу (расходует батарею).",
     "phoneHelpProTitle": "Мгновенно с Omi Pro",
-    "phoneHelpProBody": "Улучшите тариф для облачных расшифровок в реальном времени и меток спикеров — без ожидания зарядки."
+    "phoneHelpProBody": "Улучшите тариф для облачных расшифровок в реальном времени и меток спикеров — без ожидания зарядки.",
+    "leadAgentTitle": "Главный агент",
+    "leadAgentDescription": "Коснитесь кулона и говорите. {name} получает то, что вы говорите, и отвечает в собственном чате.",
+    "leadAgentNeedsSetup": "Голос для {name} ещё не настроен. Скопируйте этот запрос и вставьте его в чат с {name}. Всё, что вы скажете до этого, будет ждать.",
+    "leadAgentCopySetupPrompt": "Копировать запрос для настройки голоса",
+    "leadAgentStatusListening": "Главный агент · Слушает",
+    "leadAgentStatusWebhook": "Главный агент · Webhook",
+    "leadAgentStatusQueuing": "Главный агент · В очереди (офлайн)",
+    "leadAgentStatusVoiceReady": "Готов к приёму голоса",
+    "leadAgentSentTo": "Отправлено {name}",
+    "leadAgentSentDelivered": "Отправлено {name} · Доставлено",
+    "leadAgentSentQueued": "Отправлено {name} · В очереди"
 }

@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "La cerere, oricând",
     "phoneHelpOnDemandBody": "Apasă {button} pentru a procesa imediat (consumă baterie).",
     "phoneHelpProTitle": "Instant cu Omi Pro",
-    "phoneHelpProBody": "Fă upgrade pentru transcrieri în cloud în timp real și etichete vorbitorilor, fără să aștepți încărcătorul."
+    "phoneHelpProBody": "Fă upgrade pentru transcrieri în cloud în timp real și etichete vorbitorilor, fără să aștepți încărcătorul.",
+    "leadAgentTitle": "Agent principal",
+    "leadAgentDescription": "Atinge pandantivul și vorbește. {name} primește ce spui și răspunde în chatul său.",
+    "leadAgentNeedsSetup": "{name} nu a configurat încă vocea. Copiază acest prompt și lipește-l în chatul cu {name}. Orice spui până atunci așteaptă.",
+    "leadAgentCopySetupPrompt": "Copiază promptul de configurare a vocii",
+    "leadAgentStatusListening": "Agent principal · Ascultă",
+    "leadAgentStatusWebhook": "Agent principal · Webhook",
+    "leadAgentStatusQueuing": "Agent principal · În coadă offline",
+    "leadAgentStatusVoiceReady": "Pregătit pentru voce",
+    "leadAgentSentTo": "Trimis către {name}",
+    "leadAgentSentDelivered": "Trimis către {name} · Livrat",
+    "leadAgentSentQueued": "Trimis către {name} · În coadă"
 }

@@ -5355,5 +5355,16 @@
     "phoneHelpOnDemandTitle": "Talep üzerine, dilediğiniz an",
     "phoneHelpOnDemandBody": "Hemen işlemek için {button} düğmesine dokunun (pili kullanır).",
     "phoneHelpProTitle": "Omi Pro ile anlık",
-    "phoneHelpProBody": "Şarj aletini beklemeden gerçek zamanlı bulut transkriptleri ve konuşmacı etiketleri için yükseltin."
+    "phoneHelpProBody": "Şarj aletini beklemeden gerçek zamanlı bulut transkriptleri ve konuşmacı etiketleri için yükseltin.",
+    "leadAgentTitle": "Lider Ajan",
+    "leadAgentDescription": "Kolyenize dokunun ve konuşun. {name} söylediklerinizi alır ve kendi sohbetinde yanıtlar.",
+    "leadAgentNeedsSetup": "{name} henüz sesi kurmadı. Bu istemi kopyalayın ve şuraya yapıştırın: {name}. O zamana kadar söyledikleriniz onu bekler.",
+    "leadAgentCopySetupPrompt": "Ses kurulum istemini kopyala",
+    "leadAgentStatusListening": "Lider · Dinliyor",
+    "leadAgentStatusWebhook": "Lider · Webhook",
+    "leadAgentStatusQueuing": "Lider · Çevrimdışı kuyrukta",
+    "leadAgentStatusVoiceReady": "Ses hazır",
+    "leadAgentSentTo": "Şuna gönderildi: {name}",
+    "leadAgentSentDelivered": "Şuna gönderildi: {name} · Teslim edildi",
+    "leadAgentSentQueued": "Şuna gönderildi: {name} · Kuyrukta"
 }

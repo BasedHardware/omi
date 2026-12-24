@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "לפי דרישה, בכל עת",
     "phoneHelpOnDemandBody": "הקש על {button} לעיבוד מיידי (צורך סוללה).",
     "phoneHelpProTitle": "מיידי עם Omi Pro",
-    "phoneHelpProBody": "שדרג לקבלת תמלולי ענן בזמן אמת ותוויות דובר, בלי לחכות למטען."
+    "phoneHelpProBody": "שדרג לקבלת תמלולי ענן בזמן אמת ותוויות דובר, בלי לחכות למטען.",
+    "leadAgentTitle": "סוכן ראשי",
+    "leadAgentDescription": "הקש על התליון ודבר. {name} מקבל את מה שאתה אומר ועונה בצ'אט משלו.",
+    "leadAgentNeedsSetup": "{name} עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל {name}. כל מה שתגיד לפני כן ימתין לו.",
+    "leadAgentCopySetupPrompt": "העתק פרומפט הגדרת קול",
+    "leadAgentStatusListening": "ראשי · מאזין",
+    "leadAgentStatusWebhook": "ראשי · Webhook",
+    "leadAgentStatusQueuing": "ראשי · בתור אופליין",
+    "leadAgentStatusVoiceReady": "הקול מוכן",
+    "leadAgentSentTo": "נשלח אל {name}",
+    "leadAgentSentDelivered": "נשלח אל {name} · נמסר",
+    "leadAgentSentQueued": "נשלח אל {name} · בתור"
 }

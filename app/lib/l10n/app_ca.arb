@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "A petició en qualsevol moment",
     "phoneHelpOnDemandBody": "Toqueu {button} per processar-ho immediatament (utilitza la bateria).",
     "phoneHelpProTitle": "Instantani amb Omi Pro",
-    "phoneHelpProBody": "Actualitzeu per obtenir transcripcions al núvol en temps real i etiquetes d'orador sense haver d'esperar el carregador."
+    "phoneHelpProBody": "Actualitzeu per obtenir transcripcions al núvol en temps real i etiquetes d'orador sense haver d'esperar el carregador.",
+    "leadAgentTitle": "Agent principal",
+    "leadAgentDescription": "Toqueu el penjoll i parleu. {name} rep el que dieu i respon al seu propi xat.",
+    "leadAgentNeedsSetup": "{name} encara no ha configurat la veu. Copieu aquesta indicació i enganxeu-la a {name}. Tot el que dieu abans queda a l'espera.",
+    "leadAgentCopySetupPrompt": "Copiar indicació de configuració de veu",
+    "leadAgentStatusListening": "Principal · Escoltant",
+    "leadAgentStatusWebhook": "Principal · Webhook",
+    "leadAgentStatusQueuing": "Principal · A la cua fora de línia",
+    "leadAgentStatusVoiceReady": "Veu a punt",
+    "leadAgentSentTo": "Enviat a {name}",
+    "leadAgentSentDelivered": "Enviat a {name} · Lliurat",
+    "leadAgentSentQueued": "Enviat a {name} · A la cua"
 }

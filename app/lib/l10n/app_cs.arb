@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Na vyžádání kdykoli",
     "phoneHelpOnDemandBody": "Klepnutím na {button} spustíte okamžité zpracování (spotřebovává baterii).",
     "phoneHelpProTitle": "Okamžitě s Omi Pro",
-    "phoneHelpProBody": "Upgradujte pro přepisy v cloudu v reálném čase a štítky mluvčích bez čekání na nabíječku."
+    "phoneHelpProBody": "Upgradujte pro přepisy v cloudu v reálném čase a štítky mluvčích bez čekání na nabíječku.",
+    "leadAgentTitle": "Hlavní agent",
+    "leadAgentDescription": "Klepněte na přívěsek a mluvte. {name} dostává to, co říkáte, a odpovídá ve vlastním chatu.",
+    "leadAgentNeedsSetup": "{name} ještě nemá nastavený hlas. Zkopírujte tuto výzvu a vložte ji do chatu s {name}. Vše, co řeknete předtím, bude čekat.",
+    "leadAgentCopySetupPrompt": "Kopírovat výzvu pro nastavení hlasu",
+    "leadAgentStatusListening": "Hlavní · Poslouchá",
+    "leadAgentStatusWebhook": "Hlavní · Webhook",
+    "leadAgentStatusQueuing": "Hlavní · Čeká offline",
+    "leadAgentStatusVoiceReady": "Hlas je připraven",
+    "leadAgentSentTo": "Odesláno agentovi {name}",
+    "leadAgentSentDelivered": "Odesláno agentovi {name} · Doručeno",
+    "leadAgentSentQueued": "Odesláno agentovi {name} · Ve frontě"
 }

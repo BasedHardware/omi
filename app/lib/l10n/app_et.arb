@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "Nõudmisel igal ajal",
     "phoneHelpOnDemandBody": "Puudutage {button}, et töödelda kohe (kulutab akut).",
     "phoneHelpProTitle": "Kohene Omi Pro-ga",
-    "phoneHelpProBody": "Täiendage, et saada reaalajas pilves transkriptsioone ja kõnelejate silte ilma laadija ootamiseta."
+    "phoneHelpProBody": "Täiendage, et saada reaalajas pilves transkriptsioone ja kõnelejate silte ilma laadija ootamiseta.",
+    "leadAgentTitle": "Peamine agent",
+    "leadAgentDescription": "Puudutage oma ripatsit ja rääkige. {name} kuuleb, mida te ütlete, ja vastab oma vestluses.",
+    "leadAgentNeedsSetup": "{name} ei ole veel häält seadistanud. Kopeerige see käsk ja kleepige see agendile {name}. Kõik, mida enne seda ütlete, jääb ootama.",
+    "leadAgentCopySetupPrompt": "Kopeeri häälseadistuse käsk",
+    "leadAgentStatusListening": "Peamine · Kuulab",
+    "leadAgentStatusWebhook": "Peamine · Webhook",
+    "leadAgentStatusQueuing": "Peamine · Järjekorras võrguühenduseta",
+    "leadAgentStatusVoiceReady": "Hääl valmis",
+    "leadAgentSentTo": "Saadetud: {name}",
+    "leadAgentSentDelivered": "Saadetud: {name} · Kohale toimetatud",
+    "leadAgentSentQueued": "Saadetud: {name} · Järjekorras"
 }

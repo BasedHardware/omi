@@ -17833,4 +17833,47 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get phoneHelpProBody =>
       'Inovujte kvôli prepisom v cloude v reálnom čase a menovkám rečníkov bez čakania na nabíjačku.';
+
+  @override
+  String get leadAgentTitle => 'Hlavný agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Klepnite na prívesok a hovorte. $name prijíma to, čo hovoríte, a odpovedá vo vlastnom chate.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Hlas pre $name ešte nie je nastavený. Skopírujte túto výzvu a prilepte ju do $name. Všetko, čo poviete dovtedy, počká.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopírovať výzvu na nastavenie hlasu';
+
+  @override
+  String get leadAgentStatusListening => 'Hlavný agent · Počúva';
+
+  @override
+  String get leadAgentStatusWebhook => 'Hlavný agent · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Hlavný agent · Vo fronte (offline)';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Pripravený na prijímanie hlasu';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Odoslané agentovi $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Odoslané agentovi $name · Doručené';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Odoslané agentovi $name · Vo fronte';
+  }
 }

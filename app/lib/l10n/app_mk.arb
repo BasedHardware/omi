@@ -12794,5 +12794,16 @@
     "phoneHelpOnDemandTitle": "По барање во секое време",
     "phoneHelpOnDemandBody": "Допрете {button} за веднаш обработка (користи батерија).",
     "phoneHelpProTitle": "Моментално со Omi Pro",
-    "phoneHelpProBody": "Надградете за транскрипти во облакот во реално време и ознаки за говорници, без да чекате полнење."
+    "phoneHelpProBody": "Надградете за транскрипти во облакот во реално време и ознаки за говорници, без да чекате полнење.",
+    "leadAgentTitle": "Водечки агент",
+    "leadAgentDescription": "Допрете го вашиот привесок и зборувајте. {name} го добива она што го велите и одговара во својот чет.",
+    "leadAgentNeedsSetup": "Гласот сè уште не е подесен кај {name}. Копирајте го ова упатство и залепете го кај {name}. Сè што ќе кажете до тогаш чека на ред.",
+    "leadAgentCopySetupPrompt": "Копирај упатство за гласовно подесување",
+    "leadAgentStatusListening": "Водечки · Слуша",
+    "leadAgentStatusWebhook": "Водечки · Webhook",
+    "leadAgentStatusQueuing": "Водечки · Чека офлайн",
+    "leadAgentStatusVoiceReady": "Гласот е подготвен",
+    "leadAgentSentTo": "Испратено до {name}",
+    "leadAgentSentDelivered": "Испратено до {name} · Доставено",
+    "leadAgentSentQueued": "Испратено до {name} · На чекање"
 }

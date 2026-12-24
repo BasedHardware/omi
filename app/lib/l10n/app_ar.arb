@@ -5320,5 +5320,16 @@
     "phoneHelpOnDemandTitle": "عند الطلب في أي وقت",
     "phoneHelpOnDemandBody": "اضغط {button} للمعالجة فورًا (يستهلك البطارية).",
     "phoneHelpProTitle": "فوري مع Omi Pro",
-    "phoneHelpProBody": "قم بالترقية للحصول على نصوص سحابية في الوقت الفعلي وتسميات للمتحدثين دون انتظار الشاحن."
+    "phoneHelpProBody": "قم بالترقية للحصول على نصوص سحابية في الوقت الفعلي وتسميات للمتحدثين دون انتظار الشاحن.",
+    "leadAgentTitle": "الوكيل الرئيسي",
+    "leadAgentDescription": "انقر على قلادتك وتحدث. يتلقى {name} ما تقوله ويرد في محادثته الخاصة.",
+    "leadAgentNeedsSetup": "{name} لم يقم بإعداد الصوت بعد. انسخ هذا الأمر والصقه إلى {name}. أي شيء تقوله قبل ذلك سيبقى في الانتظار.",
+    "leadAgentCopySetupPrompt": "نسخ أمر إعداد الصوت",
+    "leadAgentStatusListening": "رئيسي · يستمع",
+    "leadAgentStatusWebhook": "رئيسي · Webhook",
+    "leadAgentStatusQueuing": "رئيسي · قيد الانتظار دون اتصال",
+    "leadAgentStatusVoiceReady": "الصوت جاهز",
+    "leadAgentSentTo": "أُرسل إلى {name}",
+    "leadAgentSentDelivered": "أُرسل إلى {name} · تم التسليم",
+    "leadAgentSentQueued": "أُرسل إلى {name} · في قائمة الانتظار"
 }
