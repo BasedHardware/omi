@@ -2144,6 +2144,21 @@ def _prepare_conversation_from_segments(
     raise HTTPException(status_code=409, detail='Continuation uploads are not enabled')
 
 
+def _remove_deleted_upload_or_retry(uid: str, conversation_id: str) -> None:
+    """Answer ``deleted`` only once the row is gone or hidden.
+
+    A delete recorded under the client session id does not hide the row, so a failed or
+    unreadable check answers the retryable 503 and the next attempt looks again.
+    """
+    try:
+        row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['deleted'])
+        if row is not None and not row.get('deleted'):
+            remove_deleted_upload(uid, conversation_id)
+    except Exception as error:
+        logger.warning('from_segments_tombstoned_cleanup_failed')
+        raise retryable_processing_response('from_segments_processing_in_flight') from error
+
+
 def _ingest_conversation_from_segments(
     uid: str,
     request: CreateConversationFromTranscriptRequest,
@@ -2231,10 +2246,11 @@ def _ingest_conversation_from_segments(
         # this guard deliberately does not transact across the two collections.
         # A live conversation deleted elsewhere is tombstoned under its raw
         # client session id (the ws doc id), not this derived uuid5 — check both.
-        if conversation_tombstones.is_deleted(uid, conversation_id) or conversation_tombstones.is_deleted(
-            uid, request.client_session_id
-        ):
+        row_deleted = conversation_tombstones.is_deleted(uid, conversation_id)
+        if row_deleted or conversation_tombstones.is_deleted(uid, request.client_session_id):
             logger.info('from_segments_tombstoned_reject')
+            if not row_deleted:
+                _remove_deleted_upload_or_retry(uid, conversation_id)
             return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
         existing_conversation = read_product_conversation(
             conversations_db.get_conversation,
@@ -2497,10 +2513,7 @@ def _process_from_segments_inline(
             suppress_id = request.client_session_id
         if suppress_id is not None:
             logger.info('from_segments_tombstoned_suppress')
-            try:
-                remove_deleted_upload(uid, conversation.id)
-            except Exception:
-                logger.warning('from_segments_tombstoned_cleanup_failed')
+            _remove_deleted_upload_or_retry(uid, conversation.id)
             return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
 
         lifecycle_service.persist_processed_conversation(
@@ -2593,11 +2606,15 @@ async def _await_from_segments(
         expired = time.monotonic() >= deadline
         if conversation is None or conversation.get('deleted') or finished or expired:
             # A delete can be committed while the row is still there, under either identity.
-            if (
-                (conversation or {}).get('deleted')
-                or await run_blocking(db_executor, conversation_tombstones.is_deleted, uid, conversation_id)
-                or await run_blocking(db_executor, conversation_tombstones.is_deleted, uid, request.client_session_id)
+            deleted = (conversation or {}).get('deleted') or await run_blocking(
+                db_executor, conversation_tombstones.is_deleted, uid, conversation_id
+            )
+            if not deleted and await run_blocking(
+                db_executor, conversation_tombstones.is_deleted, uid, request.client_session_id
             ):
+                await run_blocking(db_executor, _remove_deleted_upload_or_retry, uid, conversation_id)
+                deleted = True
+            if deleted:
                 return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
             if finished:
                 return await run_blocking(db_executor, _replay_from_segments, uid, conversation, request)

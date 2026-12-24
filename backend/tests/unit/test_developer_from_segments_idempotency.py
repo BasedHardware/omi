@@ -1250,6 +1250,7 @@ def test_deleted_ack_also_matches_raw_session_id_tombstone(monkeypatch):
     process = MagicMock()
     monkeypatch.setattr(conversations_db, 'get_conversation', read)
     monkeypatch.setattr(developer, 'process_conversation', process)
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', MagicMock(return_value=None))
     response = developer._create_conversation_from_segments('uid1', _request(client_session_id='raw-ws-doc-id'))
     assert response.status == 'deleted'
     assert response.id == developer._from_segments_conversation_id('uid1', 'raw-ws-doc-id')
@@ -1295,6 +1296,7 @@ def test_pre_persist_tombstone_check_suppresses_delete_race_winner(monkeypatch):
     # The admission path's create-if-absent must stay hermetic: stub the whole
     # admission so the race window is simulated without Firestore.
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', MagicMock(return_value={}))
     monkeypatch.setattr(conversations_db, 'delete_conversation', lambda uid, key: purged.append(key))
     response = developer._create_conversation_from_segments('uid1', _request(client_session_id='race-session'))
     assert response.status == 'deleted'

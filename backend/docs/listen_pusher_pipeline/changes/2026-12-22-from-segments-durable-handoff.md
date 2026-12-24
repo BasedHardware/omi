@@ -23,4 +23,5 @@ Behaviour that now matches every other finalized conversation: apps that trigger
 on conversation creation receive uploaded recordings, and a failed job is retried
 or dead-lettered instead of deleting the uploaded row. An upload deleted
 by its session id is erased, by the job or by an inline request. Under a legal hold the row
-is hidden and kept instead. If the hold cannot be read, nothing is erased; the job retries.
+is hidden and kept instead. If the hold cannot be read, nothing is erased: the job
+retries, and the request answers the 503 instead of `deleted` until the row is gone or hidden.

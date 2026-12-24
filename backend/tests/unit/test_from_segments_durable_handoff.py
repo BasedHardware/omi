@@ -37,6 +37,10 @@ class Store:
     def get(self, _uid, conversation_id, **_kwargs):
         return copy.deepcopy(self.rows.get(conversation_id))
 
+    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure):
+        assert legal_hold_deferred and not arm_erasure
+        self.rows[conversation_id]['deleted'] = True
+
     def request_finalization(self, _uid, conversation_id, **kwargs):
         if self.unavailable:
             raise self.unavailable
@@ -69,6 +73,10 @@ def store(monkeypatch):
     monkeypatch.setattr(developer.lifecycle_service, 'create_unadmitted_conversation', store.create)
     monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', store.request_finalization)
     monkeypatch.setattr(conversations_db, 'get_conversation', store.get)
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', store.get)
+    monkeypatch.setattr(conversations_db, 'delete_conversation', lambda _uid, cid: store.rows.pop(cid, None))
+    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', lambda _uid: None)
+    monkeypatch.setattr(deleted_upload.conversation_tombstones, 'accept_deletion', store.hide)
     monkeypatch.setattr(
         developer.conversation_tombstones, 'is_deleted', lambda _uid, identity: identity in store.tombstones
     )
@@ -222,57 +230,72 @@ def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store
     assert response.json()['status'] == 'deleted'
 
 
-async def _finalize_deleted_upload(store, _client, _monkeypatch):
+HOLD_ERRORS = {
+    'none': None,
+    'active': legal_holds.LegalHoldActive('held'),
+    'unreadable': legal_holds.LegalHoldAuthorityUnavailable('down'),
+}
+
+
+def _set_hold(monkeypatch, hold):
+    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', MagicMock(side_effect=HOLD_ERRORS[hold]))
+
+
+def _row_after(store, hold):
+    """What a delete leaves: nothing without a hold, a hidden row under one, the untouched row if unreadable."""
+    rows = [bool(row.get('deleted')) for row in store.rows.values()]
+    assert rows == {'none': [], 'active': [True], 'unreadable': [False]}[hold]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('hold', list(HOLD_ERRORS))
+async def test_finalization_job_erases_a_deleted_upload_unless_a_hold_may_retain_it(store, monkeypatch, hold):
+    _set_hold(monkeypatch, hold)
     store.tombstones.add('session-1')
     store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
-    disposition, _data, _conversation = await finalizer._load_admitted_conversation(
-        'uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE
-    )
-    assert disposition == finalizer.ConversationFinalizationDisposition.fenced
+    load = finalizer._load_admitted_conversation('uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE)
+
+    if hold == 'unreadable':
+        with pytest.raises(legal_holds.LegalHoldAuthorityUnavailable):  # the job retries
+            await load
+    else:
+        assert (await load)[0] == finalizer.ConversationFinalizationDisposition.fenced
+    _row_after(store, hold)
 
 
-async def _upload_deleted_during_inline_notes(store, client, monkeypatch):
-    monkeypatch.setattr(developer, 'has_byok_keys', lambda: True)
-    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
-    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', store.create)
+@pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
+@pytest.mark.parametrize('hold', list(HOLD_ERRORS))
+def test_upload_answers_deleted_only_once_its_row_is_gone_or_hidden(store, client, monkeypatch, inline, hold):
+    """The delete is recorded under the client session id only, which does not hide the row."""
+    _set_hold(monkeypatch, hold)
     persist = MagicMock()
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persist)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', store.create)
+    monkeypatch.setattr(developer, 'has_byok_keys', lambda: inline)
+    if inline:
+        monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
 
     def process(_uid, _language, conversation, **_kwargs):
         store.tombstones.add('session-1')
         return conversation
 
+    def finish_and_delete(_conversation_id):
+        store.finish()
+        store.tombstones.add('session-1')
+
     developer.process_conversation.side_effect = process
-    assert client.post(PATH, json=_body()).json()['status'] == 'deleted'
+    store.after_admit = finish_and_delete
+
+    for attempt_hold in (hold, 'active' if hold == 'unreadable' else hold):  # the retry can read the hold
+        _set_hold(monkeypatch, attempt_hold)
+        response = client.post(PATH, json=_body())
+        if attempt_hold == 'unreadable':
+            assert response.status_code == 503
+            assert response.headers['Retry-After']
+        else:
+            assert response.json()['status'] == 'deleted'
+        _row_after(store, attempt_hold)
     persist.assert_not_called()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('remove', [_finalize_deleted_upload, _upload_deleted_during_inline_notes])
-@pytest.mark.parametrize('hold', ['none', 'active', 'unreadable'])
-async def test_a_deleted_upload_is_erased_unless_a_legal_hold_may_retain_it(store, client, monkeypatch, remove, hold):
-    error = {
-        'none': None,
-        'active': legal_holds.LegalHoldActive('held'),
-        'unreadable': legal_holds.LegalHoldAuthorityUnavailable('down'),
-    }[hold]
-    erase, hide = MagicMock(), MagicMock()
-    monkeypatch.setattr(conversations_db, 'delete_conversation', erase)
-    monkeypatch.setattr(deleted_upload.conversation_tombstones, 'accept_deletion', hide)
-    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', MagicMock(side_effect=error))
-
-    if hold == 'unreadable' and remove is _finalize_deleted_upload:
-        with pytest.raises(legal_holds.LegalHoldAuthorityUnavailable):  # the job retries
-            await remove(store, client, monkeypatch)
-    else:
-        await remove(store, client, monkeypatch)
-
-    [conversation_id] = store.rows
-    assert [call.args for call in erase.call_args_list] == ([('uid1', conversation_id)] if hold == 'none' else [])
-    if hold == 'active':
-        hide.assert_called_once_with('uid1', conversation_id, legal_hold_deferred=True, arm_erasure=False)
-    else:
-        hide.assert_not_called()
 
 
 def test_an_upload_no_retry_can_match_waits_for_its_notes(store, client, monkeypatch):
