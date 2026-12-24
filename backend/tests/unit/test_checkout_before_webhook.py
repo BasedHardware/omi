@@ -165,9 +165,12 @@ def test_probe_outage_still_allows_checkout(buyer):
     buyer.create.assert_called_once()
 
 
-def test_deleting_owner_never_publishes_session(buyer, monkeypatch):
-    deleting = MagicMock(side_effect=[False, False, True])
-    monkeypatch.setattr(checkout_intents, 'account_deletion_blocks_user_work', deleting)
+def test_deleting_owner_never_publishes_session(buyer):
+    def accept_deletion(**kwargs):
+        buyer.store.rows['account_deletions', UID] = {'wipe_status': 'pending'}
+        return buyer.create.return_value
+
+    buyer.create.side_effect = accept_deletion
     assert buy(buyer).status_code == 409
     assert not buyer.store.rows['users', UID][checkout_intents.FIELD].get('session')
 

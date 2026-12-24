@@ -5,8 +5,8 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
-from database._client import get_firestore_client, run_transactional
-from database.account_deletion_marker import account_deletion_blocks_user_work
+from database._client import get_data_plane_firestore_client, run_transactional
+from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
 
 FIELD = 'stripe_checkout_intent'
 
@@ -25,13 +25,15 @@ def intent(
     firestore_client: Any = None,
 ) -> dict[str, Any]:
     """Reserve before Stripe I/O and publish only into the same, still-live profile."""
-    if account_deletion_blocks_user_work(uid, firestore_client=firestore_client, fresh=True):
-        raise AccountChanged
-    client = firestore_client or get_firestore_client()
+    client = firestore_client or get_data_plane_firestore_client()
     ref = client.collection('users').document(uid)
 
     @firestore.transactional
     def update(transaction: Any) -> dict[str, Any]:
+        try:
+            require_active_account(transaction, client, uid)
+        except ConversationEffectFenced as error:
+            raise AccountChanged from error
         snap = ref.get(field_paths=[FIELD, 'stripe_customer_id'], transaction=transaction)
         data = snap.to_dict() or {}
         if not snap.exists or data.get('stripe_customer_id') != billing_customer:
