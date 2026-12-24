@@ -95,3 +95,62 @@ def test_sweep_drains_a_go_written_marker_and_keeps_every_live_part(client, monk
     assert [segment for part in parsed.decode(owner) for segment in part] == data['segments']
     # A second sweep has nothing left to delete.
     assert retirement.sweep_due_parts(datetime.now(timezone.utc), firestore_client=client) == 0
+
+
+def test_a_full_go_written_queue_drains_with_the_write_switch_off(client, monkeypatch):
+    """Go keeps saving a conversation already in parts while the write switch is off, and each late
+    line queues the part it replaces. Reclamation does not wait for the write switch, so a queue Go
+    filled to its 128-part limit drains and the next retirement fits again."""
+    from config.conversations_v3 import multipart_transcript_reclamation_enabled
+    from database import transcript_multipart as tm
+    from database import transcript_part_retirement as retirement
+    from utils import encryption
+
+    monkeypatch.delenv('CONVERSATIONS_V3_MULTIPART_WRITES', raising=False)
+    monkeypatch.delenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', raising=False)
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_RECLAIM', 'on')
+    assert multipart_transcript_reclamation_enabled()
+
+    data = json.loads(VECTOR.read_text())
+    monkeypatch.setattr(encryption, 'ENCRYPTION_SECRET', data['secret'].encode())
+    monkeypatch.setattr(encryption, '_DERIVED_KEY_CACHE', {})
+    owner, cid = data['owner'], data['conversation_id']
+    manifest = _unwire(data['manifest'])
+    card = client.collection('users').document(owner).collection('conversations').document(cid)
+    parts = card.collection(tm.COLLECTION)
+    card.set(
+        {
+            'id': cid,
+            'transcript_segments': manifest,
+            'transcript_parts_present': True,
+            retirement.TRACKED_FIELD: data['tracked'],
+        }
+    )
+    for encoded in data['parts_b64']:
+        blob = base64.b64decode(encoded)
+        parts.document(tm.part_id(blob)).set({'blob': blob})
+    # The vector's retired part and the parts earlier late lines replaced: a full queue.
+    retired = list(data['retired'])
+    while len(retired) < retirement.MAX_QUEUED_PARTS:
+        key = tm.part_id(f'replaced-{len(retired)}'.encode())
+        parts.document(key).set({'blob': b'replaced'})
+        retired.append(key)
+    aged = datetime.now(timezone.utc) - retirement.GRACE - timedelta(minutes=1)
+    marker_ref = parts.document(retirement.MARKER_ID)
+    marker_ref.set({'parts': dict.fromkeys(retired, aged), retirement.DUE_FIELD: aged})
+
+    removed = 0
+    for _ in range(8):
+        removed += retirement.sweep_due_parts(datetime.now(timezone.utc), firestore_client=client)
+        if not marker_ref.get().exists:
+            break
+    assert removed == retirement.MAX_QUEUED_PARTS
+    assert not marker_ref.get().exists
+    live = set(manifest['parts'])
+    assert {doc.id for doc in parts.list_documents() if doc.get().exists} == live
+
+    @firestore.transactional
+    def plan(tx):
+        return retirement.plan_marker(tx, card, frozenset({tm.part_id(b'the next late line')}))
+
+    assert plan(client.transaction()).new_parts == 1
