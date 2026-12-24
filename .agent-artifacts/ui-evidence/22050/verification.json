@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "issue": 20956,
+  "pull_request": 22050,
+  "evidence_class": "LOCAL_EMULATOR_DEV",
+  "activation_eligible": false,
+  "validation_main_revision": "eca9a02ea617b574e9565095fec1c19cc3b9330f",
+  "production_source_sha256": {
+    "desktop/macos/Desktop/Sources/APIClient.swift": "e788cf9bc33adfc4d2c5e4f7dfbd714a20737f0b0b243c59681115a6103b0e9a",
+    "desktop/macos/Desktop/Sources/DesktopAutomationBridge.swift": "eedff6f3d70d8e25173ca523531f5813affd146d2b2d57a8d890229f53c471fd",
+    "desktop/macos/Desktop/Sources/MainWindow/Dashboard/MemoryReviewCard.swift": "80a23e2e433e9185144d14671068d1ad76acfd979ae29878a560c6065ca66e45",
+    "desktop/macos/Desktop/Sources/MainWindow/Pages/MemoriesPage.swift": "a653b40a1f839b665375e4b8dadb46ecd4925c520fd37928d1b8dd130a0297e8",
+    "desktop/macos/Desktop/Sources/ProactiveAssistants/Services/SettingsSyncManager.swift": "ba92efdf9a19c6d6735423fc289e2a213f6c9e174c6cc7f4d7603aeeea3bd76b",
+    "desktop/macos/Desktop/Sources/Rewind/Core/MemoryStorage.swift": "d3e9a5b72d93f6377d04e0c89dec44b07fd4acf6c1c95ef840276999b6fde870",
+    "desktop/macos/Desktop/Sources/Services/APIClient/APIClient+Memories.swift": "876a52a332156b3b51ead7640dc765960d442bab23a1e8aff668a8ab7a6eb874",
+    "desktop/windows/src/main/ipc/assistantSettings.ts": "dc4cca07c8b5cd27bc73ea4e34653dc3d8e276a428fd01ad442f0d63c3ccac4d",
+    "desktop/windows/src/main/ipc/assistantSettingsOwner.ts": "609146371c99efd4f00583cb99f24964325dc091fa48f785fd9e2b9a781adb90",
+    "desktop/windows/src/main/ipc/pimono.ts": "b65fb4fa0eb0c318b63566b16dc2f1abde00c10f707cf631e0c0de2f68bd0a7c",
+    "desktop/windows/src/preload/index.ts": "0612323a90aa445bd19e732c2cdd5775524a4b8889bdad35f80a9e8880aefe77",
+    "desktop/windows/src/renderer/src/components/memories/MemoryDetailSheet.tsx": "a1123cfaa65f6fc8d0c8592114a7ba9225240a2fcb1261da620380b4e7b12171",
+    "desktop/windows/src/renderer/src/components/settings/tabs/GeneralTab.tsx": "264ac6482763648f1a6a1243aa57c58a9be37a07b99f760ce3319aaf4f11e262",
+    "desktop/windows/src/renderer/src/components/settings/tabs/NotificationsTab.tsx": "8d4e3bfc95f004fdb6ac33e0e78ebf10ff95b7f800694b22babdac06a2fa7789",
+    "desktop/windows/src/renderer/src/env.d.ts": "b2e0ebbb526bea679379dc6049e78b7005944eb47e35698daaad198a70d2606d",
+    "desktop/windows/src/renderer/src/hooks/useMemories.ts": "6b00f2cec7059a14cc2421a3f87d490c1e3fafe2fdeab45dc77ad93d2641f326",
+    "desktop/windows/src/renderer/src/lib/apiClient.ts": "acf8598480b832fab4610d2033cdf8fc71933ed2174f434830775e4ce05c8ffe",
+    "desktop/windows/src/renderer/src/lib/authSession.ts": "7c5d8fd8a383079a35b2436f715799482859beee8fd519704bbba94038adb61c",
+    "desktop/windows/src/renderer/src/lib/authSessionScope.ts": "23056ad9646c63977250aae7b90d79ee33853598c9892935b842914587f169f6",
+    "desktop/windows/src/renderer/src/lib/memoriesBulk.ts": "e7162c916b676060d60dde7a1d12b60488ab496c90cfa0f08ea163ab5ac94860",
+    "desktop/windows/src/renderer/src/pages/Memories.tsx": "22650212bf6e59f4bd69f70e01c179706a7bdd29d288dd790442f93beb63283c",
+    "desktop/windows/src/shared/types.ts": "68a4abc6cf7fb6a9a51f742600ea8417d707c5c94b0c14f3ced13767340d2330"
+  },
+  "windows": {
+    "runtime": "Node.js on Windows (Vitest + TypeScript + ESLint)",
+    "node": "24.14.1",
+    "pnpm": "12.14.0",
+    "focused_tests": {
+      "files_passed": 10,
+      "tests_passed": 99,
+      "files": [
+        "src/main/ipc/assistantSettings.test.ts",
+        "src/main/ipc/pimono.test.ts",
+        "src/renderer/src/components/settings/tabs/GeneralTab.screenAnalysis.test.tsx",
+        "src/renderer/src/components/settings/tabs/NotificationsTab.test.tsx",
+        "src/renderer/src/lib/authSession.test.ts",
+        "src/renderer/src/lib/apiClient.test.ts",
+        "src/renderer/src/lib/apiClient.startup.test.ts",
+        "src/renderer/src/lib/memoriesBulk.test.ts",
+        "src/renderer/src/hooks/useMemories.test.ts",
+        "src/renderer/src/pages/Memories.editDelete.test.tsx"
+      ]
+    },
+    "full_suite": {
+      "files_total": 557,
+      "files_passed": 546,
+      "files_skipped": 6,
+      "tests_passed": 5621,
+      "tests_skipped": 27,
+      "rerun_passed_contention_files": [
+        "src/shared/geminiProxy.test.ts",
+        "src/renderer/src/pages/Memories.graphPreview.test.tsx"
+      ],
+      "preexisting_locale_failures_tr_TR": [
+        "src/renderer/src/components/apps/AppDetailSheet.test.tsx",
+        "src/renderer/src/components/onboarding/BuildProfileStep.test.tsx",
+        "src/renderer/src/components/ui/DbRecoveryNotice.test.tsx"
+      ]
+    },
+    "typecheck": {
+      "node": "passed (0 errors)",
+      "web": "passed (0 errors)"
+    },
+    "eslint_modified_files": {
+      "files_checked": 13,
+      "errors": 0,
+      "warnings": 0
+    },
+    "limitations": [
+      "Local full Vitest run executed on a Windows host with tr-TR locale; 3 unrelated toLocaleString() formatting tests expect en-US commas and are validated on en-US CI runners.",
+      "Packaged Electron e2e (e2e/memory-edit-continuity.spec.mjs) was updated to match the unverified-owner / signed-out contract and remains a CI/manual build gate."
+    ]
+  },
+  "macos": {
+    "screenshot_evidence_captured_at_revision": "83fe829c500c8ff90234f7d7720877eb49640625",
+    "bundle": "com.omi.omi-profile-20956",
+    "synthetic_uid": "alice",
+    "flows_captured_in_screenshots": [
+      "cancel leaves original",
+      "offline failure preserves draft and error",
+      "canonical save updates list and detail",
+      "same-record retry after outage",
+      "correction persists across harness relaunch and auth bootstrap"
+    ],
+    "final_head_status": "Subsequent Swift follow-up edits (MemoryReviewCard.swift, DesktopAutomationBridge.swift, MemoriesPage.swift, SettingsSyncManager.swift, MemoryDetailPanelTests.swift, SettingsSyncOwnerBoundaryTests.swift) were not compiled or executed locally on this Windows machine and await Desktop Swift CI on the final head.",
+    "limitations": [
+      "Screenshots 001..005 reflect the earlier local macOS emulator run at 83fe829c500c8ff90234f7d7720877eb49640625, not a re-capture after the final Swift edits.",
+      "No live Apple/Google login or production account mutation was performed."
+    ]
+  },
+  "not_verified": [
+    "macOS Swift build/tests on final head (awaiting Desktop Swift CI)",
+    "production rollout or store release",
+    "independent account-isolation approval"
+  ]
+}

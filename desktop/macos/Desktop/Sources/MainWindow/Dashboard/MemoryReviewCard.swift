@@ -245,10 +245,17 @@ struct LiveMemoryReviewMutator: MemoryReviewMutating {
   }
 
   func edit(memoryID: String, content: String) async throws {
-    try await APIClient.shared.editMemory(id: memoryID, content: content)
-    // Keep the local mirror in step with the write, so the re-read below confirms the edit rather
-    // than reporting the text the reader just replaced.
-    try? await MemoryStorage.shared.updateContentByBackendId(memoryID, content: content)
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    let replacement = try await APIClient.shared.editMemory(
+      id: memoryID, content: content, authorizationSnapshot: authorization)
+    // Keep the local mirror in step with the write, reconciling any canonical replacement id and
+    // retiring the superseded projection in one owner-fenced transaction.
+    guard let authorization else { return }
+    try? await MemoryStorage.shared.applyEditedMemory(
+      originalID: memoryID,
+      content: content,
+      replacement: replacement,
+      authorization: LocalMutationAuthorization { RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) })
   }
 
   private static func mirrorVerdict(memoryID: String, keep: Bool) async throws {

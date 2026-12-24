@@ -28,13 +28,36 @@ vi.mock('./firebase', () => ({
 }))
 vi.mock('./toast', () => ({ toast: h.toast }))
 
-import { forceReauth, refreshIdToken, __resetReauthGuardForTest } from './authSession'
+import {
+  forceReauth,
+  getAuthSessionGeneration,
+  refreshIdToken,
+  __resetReauthGuardForTest
+} from './authSession'
 
 beforeEach(() => {
   h.authObj.currentUser = null
   h.signOut.mockClear()
   h.toast.mockClear()
   __resetReauthGuardForTest()
+})
+
+it('does not advance session generation on Firebase initial auth emission on launch', () => {
+  const before = getAuthSessionGeneration()
+  h.authCb?.({ uid: 'initial-user' })
+  expect(getAuthSessionGeneration()).toBe(before)
+
+  // Subsequent transitions still advance generation and revoke older scopes.
+  h.authCb?.(null)
+  expect(getAuthSessionGeneration()).toBe(before + 1)
+})
+
+it('revokes earlier request scopes across sign-out and same-account sign-in', () => {
+  h.authCb?.({ uid: 'same-account' })
+  const original = getAuthSessionGeneration()
+  h.authCb?.(null)
+  h.authCb?.({ uid: 'same-account' })
+  expect(getAuthSessionGeneration()).toBe(original + 2)
 })
 afterEach(() => vi.restoreAllMocks())
 
