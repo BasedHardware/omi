@@ -1308,7 +1308,7 @@
       "budget_p50_minutes": 5,
       "display_name": "build-and-publish",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 0.15,
       "if": "needs.plan-and-tag.outputs.should_release == 'true'",
       "matrix": {},
       "matrix_size": 1,
@@ -1316,7 +1316,7 @@
         "plan-and-tag"
       ],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget one manual Windows Beta draft per week. The new draft_beta option uses the existing job and runner without another build for publication.",
       "reusable": null,
       "runner": "windows",
       "runner_counts": {
@@ -1328,13 +1328,13 @@
       "budget_p50_minutes": 5,
       "display_name": "plan-and-tag",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 0.15,
       "if": "github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(windows): release v')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget one manual Windows Beta draft per week. The new draft_beta option uses the existing job and runner without another build for publication.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -5890,7 +5890,7 @@
     "desktop_windows_release.yml": {
       "name": "Auto Release Desktop (Windows) on Main",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Manual draft_beta builds use the existing two jobs. Budget one draft per week with no new workflow trigger or runner.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5909,7 +5909,8 @@
               "description": "Release behavior",
               "options": [
                 "release_now",
-                "force_release"
+                "force_release",
+                "draft_beta"
               ],
               "required": "false",
               "type": "choice"
