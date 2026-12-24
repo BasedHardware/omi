@@ -1,0 +1,27 @@
+{
+ "secret": "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
+ "owner": "synthetic-uid-1",
+ "now": 1798069369.100023,
+ "cases": [
+  {
+   "name": "ascii",
+   "stored": "[{\"id\": \"s0\", \"text\": \"plain words\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 0.0, \"end\": 0.5, \"person_id\": null}, {\"id\": \"s1\", \"text\": \"more words\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 1.0, \"end\": 1.5, \"person_id\": null}]",
+   "fingerprint": "d22920bae32b08e602f6648cd2f568a2a720aaa4576455cd90382cafb55d9c20"
+  },
+  {
+   "name": "non_ascii_and_html",
+   "stored": "[{\"id\": \"s0\", \"text\": \"caf\\u00e9 \\u2013 na\\u00efve \\u6771\\u4eac \\ud83d\\ude00\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 0.0, \"end\": 0.5, \"person_id\": null}, {\"id\": \"s1\", \"text\": \"a & b < c > d \\\"q\\\" \\\\ \\n\\t\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 1.0, \"end\": 1.5, \"person_id\": null}]",
+   "fingerprint": "f7834521ccab721c5ca5b822628026fab2d204aaf81b6f5f939b83d0590b6105"
+  },
+  {
+   "name": "floats",
+   "stored": "[{\"id\": \"s0\", \"text\": \"x\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 3.0, \"end\": 1e-05, \"person_id\": null}, {\"id\": \"s1\", \"text\": \"y\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 1e+16, \"end\": 123456.789, \"person_id\": null}]",
+   "fingerprint": "7ff6acae0ceef8e53450ca7b7732458858d4b9bf8277d3a9caf3aa04d03a7fd7"
+  },
+  {
+   "name": "sidecar",
+   "stored": "[{\"id\": \"s0\", \"text\": \"with evidence\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 0.0, \"end\": 0.5, \"person_id\": null, \"speaker_grouping_internal\": \"RtmuW9DYHwuUI8Ar+RuJ9ZCG/hZEUj1412BkipLyAd+64lJZDPzw9Y1PXlWP66ww4TUdd5qVXWlyFzDq849ahKHQ07u6pasXMQbVcTIFai9awjwZJhDYw2yWieqxhncB8QFk25dY7YY7JeCXYxpqyq9GhhMas0zZwbjUVqGPbDVq1AmF92uAvjVpbAo+gvnAbLo4CCe3mboak+zr3M8yhg==\"}, {\"id\": \"s1\", \"text\": \"shadow\", \"speaker\": \"SPEAKER_00\", \"speaker_id\": 0, \"is_user\": false, \"start\": 1.0, \"end\": 1.5, \"person_id\": null, \"speaker_grouping_internal\": \"6wYt/WzcxLIdGd/xHXPbnakhlbNBmgQID1poD1V57Kp8vtga0umuwgiUihvv9MobusrZ5869E4WBgAlAb5V12bq8iElScko8TxDGGklUYIc4ifdSqtw3qSxYhTCd84hEiX2c8xoWSyJI9zQmWT/RRH2hEOybwrnyCbyxGTc2GNTnS3K4+hjpwAzBIyM+w/SWy4XEfveX8kj6cBjAaRGDyNRndPBZ4lQ=\"}]",
+   "fingerprint": "0aea04e9dd8123dcd7bee3dcb83b09bc4a6ec6f9ed6b9db93e2dc67d1dc54d75"
+  }
+ ]
+}

@@ -3,13 +3,12 @@ package transcriptparts
 import (
 	"bytes"
 	"compress/zlib"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"math"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
@@ -45,8 +44,10 @@ var ErrFits = errors.New("transcriptparts: transcript fits inline")
 
 // Prepare is prepare_write for segments already canonicalized and protected for storage, as
 // the inline encoder stores them, in time order. A part whose segments are unchanged keeps
-// its ID and boundaries.
-func Prepare(codec crypt.Codec, owner, cid string, segments []any, previous *Manifest) (*Write, error) {
+// its ID and boundaries: its fingerprint is Python's, and a previous part Load opened is also
+// matched by content, so a fingerprint mismatch never forces a rewrite. now dates shadow
+// speaker predictions, as reveal_segments does.
+func Prepare(codec crypt.Codec, owner, cid string, segments []any, previous *Manifest, now time.Time) (*Write, error) {
 	if !sorted(segments) {
 		// Parts are grouped by start time. Out-of-order lines would be reordered.
 		return nil, ErrInvalid
@@ -55,7 +56,7 @@ func Prepare(codec crypt.Codec, owner, cid string, segments []any, previous *Man
 	if previous != nil {
 		starts = previous.starts
 	}
-	parts, err := cut(codec, owner, AAD(owner, cid), byStarts(segments, starts))
+	parts, err := cut(codec, owner, AAD(owner, cid), byStarts(segments, starts), now)
 	if err != nil {
 		return nil, err
 	}
@@ -65,15 +66,46 @@ func Prepare(codec crypt.Codec, owner, cid string, segments []any, previous *Man
 	if len(parts) < 2 || len(parts) > maxParts+1 {
 		return nil, ErrInvalid
 	}
-	return assemble(cid, parts, previous)
+	reuse, err := reusable(codec, owner, previous, now)
+	if err != nil {
+		return nil, err
+	}
+	return assemble(cid, parts, previous, reuse)
 }
 
-// cut seals each group in batches of 96 segments.
-func cut(codec crypt.Codec, owner string, aad []byte, groups [][]any) ([]part, error) {
+// reusable maps each fingerprint a previous part answers to: the one its manifest stores and,
+// for a part Load opened, the one its stored segments give now. The tail is index len(parts).
+func reusable(codec crypt.Codec, owner string, previous *Manifest, now time.Time) (map[string]int, error) {
+	reuse := map[string]int{}
+	if previous == nil {
+		return reuse, nil
+	}
+	for i, fp := range previous.fingerprints {
+		reuse[fp] = i
+	}
+	if previous.tailPrint != "" {
+		reuse[previous.tailPrint] = len(previous.parts)
+	}
+	for i, segments := range previous.opened {
+		fp, err := fingerprint(codec, owner, segments, now)
+		if err != nil {
+			return nil, err
+		}
+		if _, known := reuse[fp]; !known {
+			reuse[fp] = i
+		}
+	}
+	return reuse, nil
+}
+
+// cut seals each group in batches of 96 segments, each holding sidecars within Python's
+// per-part limits.
+func cut(codec crypt.Codec, owner string, aad []byte, groups [][]any, now time.Time) ([]part, error) {
 	var parts []part
 	for _, group := range groups {
 		for batch := range slices.Chunk(group, segmentsPerPart) {
-			planned, err := partition(codec, owner, aad, batch)
+			capSidecars(batch)
+			planned, err := partition(codec, owner, aad, batch, now)
 			if err != nil {
 				return nil, err
 			}
@@ -83,19 +115,13 @@ func cut(codec crypt.Codec, owner string, aad []byte, groups [][]any) ([]part, e
 	return parts, nil
 }
 
-// assemble builds the manifest. A part whose fingerprint the previous manifest names keeps
-// that part's ID and size, so its stored bytes are neither written nor retired.
-func assemble(cid string, parts []part, previous *Manifest) (*Write, error) {
-	reuse := map[string]int{}
+// assemble builds the manifest. A part matching a previous part keeps that part's ID and
+// size, so its stored bytes are neither written nor retired.
+func assemble(cid string, parts []part, previous *Manifest, reuse map[string]int) (*Write, error) {
 	tail := parts[len(parts)-1]
 	parts = parts[:len(parts)-1]
-	if previous != nil {
-		for i, fp := range previous.fingerprints {
-			reuse[fp] = i
-		}
-		if previous.tailPrint == tail.fp {
-			tail.blob, tail.size = previous.tail, previous.sizes[len(previous.sizes)-1]
-		}
+	if i, kept := reuse[tail.fp]; kept && i == len(previous.parts) {
+		tail.blob, tail.size = previous.tail, previous.sizes[i]
 	}
 	w := &Write{Blobs: map[string][]byte{}}
 	prints := make([]string, 0, len(parts))
@@ -104,7 +130,7 @@ func assemble(cid string, parts []part, previous *Manifest) (*Write, error) {
 	total := tail.size
 	for _, p := range parts {
 		key := ID(p.blob)
-		if i, kept := reuse[p.fp]; kept {
+		if i, kept := reuse[p.fp]; kept && i < len(previous.parts) {
 			key, p.size = previous.parts[i], previous.sizes[i]
 		} else {
 			w.Blobs[key] = p.blob
@@ -128,7 +154,7 @@ func assemble(cid string, parts []part, previous *Manifest) (*Write, error) {
 }
 
 // partition seals a batch as one part, halving it until every part fits.
-func partition(codec crypt.Codec, owner string, aad []byte, batch []any) ([]part, error) {
+func partition(codec crypt.Codec, owner string, aad []byte, batch []any, now time.Time) ([]part, error) {
 	plain, err := json.Marshal(batch)
 	if err != nil {
 		return nil, ErrInvalid
@@ -145,7 +171,7 @@ func partition(codec crypt.Codec, owner string, aad []byte, batch []any) ([]part
 			return nil, sealErr
 		}
 		if len(blob) <= maxPartBytes {
-			fp, printErr := fingerprint(codec, owner, batch)
+			fp, printErr := fingerprint(codec, owner, batch, now)
 			if printErr != nil {
 				return nil, printErr
 			}
@@ -159,39 +185,12 @@ func partition(codec crypt.Codec, owner string, aad []byte, batch []any) ([]part
 	if len(batch) == 1 {
 		return nil, ErrInvalid
 	}
-	first, err := partition(codec, owner, aad, batch[:len(batch)/2])
+	first, err := partition(codec, owner, aad, batch[:len(batch)/2], now)
 	if err != nil {
 		return nil, err
 	}
-	rest, err := partition(codec, owner, aad, batch[len(batch)/2:])
+	rest, err := partition(codec, owner, aad, batch[len(batch)/2:], now)
 	return append(first, rest...), err
-}
-
-// fingerprint is _fingerprint over the revealed segments. A sealed grouping sidecar is opened,
-// so a part that is sealed again with a new nonce still matches. Go's encoding of the
-// segments differs from Python's, so a part written by the other language is never matched.
-// That costs a rewrite, never a wrong reuse.
-func fingerprint(codec crypt.Codec, owner string, batch []any) (string, error) {
-	revealed := make([]any, len(batch))
-	for i, item := range batch {
-		segment, ok := item.(map[string]any)
-		if !ok {
-			return "", ErrInvalid
-		}
-		if sealed, isString := segment[groupingField].(string); isString {
-			segment = maps.Clone(segment)
-			if opened, err := codec.Open(owner, sealed); err == nil {
-				segment[groupingField] = string(opened)
-			}
-		}
-		revealed[i] = segment
-	}
-	message, err := json.Marshal([]any{BodyCodec, revealed})
-	if err != nil {
-		return "", ErrInvalid
-	}
-	mac, err := codec.OwnerMAC(owner, message)
-	return hex.EncodeToString(mac), err
 }
 
 // byStarts is _by_starts: the segments grouped by the previous part boundaries.

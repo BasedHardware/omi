@@ -353,7 +353,9 @@ func addScopes(added map[string]bool, segments, previous []any) {
 	}
 }
 
-func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any, added map[string]bool) (map[string]any, error) {
+// sessionFields encodes the next revision. inParts says the transcript is stored in parts,
+// where Python limits speaker sidecars per part rather than across the conversation.
+func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any, added map[string]bool, inParts bool) (map[string]any, error) {
 	logical, err := decode(s.Codec, row.UID, stored)
 	if err != nil {
 		return nil, err
@@ -404,7 +406,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		clear(added)
 		stampQuarantineFields(fields, stored, nil, s.Clock.Now())
 	}
-	r := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
+	r := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch", sidecarsPerPart: inParts}
 	remove, err := r.protect(fields, stored)
 	if err != nil {
 		return nil, err

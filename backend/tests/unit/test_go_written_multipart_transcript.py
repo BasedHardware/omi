@@ -93,6 +93,31 @@ def test_python_reads_every_go_written_part(vector, monkeypatch):
     assert retirement.live_fingerprint(live) == vector['tracked']
 
 
+def test_go_stores_pythons_fingerprint_for_every_part(vector, monkeypatch):
+    """A later Python edit reuses each unchanged Go-written part instead of rewriting it."""
+    from utils.encryption import derive_key
+
+    manifest = _unwire(vector['manifest'])
+    blobs = {}
+    for encoded in vector['parts_b64']:
+        blob = base64.b64decode(encoded)
+        blobs[tm.part_id(blob)] = blob
+    monkeypatch.setattr(tm, 'get_data_plane_firestore_client', lambda: _Store(blobs))
+
+    parts = list(tm.Manifest.parse(manifest).decode(vector['owner']))
+    prints = []
+    for part in parts:
+        evidence = tm._protect_part(vector['owner'], part)  # pyright: ignore[reportPrivateUsage]
+        assert evidence is not None
+        prints.append(
+            tm._fingerprint(  # pyright: ignore[reportPrivateUsage]
+                derive_key(vector['owner']), tm.ENCRYPTED_BODY_CODEC, evidence[1]
+            )
+        )
+    assert any('speaker_grouping_internal' in segment for part in parts for segment in part)
+    assert prints == [*manifest['fingerprints'], manifest['tail_fingerprint']]
+
+
 def test_python_refuses_a_go_written_part_that_was_changed(vector, monkeypatch):
     manifest = _unwire(vector['manifest'])
     blobs = {}

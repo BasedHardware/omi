@@ -26,7 +26,7 @@ type retireVectors struct {
 // sweep test (backend/tests/integration/test_go_written_retirement_firestore.py).
 func TestGoWrittenRetirementVector(t *testing.T) {
 	codec := crypt.New(vectorSecret)
-	first, err := Prepare(codec, vectorOwner, vectorCID, segments(300), nil)
+	first, err := Prepare(codec, vectorOwner, vectorCID, segments(300), nil, printTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestGoWrittenRetirementVector(t *testing.T) {
 	}
 	late := slices.Insert(segments(300), 4, any(map[string]any{"id": "late", "text": "late words", "start": json.Number("3.5"),
 		"end": json.Number("3.9"), "speaker": "SPEAKER_01", "speaker_id": json.Number("1"), "is_user": false}))
-	next, err := Prepare(codec, vectorOwner, vectorCID, late, &previous)
+	next, err := Prepare(codec, vectorOwner, vectorCID, late, &previous, printTime)
 	if err != nil {
 		t.Fatal(err)
 	}

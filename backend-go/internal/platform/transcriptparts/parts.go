@@ -65,6 +65,35 @@ type Manifest struct {
 	fingerprints []string
 	starts       []float64
 	tailPrint    string
+	// opened holds each part Load opened, tail last, exactly as stored.
+	opened [][]any
+}
+
+func copySegments(part []any) []any {
+	out := make([]any, len(part))
+	for i, item := range part {
+		out[i] = deepCopy(item)
+	}
+	return out
+}
+
+// deepCopy copies decoded JSON.
+func deepCopy(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = deepCopy(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = deepCopy(item)
+		}
+		return out
+	}
+	return value
 }
 
 // Parse checks a manifest as Manifest.parse does, for conversation cid. Only the encrypted
@@ -110,14 +139,21 @@ func Parse(cid string, value any) (Manifest, error) {
 }
 
 // Parts returns the live part IDs in order.
-func (m Manifest) Parts() []string { return slices.Clone(m.parts) }
+func (m *Manifest) Parts() []string { return slices.Clone(m.parts) }
 
 // Decode opens every part and then the tail into one segment list. blobs holds each part's
 // stored bytes by ID; a blob must match its ID. Numbers are json.Number, as the inline
 // transcript decoder returns them.
-func (m Manifest) Decode(codec crypt.Codec, owner string, blobs map[string][]byte) ([]any, error) {
+func (m *Manifest) Decode(codec crypt.Codec, owner string, blobs map[string][]byte) ([]any, error) {
+	return m.Load(codec, owner, blobs)
+}
+
+// Load is Decode that also keeps each opened part, tail last, so Prepare can match an
+// unchanged part by its stored content as well as its stored fingerprint.
+func (m *Manifest) Load(codec crypt.Codec, owner string, blobs map[string][]byte) ([]any, error) {
 	aad := AAD(owner, m.cid)
 	var segments []any
+	m.opened = nil
 	remaining := int64(maxDecodedTranscript)
 	for i, key := range append(slices.Clone(m.parts), "") {
 		blob := m.tail
@@ -132,7 +168,9 @@ func (m Manifest) Decode(codec crypt.Codec, owner string, blobs map[string][]byt
 			return nil, err
 		}
 		remaining -= used
-		segments = append(segments, part...)
+		// The caller may change what it gets back: keep a copy that is the stored content.
+		m.opened = append(m.opened, part)
+		segments = append(segments, copySegments(part)...)
 	}
 	return segments, nil
 }

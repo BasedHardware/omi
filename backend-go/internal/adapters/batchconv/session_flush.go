@@ -72,7 +72,7 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
 		return false, nil
 	}
-	fields, err := s.sessionFields(row, spans, logical, added)
+	fields, err := s.sessionFields(row, spans, logical, added, parts != nil)
 	if err != nil {
 		return false, err
 	}
@@ -97,7 +97,7 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	// so retries read current fields and recover any intervening edits.
 	fields, encodeErr := s.sessionFields(row, spans, map[string]any{
 		"data_protection_level": row.Protection, "started_at": partTime(row.CaptureStart), "status": "processing",
-	}, added)
+	}, added, false)
 	if encodeErr != nil {
 		return true, encodeErr
 	}

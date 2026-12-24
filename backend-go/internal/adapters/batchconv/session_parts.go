@@ -67,7 +67,7 @@ func (s SessionWriter) readParts(tx *docstore.Tx, owner, cid string, stored map[
 		}
 		blobs[key] = blob
 	}
-	segments, err := manifest.Decode(s.Codec, owner, blobs)
+	segments, err := manifest.Load(s.Codec, owner, blobs)
 	if err != nil {
 		return nil, nil, errors.Join(ErrPartsUnavailable, crypt.ErrUnreadable)
 	}
@@ -103,7 +103,7 @@ func (s SessionWriter) partition(owner, cid string, stored map[string]any, prior
 	if prior != nil {
 		previous, before = &prior.manifest, prior.manifest.Parts()
 	}
-	write, err := transcriptparts.Prepare(s.Codec, owner, cid, list, previous)
+	write, err := transcriptparts.Prepare(s.Codec, owner, cid, list, previous, s.Clock.Now())
 	switch {
 	case errors.Is(err, transcriptparts.ErrFits):
 		// One part is left: it is stored inline again and every previous part retires.

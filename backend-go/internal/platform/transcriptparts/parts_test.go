@@ -93,7 +93,7 @@ func same(t *testing.T, got, want []any) {
 func TestPrepareRoundTripsAndReusesUnchangedParts(t *testing.T) {
 	codec := crypt.New(vectorSecret)
 	first := segments(500)
-	w, err := Prepare(codec, vectorOwner, vectorCID, first, nil)
+	w, err := Prepare(codec, vectorOwner, vectorCID, first, nil, printTime)
 	if err != nil || w == nil || len(w.Live) < 2 {
 		t.Fatalf("prepare: %v %v", w, err)
 	}
@@ -115,7 +115,7 @@ func TestPrepareRoundTripsAndReusesUnchangedParts(t *testing.T) {
 
 	// Speech after the end keeps every part and grows the tail.
 	grown := segments(560)
-	next, err := Prepare(codec, vectorOwner, vectorCID, grown, &m)
+	next, err := Prepare(codec, vectorOwner, vectorCID, grown, &m, printTime)
 	if err != nil || next == nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestPrepareRoundTripsAndReusesUnchangedParts(t *testing.T) {
 	late := slices.Clone(grown)
 	line := map[string]any{"id": "late", "text": "late words", "start": json.Number("3.5"), "end": json.Number("3.9"), "speaker": "SPEAKER_01"}
 	late = slices.Insert(late, 4, any(line))
-	third, err := Prepare(codec, vectorOwner, vectorCID, late, &m2)
+	third, err := Prepare(codec, vectorOwner, vectorCID, late, &m2, printTime)
 	if err != nil || third == nil {
 		t.Fatal(err)
 	}
@@ -160,10 +160,10 @@ func TestPrepareRefusesWhatItCannotStoreInOrder(t *testing.T) {
 	codec := crypt.New(vectorSecret)
 	out := segments(300)
 	out[0], out[1] = out[1], out[0]
-	if _, err := Prepare(codec, vectorOwner, vectorCID, out, nil); err == nil {
+	if _, err := Prepare(codec, vectorOwner, vectorCID, out, nil, printTime); err == nil {
 		t.Fatal("out-of-order lines were grouped by time")
 	}
-	if _, err := Prepare(codec, vectorOwner, vectorCID, segments(10), nil); err == nil {
+	if _, err := Prepare(codec, vectorOwner, vectorCID, segments(10), nil, printTime); err == nil {
 		t.Fatal("a new transcript that fits one part needs no parts")
 	}
 }
@@ -252,7 +252,20 @@ func TestGoWrittenVectorsDecode(t *testing.T) {
 func writeVectors(t *testing.T, codec crypt.Codec) {
 	t.Helper()
 	input := segments(260)
-	w, err := Prepare(codec, vectorOwner, vectorCID, input, nil)
+	// Text Go and Python encode differently, and a sealed sidecar, so Python's reader checks
+	// that Go stored Python's fingerprint for each part.
+	asSegment(input[5])["text"] = "café & <b>naïve</b> 東京 😀"
+	record, err := json.Marshal(map[string]any{"id": "s00007", "values": map[string]any{
+		"provider_speaker": map[string]any{"id": 2, "scope": "final:batch:vector", "provider": "deepgram", "timing_store": "batch"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := codec.Seal(vectorOwner, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asSegment(input[7])[groupingField] = sealed
+	w, err := Prepare(codec, vectorOwner, vectorCID, input, nil, printTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,3 +333,6 @@ func fromWire(t *testing.T, value any) any {
 	}
 	return value
 }
+
+// printTime dates shadow predictions in fingerprints.
+var printTime = time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
