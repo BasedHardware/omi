@@ -7,15 +7,19 @@ finalization job stays dead-lettered as history: a finished recording row owes n
 
 One transaction per recording clears the row's failure, resolves its attention item, and hands each card that
 has no notes to the ordinary v3 sweep, which finishes it exactly like a first finish: full notes, a short task
-call, or no model call under the task word minimum. Cards never delivered before then run their ordinary derived
-effects once. It writes no transcript, title, audio, sync or privacy field.
+call, or no model call under the task word minimum. It writes no transcript, title, audio, sync or privacy field.
+
+A recording is left whole, and counted by reason, if finishing any of its cards could send something outside Home and
+the notes (``outside``). Each repair is checked again after its commit, and a run stops at the first one that could.
 
 A recording with no card to release is left alone, with its failure and its Retry: no v3 sweep would write its notes.
 
 Firestore cannot prove that Go finished an upload, so ``--go-done`` lists the settled ones from SQL, one
 ``uid,conversation_id,session_id,revision`` line each. A row whose published revision differs is left.
 
-Dry run by default; prints totals only, and reads transcripts just to count words. ``--apply`` needs a private log
+Dry run by default; prints totals only, and reads transcripts just to count words. The Home counts are what this write
+changes at once: relevance can still hide a card when its notes are written. ``--max-usd`` stops before the recording
+whose estimate would pass it; the estimate pays for every pass a card may take. ``--apply`` needs it, and a private log
 outside any repository, written before each commit; ``--undo LOG`` puts back every field that nothing changed
 since. Create the ``--stop-file`` to stop a run before its next recording. Repaired rows no longer match, so a
 run can be repeated.
@@ -28,8 +32,7 @@ import logging
 import os
 import sys
 from collections import Counter
-from datetime import datetime, timezone
-from functools import lru_cache
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -37,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.cloud import firestore
 
 from config import historical_tier
+from config.action_item_identity import creation_age_guard_enabled
 from database import home_feed, legal_holds, processing_attention, redis_db
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
@@ -54,14 +58,29 @@ from utils.conversations.finalizer import _go_holds_only_audio  # pyright: ignor
 from utils.conversations.task_export_age import conversation_ended_at, too_old_to_auto_export
 from utils.conversations.v3 import backfill, policy
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, MIN_TASK_WORDS, text_word_count
+from utils.other import recap_window
+from utils.other.summary_ready_push import SIGNUP_LOOKBACK
 
 FAILURE_CODE = 'processing_failed'
 GO_NOT_CHECKED = 'NOT CHECKED: no --go-done list, so Go may still be adding words to some of these recordings'
 PAGE = 200
 # One transaction reads and may write every card; far above any recording seen, far below Firestore's limit.
 MAX_CARDS = 200
-# Planning size of the calls beside full notes (memories, goals, folder), on the same model and price card.
-SIDE_CALL_TOKENS = {'in': 8000, 'out': 1000}
+# Planning size of the calls beside full notes (memories, goals, folder, a chosen summary app), on the same price card.
+SIDE_CALL_TOKENS = {'in': 13000, 'out': 2500}
+# begin_processing fails a card for good at its third pass, and every pass is paid for.
+MAX_PASSES = 2
+# What finishing a card could send outside Home and the notes. The first three pass with time.
+TOO_RECENT = ('task_reminder', 'task_export', 'daily_recap')
+OUTSIDE = (
+    *TOO_RECENT,
+    'developer_webhook',
+    'app_integration',
+    'summary_ready_push',
+    'desktop_suggestion',
+    'first_open',
+    'settings_unreadable',
+)
 
 
 def protected(row):
@@ -141,10 +160,11 @@ def _data(snapshot):
     return (snapshot.to_dict() or {}) if snapshot.exists else {}
 
 
-def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=None):
+def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=None, budget=None, plan=None):
     """Returns ``(outcome, totals, cards)``, the cards being the ones to release, by id.
 
-    Every check is made on this transaction's own reads. ``record`` durably logs the planned change first.
+    Every check of a stored row is made on this transaction's own reads. ``record`` durably logs the planned change
+    first. ``budget`` is what is left in micro-dollars, and ``plan`` receives what this recording is about to use.
     """
     job = _data(job_ref.get(transaction=tx))
     uid, rid = job.get('uid'), job.get('conversation_id')
@@ -179,7 +199,7 @@ def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=No
     tombstones = client.collection('users').document(uid).collection('deleted_conversations')
     deleted = {cid for cid in failed if tombstones.document(cid).get(transaction=tx).exists}
 
-    totals, patches, waiting = Counter(), {}, 0
+    totals, patches, waiting = Counter(), {}, {}
     for cid, card in failed.items():
         still_failed = [
             sources[r]
@@ -190,7 +210,8 @@ def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=No
             totals['cards_left_' + reason] += 1
         elif still_failed:
             totals['cards_left_other_recording_failed'] += 1
-            waiting += all(map(releasable, still_failed))
+            if all(map(releasable, still_failed)):
+                waiting[cid] = card
         else:
             patches[cid] = card_patch(card)
             totals.update(home_totals(card, {**card, **patches[cid]}))
@@ -208,7 +229,20 @@ def repair_in_transaction(tx, client, job_ref, now, apply, proof=None, record=No
     changes += [(f'{user}/conversations/{cid}', failed[cid], patch) for cid, patch in patches.items()]
     if item.get('active'):
         changes.append((item_path, item, {'active': False, 'resolved_at': now}))
+    for cid in patches:
+        totals.update(forecast(uid, snapshots[cid]))
+    micro_usd = totals['estimated_micro_usd']
+    owner = _data(client.document(user).get(transaction=tx))
+    # Last, so nothing slow lies between these reads and the commit. A waiting card is finished by a later repair.
+    if reasons := outside(uid, owner, {**{cid: failed[cid] for cid in patches}, **waiting}, now):
+        left = Counter({'left_' + reason: 1 for reason in reasons})
+        left['left_only_too_recent'] = reasons <= set(TOO_RECENT)
+        return 'skipped_outside_message', left, {}
+    if budget is not None and micro_usd > budget:
+        return 'over_budget', Counter(), {}
     if apply:
+        if plan is not None:
+            plan['micro_usd'] = micro_usd
         if record is not None:
             record(uid, changes)
         for path, _, patch in changes:
@@ -227,27 +261,70 @@ def home_totals(before, after):
     )
 
 
-@lru_cache(maxsize=None)
-def deliveries(uid):
-    """(developer webhook on, enabled apps that receive new conversations)."""
-    kind = WebhookType.memory_created
-    webhook = bool(redis_db.user_webhook_status_db(uid, kind) and redis_db.get_user_webhook_db(uid, kind))
-    apps = get_available_apps(uid, enabled_only=True)
-    return webhook, any(
-        app.triggers_on_conversation_creation() and app.external_integration and app.external_integration.webhook_url
+def outside(uid, owner, cards, now):
+    """Every way finishing these cards could reach outside Home and the notes; empty when there is none.
+
+    Read live, and wider than the senders: it does not ask whether a card has tasks, enough words or a due date.
+    """
+    reasons = set()
+    pending = {cid: card for cid, card in cards.items() if card_patch(card).get('v3_process_pending')}
+    if any(card.get('v3_unopened') and not card.get('v3_notes_written') for card in cards.values()):
+        reasons.add('first_open')  # Opening it later writes notes and tasks, whatever its age.
+    if any(card.get('source') == 'desktop' for card in pending.values()):
+        reasons.add('desktop_suggestion')  # Desktop suggests tasks, and the age rule does not cover those.
+    tasks = [too_old_to_auto_export(conversation_ended_at(card), now) for card in pending.values()]
+    if tasks and not (all(tasks) and creation_age_guard_enabled()):
+        reasons.add('task_reminder')
+        if owner.get('default_task_integration'):
+            reasons.add('task_export')
+    signup = owner.get('signup_platform_at')
+    if pending and signup is not None and now - signup <= SIGNUP_LOOKBACK:
+        reasons.add('summary_ready_push')
+    try:
+        kind = WebhookType.memory_created
+        if redis_db.user_webhook_status_db(uid, kind) and redis_db.get_user_webhook_db(uid, kind):
+            reasons.add('developer_webhook')
+        if sends_to_apps(uid):
+            reasons.add('app_integration')
+        if pending and owner.get('daily_summary_enabled') is not False and in_next_recap(uid, pending, now):
+            reasons.add('daily_recap')
+    except Exception:  # What cannot be read may send.
+        reasons.add('settings_unreadable')
+    return reasons
+
+
+def sends_to_apps(uid):
+    if not redis_db.get_enabled_apps(uid):
+        return False
+    apps = get_available_apps(uid)
+    if not apps:  # The catalog is never empty: a failed read looks like this.
+        raise RuntimeError('app catalog unavailable')
+    return any(
+        app.enabled
+        and app.triggers_on_conversation_creation()
+        and app.external_integration
+        and app.external_integration.webhook_url
         for app in apps
     )
 
 
-def forecast(uid, snapshot, *, webhook, apps, now):
-    """What the ordinary summary pass will do with one released card: service._process, then process_conversation.
+def in_next_recap(uid, cards, now):
+    """Whether the next daily recap could read one of these cards: it is a push and a developer webhook.
 
-    Effects are upper bounds: relevance, owner speech and content gates can still withhold them.
+    The recap starts where the last one ended. Two days cover the owner's own midnight and a recap of yesterday.
     """
+    today = now.date().isoformat()
+    previous = recap_window.previous_recap(uid, today)
+    start, _, carried = recap_window.resolve_window(previous, now - timedelta(days=2), now, today)
+    starts = [recap_window.parse_utc(card.get('started_at')) for card in cards.values()]
+    return bool(set(carried) & set(cards)) or any(at is None or at >= start for at in starts)
+
+
+def forecast(uid, snapshot):
+    """What the ordinary summary pass will write and cost for one released card (service._process)."""
     raw = _data(snapshot)
     if not card_patch(raw).get('v3_process_pending'):
-        unopened = not raw.get('v3_notes_written')
-        return Counter({'cards_waiting_for_first_open' if unopened else 'cards_notes_already_written': 1})
+        return Counter(cards_notes_already_written=1)
     card = decode_row(uid, snapshot) or raw
     words = sum(text_word_count(s.get('text') or '') for s in card.get('transcript_segments') or [])
     manual = policy.manual_intent(card)
@@ -255,11 +332,12 @@ def forecast(uid, snapshot, *, webhook, apps, now):
         return Counter(cards_finished_without_model=1)
     full = manual or words >= MIN_HOME_WORDS
     shown = home_feed.is_home_visible(card)
-    created = {**card, 'v3_notes_written': True, 'v3_process_failed': False, 'status': 'completed'}
     if not full:
         size, extra = backfill.SHORT_TASKS_TOKENS, 0.0
     else:
-        size, extra = backfill.NOTES_TOKENS, tokens_usd(SIDE_CALL_TOKENS['in'], SIDE_CALL_TOKENS['out'])
+        # Memories and a chosen summary app each read the transcript again.
+        reread = SIDE_CALL_TOKENS['in'] + 2 * words * backfill.TOKENS_PER_WORD
+        size, extra = backfill.NOTES_TOKENS, tokens_usd(reread, SIDE_CALL_TOKENS['out'])
     usd = tokens_usd(size['in'] + words * backfill.TOKENS_PER_WORD, size['out'])
     if full and words >= backfill.AGENT_MIN_WORDS:
         usd = backfill.AGENT_MAX_USD
@@ -267,12 +345,8 @@ def forecast(uid, snapshot, *, webhook, apps, now):
         cards_full_notes_to_write=full,
         cards_short_task_call=not full,
         home_cards_failed_to_notes=shown and full,
-        cards_developer_webhook=webhook,
-        cards_app_integrations=apps and policy.created_eligible(created),
         cards_may_write_memories=full,
-        # Tasks are the only source of a push: silent, it sets a reminder on the phone or syncs Apple Reminders.
-        cards_may_create_tasks=not too_old_to_auto_export(conversation_ended_at(card), now),
-        estimated_micro_usd=round((usd + extra) * 1_000_000),
+        estimated_micro_usd=round((usd + extra) * MAX_PASSES * 1_000_000),
     )
 
 
@@ -280,24 +354,25 @@ def tokens_usd(tokens_in, tokens_out):
     return (tokens_in * backfill.INPUT_USD_PER_MILLION + tokens_out * backfill.OUTPUT_USD_PER_MILLION) / 1e6
 
 
-def repair(client, job_snapshot, *, apply, proof=None, record=None):
+def repair(client, job_snapshot, *, apply, proof=None, record=None, budget=None, plan=None):
     job = job_snapshot.to_dict() or {}
 
     @firestore.transactional
     def commit(tx):
         now = datetime.now(timezone.utc)
-        return repair_in_transaction(tx, client, job_snapshot.reference, now, apply, proof, record)
+        return repair_in_transaction(tx, client, job_snapshot.reference, now, apply, proof, record, budget, plan)
 
     if not apply:
         outcome, totals, cards = commit(client.transaction(read_only=True))
-        if cards:
-            webhook, apps = deliveries(job['uid'])
-            for snapshot in cards.values():
-                now = datetime.now(timezone.utc)
-                totals.update(forecast(job['uid'], snapshot, webhook=webhook, apps=apps, now=now))
-        return outcome, totals
-    with bump_conversation_epochs(job.get('uid'), [job.get('conversation_id')], writer=EpochWriter.TERMINAL_REPAIR):
-        outcome, totals, _ = commit(client.transaction())
+    else:
+        epochs = [job.get('conversation_id')]
+        with bump_conversation_epochs(job.get('uid'), epochs, writer=EpochWriter.TERMINAL_REPAIR):
+            outcome, totals, cards = commit(client.transaction())
+    if cards:
+        # Asked again of the same cards: a setting that changed meanwhile, or a fault above, shows here.
+        owner = _data(client.document(f'users/{job["uid"]}').get())
+        found = outside(job['uid'], owner, {cid: _data(c) for cid, c in cards.items()}, datetime.now(timezone.utc))
+        totals.update({'outside_' + reason: 1 for reason in found})
     return outcome, totals
 
 
@@ -317,11 +392,11 @@ def dead_letters(client, since, until):
         page = query.start_after(snapshots[-1]).limit(PAGE)
 
 
-def run(client, *, since, until, limit, apply, proof=None, record=None, stop_file=None):
-    if apply and proof is None:
-        raise ValueError('a repair needs the list of settled Go sessions')
+def run(client, *, since, until, limit, apply, max_usd=None, proof=None, record=None, stop_file=None):
+    if apply and (proof is None or max_usd is None):
+        raise ValueError('a repair needs the list of settled Go sessions and a cost limit')
     outcomes, totals, people = Counter(), Counter(), set()
-    done, stopped = 'repaired' if apply else 'would_repair', None
+    done, stopped, spent = 'repaired' if apply else 'would_repair', None, 0
     for snapshot in dead_letters(client, since, until):
         if outcomes[done] >= limit:
             stopped = 'limit'
@@ -329,22 +404,35 @@ def run(client, *, since, until, limit, apply, proof=None, record=None, stop_fil
         if stop_file and Path(stop_file).exists():
             stopped = 'stop_file'
             break
+        budget, plan = None if max_usd is None else round(max_usd * 1e6) - spent, {}
         try:
-            outcome, counts = repair(client, snapshot, apply=apply, proof=proof, record=record)
+            outcome, counts = repair(
+                client, snapshot, apply=apply, proof=proof, record=record, budget=budget, plan=plan
+            )
         except Exception as error:  # One bad row must not hide the totals of the rest.
             outcome, counts = 'error_' + type(error).__name__, Counter()
+        if outcome == 'over_budget':
+            stopped = 'max_usd'
+            break
+        # A commit whose answer was lost may still have released its cards, so its plan counts as spent.
+        spent += plan.get('micro_usd', counts['estimated_micro_usd'])
         outcomes[outcome] += 1
         totals.update(counts)
         if outcome == done:
             people.add((snapshot.to_dict() or {}).get('uid'))
-    micro_usd = totals.pop('estimated_micro_usd', 0)
+        if any(counts['outside_' + reason] for reason in OUTSIDE):
+            stopped = 'outside_message'
+            break
+    totals.pop('estimated_micro_usd', 0)
+    messages = {reason: totals.pop('outside_' + reason, 0) for reason in OUTSIDE}
     return {
         'apply': apply,
         'go_done': 'checked' if proof is not None else GO_NOT_CHECKED,
         'stopped_by': stopped,
         'recordings': dict(sorted(outcomes.items())),
         'people': len(people),
-        **({} if apply else {'estimated_usd': round(micro_usd / 1e6, 4)}),
+        'estimated_usd': round(spent / 1e6, 4),
+        'outside_messages': messages,
         **{key: int(value) for key, value in totals.items()},
     }
 
@@ -436,6 +524,7 @@ def main(argv=None):
     parser.add_argument('--until', type=instant, help='latest dead-letter time (default: now)')
     parser.add_argument('--limit', type=int, help='stop after this many recordings')
     parser.add_argument('--go-done', help='CSV of settled Go sessions; required with --apply')
+    parser.add_argument('--max-usd', type=float, help='stop before the estimate passes this; required with --apply')
     parser.add_argument('--log', help='new private file for the write log; required with --apply')
     parser.add_argument('--stop-file', help='stop while this file exists; required with --apply')
     parser.add_argument('--undo', metavar='LOG', help='put back what this log recorded')
@@ -443,8 +532,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.undo and (args.since is None or args.limit is None or args.limit < 1):
         parser.error('--since and a positive --limit are required')
-    if args.apply and not args.undo and not (args.go_done and args.log and args.stop_file):
-        parser.error('--apply needs --go-done, --log and --stop-file')
+    if args.max_usd is not None and not 0 < args.max_usd < float('inf'):
+        parser.error('--max-usd must be a positive amount')
+    if args.apply and not args.undo and not (args.go_done and args.log and args.stop_file and args.max_usd):
+        parser.error('--apply needs --go-done, --max-usd, --log and --stop-file')
     logging.disable(logging.CRITICAL)  # Library logs can carry identifiers; only totals are printed.
     client = get_firestore_client()
     if args.undo:
@@ -456,6 +547,7 @@ def main(argv=None):
         until=args.until or datetime.now(timezone.utc),
         limit=args.limit,
         apply=args.apply,
+        max_usd=args.max_usd,
         proof=read_proof(args.go_done) if args.go_done else None,
         stop_file=args.stop_file,
     )
@@ -465,7 +557,7 @@ def main(argv=None):
     else:
         report = run(client, **options)
     print(json.dumps(report, sort_keys=True))
-    return 1 if 'error_' in json.dumps(report) else 0
+    return 1 if 'error_' in json.dumps(report) or report['stopped_by'] == 'outside_message' else 0
 
 
 if __name__ == '__main__':

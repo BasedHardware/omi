@@ -16,6 +16,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations.v3 import policy
 
 NOW = datetime.now(timezone.utc)
+RECAP_END = NOW - timedelta(days=1)
 JOB = ('conversation_finalization_jobs', 'job')
 ROW = ('users', 'u', 'conversations', 'rec')
 CARD = ('users', 'u', 'conversations', 'card')
@@ -74,8 +75,8 @@ def card(**change):
         'tile_state': 'failed',
         'status': 'completed',
         'summary_retryable': True,
-        'started_at': NOW - timedelta(hours=2),
-        'finished_at': NOW - timedelta(hours=1),
+        'started_at': NOW - timedelta(days=5),
+        'finished_at': NOW - timedelta(days=4),
         'transcript_segments': words(200),
         'structured': {'title': 'Lunch', 'overview': ''},
         'user_title': 'Mine',
@@ -96,7 +97,12 @@ def store(job_row=None, row=None, card_row=None, **rows):
             JOB: job_row or job(),
             ROW: row,
             CARD: card_row or card(),
-            USER: {'data_protection_level': 'enhanced', 'private_cloud_sync_enabled': True},
+            USER: {
+                'data_protection_level': 'enhanced',
+                'private_cloud_sync_enabled': True,
+                'daily_summary_enabled': True,
+                'signup_platform_at': NOW - timedelta(days=90),
+            },
             ('users', 'u', 'processing_attention_items', item): {'active': True, 'conversation_id': 'rec'},
             **{tuple(path.split('/')): value for path, value in rows.items()},
         },
@@ -110,10 +116,34 @@ def snapshot(client):
     return result
 
 
+class Settings:
+    """The owner's stored settings. The default is no webhook, no app and a last recap that ended yesterday."""
+
+    def __init__(self):
+        self.webhook, self.enabled, self.apps, self.jobs = '', [], [], 1
+        self.recap = {'window_end': RECAP_END.isoformat()}
+
+    def read(self, name):
+        value = getattr(self, name)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def redis(self):
+        return SimpleNamespace(
+            user_webhook_status_db=lambda uid, kind: kind == 'memory_created' and bool(self.read('webhook')),
+            get_user_webhook_db=lambda uid, kind: self.read('webhook'),
+            get_enabled_apps=lambda uid: self.read('enabled'),
+        )
+
+
 @pytest.fixture(autouse=True)
-def quiet(monkeypatch):
-    monkeypatch.setattr(repair, 'dead_letters', lambda client, since, until: iter([snapshot(client)]))
-    monkeypatch.setattr(repair, 'deliveries', lambda uid: (True, True))
+def settings(monkeypatch):
+    stored = Settings()
+    monkeypatch.setattr(repair, 'dead_letters', lambda client, *_: iter([snapshot(client)] * stored.jobs))
+    monkeypatch.setattr(repair, 'redis_db', stored.redis())
+    monkeypatch.setattr(repair, 'get_available_apps', lambda uid: stored.read('apps'))
+    monkeypatch.setattr(repair.recap_window, 'previous_recap', lambda uid, date: stored.read('recap'))
     decode = repair.decode_row
 
     def with_identity(uid, stored):  # The fixture's transactional snapshot has no reference or version.
@@ -121,10 +151,11 @@ def quiet(monkeypatch):
         return decode(uid, stored)
 
     monkeypatch.setattr(repair, 'decode_row', with_identity)
+    return stored
 
 
 def go(client, apply=True, **kwargs):
-    options = {'since': None, 'until': None, 'limit': 10, 'proof': PROOF, **kwargs}
+    options = {'since': None, 'until': None, 'limit': 10, 'max_usd': 1.0, 'proof': PROOF, **kwargs}
     return repair.run(client, apply=apply, **options)
 
 
@@ -302,9 +333,8 @@ def test_card_waits_for_its_other_failed_recording():
     assert client.rows[CARD]['v3_process_pending'] is True
 
 
-@pytest.mark.parametrize('field', ['v3_notes_written', 'v3_unopened'])
-def test_written_or_unopened_card_owes_no_pass(field):
-    client = store(card_row=card(**{field: True}))
+def test_written_card_owes_no_pass():
+    client = store(card_row=card(v3_notes_written=True, finished_at=NOW))
     go(client)
     assert client.rows[CARD]['tile_state'] == 'done' and client.rows[CARD]['v3_process_pending'] is False
 
@@ -315,14 +345,10 @@ def test_written_or_unopened_card_owes_no_pass(field):
         ({}, {'cards_on_home': 1, 'cards_full_notes_to_write': 1, 'home_cards_failed_to_notes': 1}),
         (
             {'transcript_segments': words(60), 'home_hidden': True, 'home_hidden_reason': 'below_word_minimum'},
-            {'cards_hidden': 1, 'cards_short_task_call': 1, 'cards_app_integrations': 0, 'cards_developer_webhook': 1},
+            {'cards_hidden': 1, 'cards_short_task_call': 1, 'cards_full_notes_to_write': 0},
         ),
-        ({'transcript_segments': words(5)}, {'cards_finished_without_model': 1, 'cards_developer_webhook': 0}),
+        ({'transcript_segments': words(5)}, {'cards_finished_without_model': 1}),
         ({'v3_notes_written': True}, {'cards_notes_already_written': 1, 'cards_full_notes_to_write': 0}),
-        (
-            {'started_at': NOW - timedelta(days=5), 'finished_at': NOW - timedelta(days=4)},
-            {'cards_may_create_tasks': 0, 'cards_may_write_memories': 1},
-        ),
     ],
 )
 def test_dry_run_forecast(change, expected):
@@ -331,11 +357,12 @@ def test_dry_run_forecast(change, expected):
     assert report['cards_appearing_on_home'] == report['cards_leaving_home'] == 0
     paid = report.get('cards_full_notes_to_write') or report.get('cards_short_task_call')
     assert bool(report['estimated_usd']) == bool(paid)
+    assert report['outside_messages'] == dict.fromkeys(repair.OUTSIDE, 0)
 
 
-def test_limit_and_stop_file(tmp_path, monkeypatch):
+def test_limit_and_stop_file(tmp_path, settings):
     client = store()
-    monkeypatch.setattr(repair, 'dead_letters', lambda *_: iter([snapshot(client)] * 3))
+    settings.jobs = 3
     assert go(client, apply=False, limit=1)['stopped_by'] == 'limit'
     stop = tmp_path / 'stop'
     stop.touch()
@@ -423,3 +450,149 @@ def test_go_list_is_named_when_missing_and_needed_to_write():
     assert client.rows[ROW]['finalization_status'] == 'dead_letter'
     with pytest.raises(SystemExit):
         repair.main(['--since', '2026-12-23T06:00:00Z', '--limit', '1', '--apply', '--log', 'l', '--stop-file', 's'])
+
+
+def left(client, *reasons, recent=0):
+    """The dry run and the repair both leave the recording whole, for exactly these reasons."""
+    before = {path: dict(value) for path, value in client.rows.items()}
+    for apply in (False, True):
+        report = go(client, apply=apply, record=lambda uid, changes: pytest.fail('a write was planned'))
+        assert report['recordings'] == {'skipped_outside_message': 1} and report['people'] == 0
+        counted = {key for key, value in report.items() if key.startswith('left_') and value}
+        assert counted == {'left_' + reason for reason in reasons} | ({'left_only_too_recent'} if recent else set())
+        assert report['estimated_usd'] == 0 and not any(report['outside_messages'].values())
+    assert client.rows == before
+
+
+def app(**change):
+    fields = {'enabled': True, 'url': 'https://example.com', 'created': True, **change}
+    return SimpleNamespace(
+        enabled=fields['enabled'],
+        triggers_on_conversation_creation=lambda: fields['created'],
+        external_integration=SimpleNamespace(webhook_url=fields['url']),
+    )
+
+
+def test_developer_webhook_leaves_the_recording(settings):
+    settings.webhook = 'https://example.com'
+    left(store(), 'developer_webhook')
+
+
+def test_app_integration_leaves_the_recording(settings):
+    settings.enabled, settings.apps = ['app'], [app()]
+    left(store(), 'app_integration')
+    left(store(card_row=card(v3_notes_written=True)), 'app_integration')  # Clearing its failure makes it eligible.
+    settings.apps = [app(enabled=False), app(url=''), app(created=False)]
+    assert go(store())['recordings'] == {'repaired': 1}
+
+
+RECENT = {'started_at': NOW - timedelta(days=2, hours=2), 'finished_at': NOW - timedelta(days=2)}
+
+
+def test_recent_tasks_leave_the_recording_and_are_counted_for_a_later_run(settings):
+    left(store(card_row=card(**RECENT)), 'task_reminder', recent=1)
+    left(store(card_row=card(capture_time_trust='untrusted')), 'task_reminder', recent=1)
+    client = store(card_row=card(**RECENT))
+    client.rows[USER]['default_task_integration'] = 'todoist'
+    left(client, 'task_reminder', 'task_export', recent=1)
+    settings.webhook = 'https://example.com'
+    left(store(card_row=card(**RECENT)), 'task_reminder', 'developer_webhook')  # A later run would not take it either.
+
+
+@pytest.mark.parametrize(
+    'name', ['ACTION_ITEM_CREATION_AGE_GUARD_ENABLED', 'ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED']
+)
+def test_old_tasks_are_quiet_only_while_the_age_rules_are_on(monkeypatch, name):
+    monkeypatch.setenv(name, 'false')
+    left(store(), 'task_reminder', recent=1)
+
+
+@pytest.mark.parametrize('recap', [None, {'window_end': (NOW - timedelta(days=6)).isoformat()}, 'carried'])
+def test_a_card_the_next_recap_reads_leaves_the_recording(settings, recap):
+    change = {}
+    if recap is None:
+        change = {'started_at': NOW - timedelta(days=1, hours=20), 'recorded_end': NOW - timedelta(days=4)}
+    if recap == 'carried':
+        recap = {'window_end': RECAP_END.isoformat(), 'carry_conversation_ids': ['card']}
+    settings.recap = recap
+    left(store(card_row=card(**change)), 'daily_recap', recent=1)
+    client = store(card_row=card(**change))
+    client.rows[USER]['daily_summary_enabled'] = False
+    assert go(client)['recordings'] == {'repaired': 1}
+
+
+def test_a_new_owners_summary_push_leaves_the_recording():
+    client = store()
+    client.rows[USER]['signup_platform_at'] = NOW - timedelta(days=27)
+    left(client, 'summary_ready_push')
+
+
+def test_desktop_suggestions_and_a_first_open_leave_the_recording():
+    left(store(card_row=card(source='desktop')), 'desktop_suggestion')
+    left(store(card_row=card(v3_unopened=True)), 'first_open')
+
+
+@pytest.mark.parametrize('name', ['webhook', 'enabled', 'apps', 'recap', 'an empty catalog'])
+def test_an_unreadable_setting_leaves_the_recording(settings, name):
+    settings.enabled = ['app'] if 'ap' in name or 'catalog' in name else []  # A failed catalog read can look empty.
+    if name != 'an empty catalog':
+        settings.apps = [app(created=False)]
+        setattr(settings, name, ConnectionError())
+    left(store(), 'settings_unreadable')
+
+
+def test_one_card_that_could_send_leaves_its_quiet_sibling_too():
+    client = store(row=recording(claims=[{'conversation_id': cid, 'start': 0, 'end': 9} for cid in ('card', 'new')]))
+    client.rows[('users', 'u', 'conversations', 'new')] = card(id='new', **RECENT)
+    left(client, 'task_reminder', recent=1)
+
+
+def test_a_card_that_waits_for_another_recording_is_asked_about_too():
+    client = store(card_row=card(v3_recording_ids=['rec', 'rec2'], **RECENT))
+    client.rows[OTHER] = recording()
+    left(client, 'task_reminder', recent=1)
+
+
+def test_the_cost_limit_stops_before_the_recording_that_would_pass_it(settings):
+    client = store()
+    one = go(client, apply=False)['estimated_usd']
+    assert one > 0
+    settings.jobs = 3
+    report = go(client, apply=False, max_usd=2.5 * one)
+    assert report['recordings'] == {'would_repair': 2} and report['stopped_by'] == 'max_usd'
+    before = {path: dict(value) for path, value in client.rows.items()}
+    report = go(client, max_usd=0.9 * one)
+    assert report['recordings'] == {} and report['stopped_by'] == 'max_usd' and client.rows == before
+    client.rows[CARD].update(RECENT)  # A recording that is left costs nothing, so it does not end the run.
+    report = go(client, max_usd=0.9 * one)
+    assert report['recordings'] == {'skipped_outside_message': 3} and report['stopped_by'] is None
+
+
+def test_a_commit_without_an_answer_counts_as_spent(settings):
+    client = store()
+    one = go(client, apply=False)['estimated_usd']
+    settings.jobs = 3
+
+    def lost(uid, changes):
+        raise ConnectionError
+
+    report = go(client, max_usd=1.5 * one, record=lost)
+    assert report['recordings'] == {'error_ConnectionError': 1} and report['stopped_by'] == 'max_usd'
+
+
+def test_a_message_that_became_possible_after_the_commit_stops_the_run(settings):
+    client = store()
+    settings.jobs = 3
+    turned_on = lambda uid, changes: setattr(settings, 'webhook', 'https://example.com')
+    report = go(client, record=turned_on)  # Just before the commit.
+    assert report['recordings'] == {'repaired': 1} and report['stopped_by'] == 'outside_message'
+    assert report['outside_messages']['developer_webhook'] == 1
+
+
+@pytest.mark.parametrize('amount', [None, '0', '-1', 'inf', 'nan'])
+def test_apply_needs_a_cost_limit(amount):
+    args = ['--since', '2026-12-23T06:00:00Z', '--limit', '1', '--apply', '--log', 'l', '--stop-file', 's']
+    with pytest.raises(SystemExit):
+        repair.main([*args, '--go-done', 'g', *([] if amount is None else ['--max-usd', amount])])
+    with pytest.raises(ValueError):
+        go(store(), max_usd=None)
