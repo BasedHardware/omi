@@ -1657,6 +1657,9 @@ def run_ios(
             hold = ios_visibility_hold(pending.version, pending_build, evidence)
             if hold:
                 return hold
+            approved = f"{pending.version}/{pending_build}"
+            if os.environ.get("IOS_PENDING_RELEASE_HOLD", "").strip() == approved:
+                return f"ios=hold (operator hold on approved {approved})"
             if dry_run:
                 return (
                     f"ios=dry-run:release-approved {pending.version} "
