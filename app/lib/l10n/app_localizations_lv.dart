@@ -9377,6 +9377,29 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Izslēdzas…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Pēc iestatīšanas divreiz nospied Omi pogu, lai sāktu ierakstu.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vienmēr ieslēgts';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ieraksta automātiski.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Neizdevās apstiprināt ieraksta statusu. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kad Omi jāveic ieraksts?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Pēc vajadzības';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kad tālrunis ir pievienots, divreiz nospiediet Omi pogu, lai sāktu vai pauzētu ierakstu.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Pielāgo dubultpieskārienu';
 
   @override
@@ -17787,4 +17810,47 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
+
+  @override
+  String get leadAgentTitle => 'Vadošais aģents';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Pieskarieties savam kulonam un runājiet. $name saņem to, ko jūs sakat, un atbild savā čatā.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Balss vēl nav iestatīta $name pusē. Nokopējiet šo uzvedni un ielīmējiet to $name čatā. Viss, ko sakat pirms tam, gaidīs savu rindu.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopēt balss iestatīšanas uzvedni';
+
+  @override
+  String get leadAgentStatusListening => 'Vadošais · Klausās';
+
+  @override
+  String get leadAgentStatusWebhook => 'Vadošais · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Vadošais · Rindā bezsaistē';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Balss gatava';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Nosūtīts: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Nosūtīts: $name · Piegādāts';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Nosūtīts: $name · Rindā';
+  }
 }

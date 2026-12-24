@@ -9372,6 +9372,29 @@ class AppLocalizationsUk extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Вимикається…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Після налаштування двічі натисніть кнопку Omi, щоб почати запис.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Завжди';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi записує автоматично.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Не вдалося підтвердити стан запису. Перевірте з’єднання та спробуйте ще раз.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Коли Omi має записувати?';
+
+  @override
+  String get deviceRecordingOnDemand => 'За натисканням';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Коли телефон під’єднано, двічі натисніть кнопку Omi, щоб почати запис або призупинити його.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Налаштувати подвійне натискання';
 
   @override
@@ -17791,4 +17814,47 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Відновлення не завершилося';
+
+  @override
+  String get leadAgentTitle => 'Головний агент';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Торкніться підвіски та говоріть. $name отримає те, що ви скажете, і відповість у власному чаті.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ще не налаштував голос. Скопіюйте цей запит і вставте його в $name. Усе, що ви скажете до того часу, чекатиме на нього.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Копіювати запит на налаштування голосу';
+
+  @override
+  String get leadAgentStatusListening => 'Головний · Слухає';
+
+  @override
+  String get leadAgentStatusWebhook => 'Головний · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Головний · Офлайн, у черзі';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Голос готовий';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Надіслано до $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Надіслано до $name · Доставлено';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Надіслано до $name · У черзі';
+  }
 }

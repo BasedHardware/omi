@@ -9215,6 +9215,27 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '電源を切っています…';
 
   @override
+  String get deviceRecordingAfterSetup => '設定完了後、Omiのボタンを2回押すと録音が始まります。';
+
+  @override
+  String get deviceRecordingAutomatic => '常時オン';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi が自動で録音します。';
+
+  @override
+  String get deviceRecordingChoiceFailed => '録音状態を確認できませんでした。接続を確認してもう一度お試しください。';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi が録音するタイミングは？';
+
+  @override
+  String get deviceRecordingOnDemand => '必要なときだけ';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'スマホに接続した状態で Omi のボタンを2回押すと、録音を開始または一時停止できます。';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'ダブルタップをカスタマイズ';
 
   @override
@@ -17472,4 +17493,47 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '復元が完了しませんでした';
+
+  @override
+  String get leadAgentTitle => 'リードエージェント';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'ペンダントをタップして話しかけてください。$nameがあなたの言葉を受け取り、専用のチャットで返信します。';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$nameはまだ音声をセットアップしていません。このプロンプトをコピーして$nameに貼り付けてください。それまでにお話しした内容は順番待ちになります。';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => '音声セットアッププロンプトをコピー';
+
+  @override
+  String get leadAgentStatusListening => 'リード · リスニング中';
+
+  @override
+  String get leadAgentStatusWebhook => 'リード · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'リード · オフラインで待機中';
+
+  @override
+  String get leadAgentStatusVoiceReady => '音声の準備ができました';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '送信先: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '送信先: $name · 配信済み';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '送信先: $name · 送信待ち';
+  }
 }

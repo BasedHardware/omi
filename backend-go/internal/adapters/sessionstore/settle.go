@@ -44,9 +44,10 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 	var actual session.Route
 	var uid string
 	var key session.IdempotencyKey
+	var audio settledAudio
+	var result session.Result
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var token string
-		var result session.Result
 		err := tx.QueryRow(ctx, replayReceiptSQL, route).
 			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -56,7 +57,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		var handles []string
-		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual, &metered)
+		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual, &metered, &audio)
 		if err != nil || !changed || s.KeepStagedAudio {
 			return err
 		}
@@ -74,6 +75,9 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 	}
 	if changed && err == nil && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
+	}
+	if changed && err == nil {
+		s.observeSettled(audio, result)
 	}
 	if changed && err == nil && s.KeepStagedAudio {
 		return true, s.purgeRevokedJournal(ctx, uid, key)
@@ -119,22 +123,19 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	}
 	var changed, metered bool
 	var route session.Route
+	var audio settledAudio
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route, &metered)
+		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route, &metered, &audio)
 		changed = updated
 		return err
 	})
 	if changed && err == nil && metered {
 		s.releaseSettled(ctx, uid)
 	}
-	if changed && err == nil && s.observeRoute != nil {
-		outcome := "settled"
-		if result.Failed {
-			outcome = "failed"
-		}
-		s.observeRoute(route, outcome)
+	if changed && err == nil {
+		s.afterSettle(route, result, audio)
 	}
 	// A transcript is not terminal until its revision has been published.
 	if changed && err == nil && len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
@@ -155,9 +156,10 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
 		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
-		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata ? 'free_period',false)`
+		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata ? 'free_period',false),
+		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s`
 
-func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, metered *bool) (bool, error) {
+func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, metered *bool, audio *settledAudio) (bool, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
@@ -165,7 +167,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	var sid string
 	var byok, ordinary, fresh bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks

@@ -5,7 +5,7 @@
 // plain-node vitest (same constraint as dbSchema.track4.test.ts).
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { LOCAL_CONVERSATION_SCHEMA } from './localConversationSchema'
+import { LOCAL_CONVERSATION_SCHEMA, PRUNE_SYNCED_RECORDING } from './localConversationSchema'
 
 // Minimal local_conversation baseline (the columns the read query needs). The
 // TABLE is not what this test guards against drift — the INDEX is, and that comes
@@ -54,5 +54,37 @@ describe('local_conversation created_at index', () => {
     const plan = queryPlan(makeDb(true))
     expect(plan).toContain('idx_local_conversation_created_at')
     expect(plan).not.toMatch(/TEMP B-TREE/i)
+  })
+})
+
+describe('atomic cleanup of completed uploads', () => {
+  it.each([
+    "sync_state = 'pending'",
+    "sync_state = 'posting'",
+    "sync_state = 'failed'",
+    "kind = 'chat'",
+    "title = 'renamed'",
+    'cloud_id = NULL',
+    "cloud_id = 'other'",
+    'ended_at = 3',
+    'started_at = 0',
+    "transcript = 'changed since the sweep began'"
+  ])('leaves the row intact if it changed before deletion: %s', (change) => {
+    const db = makeDb(true)
+    try {
+      db.exec(`
+        ALTER TABLE local_conversation ADD COLUMN title TEXT;
+        ALTER TABLE local_conversation ADD COLUMN kind TEXT DEFAULT 'recording';
+        ALTER TABLE local_conversation ADD COLUMN sync_state TEXT DEFAULT 'done';
+        ALTER TABLE local_conversation ADD COLUMN cloud_id TEXT DEFAULT 'cloud';
+        UPDATE local_conversation SET started_at = 1, ended_at = 2;
+        UPDATE local_conversation SET ${change} WHERE id = 'c0';
+      `)
+      const prune = db.prepare(PRUNE_SYNCED_RECORDING)
+      expect(prune.run('c0', 'cloud', 2, 't').changes).toBe(0)
+      expect(prune.run('c1', 'cloud', 2, 't').changes).toBe(1)
+    } finally {
+      db.close()
+    }
   })
 })

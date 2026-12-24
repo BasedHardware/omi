@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, cast
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
+from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database import transcript_multipart
 import database.conversations as conversations_db
@@ -60,6 +61,7 @@ from utils.mcp_server.helpers import (
 )
 from utils.mcp_server.payloads import admitted_prefix_count, tool_response_serialized_chars
 from utils.mcp_server import detail_views
+from utils.retrieval.lexical_recall import conversation_missing_words, spoken_phrase
 
 logger = logging.getLogger(__name__)
 
@@ -1178,25 +1180,37 @@ def search_conversations(
         return {
             "conversations": [],
             **envelope,
-            "message": "No indexed matches. Details said only in a transcript may still match: try "
-            "search_transcripts with the words as spoken, or browse a date window.",
+            "message": "No title or summary matches enough of this query. Search again with other words for the same "
+            "thing, a name, or the language it was spoken in; try search_transcripts with the words as spoken; or "
+            "browse a date window.",
         }
 
+    recall_on = lexical_recall_enabled()
+    if recall_on:
+        readable = [c for c in map(transcribing_hold.project, hits.conversations) if not c.get("is_locked", False)]
+        if missing := conversation_missing_words(str(query), readable):
+            envelope["unmatched_query_words"] = missing
     results: List[Dict[str, Any]] = []
     for conv in hits.conversations:
         conv = transcribing_hold.project(conv)
         redact_conversation_for_list(conv)
         snippets: List[Dict[str, Any]] = []
-        if not conv.get("is_locked", False):
+        # As typed first; then the words one transcript line really holds.
+        for attempt in range(0 if conv.get("is_locked", False) else 1 + recall_on):
+            phrase = spoken_phrase(str(query), conv.get("transcript_segments")) if attempt else query
+            if not phrase:
+                break
             snippets = (
                 attach_match_snippets_to_conversations(
                     [conv],
-                    query,
+                    phrase,
                     max_chars=MCP_CONVERSATION_SEARCH_SNIPPET_CHARS,
                     with_position=True,
                 )[0].get("match_snippets")
                 or []
             )
+            if snippets:
+                break
         search_views.add_segment_indexes(snippets, conv.get("transcript_segments"))
         card = conversation_card(conv)
         card["match_snippets"] = [public_transcript_timing(snippet) for snippet in snippets]

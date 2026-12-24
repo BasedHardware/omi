@@ -9404,6 +9404,29 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'S\'està apagant…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Un cop configurat, prem dos cops el botó de l’Omi per gravar.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Sempre';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'L’Omi grava automàticament.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'No s’ha pogut confirmar l’estat de la gravació. Comprova la connexió i torna-ho a provar.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Quan vols que gravi l’Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'A demanda';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Amb el mòbil connectat, prem dos cops el botó de l’Omi per iniciar o pausar la gravació.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Personalitza el doble toc';
 
   @override
@@ -17853,4 +17876,47 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'La restauració no s\'ha completat';
+
+  @override
+  String get leadAgentTitle => 'Agent principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Toqueu el penjoll i parleu. $name rep el que dieu i respon al seu propi xat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name encara no ha configurat la veu. Copieu aquesta indicació i enganxeu-la a $name. Tot el que dieu abans queda a l\'espera.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copiar indicació de configuració de veu';
+
+  @override
+  String get leadAgentStatusListening => 'Principal · Escoltant';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principal · A la cua fora de línia';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Veu a punt';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Enviat a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Enviat a $name · Lliurat';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Enviat a $name · A la cua';
+  }
 }

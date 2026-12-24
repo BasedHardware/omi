@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_mode_card.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
 import 'package:omi/services/voice_playback/voice_output_route.dart';
@@ -147,7 +148,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
                       ),
                     ),
                     const SizedBox(height: OmiSpacing.xs),
-                    _ModeCard(
+                    OnboardingModeCard(
                       key: const Key('voice_reply_mode_off'),
                       selected: mode == 0,
                       title: context.l10n.voiceResponseOff,
@@ -155,7 +156,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
                       onTap: () => _selectMode(0),
                     ),
                     const SizedBox(height: OmiSpacing.xs),
-                    _ModeCard(
+                    OnboardingModeCard(
                       key: const Key('voice_reply_mode_headphones'),
                       selected: mode == 1,
                       title: context.l10n.voiceResponseHeadphonesOnly,
@@ -163,7 +164,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
                       onTap: () => _selectMode(1),
                     ),
                     const SizedBox(height: OmiSpacing.xs),
-                    _ModeCard(
+                    OnboardingModeCard(
                       key: const Key('voice_reply_mode_always'),
                       selected: mode == 2,
                       title: context.l10n.voiceResponseAlways,
@@ -283,87 +284,6 @@ class _PreviewCard extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ModeCard extends StatelessWidget {
-  const _ModeCard({
-    super.key,
-    required this.selected,
-    required this.title,
-    required this.description,
-    required this.onTap,
-  });
-
-  final bool selected;
-  final String title;
-  final String description;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final foreground = selected ? OmiColors.onAccent : OmiColors.textPrimary;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: Material(
-        color: selected ? OmiColors.accent : OmiColors.surface1,
-        shape: RoundedRectangleBorder(
-          borderRadius: OmiRadius.lgAll,
-          side: BorderSide(color: selected ? OmiColors.accent : OmiColors.border),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: OmiRadius.lgAll,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 76),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
-              child: Row(
-                children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: selected ? OmiColors.onAccent : OmiColors.textTertiary, width: 2),
-                    ),
-                    alignment: Alignment.center,
-                    child: AnimatedContainer(
-                      duration: OmiMotion.of(context).quick,
-                      width: selected ? 10 : 0,
-                      height: selected ? 10 : 0,
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: OmiColors.onAccent),
-                    ),
-                  ),
-                  const SizedBox(width: OmiSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: OmiType.callout.copyWith(color: foreground, fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: OmiSpacing.xxs),
-                        Text(
-                          description,
-                          style: OmiType.footnote.copyWith(
-                            color: selected ? OmiColors.surface3 : OmiColors.textSecondary,
-                            height: 1.25,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

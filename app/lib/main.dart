@@ -904,7 +904,11 @@ List<SingleChildWidget> appProviders() => [
             (previous?..setDeviceProvider(value)) ?? OnboardingProvider(),
       ),
       ChangeNotifierProvider(lazy: true, create: (context) => createProductionActionItemsProvider()),
-      ChangeNotifierProvider(create: (context) => SyncProvider()),
+      ChangeNotifierProvider(create: (context) {
+        final sync = SyncProvider();
+        context.read<UsageProvider>().onUpgradeMinutes = sync.uploadLinkedAudioAfterUpgrade;
+        return sync;
+      }),
       ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
       ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
       ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),

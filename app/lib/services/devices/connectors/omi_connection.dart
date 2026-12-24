@@ -1109,16 +1109,16 @@ class OmiDeviceConnection extends DeviceConnection {
   }
 
   // CV1 haptic mapping (omi/firmware/omi/src/haptic.c)
-  //   1 - play 100ms
-  //   2 - play 300ms
-  //   3 - play 500ms
+  // Levels 1, 2 and 3 play for 100, 300 and 500 ms respectively.
   @override
   Future<bool> performPlayToSpeakerHaptic(int level) async {
     try {
       Logger.debug('About to play to speaker haptic');
-      await transport.writeCharacteristic(speakerDataStreamServiceUuid, speakerDataStreamCharacteristicUuid, [
-        level & 0xFF,
-      ]);
+      final link = transport;
+      if (link is NativeBleTransport) {
+        return await link.writeHaptic(level, isCurrentLink: () => identical(transport, link));
+      }
+      await link.writeCharacteristic(speakerDataStreamServiceUuid, speakerDataStreamCharacteristicUuid, [level & 0xFF]);
       return true;
     } catch (e) {
       Logger.debug('OmiDeviceConnection: Error playing haptic: $e');

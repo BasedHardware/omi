@@ -44,6 +44,8 @@ type sessionHTTP struct {
 	// observeRelease counts paid-release calls by the state ReleasePaid returned.
 	observeRelease func(state string)
 	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	// ownerPending asks the authority whether a refused owner's refusal can still lift.
+	ownerPending func(context.Context, string) (bool, error)
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
 	byok bool
@@ -59,7 +61,7 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
-	// allowance is the edge's signed allowance decision for this upload. It
+	// allowance is the edge's signed allowance decision for this upload or release. It
 	// rides a header of its own, so an older workerd ignores it and an older
 	// edge sends none; either way the plan is read here, as before.
 	allowance *session.AllowanceClaim
@@ -99,7 +101,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
-	if admission && funding == "platform" {
+	if admission && funding == "platform" || r.Method == http.MethodPost && r.URL.Path == sessionPaidRelease {
 		proved.allowance = s.allowanceClaim(r, encoded)
 	}
 	return proved
@@ -112,7 +114,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
-	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
@@ -222,7 +224,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
 		return err
 	}
-	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
+	err := s.settleRefusal(ctx, uid, s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload))
 	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
@@ -244,6 +246,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 
 func admissionFailure(err error) (int, string) {
 	switch {
+	case errors.Is(err, session.ErrPrivacyPending):
+		return http.StatusServiceUnavailable, "privacy_pending"
 	case errors.Is(err, session.ErrDeleted):
 		return http.StatusGone, "deleted"
 	case errors.Is(err, queue.ErrErased):
