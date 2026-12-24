@@ -113,7 +113,7 @@ IGNORED_FIELDS = frozenset({*COMMIT_STAMPED_FIELDS, 'id', 'updated_at'})
 Family = tuple[str, frozenset[str], tuple[str, ...]]
 WRITERS: dict[str, tuple[Family, ...]] = {
     RECORDING_ROW: (
-        ('delete', frozenset({'deleted', 'deleted_spans', 'v3_audio_erased'}), ()),
+        ('delete', frozenset({'deleted', 'deleted_spans', 'send_blocked_spans', 'v3_audio_erased'}), ()),
         ('merge', frozenset({'sync_merged_into', 'sync_merged_from', 'smart_merge'}), ()),
         # Fields only the attach step for uploaded units writes (utils/sync/assignment.py, live_projection.py).
         (

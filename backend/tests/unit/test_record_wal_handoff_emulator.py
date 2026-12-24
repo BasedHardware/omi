@@ -30,6 +30,7 @@ from utils.batch_pipeline import record_wal_handoff as record_wal_handoff_flow
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.other import storage, local_storage
 from utils.other.local_storage import LocalStorageClient
+from tests.unit.fixtures.card_cut import cut_card
 
 pytestmark = pytest.mark.skipif(
     not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:')),
@@ -1751,7 +1752,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
                     finished_at=datetime.fromtimestamp(1700000001, timezone.utc),
                 )
             )
-            conversations_v3.release_claims(uid, card.get().to_dict(), firestore_client=client)
+            cut_card(uid, card.get().to_dict(), cid=card.id, firestore_client=client)
             assert conversation.get().to_dict()['deleted_spans'][0]['conversation_id'] == card.id
             assert conversation.get().to_dict()['v3_audio_purge_pending']
             erase = 'manual'

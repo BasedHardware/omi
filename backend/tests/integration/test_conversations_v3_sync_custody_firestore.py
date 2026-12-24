@@ -28,6 +28,7 @@ from utils.conversations import process_conversation
 from utils.conversations.v3 import Conflict, created, metrics, service
 from utils.other import object_lake
 from utils.sync.assignment import assign_in_transaction
+from tests.unit.fixtures.card_cut import cut_card
 
 
 @pytest.fixture
@@ -111,7 +112,7 @@ def test_stale_reconcile_cannot_put_claims_back_after_sync_redirect(owner):
     assert coll.document('card').get().to_dict()['v3_recording_ids'] == ['bridge']
 
     user.collection('deleted_conversations').document('card').set({'conversation_id': 'card'})
-    v3.release_claims(user.id, stale_card, firestore_client=client)
+    cut_card(user.id, stale_card, cid='card', firestore_client=client)
     bridge = coll.document('bridge').get().to_dict()
     assert bridge['claims'] == []
     assert bridge['deleted_spans'] == claims
