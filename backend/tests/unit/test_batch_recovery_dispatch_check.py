@@ -343,8 +343,9 @@ def test_the_language_probe_of_the_old_route_is_checked_and_paid_once(
         monkeypatch.setenv(f'BATCH_PIPELINE_{name}_ENABLED', 'false')
     monkeypatch.setattr(pre_recorded, 'prerecorded_from_bytes', OLD_ROUTE)
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-only-key')
-    fallback = Mock()
+    fallback, burn = Mock(), Mock()
     monkeypatch.setattr(batch_language, '_outage_fallback', fallback)
+    monkeypatch.setattr(batch_language, 'record_vendor_burn', burn)
     change = lambda: world.card.update(MARKS[mark][0])
     audio = artifacts.fetch_audio.return_value
     if during == 'download':
@@ -354,6 +355,7 @@ def test_the_language_probe_of_the_old_route_is_checked_and_paid_once(
     assert recover(recovery) == outcome
     assert world.posts == posts and blocked == ([MARKS[mark][2]] if mark else [])
     fallback.assert_not_called()
+    assert burn.call_count == posts.count(PROBE)
     assert refused_for_good(row(client)) is (mark == 'covered')
     assert unspent(row(client)) is (during == 'download')
     if mark is None:
