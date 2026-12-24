@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import re
+from types import SimpleNamespace
 
 import pytest
 from fastapi import Request, Response
@@ -18,6 +20,7 @@ from fastapi import Request, Response
 from database import conversations as db
 from database import home_visibility_index
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
+from utils.conversations import list_telemetry
 from utils.home_feed import list_transcript
 
 PAGE = 50  # app/lib/providers/conversation_provider.dart _conversationPageSize
@@ -199,6 +202,59 @@ def call_route(routes, **kwargs):
     if isinstance(result, Response):
         return json.loads(result.body), result
     return result, response
+
+
+@pytest.fixture
+def timed_list(monkeypatch, routes, caplog):
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'off')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-telemetry-secret-for-tests')
+    caplog.set_level('INFO', logger=routes.logger.name)
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+
+    def run(seconds=11, **kwargs):
+        caplog.clear()
+        clock = iter((0, seconds, seconds))
+        monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+        monkeypatch.setattr(db, 'db', CountingQuery([]))
+        body, _ = call_route(routes, **kwargs)
+        assert body == []
+        (meter,) = [line for line in caplog.messages if line.startswith('conversation_list_read ')]
+        assert f' total_ms={int(seconds * 1000)} compact_rows=0' in meter
+        return [line for line in caplog.messages if line.startswith('event=slow_home_first_page ')]
+
+    return run
+
+
+def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
+    now = datetime(2026, 12, 23, 23, 59, 59, tzinfo=timezone.utc)
+    monkeypatch.setattr(list_telemetry, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
+    uid = 'synthetic-owner@example.invalid'
+    (first,) = timed_list(uid=uid)
+    assert re.fullmatch(r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32}', first)
+    assert uid not in caplog.text and 'synthetic-telemetry-secret' not in caplog.text
+    assert timed_list(uid=uid) == [first]
+    (other,) = timed_list(uid='another-owner')
+    assert other != first
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'separate-synthetic-secret-for-tests')
+    (rotated,) = timed_list(uid=uid)
+    assert rotated != first
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-telemetry-secret-for-tests')
+    now += timedelta(seconds=1)
+    (second,) = timed_list(uid=uid)
+    assert 'utc_day=2026-12-24' in second
+    assert first.split('owner_alias=')[1] != second.split('owner_alias=')[1]
+
+
+def test_slow_home_excludes_other_pages_and_missing_secret(monkeypatch, timed_list):
+    assert timed_list(seconds=10) == []
+    assert timed_list(seconds=1) == []
+    assert timed_list(offset=1) == []
+    assert timed_list(cursor='synthetic-cursor') == []
+    assert timed_list(starred=True) == []
+    monkeypatch.delenv('ENCRYPTION_SECRET')
+    assert timed_list() == []
+    monkeypatch.setenv('ENCRYPTION_SECRET', ' ')
+    assert timed_list() == []
 
 
 def test_route_sets_storage_advance_and_has_more_headers(monkeypatch, routes):

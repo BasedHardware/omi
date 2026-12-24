@@ -147,6 +147,22 @@ does not identify the binary build. The public [Google Play listing](https://pla
 does not identify the production or staged build codes. Use App Store Connect
 and Play Console receipts before graduating the rollout.
 
+### Owners affected by slow first pages
+
+For each UTC day, count distinct `owner_alias` values in
+`event=slow_home_first_page`, grouped by `utc_day`. Count events separately
+to see repeat requests. Each event corresponds to a Python `conversation_list_read`
+with default Home, no offset or cursor and integer `total_ms > 10000`. Both
+indexed and legacy pages count, including truncated pages. Requests that fail
+before the meter and time spent serializing or delivering the response are outside
+this measurement.
+
+The alias is a 128-bit HMAC-SHA256 prefix under a purpose-specific UTC day key
+derived from the existing `ENCRYPTION_SECRET`. A missing or blank secret skips
+the event. Compare event counts with matching meter lines to check coverage.
+Report aggregates only. Do not sum distinct counts across days or key rotations
+to estimate unique owners across those boundaries.
+
 ## Coordinator rollout
 
 1. Apply the generated index manifest through the repository's schema workflow;
