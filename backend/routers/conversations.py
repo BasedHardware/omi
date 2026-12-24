@@ -1551,7 +1551,8 @@ def get_conversations(
     budget = list_read_budget_for_request(request, route='conversations', **budget_options)
     wall_budget = wall_budget and budget is not None
     if budget is not None:
-        budget.large_conversation_page = limit >= 50
+        budget.large_conversation_page = limit > 50
+        budget.standard_conversation_page = limit == 50
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
     day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
@@ -1750,7 +1751,11 @@ def get_conversations(
         }
 
     # Some released clients replace their local index on a short page.
-    if limit > 50 and (budget.truncated or (len(conversations) < limit and page_result.get('has_more'))):
+    if (
+        budget is not None
+        and (limit > 50 or budget.used_deadline_queries)
+        and (budget.truncated or (len(conversations) < limit and page_result.get('has_more')))
+    ):
         raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):

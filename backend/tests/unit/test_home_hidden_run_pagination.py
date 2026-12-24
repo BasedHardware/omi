@@ -1124,31 +1124,54 @@ def test_later_marker_group_retries_before_any_page_is_returned(monkeypatch, rou
 
 
 @pytest.mark.parametrize(
-    'size,scan_seconds,hidden,upper_bound',
-    [(100, 22.6, 0, 24), (200, 21.4, 0, 24), (50, 18.8, 315, 21), (50, 22.6, 300, 24)],
+    'size,scan_seconds,hidden,slow_batch,upper_bound',
+    [
+        (100, 22.6, 0, False, 24),
+        (200, 21.4, 0, False, 24),
+        (50, 18.8, 315, False, 21),
+        (50, 22.6, 300, False, 24),
+        (50, 22, 300, True, 24),
+        (50, 22.4, 300, True, None),
+    ],
 )
-def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, scan_seconds, hidden, upper_bound):
+def test_large_page_verification_fits_slow_stream(
+    monkeypatch, routes, size, scan_seconds, hidden, slow_batch, upper_bound
+):
     from utils.other.list_budget import ListReadBudget
 
     from types import SimpleNamespace
 
-    data, visible = owner(before=0, hidden=hidden, after=size + 2)
+    candidates = size if slow_batch else size + 2
+    data, visible = owner(before=0, hidden=hidden, after=candidates)
     query = CountingQuery(data)
-    query.markers.update({visible[2], visible[size - 2]})
+    query.markers.update({'unrelated'} if slow_batch else {visible[2], visible[size - 2]})
     elapsed = 0.0
     meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: elapsed)
 
     def delay(_):
         nonlocal elapsed
-        elapsed += scan_seconds / (size + 2 + hidden)
+        elapsed += scan_seconds / (candidates + hidden)
 
-    # A delayed database call costs 253 ms, including the empty-history probe.
-    def latency(fn):
+    # A BatchGet can be slower than two grouped queries. Include the row
+    # preparation cost so that an incomplete response cannot pass the test.
+    if slow_batch:
+        prepare = db.prepare_conversation_for_read
+
+        def delayed_prepare(*args, **kwargs):
+            nonlocal elapsed
+            elapsed += 0.0201
+            return prepare(*args, **kwargs)
+
+        monkeypatch.setattr(db, 'prepare_conversation_for_read', delayed_prepare)
+
+    def latency(fn, batch=False):
+        seconds = (0.6 if batch else 0.1) if slow_batch else 0.253
+
         def timed(*args, **kwargs):
             nonlocal elapsed
-            if kwargs['timeout'] < 0.253:
+            if kwargs['timeout'] < seconds:
                 raise TimeoutError()
-            elapsed += 0.253
+            elapsed += seconds
             return fn(*args, **kwargs)
 
         return timed
@@ -1170,10 +1193,17 @@ def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, sca
         return ref
 
     monkeypatch.setattr(query, 'collection', collections)
-    monkeypatch.setattr(query, 'get_all', latency(query.get_all))
+    monkeypatch.setattr(query, 'get_all', latency(query.get_all, batch=True))
     monkeypatch.setattr(query, 'on_read', delay)
     monkeypatch.setattr(db, 'db', query)
     monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    if upper_bound is None:
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, limit=size)
+        assert error.value.status_code == 503
+        return
     page, response = call_route(routes, limit=size, statuses='processing,completed' if hidden else '')
     assert [r['id'] for r in page] == [key for key in visible if key not in query.markers]
     assert elapsed < upper_bound
