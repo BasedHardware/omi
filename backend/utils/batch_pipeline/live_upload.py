@@ -752,6 +752,7 @@ async def _registered_record_response(
     rollover_skip=None,
     rollover_s1=False,
     rollover_unsigned=None,
+    measurement_clock=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1094,6 +1095,7 @@ async def _registered_record_response(
             )
             if binding and replay_pin is None:
                 refused_speech.launch(
+                    clock=measurement_clock,
                     store=store,
                     uid=uid,
                     sid=recording_session_id,

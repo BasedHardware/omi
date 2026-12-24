@@ -9,11 +9,14 @@ import os
 from pathlib import Path
 import struct
 from time import time
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
 from config import batch_pipeline_refused_speech as config
+from routers import sync as router
+from database import sync_record_wait_cache
 from tests.unit.test_record_wal_handoff import ROW_PATH, UID, world  # noqa: F401
 from tests.unit.test_record_wal_rollover import (
     CID,
@@ -80,14 +83,18 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(measure, 'offline_pcm_speech_segments', detector)
     monkeypatch.setattr(measure, 'submit_with_context', inline)
 
-    def post(seconds=30.0, sid=ORIGIN):
+    def post(seconds=30.0, sid=ORIGIN, skew=0):
         name, body = f'audio_omi_pcm16_16000_1_fs160_{rollover.start}.bin', packed(voice(seconds, seed=3))
         claims = [dict(name=name, sha256=hashlib.sha256(body).hexdigest())]
         before = deepcopy(rollover.rows)
+        arrival = time()
+        stamp = {} if skew is None else {'X-Request-Start-Time': str(arrival + skew)}
+        monkeypatch.setattr(router, 'started_at', MagicMock(get=lambda: arrival))
         response = client.post(
             '/v2/sync-local-files',
             params=dict(conversation_id=CID, recording_session_id=sid),
             headers={
+                **stamp,
                 'X-App-Platform': 'android',
                 'X-Device-Id-Hash': '12345678',
                 'X-Omi-Sync-Capture-Manifest': issue_capture_manifest(UID, 'android_12345678', CID, claims),
@@ -132,10 +139,63 @@ def test_audio_held_by_a_neighbor_conversation_is_covered(refused):
         state='committed', capture_at=refused.start + 4.0, duration_seconds=26.0
     )
     own = dict(refused.rows[ROW_PATH], id=CID)
+    refused.rows[(*ROW_PATH[:-1], neighbor)] = dict(own, id=neighbor)
     refused.generations = lambda: [own, dict(own, id=neighbor)]
     before = totals()
     refused.send()
     assert not refused.seen and added(before) == {('paid', 'new', 'covered'): 30.0, ('measured',): 1.0}
+
+
+@pytest.mark.parametrize('skew', [171, 349, -171])
+def test_late_phone_clock_is_corrected_for_lookup_and_coverage(refused, monkeypatch, skew):
+    server_start = refused.start - skew
+    refused.rows[UNIT].update(capture_at=server_start, duration_seconds=30.0)
+    bounds = []
+
+    def generations(uid, sid, *, started_before, finished_after, **kwargs):
+        bounds.append((finished_after.timestamp(), started_before.timestamp()))
+        return refused.generations()
+
+    monkeypatch.setattr(measure, 'get_recording_generations', generations)
+    before = totals()
+    refused.send(skew=skew)
+    assert bounds == [(server_start, server_start + 30)]
+    assert not refused.seen
+    assert added(before) == {('paid', 'new', 'covered'): 30.0, ('measured',): 1.0}
+
+
+@pytest.mark.parametrize('skew', [None, float('nan'), 3600])
+def test_unknown_clock_skips_before_claim_or_reads(refused, skew):
+    before = totals()
+    refused.send(skew=skew)
+    assert not refused.markers and not refused.dirs and not refused.seen
+    assert added(before) == {('unclear',): 1.0}
+
+
+@pytest.mark.parametrize('jobs, expected', [(11, 'measured'), (12, 'too_large')])
+def test_document_budget_includes_privacy_lineage_and_plan(refused, jobs, expected):
+    # One generation, five privacy reads, one intake and two reserved plan reads leave eleven jobs.
+    segments = [f'segment-{i}' for i in range(jobs)]
+    refused.rows[INTAKE]['segment_ids'] = segments
+    for segment in segments:
+        refused.rows[UNIT[0], segment] = dict(refused.rows[UNIT])
+    before = totals()
+    refused.send()
+    assert added(before)[expected,] == 1
+    assert bool(refused.seen) == (expected == 'measured')
+
+
+def test_redis_limits_distinct_samples_per_day(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: client)
+    client.set.side_effect = [True, False, True]
+    pipe = client.pipeline.return_value.__enter__.return_value
+    pipe.incr.return_value.expire.return_value.execute.side_effect = [(3000, True), (3001, True)]
+    assert sync_record_wait_cache.claim_refused_speech_marker('last')
+    assert not sync_record_wait_cache.claim_refused_speech_marker('last')
+    assert not sync_record_wait_cache.claim_refused_speech_marker('over')
+    assert pipe.incr.call_count == 2
+    assert config.MAX_DAILY_SAMPLES * config.MAX_DOCUMENT_READS == 60_000
 
 
 @pytest.mark.parametrize(
@@ -234,7 +294,9 @@ def test_links_and_slot_are_released_exactly_once(tmp_path, monkeypatch, end):
     # The second link to one name fails after the first was made.
     paths = [str(staged)] * (2 if end == 'unlinkable' else 1)
     before = totals()
-    measure.launch(store=None, uid=UID, sid=ORIGIN, cid=CID, source='omi', device='d', content_id='c', paths=paths)
+    measure.launch(
+        store=None, uid=UID, sid=ORIGIN, cid=CID, source='omi', device='d', content_id='c', paths=paths, clock=('1', 1)
+    )
     links = config.refused_speech_dir(os.getpid())
     if end in ('dropped', 'raised'):
         assert submitted[0].samefile(staged)  # a link, not a copy
