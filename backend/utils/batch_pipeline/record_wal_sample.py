@@ -275,7 +275,10 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, stric
         raise ValueError('inconsistent S1 capture')
     # Never drop a diagnostic frame from the source uniqueness check.
     total = validate_frames(frames, rate, allow_empty=not framed and not strict_s1)
-    if receipt is not None and (receipt['sample_rate'], receipt['samples']) != (rate, total):
+    if receipt is not None and (
+        (receipt['sample_rate'], receipt['samples']) != (rate, total)
+        or (framed and capture.get('frame_schema') != FRAME_SCHEMA)
+    ):
         raise ValueError('regional raw-live object differs from its receipt')
     result = []
     cursor = 0
@@ -512,24 +515,25 @@ def read_opus_manifest_inventory(
     tasks = listings(bucket, max_listed, max_listed)
     if regional:
         tasks.append(functools.partial(_committed_receipts, uid, cid, max_listed, budget))
-    media, manifests, *routed = run_all(tasks)
+    media, manifests, *index = run_all(tasks)
     opus_media = [item for item in media if not _is_non_opus_live_object(item)]
     if len(opus_media) > max_packs:
         raise ArtifactReadLimit('WAL packet diff pack count')
     packs = _shared_packs(uid, opus_media, manifests)
-    receipts = routed[0] if routed else []
+    receipts = index[0] if index else []
     if receipts:
         # List after the receipts, so that every committed object is already visible.
         found = run_all(
             listings(receipt_bucket(bucket, regional), max_listed - len(media), max_listed - len(manifests))
         )
-        # One recording kept in both archives counts once, at the shared copy that playback reads first.
-        held = {(media_name(item.name, uid), (item.metadata or {}).get('sha256')) for item, _, _ in packs}
-        packs += [
-            pack
-            for pack in _regional_packs(uid, cid, regional, receipts, *found)
-            if (media_name(pack[0].name, uid), pack[0].metadata['sha256']) not in held
-        ]
+        routed = _regional_packs(uid, cid, regional, receipts, *found)
+
+        def recording(pack):
+            return media_name(pack[0].name, uid), (pack[0].metadata or {}).get('sha256')
+
+        # One recording kept in both archives counts once, at the committed copy that playback resolves its path to.
+        held = {recording(pack) for pack in routed}
+        packs = [pack for pack in packs if recording(pack) not in held] + routed
         if len(packs) > max_packs:
             raise ArtifactReadLimit('WAL packet diff pack count')
 

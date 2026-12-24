@@ -1,5 +1,7 @@
 """The WAL packet proof reads the shared archive and committed regional raw-live packs as one inventory."""
 
+import hashlib
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +20,7 @@ from tests.unit.test_record_wal_packet_diff import (
 )
 from utils.batch_pipeline import record_wal_packet_diff as pd, record_wal_sample
 from utils.batch_pipeline.record_wal_unsigned import RetainedProof
+from utils.other.audio_frame_table import FRAME_SCHEMA
 
 UID, CID = 'u1', 'c1'
 PACKS = {f'pack{n}': ([bytes((0xF8, 20 * n + i + 1)) for i in range(12)], 1000.0 + n * 0.24) for n in range(2)}
@@ -125,22 +128,28 @@ def test_an_unreadable_archive_is_a_failed_check_and_never_missing_audio(archive
     assert result.state in pd.RETRYABLE
 
 
-def test_a_pack_held_in_both_archives_counts_once_at_the_shared_copy(archive):
+def test_a_pack_held_in_both_archives_counts_once_at_the_committed_copy(archive):
     blobs = [archive.add(archive.shared, name) for name in PACKS]
     copy = archive.add(archive.regional, 'pack0')
     versions = []
     runs, _ = record_wal_sample.read_opus_manifest_inventory(UID, CID, _budget(), versions=versions)
-    assert [item.bucket for item, _, _ in versions] == [archive.shared, archive.shared]
+    assert {item.name: item.bucket for item, _, _ in versions} == {
+        copy.name: archive.regional,
+        blobs[1].name: archive.shared,
+    }
     assert [len(run) for run in runs] == [12, 12]
-    result = archive.verdict(*blobs)
-    assert (result.state, result.matched_seconds) == ('matched', pytest.approx(0.48))
-    # Same path, same generation, other archive: not the object the record used.
-    assert (copy.name, copy.generation) == (blobs[0].name, blobs[0].generation)
     result = archive.verdict(copy, blobs[1])
+    assert (result.state, result.matched_seconds) == ('matched', pytest.approx(0.48))
+    # Same path, same generation, other archive: not the object playback would read.
+    assert (copy.name, copy.generation) == (blobs[0].name, blobs[0].generation)
+    result = archive.verdict(*blobs)
     assert (result.state, result.matched_seconds) == ('partial', pytest.approx(0.24))
     span = {'path': copy.name, 'generation': copy.generation, 'first': 0, 'count': 12 * 320}
-    assert RetainedProof.disjoint([span], versions)
-    assert not RetainedProof.disjoint([{**span, 'bucket': archive.regional.name}], versions)
+    assert RetainedProof.disjoint([{**span, 'bucket': archive.regional.name}], versions)
+    assert not RetainedProof.disjoint([span], versions)
+    # The shared copy cannot stand in for a committed copy that playback would reject.
+    archive.receipts[0]['samples'] -= 1
+    assert archive.verdict(copy, blobs[1]).state == 'check_failed'
 
 
 def test_only_receipts_admit_regional_objects(archive):
@@ -171,6 +180,27 @@ def test_a_receipt_that_playback_would_reject_fails_the_check(archive, field, va
     assert archive.verdict(*blobs).state == 'matched'
     archive.receipts[1][field] = value
     assert archive.verdict(*blobs).state == 'check_failed'
+
+
+@pytest.mark.parametrize('kind', ['raw-live', 'audio-outbox'])
+def test_a_missing_committed_object_fails_the_check(archive, kind):
+    blobs = [archive.add(archive.regional, name) for name in PACKS]
+    assert archive.verdict(*blobs).state == 'matched'
+    del archive.regional.blobs[next(name for name in archive.regional.blobs if name.startswith(kind))]
+    assert archive.verdict(*blobs).state == 'check_failed'
+
+
+def test_a_framed_pack_needs_a_framed_manifest(archive):
+    blobs = [archive.add(archive.regional, name) for name in PACKS]
+    blobs[0].metadata['frame_schema'] = FRAME_SCHEMA
+    assert archive.verdict(*blobs).state == 'check_failed'
+    listed = archive.regional.blobs[archive.receipts[0]['manifest_path']]
+    manifest = json.loads(listed.data)
+    manifest['capture']['frame_schema'] = FRAME_SCHEMA
+    body = json.dumps(manifest).encode()
+    archive.regional.put(listed.name, body, {**listed.metadata, 'sha256': hashlib.sha256(body).hexdigest()})
+    archive.receipts[0] = _receipt(archive.regional, blobs[0].name, listed.name)
+    assert archive.verdict(*blobs).state == 'matched'
 
 
 def test_a_regional_object_replaced_after_the_read_cannot_release_the_phone_copy(archive, monkeypatch):
