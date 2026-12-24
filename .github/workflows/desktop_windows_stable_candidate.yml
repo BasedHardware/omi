@@ -21,13 +21,13 @@ jobs:
         shell: pwsh
     env:
       # Separate, reviewed hotfix tree. Never build the current desktop app here.
-      CANDIDATE_SHA: c42f85cd6992f454b8f3dd3afe9056e2c421135f
+      CANDIDATE_SHA: abc095ff0e8a9cf186e64392e86ff655e9e608ad
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.CANDIDATE_SHA }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
@@ -40,7 +40,7 @@ jobs:
       - name: Check the reviewed base and select the production profile
         run: |
           if ((git rev-parse HEAD) -ne $env:CANDIDATE_SHA) { throw 'Unexpected candidate SHA' }
-          if ((git rev-parse 'HEAD~3') -ne '0f70bada12fe3d8f91151c84177a1949a2d8e44d') { throw 'Unexpected Windows base' }
+          if ((git rev-parse 'HEAD~4') -ne '0f70bada12fe3d8f91151c84177a1949a2d8e44d') { throw 'Unexpected Windows base' }
           Copy-Item .env.example .env
           if (!(Select-String -Quiet -Path .env -Pattern '^VITE_OMI_API_BASE=https://api\.omi\.me$')) {
             throw 'Expected production API'
@@ -65,7 +65,7 @@ jobs:
             src/renderer/src/lib/apiClient.test.ts src/renderer/src/lib/retentionRules.test.ts `
             src/renderer/src/lib/retentionSafety.test.ts src/renderer/src/lib/retentionSweep.test.ts `
             src/renderer/src/lib/memoriesBulk.test.ts src/renderer/src/pages/Conversations.delete.test.tsx `
-            src/main/listHeaders.test.ts src/main/updater.test.ts src/main/updaterChannel.test.ts src/main/windowsUpdateFeed.test.ts
+            src/renderer/src/lib/appMemories.test.ts src/main/listHeaders.test.ts src/main/updater.test.ts src/main/updaterChannel.test.ts src/main/windowsUpdateFeed.test.ts
       - run: pnpm run build
       - name: Package the frozen installation with the npm dependency collector
         run: |
