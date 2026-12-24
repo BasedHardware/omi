@@ -16,12 +16,14 @@ from firebase_admin import auth as firebase_auth
 
 from config.llm_spend import pinecone_enabled
 from database import account_deletion_recheck as recheck_db
+from database import account_redis_keys
 from database.account_deletion_transitions import reopen_user_deletion_wipe
 from database import vector_db
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.owner_data_registry import remaining_owner_records
 from database.pinecone_partition_state import PartitionKey
+from utils import stripe as stripe_utils
 from utils.other import storage as storage_util
 from utils.retrieval.frame_request_storage import frame_request_owner_targets
 
@@ -136,13 +138,19 @@ def _check_vectors(uid: str, *, sleep: Callable[[float], None] = time.sleep) -> 
     return sorted(hits)
 
 
+def _check_redis(uid: str) -> list[str]:
+    if _offline():
+        return []
+    return account_redis_keys.remaining_account_keys(uid, bought_app_ids=stripe_utils.find_bought_app_ids(uid))
+
+
 def verify_account_deletion(
     uid: str, *, include_expiring: bool = False, firestore_client: Any = None, now: datetime | None = None
 ) -> dict[str, Any]:
     """Look for leftovers of a deleted account. ``clean`` needs every store to be readable and empty."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     errors: list[str] = []
-    root_exists, subcollections, vectors = False, list[str](), list[str]()
+    root_exists, subcollections, vectors, redis_keys = False, list[str](), list[str](), list[str]()
     try:
         root_exists, subcollections = _check_firestore(uid, client)
     except Exception as exc:
@@ -153,7 +161,11 @@ def verify_account_deletion(
         vectors = _check_vectors(uid)
     except Exception as exc:
         errors.append(f'vectors:{type(exc).__name__}')
-    residual = bool(root_exists or subcollections or buckets or vectors)
+    try:
+        redis_keys = _check_redis(uid)
+    except Exception as exc:
+        errors.append(f'redis:{type(exc).__name__}')
+    residual = bool(root_exists or subcollections or buckets or vectors or redis_keys)
     return {
         'checked_at': now or datetime.now(timezone.utc),
         'clean': not residual and not errors,
@@ -163,6 +175,7 @@ def verify_account_deletion(
         'gcs_buckets_checked': checked,
         'gcs_nonempty_buckets': buckets,
         'vector_nonempty_namespaces': vectors,
+        'redis_keys': redis_keys,
         'probe_errors': errors,
     }
 
@@ -170,13 +183,14 @@ def verify_account_deletion(
 def _log_failure(stage: str, uid: str, result: dict[str, Any]) -> None:
     logger.error(
         'event=account_deletion_recheck_failed stage=%s owner_hash=%s firestore_root=%s '
-        'firestore_subcollections=%d gcs_buckets=%d vector_namespaces=%d probe_errors=%d',
+        'firestore_subcollections=%d gcs_buckets=%d vector_namespaces=%d redis_keys=%d probe_errors=%d',
         stage,
         privacy_owner_key(uid)[:12],
         str(result['firestore_root_exists']).lower(),
         len(result['firestore_subcollections']),
         len(result['gcs_nonempty_buckets']),
         len(result['vector_nonempty_namespaces']),
+        len(result['redis_keys']),
         len(result['probe_errors']),
     )
 

@@ -79,13 +79,18 @@ def delete_temporary_file(bucket: Any, path: str, uid: str, generation: int | No
     except (legal_holds.DestructiveOperationInProgress, legal_holds.DestructiveGateTakeover, PreconditionFailed):
         kept = TemporaryFileReason.BUSY  # A failed precondition means that `hold place` or `hold release` just ran.
     except Exception as exc:
-        held = isinstance(exc, Forbidden) and any(e.get('reason') == 'objectUnderActiveHold' for e in exc.errors)
+        held = isinstance(exc, Forbidden) and _names_a_hold(exc)
         kept = TemporaryFileReason.HOLD if held else TemporaryFileReason.OTHER
         if not held:
             logger.warning('temporary file cleanup deferred error_class=%s', type(exc).__name__)
     if kept:
         record_temporary_file(kept)
     return kept
+
+
+def _names_a_hold(exc: Forbidden) -> bool:
+    """Storage says why it refused. A refusal by Firestore carries other objects here, and it is not a hold."""
+    return any(isinstance(error, dict) and error.get('reason') == 'objectUnderActiveHold' for error in exc.errors)
 
 
 def _delete(bucket: Any, path: str, uid: str, generation: int | None) -> TemporaryFileReason | None:
@@ -107,6 +112,7 @@ def _delete(bucket: Any, path: str, uid: str, generation: int | None) -> Tempora
             assert_no_protected_object_hold(blob)
             if blob.temporary_hold:
                 return TemporaryFileReason.HOLD
+            legal_holds.assert_background_erase_permitted(uid)  # The request above may have used up the gate's time.
             with legal_holds.background_erase_request(uid):
                 # `reload` set the generation, which makes this an erase. Without one the bucket only hides the file.
                 blob.delete(
@@ -152,5 +158,6 @@ def _unmark(uid: str, blob: Any) -> None:
         return
     blob.temporary_hold = blob.metadata.get(LEGAL_HOLD_PRIOR_KEY) == 'True'
     blob.metadata = {key: None for key in LEGAL_HOLD_KEYS}
+    legal_holds.assert_background_erase_permitted(uid)
     with legal_holds.background_erase_request(uid):
         blob.patch(if_metageneration_match=blob.metageneration, timeout=legal_holds.ERASE_RPC_SECONDS, retry=None)

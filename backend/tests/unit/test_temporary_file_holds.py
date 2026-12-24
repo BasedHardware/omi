@@ -302,6 +302,19 @@ def test_a_hold_placed_right_before_the_erase_takes_a_mark_off_keeps_it(world, n
     assert version.temporary_hold and version.time_deleted is None
 
 
+def test_a_hold_placed_after_the_gate_ran_out_keeps_the_file(world, name, monkeypatch):
+    receipt, unmark = upload(name), temporary_files._unmark
+
+    def slow(uid, blob):
+        unmark(uid, blob)
+        world.authority.document('go_session_erase_gates/owner').delete()  # The request took all of the gate's time.
+        legal_holds.place_legal_hold('owner', issuer='admin')
+
+    monkeypatch.setattr(temporary_files, '_unmark', slow)
+    erase(name, receipt)
+    assert len(world.stored(name)) == 1
+
+
 def test_a_change_between_reading_and_erasing_is_retried(world, name, monkeypatch):
     receipt = upload(name)
     monkeypatch.setattr(Blob, 'delete', MagicMock(side_effect=PreconditionFailed('metageneration')))
@@ -313,7 +326,8 @@ def test_a_change_between_reading_and_erasing_is_retried(world, name, monkeypatc
 
 def test_a_missing_permission_is_not_counted_as_a_hold(world, name, monkeypatch):
     receipt = upload(name)
-    monkeypatch.setattr(legal_holds, 'read_legal_hold', MagicMock(side_effect=PermissionDenied('no access')))
+    denied = PermissionDenied('no access', errors=[object()])  # Firestore puts the gRPC call here, not a dict.
+    monkeypatch.setattr(legal_holds, 'read_legal_hold', MagicMock(side_effect=denied))
     before = counted('hold'), counted('other')
     erase(name, receipt)
     assert (counted('hold'), counted('other')) == (before[0], before[1] + 1)
