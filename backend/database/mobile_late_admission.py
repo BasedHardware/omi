@@ -123,6 +123,7 @@ def _snapshot(tx, uid, cid, sid, source, device, content_id, *, expected=None):
         producer = listen_reconnect.producer(current or {})
         if not (
             current
+            and type(producer.get('version')) is int
             and marker.empty_preview(current, now)
             and current.get('id') == cid
             and current.get('uid', uid) == uid

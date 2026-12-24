@@ -192,6 +192,7 @@ def test_unsafe_close_has_no_marker(closed, pending, path, patch):
 @pytest.mark.parametrize(
     'change',
     [
+        {'version': True},
         {'phase': 'disconnected'},
         {'retry_window_start': START},
         {'retry_window_end': NOW},

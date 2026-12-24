@@ -123,8 +123,10 @@ def test_no_historical_grant(closed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('projected', [True, False])
 @pytest.mark.parametrize('mode', ['accepted', 'disabled', 'account_deleted', 'conversation_deleted', 'no_original'])
-async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode):
+async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode, projected):
+    from utils.sync.fsr_metadata import PROVENANCE_FIELDS
     from types import SimpleNamespace
     from pathlib import Path
     from tests.unit import test_record_retry_audio as fixture
@@ -156,15 +158,16 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode)
             rows.pop(ROW, None)
 
     async def post():
+        snapshot = {k: v for k, v in rows.get(ROW, {}).items() if k in PROVENANCE_FIELDS} if projected else None
         return await live_upload.registered_record_response(
             uid=UID,
-            conversation_id=None,
+            conversation_id=CID if projected else None,
             recording_session_id=SESSION[-1],
             content_id=content,
             paths=paths,
             source='omi',
             client_device_id=REQ['device_id'],
-            loaded_conversation=None,
+            loaded_conversation=snapshot if (snapshot or {}).get('record_lane_owner') else None,
             audio_end_seconds=END.timestamp(),
             before_coverage=archive,
             policy=SimpleNamespace(live_admission_enabled=True, live_record_enabled=True),

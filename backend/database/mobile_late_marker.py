@@ -118,7 +118,8 @@ def _marker(client, tx, ref, row, sid, session, now, *, pending):
     sequence = session.get('lifecycle_sequence')
     external = row.get('external_data') or {}
     if (
-        FIELD in session
+        type(producer.get('version')) is not int
+        or FIELD in session
         or 'record_retry_window' in session
         or 'mobile_late_claim' in session
         or 'retry_window_start' in producer
