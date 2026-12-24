@@ -94,6 +94,11 @@ def _busy(monkeypatch, route):
     monkeypatch.setattr(route.routes, '_same_account_delete_running', lambda *a: True)
 
 
+def _replace_commit(monkeypatch, commit):
+    """Every transaction of the test ends here, so a test can change what happens at that moment."""
+    monkeypatch.setattr(firestore.Transaction, '_commit', commit)
+
+
 def _delete(route, cid='gone', *, cascade=True):
     with TestClient(route.app, raise_server_exceptions=False) as client:
         return client.delete(f'/v1/conversations/{cid}' + ('?cascade=true' if cascade else ''))
@@ -308,7 +313,7 @@ def test_a_card_reassigned_during_its_delete_is_cut_where_its_claim_went(monkeyp
             raise Aborted('the card changed')
         return commit(self)
 
-    monkeypatch.setattr(firestore.Transaction, '_commit', move_first)
+    _replace_commit(monkeypatch, move_first)
     path(cards.uid, 'gone')
     assert moved
     field = 'deleted_spans' if path is tombstones.record_deletion else cuts.SEND_BLOCKED
@@ -426,7 +431,7 @@ def _fill(monkeypatch, plane):
             assert 'maximum entity size' in str(error)
             raise InvalidArgument('cannot be written because its size exceeds the maximum allowed size') from error
 
-    monkeypatch.setattr(firestore.Transaction, '_commit', refuse_as_production_does)
+    _replace_commit(monkeypatch, refuse_as_production_does)
     return ref
 
 
@@ -502,7 +507,7 @@ def test_a_recording_erased_during_the_delete_does_not_fail_it(monkeypatch, card
             erased.append(_rows(cards).document('rec').delete())
         return commit(self)
 
-    monkeypatch.setattr(firestore.Transaction, '_commit', erase_first)
+    _replace_commit(monkeypatch, erase_first)
     path(cards.uid, 'gone')
     assert erased and _mark(cards).exists and not _recording(cards).exists
 
@@ -535,7 +540,7 @@ def test_a_delete_out_of_time_does_not_start_over(monkeypatch, cards, path, lost
         self._rollback()
         raise lost('speech landed first')
 
-    monkeypatch.setattr(firestore.Transaction, '_commit', lose)
+    _replace_commit(monkeypatch, lose)
     with pytest.raises(FirestoreContentionExhausted):
         path(cards.uid, 'gone')
     assert len(tries) == 1
@@ -608,7 +613,7 @@ def test_speech_that_lands_before_a_delete_commits_is_kept(monkeypatch, cards, p
             )
         return commit(self)
 
-    monkeypatch.setattr(firestore.Transaction, '_commit', speak_first)
+    _replace_commit(monkeypatch, speak_first)
     monkeypatch.setattr(tombstones, '_plan_recordings', lambda *a, **k: plans.append(1) or planned(*a, **k))
     path(cards.uid, 'gone')
     assert landed
