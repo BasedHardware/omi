@@ -61,11 +61,21 @@ type Writer struct {
 	Fence           Fence
 }
 
+// CommitError describes the actual reserved destination, without exposing its name.
+// A retry can fail verification after a previous attempt published a receipt.
+type CommitError struct {
+	Err                       error
+	Regional, Stored, Overlap bool
+}
+
+func (e *CommitError) Error() string { return e.Err.Error() }
+func (e *CommitError) Unwrap() error { return e.Err }
+
 // Commit writes the window's media, then its manifest, and returns the receipt listen
 // receives in opcode 203. encrypted is the owner's data protection level being 'enhanced'.
 // A window that is not the one pushd.Seal checked, or an invalid owner id, is refused
 // before the fence or any storage call.
-func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed pushd.SealedWindow) (pushd.Receipt, error) {
+func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed pushd.SealedWindow) (result pushd.Receipt, commitErr error) {
 	if err := sealed.Verify(); err != nil {
 		return pushd.Receipt{}, err
 	}
@@ -85,13 +95,22 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 		if err != nil {
 			return pushd.Receipt{}, err
 		}
-		if r.bucket == w.RegionalBucket {
-			if !validTimeline(win) {
-				return pushd.Receipt{}, pushd.ErrCustodyWindow
-			}
-			w.Bucket = r.bucket // Commit has its own copy of the writer.
-			manifestIdentity = digest
+	}
+	regional := r.bucket != "" && r.bucket == w.RegionalBucket
+	var overlap bool
+	defer func() {
+		if commitErr != nil {
+			commitErr = &CommitError{Err: commitErr, Regional: regional, Stored: r.manifestGeneration != "", Overlap: overlap}
 		}
+	}()
+	if regional {
+		var valid bool
+		valid, overlap = validTimeline(win)
+		if !valid {
+			return pushd.Receipt{}, pushd.ErrCustodyWindow
+		}
+		w.Bucket = r.bucket // Commit has its own copy of the writer.
+		manifestIdentity = digest
 	}
 	media, err := w.archive(ctx, object{
 		uid: uid, prefix: pushd.CustodyMediaPrefix, name: name, raw: win.PCM, supplied: capture, pinned: r.mediaGeneration,
