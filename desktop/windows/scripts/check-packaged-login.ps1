@@ -1,6 +1,6 @@
 # Run only on the disposable Windows build runner. Exercise the shipped main,
 # preload and renderer together, without clicking an identity provider.
-param([switch]$Installed, [switch]$Upgrade)
+param([switch]$Installed, [switch]$Upgrade, [switch]$StableCandidate)
 
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
@@ -55,7 +55,7 @@ function Assert-Login([string]$appDir, [string]$profileDir, [bool]$Legacy) {
             if (Test-LoginWindow $app.Id $Legacy) {
                 if ($null -eq $visibleSince) { $visibleSince = $clock.Elapsed }
                 if (($clock.Elapsed - $visibleSince).TotalSeconds -ge 2 -and !$app.HasExited) {
-                    if ($Legacy) { Write-Host 'Omi 1.0.0 displayed Google sign-in for two seconds.' }
+                    if ($Legacy) { Write-Host 'Legacy login displayed Google sign-in for two seconds.' }
                     else { Write-Host 'Packaged Omi displayed both enabled sign-in buttons for two seconds.' }
                     return
                 }
@@ -83,17 +83,36 @@ function Install-Omi([string]$Setup, [string]$Destination) {
     if ($installer.ExitCode -ne 0) { throw "NSIS failed (code $($installer.ExitCode))." }
 }
 
-$dist = (Resolve-Path "$PSScriptRoot/../dist").Path
+# The separate 1.0.1 workflow checks out this script alongside the frozen client.
+$root = if ($StableCandidate) { (Get-Location).Path } else { "$PSScriptRoot/.." }
+$dist = (Resolve-Path "$root/dist").Path
 $appDir = Join-Path $dist 'win-unpacked'
 $profileDir = Join-Path $env:RUNNER_TEMP ("omi-login-" + [guid]::NewGuid())
-if ($Installed -or $Upgrade) {
+if ($Installed -or $Upgrade -or $StableCandidate) {
     if ($env:OMI_RUNNER_ENVIRONMENT -ne 'github-hosted') {
         throw 'Only install on a disposable GitHub-hosted Windows runner.'
     }
-    $version = (Get-Content -Raw "$PSScriptRoot/../package.json" | ConvertFrom-Json).version
+    $version = (Get-Content -Raw "$root/package.json" | ConvertFrom-Json).version
     $setup = (Resolve-Path "$dist/Omi-for-Windows-Setup-$version.exe").Path
     $target = Join-Path $env:RUNNER_TEMP ("Omi install " + [guid]::NewGuid())
     if (Test-Path -LiteralPath $target) { throw 'Expected a fresh install path.' }
+    if ($StableCandidate) {
+        if ($Upgrade -or $Installed -or $version -ne '1.0.1' -or $env:OMI_DB_PATH -or (Test-Path $profileDir)) {
+            throw 'Expected the isolated Windows 1.0.1 candidate and a fresh profile.'
+        }
+        # UUID.v5 of com.omiwindows.app in electron-builder's NSIS namespace.
+        $guid = '7f6dd0c9-104b-50d4-9bd9-8baad05b4a2e'
+        $installKey = "Software\$guid"
+        $uninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$guid"
+        foreach ($hive in 'HKCU:', 'HKLM:') {
+            foreach ($view in 'Software', 'Software\WOW6432Node') {
+                if ((Test-Path "$hive\$view\$guid") -or
+                    (Test-Path "$hive\$view\Microsoft\Windows\CurrentVersion\Uninstall\$guid")) {
+                    throw 'Unexpected existing Windows installation on the disposable runner.'
+                }
+            }
+        }
+    }
     if ($Upgrade) {
         if ($env:OMI_DB_PATH -or (Test-Path -LiteralPath $profileDir)) { throw 'Expected a disposable profile.' }
         # The public alias under this tag contains the working 1.0.0 fallback.
@@ -123,7 +142,17 @@ if ($Installed -or $Upgrade) {
     }
     $appDir = $target
 }
-Assert-Login $appDir $profileDir $false
+if ($StableCandidate) {
+    if ((Test-Path "HKLM:\$installKey") -or (Test-Path "HKLM:\$uninstallKey") -or
+        (Get-ItemPropertyValue "HKCU:\$installKey" InstallLocation) -ne $appDir -or
+        (Get-ItemPropertyValue "HKCU:\$uninstallKey" DisplayVersion) -ne '1.0.1') {
+        throw 'Expected a per-user installation at the disposable path.'
+    }
+    # Exercise Sentry -> debug -> ms from the installed archive before launching the UI.
+    node --input-type=module -e "import { verifyPackagedMainRuntime } from '../../validation/desktop/windows/scripts/verify-packaged-main-runtime.mjs'; console.log(verifyPackagedMainRuntime({ unpackedDir: process.argv[1] }).msPath)" $appDir
+    if ($LASTEXITCODE) { throw 'The installed application is missing a runtime dependency.' }
+}
+Assert-Login $appDir $profileDir $StableCandidate.IsPresent
 if ($Upgrade) {
     python -I "$PSScriptRoot/check-upgrade-profile.py" verify $profileDir
     if ($LASTEXITCODE -ne 0) { throw 'The upgraded profile did not preserve the local recording.' }

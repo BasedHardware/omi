@@ -1342,6 +1342,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "desktop_windows_stable_candidate.yml/build": {
+      "budget_p50_minutes": 5,
+      "display_name": "build",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Manual Windows build and artifact verification, no pull request runs",
+      "reusable": null,
+      "runner": "windows",
+      "runner_counts": {
+        "windows": 1
+      },
+      "runs_on": "windows-latest"
+    },
     "feature-flag-deadlines.yml/notify": {
       "budget_p50_minutes": 5,
       "display_name": "notify",
@@ -5934,6 +5952,14 @@
             }
           }
         }
+      }
+    },
+    "desktop_windows_stable_candidate.yml": {
+      "name": "Windows 1.0.0 upgrade candidate",
+      "owner": "CI maintainers",
+      "rationale": "Isolated Windows 1.0.0 upgrade QA with one-day artifact retention",
+      "triggers": {
+        "workflow_dispatch": ""
       }
     },
     "feature-flag-deadlines.yml": {
