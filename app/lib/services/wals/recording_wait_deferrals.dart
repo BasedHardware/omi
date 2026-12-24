@@ -297,7 +297,6 @@ class RecordingWaitDeferrals {
     var changed = target._dirty;
     for (final key in keys) {
       final id = _storageKey(key);
-      target._noteReason(id, reason);
       if (fingerprints == null && target._accountHolds.remove(id) != null) changed = true;
       if (target._waits[id]?.deadlineMs == _parked) {
         if (!target._accountHolds.containsKey(id) && target._waits[id]!.baseSeconds != _answeredPark) {
@@ -306,6 +305,8 @@ class RecordingWaitDeferrals {
         }
         continue;
       }
+      // Only the refusal creating this park can explain it. Late replies may describe a different attempt.
+      target._noteReason(id, reason);
       changed = true;
       target._daily.remove(id);
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);

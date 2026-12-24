@@ -276,7 +276,8 @@ presence bits per day. Other profiles are unmeasured. A phone can have both
 a parked file (deadline -1) and a daily retry. Multiple park reasons can also
 overlap. A persisted account hold with a validated proof counts as
 `account_disabled`. Other reasons rely on direct observations in the same
-process and consent epoch, bounded to 256 file keys. After restart or eviction
+process and consent epoch, bounded to 256 file keys. A repeated refusal cannot
+change the reason for an existing park. After restart or eviction
 unexplained parks count as `unknown`. Never infer a privacy reason from -1.
 These are observations of persisted wait state, not an inventory of audio.
 

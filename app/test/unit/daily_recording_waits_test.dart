@@ -38,6 +38,28 @@ void main() {
     expect((await snapshot())!.values.every((v) => v == 0), isTrue);
   });
 
+  test('a late refusal cannot explain an earlier park or attach new proof', () async {
+    final keys = {'wal:x'};
+    final proofs = {'wal:x': 'a' * 64};
+    await ledger.parkRefusal('owner', keys, reason: 'privacy');
+    expect(await ledger.parkRefusal('owner', keys, fingerprints: proofs, reason: 'account_disabled'), isEmpty);
+    final sameProcess = (await snapshot())!;
+    expect(sameProcess['privacy'], 1);
+    expect(sameProcess['account_disabled'], 0);
+    expect(ledger.isParked('wal:x'), isTrue);
+
+    ledger = RecordingWaitDeferrals(() => now, persist: true)..observationEpoch = () => epoch;
+    expect(await ledger.parkRefusal('owner', keys, reason: 'own_key'), isEmpty);
+    final restored = (await snapshot())!;
+    expect(restored['unknown'], 1);
+    expect(restored['own_key'], 0);
+    expect(ledger.isParked('wal:x'), isTrue);
+
+    await ledger.clear(keys);
+    await ledger.parkRefusal('owner', keys, reason: 'own_key');
+    expect((await snapshot())!['own_key'], 1);
+  });
+
   test('a known late temporary error becomes unknown after restart, never inferred from a deadline', () async {
     WalTemporary503Retry.readFlag = (_) => true;
     addTearDown(() => WalTemporary503Retry.readFlag = null);
