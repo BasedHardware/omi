@@ -509,6 +509,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
     ),
+    'backend/routers/apps.py::create_app': _writer(
+        NOT_LIVE,
+        'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
+    ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
         "Writes only structured.action_items and the edit revision (conversations.py:2588 -> database/conversations.py:4423). It also deletes action_items docs. 'status' is in the response.",

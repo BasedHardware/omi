@@ -720,6 +720,14 @@ export type OmiBridgeApi = {
    *  stale-snapshot second driver from re-POSTing. `resetAttempts` restarts the
    *  attempt counter (manual re-sync of a wedged row). */
   claimConversationForPosting: (id: string, resetAttempts?: boolean) => Promise<boolean>
+  /** The upload gate shared by every window (main/ipc/uploadGate.ts). A null ticket
+   *  means uploads are paused; each ticket needs one endUpload. */
+  beginUpload: () => Promise<number | null>
+  mayUpload: (ticket: number | null) => Promise<boolean>
+  endUpload: () => Promise<void>
+  /** Resolves once no upload can start and those already sent have finished (capped). */
+  pauseUploads: () => Promise<void>
+  resumeUploads: () => Promise<void>
   // --- Track 4: conversation folders / starred (local cache + mirror) ---
   /** Cached folders for instant paint (ordered), reconciled from /v1/folders. */
   listConversationFolders: () => Promise<ConversationFolder[]>

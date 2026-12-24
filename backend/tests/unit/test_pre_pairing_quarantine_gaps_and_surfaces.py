@@ -16,7 +16,7 @@ from models.structured import Structured
 from routers import screen_frames as screen_frames_router
 from utils.agent_capabilities import reads as agent_reads
 from utils.conversations import pre_pairing_quarantine, process_conversation, search as conv_search
-from utils.other import daily_recap, notifications as notifications_mod, recap_window
+from utils.other import notifications as notifications_mod, recap_window
 
 
 class _Snap:
@@ -305,7 +305,7 @@ def test_daily_summaries_database_and_recap_inputs_exclude_quarantined_and_hidde
     assert daily_summaries_db.get_daily_summary_by_date('owner-synth', '2026-12-15')['id'] == 'ds-ok'
     assert [row['id'] for row in daily_summaries_db.get_daily_summaries('owner-synth')] == ['ds-ok']
 
-    # recap_window & daily_recap input selection drop quarantined conversations before fingerprinting
+    # Both recap windows exclude quarantined conversations before generation.
     now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
     q_conv = {'id': 'bss-q', QUARANTINE_FIELD: True, 'started_at': now - timedelta(hours=3)}
     ok_conv = {'id': 'conv-ok', 'started_at': now - timedelta(hours=2)}
@@ -313,24 +313,16 @@ def test_daily_summaries_database_and_recap_inputs_exclude_quarantined_and_hidde
     rows, _ = recap_window.read_window_conversations('owner-synth', now - timedelta(days=1), now, [])
     assert [r['id'] for r in rows] == ['conv-ok']
 
-    monkeypatch.setattr(daily_recap, 'serving_for', lambda flag, uid: True)
-    monkeypatch.setattr(daily_recap, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(daily_recap.conversations_db, 'get_conversations', lambda *a, **kw: [q_conv])
+    monkeypatch.setattr(notifications_mod, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(notifications_mod.conversations_db, 'get_conversations', lambda *a, **kw: [q_conv])
     monkeypatch.setattr(notifications_mod, 'generated_compute_allowed', lambda uid, feature: True)
     monkeypatch.setattr(notifications_mod, 'try_acquire_daily_summary_lock', lambda uid, d: True)
     monkeypatch.setattr(notifications_mod, 'release_daily_summary_lock', lambda uid, d: None)
-    recorded_states: list[str] = []
-    monkeypatch.setattr(daily_recap, '_state', lambda *a, **kw: recorded_states.append(a[4]))
-    result, notify, err = daily_recap.generate(
-        'owner-synth',
-        '2026-12-16',
-        now - timedelta(days=2),
-        now - timedelta(days=1),
-        legacy=lambda *a, **kw: (None, False, None),
-        user_initiated=True,
+    result, notify, err = notifications_mod._generate_and_store_daily_summary(
+        'owner-synth', '2026-12-16', now - timedelta(days=1), now
     )
     assert result is None and notify is False
-    assert recorded_states == ['no_recordings']
+    assert err == notifications_mod._DECLINE_NO_CONVERSATIONS
 
 
 def test_search_shared_preview_and_process_exclude_quarantined(monkeypatch):

@@ -44,6 +44,31 @@ describe('conversation playback', () => {
     expect(await getConversationAudioUrls('building')).toEqual([legacy]);
   });
 
+  it('waits for both sides of a reconnect instead of playing just the first part', async () => {
+    const parts = [
+      legacy,
+      { ...legacy, id: 'second', signed_url: 'https://example.test/second' },
+    ];
+    respond({
+      audio_files: parts,
+      conversation_audio: { status: 'pending' },
+      poll_after_ms: 2000,
+    });
+    const pending = [{ id: 'conversation', status: 'pending' }];
+    expect(await getConversationAudioUrls('split')).toEqual(pending);
+    expect(await getConversationAudioUrlsWithPoll('split')).toEqual({
+      files: pending,
+      pollAfterMs: 2000,
+    });
+    respond({ audio_files: parts, conversation_audio: audio });
+    expect((await getConversationAudioUrlsWithPoll('split')).files).toMatchObject([
+      audio,
+    ]);
+
+    respond({ audio_files: parts });
+    expect(await getConversationAudioUrls('legacy')).toEqual(parts);
+  });
+
   it('retains the poll hint and terminal unavailability without a file list', async () => {
     respond({
       audio_files: [],

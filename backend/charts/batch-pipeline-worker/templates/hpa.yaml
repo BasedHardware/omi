@@ -3,6 +3,7 @@
 {{- if lt (int .instance.minReplicas) 1 }}
 {{- fail "queue sampling runs in workers: minReplicas must be >=1; scale-to-zero needs an independent sampler" }}
 {{- end }}
+{{- $suffix := ternary "_minus_one" "" (hasKey .instance "fleetMax") }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -39,7 +40,7 @@ spec:
           # idle-only work and never buys a GPU, matching the chain metric,
           # which already leaves deep-only flights out. false = all three.
           # ternary refuses a string "false", so a rollback cannot silently no-op.
-          name: {{ ternary "omi_batch_pipeline_foreground_claimable_ready_units" (ternary "omi_batch_pipeline_claimable_ready_units" "omi_batch_pipeline_admissible_ready_units" .Values.autoscaling.useClaimableReady) (and .Values.autoscaling.useClaimableReady .Values.autoscaling.claimableExcludesDeep) }}
+          name: {{ ternary "omi_batch_pipeline_foreground_claimable_ready_units" (ternary "omi_batch_pipeline_claimable_ready_units" "omi_batch_pipeline_admissible_ready_units" .Values.autoscaling.useClaimableReady) (and .Values.autoscaling.useClaimableReady .Values.autoscaling.claimableExcludesDeep) }}{{ $suffix }}
           selector:
             matchLabels:
               worker_release: {{ .Release.Name }}
@@ -54,7 +55,7 @@ spec:
         metric:
           # useGpuStageBusy (SCA-5987): GPU leaf stage time with a lock
           # backstop; false = worker_flight lock-held wall time (rollback).
-          name: {{ ternary "omi_batch_pipeline_gpu_stage_busy_seconds" "omi_batch_pipeline_gpu_chain_busy_seconds" .Values.autoscaling.useGpuStageBusy }}
+          name: {{ ternary "omi_batch_pipeline_gpu_stage_busy_seconds" "omi_batch_pipeline_gpu_chain_busy_seconds" .Values.autoscaling.useGpuStageBusy }}{{ $suffix }}
           selector:
             # Stage timers carry only the stage label (no worker_release), so
             # the rule scopes by namespace and gates freshness per pod; a
@@ -78,7 +79,7 @@ spec:
           # scheduledFloor (SCA-5987): the adapter returns the replica floor for
           # the time of day, so target 1 asks for exactly that many workers. The
           # primary HPA alone reads it; a -borrow fleet stays demand-only.
-          name: omi_batch_pipeline_scheduled_floor_replicas
+          name: omi_batch_pipeline_scheduled_floor_replicas{{ $suffix }}
           selector:
             matchLabels:
               worker_release: {{ .Release.Name }}

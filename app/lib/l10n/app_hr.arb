@@ -12772,5 +12772,16 @@
     "shopifyClaimFailed": "Nije moguće aktivirati Omi Pro. Pokušaj ponovno.",
     "shopifyClaimSuccess": "Omi Pro je aktivan do {date}.",
     "playRestoreOtherSignInTitle": "Pronašli smo tvoj Omi Pro",
-    "playRestoreUnavailableTitle": "Vraćanje nije dovršeno"
+    "playRestoreUnavailableTitle": "Vraćanje nije dovršeno",
+    "leadAgentTitle": "Glavni agent",
+    "leadAgentDescription": "Dodirni svoj privjesak i govori. {name} prima ono što kažeš i odgovara u svom vlastitom razgovoru.",
+    "leadAgentNeedsSetup": "{name} još nije postavio glas. Kopiraj ovaj upit i zalijepi ga u razgovor s agentom {name}. Sve što kažeš prije toga ostaje u čekanju.",
+    "leadAgentCopySetupPrompt": "Kopiraj upit za postavljanje glasa",
+    "leadAgentStatusListening": "Glavni · sluša",
+    "leadAgentStatusWebhook": "Glavni · Webhook",
+    "leadAgentStatusQueuing": "Glavni · u redu čekanja izvan mreže",
+    "leadAgentStatusVoiceReady": "Glas je spreman",
+    "leadAgentSentTo": "Poslano: {name}",
+    "leadAgentSentDelivered": "Poslano: {name} · Dostavljeno",
+    "leadAgentSentQueued": "Poslano: {name} · U redu čekanja"
 }

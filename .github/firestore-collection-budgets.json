@@ -1057,6 +1057,26 @@
   ],
   "exempt": [
     {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "args['path']",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
+    {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "namespace + '_intakes'",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
+    {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "namespace + '_jobs'",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
+    {
+      "site": "backend/testing/phone_upload_stack/app.py",
+      "expression": "os.environ['BATCH_PIPELINE_NAMESPACE'] + '_owners'",
+      "reason": "Emulator-only test harness (backend/testing/phone_upload_stack, run by run.sh in the nightly journeys job). Its stack refuses any Firestore host that is not loopback. It seeds, edits and reads back rows its own run wrote and adds no production collection."
+    },
+    {
       "site": "backend/database/memories.py",
       "expression": "canonical.memory_items",
       "reason": "Existing canonical memory items. Backfill re-derive reads source links within a removal transaction. These documents store memory records and carry no work state."

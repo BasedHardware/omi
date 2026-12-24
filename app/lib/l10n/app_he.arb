@@ -12772,5 +12772,16 @@
     "shopifyClaimFailed": "לא הצלחנו לממש את Omi Pro. אנא נסה שוב.",
     "shopifyClaimSuccess": "Omi Pro פעיל עד {date}.",
     "playRestoreOtherSignInTitle": "מצאנו את ה־Omi Pro שלך",
-    "playRestoreUnavailableTitle": "השחזור לא הושלם"
+    "playRestoreUnavailableTitle": "השחזור לא הושלם",
+    "leadAgentTitle": "סוכן ראשי",
+    "leadAgentDescription": "הקש על התליון ודבר. {name} מקבל את מה שאתה אומר ועונה בצ'אט משלו.",
+    "leadAgentNeedsSetup": "{name} עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל {name}. כל מה שתגיד לפני כן ימתין לו.",
+    "leadAgentCopySetupPrompt": "העתק פרומפט הגדרת קול",
+    "leadAgentStatusListening": "ראשי · מאזין",
+    "leadAgentStatusWebhook": "ראשי · Webhook",
+    "leadAgentStatusQueuing": "ראשי · בתור אופליין",
+    "leadAgentStatusVoiceReady": "הקול מוכן",
+    "leadAgentSentTo": "נשלח אל {name}",
+    "leadAgentSentDelivered": "נשלח אל {name} · נמסר",
+    "leadAgentSentQueued": "נשלח אל {name} · בתור"
 }

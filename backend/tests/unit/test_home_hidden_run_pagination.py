@@ -1121,3 +1121,99 @@ def test_later_marker_group_retries_before_any_page_is_returned(monkeypatch, rou
             call_route(routes, request=home_request(mode), limit=PAGE)
         assert error.value.status_code == 503
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize('size,scan_seconds', [(100, 22.6), (200, 21.4)])
+def test_large_page_verification_fits_slow_stream(monkeypatch, routes, size, scan_seconds):
+    from utils.other.list_budget import ListReadBudget
+
+    from types import SimpleNamespace
+
+    data, visible = owner(before=size + 2, hidden=0, after=0)
+    query = CountingQuery(data)
+    query.markers.update({visible[2], visible[size - 2]})
+    elapsed = 0.0
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: elapsed)
+
+    def delay(_):
+        nonlocal elapsed
+        elapsed += scan_seconds / (size + 2)
+
+    # A delayed database call costs 253 ms, including the empty-history probe.
+    def latency(fn):
+        def timed(*args, **kwargs):
+            nonlocal elapsed
+            if kwargs['timeout'] < 0.253:
+                raise TimeoutError()
+            elapsed += 0.253
+            return fn(*args, **kwargs)
+
+        return timed
+
+    def collections(name):
+        ref = CountingQuery.collection(query, name)
+        if name == 'deleted_conversations':
+            original = ref.where
+
+            def where(*, filter):
+                result = original(filter=filter).select([])
+                result.stream = latency(result.stream)
+                return SimpleNamespace(select=lambda fields: result)
+
+            ref.where = where
+            probe = ref.select([]).limit(1)
+            probe.stream = latency(probe.stream)
+            ref.select = lambda fields: SimpleNamespace(limit=lambda count: probe)
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(query, 'get_all', latency(query.get_all))
+    monkeypatch.setattr(query, 'on_read', delay)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    page, response = call_route(routes, limit=size, statuses='')
+    assert [r['id'] for r in page] == [key for key in visible if key not in query.markers]
+    assert elapsed < 24
+    assert 'X-Omi-List-Truncated' not in response.headers
+
+
+@pytest.mark.parametrize('size', [100, 200])
+def test_large_page_never_publishes_a_timed_out_prefix(monkeypatch, routes, size):
+    from fastapi import HTTPException
+    from utils.other.list_budget import ListReadBudget
+
+    data, visible = owner(before=size, hidden=0, after=0)
+    query = CountingQuery(data)
+    elapsed = 0.0
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: elapsed)
+    prepare = db.prepare_conversation_for_read
+
+    def stall(row, *args, **kwargs):
+        nonlocal elapsed
+        if row['id'] == visible[2]:
+            elapsed = 24.1
+        return prepare(row, *args, **kwargs)
+
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setattr(db, 'prepare_conversation_for_read', stall)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, limit=size)
+    assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize('limit', [50, 100, 200])
+@pytest.mark.parametrize('more', [True, False])
+def test_large_page_requires_confirmed_end_for_short_success(monkeypatch, routes, limit, more):
+    from fastapi import HTTPException
+
+    data, visible = owner(before=limit - 1, hidden=db._HIDDEN_ROW_PAGE_SKIP_CAP if more else 0, after=2 if more else 0)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    if more and limit > 50:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, limit=limit)
+        assert error.value.status_code == 503
+    else:
+        result, response = call_route(routes, limit=limit)
+        assert [r['id'] for r in result] == visible[: limit - 1]
+        assert response.headers['X-Omi-Has-More'] == str(more).lower()

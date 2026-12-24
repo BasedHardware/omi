@@ -135,3 +135,16 @@ async def test_exhausted_wait_never_sends_block_zero(redis_client, monkeypatch):
     with pytest.raises(wake.WaitUnavailable):
         await wake.wait_for_voice('user-a', '0-1', 4)
     redis_client.xread.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_inbox_wake_is_scoped_to_one_agent_key(redis_client):
+    key = wake._inbox_stream('user-a', 'key-1')
+    assert len({key, wake._inbox_stream('user-a', 'key-2'), wake._stream('user-a')}) == 3
+    assert await wake.publish_voice_inbox_message('user-a', 'key-1', 'm1') is True
+    redis_client.xadd.assert_awaited_once_with(key, {'id': 'm1'}, maxlen=64, approximate=False, nomkstream=True)
+    redis_client.xread.return_value = [(key, [('5-0', {'id': 'm1'})])]
+    assert await wake.wait_for_voice_inbox('user-a', 'key-1', '0-1', 4) == ('5-0', ['m1'])
+    assert redis_client.xread.await_args.args[0] == {key: '0-1'}
+    redis_client.xadd.side_effect = RedisConnectionError('down')
+    assert await wake.publish_voice_inbox_message('user-a', 'key-1', 'm1') is False

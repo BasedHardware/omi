@@ -5298,5 +5298,16 @@
     "shopifyClaimFailed": "Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.",
     "shopifyClaimSuccess": "Omi Pro je aktívny do {date}.",
     "playRestoreOtherSignInTitle": "Našli sme vaše Omi Pro",
-    "playRestoreUnavailableTitle": "Obnovenie nebolo dokončené"
+    "playRestoreUnavailableTitle": "Obnovenie nebolo dokončené",
+    "leadAgentTitle": "Hlavný agent",
+    "leadAgentDescription": "Klepnite na prívesok a hovorte. {name} prijíma to, čo hovoríte, a odpovedá vo vlastnom chate.",
+    "leadAgentNeedsSetup": "Hlas pre {name} ešte nie je nastavený. Skopírujte túto výzvu a prilepte ju do {name}. Všetko, čo poviete dovtedy, počká.",
+    "leadAgentCopySetupPrompt": "Kopírovať výzvu na nastavenie hlasu",
+    "leadAgentStatusListening": "Hlavný agent · Počúva",
+    "leadAgentStatusWebhook": "Hlavný agent · Webhook",
+    "leadAgentStatusQueuing": "Hlavný agent · Vo fronte (offline)",
+    "leadAgentStatusVoiceReady": "Pripravený na prijímanie hlasu",
+    "leadAgentSentTo": "Odoslané agentovi {name}",
+    "leadAgentSentDelivered": "Odoslané agentovi {name} · Doručené",
+    "leadAgentSentQueued": "Odoslané agentovi {name} · Vo fronte"
 }

@@ -4345,6 +4345,27 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
   }
 
+  /// Files a permission check can name, oldest first: they reach the server's age limit first.
+  /// Past that limit an upload cannot succeed, so those files are left out.
+  Iterable<ParkedRecordingFile> _parkedRecheckCandidates(Iterable<Wal> wals) {
+    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    final rows = [
+      for (final wal in wals)
+        if ((wal.filePath?.isNotEmpty ?? false) &&
+            (wal.conversationId?.trim().isNotEmpty ?? false) &&
+            (wal.recordingSessionId?.trim().isNotEmpty ?? false))
+          wal,
+    ]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+    return rows.map((wal) => (
+          path: wal.filePath!,
+          conversationId: wal.conversationId!,
+          recordingSessionId: wal.recordingSessionId!,
+          askable: wal.timerStart > nowSeconds - serverSyncLookbackSeconds &&
+              isAutoUploadEligible(wal, nowSeconds: nowSeconds) &&
+              !_isDiscardedRecording(wal),
+        ));
+  }
+
   Future<SyncLocalFilesResponse?> _drainUploads(
     SyncUploadDrain drain,
     IWalSyncProgressListener? progress,
@@ -5090,6 +5111,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       await _saveWalsToFile(generation);
       await _refreshWatchCoverageFor(batchWals);
       _notifyUpdated(generation);
+    }
+
+    // After the uploads, so new audio never waits for these checks. Files they reopen join the next pass.
+    if (!liveCaptureOnly && burstBudget == null && _uploadGate.hasActiveRecordingWaits) {
+      await _uploadGate.recheckParkedRecordings(
+        () => _parkedRecheckCandidates(wals),
+        current: () => current() && !passCancelled() && !SyncRateLimiter.instance.isLimited,
+      );
     }
 
     DebugLogManager.logEvent('local_upload_finished', {
