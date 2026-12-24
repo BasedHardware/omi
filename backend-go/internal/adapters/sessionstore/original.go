@@ -28,6 +28,16 @@ func (s *Store) ReplayUpload(ctx context.Context, a queue.Admitting, content str
 	return s.lookupUpload(ctx, a, content, epoch, true)
 }
 
+// SurvivingUpload returns the committed receipt of an upload while any part of
+// it is left. Purging one part cancels the receipt, the others keep their audio.
+func (s *Store) SurvivingUpload(ctx context.Context, a queue.Admitting, content string, epoch int64) (string, error) {
+	handle, err := s.ReplayUpload(ctx, a, content, epoch)
+	if err != nil || handle == "" {
+		return "", err
+	}
+	return handle, s.CheckVendorDeletion(ctx, a, "", handle)
+}
+
 func (s *Store) lookupUpload(ctx context.Context, a queue.Admitting, content string, epoch int64, replay bool) (string, error) {
 	var sealed bool
 	var handle string

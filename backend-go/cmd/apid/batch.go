@@ -59,6 +59,7 @@ type batch struct {
 	conversationReads *conversationviews.ReadMetrics
 	unsubscribe       []byte
 	docs, flagDocs    *docstore.Store
+	deletions         *docstore.DeletionReader   // delete marks and cuts, for replays of partly purged uploads
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis             *redisx.Client
@@ -80,9 +81,7 @@ type batch struct {
 }
 
 func (b *batch) close() error {
-	if b.uploadPool != nil {
-		b.uploadPool.Close()
-	}
+	err := b.closeUploads()
 	if b.audioPool != nil {
 		b.audioPool.Close()
 	}
@@ -95,9 +94,8 @@ func (b *batch) close() error {
 	if b.github != nil {
 		b.github.Close()
 	}
-	var err error
 	if b.flagDocs != nil {
-		err = b.flagDocs.Close()
+		err = errors.Join(err, b.flagDocs.Close())
 	}
 	if b.docs != nil {
 		err = errors.Join(err, b.docs.Close())
