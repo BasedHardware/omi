@@ -453,3 +453,10 @@ recordProjectionRebuild:
   imageDigest: ""
   # Turn on for one historical pass after the consumer is serving.
   sweepEnabled: false
+
+# References an existing dedicated KSA and key Secret. No credentials are provisioned here.
+audioSaver:
+  enabled: false
+  replicas: 10
+  serviceAccountName: go-playback-saver
+  keySecret: go-playback-saver

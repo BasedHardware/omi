@@ -1,0 +1,82 @@
+"""Offline prod manifests, including every primary and borrowed worker selector."""
+
+import yaml
+
+from tests.unit.test_record_seal_sweeper_deploy import BACKEND, render
+
+NAME = 'go-playback-saver'
+ENABLE = ('--set', 'audioSaver.enabled=true')
+
+
+def documents(*options):
+    result = render(*options)
+    assert result.returncode == 0, result.stderr
+    return {(d['kind'], d['metadata']['name']): d for d in yaml.safe_load_all(result.stdout) if d}
+
+
+def test_opt_in_and_rollback():
+    assert all(NAME not in name for _, name in documents())
+    assert render(*ENABLE, '--set', 'audioSaver.serviceAccountName=batch-pipeline-worker').returncode != 0
+    for replicas in (0, 1):
+        docs = documents(*ENABLE, '--set', f'audioSaver.replicas={replicas}')
+        assert docs['Deployment', NAME]['spec']['replicas'] == replicas
+
+
+def test_saver_uses_only_spare_cpu():
+    docs = documents(*ENABLE)
+    spec = docs['Deployment', NAME]['spec']
+    assert spec['replicas'] == 10
+    template = spec['template']
+    assert template['metadata']['annotations']['cluster-autoscaler.kubernetes.io/safe-to-evict'] == 'true'
+    pod = template['spec']
+    priority = docs['PriorityClass', pod['priorityClassName']]
+    assert priority['value'] < -10 and priority['preemptionPolicy'] == 'Never'
+    assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'batch-pipeline-pool'
+    assert {(t['key'], t['value']) for t in pod['tolerations'] if t['effect'] == 'NoSchedule'} == {
+        ('omi.ai/batch-pipeline', 'true'),
+        ('nvidia.com/gpu', 'present'),
+    }
+    (term,) = pod['affinity']['podAntiAffinity']['requiredDuringSchedulingIgnoredDuringExecution']
+    assert term['topologyKey'] == 'kubernetes.io/hostname'
+    assert term['labelSelector'] == spec['selector']
+    assert pod['serviceAccountName'] == NAME
+    (container,) = pod['containers']
+    assert container['resources'] == {
+        'requests': {'cpu': '500m', 'memory': '1536Mi'},
+        'limits': {'cpu': '2', 'memory': '2Gi'},
+    }
+    assert container['command'] == ['python', 'scripts/go_session_audio_worker.py']
+    assert (
+        'COPY backend/scripts/go_session_audio_worker.py '
+        in (BACKEND / 'diarizer/Dockerfile.batch-pipeline').read_text()
+    )
+    env = {entry['name']: entry for entry in container['env']}
+    assert env['NVIDIA_VISIBLE_DEVICES']['value'] == 'void'
+    assert env['GO_BATCH_AUDIO_SAVER_CHUNKS_ONLY']['value'] == 'true'
+    assert env['FIRESTORE_DATABASE_ID']['value'] == 'omi-uc1'
+    assert env['GO_BATCH_WORKERD_AUDIENCE']['value'] == env['GO_BATCH_WORKERD_URL']['value']
+    assert {k for k, v in env.items() if 'valueFrom' in v} == {'GO_BATCH_AUDIO_SAVER_KEY', 'ENCRYPTION_SECRET'}
+    assert 'envFrom' not in container and 'GO_BATCH_SESSION_EDGE_KEY' not in env
+
+
+def test_worker_selectors_exclude_saver():
+    docs = documents(*ENABLE)
+    saver = docs['Deployment', NAME]['spec']['template']
+    labels = saver['metadata']['labels']
+    seen = set()
+    for (kind, name), doc in docs.items():
+        if name == NAME:
+            assert kind in ('Deployment', 'PodMonitoring')
+            continue
+        spec = doc.get('spec', {})
+        if kind == 'HorizontalPodAutoscaler':
+            target = spec['scaleTargetRef']['name']
+            assert target != NAME
+            spec = docs['Deployment', target]['spec']
+        elif kind not in ('Service', 'PodDisruptionBudget', 'PodMonitoring', 'Deployment'):
+            continue
+        selector = spec['selector']
+        assert not selector.get('matchExpressions')
+        assert any(labels.get(k) != v for k, v in selector.get('matchLabels', selector).items())
+        seen.add(kind)
+    assert {'Service', 'PodDisruptionBudget', 'HorizontalPodAutoscaler', 'PodMonitoring'} <= seen
