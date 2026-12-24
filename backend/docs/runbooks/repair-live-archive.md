@@ -1,49 +1,113 @@
 # Recover an orphaned live archive
 
-Run from `backend/` on the operator Mac with Python 3.11, ADC for
-`based-hardware` / `omi-uc1`, private sync bucket reads and securely injected
-`ENCRYPTION_SECRET`. Record a Firestore read budget first. Use `ro-prod` for
-inspection. Before writes verify quiet readers and the finalizer are serving.
-Use `prod-operator` for writes, with Modulate access (`MODULATE_API_KEY`) and
-local Silero VAD for apply. The ordinary v3 sweep supplies notes separately.
+Release runs this once from the repository root with Bash, jq and gcloud.
+Record a Firestore read budget first. Confirm the reviewed image, quiet readers,
+finalizer and ordinary v3 sweep are serving. Verify the existing TTL is ACTIVE
+before any write. If missing, use the existing `enable-pipeline-ledger-ttl`
+release mode in `.github/workflows/gcp_backend.yml` and verify again.
 
-Keep basenames in `/Volumes/Ephemeral/scratch/capturereprocess/` (0700).
-Find creates a private 0600 JSONL list of finalization job IDs, one
-`{"job":"…"}` per line. A cap hit means incomplete discovery. Select and
-order the approved subset privately before apply. Keep the original order
-and the same ledger for every subsequent step. The ledger contains private
-snapshots and recovered text. Protect it through undo and remove it under
-the approved retention procedure.
-
-```sh
-.venv/bin/python -m scripts.repair_live_archive find --since 2026-12-24T00:00:00Z --max-reads 500 --list found.jsonl
-.venv/bin/python -m scripts.repair_live_archive --list selected.jsonl
-.venv/bin/python -m scripts.repair_live_archive apply --list selected.jsonl --limit 5
-.venv/bin/python -m scripts.repair_live_archive settle --list selected.jsonl
-.venv/bin/python -m scripts.repair_live_archive undo --list selected.jsonl
-.venv/bin/python -m scripts.repair_live_archive undo --list selected.jsonl --execute --limit 5
+```bash
+gcloud firestore fields ttls list --project=based-hardware --database=omi-uc1 \
+  --collection-group=pipeline_ledger --format=json |
+  jq -e 'any(.[]; (.name | endswith("/pipeline_ledger/fields/expires_at")) and .ttlConfig.state=="ACTIVE")'
 ```
 
-Use zero-based `--offset` on writes, at most five per invocation. For lists
-of up to ten jobs, plan shows numbered rows with reads, finished cards,
-cards to release, cards waiting for another recording and cards whose claims
-overlap the gap (`cards_getting_words`). That last count is an upper bound
-until recognition. Audio seconds are the maximum before VAD. Uncovered
-time lacks both stored audio and words.
-Only encrypted live batches in the custody bucket qualify. Sync copies,
-proven sync windows and existing speech are excluded. A result crossing
-a removed gap is withheld. A claimed recording without a staged result
-needs operator investigation. Never clear its claim. Rerun apply to resume
-a staged result if versions still match.
+Use only approved pseudonymous picks from production. Each is
+`YYYY-MM-DDTHH:MMZ:hhhhhhhhhhhhhhhh`, using the UTC minute of
+`terminal_at` for dead letters or `live_archive_wait_started_at` for
+completed timeouts and the first 16 lowercase hex characters of SHA-256
+of the UTF-8 finalization job ID. Never export IDs, words, audio, credentials
+or snapshots. Discovery reports only counts. A cap hit means incomplete
+discovery. A pick must match exactly one job across both minute ranges.
 
-No card means `no_card` before spending. Hidden captures need speech and
-a keep verdict. Visible captures complete even on silence. Words go in
-clock order and only inside a card's own claim. Covered cards keep their
-notes and receive no new work. Transcription failures get a quiet finish
-even without new words, unless another recording still fails. Those cards
-keep their failure and any new words. Pending, discarded, locked, edited
-and deleted cards are skipped individually. Account and recording fences
-still stop the whole repair. Let the sweep finish before settle.
-Investigate changed or unproven rows privately. Undo restores each recording
-and its changed cards together only at the logged versions and digests.
-It retains payment custody and cannot reverse provider spend or search indexing.
+## Run
+
+The wrapper replaces the job from the single 100% serving backend-sync
+revision, then starts it and waits. It streams the application container's
+digest, env, secret references, service account and VPC settings, skipping
+the metrics sidecar. One task, parallelism one, one hour, zero retries.
+Serialize invocations. The default job command cannot mutate anything.
+Use the single JSON stdout line from the matching Cloud Run execution.
+Jobs have no HTTP request handler. The entry point silences SDK logging
+and both process streams before importing backend code.
+
+```bash
+repair() { bash backend/scripts/run_live_archive_repair.sh "$@"; }
+repair find --since 2026-12-24T00:00:00Z --max-reads 500
+picks=(--pick "$PICK")  # repeat --pick for each approved selection
+repair plan "${picks[@]}"
+repair apply "${picks[@]}" --execute --approve "$PLAN_DIGEST"
+# Wait for the quiet worker. Repeat the dry run if waiting.
+repair settle "${picks[@]}"
+repair settle "${picks[@]}" --execute --approve "$SETTLE_DIGEST"
+# Only if reverting
+repair undo "${picks[@]}"
+repair undo "${picks[@]}" --execute --approve "$UNDO_DIGEST"
+# After accepting the settled result or verifying undo, when rollback is no longer needed
+repair purge "${picks[@]}"
+repair purge "${picks[@]}" --execute --approve "$PURGE_DIGEST"
+# Remove the job after the operation, including on abandonment. Recreate via repair if needed.
+gcloud run jobs delete backend-sync-live-archive --project=based-hardware --region=us-central1 --quiet
+```
+
+Use each dry run's `approval` for its matching action. Plan is dry apply.
+The digest binds action, ordered picks, job, recording, eligible card and
+ledger versions, card decisions and the selected audio generations and metadata. At most five picks per write. Reports
+include numbered rows up to ten picks. Check every outcome. Stop on a
+refusal or unexpected result. Replan changed rows and shared cards separately.
+Reads, silence, missing bounds and uncovered seconds are counts or estimates,
+never cost. Card intersections are upper bounds until recognition.
+
+## Safety and retention
+
+Discarded recordings, missing cards and privacy failures stop repair before
+payment. Live encrypted audio excludes sync copies, proven sync windows and
+existing speech. Words crossing gaps are withheld. The original order, dates,
+titles, notes and edits survive. Finished cards receive no work. Eligible
+transcription failures receive only quiet processing, even on silence. Shared
+failures wait for their other recording. No notifications, tasks or recap.
+
+The recording claim commits with the intent before one Modulate request.
+A claim without a result requires investigation. Never clear it. A staged
+result can resume at matching versions without another request. The script
+budgets before-images before dispatch and checks every actual payload and
+row before commit. An unexpectedly large provider response can still leave
+a paid claim held. Investigate privately.
+
+The encrypted ledger is the recording child
+`pipeline_ledger/live_archive_repair`. Its only clear field is `expires_at`.
+The existing collection-group TTL deletes it asynchronously. Expiry is
+30 days after repair and blocks undo immediately. Provisional claims expire
+after 30 days too. Settle and undo never extend retention. Purge removes
+the ledger early and permanently ends undo. The row marker survives purge,
+expiry and undo. Undo restores changed fields at verified versions, retaining
+whole before-images only for cards the quiet worker can replace. It cannot
+reverse spend or search indexing.
+
+Conversation deletion sweeps children before and after parent deletion
+(`database/conversations.py::delete_conversation`). Account deletion calls
+`purge_user_subtree` with `database/_client.py::delete_collection_recursive`,
+including missing parents. DSAR marks the child internal in
+`services/users/data_export_registry.py`. Its iterator skips undeclared
+export sections. Conversation reads, merge and v3 use parent fields and
+named children. The ledger has no `admitted_at` or `stage` for pipeline
+queries and is separate from the user's top-level pipeline rows.
+
+## Access
+
+* Release uses existing service/revision get, job create/get/update/run with
+  overrides/delete, execution and operation reads, log reads, TTL listing,
+  service-account act-as, image read and VPC attachment permissions. The
+  precedent is `.github/scripts/run_go_batch_step0.sh`.
+* backend-runtime uses Firestore entity get/list/create/update/delete and
+  transactions, as in sync finalization and deletion
+  (`database/conversation_finalization_jobs.py`, `database/conversations.py`).
+  Cache invalidation uses the same Redis connection and Lua script as
+  `database/conversation_epoch.py`.
+* Private sync bucket object list/get already support `list_audio_chunks`
+  and `download_audio_chunks_and_merge` in `utils/other/storage.py`.
+  Secret Manager version access is inherited through backend-sync bindings
+  in `deploy/runtime_env.yaml`. `utils/encryption.py` derives the per-user
+  key from ENCRYPTION_SECRET for **all** ledgers. Existing outbound HTTPS
+  and MODULATE_API_KEY serve `utils/stt/pre_recorded.py`. No grant, key
+  export, bucket write or new provider is required.

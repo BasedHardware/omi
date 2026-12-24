@@ -330,6 +330,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'conversations/memory-accuracy-eval': _UNSURE,
     'conversations/analytics_markers': _INTERNAL,
     'conversations/mutation_receipts': _RECEIPT,
+    'conversations/pipeline_ledger': _INTERNAL,
     'conversations/speaker_evidence': _OTHERS,
     'speaker_recurring_voices': _OTHERS,
     'speaker_tag_prompts': _OTHERS,

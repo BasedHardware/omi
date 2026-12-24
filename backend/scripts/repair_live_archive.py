@@ -2,10 +2,11 @@
 """Serial private recovery of orphaned live archives. Run as a module, see runbook."""
 
 import argparse
-import base64
+import re
+import secrets
 from collections import Counter
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 import hashlib
 from functools import cache
 from heapq import merge
@@ -14,6 +15,19 @@ import json
 import logging
 import math
 import os
+import sys
+import zlib
+
+# Cloud Run captures native SDK diagnostics as well as Python logging.
+if __name__ == '__main__':
+    logging.disable(logging.CRITICAL)
+    output = os.fdopen(os.dup(1), 'w')
+    # Missing runtime bindings can fail an import before main can report.
+    sys.excepthook = lambda *_: print('{"totals":{"failed_closed":1}}', file=output, flush=True)
+    with open(os.devnull, 'w') as sink:
+        os.dup2(sink.fileno(), 1)
+        os.dup2(sink.fileno(), 2)
+
 from types import SimpleNamespace
 
 from google.cloud.firestore_v1 import _helpers, types
@@ -28,6 +42,7 @@ from database.owner_edit_fields import OWNER_EDIT_FIELDS
 MARK = 'live_archive_repair'
 RATE = 16000
 JOBS = 'conversation_finalization_jobs'
+WINDOWS = [('terminal_at', 'dead_letter'), ('live_archive_wait_started_at', 'completed')]
 
 
 def wire(data):
@@ -35,7 +50,7 @@ def wire(data):
 
 
 def unpack(value, db):
-    return _helpers.decode_dict(types.Document.deserialize(base64.b64decode(value)).fields, db)
+    return _helpers.decode_dict(types.Document.deserialize(value).fields, db)
 
 
 def digest(data):
@@ -71,10 +86,7 @@ def eligible(job, row, jid):
     from database.conversation_finalization_jobs import LIVE_ARCHIVE_FAST_RECHECK_WINDOW
 
     require(row and not row.get('deleted'), 'deleted')
-    if row.get('discarded') and (decision := row.get('relevance_decision')):
-        require(
-            decision.get('reason') == 'empty_transcript' and decision.get('trigger') == 'dead_letter', 'other_discard'
-        )
+    require(not row.get('discarded'), 'hidden')
     require(
         row.get('status') in ('completed', 'failed', 'processing') and not row.get('record_upload_failed'),
         'not_terminal',
@@ -115,7 +127,7 @@ def edited(uid, row):
 
 
 def protected(uid, row):
-    require(not quiet.protected({**row, 'discarded': False}), 'protected')
+    require(not quiet.protected(row), 'protected')
     require(not edited(uid, row), 'edited')
     privacy(row)
 
@@ -261,28 +273,12 @@ def recognize(audio, totals):
     return canonicalize_transcript_segments_for_storage(result)
 
 
-def visibility(words):
-    from utils.conversations.relevance import decide_relevance, ProcessingTrigger
-
-    return decide_relevance(
-        trigger=ProcessingTrigger.CLIENT_FINALIZE,
-        texts=[s['text'] for s in words],
-        speech_seconds=sum(s['end'] - s['start'] for s in words),
-        has_photos=False,
-        user_kept=False,
-        exempt=False,
-        trusted_wake_word=False,
-        model_discards=None,
-        calendar_retains=lambda: False,
-    )
-
-
 def batch_ref(db, uid, rid):
     return db.collection('batch_pipeline_prod_jobs').document(record_identity(uid, rid)[1])
 
 
-def find(db, bucket, since, cap, output, totals):
-    for field, status in [('terminal_at', 'dead_letter'), ('live_archive_wait_started_at', 'completed')]:
+def find(db, bucket, since, cap, totals):
+    for field, status in WINDOWS:
         query = db.collection(JOBS).where(filter=core.FieldFilter(field, '>=', since)).order_by(field)
         while cap > totals['reads']:
             page = list(query.limit(min(50, max(1, (cap - totals['reads']) // 3))).stream(retry=None))
@@ -309,7 +305,6 @@ def find(db, bucket, since, cap, output, totals):
                 except Refused as error:
                     totals[str(error)] += 1
                     continue
-                output.append(dict(job=snap.id))
                 totals[status] += 1
             query = query.start_after(page[-1])
     if totals['reads'] >= cap:
@@ -401,29 +396,19 @@ def inside_claims(row, card, cid, words, *, forecast):
 
 
 class Recording:
-    def __init__(self, db, jid, ledger, totals, report):
-        self.db, self.jid, self.ledger, self.totals, self.report = db, jid, ledger, totals, report
-        require(isinstance(jid, str) and jid and '/' not in jid, 'job_format')
+    def __init__(self, db, jid, totals, report):
+        self.db, self.jid, self.totals, self.report = db, jid, totals, report
         self.job_ref = db.collection(JOBS).document(jid)
-        self.history = {}
-        if ledger:
-            ledger.file.seek(0)
-            for line in ledger.file:
-                event = json.loads(line)
-                if event['job'] == jid:
-                    self.history[event['step']] = event
-
-    def log(self, step, **fields):
-        entry = dict(job=self.jid, step=step, **fields)
-        self.ledger.append(entry)
-        self.history[step] = entry
 
     def read(self, tx):
         def get(ref):
             self.report['reads'] += 1
             return ref.get(transaction=tx)
 
-        job = get(self.job_ref).to_dict()
+        from utils.encryption import decrypt_audio_chunk
+
+        job_snap = get(self.job_ref)
+        job = job_snap.to_dict()
         require(job and job.get('requires_byok') is False, 'payer')
         uid, rid = job['uid'], job['conversation_id']
         require((uid, rid) == getattr(self, 'owner', (uid, rid)), 'changed')
@@ -437,6 +422,18 @@ class Recording:
         require(len(ids) <= quiet.MAX_CARDS and rid not in ids, 'card_shape')
         protected(uid, row)
         docs, self.actions = {rid: source}, {}
+        self.ledger = source.reference.collection('pipeline_ledger').document(MARK)
+        snap = get(self.ledger)
+        self.expiry = snap.to_dict()['expires_at'] if snap.exists else None
+        self.version = (revision(job_snap), revision(snap) if snap.exists else '')
+        self.history = (
+            unpack(zlib.decompress(decrypt_audio_chunk(snap.to_dict()['payload'], uid)[0]), self.db)
+            if snap.exists
+            else {}
+        )
+        # Firestore gives all documents changed in one commit the same update_time.
+        for k in self.history.pop('committed', []):
+            self.history['versions'][k] = revision(snap)
         written = self.history.get('write_intent', {}).get('hashes', {})
 
         @cache
@@ -475,34 +472,61 @@ class Recording:
         from database.conversations_v3_processing import processing_hash
         from database.conversations_v3_row_codec import decode_row
 
-        expected, actions = self.versions(), self.actions
+        expected, actions, version = self.versions(), self.actions, self.version
         after = {k: patch if restore else {**self.docs[k].to_dict(), **patch} for k, patch in patches.items()}
         require(all(len(wire(data)) < 1_040_000 for data in after.values()), 'document_size')
-        released = {k: v for k, v in after.items() if step == 'write' and k != self.rid and v.get('v3_process_pending')}
-        self.log(
-            step + '_intent',
-            before={k: base64.b64encode(wire(self.docs[k].to_dict())).decode() for k in patches},
-            hashes={k: digest(data) for k, data in after.items()},
-            versions=expected,
-            stable={k: stable_card(self.uid, v) for k, v in released.items()},
-            inputs={k: processing_hash(decode_row(self.uid, self.docs[k], data=dict(v))) for k, v in released.items()},
-        )
+        now = datetime.now(timezone.utc)
+        expiry = now + timedelta(days=30) if step in ('claim', 'write') else self.expiry
+        history = dict(self.history, **{step: True})
+        if step == 'claim':
+            history.update(versions=expected, committed=list(patches))
+        if step == 'write':
+            released = {k: v for k, v in after.items() if k != self.rid and v.get('v3_process_pending')}
+            # The quiet processor can replace an entire released card. Other
+            # rows only need the touched keys, including which were absent.
+            before = {}
+            for k, patch in patches.items():
+                old = self.docs[k].to_dict()
+                before[k] = wire(old if k in released else {field: old[field] for field in patch if field in old})
+            history = dict(
+                write=True,
+                speech=bool(history['result']),
+                versions={},
+                committed=list(patches),
+                write_intent=dict(
+                    before=before,
+                    keys={k: list(patch) for k, patch in patches.items() if k not in released},
+                    hashes={k: digest(data) for k, data in after.items()},
+                    stable={k: stable_card(self.uid, v) for k, v in released.items()},
+                    inputs={
+                        k: processing_hash(decode_row(self.uid, self.docs[k], data=dict(v)))
+                        for k, v in released.items()
+                    },
+                ),
+            )
+        from utils.encryption import encrypt_audio_chunk
+
+        payload = encrypt_audio_chunk(zlib.compress(wire(history)), self.uid)
+        require(len(payload) < 1_040_000, 'ledger_size')
 
         def write(tx):
             self.read(tx)
-            require(self.versions() == expected, 'changed')
-            if step in ('claim', 'write'):
-                require(all(self.actions[k] == actions[k] for k in expected if k != self.rid), 'changed')
+            require(self.versions() == expected and self.version == version and self.actions == actions, 'changed')
+            if self.expiry and step != 'purge':
+                require(self.expiry > datetime.now(timezone.utc), 'expired')
             for k, data in after.items():
                 tx.set(self.docs[k].reference, data)
+            if step == 'purge':
+                tx.delete(self.ledger)
+            else:
+                tx.set(self.ledger, {'payload': payload, 'expires_at': expiry})
 
-        with quiet.bump_conversation_epochs(self.uid, list(patches), writer=quiet.EpochWriter.TERMINAL_REPAIR):
-            tx = self.db.transaction(max_attempts=1)
-            core.firestore.transactional(write)(tx)
-        require(len(tx.write_results) == len(patches), 'missing_receipt')
-        self.log(
-            step, versions={**expected, **{k: r.update_time.isoformat() for k, r in zip(patches, tx.write_results)}}
-        )
+        with (
+            quiet.bump_conversation_epochs(self.uid, list(patches), writer=quiet.EpochWriter.TERMINAL_REPAIR)
+            if patches
+            else nullcontext()
+        ):
+            core.firestore.transactional(write)(self.db.transaction(max_attempts=1))
 
     def cards(self, mod, row, words, *, plan=False):
         patches = {}
@@ -526,15 +550,24 @@ class Recording:
                 patches.setdefault(cid, {}).update(transcript(mod, self.uid, card, inside))
         return patches
 
-    def repair(self, mod, storage, apply):
+    def current(self):
         row = self.read(None)
+        if hasattr(self, 'approved'):
+            require(self.approved == self.binding(), 'changed')
+        return row
+
+    def binding(self):
+        return dict(job=self.jid, version=self.version, rows=self.versions(), actions=self.actions)
+
+    def repair(self, mod, storage, apply):
+        row = self.current()
         uid, rid = self.uid, self.rid
         self.report['cards'] = len(self.actions)
         if all(a == 'left_deleted' for a in self.actions.values()):
             self.report['cards_left_deleted'] = len(self.actions)
             raise Refused('no_card')
         old = segments(uid, row)
-        self.report['group'] = 'C' if row.get('discarded') else 'B' if old else 'A'
+        self.report['group'] = 'B' if old else 'A'
         require(not row.get('v3_pending'), 'builder_pending')
         require(MARK in row or row.get('finalization_status') in ('dead_letter', 'completed'), 'other_job')
         if MARK in row:
@@ -545,65 +578,62 @@ class Recording:
                 and 'write' not in self.history,
                 'claimed',
             )
-            extra = self.history['result']['words']
+            require(self.expiry > datetime.now(timezone.utc), 'expired')
+            extra = self.history['result']
             if not apply:
-                require(self.versions() == self.history['claim']['versions'], 'changed')
+                require(self.versions() == self.history['versions'], 'changed')
                 self.cards(mod, row, extra, plan=True)
                 return 'resume_staged'
         else:
-            require('claim' not in self.history and 'result' not in self.history, 'prior_intent')
-            blobs = listed(storage.bucket(CUSTODY_BUCKET), uid, rid)
+            require(not self.history, 'prior_intent')
+            # Reserve room for fingerprints, versions and the claim. The paid
+            # result replaces the claim, then the before-images replace the result.
+            require(
+                sum(len(wire(v.to_dict())) + len(k.encode()) * 6 + 1024 for k, v in self.docs.items()) < 1_030_000,
+                'ledger_size',
+            )
+            blobs = getattr(self, 'blobs', None) or listed(storage.bucket(CUSTODY_BUCKET), uid, rid)
             parts = layout(row, old, blobs, mod, self.report)
             if not apply:
                 # A plan knows only which claims intersect audio, not where speech will fall.
                 gaps = [dict(start=a / RATE, end=b / RATE) for a, b, _, _ in parts]
                 self.cards(mod, row, gaps, plan=True)
-                return 'append_and_assess' if row.get('discarded') else 'append_if_speech'
+                return 'append_if_speech'
             audio = prepare(mod, storage, uid, rid, parts)
-            self.commit('claim', {rid: {MARK: {'state': 'claimed', 'token': self.ledger.token()}}})
-            extra = recognize(audio, self.totals)
-            self.log('result', words=extra)
+            self.commit('claim', {rid: {MARK: {'state': 'claimed', 'token': secrets.token_hex(16)}}})
             row = self.read(None)
-        require(self.versions() == self.history['claim']['versions'], 'changed')
+            require(self.versions() == self.history['versions'], 'changed')
+            extra = recognize(audio, self.totals)
+            self.history['result'] = extra
+            self.commit('staged', {})
+            row = self.read(None)
+        require(self.versions() == self.history['versions'], 'changed')
         outcome = 'words' if extra else 'no_speech'
-        patch = {MARK: {**row[MARK], 'state': 'held'}}
+        patch = dict(status='completed', finalization_status='completed', summary_retryable=False, v3_quiet_repair=True)
+        patch[MARK] = {**row[MARK], 'state': 'completed'}
         patches = {rid: patch}
         if extra:
             patch.update(transcript(mod, uid, row, extra))
-            if row.get('discarded'):
-                decision = visibility(extra)
-                if decision.discard:
-                    outcome = 'not_relevant'
-                else:
-                    from database import home_visibility_index
-
-                    patch.update(discarded=False, relevance_decision=decision.as_record())
-                    home_visibility_index.stamp(patch, row)
-        if not patch.get('discarded', row.get('discarded')):
-            patch[MARK]['state'] = 'completed'
-            patch.update(
-                {
-                    'status': 'completed',
-                    'finalization_status': 'completed',
-                    'summary_retryable': False,
-                    'v3_quiet_repair': True,
-                }
-            )
-            if old and not row.get('has_content'):
-                patch['has_content'] = True
-            patches.update(self.cards(mod, row, extra))
+        if old and not row.get('has_content'):
+            patch['has_content'] = True
+        patches.update(self.cards(mod, row, extra))
         self.commit('write', patches)
         if outcome == 'words' and len(patches) == 1:
             self.totals['words_only'] += 1
         return outcome
 
-    def finish(self, undo, apply):
+    def finish(self, undo, apply, purge=False):
+        row = self.current()
+        if purge:
+            require('settled' in self.history or 'undo' in self.history, 'not_settled')
+            if apply:
+                self.commit('purge', {})
+            return 'purged' if apply else 'would_purge'
         require('write' in self.history and 'undo' not in self.history, 'no_write')
-        row = self.read(None)
+        require(self.expiry > datetime.now(timezone.utc), 'expired')
         intent = self.history['write_intent']
-        receipt = self.history.get('settled', self.history['write'])
-        versions = receipt['versions']
-        hashes = receipt.get('hashes', intent['hashes'])
+        versions = self.history['versions']
+        hashes = self.history.get('hashes', intent['hashes'])
         require(hashes.keys() <= self.docs.keys(), 'changed')
         notes = 0
         for cid in hashes:
@@ -613,7 +643,7 @@ class Recording:
             if cid == self.rid:
                 require(unchanged, 'changed')
                 if not undo:
-                    self.totals['words_landed'] += bool(self.history['result']['words'])
+                    self.totals['words_landed'] += self.history['speech']
                 continue
             notes += bool(data.get('v3_notes_written') and quiet.card_patch(data)['tile_state'] == 'done')
             if not undo and cid in intent['inputs'] and data.get('v3_process_pending'):
@@ -636,99 +666,123 @@ class Recording:
         if undo:
             if apply:
                 before = {k: unpack(v, self.db) for k, v in intent['before'].items()}
+                for k, keys in intent['keys'].items():
+                    unchanged = {f: v for f, v in self.docs[k].to_dict().items() if f not in keys}
+                    before[k].update(unchanged)
                 before[self.rid][MARK] = {**row[MARK], 'state': 'undone'}
                 self.commit('undo', before, restore=True)
             return 'undone' if apply else 'would_undo'
-        self.log('settled', versions=self.versions(), hashes={k: digest(self.docs[k].to_dict()) for k in hashes})
+        if apply and 'settled' not in self.history:
+            self.history.update(versions=self.versions(), hashes={k: digest(self.docs[k].to_dict()) for k in hashes})
+            self.commit('settled', {})
         if len(hashes) == 1:
             return 'no_cards'
         self.totals['cards_with_notes'] += notes
         return 'notes_landed' if notes == len(hashes) - 1 else 'settled_without_full_notes'
 
 
+def resolve(db, pick, totals):
+    require(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\dZ:[0-9a-f]{16}', pick), 'pick_format')
+    minute, suffix = pick.rsplit(':', 1)
+    start = core.utc(minute)
+    matches = []
+    for field, status in WINDOWS:
+        query = db.collection(JOBS).where(filter=core.FieldFilter(field, '>=', start))
+        for snap in query.where(filter=core.FieldFilter(field, '<', start + timedelta(minutes=1))).stream(retry=None):
+            totals['reads'] += 1
+            if snap.to_dict().get('status') == status and hashlib.sha256(snap.id.encode()).hexdigest()[:16] == suffix:
+                matches.append(snap)
+    require(len(matches) == 1, 'pick_match')
+    return matches[0]
+
+
 def run(args, totals, details):
-    mutating = args.action == 'apply' or args.execute
-    require(not args.execute or args.action == 'undo', 'undo_only')
-    require(not mutating or os.getenv('GCP_AGENT_TIER') == 'prod-operator', 'operator_required')
-    require(0 < args.limit <= 5, 'cap')
+    action = 'apply' if args.action == 'plan' else args.action
+    require(not args.execute or args.action not in ('find', 'plan'), 'dry_only')
+    require(not args.execute or os.getenv('CLOUD_RUN_JOB') == 'backend-sync-live-archive', 'job_required')
     db = core.firestore.Client(project=core.PROJECT, database=core.operator_firestore_database(core.PROJECT))
-    with ExitStack() as stack:
-
-        def private(name, create=False):
-            require(name and '/' not in name and name not in ('.', '..'), 'basename')
-            file = core.Ledger(core.LEDGER_ROOT / name, create=create)
-            stack.callback(file.close)
-            return file
-
-        require(args.list != args.ledger, 'same_file')
-        if args.action == 'find':
-            require(args.since and args.max_reads and args.max_reads > 0, 'window_required')
-            return find(
-                db,
-                core.storage.Client(project=core.PROJECT).bucket(CUSTODY_BUCKET),
-                core.utc(args.since),
-                args.max_reads,
-                private(args.list, True),
-                totals,
-            )
-        jobs = list(dict.fromkeys(json.loads(line)['job'] for line in private(args.list).file))
-        if mutating:
-            jobs = jobs[args.offset : args.offset + args.limit]
-        ledger = None
-        if args.action != 'plan' or (core.LEDGER_ROOT / args.ledger).exists():
-            ledger = private(args.ledger, args.action == 'apply' and not (core.LEDGER_ROOT / args.ledger).exists())
-        if args.action in ('apply', 'plan'):
-            mod, storage = core.runtime(), core.storage.Client(project=core.PROJECT)
-        if args.action == 'apply':
-            require(os.getenv('MODULATE_API_KEY'), 'provider_required')
-        for index, jid in enumerate(jobs, 1):
-            report = Counter(
-                audio_seconds=0,
-                cards_finished=0,
-                cards_to_release=0,
-                card_waits_for_other_recording=0,
-                cards_getting_words=0,
-                reads=0,
-            )
-            try:
-                item = Recording(db, jid, ledger, totals, report)
-                if args.action in ('apply', 'plan'):
-                    outcome = item.repair(mod, storage, mutating)
-                else:
-                    outcome = item.finish(args.action == 'undo', mutating)
-            except Refused as error:
-                outcome = str(error)
-            except Exception:
-                outcome = 'failed_closed'
-            totals[outcome] += 1
-            totals.update({k: v for k, v in report.items() if k != 'group'})
-            if 'group' in report:
-                totals[report['group']] += 1
-            if args.action == 'plan' and len(jobs) <= 10:
-                report.setdefault('uncovered_seconds', None)
-                details.append(dict(number=index, outcome=outcome, **report))
-            if outcome == 'failed_closed' and mutating:
-                break
+    if action == 'find':
+        require(args.since and args.max_reads and args.max_reads > 0, 'window_required')
+        return find(
+            db,
+            core.storage.Client(project=core.PROJECT).bucket(CUSTODY_BUCKET),
+            core.utc(args.since),
+            args.max_reads,
+            totals,
+        )
+    require(args.pick and len(set(args.pick)) == len(args.pick) and (not args.execute or len(args.pick) <= 5), 'cap')
+    if action == 'apply':
+        require(not args.execute or os.getenv('MODULATE_API_KEY'), 'provider_required')
+        mod, storage = core.runtime(), core.storage.Client(project=core.PROJECT)
+    items = []
+    generations = []
+    for pick in args.pick:
+        snap = resolve(db, pick, totals)
+        item = Recording(
+            db,
+            snap.id,
+            totals,
+            Counter(cards_finished=0, cards_to_release=0, cards_getting_words=0, card_waits_for_other_recording=0),
+        )
+        try:
+            row = item.read(None)
+            require(item.version[0] == revision(snap), 'changed')
+            if action == 'apply' and MARK not in row and any(a != 'left_deleted' for a in item.actions.values()):
+                item.blobs = listed(storage.bucket(CUSTODY_BUCKET), item.uid, item.rid)
+                generations.append(digest({b.name: [str(b.generation), b.metadata] for b in item.blobs}))
+        except Refused as error:
+            totals['reads'] += item.report['reads']
+            if len(args.pick) <= 10:
+                details.append(dict(number=len(items) + 1, outcome=str(error)))
+            raise
+        item.approved = item.binding()
+        items.append(item)
+    approval = digest(dict(action=action, picks=args.pick, audio=generations, versions=[i.approved for i in items]))
+    require(not args.execute or args.approve == approval, 'approval')
+    ready = True
+    for index, item in enumerate(items, 1):
+        report = item.report
+        try:
+            if action == 'apply':
+                outcome = item.repair(mod, storage, args.execute)
+            else:
+                outcome = item.finish(action == 'undo', args.execute, action == 'purge')
+        except Refused as error:
+            ready = False
+            outcome = str(error)
+        except Exception:
+            outcome = 'failed_closed'
+        totals[outcome] += 1
+        totals.update({k: v for k, v in report.items() if k != 'group'})
+        if 'group' in report:
+            totals[report['group']] += 1
+        if len(items) <= 10:
+            details.append(dict(number=index, outcome=outcome, **report))
+        if outcome == 'failed_closed':
+            return
+    if ready and not args.execute and not totals['waiting'] and len(items) <= 5:
+        return approval
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', nargs='?', default='plan', choices=['find', 'plan', 'apply', 'settle', 'undo'])
-    parser.add_argument('--list', required=True, help='private JSONL basename, one job per line')
-    parser.add_argument('--ledger', default='archive-ledger.jsonl')
+    parser.add_argument(
+        'action', nargs='?', default='plan', choices=['find', 'plan', 'apply', 'settle', 'undo', 'purge']
+    )
+    parser.add_argument('--pick', action='append')
     parser.add_argument('--since')
     parser.add_argument('--max-reads', type=int)
-    parser.add_argument('--offset', type=int, default=0)
-    parser.add_argument('--limit', type=int, default=5)
+    parser.add_argument('--approve')
     parser.add_argument('--execute', action='store_true')
     totals, details = Counter(sent_seconds=0), []
+    result = dict(totals=totals)
     prior = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
         with redirect_stdout(core.DiscardOutput()), redirect_stderr(core.DiscardOutput()):
-            args = parser.parse_args(argv)
-            require(args.offset >= 0, 'offset')
-            run(args, totals, details)
+            approval = run(parser.parse_args(argv), totals, details)
+            if approval:
+                result['approval'] = approval
     except Refused as error:
         totals[str(error)] += 1
         totals['failed_closed'] += 1
@@ -736,7 +790,9 @@ def main(argv=None):
         totals['failed_closed'] += 1
     finally:
         logging.disable(prior)
-    print(json.dumps(dict(totals=totals, rows=details, cost='cost not readable')))
+    if details:
+        result['rows'] = details
+    print(json.dumps(result), file=output if __name__ == '__main__' else None, flush=True)
     return int(bool(totals['failed_closed']))
 
 

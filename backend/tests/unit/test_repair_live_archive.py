@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -47,7 +49,23 @@ def blob(start, end, sync=False):
     )
 
 
+PICK = START.strftime('%Y-%m-%dT%H:%MZ:') + hashlib.sha256(b'job').hexdigest()[:16]
+LEDGER = ROW + '/pipeline_ledger/live_archive_repair'
+
+
 class Ref:
+    def where(self, filter):
+        docs = getattr(self, 'docs', [Ref(self.db, k).get() for k in self.db.rows if k.startswith(tool.JOBS + '/')])
+        self.docs = [
+            d
+            for d in docs
+            if (value := d.to_dict().get(filter.field_path)) and (value >= filter.value) == (filter.op_string == '>=')
+        ]
+        return self
+
+    def stream(self, **kwargs):
+        return iter(self.docs)
+
     def __init__(self, db, path):
         self.db, self.path, self.id = db, path, path.split('/')[-1]
 
@@ -75,7 +93,12 @@ class DB:
         self.rows = {
             USER: dict(private_cloud_sync_enabled=True, data_protection_level='standard'),
             JOB: dict(
-                uid='secret', conversation_id='rec', status='dead_letter', requires_byok=False, finalization_revision=1
+                terminal_at=START,
+                uid='secret',
+                conversation_id='rec',
+                status='dead_letter',
+                requires_byok=False,
+                finalization_revision=1,
             ),
             ROW: dict(
                 **COMMON,
@@ -92,22 +115,22 @@ class DB:
         return Ref(self, k)
 
     def transaction(self, max_attempts):
+        now = datetime.now(timezone.utc)
+
         def write(ref, data):
             self.rows[ref.path] = deepcopy(data)
-            self.times[ref.path] = datetime.now(timezone.utc)
+            self.times[ref.path] = now
             tx.write_results.append(Obj(update_time=self.times[ref.path]))
 
-        tx = Obj(set=write, write_results=[])
+        tx = Obj(set=write, delete=lambda ref: self.rows.pop(ref.path), write_results=[])
         return tx
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(monkeypatch):
     db = DB()
     db.rows[ROW]['claims'] = [dict(conversation_id='card', start=START, end=COMMON['finished_at'])]
     db.rows[CARD] = failed_card('card')
-    monkeypatch.setattr(tool.core, 'LEDGER_ROOT', tmp_path)
-    ledger = tool.core.Ledger(tmp_path / 'private', create=True)
     monkeypatch.setattr(tool.core.firestore, 'transactional', lambda f: f)
     monkeypatch.setattr(tool, 'prepare', lambda *a: None)
 
@@ -123,36 +146,34 @@ def setup(tmp_path, monkeypatch):
     mod = Obj(timeline=audio_timeline)
 
     def item():
-        return tool.Recording(db, 'job', ledger, Counter(), Counter())
+        return tool.Recording(db, 'job', Counter(), Counter())
 
     yield Obj(
         db=db,
         mod=mod,
         storage=storage,
-        ledger=ledger,
         paid=paid,
         real_recognize=real_recognize,
         item=item,
         run=lambda apply=True: item().repair(mod, storage, apply),
         bucket=bucket,
     )
-    ledger.close()
 
 
-@pytest.mark.parametrize('group', ['A', 'B', 'C'])
-def test_append_undo_and_never_repay(setup, group):
+@pytest.mark.parametrize('group', ['A', 'B'])
+def test_undo_restores_exactly_what_was_there(setup, group):
     row = setup.db.rows[ROW]
-    row.update(discarded=group == 'C', structured={'title': 'unchanged'}, notes='original')
+    row.update(discarded=False, structured={'title': 'unchanged'}, notes='original')
     if group == 'B':
         row['transcript_segments'] = [word('existing', 12, 18)]
     before = deepcopy(row)
-    assert setup.run(False) == ('append_and_assess' if group == 'C' else 'append_if_speech')
+    assert setup.run(False) == 'append_if_speech'
     assert setup.run() == 'words'
     now = setup.db.rows[ROW]
     assert tool.segments('secret', now) == [word()] + before['transcript_segments']
     assert not now['discarded'] and not _record_registration_required(now)
     assert now['notes'] == 'original' and now['structured'] == before['structured'] and now['started_at'] == START
-    assert setup.item().finish(False, False) == 'waiting'
+    assert setup.item().finish(False, True) == 'waiting'
     assert setup.item().finish(True, False) == 'would_undo'
     assert setup.item().finish(True, True) == 'undone'
     assert {k: v for k, v in setup.db.rows[ROW].items() if k != tool.MARK} == before
@@ -169,15 +190,6 @@ def test_subtraction():
     assert [(a / 16000, b / 16000) for a, b, *_ in parts] == [(0, 3), (8, 12), (12, 18)]
     assert all(ref['generation'] == 123 for *_, ref in parts)
     assert report == {'audio_seconds': 13, 'uncovered_seconds': 2, 'missing_bounds': 1}
-
-
-@pytest.mark.parametrize('text,outcome', [('', 'no_speech'), ('Thank you', 'not_relevant'), ('um', 'not_relevant')])
-def test_hidden(setup, text, outcome):
-    setup.db.rows[ROW]['discarded'] = True
-    setup.paid.side_effect = lambda *_: [word(text, 1, 1.4)] if text else []
-    assert setup.run() == outcome
-    assert setup.db.rows[ROW]['discarded']
-    assert setup.db.rows[CARD] == failed_card('card')
 
 
 def test_uncertain(setup):
@@ -205,7 +217,7 @@ def test_resume(setup, monkeypatch):
     assert setup.paid.call_count == 1
 
 
-@pytest.mark.parametrize('phase', ['claim', 'write', 'undo'])
+@pytest.mark.parametrize('phase', ['claim', 'staged', 'write', 'settled', 'undo', 'purge'])
 @pytest.mark.parametrize(
     'path,change',
     [
@@ -224,6 +236,7 @@ def test_resume(setup, monkeypatch):
         (CARD, {'data_protection_level': 'private'}),
         (ROW, {'listen_finalization_requires_byok': True}),
         (ROW, {'deleted': True}),
+        (ROW, {'discarded': True}),
         (ROW, {'user_title': 'edit'}),
         (JOB, {'requires_byok': True}),
     ],
@@ -233,6 +246,7 @@ def test_refusal_inside_transaction(setup, phase, path, change, monkeypatch):
     item.read(None)
     monkeypatch.setattr(quiet.legal_holds, 'validate_legal_hold_snapshot', lambda s: s.to_dict())
     setup.db.rows.setdefault(path, {}).update(change)
+    item.history['result'] = []
     with pytest.raises(tool.Refused):
         item.commit(phase, {'rec': {'touched': True}})
     assert 'touched' not in setup.db.rows[ROW]
@@ -253,9 +267,11 @@ def test_card(setup, written):
     card = setup.db.rows[CARD]
     assert card['v3_quiet_repair'] and card['v3_process_pending'] and not quiet.policy.created_eligible(card)
     assert tool.segments('secret', card) == [word()]
-    assert setup.item().finish(False, False) == 'waiting'
+    assert setup.item().finish(False, True) == 'waiting'
 
-    card['v3_process_fingerprint'] = setup.item().history['write_intent']['inputs']['card']
+    item = setup.item()
+    item.read(None)
+    card['v3_process_fingerprint'] = item.history['write_intent']['inputs']['card']
     card.update(
         v3_notes_written=written,
         v3_process_pending=False,
@@ -265,9 +281,9 @@ def test_card(setup, written):
     setup.db.times[CARD] = datetime.now(timezone.utc)
     card['user_title'] = 'edited'
     with pytest.raises(tool.Refused):
-        setup.item().finish(False, False)
+        setup.item().finish(False, True)
     del card['user_title']
-    assert setup.item().finish(False, False) == ('notes_landed' if written else 'settled_without_full_notes')
+    assert setup.item().finish(False, True) == ('notes_landed' if written else 'settled_without_full_notes')
     if not written:
         assert setup.item().finish(True, True) == 'undone'
         assert setup.db.rows[CARD]['v3_process_failed'] and not setup.db.rows[CARD]['transcript_segments']
@@ -278,9 +294,8 @@ def test_card(setup, written):
     assert setup.db.rows[ROW]['has_content']
 
 
-def test_redacted_limit(monkeypatch, capsys):
-    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
-    assert tool.main(['apply', '--list', 'secret', '--limit', '6']) == 1
+def test_redacted_bad_arguments(capsys):
+    assert tool.main(['--unexpected', 'secret']) == 1
     assert 'secret' not in capsys.readouterr().out
 
 
@@ -321,9 +336,8 @@ def test_finder(setup, monkeypatch, cap, expected):
 
     monkeypatch.setattr(Ref, 'where', lambda self, filter: Query(filter.field_path), raising=False)
     totals = Counter()
-    output = []
-    tool.find(db, setup.bucket, START, cap, output, totals)
-    assert [r['job'] for r in output] == expected
+    tool.find(db, setup.bucket, START, cap, totals)
+    assert totals['dead_letter'] + totals['completed'] == len(expected)
     assert totals['reads'] <= cap
 
 
@@ -350,24 +364,41 @@ def test_edit_during_payment(setup):
     assert not setup.db.rows[ROW]['transcript_segments']
 
 
-def test_plan_small_list_and_redaction(setup, monkeypatch, capsys):
-    import json
-
-    setup.db.rows[ROW]['transcript_segments'] = [word('private utterance', 12, 18)]
-    f = tool.core.Ledger(tool.core.LEDGER_ROOT / 'jobs', create=True)
-    f.append(dict(job='job'))
-    f.close()
+@pytest.fixture
+def cli(setup, monkeypatch, capsys):
+    monkeypatch.setenv('CLOUD_RUN_JOB', 'backend-sync-live-archive')
+    monkeypatch.setenv('MODULATE_API_KEY', 'dummy')
     monkeypatch.setattr(tool.core.firestore, 'Client', lambda **kw: setup.db)
-    monkeypatch.setattr(tool.core.storage, 'Client', lambda **kw: Obj(bucket=lambda *_: setup.bucket))
-    monkeypatch.setattr(tool.core, 'runtime', lambda: Obj(timeline=audio_timeline))
-    assert tool.main(['--list', 'jobs']) == 0
-    out = capsys.readouterr().out
-    assert 'secret' not in out and 'private utterance' not in out
-    row = json.loads(out)['rows'][0]
-    assert row['cards_finished'] == row['card_waits_for_other_recording'] == 0
-    assert row['cards_to_release'] == row['cards_getting_words'] == 1
-    assert row['number'] == 1 and row['audio_seconds'] == 14 and row['uncovered_seconds'] == 0 and row['reads'] > 0
+    monkeypatch.setattr(tool.core.storage, 'Client', lambda **kw: setup.storage)
+    monkeypatch.setattr(tool.core, 'runtime', lambda: setup.mod)
+
+    def invoke(action, *args, code=0, pick=PICK):
+        result = tool.main([action, '--pick', pick, *args])
+        captured = capsys.readouterr()
+        assert not captured.err and len(captured.out.splitlines()) == 1
+        assert all(value not in captured.out for value in ('secret', SPEECH, PICK, '"rec"', '"job"'))
+        assert result == code, captured.out
+        return json.loads(captured.out)
+
+    return invoke
+
+
+def test_approval(setup, cli):
+    approval = cli('apply')['approval']
+    cli('apply', '--execute', '--approve', 'wrong', code=1)
+    setup.db.times[ROW] = datetime.now(timezone.utc)
+    cli('apply', '--execute', '--approve', approval, code=1)
     setup.paid.assert_not_called()
+    assert LEDGER not in setup.db.rows
+
+
+def test_pick(setup, cli, monkeypatch):
+    assert cli('plan')['rows'][0]['outcome'] == 'append_if_speech'
+    cli('plan', pick=PICK[:-16] + '0' * 16, code=1)
+    monkeypatch.setattr(Ref, 'stream', lambda self, **kw: iter(self.docs * 2))
+    cli('plan', code=1)
+    setup.db.rows[JOB]['terminal_at'] += timedelta(minutes=1)
+    cli('plan', code=1)
 
 
 def test_one_dispatch_and_time_mapping(monkeypatch):
@@ -395,24 +426,8 @@ def test_recent_requires_completed_quiet_card():
     assert 'first_open' in quiet.outside({'c': {**card, **tool.quiet_patch(card)}}, now, True)
 
 
-def test_hard_cap(monkeypatch, tmp_path):
-    monkeypatch.setattr(tool.core, 'LEDGER_ROOT', tmp_path)
-    f = tool.core.Ledger(tmp_path / 'jobs', create=True)
-    for i in range(7):
-        f.append(dict(job=str(i)))
-    f.close()
-    monkeypatch.setattr(tool.core.firestore, 'Client', Mock())
-    monkeypatch.setattr(tool.core.storage, 'Client', Mock())
-    monkeypatch.setattr(tool.core, 'runtime', Mock())
-    monkeypatch.setenv('MODULATE_API_KEY', 'dummy')
-    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
-    applier = Mock(return_value='done')
-    monkeypatch.setattr(tool.Recording, 'repair', applier)
-    assert tool.main(['apply', '--list', 'jobs']) == 0
-    assert applier.call_count == 5
-    applier.reset_mock()
-    assert tool.main(['apply', '--list', 'jobs', '--limit', '7', '--over-five']) == 1
-    applier.assert_not_called()
+def test_hard_cap(cli):
+    assert cli('apply', '--execute', *[v for i in range(6) for v in ('--pick', str(i))], code=1)['totals']['cap']
 
 
 def test_source_window_and_pcm_join(monkeypatch):
@@ -453,7 +468,7 @@ def test_apply_withdrawn_authority_before_undo(setup):
 @pytest.mark.parametrize('hidden', [False, True])
 def test_no_card_before_payment(setup, hidden):
     setup.db.rows[ROW].update(claims=[], discarded=hidden)
-    with pytest.raises(tool.Refused, match='no_card'):
+    with pytest.raises(tool.Refused, match='hidden' if hidden else 'no_card'):
         setup.run()
     setup.paid.assert_not_called()
 
@@ -479,7 +494,7 @@ def failed_card(cid, start=START, shared=False):
 @pytest.mark.parametrize(
     'count,finished,shared,silent', [(13, 0, 2, False), (13, 0, 2, True), (8, 4, 5, False), (1, 0, 0, False)]
 )
-def test_measured_recordings(setup, monkeypatch, count, finished, shared, silent):
+def test_measured_recordings_existing_notes_stay_unchanged(setup, cli, monkeypatch, count, finished, shared, silent):
     rows = setup.db.rows
     rows.pop(CARD, None)
     row = rows[ROW]
@@ -512,18 +527,18 @@ def test_measured_recordings(setup, monkeypatch, count, finished, shared, silent
         row['claims'].append(dict(conversation_id=cid, start=start, end=card['finished_at']))
     setup.paid.side_effect = lambda *_: [] if silent else [word(start=0, end=7)]
     before = deepcopy(rows)
-    plan = setup.item()
-    plan.repair(setup.mod, setup.storage, False)
-    assert plan.report['audio_seconds'] == 7 and plan.report['uncovered_seconds'] == 0
-    assert plan.report['cards_finished'] == finished and plan.report['cards_to_release'] == count - finished
-    assert plan.report['cards_getting_words'] == 1 and plan.report['reads'] > count
-    item = setup.item()
-    assert item.repair(setup.mod, setup.storage, True) == ('no_speech' if silent else 'words')
-    assert item.report['words_in_finished_card'] == int(bool(finished))
+    plan = cli('plan')
+    report = plan['rows'][0]
+    assert report['audio_seconds'] == 7 and report['uncovered_seconds'] == 0
+    assert report['cards_finished'] == finished and report['cards_to_release'] == count - finished
+    assert report['cards_getting_words'] == 1 and report['reads'] > count
+    result = cli('apply', '--execute', '--approve', plan['approval'])['rows'][0]
+    assert result['outcome'] == ('no_speech' if silent else 'words')
+    assert result.get('words_in_finished_card', 0) == int(bool(finished))
     assert rows[ROW][tool.MARK]['state'] == 'completed'
     assert rows[ROW]['finalization_status'] == 'completed' and not _record_registration_required(rows[ROW])
     assert sum(bool(rows[k].get('v3_process_pending')) for k in cards) == count - finished
-    assert setup.item().finish(False, False) == 'waiting'
+    assert setup.item().finish(False, True) == 'waiting'
     for key in cards:
         process_card(setup.db, key, monkeypatch)
     for key in cards[:finished]:
@@ -536,8 +551,12 @@ def test_measured_recordings(setup, monkeypatch, count, finished, shared, silent
     for key in cards[finished:]:
         assert rows[key]['v3_notes_written'] and rows[key]['structured']['overview']
         assert rows[key]['structured']['title'] == 'Station budget'
-    assert setup.item().finish(False, False) == 'notes_landed'
-    assert setup.item().finish(True, True) == 'undone'
+    for action, outcome in [('settle', 'notes_landed'), ('undo', 'undone'), ('purge', 'purged')]:
+        approval = cli(action)['approval']
+        assert LEDGER in rows
+        assert cli(action, '--execute', '--approve', approval)['rows'][0]['outcome'] == outcome
+    assert LEDGER not in rows
+    assert 'approval' not in cli('apply')
     assert all(rows[k] == before[k] for k in cards)
     assert {k: v for k, v in rows[ROW].items() if k != tool.MARK} == before[ROW]
     assert setup.paid.call_count == 1
@@ -631,7 +650,7 @@ def test_waits_for_other_recording(setup, failure):
         assert item.report['cards_getting_words'] == 1 and not item.report['cards_to_release']
     assert rows[CARD]['v3_process_failed'] and not rows[CARD].get('v3_process_pending')
     assert tool.segments('secret', rows[CARD])[0] == word()
-    assert setup.item().finish(False, False) == 'settled_without_full_notes'
+    assert setup.item().finish(False, True) == 'settled_without_full_notes'
     assert setup.item().finish(True, True) == 'undone'
 
 
@@ -697,6 +716,150 @@ def test_enhanced_settle(setup, monkeypatch):
     card.update(tool.transcript(setup.mod, 'secret', card, []))
     assert setup.run() == 'words'
     process_card(setup.db, CARD, monkeypatch)
-    assert setup.item().finish(False, False) == 'notes_landed'
+    assert setup.item().finish(False, True) == 'notes_landed'
     assert setup.item().finish(True, True) == 'undone'
     assert setup.db.rows[CARD] == card
+
+
+def test_hidden_recordings_are_refused_before_audio(setup):
+    setup.db.rows[ROW]['discarded'] = True
+    setup.bucket.list_blobs = Mock(side_effect=AssertionError('read hidden audio'))
+    with pytest.raises(tool.Refused, match='hidden'):
+        setup.run(False)
+    setup.paid.assert_not_called()
+
+
+def test_second_run_does_not_pay_twice(setup):
+    setup.run()
+    with pytest.raises(tool.Refused, match='claimed'):
+        setup.run()
+    assert setup.paid.call_count == 1
+
+
+def test_expiry_and_encryption(setup):
+    setup.db.rows[ROW]['transcript_segments'] = [word('existing private text', 14, 16)]
+    setup.run()
+    ledger = setup.db.rows[LEDGER]
+    assert b'existing private text' not in ledger['payload']
+    assert timedelta(days=29) < ledger['expires_at'] - datetime.now(timezone.utc) <= timedelta(days=30)
+    ledger['expires_at'] = START
+    with pytest.raises(tool.Refused, match='expired'):
+        setup.item().finish(True, True)
+
+
+def test_oversize_before_payment(setup):
+    setup.db.rows[CARD]['notes'] = 'x' * 1_040_000
+    with pytest.raises(tool.Refused, match='ledger_size'):
+        setup.run()
+    setup.paid.assert_not_called()
+
+
+def test_lost_stage_never_retries(setup, monkeypatch):
+    original = tool.Recording.commit
+
+    def crash(self, step, patches):
+        if step == 'staged':
+            raise OSError()
+        original(self, step, patches)
+
+    monkeypatch.setattr(tool.Recording, 'commit', crash)
+    with pytest.raises(OSError):
+        setup.run()
+    with pytest.raises(tool.Refused, match='claimed'):
+        setup.run()
+    assert setup.paid.call_count == 1
+
+
+def test_job_renderer_uses_serving_digest_and_only_validated_args(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    import subprocess
+
+    app = dict(
+        image='gcr.io/based-hardware/backend@sha256:' + 'a' * 64,
+        env=[dict(name='OMI_ENV_STAGE', value='prod'), dict(name='FIRESTORE_DATABASE_ID', value='omi-uc1')]
+        + [
+            dict(name=k, valueFrom=dict(secretKeyRef=dict(name=k, key='1')))
+            for k in ('MODULATE_API_KEY', 'ENCRYPTION_SECRET')
+        ],
+    )
+    revision = dict(
+        metadata=dict(
+            annotations={
+                'run.googleapis.com/network-interfaces': '[{}]',
+                'run.googleapis.com/vpc-access-egress': 'private-ranges-only',
+            }
+        ),
+        spec=dict(
+            serviceAccountName='backend-runtime@based-hardware.iam.gserviceaccount.com',
+            containers=[dict(image='sidecar'), app],
+        ),
+    )
+    fake = tmp_path / 'gcloud'
+    fake.write_text("""#!/bin/bash
+case "$2 $3" in
+  'services describe') echo '{"status":{"traffic":[{"percent":100,"revisionName":"backend-sync-test"}]}}' ;;
+  'revisions describe') echo "$REVISION" ;;
+  'jobs replace') cat ;;
+  'jobs execute') echo "$*" ;;
+  *) exit 1 ;;
+esac
+""")
+    fake.chmod(0o700)
+    monkeypatch.setenv('PATH', str(tmp_path) + ':' + os.environ['PATH'])
+    monkeypatch.setenv('REVISION', json.dumps(revision))
+    cmd = ['bash', str(Path(tool.__file__).with_name('run_live_archive_repair.sh')), 'plan', '--pick']
+    assert subprocess.run(cmd + ['secret'], capture_output=True).returncode
+    result = subprocess.run(cmd + [PICK], capture_output=True, text=True, check=True)
+    spec, args = result.stdout.strip().rsplit('\n', 1)
+    execution = json.loads(spec)['spec']['template']['spec']
+    task = execution['template']['spec']
+    assert execution['taskCount'] == execution['parallelism'] == 1 and task['maxRetries'] == 0
+    assert task['serviceAccountName'] == revision['spec']['serviceAccountName']
+    assert task['containers'][0]['image'] == app['image'] and task['containers'][0]['env'] == app['env']
+    assert PICK not in spec and args.endswith('scripts.repair_live_archive,plan,--pick,' + PICK)
+
+
+def test_errors_do_not_log_or_print_private_data(setup, cli, caplog):
+    import logging
+    import sys
+
+    def fail(*args):
+        print(SPEECH)
+        print('secret', file=sys.stderr)
+        logging.critical(SPEECH)
+        raise RuntimeError('secret')
+
+    setup.paid.side_effect = fail
+    cli('apply', '--execute', '--approve', cli('plan')['approval'], code=1)
+    assert SPEECH not in caplog.text
+
+
+def test_hidden_plan_and_claim_race(setup, cli, monkeypatch):
+    setup.db.rows[ROW]['discarded'] = True
+    assert cli('plan', code=1)['rows'][0]['outcome'] == 'hidden'
+    setup.db.rows[ROW]['discarded'] = False
+    approval = cli('plan')['approval']
+    monkeypatch.setattr(tool, 'prepare', lambda *_: setup.db.rows[ROW].update(discarded=True))
+    assert cli('apply', '--execute', '--approve', approval)['rows'][0]['outcome'] == 'hidden'
+    assert LEDGER not in setup.db.rows
+    setup.paid.assert_not_called()
+
+
+def test_timed_out_pick_uses_wait_start(setup, cli):
+    setup.db.rows[JOB].update(
+        status='completed',
+        terminal_at=START + timedelta(minutes=11),
+        live_archive_wait_started_at=START,
+        completed_at=START + timedelta(minutes=11),
+    )
+    assert cli('plan')['rows'][0]['outcome'] == 'append_if_speech'
+
+
+def test_changed_audio_generation_invalidates_approval(setup, cli):
+    approval = cli('plan')['approval']
+    changed = blob(0, 20)
+    changed.generation += 1
+    setup.bucket.list_blobs = lambda **_: [changed]
+    assert cli('apply', '--execute', '--approve', approval, code=1)['totals']['approval']
+    setup.paid.assert_not_called()
