@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageTransition, CupertinoRouteTransitionMixin;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
@@ -10,6 +12,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/services/billing/play_billing.dart';
+import 'package:omi/utils/analytics/lag_recorder.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show CheckoutOpenedProvider, UpgradeBillingProviderStage;
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -147,17 +150,23 @@ abstract final class PaywallCheckout {
       }
       final sessionId = session['session_id'];
       if (sessionId is String && sessionId.isNotEmpty) onCheckoutSession?.call(sessionId);
-      final completed = await routeToPage(
-          context,
-          PaymentWebViewPage(
-            checkoutUrl: url,
-            onPresented: () => PlatformManager.instance.analytics.checkoutOpened(
-              plan: plan,
-              billingInterval: interval,
-              source: source,
-              provider: CheckoutOpenedProvider.stripe,
-            ),
-          ));
+      final payment = PaymentWebViewPage(
+        checkoutUrl: url,
+        onPresented: () => PlatformManager.instance.analytics.checkoutOpened(
+          plan: plan,
+          billingInterval: interval,
+          source: source,
+          provider: CheckoutOpenedProvider.stripe,
+        ),
+      );
+      final bool? completed;
+      if (superwallPaywall && defaultTargetPlatform == TargetPlatform.iOS) {
+        final route = _EmbeddedCheckoutRoute(payment);
+        lagRouteLabels[route] = payment.runtimeType.toString();
+        completed = await Navigator.of(context).push(route);
+      } else {
+        completed = await routeToPage(context, payment);
+      }
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;
@@ -449,4 +458,28 @@ void showRestoreNoPlanFeedback(BuildContext context) {
           }
         : null,
   );
+}
+
+/// The iOS plugin reloads the paywall when its platform view leaves the window.
+/// Keep it mounted under the full-screen Stripe page so Back preserves the plan
+/// and the SDK does not count a second presentation.
+class _EmbeddedCheckoutRoute extends PageRoute<bool> with CupertinoRouteTransitionMixin<bool> {
+  _EmbeddedCheckoutRoute(this.page);
+
+  final PaymentWebViewPage page;
+
+  @override
+  String? get title => null;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  bool get opaque => false;
+
+  @override
+  Widget buildContent(BuildContext context) => page;
+
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition => CupertinoPageTransition.delegatedTransition;
 }

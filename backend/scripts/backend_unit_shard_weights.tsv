@@ -697,7 +697,6 @@ tests/unit/test_recurring_voice_assignments.py	3.5
 tests/unit/test_vad_onnx.py	3.5
 tests/unit/test_screen_vector_entitlements.py	3.5
 tests/unit/test_guard_eval_designed_refusals.py	3.5
-tests/unit/test_notes_packet_v2.py	3.5
 tests/unit/test_billing_recovery.py	3.5
 tests/unit/test_pipeline_lab_speakers_peer.py	3.5
 tests/unit/test_realtime_quota_counter.py	3.5

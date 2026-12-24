@@ -1290,12 +1290,15 @@ def list_audio_chunks(
     playback_sources: list[dict[str, Any]] | None = None,
     listing_memo: ReadMemo | None = None,
     strict_raw: bool = False,
+    skipped: list[dict[str, Any]] | None = None,
 ) -> List[Dict[str, Any]]:
     """
     List conversation chunks; ``include_archive=False`` selects encoded inventory only.
     ``require_archive``: a failed raw-archive listing raises.
     ``strict_raw``: a raw pack without a unique custody manifest raises instead of being skipped
     (admission only: a skipped middle pack would otherwise leave a silent hole in the units).
+    ``skipped`` (with ``require_archive``): receives every stored object the listing left out, for a
+    caller that deletes the originals next. It also lists raw packs while archive reads are off.
 
     Returns:
         List of dicts with chunk info: {'timestamp': float, 'path': str, 'size': int}
@@ -1321,6 +1324,7 @@ def list_audio_chunks(
         playback_sources=playback_sources,
         list_raw=list_packs,
         strict_raw=strict_raw,
+        skipped=skipped,
     )
 
 
@@ -1385,6 +1389,11 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
 
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
+
+
+def delete_conversation_chunks(uid: str, conversation_id: str) -> None:
+    """Erase the audio chunks stored under one conversation and nothing else. The caller holds the account gate."""
+    _delete_owner_bucket_prefix(get_private_cloud_sync_bucket(), f'chunks/{uid}/{conversation_id}/')
 
 
 @object_get_reader(Reader.PLAYBACK_MEDIA)

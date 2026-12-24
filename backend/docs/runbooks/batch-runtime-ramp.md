@@ -103,6 +103,49 @@ operator must CAS-write the remote value to zero and verify it after the TTL
 rolling back to an artifact that lacks the remote reader. Already admitted
 obligations drain under their persisted policies.
 
+Purges of Go recordings in v3 wait until `workerd` serves
+`/conversation-close`, and wait again after a `workerd`-only rollback: the
+call returns 404, the purge reports `go_waiting` and retries every 5 minutes.
+Nothing is lost, but deleted audio is kept in the meantime, and no alert
+watches `go_waiting`.
+
+## Playable audio for Go uploads
+
+`workerd` asks Python to save the playable audio of each recording once its text
+is published. At most one save per recording is out at a time. How deleted audio
+stays deleted: [change note](../listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md).
+
+Deploy in this order:
+
+1. Apply `workerd` SQL migration 022. The new `workerd` reads its columns, so it
+   must not start first. An older `workerd` ignores them.
+2. Roll `backend-sync`, then `backend`, `backend-listen`, `backend-integration`
+   and `backend-sync-backfill` to 100%. `backend-sync` runs the save and erasure
+   tasks; any of the first three can hold the purge lease and dispatch erasures.
+   v3 purges of Go recordings wait from here until step 3.
+3. Install `workerd`. Saving is on by default.
+4. In the first hour read `omi_go_session_audio_sessions_total` (saves),
+   `omi_go_session_audio_listings_total` (bucket listings) and
+   `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
+   `omi_go_session_audio_purge_passes_total{result="clear"}` rises about once a minute.
+5. Provision both `omi-go-session-audio-*` alerts. Recordings published before
+   this need a [backfill](../../../backend-go/deploy/workerd/README.md).
+
+`omi_go_session_audio_sessions_total{outcome=~"row_sync_off_.*"}` counts saves refused because the conversation's
+row has cloud sync off: `created` by Go, live and `joined` by Go, or `merged` from Go recordings. Those recordings
+have no player, and their staged copies expire.
+
+To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
+(`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
+recordings stay owed with their staged copies until it is on again. Keep the new
+Python services: an older dispatcher does not read `session_audio_purge_jobs`, so
+its rows wait, and audio that landed after a delete waits with them.
+
+Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
+hours later. A write that was allowed before the delete and lands after the last of
+these stays in the bucket until the account is deleted. Nobody has measured how
+often a write takes that long.
+
 ## External Go Batch hold for #29267
 
 Keep [the incident file](../../config/incident-29267.txt) on HOLD. Both the

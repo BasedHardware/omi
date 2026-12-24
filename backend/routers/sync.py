@@ -74,7 +74,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import pipeline_ledger, record_wal_handoff
+from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -186,8 +186,10 @@ from utils.sync.repeat_work_metrics import (
 from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
-from config.policy.kill_switches import cloud_admission_enabled
+from config.policy.kill_switches import cloud_admission_upload_scope
+from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal, record_phone_first_upload
 from config.firestore_read_levers import lever_enabled
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
@@ -299,6 +301,33 @@ _V1_DEPRECATION_HEADERS = {'Deprecation': 'true', 'Link': '</v2/sync-local-files
 # Decode has not run at the staging seam, so the last file's duration is the
 # one admitted-audio fact this slack stands in for.
 SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
+
+
+def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
+    """The enforced allowance for an enrolled upload, or None to continue with today's behaviour.
+
+    Only a free (basic) plan is refused. A paid plan, an unknown plan or a lookup failure for a
+    percentage user falls through, so no enrolment ever adds a new refusal or 503 for them.
+    """
+    try:
+        subscription = users_db.get_user_valid_subscription(uid, provision=False)
+        plan = getattr(subscription, 'plan', None)
+        plan = getattr(plan, 'value', plan)
+        if scope == 'percent':
+            # BYOK funding is not what the enforced resolver admits (Deepgram no longer serves), so a
+            # percentage user with BYOK keeps today's answer.
+            if plan != 'basic' or byok_request or users_db.is_byok_active(uid):
+                return None
+            allowance = resolve_transcription_allowance(
+                uid, enforce=True, subscription=subscription, provision_subscription=False
+            )
+            return None if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else allowance
+        if subscription is not None and plan != 'basic':
+            return None
+    except Exception:
+        if scope == 'percent':
+            return None
+    return resolve_transcription_allowance(uid, enforce=True)
 
 
 async def _offer_shadow_upload(**kwargs) -> None:
@@ -1103,19 +1132,30 @@ async def sync_local_files_v2(
     # The edge's one allowance decision, set below once the upload is admitted; Go admission obeys it.
     claim_allowance = None
     claim_period = datetime.now(timezone.utc).strftime('%Y-%m')  # before any allowance read
-    if cloud_admission_enabled():
+    phone_first = isinstance(x_omi_phone_first, str) and x_omi_phone_first.strip() == '1'
+    # Off the event loop: the rule read may refresh the flag snapshot from Redis and Firestore.
+    upload_scope = await run_blocking(critical_executor, cloud_admission_upload_scope, uid, phone_first)
+    gate = (
+        await run_blocking(critical_executor, _enrolled_upload_allowance, uid, upload_scope, has_byok_keys())
+        if upload_scope is not None
+        else None
+    )
+    if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
         should_lock = False
-        allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
+        allowance = gate
+        record_phone_first_upload(allowance, phone_first)
         if not allowance.managed:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
                 return JSONResponse(
                     status_code=503, headers={'Retry-After': '60'}, content={'code': 'allowance_unavailable'}
                 )
-            if (x_omi_phone_first or '').strip() == '1':
+            if phone_first:
+                record_cloud_admission_refusal(allowance.reason, 'kept_on_device', upload_scope)
                 return JSONResponse(
                     status_code=202, content={'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
                 )
+            record_cloud_admission_refusal(allowance.reason, '429', upload_scope)
             return JSONResponse(
                 status_code=429,
                 headers={'Retry-After': '86400'},
@@ -1130,24 +1170,28 @@ async def sync_local_files_v2(
         # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
         # Reuse the first answer. At 0, preserve the old wrapper + conditional second lookup,
         # including its different lock decision if allowance state changes between calls.
+        # An enrolled user the gate let through (paid, trial, support credit, BYOK, reviewer, a
+        # transient lookup) gets today's answer, computed without the enrolment.
+        today = {} if upload_scope is None else {'enforce': False}
         if lever_enabled('sync_allowance_single_resolve', uid):
             allowance = await run_blocking(
-                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False, **today
             )
             has_credits = allowance.managed
         else:
-            has_credits = await run_blocking(critical_executor, has_transcription_credits, uid)
+            has_credits = await run_blocking(critical_executor, has_transcription_credits, uid, **today)
             allowance = None
         should_lock = False
         if not has_credits:
             if allowance is None:
                 allowance = await run_blocking(
-                    critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+                    critical_executor, resolve_transcription_allowance, uid, provision_subscription=False, **today
                 )
             should_lock = (
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
             )
+        record_phone_first_upload(allowance, phone_first)
         claim_allowance = allowance
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
@@ -1427,6 +1471,11 @@ async def sync_local_files_v2(
             )
 
             custody_lease.stored(paths, archive_paths)
+            if archive_paths and recording_session_id and not (future_capture or estimated_capture or retained_capture):
+
+                await run_blocking(
+                    db_executor, mobile_batch_guard.mark_archived, uid, recording_session_id, supplied_conversation_id
+                )
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
             # Batch intake can discover a registered owner after the direct lookup

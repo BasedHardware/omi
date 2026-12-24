@@ -718,7 +718,7 @@ def iter_user_data_export(
 
 
 def iter_user_data_export_streaming(
-    uid: str, *, read_context: Optional[PortabilityReadContext] = None
+    uid: str, *, audio: ExportAudio | None = None, read_context: Optional[PortabilityReadContext] = None
 ) -> Iterator[str]:
     context = read_context if read_context is not None else PortabilityReadContext()
-    return cast(Iterator[str], PortabilityScopedIterator(_iter_user_data_export_from_spool(uid, None), context))
+    return cast(Iterator[str], PortabilityScopedIterator(_iter_user_data_export_from_spool(uid, None, audio), context))

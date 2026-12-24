@@ -301,6 +301,14 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
         self.assertIn("github.event_name == 'push' && github.ref", concurrency["group"])
 
+    def test_backend_unit_guardrails_leave_main_pushes_to_the_merge_group(self):
+        # The group runs them on the same SHA before it lands; a nightly call
+        # must still win over the event name (SCA-9202).
+        full_ci = load_workflow("backend-unit-tests.yml")["jobs"]["ci-tier"]["outputs"]["full_ci"]
+        clauses = full_ci.removeprefix("${{ ").removesuffix(" }}").split(" || ")
+        self.assertEqual(clauses[0], "inputs.nightly_main_sha != '' && 'true'")
+        self.assertIn("(github.event_name == 'push' && 'false')", clauses)
+
     def test_backend_go_publisher_keeps_main_pushes_without_running_checks(self):
         workflow = load_workflow("backend-go-checks.yml")
         triggers = workflow["on"]

@@ -2520,7 +2520,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         _RELEASE_HEALTH_GREEN.stop()
         self.addCleanup(_RELEASE_HEALTH_GREEN.start)
-        with patch.dict(os.environ, {}, clear=True), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
+        rows = [{"build_version": "1", "total_installs": 100, "crashed_installs": 0}]
+        with patch.dict(os.environ, {"CRASHLYTICS_BQ_PROJECT": "test"}, clear=True), patch.object(
+            train.release_health, "_query_crashlytics", return_value=rows
+        ), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
             for hour in (6, 11):
                 action, _ = train.ios_phased_release_action("live", now=datetime(2026, 1, 1, hour, tzinfo=timezone.utc))
                 self.assertEqual(action, "hold")
@@ -3139,6 +3142,69 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.lifecycle(name, train.PLAY_PUBLISHED, 999)
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
+
+    def test_lifecycle_outage_alerts_and_blocks_advancement_and_observation(self):
+        for action in ("proceed", "hold"):
+            for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
+                with self.subTest(action=action, marker=marker):
+                    self.production["releases"] = self.production["releases"][:1]
+                    self.staged(STALE_RECEIPT_NAME + marker)
+                    self.production["releases"][-1]["userFraction"] = 0.10
+                    self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
+                    verdict = train.release_health.HealthVerdict("android", "1340", "hop", action, "test", ())
+                    with (
+                        patch.object(train, "evaluate_rollout_health", return_value=verdict) as gate,
+                        redirect_stdout(io.StringIO()) as output,
+                        self.assertRaisesRegex(train.TrainError, "lifecycle lookup failed"),
+                    ):
+                        self.run_train()
+                    gate.assert_called_once_with("android", build="1340", stage="hop")
+                    self.assertIn("::error::Android 1340 Play release lifecycle lookup failed", output.getvalue())
+                    self.client.edits().tracks().update.assert_not_called()
+                    self.client.edits().commit.assert_not_called()
+                    self.client.edits().delete.assert_called()
+
+    def test_lifecycle_outage_allows_only_a_guarded_halt_at_current_fraction(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        self.production["releases"][-1]["userFraction"] = 0.10
+        self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
+        verdict = train.release_health.HealthVerdict("android", "1340", "hop", "halt", "native fatal", ())
+        with patch.object(train, "evaluate_rollout_health", return_value=verdict), redirect_stdout(io.StringIO()) as out:
+            self.assertIn("dry-run:auto-halt", train.run_android(dry_run=True, release_date="2026-10-06"))
+            self.client.edits().tracks().update.assert_not_called()
+            self.client.edits().commit.assert_not_called()
+            with self.assertRaisesRegex(train.TrainError, "AUTO_HALTED"):
+                self.run_train()
+        self.assertIn("::error::Android 1340 Play release lifecycle lookup failed", out.getvalue())
+        update = self.client.edits().tracks().update
+        update.assert_called_once()
+        halted, retained = update.call_args.kwargs["body"]["releases"]
+        self.assertEqual(retained, self.production["releases"][0])
+        self.assertEqual(halted["name"], name)
+        self.assertEqual(halted["versionCodes"], ["1340"])
+        self.assertEqual((halted["status"], halted["userFraction"]), ("halted", 0.10))
+        self.client.edits().commit.assert_called_once_with(
+            packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
+        )
+
+    def test_confirmed_review_stays_parked_even_on_unhealthy_telemetry(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
+        self.lifecycle(name, "RELEASE_LIFECYCLE_STATE_IN_REVIEW")
+        verdict = train.release_health.HealthVerdict("android", "1340", "admit", "halt", "native fatal", ())
+        with patch.object(train, "evaluate_rollout_health", return_value=verdict):
+            self.assertIn("IN_REVIEW", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
+    def test_lifecycle_failure_after_commit_warns_without_repeating_submission(self):
+        self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertIn("automatic review commit accepted", self.run_train())
+        self.assertIn("::warning::Android publication observation deferred", output.getvalue())
+        self.client.edits().commit.assert_called_once()
+        self.client.edits().tracks().update.assert_called_once()
 
     def test_previously_capped_build_can_advance_to_fifty_and_full(self):
         for current, next_fraction in ((0.10, 0.50), (0.50, 1.0)):

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from prometheus_client import Counter, Histogram
 
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, matches_live_privacy_version
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, matches_live_privacy_version
 from database.batch_privacy_attempt import with_batch_privacy_attempt
 from config.batch_pipeline import (
     projection_followup_backoff_seconds,
@@ -59,6 +59,7 @@ from utils.batch_pipeline.projection import (
     projection_phase,
 )
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.sync.merge_audio import retry_owed
 from utils.executors import db_executor, postprocess_executor, run_blocking, start_background_task
 from utils.batch_pipeline.projection_closing_retry import (
@@ -1088,14 +1089,29 @@ class ProjectionFollowups:
             for index, receipt in (
                 sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
             ):
-                await self.finish_part(
-                    item,
-                    binding,
-                    receipt,
-                    int(index) if index is not None else None,
-                    head=(job, entry),
-                    **policy_options,
-                )
+                part_index = int(index) if index is not None else None
+                try:
+                    await self.finish_part(item, binding, receipt, part_index, head=(job, entry), **policy_options)
+                except (SyncAssignmentSuperseded, BatchPrivacyBlocked) as error:
+                    # A deleted output takes no bridge, audio or notes. The synchronous path settles it
+                    # before those steps; ask that same settlement why one of them refused here.
+                    if receipt['state'] != 'persisted' or (
+                        isinstance(error, BatchPrivacyBlocked)
+                        and error.reason != BatchPrivacyReason.CONVERSATION_DELETED
+                    ):
+                        raise
+                    await run_blocking(
+                        db_executor,
+                        self.projector.store.settle_deleted_output,
+                        segment,
+                        binding,
+                        self.projector.clock(),
+                        receipt,
+                        part_index=part_index,
+                        **policy_options,
+                    )
+                    if receipt['state'] != 'ready':
+                        raise
             _READY.set(True)
             # Usage is resolved only when every sibling has ready receipts;
             # complete() atomically fences ledger/usage/client status as before.

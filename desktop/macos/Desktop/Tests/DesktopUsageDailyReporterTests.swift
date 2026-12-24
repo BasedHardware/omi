@@ -16,7 +16,6 @@ final class DesktopUsageDailyReporterTests: XCTestCase {
     let reporter = DesktopUsageDailyReporter(
       defaults: defaults,
       now: { dayOne },
-      calendar: calendar,
       timezone: { calendar.timeZone },
       deviceID: { "device-1" })
 
@@ -35,6 +34,29 @@ final class DesktopUsageDailyReporterTests: XCTestCase {
     XCTAssertEqual(snapshot.records[keys[0]]?.proactiveCardsShown, 1)
     XCTAssertEqual(snapshot.records[keys[0]]?.proactiveCardsActed, 2)
     XCTAssertEqual(snapshot.records[keys[0]]?.pttTurns, 1)
+  }
+
+  func testDaysAreKeyedByTheGregorianDateAndOtherCalendarLeftoversAreDropped() throws {
+    let suite = "DesktopUsageDailyReporterTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var leftover = DesktopUsageAccumulator()
+    leftover.incrementShown(dateKey: "2569-08-31", timezone: "UTC", clientDeviceID: "device-1")
+    defaults.set(
+      try JSONEncoder().encode(leftover), forKey: DesktopUsageDailyReporter.persistedKey + ".owner-a")
+    let now = Date(timeIntervalSince1970: 1_788_230_400)
+    let timezone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+    let reporter = DesktopUsageDailyReporter(
+      defaults: defaults,
+      now: { now },
+      timezone: { timezone },
+      deviceID: { "device-1" },
+      ownerID: { "owner-a" })
+
+    reporter.sampleForTesting(watching: true, listening: false, at: now)
+
+    XCTAssertEqual(reporter.snapshotForTesting().records.keys.sorted(), ["2026-08-31"])
+    XCTAssertEqual(reporter.snapshotForTesting().dirtyDates, ["2026-08-31"])
   }
 
   func testUsagePersistenceIsNamespacedByOwner() throws {
@@ -137,7 +159,6 @@ final class DesktopUsageDailyReporterTests: XCTestCase {
     let relaunched = DesktopUsageDailyReporter(
       defaults: harness.defaults,
       now: { harness.clock.now },
-      calendar: harness.calendar,
       timezone: { harness.calendar.timeZone },
       deviceID: { "device-1" },
       ownerID: { "owner-a" },
@@ -174,7 +195,6 @@ final class DesktopUsageDailyReporterTests: XCTestCase {
     let reporter = DesktopUsageDailyReporter(
       defaults: defaults,
       now: { clock.now },
-      calendar: calendar,
       timezone: { calendar.timeZone },
       deviceID: { "device-1" },
       ownerID: { "owner-a" },
