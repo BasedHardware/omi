@@ -672,6 +672,16 @@ def test_final_receipt_compares_rendered_config_keys_and_preserves_out_of_band_k
         final, canary, preroll_receipt=changed_legacy_preroll, **options
     )
     assert any("preserved keys require the pre-roll receipt digest" in error for error in legacy_errors)
+    assert (
+        verifier._validate_final_deployment(
+            final,
+            canary,
+            preroll_receipt=changed_legacy_preroll,
+            forward_config_sha256=str(final["config_sha256"]),
+            **options,
+        )
+        == []
+    )
     missing_errors = verifier._validate_final_deployment(final, canary, preroll_receipt={}, **options)
     assert any("preserved keys require the pre-roll receipt digest" in error for error in missing_errors)
 

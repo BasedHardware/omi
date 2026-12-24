@@ -1424,8 +1424,12 @@ jobs:
             exit 1
           fi
           CONTRACT_ROOT=()
+          FORWARD_CONFIG_ARGS=()
           if [[ "${PUSHER_ROLLBACK:-false}" == 'true' ]]; then
             CONTRACT_ROOT=(--contract-root "$RUNNER_TEMP/contract-src")
+            if [[ -s "$RUNNER_TEMP/forward-config-sha" ]]; then
+              FORWARD_CONFIG_ARGS=(--forward-config-sha256 "$(cat "$RUNNER_TEMP/forward-config-sha")")
+            fi
           fi
           python3 backend/scripts/verify_pusher_promotion_evidence.py \
             --phase final \
@@ -1437,6 +1441,7 @@ jobs:
             --canary-run-json pusher-prod-canary-run.json \
             --final-deployment-receipt pusher-prod-deployment-receipt.json \
             --preroll-receipt "$PREROLL_RECEIPT" \
+            "${FORWARD_CONFIG_ARGS[@]}" \
             --expected-final-repository "$PUSHER_IMAGE_REPOSITORY" \
             --run-json "$PUSHER_QUALIFICATION_RUN_JSON" \
             --expected-digest "$PUSHER_IMAGE_DIGEST" \

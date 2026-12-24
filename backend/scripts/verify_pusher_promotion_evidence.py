@@ -498,6 +498,7 @@ def _validate_final_deployment(
     repository: Any,
     run_id: int,
     preroll_receipt: Any = None,
+    forward_config_sha256: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     if not isinstance(final_receipt, dict):
@@ -552,15 +553,23 @@ def _validate_final_deployment(
         elif (
             isinstance(preroll_receipt, dict)
             and DIGEST_RE.fullmatch(str(preroll_receipt.get("prior_config_sha256") or ""))
-            and final_receipt.get("config_sha256") == preroll_receipt.get("prior_config_sha256")
+            and (
+                final_receipt.get("config_sha256") == preroll_receipt.get("prior_config_sha256")
+                or (
+                    forward_config_sha256 is not None
+                    and DIGEST_RE.fullmatch(forward_config_sha256)
+                    and final_receipt.get("config_sha256") == forward_config_sha256
+                )
+            )
         ):
             # Legacy pre-roll receipt without projection digests: exact whole-map equality
-            # proves every key, rendered or preserved, stayed unchanged from the pre-roll state.
+            # with either the pre-roll state or the authenticated forward pre-rollback state
+            # proves every key, rendered or preserved, stayed unchanged.
             pass
         else:
             errors.append(
                 "final production ConfigMap preserved keys require the pre-roll receipt digest "
-                "or an unchanged whole-map pre-roll hash"
+                "or an unchanged whole-map pre-roll or forward hash"
             )
     elif final_receipt.get("config_sha256") != canary_receipt.get("config_sha256"):
         errors.append("final production ConfigMap does not match the isolated canary-qualified ConfigMap")
@@ -655,6 +664,7 @@ def validate(
     checkout_repository: Path = ROOT,
     contract_root: Path | None = None,
     preroll_receipt: dict[str, Any] | None = None,
+    forward_config_sha256: str | None = None,
 ) -> list[str]:
     """Return every missing immutable-promotion proof without exposing secrets."""
 
@@ -836,6 +846,7 @@ def validate(
                 repository=expected_final_repository,
                 run_id=expected_canary_run_id,
                 preroll_receipt=preroll_receipt,
+                forward_config_sha256=forward_config_sha256,
             )
         )
     if (
@@ -1808,6 +1819,7 @@ def main() -> int:
     parser.add_argument("--canary-run-json", type=Path)
     parser.add_argument("--final-deployment-receipt", type=Path)
     parser.add_argument("--preroll-receipt", type=Path)
+    parser.add_argument("--forward-config-sha256", default="")
     parser.add_argument("--expected-final-repository", default="")
     parser.add_argument("--run-json", type=Path, required=True)
     parser.add_argument("--expected-digest", required=True)
@@ -1858,6 +1870,7 @@ def main() -> int:
             require_final=args.phase == "final",
             contract_root=Path(args.contract_root) if args.contract_root else None,
             preroll_receipt=load_json(args.preroll_receipt) if args.preroll_receipt else None,
+            forward_config_sha256=args.forward_config_sha256 or None,
         )
     except EvidenceError as exc:
         failures = [str(exc)]
