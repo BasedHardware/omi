@@ -101,6 +101,7 @@ def case(subscription_locks, monkeypatch):
     )
     monkeypatch.setattr(stripe.Coupon, 'retrieve', lambda *a, **kw: stripe.Coupon.construct_from(coupon, 'fake'))
     stub(checkout_intents, 'intent', {'seed': 'fixture', 'customer': 'cus_fixture'})
+    stub(stripe.Subscription, 'search', SimpleNamespace(data=[]))
     stub(stripe.checkout.Session, 'list', SimpleNamespace(data=[]))
     state.checkout = stub(
         stripe.checkout.Session, 'create', SimpleNamespace(id='cs_fixture', url='https://example.com')

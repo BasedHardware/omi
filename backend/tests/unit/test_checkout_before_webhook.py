@@ -250,3 +250,94 @@ def test_race_when_customer_published_after_concurrent_session(buyer):
     assert late['session'] == 'cs_test'
     assert buy(buyer).status_code == 200
     buyer.create.assert_called_once()
+
+
+def test_unavailable_session_lookups_keep_same_checkout_key(buyer):
+    assert buy(buyer).status_code == 200
+    stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
+    buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
+    assert buy(buyer).status_code == 200
+    assert buyer.create.call_count == 2
+    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
+
+
+@pytest.mark.parametrize('current_customer', ['cus_existing', 'cus_pending'])
+def test_customer_link_change_checks_previous_receipt_first(buyer, monkeypatch, current_customer):
+    assert buy(buyer).status_code == 200
+    prior = session(buyer, 'complete', subscription={'metadata': {'uid': UID}, 'status': 'active'})
+    buyer.store.rows['users', UID]['stripe_customer_id'] = current_customer
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: current_customer)
+    assert buy(buyer).status_code == 400
+    assert buyer.store.rows['users', UID][checkout_intents.CHECKOUT_INTENT_FIELD]['session'] == prior.id
+    buyer.create.assert_called_once()
+
+
+def test_direct_completion_beats_stale_open_list(buyer):
+    assert buy(buyer).status_code == 200
+    buyer.sessions.return_value.data = [session(buyer)]
+    session(buyer, 'complete', subscription={'metadata': {'uid': UID}, 'status': 'active'})
+    assert buy(buyer).status_code == 400
+    buyer.create.assert_called_once()
+
+
+def test_legacy_subscription_on_other_customer_blocks_even_with_billing_link(buyer, monkeypatch):
+    buyer.store.rows['users', UID]['stripe_customer_id'] = 'cus_existing'
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_existing')
+    buyer.search.return_value.data = [
+        dict(buyer.payload, id='sub_legacy', customer='cus_other', created=int(time.time()))
+    ]
+    assert buy(buyer).status_code == 400
+    buyer.create.assert_not_called()
+    buyer.payload['status'] = 'canceled'
+    assert buy(buyer).status_code == 200
+
+
+def test_probe_failure_does_not_publish_an_unexpected_replacement(buyer):
+    assert buy(buyer).status_code == 200
+    stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('unavailable')
+    buyer.sessions.side_effect = stripe.APIConnectionError('unavailable')
+    buyer.create.return_value = stripe.checkout.Session.construct_from(
+        {'id': 'cs_changed', 'url': 'https://unexpected.test'}, 'fake'
+    )
+    assert buy(buyer).status_code == 409
+    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
+
+
+@pytest.mark.parametrize('different_offer', [True, False])
+def test_contending_offers_or_customer_timeout_cannot_open_two_attempts(buyer, monkeypatch, different_offer):
+    meet = Barrier(2)
+    transactional = checkout_intents.run_transactional
+
+    def transaction(client, *args, **kwargs):
+        with client.lock:
+            return transactional(client, *args, **kwargs)
+
+    monkeypatch.setattr(checkout_intents, 'run_transactional', transaction)
+
+    def customer(**kwargs):
+        if meet.wait(timeout=4) == 0 and not different_offer:
+            raise stripe.APIConnectionError('customer timeout')
+        return buyer.customer.return_value
+
+    def create(**kwargs):
+        if meet.wait(timeout=4) == 0 and different_offer:
+            raise stripe.IdempotencyError('different request parameters')
+        return buyer.create.return_value
+
+    buyer.customer.side_effect = customer
+    buyer.create.side_effect = create
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda trial: buy(buyer, trial), [False, different_offer]))
+    assert sorted(r.status_code for r in results) == ([200, 409] if different_offer else [200, 200])
+    assert len({call.kwargs.get('customer') for call in buyer.create.call_args_list}) == 1
+    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 1
+
+
+def test_sequential_change_of_offer_preserves_the_existing_checkout(buyer, monkeypatch):
+    expire = MagicMock()
+    monkeypatch.setattr(stripe.checkout.Session, 'expire', expire)
+    assert buy(buyer, True).status_code == 200
+    session(buyer)
+    assert buy(buyer, False).status_code == 200
+    assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2
+    expire.assert_not_called()
