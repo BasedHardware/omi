@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../spine/c7_registry_test.dart' show RecordingAdapter;
@@ -15,6 +17,25 @@ void main() {
     await SharedPreferencesUtil.init();
   });
   tearDown(AnalyticsManager.resetForTesting);
+
+  test('paywall events preserve home_next_launch and onboarding and map unregistered sources to unknown', () async {
+    final adapter = RecordingAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    final analytics = AnalyticsManager();
+    for (final source in ['home_next_launch', 'onboarding', 'unregistered']) {
+      analytics.paywallOpened(source);
+      const TypedEvents().emit(
+          PaywallVariantShown(variant: PaywallVariantShownVariant.trial, source: PaywallRouter.sourceWire(source)));
+    }
+    await AnalyticsManager.flushPending(force: true);
+    await AnalyticsManager.flushPending(force: true);
+    for (final name in ['Paywall Variant Shown', 'Paywall Opened']) {
+      final sources = adapter.events.where((event) => event.$1 == name).map((event) => event.$2['source']);
+      expect(sources, ['home_next_launch', 'onboarding', 'unknown'], reason: name);
+    }
+  });
+
   test('contextual sources survive typed funnel emission without collapsing to unknown', () async {
     final adapter = RecordingAdapter();
     AnalyticsManager.configure(adapter);
