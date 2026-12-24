@@ -16,6 +16,10 @@ const maxRecovered = 5000
 // recoverEvery paces the sends: at most 200 in 20 minutes.
 const recoverEvery = 6 * time.Second
 
+// recoverAgain is the wait before another try for the lock. A replica that failed or lost the
+// lock reads the whole table again, so neither replica does that more than once in this time.
+const recoverAgain = 15 * time.Minute
+
 // chunkRecovery is GO_BATCH_CHUNK_RECOVERY: off, count, or how many pieces may ever be sent.
 type chunkRecovery struct {
 	count bool
@@ -55,7 +59,7 @@ func (s *sessionRuntime) recoverChunks(ctx context.Context, logger *slog.Logger)
 			logger.Warn("chunk recovery interrupted", "error", err)
 			l.Close(ctx)
 		}
-		if err := pauseRecovery(ctx, time.Minute); err != nil {
+		if err := pauseRecovery(ctx, recoverAgain); err != nil {
 			return
 		}
 	}
