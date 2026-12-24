@@ -217,8 +217,14 @@ The candidate also carries current `main`'s copy of the patch workflow and
 admission tooling (`RELEASE_TOOLING` in that script), because Codemagic runs the
 candidate's own `codemagic.yaml`. None of those files reaches the app binary.
 To ship that candidate as a production patch, push the `release/ota-*` branch
-to `BasedHardware/omi` and run **Mobile App Checks** on it with
-`workflow_dispatch` (once; reruns do not count). The patch workflows read the
+to `BasedHardware/omi` and start **Mobile App Checks** on it once (reruns do
+not count), one candidate at a time:
+`python3 .github/scripts/prepare_mobile_patch.py --dispatch BRANCH --wait-minutes 240`.
+The command waits until no other `release/ota-*` run is queued or running and
+never cancels one. Without `--wait-minutes` it refuses at once. A rehearsal
+starts eight jobs at once and takes about 55 minutes, and four together delayed
+the merge queue (SCA-9202). `gh workflow run` and the Actions page skip this check,
+so do not use them for candidates. The patch workflows read the
 store source from the tag's `Omi OTA base` line and pass it to admission as
 `--patch-base`. A source on `main` keeps the main proofs. A source off `main`
 needs the base to be an ancestor of both current `main` and the source, plus
