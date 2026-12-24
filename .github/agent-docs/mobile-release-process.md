@@ -69,12 +69,11 @@ normal admission on the next run. It is unset by default.
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
-the submission receipt can hide the paywall after the urgent precheck. The
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL`. The
 approved build needs normal soak, health, phase and paywall admission.
 On a paywall hold, Release checks the exact ASC version/build against
-`omi-uc1` before release and again at first live observation. Preserve active
-review hides. Clear only a confirmed matching stale hide and verify again.
+`omi-uc1` before release and again at first live observation. Clear only a
+confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 
@@ -447,11 +446,9 @@ already-uploaded build, and attaches the derived notes as the store "What's
 New" text. Deriving notes never submits anything; a missing or invalid release
 file fails the promotion closed. With held-changes mode enabled, an Android
 production release is written as `draft` and committed with
-`changesNotSentForReview=true`; it stays hidden until Play reports the release
-as completed. A successful manual submission and the daily train both emit an
-app-review receipt. If a receipt is missing, the lifecycle sweep creates a
-bounded hide on first sight of a non-completed production release; an expired
-tombstone prevents later sweeps from re-arming that version.
+`changesNotSentForReview=true`. A successful manual submission and the daily
+train both emit an app-review receipt. It records the submission and never hides
+subscription screens from store reviewers.
 
 ## Daily store train
 
