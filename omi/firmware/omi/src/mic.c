@@ -435,16 +435,20 @@ static void enter_hw_aad(void)
     aad_wake_irq(false); /* mask WAKE during config bit-bang */
     mic_pause();         /* stop PDM peripheral */
     k_msleep(AAD_PDM_SETTLE_MS);
-    pdm_hw_disable();                   /* fully release the CLK pin for bit-banging */
-    t5838_aad_enter();                  /* program AAD mode-A + clock into sleep */
-    k_msleep(CONFIG_OMI_AAD_SETTLE_MS); /* settle noise floor; swallow entry transient */
+    pdm_hw_disable(); /* fully release the CLK pin for bit-banging */
+    int aad_err = t5838_aad_enter();
+    if (!aad_err) {
+        k_msleep(CONFIG_OMI_AAD_SETTLE_MS); /* settle noise floor; swallow entry transient */
+    }
 
     /* Flush any partial packed offline record in pusher BEFORE asking SD to
      * power off, otherwise pusher's 1 s idle flush wakes ~150 ms later and
      * immediately powers SD right back on for the entire AAD sleep. */
     transport_flush_storage_pack();
 
-    bool wake_high = (gpio_pin_get_dt(&aad_wake) != 0);
+    /* A failed pin handoff cannot arm acoustic wake. Reuse the immediate
+     * wake and backoff path so PDM restarts even if WAKE stays low. */
+    bool wake_high = aad_err || gpio_pin_get_dt(&aad_wake) != 0;
     {
         k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
         int64_t now = k_uptime_get();

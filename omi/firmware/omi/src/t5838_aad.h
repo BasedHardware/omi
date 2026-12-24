@@ -30,7 +30,7 @@ void t5838_aad_power(bool on);
 /*
  * Program the T5838 into AAD mode A and clock it into low-power sleep.
  * Precondition: PDM peripheral stopped, mic powered. Bit-bangs THSEL+PDMCLK.
- * Leaves PDMCLK idle low afterwards so the peripheral can reclaim it on resume.
+ * On success both lines park high until t5838_aad_release_clk().
  */
 int t5838_aad_enter(void);
 
