@@ -358,9 +358,8 @@ void main() {
         addTearDown(usage.dispose);
         await _show(
             tester,
-            Scaffold(
-                body: SafeArea(
-                    child: Padding(padding: const EdgeInsets.all(OmiSpacing.md), child: const CloudHeldAudioCard()))),
+            const Scaffold(
+                body: SafeArea(child: Padding(padding: EdgeInsets.all(OmiSpacing.md), child: CloudHeldAudioCard()))),
             usage,
             b,
             height: 330);

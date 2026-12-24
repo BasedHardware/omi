@@ -218,7 +218,6 @@ class TranscriptionAllowanceSnapshot(BaseModel):
     # Unix seconds, like the other subscription clocks. When the one-time 7-day cloud window after a Free
     # account's first pendant pairing ends, or ended (the value stays after it passes). Omitted for paid
     # accounts, accounts with no recorded pairing, and accounts the cloud admission policy does not cover.
-    # Nothing sets it until the window itself (#29680) is on main.
     pairing_cloud_window_ends_at: Optional[int] = None
 
     @model_serializer(mode='wrap')
