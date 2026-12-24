@@ -1950,6 +1950,7 @@ _add(
             'show_held': (False, 'post-read visibility only; same query'),
             'metadata_only': (False, 'wrapper decode behavior only; same query'),
             'on_prepared': (None, 'row preparation callback only; same query'),
+            'rewind_prepared': (None, 'discard staged compact checkpoints on full replay; same query'),
             'limit': _LIMIT,
             'offset': _OFFSET,
             'budget': _BUDGET,
