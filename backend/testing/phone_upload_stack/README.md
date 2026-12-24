@@ -22,7 +22,8 @@ puts every owner in its percent, so all cases run the way production does. Leave
 `--show-log <pattern>` prints matching lines from each process log.
 
 `PHONE_EXPLORE` keeps cases whose name contains the text. `PHONE_FUZZ_SEED` moves the 200 random sequences.
-No CI job runs the stack, and a plain `flutter test` skips the test.
+The nightly run of the `journeys-hermetic` job (`.github/workflows/mobile-app-checks.yml`) runs the
+permanent cases. A plain `flutter test` skips them.
 
 All three permanent cases passed on 2026-12-24 with #29815 and #29784 merged.
 
