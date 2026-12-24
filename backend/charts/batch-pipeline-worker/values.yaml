@@ -455,8 +455,11 @@ recordProjectionRebuild:
   sweepEnabled: false
 
 # References an existing dedicated KSA and key Secret. No credentials are provisioned here.
+# Set replicas here only: the pods split the daily limit by this number, so scaling the Deployment by hand breaks it.
 audioSaver:
   enabled: false
-  replicas: 10
+  replicas: 1
+  # For a trial: a pod stops saving once it has spent this much, until it restarts. "" for no such stop.
+  stopUsd: ""
   serviceAccountName: go-playback-saver
   keySecret: go-playback-saver

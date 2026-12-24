@@ -19,13 +19,17 @@ def test_opt_in_and_rollback():
     assert render(*ENABLE, '--set', 'audioSaver.serviceAccountName=batch-pipeline-worker').returncode != 0
     for replicas in (0, 1):
         docs = documents(*ENABLE, '--set', f'audioSaver.replicas={replicas}')
-        assert docs['Deployment', NAME]['spec']['replicas'] == replicas
+        spec = docs['Deployment', NAME]['spec']
+        env = {entry['name']: entry.get('value') for entry in spec['template']['spec']['containers'][0]['env']}
+        # The daily limit is split by this number, and never while old and new pods run together.
+        assert (spec['replicas'], env['GO_BATCH_AUDIO_SAVER_REPLICAS']) == (replicas, str(replicas))
+        assert spec['strategy'] == {'type': 'Recreate'} and 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
 
 
 def test_saver_uses_only_spare_cpu():
     docs = documents(*ENABLE)
     spec = docs['Deployment', NAME]['spec']
-    assert spec['replicas'] == 10
+    assert spec['replicas'] == 1
     template = spec['template']
     assert template['metadata']['annotations']['cluster-autoscaler.kubernetes.io/safe-to-evict'] == 'true'
     pod = template['spec']

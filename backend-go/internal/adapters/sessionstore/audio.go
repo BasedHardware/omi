@@ -77,20 +77,34 @@ func (s *Store) offersAudio() bool { return s.Audio != nil && !s.AudioPull }
 // OverdueAudio claims the sessions whose save was never answered. It and
 // OwedAudio read the whole sessions table, so call them about once a minute.
 func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget, error) {
-	return s.ClaimAudio(ctx, now, audioRetryPage)
+	return s.claimAudio(ctx, now, time.Time{}, audioRetryPage)
 }
 
-// ClaimAudio leases a batch in retry order. Callers must amortize the scan across saves.
+// ClaimAudio leases a batch for the saver. It scans twice, so claims must be large and rare.
+//
+// The saver has a daily budget, so days that went unsaved are caught up beside new recordings, not before them. Three
+// of four places go to what became owed in the last day, longest owed first, and the rest to the longest owed of all.
 func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]AudioTarget, error) {
+	recent, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), limit-limit/4)
+	if err != nil {
+		return nil, err
+	}
+	// A failure here leaves the leases above to expire.
+	oldest, err := s.claimAudio(ctx, now, time.Time{}, limit-len(recent))
+	return append(recent, oldest...), err
+}
+
+// claimAudio leases sessions owed since then, in retry order.
+func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
-			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND deleted_at IS NULL
+			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND audio_retry_at>=$4 AND deleted_at IS NULL
 			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
 			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
-		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry)
+		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, since)
 	if err != nil {
 		return nil, err
 	}

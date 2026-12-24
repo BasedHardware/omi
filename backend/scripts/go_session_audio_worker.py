@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""One save at a time per pod. Only workerd decides when a claim can be retried."""
+"""One save at a time per pod, no faster than its budget. Only workerd decides when a claim can be retried."""
 
+import os
 from pathlib import Path
 from random import uniform
 import signal
@@ -12,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from prometheus_client import Counter, Gauge, start_http_server
 
-from utils.batch_pipeline import go_session, go_session_audio
+from utils.batch_pipeline import audio_saver_budget, go_session, go_session_audio
+from utils.batch_pipeline.audio_saver_budget import Budget
 from utils.batch_pipeline.record_seal_cluster_repair import silent_dependencies
 
 CLAIMS = Counter('omi_go_audio_saver_claims', 'Claim attempts, including empty and failed requests.')
@@ -23,8 +25,17 @@ ERRORS = Counter('omi_go_audio_saver_claim_errors', 'Failed claim requests.', ['
 FAILURES = Counter('omi_go_audio_saver_save_errors', 'Save calls that raised.', ['exception_type'])
 
 
-def run(stop: Event):
-    while not stop.is_set():
+def _paid(stop: Event, budget: Budget) -> bool:
+    """Wait until the saves so far are paid for. False once the pod must not start another."""
+    if budget.exhausted():
+        stop.wait()  # Until the pod is removed.
+    elif wait := budget.wait_seconds():
+        stop.wait(wait)
+    return not stop.is_set()
+
+
+def run(stop: Event, budget: Budget):
+    while _paid(stop, budget):
         CLAIMS.inc()
         started = monotonic()
         try:
@@ -35,16 +46,22 @@ def run(stop: Event):
             continue
         raised = 0
         for uid, session in claims:
-            if stop.is_set():
+            if not _paid(stop, budget):
                 return
             if monotonic() - started >= 600:
                 break
+            budget.charge('save', audio_saver_budget.SAVE)
+            requests = budget.requests
             try:
                 result = go_session_audio.save(uid, session)
             except Exception as error:
                 FAILURES.labels(type(error).__name__).inc()
                 raised += 1
                 continue
+            if result.get('stored') and budget.requests == requests:
+                raise RuntimeError('a save wrote audio that the budget did not see')
+            if result.get('handed_back'):
+                budget.charge('handed_back', audio_saver_budget.HANDED_BACK)
             if result.get('saved') and not any(result.get(state) for state in go_session_audio.OWED):
                 SAVES.inc()
                 SUCCESS.set_to_current_time()
@@ -56,6 +73,11 @@ def run(stop: Event):
 if __name__ == '__main__':
     stopped = Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+    spending = Budget(
+        int(os.environ['GO_BATCH_AUDIO_SAVER_REPLICAS']),
+        float(os.environ.get('GO_BATCH_AUDIO_SAVER_STOP_USD') or 0) or None,
+    )
+    spending.meter_storage()
     with silent_dependencies():
         start_http_server(8080)
-        run(stopped)
+        run(stopped, spending)

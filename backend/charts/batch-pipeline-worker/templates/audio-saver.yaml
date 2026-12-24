@@ -71,6 +71,11 @@ spec:
             - {name: GO_BATCH_WORKERD_URL, value: {{ required "workerd URL required" .Values.worker.goComputeUrl | quote }}}
             - {name: GO_BATCH_WORKERD_AUDIENCE, value: {{ required "workerd audience required" .Values.worker.goComputeAudience | quote }}}
             - {name: GO_BATCH_AUDIO_SAVER_CHUNKS_ONLY, value: "true"}
+            # Each pod spends an equal share of the daily limit in utils/batch_pipeline/audio_saver_budget.py.
+            - {name: GO_BATCH_AUDIO_SAVER_REPLICAS, value: {{ $s.replicas | quote }}}
+            {{- with $s.stopUsd }}
+            - {name: GO_BATCH_AUDIO_SAVER_STOP_USD, value: {{ . | quote }}}
+            {{- end }}
             - name: GO_BATCH_AUDIO_SAVER_KEY
               valueFrom:
                 secretKeyRef:

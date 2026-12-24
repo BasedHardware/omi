@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -178,6 +179,36 @@ func TestAudioClaimSkipsLockedOldest(t *testing.T) {
 	claims, err := f.s.ClaimAudio(ctx, f.now, 1)
 	if err != nil || len(claims) != 1 || claims[0].ID != "second" {
 		t.Fatal(claims, err)
+	}
+}
+
+// Days that went unsaved must not hold back new recordings, nor wait until there are none.
+func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	for i := range 8 {
+		old, recent := "old"+strconv.Itoa(i), "new"+strconv.Itoa(i)
+		f.seed("owner", old, old, 1)
+		f.seed("owner", recent, recent, 1)
+		f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id=$2", f.now.Add(time.Duration(i-96)*time.Hour), old)
+		f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id=$2", f.now.Add(time.Duration(i-12)*time.Hour), recent)
+	}
+	for _, want := range []string{
+		"new0 new1 new2 new3 new4 new5 old0 old1",
+		"new6 new7 old2 old3 old4 old5 old6 old7", // Too few new ones: their places are not wasted.
+		"",
+	} {
+		claims, err := f.s.ClaimAudio(t.Context(), f.now, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(claims))
+		for _, claim := range claims {
+			ids = append(ids, claim.ID)
+		}
+		slices.Sort(ids)
+		if got := strings.Join(ids, " "); got != want {
+			t.Fatalf("claimed %q, want %q", got, want)
+		}
 	}
 }
 

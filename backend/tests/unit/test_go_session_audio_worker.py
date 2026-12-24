@@ -3,12 +3,17 @@ from contextlib import contextmanager
 import hashlib
 import hmac
 from threading import Event
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from scripts import go_session_audio_worker as worker
 from utils.batch_pipeline import go_session as api
+
+PAID = SimpleNamespace(
+    requests=0, charge=lambda kind, usd: None, wait_seconds=lambda: 0, exhausted=lambda: False
+)  # A budget that never runs out.
 
 
 def test_claim_signature_and_edge_precedence(monkeypatch):
@@ -71,7 +76,7 @@ def test_retry_idle_and_shutdown(monkeypatch, capsys):
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     metrics = [worker.ERRORS.labels('ValueError'), worker.FAILURES.labels('ValueError'), worker.SAVES]
     before = [list(m.collect())[0].samples[0].value for m in metrics]
-    worker.run(stop)
+    worker.run(stop, PAID)
     assert len(sleeps) == 5 and all(60 <= delay <= 70 for delay in sleeps)
     assert calls == ['raise', 'failed', 'saved']
     assert [list(m.collect())[0].samples[0].value for m in metrics] == [x + 1 for x in before]
@@ -100,7 +105,7 @@ def test_full_batch_then_expired_claim(monkeypatch):
     monkeypatch.setattr(api, 'claim_audio', claim)
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     monkeypatch.setattr(stop, 'wait', lambda delay: stop.set())
-    worker.run(stop)
+    worker.run(stop, PAID)
     assert events == ['claim', *map(str, range(64)), 'claim', 'slow']
 
 
@@ -119,5 +124,5 @@ def test_full_batch_that_only_raises_waits(monkeypatch):
     monkeypatch.setattr(api, 'claim_audio', claim)
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     monkeypatch.setattr(stop, 'wait', lambda delay: (waits.append(delay), stop.set()))
-    worker.run(stop)
+    worker.run(stop, PAID)
     assert len(claims) == len(waits) == 1
