@@ -50,6 +50,7 @@ type metrics struct {
 	speakerLearningTasks *prometheus.CounterVec
 
 	custodyWindows        *prometheus.CounterVec
+	unreceiptedSessions   *prometheus.CounterVec
 	custodyTokens         *prometheus.CounterVec
 	custodySeals          *prometheus.CounterVec
 	custodyDrains         *prometheus.CounterVec
@@ -139,6 +140,15 @@ func newMetrics() *metrics {
 // registerCustody adds the private-cloud custody metrics (custody_session.go,
 // drain_registry.go). Every label is a closed set.
 func (m *metrics) registerCustody() {
+	m.unreceiptedSessions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_live_audio_unreceipted_sessions_total",
+		Help: "Live audio sessions ending with audio without a stored receipt",
+	}, []string{"reason", "bucket_mode"})
+	for _, reason := range []string{"deletion_gate", "write_error", "overlap", "other"} {
+		for _, mode := range []string{"private", "regional", "unknown"} {
+			m.unreceiptedSessions.WithLabelValues(reason, mode)
+		}
+	}
 	m.custodyWindows = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_pushd_custody_windows_total",
 		Help: "Private-cloud windows by outcome: committed, deleted, fenced, unresolved, refused.",
@@ -169,7 +179,7 @@ func (m *metrics) registerCustody() {
 		Name: "omi_pushd_custody_recovery_refused_total",
 		Help: "Late frames on a pre-policy record refused before any write: Python's admission_fallback has no Go port.",
 	})
-	m.registry.MustRegister(m.custodyWindows, m.custodyTokens, m.custodySeals, m.custodyDrains, m.custodyAbandons,
+	m.registry.MustRegister(m.unreceiptedSessions, m.custodyWindows, m.custodyTokens, m.custodySeals, m.custodyDrains, m.custodyAbandons,
 		m.custodyDrainsRetained, m.custodyDebt, m.custodyRecoveryRefused)
 }
 
