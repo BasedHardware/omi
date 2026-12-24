@@ -599,12 +599,13 @@ def _attach_list_transcripts(
     fmt = filters.get("format", "segments")
     budget = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE
 
-    def build(index: int, page_segments: Optional[int] = None, page_chars: Optional[int] = None):
-        card = cards[index]
+    def build(
+        card: Dict[str, Any],
+        conversation: Dict[str, Any],
+        page_segments: Optional[int] = None,
+        page_chars: Optional[int] = None,
+    ) -> tuple[Dict[str, Any], Optional[bool]]:
         cid = str(card.get("id"))
-        conversation = transcripts.get(index)
-        if conversation is None:
-            return None, None
         if conversation.get("is_locked", False):
             error = {"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
             return {**card, "transcript_error": error}, None
@@ -630,10 +631,11 @@ def _attach_list_transcripts(
     admitted: List[Dict[str, Any]] = []
     counted: List[bool] = []
     stopped_after: Optional[int] = None
-    for index in range(len(cards)):
-        item, truncated = build(index)
-        if item is None:
+    for index, card in enumerate(cards):
+        conversation = transcripts.get(index)
+        if conversation is None:
             continue
+        item, truncated = build(card, conversation)
         if not fits(admitted + [item]):
             if admitted:
                 stopped_after = index - 1
@@ -641,7 +643,8 @@ def _attach_list_transcripts(
             page_segments, page_chars = filters["max_segments"], filters["max_chars"]
             while not fits([item]) and truncated is not None and (page_segments > 1 or page_chars > 1):
                 page_segments, page_chars = max(1, page_segments // 2), max(1, page_chars // 2)
-                item, truncated = build(index, page_segments, page_chars)
+                require_available_transcript(conversation)
+                item, truncated = build(card, conversation, page_segments, page_chars)
             if not fits([item]):
                 raise ToolExecutionError(
                     "Conversation card exceeds the 120000-character serialized response budget. "

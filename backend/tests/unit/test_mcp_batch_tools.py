@@ -1244,6 +1244,18 @@ class TestGetConversationsIncludeTranscript:
             )
         assert page_fn2.call_args.kwargs["after"] == (last["created_at"], last["id"])
 
+    def test_vanished_first_card_does_not_prevent_resizing_the_next_transcript(self):
+        doc = _conversation("live", text="x" * 100_000)
+        result, _, _ = self._run(
+            [_conversation("gone"), _conversation("live")],
+            {"live": doc},
+            {"include_transcript": True, "max_chars": 100_000},
+        )
+        (card,) = result["conversations"]
+        assert card["id"] == "live"
+        assert card["transcript_truncated"] and card["transcript_next_cursor"]
+        assert tool_response_serialized_chars(result) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+
     def test_one_card_larger_than_the_budget_gets_a_smaller_page_not_an_error(self):
         doc = _conversation("c1", text="x" * 100_000)
         result, _, _ = self._run([_conversation("c1")], {"c1": doc}, {"include_transcript": True, "max_chars": 100_000})
