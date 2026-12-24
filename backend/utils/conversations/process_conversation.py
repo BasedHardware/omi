@@ -181,6 +181,7 @@ from utils.conversations.owner_attribution import (
     quote_source_attribution,
     explicitly_self_referential,
 )
+from utils.conversations.owner_subject_metrics import observe_owner_subject
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
 from utils.memory import memory_service as _memory_service_module
@@ -1589,6 +1590,8 @@ def _l1_candidate_subject(
         owner_about = about_norm in {'user', 'the user', 'primary user'} or bool(
             user_alias and about_norm == user_alias
         )
+        if owner_about or subject[1] == SubjectAttribution.user:
+            observe_owner_subject(subject[1], evidence_quotes, segments)
         if owner_about and not explicitly_self_referential(evidence_quotes, segments):
             # A speaker can report somebody else's fact. An ungrounded model
             # subject must not be silently replaced with the quote's author.
