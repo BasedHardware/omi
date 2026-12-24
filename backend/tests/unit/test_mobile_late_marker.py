@@ -331,6 +331,7 @@ async def test_replay_from_real_close_to_one_job(closed, bucket, tmp_path, monke
             loaded_conversation=None,
             audio_end_seconds=(NOW + shift).timestamp(),
             before_coverage=archive,
+            late_funded=True,
             policy=SimpleNamespace(live_admission_enabled=True, live_record_enabled=True),
         )
 

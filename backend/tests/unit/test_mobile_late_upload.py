@@ -125,7 +125,17 @@ def test_no_historical_grant(closed):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('projected', [True, False])
 @pytest.mark.parametrize(
-    'mode', ['accepted', 'disabled', 'account_deleted', 'conversation_deleted', 'no_original', 'unlinked']
+    'mode',
+    [
+        'accepted',
+        'disabled',
+        'account_deleted',
+        'conversation_deleted',
+        'no_original',
+        'unlinked',
+        'unfunded',
+        'claimed',
+    ],
 )
 async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode, projected):
     from utils.sync.fsr_metadata import PROVENANCE_FIELDS
@@ -175,6 +185,8 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
             loaded_conversation=snapshot if (snapshot or {}).get('record_lane_owner') else None,
             audio_end_seconds=END.timestamp(),
             before_coverage=archive,
+            late_funded=mode != 'unfunded',
+            rollover_skip='skip_routing' if mode == 'claimed' else None,
             policy=SimpleNamespace(live_admission_enabled=True, live_record_enabled=True),
         )
 

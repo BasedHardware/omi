@@ -751,6 +751,7 @@ async def _registered_record_response(
     replay_pin=None,
     rollover_target=None,
     rollover_skip=None,
+    late_funded=False,
     rollover_s1=False,
     rollover_unsigned=None,
     expired=False,
@@ -836,6 +837,8 @@ async def _registered_record_response(
         and replay_pin is None
         and not coverage_recovery_handle
         and before_coverage is not None
+        and late_funded is True
+        and (rollover_skip is None or (rollover_skip == 'skip_target' and not rollover_target))
         and mobile_late_upload.enabled()
         and (not row or row.get('closed_batch_lease_review_at'))
     ):
