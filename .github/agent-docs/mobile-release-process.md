@@ -25,6 +25,10 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
    Only distribution evidence advances the baseline. A failed build can
    retry on the next batch. Manual runs remain independent.
+   Both iOS publishers run `python3 scripts/verify_ios_system_imports.py build/ios/ipa/*.ipa`
+   from `app/` before collecting verified exports in `build/ios/testflight/`.
+   If a strong system import is unknown, check its iOS availability before updating
+   the inventory. Use weak linking and runtime availability checks for newer APIs.
    During an upload key change, set the repository variable
    `ANDROID_INTERNAL_BUILD_PAUSED=true` to omit Android from scheduled, push
    and manual dispatches through this workflow. iOS and production continue.
