@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+from typing import Any, Callable
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from pydub import AudioSegment
@@ -74,8 +75,13 @@ def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple
     return (f'{base}.enc', base) if level == 'enhanced' else (base, f'{base}.enc')
 
 
-def store(uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str) -> str:
-    """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted."""
+def store(
+    uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
+) -> str:
+    """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted.
+
+    ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
+    """
     bucket = storage.get_private_cloud_sync_bucket()
     opus = storage.encode_pcm_to_opus(pcm)
     digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
@@ -96,6 +102,7 @@ def store(uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: s
     with storage.owner_storage_write_gate(uid, bucket):
         try:
             blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
+            on_created(blob)
             return 'stored'
         except PreconditionFailed:
             pass

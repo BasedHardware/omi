@@ -4,6 +4,7 @@ import asyncio
 import base64
 from datetime import datetime, timedelta, timezone
 import io
+from itertools import count
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -58,6 +59,7 @@ class Bucket:
 
     def __init__(self):
         self.names, self.metadata, self.before, self.after = set(), {}, None, None
+        self.generations, self.versions = {}, count(1001)
 
     def blob(self, name):
         return _Blob(self, name)
@@ -76,6 +78,7 @@ class Bucket:
 class _Blob:
     def __init__(self, bucket, name):
         self.bucket, self.name, self.metadata = bucket, name, None
+        self.generation = self.metageneration = None
 
     def reload(self, **_options):
         if self.name not in self.bucket.names:
@@ -92,8 +95,16 @@ class _Blob:
             raise PreconditionFailed('exists')
         self.bucket.names.add(self.name)
         self.bucket.metadata[self.name] = dict(self.metadata)
+        self.generation = self.bucket.generations[self.name] = next(self.bucket.versions)
+        self.metageneration = 1
         if self.bucket.after:
             self.bucket.after(cid, start)
+
+    def delete(self, *, if_generation_match, if_metageneration_match, **_options):
+        assert if_metageneration_match == 1
+        if self.bucket.generations.get(self.name) != if_generation_match:
+            raise PreconditionFailed('another generation', response=SimpleNamespace())
+        self.bucket.names.discard(self.name)
 
 
 class _World:
@@ -201,6 +212,7 @@ def world(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     world = _World()
     monkeypatch.setattr(_client, '_firestore_client', world.client)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', world.client)  # The account gate.
     artifacts = SimpleNamespace(bucket=world, bucket_name='staging', namespace='batch_pipeline_dev')
     monkeypatch.setattr(go_session_audio, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(go_session, '_call', world.workerd)
@@ -361,19 +373,20 @@ def _add_piece(world, index):
 
 def test_a_long_save_records_its_progress_and_a_repeat_lists_what_it_did_not(world, monkeypatch):
     monkeypatch.setattr(go_session_audio, 'BATCH', 1)
+    _add_piece(world, 3)
     fetches = world.fetches
 
-    def dies_after_the_first_piece():
-        if len(fetches) == 2:
+    def dies_after_the_second_piece():  # The first is recorded once the second one's look at the settings confirms it.
+        if len(fetches) == 3:
             raise ServiceUnavailable('later')
 
-    world.on_fetch = dies_after_the_first_piece
+    world.on_fetch = dies_after_the_second_piece
     with pytest.raises(ServiceUnavailable):
         save()
     assert world.states == {KEYS[0]: 'saved'} and world.finished == 0 and world.projected == []
     world.on_fetch = None
-    world.chunks[1]['segments'] = 0  # Nothing else is stored, and the first piece still has to be listed.
-    assert save() == {'no_words': 1, 'saved': 1}
+    world.chunks[2]['segments'] = 0  # Nothing else is stored, and the first two pieces still have to be listed.
+    assert save() == {'present': 1, 'no_words': 1, 'saved': 1}
     assert world.projected == [(UID, CID)] and world.finished == 1
 
 

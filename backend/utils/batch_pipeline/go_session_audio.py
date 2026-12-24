@@ -10,6 +10,7 @@ import time
 from collections import Counter as Tally
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Any
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
@@ -17,7 +18,7 @@ from prometheus_client import Counter
 
 from config.batch_conversation_speakers import batch_unit_scope
 from database import conversations as conversations_db
-from database import conversation_tombstones, session_audio_purge_jobs
+from database import audio_purge, conversation_tombstones, session_audio_purge_jobs
 from database._client import get_firestore_client, run_transactional
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
@@ -240,12 +241,13 @@ def _save_piece(save: '_Save', piece: dict) -> str:
             return 'staged_missing'
         cuts = piece_audio.slices(wav, start, parts)
         # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
-        refusal, level = _policy(save.client, save.uid, save.row)
+        refusal, level = save.check_owner()
         if refusal:
             return refusal
         save.level = level
         save.owe()
-        results = [piece_audio.store(save.uid, save.target, at, pcm, save.level) for at, pcm in cuts]
+        created = lambda blob: save.unchecked.append((key, blob))
+        results = [piece_audio.store(save.uid, save.target, at, pcm, save.level, created) for at, pcm in cuts]
     except Exception as error:
         if transient(error):
             raise
@@ -283,6 +285,8 @@ class _Save:
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
         self.obligation: str | None = None
+        self.states: dict[str, str] = {}  # What is still to be recorded.
+        self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
 
     def owe(self) -> None:
         """Written before the first upload. A delete and a manual merge owe their own later erasures, but an account
@@ -290,6 +294,23 @@ class _Save:
         this save retires it."""
         if self.obligation is None:
             self.obligation = session_audio_purge_jobs.owe(self.uid, self.target)
+
+    def check_owner(self) -> tuple[str | None, str]:
+        """``_policy`` now. The owner may have turned sync off while the last piece was uploaded, so what this save
+        wrote since the previous look is then erased: those generations only, never an object it found."""
+        refusal, level = _policy(self.client, self.uid, self.row)
+        if refusal == 'sync_off' and self.unchecked:
+            with storage.audio_purge_gate(self.uid):
+                for _, blob in self.unchecked:
+                    try:
+                        audio_purge.delete_generation(blob)
+                    except NotFound:
+                        pass  # Another erasure was first.
+            for key in {key for key, _ in self.unchecked}:
+                if self.states.pop(key, None) == 'saved':
+                    self.counts['stored'] -= 1
+        self.unchecked = []
+        return refusal, level
 
     def _moved(self) -> str | None:
         """Only a target that is still the same live conversation after a write may be recorded."""
@@ -301,37 +322,51 @@ class _Save:
         return 'merging' if state == 'merging' else 'target_changed'
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:
-        """The outcome, and the piece states that are still to be recorded.
+        """The outcome, and the piece states that are still to be recorded."""
+        try:
+            outcome = self._run(pieces)
+        finally:
+            if self.unchecked:  # It stopped before the last look at the owner's settings.
+                self.check_owner()
+        return outcome, {} if outcome in ('merging', 'target_changed') else self.states
+
+    def _run(self, pieces) -> str:
+        """Saves the pieces, and leaves the states still to be recorded in ``states``.
 
         Out of time, it ends early, but never before a piece is final. Pieces that are only looked at again come
         back in the next save, so ending on those alone could repeat the same save for ever.
         """
-        states: dict[str, str] = {}
         advanced = False
         for piece in pieces:
             result = _save_piece(self, piece)
             if result in REFUSED:
-                moved = self._moved()
-                return (moved, {}) if moved else (result, states)
+                return self._moved() or result
             self.counts[result] += 1
             if result != 'failed':
-                states[piece['key']] = STATE.get(result, result)
-            if len(states) >= BATCH and not self.dry_run:
+                self.states[piece['key']] = STATE.get(result, result)
+            # workerd never changes a saved piece, so one that may still be erased waits.
+            waiting = {key for key, _ in self.unchecked}
+            ready = {key: state for key, state in self.states.items() if key not in waiting}
+            if len(ready) >= BATCH and not self.dry_run:
                 if moved := self._moved():
-                    return moved, {}
-                go_session.settle_audio(self.uid, self.session, states, finished=False)
-                states = {}
+                    return moved
+                go_session.settle_audio(self.uid, self.session, ready, finished=False)
+                self.states = {key: state for key, state in self.states.items() if key in waiting}
             advanced = advanced or result in FINAL
             if advanced and not self.dry_run and time.monotonic() >= self.deadline:
                 break
         if self.dry_run:
-            return 'saved', {}
+            return 'saved'
+        # Every piece reads the settings before its upload, so only the last one written needs another look.
+        refusal = self.check_owner()[0] if self.unchecked else None
         if moved := self._moved():
-            return moved, {}
+            return moved
+        if refusal == 'sync_off':
+            return refusal
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
         self._publish()
-        return ('failed' if self.counts['failed'] else 'saved'), states
+        return 'failed' if self.counts['failed'] else 'saved'
 
     def _publish(self) -> None:
         if self.row.get('sync_batch_session_id') == self.session and self.row.get('private_cloud_sync_enabled') is None:

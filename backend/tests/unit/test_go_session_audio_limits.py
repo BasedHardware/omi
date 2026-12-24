@@ -2,8 +2,10 @@
 
 from types import SimpleNamespace
 
+from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 import pytest
 
+from database import legal_holds
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, save, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio
 
@@ -98,8 +100,8 @@ def test_a_refusal_after_the_target_was_lost_records_nothing(world):
             world.client.rows[('users', UID, 'deleted_conversations', CID)] = {'deleted': True}
 
     world.on_fetch = change
-    assert save() == {'stored': 1, 'target_changed': 1}
-    assert world.states == {} and world.finished == 0
+    assert save() == {'stored': 0, 'target_changed': 1}
+    assert world.stored == {} and world.states == {} and world.finished == 0
 
 
 def test_the_owner_is_read_once_per_stored_piece(world, monkeypatch):
@@ -107,4 +109,72 @@ def test_the_owner_is_read_once_per_stored_piece(world, monkeypatch):
     policy = go_session_audio._policy
     monkeypatch.setattr(go_session_audio, '_policy', lambda *args: reads.append(1) or policy(*args))
     save()
-    assert len(reads) == 1 + len(KEYS)  # Once before the save and once for each piece, for both settings.
+    # Once before the save, once for each piece and once after the last upload, for both settings.
+    assert len(reads) == 1 + len(KEYS) + 1
+    save()
+    assert len(reads) == 1 + len(KEYS) + 2  # A save that writes nothing looks once.
+
+
+def _turn_off_during(world, offset):
+    """The owner turns cloud sync off while the piece at this offset is uploaded."""
+
+    def off(_cid, start):
+        if start == START + offset:
+            world.user['private_cloud_sync_enabled'] = False
+
+    world.bucket.after = off
+
+
+@pytest.mark.parametrize('batch', [1, 50])
+@pytest.mark.parametrize('piece', [0, 1, 2])
+def test_a_piece_uploaded_while_sync_was_turned_off_is_erased(world, monkeypatch, batch, piece):
+    monkeypatch.setattr(go_session_audio, 'BATCH', batch)
+    _add_piece(world, 3)
+    _turn_off_during(world, 10 * piece)
+    assert save() == {'stored': piece, 'sync_off': 1}
+    assert sorted(world.stored) == [f'{START + 10 * i:.3f}' for i in range(piece)]  # Saved while sync was on.
+    assert list(world.states.values()) == ['saved'] * piece + ['sync_off'] * (3 - piece)
+    assert world.finished == 1 and world.projected == []
+
+
+def test_sync_turned_off_never_erases_audio_that_was_already_there(world):
+    save()
+    before = set(world.bucket.names)
+    world.states.clear()
+    _add_piece(world, 3)
+    _turn_off_during(world, 20)
+    assert save() == {'present': 2, 'stored': 0, 'sync_off': 1}
+    assert world.bucket.names == before
+
+
+def test_an_object_that_replaced_the_saved_one_is_kept(world):
+    def replaced(_cid, start):
+        if start == START + 10:
+            world.user['private_cloud_sync_enabled'] = False
+            world.bucket.generations[f'chunks/{UID}/{CID}/{start:.3f}.opus'] += 1
+
+    world.bucket.after = replaced
+    with pytest.raises(PreconditionFailed):
+        save()
+    assert len(world.stored) == 2 and world.states == {}
+
+
+def test_a_save_that_stops_after_sync_was_turned_off_still_erases(world):
+    _turn_off_during(world, 0)
+
+    def fails():
+        if len(world.fetches) == 2:
+            raise ServiceUnavailable('later')
+
+    world.on_fetch = fails
+    with pytest.raises(ServiceUnavailable):
+        save()
+    assert world.stored == {} and world.states == {}  # The repeat is refused before it looks at any object.
+
+
+def test_an_erasure_that_is_refused_settles_nothing(world):
+    legal_holds.place_legal_hold(UID, issuer='admin', firestore_client=world.client)
+    _turn_off_during(world, 10)
+    with pytest.raises(legal_holds.LegalHoldActive):
+        save()
+    assert len(world.stored) == 2 and world.states == {} and world.finished == 0
